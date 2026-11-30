@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+    <PropertyGroup>
+        <Authors>Luci_xiv</Authors>
+        <Version>0.1.0.0</Version>
+        <AssemblyName>InstantPose</AssemblyName>
+        <RootNamespace>InstantPose</RootNamespace>
+        <Description>Posing and scene tools for GPose.</Description>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\LinkUi\LinkUi\LinkUi.csproj" />
+    </ItemGroup>
+</Project>

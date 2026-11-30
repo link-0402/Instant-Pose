@@ -1,0 +1,13 @@
+{
+    "Author": "Luci_xiv",
+    "Name": "Instant Pose",
+    "Punchline": "Posing and scene tools for GPose.",
+    "Description": "Pose actors, edit bones and build GPose scenes.",
+    "InternalName": "InstantPose",
+    "ApplicableVersion": "any",
+    "Tags": [
+        "gpose",
+        "pose",
+        "posing"
+    ]
+}

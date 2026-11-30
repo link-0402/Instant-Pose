@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/LinkUi/">
+    <Project Path="LinkUi/LinkUi/LinkUi.csproj" />
+  </Folder>
+  <Project Path="InstantPose/InstantPose.csproj" />
+</Solution>
