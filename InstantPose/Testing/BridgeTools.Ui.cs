@@ -1,0 +1,318 @@
+using System.Numerics;
+using System.Text.Json.Nodes;
+using Dalamud.Bindings.ImGui;
+using InstantPose.Camera;
+using InstantPose.Posing;
+using InstantPose.Windows;
+using NQuaternion = System.Numerics.Quaternion;
+
+namespace InstantPose.Testing;
+
+/// <summary>
+/// The posing UI's test tool: each action calls the same <see cref="PoseEditor"/> handler the window, the overlay's mouse
+/// or ImGuizmo's drag calls, so a test drives the real code paths without a mouse.
+/// </summary>
+internal sealed partial class BridgeTools
+{
+    /// <summary>Runs on the bridge's worker thread: begin-type actions wait for the writer to copy the primary bone's partial.</summary>
+    private JsonNode UiTool(JsonObject arguments)
+    {
+        var action = String(arguments, "action") ?? "state";
+        var primary = OnFramework(() =>
+        {
+            // The overlay draws, and the editor watches the primary bone's partial, while the window is open.
+            window.IsOpen = action != "close";
+            editor.Refresh();
+            return editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, bone.PartialIndex) : (PartialKey?)null;
+        });
+        if (primary is { } key && action is "drag_begin" or "ball" or "wheel" or "field" or "reset")
+            AwaitCapture(key);
+        return OnFramework(() => UiState(UiAction(action, arguments)));
+    }
+
+    private string? UiAction(string action, JsonObject arguments)
+    {
+        switch (action)
+        {
+            case "state":
+                return null;
+            case "open":
+                return "Open.";
+            case "close":
+                return "Closed.";
+            case "actor":
+                if (editor.Editing)
+                    throw new ArgumentException("A gesture is under way; end it first.");
+                editor.SelectActor(ActorIndex(arguments));
+                return $"Actor {editor.ActorIndex}.";
+            case "click":
+                editor.Click(BoneNamed(arguments), Bool(arguments, "ctrl"), Bool(arguments, "shift"));
+                return "Clicked.";
+            case "select":
+            {
+                if (arguments["bones"] is not JsonArray names)
+                    throw new ArgumentException("List the bones.");
+                editor.SelectBones(names.Select(name => name?.GetValue<string>() ?? string.Empty), Bool(arguments, "add"), String(arguments, "primary"));
+                return "Selected.";
+            }
+            case "siblings":
+                editor.SelectSiblings(BoneNamed(arguments, true), Bool(arguments, "add"));
+                return "Selected the siblings.";
+            case "descendants":
+                editor.SelectDescendants(BoneNamed(arguments, true), Bool(arguments, "add"));
+                return "Selected the descendants.";
+            case "clear_selection":
+                editor.ClearSelection();
+                return "Cleared.";
+            case "overlay":
+                editor.OverlayMode = Parse<BoneOverlayMode>(String(arguments, "mode") ?? throw new ArgumentException("Give the mode."));
+                return $"Overlay {editor.OverlayMode}.";
+            case "gizmo":
+                if (String(arguments, "operation") is { } operation)
+                    editor.Operation = Parse<GizmoOperation>(operation);
+                if (String(arguments, "axes") is { } axes)
+                    editor.Axes = Parse<GizmoAxes>(axes);
+                if (arguments["axis_flip"] is JsonValue)
+                    editor.AllowAxisFlip = Bool(arguments, "axis_flip");
+                return "Gizmo set.";
+            case "drag_begin":
+            {
+                if (editor.Drag != null)
+                    throw new ArgumentException($"A {editor.Drag} drag is under way.");
+                var matrix = editor.GizmoMatrix() ?? throw new ArgumentException("No primary bone, or it can't be read this frame.");
+                if (!editor.GizmoBegin(matrix, DragSource.Tool))
+                    throw new ArgumentException("The drag didn't begin: a gesture is under way or the pose isn't copied yet.");
+                return "Drag began.";
+            }
+            case "drag_step":
+            {
+                if (editor.Drag != DragSource.Tool)
+                    throw new ArgumentException("No tool drag is under way; drag_begin first.");
+                var next = arguments["matrix"] is JsonArray values ? MatrixOf(values) : Moved(editor.GizmoMatrix()!.Value, arguments);
+                if (!editor.GizmoStep(next))
+                    throw new ArgumentException("The step was refused: the pose wasn't copied this frame or the gesture was dropped.");
+                return "Stepped.";
+            }
+            case "drag_end":
+                if (editor.Drag != DragSource.Tool)
+                    throw new ArgumentException("No tool drag is under way.");
+                editor.GizmoEnd();
+                return editor.LastGesture;
+            case "ball":
+            {
+                var axis = Axis(arguments);
+                var steps = Math.Max(1, Int(arguments, "steps") ?? 1);
+                var angle = Float(arguments, "degrees") * MathF.PI / 180f;
+                if (!editor.BallBegin())
+                    throw new ArgumentException("The ball drag didn't begin: a gesture is under way or the pose isn't copied yet.");
+                for (var i = 0; i < steps; i++)
+                    editor.BallStep(BallTurns.AxisTurn(axis, angle / steps));
+                editor.BallEnd();
+                return editor.LastGesture;
+            }
+            case "wheel":
+                if (!editor.BallWheel(BallTurns.WheelTurn(Axis(arguments), Float(arguments, "notches"), Bool(arguments, "fine"))))
+                    throw new ArgumentException("The wheel turn was refused: a gesture is under way or the pose isn't copied yet.");
+                return editor.LastGesture;
+            case "field":
+            {
+                var field = String(arguments, "field") ?? throw new ArgumentException("Name the field.");
+                if (arguments["value"] is not JsonArray)
+                    throw new ArgumentException("Give the value.");
+                var value = Vector3Of(arguments, "value");
+                if (!editor.FieldBegin())
+                    throw new ArgumentException("The field wasn't taken: a gesture is under way or the pose isn't copied yet.");
+                var (position, euler, scale) = editor.FieldStart;
+                switch (field)
+                {
+                    case "position": position = value; break;
+                    case "rotation": euler = value; break;
+                    case "scale": scale = value; break;
+                    default:
+                        editor.FieldEnd();
+                        throw new ArgumentException($"Unknown field '{field}'.");
+                }
+                editor.FieldSet(position, euler, scale);
+                editor.FieldEnd();
+                return editor.LastGesture;
+            }
+            case "reset":
+            {
+                var which = String(arguments, "which") ?? throw new ArgumentException("Say which.");
+                if (!editor.CanChange)
+                    throw new ArgumentException("A gesture is under way or no actor is chosen.");
+                switch (which)
+                {
+                    case "bones": editor.ResetBones(); break;
+                    case "face": editor.ResetFace(); break;
+                    case "body": editor.ResetBody(); break;
+                    case "all": editor.ResetAll(); break;
+                    case "reference":
+                        if (!editor.CanResetToReference)
+                            throw new ArgumentException("The primary bone's partial has no reference pose, or no bone is selected.");
+                        editor.ResetToReference();
+                        break;
+                    default:
+                        throw new ArgumentException($"Unknown reset '{which}'.");
+                }
+                return editor.LastGesture;
+            }
+            case "undo":
+                return editor.Undo() ? "Undone." : "Nothing to undo, or a gesture is under way.";
+            case "redo":
+                return editor.Redo() ? "Redone." : "Nothing to redo, or a gesture is under way.";
+            default:
+                throw new ArgumentException($"Unknown action '{action}'.");
+        }
+    }
+
+    /// <summary>What the posing window and the overlay show now.</summary>
+    private JsonObject UiState(string? message)
+    {
+        var live = editor.Live();
+        var gizmo = editor.GizmoMatrix();
+        JsonArray? gizmoNow = null;
+        if (gizmo is { } matrix && live != null && GameCamera.Read() is { } camera)
+        {
+            var viewport = ImGui.GetMainViewport();
+            var toClip = PoseGizmo.World(live.Position, live.Rotation, live.Scale) * camera.View * camera.Projection;
+            if (PoseGizmo.Project(matrix.Translation, toClip, viewport.Pos, viewport.Size, out var screen))
+                gizmoNow = new JsonArray(Round(screen.X), Round(screen.Y));
+        }
+        var bone = editor.PrimaryBone;
+        JsonObject? primary = null;
+        if (bone != null)
+        {
+            var key = new BoneKey(editor.ActorIndex, SkeletonSlot.Body, bone.PartialIndex, bone.Name);
+            var stored = session.Edits.Get(key);
+            primary = new JsonObject
+            {
+                ["name"] = bone.Name,
+                ["readable"] = BoneNames.Readable(bone.Name),
+                ["partial"] = bone.PartialIndex,
+                ["shown"] = editor.PrimaryTransform() is { } shown ? Transform(shown) : null,
+                ["offset"] = new JsonObject
+                {
+                    ["position"] = Vector(stored.Position),
+                    ["rotationDegrees"] = Vector(BoneOffset.ToEuler(stored.Rotation)),
+                    ["scale"] = Vector(stored.Scale),
+                },
+                ["captured"] = editor.PrimaryCaptured,
+            };
+        }
+        var active = session.Gestures.Active;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["gposing"] = session.GPose.IsGPosing,
+            ["frame"] = session.Frame,
+            ["windowOpen"] = window.IsOpen,
+            ["actor"] = editor.Actor is { } actor ? new JsonObject { ["index"] = actor.ObjectIndex, ["name"] = actor.Name } : null,
+            ["selection"] = new JsonObject
+            {
+                ["bones"] = new JsonArray(editor.Selection.Bones.Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
+                ["primary"] = editor.Selection.Primary,
+                ["spansPartials"] = editor.SpansPartials,
+            },
+            ["primary"] = primary,
+            ["overlay"] = new JsonObject
+            {
+                ["mode"] = editor.OverlayMode.ToString(),
+                ["wanted"] = overlay.Wanted,
+                ["drawnFrame"] = overlay.DrawnFrame,
+                ["imguiFrame"] = ImGui.GetFrameCount(),
+                ["dotsShown"] = overlay.DotsShown,
+            },
+            ["gizmo"] = new JsonObject
+            {
+                ["operation"] = editor.Operation.ToString(),
+                ["axes"] = editor.Axes.ToString(),
+                ["axisFlip"] = editor.AllowAxisFlip,
+                ["drag"] = editor.Drag?.ToString(),
+                ["matrix"] = gizmo is { } now ? MatrixNode(now) : null,
+                ["screenNow"] = gizmoNow,
+                ["drawnMatrix"] = overlay.GizmoMatrix is { } drawn ? MatrixNode(drawn) : null,
+                ["drawnScreen"] = overlay.GizmoScreen is { } at ? new JsonArray(Round(at.X), Round(at.Y)) : null,
+            },
+            ["ballDragging"] = editor.BallDragging,
+            ["fieldEditing"] = editor.FieldEditing,
+            ["gesture"] = active == null ? null : new JsonObject
+            {
+                ["ours"] = editor.Editing,
+                ["partial"] = active.Key.Partial,
+                ["updates"] = active.Updates,
+                ["offsets"] = active.Offsets?.Count(offset => !offset.IsIdentity),
+            },
+            ["lastGesture"] = editor.LastGesture,
+            ["undo"] = editor.UndoCount,
+            ["redo"] = editor.RedoCount,
+            ["actorEdits"] = editor.ActorIndex >= 0 ? EditStore.ActorEdits(session.Edits.Snapshot, editor.ActorIndex).Length : 0,
+        };
+    }
+
+    /// <summary>The gizmo's matrix moved from <paramref name="current"/> by the turn, move and scale factor the arguments give.</summary>
+    private static Matrix4x4 Moved(Matrix4x4 current, JsonObject arguments)
+    {
+        if (!Matrix4x4.Decompose(current, out var scale, out var rotation, out var position))
+            throw new ArgumentException("The gizmo's matrix can't be taken apart.");
+        if (arguments["turn"] is JsonArray)
+        {
+            var turn = BoneOffset.FromEuler(Vector3Of(arguments, "turn"));
+            var space = String(arguments, "turn_space") ?? "bone";
+            rotation = space switch
+            {
+                "bone" => rotation * turn,
+                "model" => turn * rotation,
+                _ => throw new ArgumentException($"Unknown turn_space '{space}'."),
+            };
+        }
+        position += Vector3Of(arguments, "move");
+        if (arguments["scale"] is JsonArray)
+            scale *= Vector3Of(arguments, "scale");
+        return Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(NQuaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
+    }
+
+    private static Matrix4x4 MatrixOf(JsonArray values)
+    {
+        if (values.Count != 16)
+            throw new ArgumentException("matrix needs 16 numbers.");
+        var m = new float[16];
+        for (var i = 0; i < 16; i++)
+            m[i] = values[i]!.GetValue<float>();
+        return new Matrix4x4(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]);
+    }
+
+    private static JsonArray MatrixNode(Matrix4x4 m) => new(
+        Round(m.M11), Round(m.M12), Round(m.M13), Round(m.M14),
+        Round(m.M21), Round(m.M22), Round(m.M23), Round(m.M24),
+        Round(m.M31), Round(m.M32), Round(m.M33), Round(m.M34),
+        Round(m.M41), Round(m.M42), Round(m.M43), Round(m.M44));
+
+    /// <summary>The bone a UI action names, as the list shows it; with <paramref name="orPrimary"/> the primary bone when none is named.</summary>
+    private Bone BoneNamed(JsonObject arguments, bool orPrimary = false)
+    {
+        var name = String(arguments, "bone");
+        if (name == null)
+            return orPrimary && editor.PrimaryBone is { } primary ? primary : throw new ArgumentException("Name the bone.");
+        return editor.Actor?.Body.Model.FirstVisible(name) ?? throw new ArgumentException($"The actor's body has no shown bone {name}.");
+    }
+
+    private static int Axis(JsonObject arguments)
+    {
+        var axis = Int(arguments, "axis") ?? throw new ArgumentException("Give the axis (0 X, 1 Y, 2 Z).");
+        if ((uint)axis > 2)
+            throw new ArgumentException("The axis is 0, 1 or 2.");
+        return axis;
+    }
+
+    private static T Parse<T>(string text) where T : struct, Enum =>
+        Enum.TryParse<T>(text, true, out var value) && Enum.IsDefined(value) && !int.TryParse(text, out _)
+            ? value
+            : throw new ArgumentException($"Unknown value '{text}'.");
+
+    private static bool Bool(JsonObject arguments, string name)
+        => arguments[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+
+    private static float Float(JsonObject arguments, string name)
+        => arguments[name] is JsonValue value && value.TryGetValue<float>(out var number) ? number : throw new ArgumentException($"Give {name}.");
+}

@@ -9,6 +9,7 @@ using Dalamud.Plugin.Services;
 using InstantPose.Game;
 using InstantPose.Posing;
 using InstantPose.Camera;
+using InstantPose.Windows;
 
 namespace InstantPose.Testing;
 
@@ -19,7 +20,7 @@ namespace InstantPose.Testing;
 /// where the posing core lives. The edit and pose tools change only Instant Pose's own edit store, undo steps, pose
 /// captures and physics freeze. Follows Instant Edit's <c>Services/Testing/BridgeTools.cs</c>.
 /// </summary>
-internal sealed class BridgeTools : IDisposable
+internal sealed partial class BridgeTools : IDisposable
 {
     private const string Owner = "InstantPose";
 
@@ -29,16 +30,23 @@ internal sealed class BridgeTools : IDisposable
     private readonly IFramework framework;
     private readonly IPluginLog log;
     private readonly PoseSession session;
+    private readonly PoseEditor editor;
+    private readonly PosingWindow window;
+    private readonly PosingOverlay overlay;
     private readonly ICallGateProvider<string, string, string> invoke;
     private readonly ICallGateSubscriber<object> ready;
     private readonly Dictionary<string, Func<JsonObject, JsonNode?>> tools;
 
-    public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, PoseSession session)
+    public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, PoseSession session, PoseEditor editor, PosingWindow window,
+        PosingOverlay overlay)
     {
         this.pi = pi;
         this.framework = framework;
         this.log = log;
         this.session = session;
+        this.editor = editor;
+        this.window = window;
+        this.overlay = overlay;
         tools = new Dictionary<string, Func<JsonObject, JsonNode?>>(StringComparer.Ordinal)
         {
             ["instantpose_state"] = arguments => framework.RunOnFrameworkThread(State).GetAwaiter().GetResult(),
@@ -46,6 +54,7 @@ internal sealed class BridgeTools : IDisposable
             ["instantpose_edit"] = arguments => framework.RunOnFrameworkThread(() => Edit(arguments)).GetAwaiter().GetResult(),
             // Waits for frames between its steps, so it hops to the framework thread itself.
             ["instantpose_pose"] = Pose,
+            ["instantpose_ui"] = UiTool,
         };
 
         invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
@@ -89,7 +98,35 @@ internal sealed class BridgeTools : IDisposable
               "bone": { "type": "string", "description": "The bone's name, such as j_kubi. Needed by update and read." },
               "reset": { "type": "boolean", "description": "update: put the bone at its reference (rest) local transform first. Default false." },
               "rotation": { "type": "array", "items": { "type": "number" }, "description": "update: turn in degrees [x pitch, y yaw, z roll], in model space, since the gesture began." },
-              "position": { "type": "array", "items": { "type": "number" }, "description": "update: move [x, y, z] in model space, since the gesture began." } } } }
+              "position": { "type": "array", "items": { "type": "number" }, "description": "update: move [x, y, z] in model space, since the gesture began." } } } },
+          { "name": "instantpose_ui",
+            "description": "Drives the posing window and the overlay through the same handlers the mouse uses, and reports their state. Every call opens the posing window. actor picks the GPose actor; click clicks a bone as in the list or on the character (ctrl, shift); select sets the selection by names; siblings and descendants select those of a bone (default the primary), add keeps the selection; clear_selection empties it. overlay sets the dots mode; gizmo sets the operation, the axes (bone = ImGuizmo local, character = world) and axis flip. drag_begin starts a gizmo drag from the gizmo's matrix now, drag_step moves it (matrix: 16 numbers M11..M44 in model space; or turn in degrees about the bone's axes (turn_space bone) or the character's (model), move in model space, scale as a factor, each relative to where the drag has the gizmo now) through the exact function the ImGuizmo handler calls, drag_end ends it (one undo step). ball turns a ring (axis 0 X, 1 Y, 2 Z of the ball's frame) by degrees in steps as one drag; wheel turns it by notches (fine: Shift). field types a value into position, rotation (degrees) or scale as the value fields do. reset drops edits (bones = selected, face, body, all) or puts the selected bones at the reference pose (reference). undo and redo. Begin-type actions wait for the writer to copy the primary bone's partial. Replies with the selection, the overlay, the gizmo (matrix, centre on screen at the last overlay draw and now), the gesture and the primary bone's transform as the game shows it with its stored offset.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "open", "close", "actor", "click", "select", "siblings", "descendants", "clear_selection", "overlay", "gizmo", "drag_begin", "drag_step", "drag_end", "ball", "wheel", "field", "reset", "undo", "redo"], "description": "Default state." },
+              "index": { "type": "integer", "description": "actor: the object index." },
+              "bone": { "type": "string", "description": "click, siblings, descendants: the bone's name." },
+              "bones": { "type": "array", "items": { "type": "string" }, "description": "select: bone names." },
+              "primary": { "type": "string", "description": "select: the primary bone. Default the first." },
+              "ctrl": { "type": "boolean", "description": "click: Ctrl held." },
+              "shift": { "type": "boolean", "description": "click: Shift held." },
+              "add": { "type": "boolean", "description": "select, siblings, descendants: add to the selection." },
+              "mode": { "type": "string", "enum": ["off", "selected", "all"], "description": "overlay." },
+              "operation": { "type": "string", "enum": ["translate", "rotate", "scale", "universal"], "description": "gizmo." },
+              "axes": { "type": "string", "enum": ["bone", "character"], "description": "gizmo: also the ball's frame." },
+              "axis_flip": { "type": "boolean", "description": "gizmo." },
+              "matrix": { "type": "array", "items": { "type": "number" }, "description": "drag_step: the gizmo's new model-space matrix, 16 numbers row by row." },
+              "turn": { "type": "array", "items": { "type": "number" }, "description": "drag_step: degrees [x, y, z]." },
+              "turn_space": { "type": "string", "enum": ["bone", "model"], "description": "drag_step: whose axes turn uses. Default bone." },
+              "move": { "type": "array", "items": { "type": "number" }, "description": "drag_step: model-space move [x, y, z]." },
+              "scale": { "type": "array", "items": { "type": "number" }, "description": "drag_step: scale factor [x, y, z]." },
+              "axis": { "type": "integer", "description": "ball, wheel: 0 X, 1 Y, 2 Z." },
+              "degrees": { "type": "number", "description": "ball: the whole turn." },
+              "steps": { "type": "integer", "description": "ball: drag steps. Default 1." },
+              "notches": { "type": "number", "description": "wheel: wheel notches." },
+              "fine": { "type": "boolean", "description": "wheel: Shift held." },
+              "field": { "type": "string", "enum": ["position", "rotation", "scale"], "description": "field." },
+              "value": { "type": "array", "items": { "type": "number" }, "description": "field: the three values typed." },
+              "which": { "type": "string", "enum": ["bones", "face", "body", "all", "reference"], "description": "reset." } } } }
         ]
         """;
 

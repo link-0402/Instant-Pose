@@ -35,6 +35,15 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   Dawntrail face marker bones, in `InstantPose/Posing/ActorPose.cs` and `InstantPose/Posing/SkeletonFlags.cs`.
 - `Game/Posing/Skeletons/Bone.cs` (`IsFaceBone`): the face as `j_kao` and every bone below it, in
   `InstantPose/Posing/PoseTargets.cs`.
+- `UI/Windows/Specialized/PosingOverlayWindow.cs` (`DrawGizmo`, lines 543 to 715): feeding the dragged matrix back to
+  ImGuizmo while a drag lasts, a drag's change measured from where it began, and the same change made to every
+  selected bone in its own frame, in `InstantPose/Windows/PosingOverlay.cs`, `InstantPose/Windows/PoseEditor.cs` and
+  `InstantPose/Posing/PoseChange.cs`. `Game/Posing/PosingService.cs`: the gizmo's operations (translate, rotate,
+  scale, universal) and its local and world modes, in `InstantPose/Windows/BoneOverlayModes.cs`.
+- `UI/Controls/Editors/PosingTransformEditor.cs`: value fields that edit the bone through the same path as the gizmo,
+  one undo step when the field is let go, in `InstantPose/Windows/PosingWindow.cs`.
+- `Config/PosingConfiguration.cs`: the gizmo axis flip setting (on by default) and rotate as the first operation, in
+  `InstantPose/Configuration.cs`.
 
 # Anamnesis
 
@@ -80,7 +89,16 @@ Paths are relative to its `Ktisis/` folder.
 Instant Edit is by the same author, GPL-3.0; these files are copied from revision `f0de8cf7`. Paths are relative to
 its `Dalamud-Plugin/` folder.
 
-- `Ui/Pose/GameCamera.cs` and part of `Ui/Pose/PoseGizmo.cs`, in `InstantPose/Camera/`.
+- `Ui/Pose/GameCamera.cs` and `Ui/Pose/PoseGizmo.cs`, in `InstantPose/Camera/`; the camera's view rotation from
+  `Ui/Timeline/BoneEditor.cs`, in `InstantPose/Camera/GameCamera.cs`.
+- `Ui/Pose/RotationBall.cs`, in `InstantPose/Windows/RotationBall.cs` and `InstantPose/Camera/BallTurns.cs`.
+- `Ui/Pose/BoneOverlayModes.cs` (without the onion skins), in `InstantPose/Windows/BoneOverlayModes.cs`.
+- `Ui/Timeline/ShortcutKeys.cs` (without the key bindings), in `InstantPose/Windows/ShortcutKeys.cs`.
+- `Ui/BonesOverlay.cs`, with the dots, their lines and the gizmo after `Ui/Timeline/TimelineWorkspace.Overlay.cs`, in
+  `InstantPose/Windows/PosingOverlay.cs`.
+- The Bones window's layout (`Ui/BonesWindow.cs`, `Ui/Timeline/BonesPanel.cs`, `Ui/Timeline/BoneEditor.cs`) and the click
+  rules of `Ui/Timeline/BonePosing.cs` (`ClickBone`, `IsBelow`), in `InstantPose/Windows/PosingWindow.cs` and
+  `InstantPose/Posing/BoneTree.cs`.
 - The live pose read in `Services/Animations/Preview/ActorPose.cs`, in `InstantPose/Posing/SkeletonReader.cs`.
 - The XIV Bridge tool registration in `Services/Testing/BridgeTools.cs`, in `InstantPose/Testing/BridgeTools.cs`.
 - `Models/AnimationEdit.cs` (`SkeletonDescription`, `SkeletonBone`, `BoneTransform`, without the fingerprint, float
@@ -96,6 +114,8 @@ its `Dalamud-Plugin/` folder.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
-`73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` with the camera's
-projection from `Game/Camera/CameraExtensions.cs`. `GameCamera` and `PoseGizmo` carry that projection. The body part
+`73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` (the dots and the gizmo)
+with the camera's projection from `Game/Camera/CameraExtensions.cs`, and the rotation ball from
+`UI/Controls/Stateless/ImBrio.Gizmo.cs` (`DrawRotation`). `GameCamera`, `PoseGizmo` and `PosingOverlay` carry the
+overlay and the projection, `RotationBall` and `BallTurns` the ball. The body part
 names in `BoneNames` come from that Brio revision's `Resources/Embedded/Language/en.json`, as they do in Instant Edit.

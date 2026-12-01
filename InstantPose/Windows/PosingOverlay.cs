@@ -1,0 +1,301 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Bindings.ImGuizmo;
+using Dalamud.Interface.Windowing;
+using InstantPose.Camera;
+using InstantPose.Posing;
+using LinkUi;
+
+namespace InstantPose.Windows;
+
+/// <summary>
+/// The bones on the posed character: a window over the whole game screen, kept behind every other window, where the
+/// chosen actor's bones show as dots joined to their parents and the gizmo sits on the primary bone while the posing window
+/// is open. It takes no input itself, so it never covers the game or other windows; the dots and the gizmo read the mouse
+/// on their own, and only a gizmo drag makes it take the mouse. Copied from Instant Edit's <c>Ui/BonesOverlay.cs</c>,
+/// with the dots and the gizmo after its <c>Ui/Timeline/TimelineWorkspace.Overlay.cs</c> (from Brio's posing overlay,
+/// GPL-3.0, see THIRD-PARTY-NOTICES.md). Dots and gizmo stand where the game shows the bones this frame, after
+/// Customize+; a drag sends only its change since it began (<see cref="PoseEditor.GizmoStep"/>).
+/// </summary>
+internal sealed class PosingOverlay : Window
+{
+    private const ImGuiWindowFlags Still = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings |
+        ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoInputs;
+
+    // Instant Pose's own ImGuizmo id, so its gizmo state never mixes with another plugin's.
+    private const int GizmoId = 0x1B05;
+    private const int NoGizmoId = -1;
+
+    private readonly PosingWindow window;
+    private readonly PoseEditor editor;
+    private readonly ShortcutKeys keys;
+
+    // The dots, one per shown bone of the body slot, made again when its partials change.
+    private Skeleton? dotModel;
+    private PartialSkeleton?[] dotParts = [];
+    private Bone[] dotBones = [];
+    private int[] dotParent = [];
+    private Vector2[] dotAt = [];
+    private bool[] dotShown = [];
+    private bool gizmoOver;
+
+    public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys)
+        : base("##InstantPoseOverlay", Still, true)
+    {
+        this.window = window;
+        this.editor = editor;
+        this.keys = keys;
+        // Always open; whether it draws is the posing window's call.
+        IsOpen = true;
+        RespectCloseHotkey = false;
+        AllowPinning = false;
+        AllowClickthrough = false;
+        AllowBackgroundBlur = false;
+        DisableWindowSounds = true;
+        DisableFadeInFadeOut = true;
+        InhibitAtkCollision = false;
+    }
+
+    /// <summary>Whether the overlay draws: the posing window open, in GPose, with bones to show.</summary>
+    public bool Wanted => window.IsOpen && editor.Session.GPose.IsGPosing && editor.OverlayMode != BoneOverlayMode.Off;
+
+    /// <summary>How many dots the last draw showed.</summary>
+    public int DotsShown { get; private set; }
+
+    /// <summary>The ImGui frame of the last draw, -1 before the first.</summary>
+    public int DrawnFrame { get; private set; } = -1;
+
+    /// <summary>The gizmo's matrix (model space) and its centre on the screen at the last draw; null when it didn't draw.</summary>
+    public Matrix4x4? GizmoMatrix { get; private set; }
+
+    public Vector2? GizmoScreen { get; private set; }
+
+    public override bool DrawConditions()
+    {
+        // A drag the overlay no longer draws ends here, even while the posing window doesn't draw.
+        CheckGizmo();
+        return Wanted;
+    }
+
+    public override void PreDraw()
+    {
+        var viewport = ImGui.GetMainViewport();
+        ImGui.SetNextWindowPos(viewport.Pos);
+        ImGui.SetNextWindowSize(viewport.Size);
+        // While the gizmo is dragged the window takes the mouse, so the game's camera stays put.
+        Flags = editor.Drag == DragSource.Mouse ? Still & ~ImGuiWindowFlags.NoInputs : Still;
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+    }
+
+    public override void PostDraw() => ImGui.PopStyleVar(2);
+
+    public override void Draw()
+    {
+        // Behind every other window, the posing window included.
+        ImGuiP.BringWindowToDisplayBack(ImGuiP.GetCurrentWindow());
+        DrawnFrame = ImGui.GetFrameCount();
+        DotsShown = 0;
+        GizmoMatrix = null;
+        GizmoScreen = null;
+        editor.Refresh();
+        if (editor.Actor == null || editor.Live() is not { } live || GameCamera.Read() is not { } camera)
+        {
+            EndMouseDrag();
+            return;
+        }
+        var viewport = ImGui.GetMainViewport();
+        var modelView = PoseGizmo.World(live.Position, live.Rotation, live.Scale) * camera.View;
+        var toClip = modelView * camera.Projection;
+        BuildDots(live.Model!);
+
+        var mode = editor.OverlayMode;
+        for (var i = 0; i < dotBones.Length; i++)
+        {
+            var bone = dotBones[i];
+            dotShown[i] = BoneOverlayModes.Dot(mode, editor.Selection.Contains(bone.Name)) && live.TryGet(bone, out var transform) &&
+                          PoseGizmo.Project(transform.Position, toClip, viewport.Pos, viewport.Size, out dotAt[i]);
+            if (dotShown[i])
+                DotsShown++;
+        }
+
+        // A dot takes the mouse when no window, field, popup, drag or the gizmo (as of last frame) has it.
+        var hover = -1;
+        if (editor.Drag == null && !gizmoOver && !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
+            !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) &&
+            (!ImGui.IsAnyMouseDown() || ImGui.IsMouseClicked(ImGuiMouseButton.Left)))
+            hover = BoneOverlayModes.Nearest(dotAt, dotShown, ImGui.GetMousePos(), Scaled(10));
+        // The dots first, so the gizmo draws over them.
+        DrawDots(hover);
+        DrawGizmo(modelView, camera.Projection, toClip, viewport);
+
+        // The mouse reached the gizmo this frame: it takes the click.
+        if (hover < 0 || gizmoOver)
+            return;
+        // The game must not take the click as well.
+        ImGui.SetNextFrameWantCaptureMouse(true);
+        var hovered = dotBones[hover];
+        ImGui.SetTooltip($"{BoneNames.Readable(hovered.Name)}\n{hovered.Name}");
+        if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            editor.Click(hovered, keys.Ctrl, keys.Shift);
+    }
+
+    /// <summary>The shown bones of every partial, each with the nearest shown bone above it (a face's under the body's head).</summary>
+    private void BuildDots(Skeleton model)
+    {
+        var same = model == dotModel && dotParts.Length == model.Partials.Count;
+        for (var p = 0; same && p < dotParts.Length; p++)
+            same = dotParts[p] == model.Partials[p];
+        if (same)
+            return;
+        dotModel = model;
+        dotParts = [.. model.Partials];
+        var bones = new List<Bone>();
+        foreach (var partial in model.Partials)
+            if (partial != null)
+                bones.AddRange(partial.Bones.Where(bone => !bone.IsHidden));
+        dotBones = [.. bones];
+        var at = new Dictionary<Bone, int>(dotBones.Length);
+        for (var i = 0; i < dotBones.Length; i++)
+            at[dotBones[i]] = i;
+        dotParent = Array.ConvertAll(dotBones, bone => BoneTree.VisibleParent(bone) is { } parent && at.TryGetValue(parent, out var index) ? index : -1);
+        dotAt = new Vector2[dotBones.Length];
+        dotShown = new bool[dotBones.Length];
+    }
+
+    /// <summary>The dots and the lines joining each to the nearest dot above it: lit below the primary bone, selected dots filled, edited ones ringed.</summary>
+    private void DrawDots(int hover)
+    {
+        var p = Theme.Current.Palette;
+        var drawList = ImGui.GetWindowDrawList();
+        var radius = Scaled(5);
+        var shadow = ImGui.GetColorU32(new Vector4(0, 0, 0, .5f));
+        var lineColour = ImGui.GetColorU32(p.Muted with { W = .7f });
+        var litColour = ImGui.GetColorU32(p.Accent with { W = .9f });
+        var primary = editor.PrimaryBone;
+        for (var i = 0; i < dotBones.Length; i++)
+        {
+            if (!dotShown[i])
+                continue;
+            var above = dotParent[i];
+            while (above >= 0 && !dotShown[above])
+                above = dotParent[above];
+            if (above < 0)
+                continue;
+            var along = dotAt[above] - dotAt[i];
+            if (along.LengthSquared() <= radius * radius * 4)
+                continue;
+            var step = Vector2.Normalize(along) * radius;
+            // A lit line: the bone moves with the primary bone.
+            var lit = BoneTree.IsBelow(dotBones[i], primary);
+            drawList.AddLine(dotAt[i] + step, dotAt[above] - step, shadow, Scaled(lit ? 4 : 3));
+            drawList.AddLine(dotAt[i] + step, dotAt[above] - step, lit ? litColour : lineColour, Scaled(lit ? 2 : 1.5f));
+        }
+        for (var i = 0; i < dotBones.Length; i++)
+        {
+            if (!dotShown[i])
+                continue;
+            var bone = dotBones[i];
+            var at = dotAt[i];
+            var edited = editor.IsEdited(bone);
+            var fill = ImGui.GetColorU32(editor.Selection.Contains(bone.Name) ? p.Accent with { W = .9f } : p.Panel with { W = .75f });
+            drawList.AddCircleFilled(at, radius + Scaled(1.5f), shadow);
+            drawList.AddCircleFilled(at, radius, fill);
+            drawList.AddCircle(at, radius, ImGui.GetColorU32(edited ? p.Info : p.Text with { W = .8f }), 0, Scaled(edited ? 2.5f : 1.5f));
+            if (bone == primary)
+                drawList.AddCircle(at, radius + Scaled(3), ImGui.GetColorU32(p.Accent), 0, Scaled(1.5f));
+            if (i == hover)
+                drawList.AddCircle(at, radius + Scaled(1), ImGui.GetColorU32(p.Text), 0, Scaled(1.5f));
+        }
+    }
+
+    /// <summary>
+    /// The gizmo on the primary bone, in the character's model space: its own axes are the bone's, its world axes the
+    /// character's. A drag begins a gesture on the first frame ImGuizmo uses it and sends the change from where it began
+    /// each frame it moves (Brio feeds the moved matrix back in, as <see cref="PoseEditor.GizmoMatrix"/> does); letting go
+    /// ends it as one undo step. While the mouse is over its handles it takes the click, and the dots under it don't.
+    /// </summary>
+    private void DrawGizmo(Matrix4x4 modelView, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
+    {
+        gizmoOver = false;
+        if (editor.GizmoMatrix() is not { } matrix)
+        {
+            EndMouseDrag();
+            return;
+        }
+        var before = matrix;
+        var view = modelView;
+        var chosen = editor.Operation;
+        var operation = chosen switch
+        {
+            GizmoOperation.Translate => ImGuizmoOperation.Translate,
+            GizmoOperation.Scale => ImGuizmoOperation.Scale,
+            GizmoOperation.Universal => ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate,
+            _ => ImGuizmoOperation.Rotate,
+        };
+        // ImGuizmo scales only along the bone's own axes.
+        var mode = chosen == GizmoOperation.Scale || editor.Axes == GizmoAxes.Bone ? ImGuizmoMode.Local : ImGuizmoMode.World;
+        // Another edit under way (the ball, a field, a Bridge drag) keeps the gizmo still.
+        var free = editor.Drag == DragSource.Mouse || editor.Session.Gestures.Active == null;
+
+        ImGuizmo.SetID(GizmoId);
+        ImGuizmo.BeginFrame();
+        ImGuizmo.SetDrawlist();
+        ImGuizmo.SetRect(viewport.Pos.X, viewport.Pos.Y, viewport.Size.X, viewport.Size.Y);
+        ImGuizmo.SetOrthographic(false);
+        ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
+        ImGuizmo.Enable(free);
+        var moved = ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix);
+        var dragging = ImGuizmo.IsUsing();
+        var over = ImGuizmo.IsOver();
+        ImGuizmo.Enable(true);
+        ImGuizmo.AllowAxisFlip(true);
+        ImGuizmo.SetID(NoGizmoId);
+        gizmoOver = over;
+        GizmoMatrix = before;
+        if (PoseGizmo.Project(before.Translation, toClip, viewport.Pos, viewport.Size, out var centre))
+            GizmoScreen = centre;
+
+        // The game must not turn its camera with the drag.
+        if (dragging || over)
+            ImGui.SetNextFrameWantCaptureMouse(true);
+        if (dragging && free && editor.Drag == null && !editor.GizmoBegin(before, DragSource.Mouse))
+        {
+            // No gesture could begin (the pose isn't copied yet): ImGuizmo lets go too, so the drag doesn't go on unseen.
+            Abandon();
+            return;
+        }
+        if (editor.Drag != DragSource.Mouse)
+            return;
+        if (!dragging)
+            editor.GizmoEnd();
+        else if (moved || matrix != before)
+            editor.GizmoStep(matrix);
+    }
+
+    /// <summary>Ends a mouse drag whose gizmo went away under the mouse, and ImGuizmo's with it so it can't go on later.</summary>
+    private void EndMouseDrag()
+    {
+        if (editor.Drag != DragSource.Mouse)
+            return;
+        editor.GizmoEnd();
+        Abandon();
+    }
+
+    /// <summary>Ends a drag whose overlay stopped drawing: GPose ended, the window closed or the overlay was switched off.</summary>
+    private void CheckGizmo()
+    {
+        if (!Wanted)
+            EndMouseDrag();
+    }
+
+    private static void Abandon()
+    {
+        ImGuizmo.SetID(GizmoId);
+        ImGuizmo.Enable(false);
+        ImGuizmo.Enable(true);
+        ImGuizmo.SetID(NoGizmoId);
+    }
+
+    private static float Scaled(float value) => value * Theme.Current.Metrics.Scale;
+}

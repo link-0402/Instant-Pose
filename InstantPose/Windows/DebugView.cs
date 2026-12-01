@@ -1,6 +1,5 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
 using InstantPose.Game;
 using InstantPose.Posing;
 using InstantPose.Camera;
@@ -9,11 +8,11 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The main Instant Pose window. For now a debug view of the posing core: GPose state, every hook and what its detour
+/// The posing window's Debug tab, the debug view of the posing core from P0: GPose state, every hook and what its detour
 /// saw, the tracked actors, the selected actor's skeletons and partials, and a camera check that marks its root bone on
 /// the screen. It draws only the session's managed snapshots, apart from reading the camera.
 /// </summary>
-internal sealed class MainWindow : ToolWindow
+internal sealed class DebugView
 {
     private static readonly string[] PartialIndexText = Enumerable.Range(0, 64).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
 
@@ -25,32 +24,8 @@ internal sealed class MainWindow : ToolWindow
     private int shownActorCount = -1;
     private string actorCountText = string.Empty;
 
-    public MainWindow()
-        : base("Instant Pose###instantpose-main")
+    public void Draw(PoseSession session)
     {
-        Size = new Vector2(520, 640);
-        SizeCondition = ImGuiCond.FirstUseEver;
-    }
-
-    /// <summary>The posing core, once it has started.</summary>
-    public PoseSession? Session { get; set; }
-
-    /// <summary>Why the posing core didn't start, if it didn't.</summary>
-    public string? StartError { get; set; }
-
-    protected override void DrawContent()
-    {
-        if (StartError != null)
-        {
-            Ui.Banner("start-error", Severity.Error, StartError);
-            return;
-        }
-        var session = Session;
-        if (session == null)
-        {
-            Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
-            return;
-        }
         DrawGPose(session);
         ImGui.Spacing();
         DrawHooks(session);

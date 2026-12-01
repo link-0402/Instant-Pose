@@ -1,0 +1,98 @@
+using System.Numerics;
+using InstantPose.Camera;
+
+namespace InstantPose.Posing;
+
+/// <summary>
+/// What a drag, a ball turn or a typed value has done since its gesture began, in the character's model space: a turn
+/// made on the left of the primary bone's rotation, a move added to its position, and a scale factor along its own axes.
+/// Every tool sends the whole change since it began (<see cref="PoseGestures"/>), built from where its own values stood
+/// then (the gizmo's matrix, the fields), never a place on screen as a target: Customize+ scales bones after the writer,
+/// so the pose the game shows isn't the pose the edits are made on (p1-map section 5). No game access: the offline tests
+/// compile this file.
+/// </summary>
+internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector3 Scale)
+{
+    /// <summary>A scale factor within this of 1 on every axis is float noise.</summary>
+    public const float ScaleNoise = 1e-5f;
+
+    public static PoseChange None { get; } = new(Quaternion.Identity, Vector3.Zero, Vector3.One);
+
+    public bool Turns => new Vector3(Turn.X, Turn.Y, Turn.Z).LengthSquared() >= OffsetConverter.TurnNoise;
+
+    public bool Moves => MathF.Abs(Move.X) > OffsetConverter.Noise || MathF.Abs(Move.Y) > OffsetConverter.Noise || MathF.Abs(Move.Z) > OffsetConverter.Noise;
+
+    public bool Scales => MathF.Abs(Scale.X - 1) > ScaleNoise || MathF.Abs(Scale.Y - 1) > ScaleNoise || MathF.Abs(Scale.Z - 1) > ScaleNoise;
+
+    public bool IsNone => !Turns && !Moves && !Scales;
+
+    /// <summary>The change from the gizmo's matrix when the drag began to its matrix now, both in model space.</summary>
+    public static PoseChange Between(Matrix4x4 start, Matrix4x4 now)
+    {
+        var (turn, move) = PoseGizmo.Delta(start, now);
+        return new PoseChange(turn, move, Divide(PoseGizmo.Scale(now), PoseGizmo.Scale(start)));
+    }
+
+    /// <summary>
+    /// The change the value fields ask for: the bone stood at <paramref name="start"/> (its rotation shown as
+    /// <paramref name="startEuler"/>, <see cref="BoneOffset.ToEuler"/>) when the field was taken, and the fields now read
+    /// <paramref name="position"/>, <paramref name="euler"/> and <paramref name="scale"/>, all in model space.
+    /// </summary>
+    public static PoseChange FromFields(MotionTransform start, Vector3 startEuler, Vector3 position, Vector3 euler, Vector3 scale)
+    {
+        // From the angles shown, not the rotation read: unchanged angles then make no turn at all.
+        var turn = Quaternion.Normalize(BoneOffset.FromEuler(euler) * Quaternion.Inverse(BoneOffset.FromEuler(startEuler)));
+        return new PoseChange(turn, position - start.Position, Divide(scale, start.Scale));
+    }
+
+    /// <summary>Only the parts a gizmo operation makes: a turning gizmo's matrix can pick up scale noise, a scaling one turn noise.</summary>
+    public PoseChange Keep(bool turn, bool move, bool scale) =>
+        new(turn ? Turn : Quaternion.Identity, move ? Move : Vector3.Zero, scale ? Scale : Vector3.One);
+
+    /// <summary>This change as the frames under <paramref name="rootTurn"/> see it (<see cref="PoseGizmo.Into"/>); the scale is along the bone's axes either way.</summary>
+    public PoseChange Into(Quaternion rootTurn)
+    {
+        var (turn, move) = PoseGizmo.Into(rootTurn, Turn, Move);
+        return this with { Turn = turn, Move = move };
+    }
+
+    /// <summary>
+    /// <paramref name="pose"/> with the change made to <paramref name="bones"/> (indices in the partial, the primary among
+    /// them), Brio's rule for several bones (<c>PosingOverlayWindow.cs</c>, multi-select): each bone turns in its own frame
+    /// as the primary bone turns in its own, takes the same move in model space and is scaled by the same factor along its
+    /// own axes. Bones go parents first, each on the pose its parents' changes left, so a selected child takes its own
+    /// change on top of its parent's, as Brio's propagation gives it. A part that doesn't change is left out, so a change
+    /// of nothing hands back <paramref name="pose"/> as it was.
+    /// </summary>
+    public static MotionTransform[] Apply(PartialSkeleton partial, MotionTransform[] pose, int primary, IReadOnlyList<int> bones, PoseChange change)
+    {
+        var turns = change.Turns;
+        var moves = change.Moves;
+        var scales = change.Scales;
+        var target = pose;
+        if (!turns && !moves && !scales)
+            return target;
+        // The primary bone's turn in its own frame: made on the right of its rotation, it is the turn made on the left.
+        var primaryRotation = Quaternion.Normalize(pose[primary].Rotation);
+        var own = Quaternion.Normalize(Quaternion.Inverse(primaryRotation) * change.Turn * primaryRotation);
+        IEnumerable<int> order = bones.Count > 0 ? bones.Order() : [primary];
+        foreach (var bone in order)
+        {
+            if (turns)
+            {
+                var rotation = Quaternion.Normalize(target[bone].Rotation);
+                target = PoseTargets.Turned(partial, target, bone, Quaternion.Normalize(rotation * own * Quaternion.Inverse(rotation)));
+            }
+            if (moves)
+                target = PoseTargets.Moved(partial, target, bone, change.Move);
+            if (scales)
+                target = PoseTargets.Scaled(target, bone, change.Scale);
+        }
+        return target;
+    }
+
+    private static Vector3 Divide(Vector3 value, Vector3 by) => new(
+        MathF.Abs(by.X) < 1e-6f ? 1 : value.X / by.X,
+        MathF.Abs(by.Y) < 1e-6f ? 1 : value.Y / by.Y,
+        MathF.Abs(by.Z) < 1e-6f ? 1 : value.Z / by.Z);
+}

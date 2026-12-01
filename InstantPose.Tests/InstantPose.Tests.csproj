@@ -34,6 +34,10 @@
     <Compile Include="..\InstantPose\Posing\PoseGestures.cs" Link="Plugin\PoseGestures.cs" />
     <Compile Include="..\InstantPose\Posing\PoseTargets.cs" Link="Plugin\PoseTargets.cs" />
     <Compile Include="..\InstantPose\Posing\PoseSelection.cs" Link="Plugin\PoseSelection.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseChange.cs" Link="Plugin\PoseChange.cs" />
+    <Compile Include="..\InstantPose\Posing\BoneTree.cs" Link="Plugin\BoneTree.cs" />
+    <Compile Include="..\InstantPose\Camera\BallTurns.cs" Link="Plugin\BallTurns.cs" />
+    <Compile Include="..\InstantPose\Windows\BoneOverlayModes.cs" Link="Plugin\BoneOverlayModes.cs" />
   </ItemGroup>
 
 </Project>

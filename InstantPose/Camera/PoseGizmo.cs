@@ -3,16 +3,21 @@ using System.Numerics;
 namespace InstantPose.Camera;
 
 /// <summary>
-/// The math between the game's camera and the posed character, free of the game and ImGui: the character's place in
-/// the world, where a point of the world lands on the screen, and the camera's projection made usable for ImGuizmo.
-/// Copied from Instant Edit (<c>Ui/Pose/PoseGizmo.cs</c>, only what <see cref="GameCamera"/> and the debug view use),
-/// adapted there from Brio's posing overlay (GPL-3.0). No game access: the offline tests compile this file.
+/// The math between the game's camera, the posed character and the gizmo on it, free of the game and ImGui: the
+/// character's place in the world, where a point of the world lands on the screen, the camera's projection made usable
+/// for ImGuizmo, and the turn, move and scale a gizmo drag makes. The gizmo works in the character's model space, so its
+/// world axes are the character's. Copied from Instant Edit (<c>Ui/Pose/PoseGizmo.cs</c>), adapted there from Brio's
+/// posing overlay (GPL-3.0), with <see cref="Scale"/> added. No game access: the offline tests compile this file.
 /// </summary>
 internal static class PoseGizmo
 {
     /// <summary>The character's model space to the world, as the game places its skeleton: scaled, turned, then moved.</summary>
     public static Matrix4x4 World(Vector3 position, Quaternion rotation, Vector3 scale) =>
         Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
+
+    /// <summary>A bone's gizmo in model space: turned and placed like the bone, unscaled.</summary>
+    public static Matrix4x4 Bone(Vector3 position, Quaternion rotation) =>
+        Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
 
     /// <summary>
     /// The camera's projection with an ordinary depth range for ImGuizmo. The game's runs reversed toward
@@ -40,4 +45,45 @@ internal static class PoseGizmo
         screen = origin + new Vector2((clip.X / clip.W + 1) * .5f * size.X, (1 - clip.Y / clip.W) * .5f * size.Y);
         return true;
     }
+
+    /// <summary>
+    /// The turn and the move from <paramref name="before"/> to <paramref name="after"/>, two gizmo matrices in
+    /// model space: as the character sees them, the turn made on the left of the rotation and the move added.
+    /// </summary>
+    public static (Quaternion Turn, Vector3 Move) Delta(Matrix4x4 before, Matrix4x4 after)
+    {
+        var turn = Quaternion.Normalize(Rotation(after) * Quaternion.Inverse(Rotation(before)));
+        // One of the two signs of the same turn, kept the same for every drag.
+        if (turn.W < 0)
+            turn = Quaternion.Negate(turn);
+        return (turn, after.Translation - before.Translation);
+    }
+
+    /// <summary>
+    /// The turn from a face's frames to the character's. A face's frames stand on its skeleton's own head at rest
+    /// (<paramref name="framed"/>, the root's rotation there), while the body turns the head the game shows (<paramref name="shown"/>).
+    /// </summary>
+    public static Quaternion RootTurn(Quaternion shown, Quaternion framed) =>
+        Quaternion.Normalize(Quaternion.Normalize(shown) * Quaternion.Inverse(Quaternion.Normalize(framed)));
+
+    /// <summary>
+    /// A <paramref name="turn"/> and a <paramref name="move"/> in character space, as the frames under <paramref name="rootTurn"/>
+    /// (<see cref="RootTurn"/>) see them; unchanged where there is none.
+    /// </summary>
+    public static (Quaternion Turn, Vector3 Move) Into(Quaternion rootTurn, Quaternion turn, Vector3 move)
+    {
+        if (rootTurn.IsIdentity)
+            return (turn, move);
+        rootTurn = Quaternion.Normalize(rootTurn);
+        var back = Quaternion.Inverse(rootTurn);
+        return (Quaternion.Normalize(back * turn * rootTurn), Vector3.Transform(move, back));
+    }
+
+    /// <summary>The rotation of a gizmo matrix, any scale taken out.</summary>
+    public static Quaternion Rotation(Matrix4x4 matrix) =>
+        Matrix4x4.Decompose(matrix, out _, out var rotation, out _) ? Quaternion.Normalize(rotation) : Quaternion.Identity;
+
+    /// <summary>The scale of a gizmo matrix along its own axes; one where it can't be taken apart.</summary>
+    public static Vector3 Scale(Matrix4x4 matrix) =>
+        Matrix4x4.Decompose(matrix, out var scale, out _, out _) ? scale : Vector3.One;
 }

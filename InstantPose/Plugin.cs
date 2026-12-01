@@ -11,7 +11,7 @@ using LinkUi;
 
 namespace InstantPose;
 
-/// <summary>Instant Pose: the plugin entry, which sets up the LinkUi host, the main window and the posing core.</summary>
+/// <summary>Instant Pose: the plugin entry, which sets up the LinkUi host, the posing window, its overlay and the posing core.</summary>
 public sealed class Plugin : IDalamudPlugin
 {
     private const string Command = "/ipose";
@@ -29,15 +29,18 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IPluginLog log;
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
-    private readonly MainWindow mainWindow;
-    private readonly Action toggleMain;
+    private readonly Configuration configuration;
+    private readonly ShortcutKeys keys;
+    private readonly PosingWindow posingWindow;
+    private readonly Action togglePosing;
     private readonly CancellationTokenSource stop = new();
     private PoseSession? session;
+    private PoseEditor? editor;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
-        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop)
+        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState)
     {
         this.pluginInterface = pluginInterface;
         this.commands = commands;
@@ -47,13 +50,15 @@ public sealed class Plugin : IDalamudPlugin
         this.scanner = scanner;
         this.interop = interop;
         this.log = log;
+        configuration = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        keys = new ShortcutKeys(keyState, framework);
         // The host comes first: a ToolWindow throws without one.
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
-        mainWindow = new MainWindow();
-        windowSystem.AddWindow(mainWindow);
+        posingWindow = new PosingWindow(keys);
+        windowSystem.AddWindow(posingWindow);
         host.Draw += windowSystem.Draw;
-        toggleMain = mainWindow.Toggle;
-        pluginInterface.UiBuilder.OpenMainUi += toggleMain;
+        togglePosing = posingWindow.Toggle;
+        pluginInterface.UiBuilder.OpenMainUi += togglePosing;
         // Posing happens in GPose, where Dalamud hides plugin windows unless told not to.
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand) { HelpMessage = "Open Instant Pose." });
@@ -67,9 +72,11 @@ public sealed class Plugin : IDalamudPlugin
         disposed = true;
         stop.Cancel();
         bridgeTools?.Dispose();
+        editor?.Dispose();
         session?.Dispose();
+        keys.Dispose();
         commands.RemoveHandler(Command);
-        pluginInterface.UiBuilder.OpenMainUi -= toggleMain;
+        pluginInterface.UiBuilder.OpenMainUi -= togglePosing;
         host.Draw -= windowSystem.Draw;
         windowSystem.RemoveAllWindows();
         host.Dispose();
@@ -82,19 +89,23 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             session = new PoseSession(framework, clientState, objects, scanner, interop, log);
-            mainWindow.Session = session;
+            editor = new PoseEditor(session, configuration, () => pluginInterface.SavePluginConfig(configuration));
+            var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay);
+            windowSystem.AddWindow(overlay);
+            posingWindow.Editor = editor;
         }
         catch (Exception error)
         {
             log.Error(error, "The posing core did not start.");
-            mainWindow.StartError = $"The posing core did not start: {error.Message}";
-            mainWindow.Session = null;
+            posingWindow.StartError = $"The posing core did not start: {error.Message}";
+            posingWindow.Editor = null;
+            editor = null;
             session?.Dispose();
             session = null;
         }
     }
 
-    private void OnCommand(string command, string args) => mainWindow.Toggle();
+    private void OnCommand(string command, string args) => posingWindow.Toggle();
 }

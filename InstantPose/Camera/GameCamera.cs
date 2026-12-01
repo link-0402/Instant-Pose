@@ -36,4 +36,8 @@ internal static class GameCamera
 
     /// <summary>The camera's place in the world: the view's inverse moves the origin there.</summary>
     public static Vector3? Position(Matrix4x4 view) => Matrix4x4.Invert(view, out var inverse) ? inverse.Translation : null;
+
+    /// <summary>The rotation of the camera's view, for the rotation ball (Instant Edit's <c>BoneEditor.CameraRotation</c>); null when it can't be taken apart.</summary>
+    public static Quaternion? ViewRotation(Matrix4x4 view) =>
+        Matrix4x4.Decompose(view, out _, out var rotation, out _) ? Quaternion.Normalize(rotation) : null;
 }

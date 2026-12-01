@@ -1,0 +1,536 @@
+using System.Numerics;
+using InstantPose.Camera;
+using InstantPose.Game;
+using InstantPose.Posing;
+
+namespace InstantPose.Windows;
+
+/// <summary>Who drives a gizmo drag: the mouse on the overlay, or a Bridge tool.</summary>
+internal enum DragSource
+{
+    Mouse,
+    Tool,
+}
+
+/// <summary>
+/// What the posing window, the overlay and the Bridge tool share: the actor and the bones chosen, the pose the game shows
+/// them in, and one handler per edit (gizmo, ball, fields, resets, undo), each a gesture through <see cref="PoseGestures"/>.
+/// The window and the overlay only read the mouse and call these; the Bridge tool calls the same ones. Every edit goes to
+/// the primary bone's partial, to the selected bones in it (Brio's rule for several bones, <see cref="PoseChange.Apply"/>).
+/// The bone list and the overlay show the body slot for now. Framework thread only (ImGui draws there).
+/// </summary>
+internal sealed class PoseEditor(PoseSession session, Configuration config, Action save) : IDisposable
+{
+    private readonly LiveSlot live = new();
+    private (long Frame, long Writer, int Actor) liveRead = (-1, -1, -1);
+    private long refreshed = -1;
+
+    // The partial this editor watches, a frame ahead of a gesture (PoseGestures.Begin needs a fresh capture).
+    private PartialKey? watching;
+    // The window closed: the watch comes off once the gesture under way is over.
+    private bool released;
+
+    // The gesture this editor began, and what it edits.
+    private PoseGesture? gesture;
+    private string gestureName = string.Empty;
+    private int primaryIndex;
+    private int rootIndex;
+    private int[] gestureBones = [];
+
+    // A gizmo drag: the matrix when it began and the matrix it is at, fed back to ImGuizmo (Brio's _trackingTransform).
+    private Matrix4x4 dragStart;
+    private Matrix4x4 dragAt;
+
+    // A ball drag: its turn so far about the ball's frame, and the bone's turn when it began.
+    private Quaternion ballTotal = Quaternion.Identity;
+    private Quaternion ballBone = Quaternion.Identity;
+    private bool ballCharacter;
+
+    // The value fields: where the bone stood when one was taken.
+    private MotionTransform fieldStart;
+    private Vector3 fieldStartEuler;
+
+    private BoneEdit[]? editedFrom;
+    private int editedActor = -1;
+    private readonly HashSet<(int Partial, string Bone)> edited = [];
+
+    public PoseSelection Selection { get; } = new();
+
+    /// <summary>The chosen actor's object index, -1 for none.</summary>
+    public int ActorIndex { get; private set; } = -1;
+
+    public ActorPose? Actor { get; private set; }
+
+    /// <summary>The primary bone in the actor's body skeleton, or null.</summary>
+    public Bone? PrimaryBone { get; private set; }
+
+    /// <summary>Whether the selection has bones in more than one partial; an edit changes only those in the primary bone's.</summary>
+    public bool SpansPartials { get; private set; }
+
+    /// <summary>Who drives the gizmo drag under way, or null.</summary>
+    public DragSource? Drag { get; private set; }
+
+    /// <summary>Whether a ball drag is under way.</summary>
+    public bool BallDragging { get; private set; }
+
+    /// <summary>Whether a value field is being edited.</summary>
+    public bool FieldEditing { get; private set; }
+
+    /// <summary>What the last gesture did, for the window and the Bridge tool.</summary>
+    public string? LastGesture { get; private set; }
+
+    /// <summary>Whether this editor's gesture is under way.</summary>
+    public bool Editing => gesture != null && session.Gestures.Active == gesture;
+
+    public BoneOverlayMode OverlayMode
+    {
+        get => config.OverlayMode;
+        set => Set(config.OverlayMode != value, () => config.OverlayMode = value);
+    }
+
+    public GizmoOperation Operation
+    {
+        get => config.GizmoOperation;
+        set => Set(config.GizmoOperation != value, () => config.GizmoOperation = value);
+    }
+
+    public GizmoAxes Axes
+    {
+        get => config.GizmoAxes;
+        set => Set(config.GizmoAxes != value, () => config.GizmoAxes = value);
+    }
+
+    public bool AllowAxisFlip
+    {
+        get => config.AllowAxisFlip;
+        set => Set(config.AllowAxisFlip != value, () => config.AllowAxisFlip = value);
+    }
+
+    public PoseSession Session => session;
+
+    /// <summary>
+    /// Follows the session once a framework tick: keeps the actor (the first tracked one when it is gone, with the selection
+    /// cleared), drops selected bones the body lacks, forgets a gesture the session dropped, and watches the primary bone's
+    /// partial so a gesture can begin on it.
+    /// </summary>
+    public void Refresh()
+    {
+        released = false;
+        if (refreshed == session.Frame)
+            return;
+        refreshed = session.Frame;
+        if (gesture != null && session.Gestures.Active != gesture)
+            Forget();
+
+        ActorPose? actor = null;
+        var actors = session.Tracker.Actors;
+        foreach (var candidate in actors)
+            if (candidate.ObjectIndex == ActorIndex)
+                actor = candidate;
+        actor ??= actors.Count > 0 ? actors[0] : null;
+        if ((actor?.ObjectIndex ?? -1) != ActorIndex)
+        {
+            ActorIndex = actor?.ObjectIndex ?? -1;
+            Selection.Clear();
+        }
+        Actor = actor;
+        var body = actor?.Body.Model;
+        // A body still being read has no bones yet: its selection waits rather than empties.
+        if (body?.Partial(0) is { Bones.Length: > 0 })
+            Selection.Keep(name => body.FirstVisible(name) != null);
+        PrimaryBone = Selection.Primary is { } primary ? body?.FirstVisible(primary) : null;
+        SpansPartials = false;
+        if (PrimaryBone != null && body != null)
+            foreach (var name in Selection.Bones)
+                if (body.FirstVisible(name) is { } bone && bone.PartialIndex != PrimaryBone.PartialIndex)
+                    SpansPartials = true;
+
+        // The watch moves with the primary bone, but not under a gesture: it may be the one the gesture stands on.
+        PartialKey? want = PrimaryBone != null ? new PartialKey(ActorIndex, SkeletonSlot.Body, PrimaryBone.PartialIndex) : null;
+        if (session.Gestures.Active == null && want != watching)
+        {
+            Release();
+            watching = want;
+        }
+        // Watched again when the session dropped every watch (GPose ended, the actor went).
+        if (watching is { } key && !session.Captures.IsWatched(key))
+            session.Captures.Watch(key);
+    }
+
+    /// <summary>Takes off this editor's watch (the window closed).</summary>
+    public void Release()
+    {
+        released = true;
+        // A gesture stands on the watch: it comes off when the gesture finishes.
+        if (watching is not { } key || session.Gestures.Active?.Key == key)
+            return;
+        session.Captures.Unwatch(key);
+        watching = null;
+    }
+
+    public void Dispose() => Release();
+
+    // ---- The pose as the game shows it ----
+
+    /// <summary>The actor's body read live, once per frame: after the writer and anything after it (Customize+).</summary>
+    public LiveSlot? Live()
+    {
+        if (Actor == null)
+            return null;
+        var key = (session.Frame, session.Writer.Frames, ActorIndex);
+        if (key != liveRead)
+        {
+            liveRead = key;
+            session.Writer.ReadLive(ActorIndex, SkeletonSlot.Body, live);
+        }
+        return live.Valid && live.Model == Actor.Body.Model ? live : null;
+    }
+
+    /// <summary>The primary bone's model-space transform as the game shows it, or null.</summary>
+    public MotionTransform? PrimaryTransform() =>
+        PrimaryBone is { } bone && Live() is { } pose && pose.TryGet(bone, out var transform) ? transform : null;
+
+    /// <summary>
+    /// The gizmo's matrix in model space: during a drag where the drag has it (the game shows the change a frame later),
+    /// otherwise on the primary bone as the game shows it, unscaled. Null without a primary bone.
+    /// </summary>
+    public Matrix4x4? GizmoMatrix()
+    {
+        if (Drag != null)
+            return dragAt;
+        return PrimaryTransform() is { } transform ? PoseGizmo.Bone(transform.Position, transform.Rotation) : null;
+    }
+
+    /// <summary>Whether the bone has an edit.</summary>
+    public bool IsEdited(Bone bone)
+    {
+        var snapshot = session.Edits.Snapshot;
+        if (!ReferenceEquals(snapshot, editedFrom) || editedActor != ActorIndex)
+        {
+            editedFrom = snapshot;
+            editedActor = ActorIndex;
+            edited.Clear();
+            foreach (var edit in EditStore.ActorEdits(snapshot, ActorIndex))
+                if (edit.Key.Slot == SkeletonSlot.Body)
+                    edited.Add((edit.Key.Partial, edit.Key.Bone));
+        }
+        return edited.Contains((bone.PartialIndex, bone.Name));
+    }
+
+    /// <summary>Whether the primary bone's partial has bones to edit and has been copied this frame, so a gesture can begin.</summary>
+    public bool PrimaryCaptured =>
+        PrimaryBone is { } bone && session.Captures.Latest(new PartialKey(ActorIndex, SkeletonSlot.Body, bone.PartialIndex)) != null;
+
+    // ---- Selection ----
+
+    public void SelectActor(int objectIndex)
+    {
+        if (objectIndex == ActorIndex || Editing)
+            return;
+        ActorIndex = objectIndex;
+        Selection.Clear();
+        refreshed = -1;
+        Refresh();
+    }
+
+    /// <summary>A click on a bone in the list or on the character (<see cref="BoneTree.Click"/>).</summary>
+    public void Click(Bone bone, bool ctrl, bool shift)
+    {
+        BoneTree.Click(Selection, bone, ctrl, shift);
+        Changed();
+    }
+
+    public void SelectSiblings(Bone bone, bool add)
+    {
+        if (Actor == null)
+            return;
+        Selection.Set(BoneTree.Siblings(Actor.Body.Model, bone), add, bone.Name);
+        Changed();
+    }
+
+    public void SelectDescendants(Bone bone, bool add)
+    {
+        Selection.Set(BoneTree.Descendants(bone), add);
+        Changed();
+    }
+
+    /// <summary>Selects bones by name (the Bridge tool), in place of the selection or added to it.</summary>
+    public void SelectBones(IEnumerable<string> names, bool add, string? primary)
+    {
+        Selection.Set(names, add, primary);
+        Changed();
+    }
+
+    public void ClearSelection()
+    {
+        Selection.Clear();
+        Changed();
+    }
+
+    /// <summary>The selection changed: the primary bone and the watch follow now, not at the next tick.</summary>
+    private void Changed()
+    {
+        refreshed = -1;
+        Refresh();
+    }
+
+    // ---- Gestures ----
+
+    /// <summary>Begins a gesture on the primary bone's partial for the selected bones in it. False when one can't begin now.</summary>
+    private bool Start(string name)
+    {
+        if (session.Gestures.Active != null || Actor == null || PrimaryBone is not { } primary)
+            return false;
+        var key = new PartialKey(ActorIndex, SkeletonSlot.Body, primary.PartialIndex);
+        if (!session.Gestures.Begin(key, GestureMode.Current))
+            return false;
+        gesture = session.Gestures.Active!;
+        gestureName = name;
+        var partial = gesture.Partial;
+        primaryIndex = partial.IndexOf(primary.Name);
+        if (primaryIndex < 0)
+        {
+            session.Gestures.Cancel();
+            Forget();
+            return false;
+        }
+        var bones = new SortedSet<int>();
+        foreach (var bone in Selection.Bones)
+            if (Actor.Body.Model.FirstVisible(bone) is { } found && found.PartialIndex == primary.PartialIndex && partial.IndexOf(bone) is var index and >= 0)
+                bones.Add(index);
+        gestureBones = [.. bones];
+        // The partial's root above the primary bone: a face's frames stand on it.
+        rootIndex = primaryIndex;
+        while (partial.Bones[rootIndex].ParentIndex >= 0)
+            rootIndex = partial.Bones[rootIndex].ParentIndex;
+        return true;
+    }
+
+    /// <summary>
+    /// Sends the whole change since the gesture began, in the character's model space as the game shows it. A face's or
+    /// hair's frames stand on their own head, not the body's (p1-map section 5), so the change is turned into them.
+    /// </summary>
+    private bool Send(PoseChange change)
+    {
+        if (!Editing)
+        {
+            Forget();
+            return false;
+        }
+        var active = gesture!;
+        // Nothing sent yet and nothing to send: no update, so no undo step either.
+        if (change.IsNone && active.Updates == 0)
+            return true;
+        var bones = gestureBones;
+        var primary = primaryIndex;
+        var root = rootIndex;
+        return session.Gestures.Update(pose =>
+        {
+            var framed = change;
+            if (active.Key.Partial > 0 && session.Captures.Latest(active.Key) is { } latest)
+                framed = change.Into(PoseGizmo.RootTurn(latest.Final[root].Rotation, pose[root].Rotation));
+            return PoseChange.Apply(active.Partial, pose, primary, bones, framed);
+        });
+    }
+
+    private void Finish()
+    {
+        if (Editing)
+            LastGesture = session.Gestures.End() ? $"{gestureName}: one undo step." : $"{gestureName}: nothing changed.";
+        Forget();
+        if (released)
+            Release();
+    }
+
+    private void Forget()
+    {
+        gesture = null;
+        Drag = null;
+        BallDragging = false;
+        FieldEditing = false;
+    }
+
+    // ---- Gizmo ----
+
+    /// <summary>A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space).</summary>
+    public bool GizmoBegin(Matrix4x4 start, DragSource source)
+    {
+        if (Drag != null || !Start("Gizmo"))
+            return false;
+        dragStart = start;
+        dragAt = start;
+        Drag = source;
+        return true;
+    }
+
+    /// <summary>The gizmo is at <paramref name="now"/>: the change since the drag began, as the operation makes it.</summary>
+    public bool GizmoStep(Matrix4x4 now)
+    {
+        if (Drag == null)
+            return false;
+        dragAt = now;
+        var operation = Operation;
+        var change = PoseChange.Between(dragStart, now).Keep(
+            operation is GizmoOperation.Rotate or GizmoOperation.Universal,
+            operation is GizmoOperation.Translate or GizmoOperation.Universal,
+            operation == GizmoOperation.Scale);
+        return Send(change);
+    }
+
+    public void GizmoEnd()
+    {
+        if (Drag != null)
+            Finish();
+    }
+
+    // ---- Rotation ball ----
+
+    /// <summary>The ball's frame in model space: the character's axes, or the primary bone's as the game shows it.</summary>
+    public Quaternion BallFrame(MotionTransform primary) => Axes == GizmoAxes.Character ? Quaternion.Identity : primary.Rotation;
+
+    public bool BallBegin()
+    {
+        if (BallDragging || PrimaryTransform() is not { } primary || !Start("Ball"))
+            return false;
+        ballTotal = Quaternion.Identity;
+        ballBone = primary.Rotation;
+        ballCharacter = Axes == GizmoAxes.Character;
+        BallDragging = true;
+        return true;
+    }
+
+    /// <summary>A ring turned by <paramref name="step"/> about the ball's frame (<see cref="BallTurns.AxisTurn"/>).</summary>
+    public bool BallStep(Quaternion step)
+    {
+        if (!BallDragging)
+            return false;
+        ballTotal = BallTurns.Accumulate(ballTotal, step, ballCharacter);
+        return Send(PoseChange.None with { Turn = BallTurns.ToModel(ballTotal, ballBone, ballCharacter) });
+    }
+
+    public void BallEnd()
+    {
+        if (BallDragging)
+            Finish();
+    }
+
+    /// <summary>A wheel turn over a ring: one gesture, one undo step.</summary>
+    public bool BallWheel(Quaternion step)
+    {
+        if (!BallBegin())
+            return false;
+        var sent = BallStep(step);
+        BallEnd();
+        return sent;
+    }
+
+    // ---- Value fields ----
+
+    /// <summary>A value field was taken: the bone's place now is what the fields' changes are measured from.</summary>
+    public bool FieldBegin()
+    {
+        if (FieldEditing || PrimaryTransform() is not { } primary || !Start("Values"))
+            return false;
+        fieldStart = primary;
+        fieldStartEuler = BoneOffset.ToEuler(primary.Rotation);
+        FieldEditing = true;
+        return true;
+    }
+
+    /// <summary>The place, the angles and the scale the fields read (model space, as they showed when taken).</summary>
+    public (Vector3 Position, Vector3 Euler, Vector3 Scale) FieldStart => (fieldStart.Position, fieldStartEuler, fieldStart.Scale);
+
+    public bool FieldSet(Vector3 position, Vector3 euler, Vector3 scale) =>
+        FieldEditing && Send(PoseChange.FromFields(fieldStart, fieldStartEuler, position, euler, scale));
+
+    public void FieldEnd()
+    {
+        if (FieldEditing)
+            Finish();
+    }
+
+    // ---- Resets and undo ----
+
+    /// <summary>Whether a reset or an undo can run: no gesture under way and an actor chosen.</summary>
+    public bool CanChange => Actor != null && session.Gestures.Active == null;
+
+    /// <summary>Drops the selected bones' edits, one undo step.</summary>
+    public int ResetBones()
+    {
+        if (!CanChange)
+            return 0;
+        var body = Actor!.Body.Model;
+        var keys = new HashSet<BoneKey>();
+        foreach (var name in Selection.Bones)
+            if (body.FirstVisible(name) is { } bone)
+                keys.Add(new BoneKey(ActorIndex, SkeletonSlot.Body, bone.PartialIndex, name));
+        return Report("Reset bones", session.Gestures.Clear(ActorIndex, keys.Contains));
+    }
+
+    public int ResetFace() => CanChange ? Report("Reset face", session.Gestures.Clear(ActorIndex, PoseTargets.Face(Actor!.Body.Model))) : 0;
+
+    /// <summary>Drops the body partial's edits (face and hair keep theirs).</summary>
+    public int ResetBody() =>
+        CanChange ? Report("Reset body", session.Gestures.Clear(ActorIndex, PoseTargets.OnePartial(new PartialKey(ActorIndex, SkeletonSlot.Body, 0)))) : 0;
+
+    public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, PoseTargets.WholeActor)) : 0;
+
+    /// <summary>Whether the primary bone's partial has a reference pose to reset to.</summary>
+    public bool CanResetToReference =>
+        CanChange && PrimaryBone is { } bone && Actor!.Body.Model.Partial(bone.PartialIndex)?.Description != null;
+
+    /// <summary>Puts the selected bones in the primary bone's partial at their reference local transforms, parents first: one gesture.</summary>
+    public bool ResetToReference()
+    {
+        if (!CanResetToReference || !Start("Reset to reference"))
+            return false;
+        var active = gesture!;
+        var bones = gestureBones;
+        var sent = session.Gestures.Update(pose =>
+        {
+            MotionTransform[]? target = pose;
+            foreach (var bone in bones)
+                if (target != null)
+                    target = PoseTargets.AtRest(active.Partial, target, bone);
+            return target;
+        });
+        if (!sent)
+        {
+            session.Gestures.Cancel();
+            Forget();
+            LastGesture = "Reset to reference: refused.";
+            return false;
+        }
+        Finish();
+        return true;
+    }
+
+    public bool Undo() => CanChange && Report(session.Gestures.Undo(ActorIndex), "Undone.");
+
+    public bool Redo() => CanChange && Report(session.Gestures.Redo(ActorIndex), "Redone.");
+
+    public int UndoCount => ActorIndex >= 0 ? session.History.UndoCount(ActorIndex) : 0;
+
+    public int RedoCount => ActorIndex >= 0 ? session.History.RedoCount(ActorIndex) : 0;
+
+    private int Report(string name, int removed)
+    {
+        LastGesture = removed > 0 ? $"{name}: {removed} edits dropped, one undo step." : $"{name}: nothing to drop.";
+        return removed;
+    }
+
+    private bool Report(bool done, string text)
+    {
+        if (done)
+            LastGesture = text;
+        return done;
+    }
+
+    private void Set(bool changed, Action apply)
+    {
+        if (!changed)
+            return;
+        apply();
+        save();
+    }
+}

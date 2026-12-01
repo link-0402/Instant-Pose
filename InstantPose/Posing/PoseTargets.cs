@@ -29,6 +29,17 @@ internal static class PoseTargets
     }
 
     /// <summary>
+    /// <paramref name="pose"/> with <paramref name="bone"/>'s scale multiplied by <paramref name="factor"/> along its own
+    /// axes. The bones below keep their model transforms, as the writer scales a bone alone.
+    /// </summary>
+    public static MotionTransform[] Scaled(MotionTransform[] pose, int bone, Vector3 factor)
+    {
+        var target = (MotionTransform[])pose.Clone();
+        target[bone] = pose[bone] with { Scale = pose[bone].Scale * factor };
+        return target;
+    }
+
+    /// <summary>
     /// <paramref name="pose"/> with <paramref name="bone"/> placed and turned as its reference local transform puts it
     /// under its parent (reset to rest). Its scale stays as it was. Null when the partial has no reference pose.
     /// </summary>

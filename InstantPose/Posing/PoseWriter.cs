@@ -365,6 +365,43 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
         transform = SkeletonReader.Transform(model[index]);
         return true;
     }
+
+    /// <summary>
+    /// Every partial of one actor's slot read live into <paramref name="into"/>, through the same checks as the writes,
+    /// and where its skeleton stands. False, with <paramref name="into"/> cleared, when the slot isn't as the tracker last
+    /// saw it. Framework thread only (the posing window and the overlay read at draw time).
+    /// </summary>
+    public bool ReadLive(int objectIndex, SkeletonSlot slotKind, LiveSlot into)
+    {
+        into.Clear();
+        var actor = tracker.Find(objectIndex);
+        var character = actor != null ? tracker.Validate(actor) : null;
+        if (character == null)
+            return false;
+        var slot = actor!.Slots[(int)slotKind];
+        var chara = ActorPose.ResolveSlot(character, slotKind);
+        if (chara == null || (nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null)
+            return false;
+        var render = chara->Skeleton;
+        var partialCount = SkeletonReader.PartialCount(render);
+        into.Begin(slot.Model, partialCount);
+        for (var p = 0; p < partialCount; p++)
+        {
+            var known = slot.Model.Partial(p);
+            var pose = LivePose(render, known);
+            if (pose == null)
+                continue;
+            var model = SkeletonReader.ModelSpace(pose, out var count);
+            if (model == null || count != known!.Bones.Length)
+                continue;
+            var transforms = into.Fill(p, count);
+            for (var b = 0; b < count; b++)
+                transforms[b] = SkeletonReader.Transform(model[b]);
+        }
+        var place = render->Transform;
+        into.Place(place.Position, place.Rotation, place.Scale);
+        return true;
+    }
 }
 
 /// <summary>A probed bone's model-space transform just before and just after one frame's writes.</summary>
