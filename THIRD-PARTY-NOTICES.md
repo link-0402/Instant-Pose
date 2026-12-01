@@ -92,13 +92,32 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
 - `Files/Converters/AnamnesisBoneNameConverter.cs`: Anamnesis's bone names and the game's, applied to a file's bones on reading, in
   `InstantPose/Posing/AnamnesisBoneNames.cs`. `Game/Posing/BoneCategories.cs` with the importer's default of leaving `ex` out: the
   categories a pose import leaves out, in `InstantPose/Posing/ImportChoice.cs`.
+- `Services/Input/Clipboard.cs` (`ToCompressedBase64`, `FromCompressedBase64`): the clipboard's pose (a version byte and the
+  UTF-8 JSON, GZip-compressed, in base64), in `InstantPose/Posing/PoseClipboard.cs`. That file is under the Apache License 2.0
+  (its full text in [LICENSE-APACHE](LICENSE-APACHE), as at the bottom of Brio's file) and is, as its header says, based on
+  `Functions.cs` from [OtterGui](https://github.com/Ottermandias/OtterGui) by Ottermandias, revision
+  `f354444776591ae423e2d8374aae346308d81424`. Instant Pose's file is a rewrite of the format, not a copy of the code.
+- `UI/Controls/Stateless/FileUIHelpers.cs` (lines 581 to 628 and 791 to 813): the pose menu's sources (paste from the clipboard, reapply
+  the last import, the stash, the A-pose and the T-pose) and copying a pose to the clipboard, in `InstantPose/Windows/ImportPreview.cs`
+  and `InstantPose/Windows/PosingWindow.cs`. `Capabilities/Posing/PosingCapability.cs` (`LoadResourcesPose`): the A-pose and the
+  T-pose imported as rotations on the body, in `InstantPose/Posing/ImportSources.cs`. `Resources/Embedded/Data/BrioAPose.pose` and
+  `BrioTPose.pose` ship unmodified as `InstantPose/Resources/Data/BrioAPose.pose` and `BrioTPose.pose`.
+- `Files/CMToolPoseFile.cs` (`Upgrade`, lines 518 to 570): reading a CMTool pose (.cmp), its turns and scales as hex bytes, the
+  Hrothgar and Viera bones kept by race, in `InstantPose/Posing/CmpFiles.cs`. That file is MIT, from Anamnesis (below).
+- `Game/Posing/PosingService.cs` (lines 41 to 90): the importer's default, body and expression options, as the built-in importer
+  presets, in `InstantPose/Posing/ImportSources.cs` (`ImportPresets`).
+- `UI/Modals/MetadataModal.cs` and `Resources/ResourceProvider.cs` (`GetNewPreviewImage`): a pose saved with an author, a version, tags,
+  a description and a picture kept as its bytes in base64, in `InstantPose/Windows/ExportDetailsWindow.cs` and
+  `InstantPose/Posing/PoseFiles.cs` (`PoseMetadata`).
 
 # Anamnesis
 
 The physics freeze signature (`0F 11 48 10 41 0F 10 44 24 ?? 0F 11 40 20 48 8B 46 28`) and its patch sites come from
 [Anamnesis](https://github.com/imchillin/Anamnesis) by imchillin and contributors, `AddressService.cs`
-("SkeletonFreezePhysics"), as Brio's `PhysicsService.cs` credits it. Instant Pose uses it through Brio's code (above);
-no other Anamnesis source is included. Anamnesis is under the MIT License (its `LICENSE.md`, read 2026-12-01):
+("SkeletonFreezePhysics"), as Brio's `PhysicsService.cs` credits it. Instant Pose uses it through Brio's code (above).
+The .cmp reader in `InstantPose/Posing/CmpFiles.cs` adapts Brio's `Files/CMToolPoseFile.cs`, which carries the MIT notice of
+Anamnesis's `Files/CmToolPoseFile.cs` ("Copyright(c) © Anamnesis"); no other Anamnesis source is included. Anamnesis is under the
+MIT License (its `LICENSE.md`, read 2026-12-01):
 
 ```text
 MIT License
@@ -206,6 +225,10 @@ its `Dalamud-Plugin/` folder.
   positions rule and hint of `Ui/Timeline/PoseKeyOptions.cs` (positions off for a pose from other proportions), in
   `InstantPose/Posing/PoseImport.cs` and `InstantPose/Posing/ImportChoice.cs`. The file dialog's use (last folder, a read on a task
   with cancel) after `Ui/Timeline/PoseBrowser.cs`, in `InstantPose/Windows/ImportPreview.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Services/Animations/Preview/LivePoseLayer.cs` (`ReadFile`, and the reading of its stacks in `Offsets`) with the records of
+  `Models/AnimationEdit.cs` (`PoseComponents`, `PoseBoneId`, `PoseStack`, `PoseBone`) and the scale limits and the offset rule of
+  `Services/Animations/Motion/MotionEvaluator.cs` (`OffsetBone`), in `InstantPose/Posing/LivePoses.cs`; the LivePose cases of
+  `Tests/AnimationRegression/TimelineToolsFixture.cs` (lines 50 to 125), in `InstantPose.Tests/SourceScenarios.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

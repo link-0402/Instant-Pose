@@ -8,13 +8,16 @@ using InstantPose.Posing;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The pose file panel's state: the file being read and the import's live preview (p2-map section 2), Ktisis's preview
-/// (<c>Interface/KTK/PreviewNode.cs</c>) on Instant Pose's gestures. The preview is a group gesture on every body partial of the actor
-/// left open: an option change sends the targets again, Apply ends it as one undo step, Cancel puts the actor back. It is cancelled
-/// on every path that could strand it, checked once a tick in <see cref="Tick"/>: the panel not drawn (window closed, tab switched, panel
-/// shut), another actor or slot picked, GPose ended, the actor gone, a partial rebuilt; another tool beginning cancels it in
-/// <see cref="PoseGestures.Yield"/>; a new file and the plugin's unloading cancel it here. Export writes the actor's final pose. Framework
-/// thread only, but for the file's reading, which runs on a task.
+/// The pose file panel's state: the pose being read and the import's live preview (p2-map section 2), Ktisis's preview
+/// (<c>Interface/KTK/PreviewNode.cs</c>) on Instant Pose's gestures. The pose comes from a source (p2-map section 5): a .pose, .cmp or
+/// .livepose file, the clipboard, Brio's A-pose or T-pose, another actor's pose, or the actor's last import again; every one goes through
+/// the same options and preview. The preview is a group gesture on every body partial of the actor left open: an option change sends the
+/// targets again, Apply ends it as one undo step, Cancel puts the actor back. It is cancelled on every path that could strand it, checked
+/// once a tick in <see cref="Tick"/>: the panel not drawn (window closed, tab switched, panel shut), another actor or slot picked, GPose
+/// ended, the actor gone, a partial rebuilt; another tool beginning cancels it in <see cref="PoseGestures.Yield"/>; a new source and the
+/// plugin's unloading cancel it here. The panel also keeps the actor's stash (its edits, given back as one undo step), the importer presets,
+/// and exports the actor's final pose to a file (with Brio's metadata when given) or to the clipboard. Framework thread only, but for the
+/// reading of a file or the clipboard, which runs on a task.
 /// </summary>
 internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Configuration config, Action save, Func<bool> uiHidden, IPluginLog log)
     : IDisposable
@@ -25,10 +28,15 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     // A member partial not copied for this many ticks strands the preview.
     private const int UncopiedFrames = 30;
 
-    private sealed record Loaded(CancellationTokenSource Source, PoseFile? File, string? Error);
+    // Another actor's pose not copied within this many ticks is given up.
+    private const int CopyFrames = 30;
+
+    private sealed record Loaded(CancellationTokenSource Source, ImportSource? Read, string? Error);
 
     // The partials this preview put a watch on, taken off when the panel goes.
     private readonly HashSet<PartialKey> watched = [];
+    // Another actor's partials watched while its pose is copied as a source.
+    private readonly HashSet<PartialKey> copyWatched = [];
     private CancellationTokenSource? loading;
     private Loaded? loaded;
     private GestureGroup? group;
@@ -38,27 +46,46 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     // Whether the last send missed a partial, so the next tick sends again.
     private bool dirty;
     private long seen = -1;
+    // The frame the body's watches were last kept (the panel or the details window drawn).
+    private long watching = -1;
     private int previewActor = -1;
     private SkeletonSlot previewSlot = SkeletonSlot.Body;
     private string[] previewSelection = [];
     private int uncopied;
-    // Options set without saving them (the Bridge tool's), over the saved ones.
+    // The actor whose pose is being copied as a source, -1 for none, and for how many ticks.
+    private int copyActor = -1;
+    private int copyTicks;
+    // Options set without saving them (the Bridge tool's, or a reapply's), over the saved ones; whether a reapply set them.
     private ImportOptions? unsaved;
+    private bool reapplied;
+    // The unsaved options a reapply set aside, back when its options go with it.
+    private ImportOptions? beforeReapply;
+    // Presets changed without saving them (the Bridge tool's), over the saved ones.
+    private Dictionary<string, ImportOptions>? unsavedPresets;
 
-    /// <summary>The file picked last, null before the first.</summary>
+    /// <summary>The file picked last, null before the first and for a source that isn't a file.</summary>
     public string? Path { get; private set; }
 
-    /// <summary>The file read, null while reading or after an error.</summary>
-    public PoseFile? File { get; private set; }
+    /// <summary>The pose to import and where it came from, null while reading or after an error.</summary>
+    public ImportSource? Source { get; private set; }
 
-    public bool Loading => loading != null;
+    /// <summary>The pose read, null while reading or after an error (a .livepose's names only its adjusted bones).</summary>
+    public PoseFile? File => Source?.File;
 
-    /// <summary>Why the file couldn't be read, null when it could.</summary>
+    /// <summary>What the source being read or shown is called: the file's name, "Clipboard", "A-pose", the actor's name.</summary>
+    public string? Label { get; private set; }
+
+    public bool Loading => loading != null || copyActor >= 0;
+
+    /// <summary>Why the source couldn't be read, null when it could.</summary>
     public string? Error { get; private set; }
 
     public ImportOptions Options => unsaved ?? config.ImportOptions;
 
-    /// <summary>The import worked out for the actor, its selection and the options, null without a file.</summary>
+    /// <summary>Whether the options are a reapply's: changes to them aren't saved.</summary>
+    public bool Reapplied => reapplied;
+
+    /// <summary>The import worked out for the actor, its selection and the options, null without a source.</summary>
     public ImportPlan? Plan { get; private set; }
 
     /// <summary>Whether this panel's preview is open.</summary>
@@ -73,15 +100,38 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>The folder the file dialogs start in: the last one used, else the plugin's default.</summary>
     public string? Folder => config.PoseFolder is { } folder && Directory.Exists(folder) ? folder : null;
 
-    /// <summary>The panel is drawn this frame: keeps the preview alive and the body's partials watched for the next import or export.</summary>
+    /// <summary>The importer presets: the saved ones, or the Bridge tool's changes to them until <see cref="DropUnsaved"/>.</summary>
+    public IDictionary<string, ImportOptions> Presets => unsavedPresets ?? config.ImportPresets;
+
+    /// <summary>Whether the chosen actor has an import to reapply.</summary>
+    public bool CanReapply => editor.ActorIndex >= 0 && session.LastImports.ContainsKey(editor.ActorIndex);
+
+    /// <summary>Whether the chosen actor has a stash to load.</summary>
+    public bool HasStash => editor.ActorIndex >= 0 && session.Stash.ContainsKey(editor.ActorIndex);
+
+    /// <summary>The pose file panel is drawn this frame: keeps the preview alive, lets a pending one begin, and keeps the body watched (<see cref="KeepWatching"/>).</summary>
     public void Seen()
     {
         seen = session.Frame;
+        KeepWatching();
+    }
+
+    /// <summary>
+    /// Something that exports is drawn this frame (the pose file panel, the details window): the body's partials stay watched, so their
+    /// copies are there for an export. Doesn't count as the panel shown: a preview still ends, and a pending one doesn't begin, without it.
+    /// </summary>
+    public void KeepWatching()
+    {
+        watching = session.Frame;
         // Another actor picked: the last one's partials stop being copied.
         if (watched.Any(key => key.ObjectIndex != editor.ActorIndex))
             foreach (var key in watched.Where(key => key.ObjectIndex != editor.ActorIndex).ToArray())
             {
-                session.Captures.Unwatch(key);
+                // Still needed while that actor's pose is copied as a source: the copy takes the watch over.
+                if (copyActor == key.ObjectIndex)
+                    copyWatched.Add(key);
+                else
+                    session.Captures.Unwatch(key);
                 watched.Remove(key);
             }
         if (editor.Actor is not { } actor)
@@ -92,71 +142,159 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                 watched.Add(key);
     }
 
-    /// <summary>Reads <paramref name="path"/> on a task, cancelling the preview and any reading under way; the preview begins once it is read.</summary>
+    // ---- Sources ----
+
+    /// <summary>
+    /// Reads <paramref name="path"/> on a task (a .pose, a .cmp or a .livepose, by its extension), cancelling the preview and any reading under
+    /// way; the preview begins once it is read.
+    /// </summary>
     public void Load(string path)
     {
-        Cancel(null);
-        loading?.Cancel();
-        var source = new CancellationTokenSource();
-        loading = source;
-        Path = path;
-        File = null;
-        Plan = null;
-        Error = null;
-        Message = null;
         if (System.IO.Path.GetDirectoryName(path) is { Length: > 0 } folder && folder != config.PoseFolder)
         {
             config.PoseFolder = folder;
             save();
         }
+        var name = System.IO.Path.GetFileName(path);
+        Read(name, path, token =>
+        {
+            if (new FileInfo(path).Length > PoseFiles.MaximumBytes)
+                throw new InvalidDataException("The file is too large for a pose.");
+            var bytes = System.IO.File.ReadAllBytes(path);
+            token.ThrowIfCancellationRequested();
+            return Parse(name, bytes);
+        });
+    }
+
+    /// <summary>A file's bytes as a source, by its extension: a .cmp, a .livepose, or else a .pose.</summary>
+    public static ImportSource Parse(string name, byte[] bytes)
+    {
+        var extension = System.IO.Path.GetExtension(name);
+        if (extension.Equals(CmpFiles.Extension, StringComparison.OrdinalIgnoreCase))
+            return new ImportSource(SourceKind.Cmp, name, CmpFiles.Parse(bytes));
+        if (extension.Equals(LivePoses.Extension, StringComparison.OrdinalIgnoreCase))
+            return LivePoses.Source(name, LivePoses.Parse(bytes));
+        return ImportSource.Of(PoseFiles.Parse(bytes), name);
+    }
+
+    /// <summary>Reads <paramref name="text"/> (the clipboard's) on a task: Brio's clipboard format or a .pose file's text.</summary>
+    public void Paste(string text) =>
+        Read("Clipboard", null, _ => new ImportSource(SourceKind.Clipboard, "Clipboard", PoseClipboard.Decode(text)));
+
+    /// <summary>Takes Brio's A-pose or T-pose (<see cref="BuiltInPoses"/>).</summary>
+    public void LoadBuiltIn(string name)
+    {
+        ImportSource source;
+        try
+        {
+            source = BuiltInPoses.Load(name);
+        }
+        catch (Exception e) when (e is InvalidDataException or ArgumentException)
+        {
+            Begin(null, null);
+            Error = e.Message;
+            return;
+        }
+        Take(source);
+    }
+
+    /// <summary>Copies another tracked actor's pose as it shows now (its final pose, through the writer's copies) as the source. False when it isn't tracked.</summary>
+    public bool LoadActor(int objectIndex)
+    {
+        if (session.Tracker.Find(objectIndex) is not { } actor)
+            return false;
+        Begin(actor.Name, null);
+        copyActor = objectIndex;
+        copyTicks = 0;
+        foreach (var partial in actor.Body.Model.Partials)
+            if (partial is { Bones.Length: > 0 } && new PartialKey(objectIndex, SkeletonSlot.Body, partial.Index) is var key && session.Captures.Watch(key))
+                copyWatched.Add(key);
+        return true;
+    }
+
+    /// <summary>Imports the actor's last applied source again with the options it ran with (held without saving them). False when there is none.</summary>
+    public bool Reapply()
+    {
+        if (!session.LastImports.TryGetValue(editor.ActorIndex, out var last))
+            return false;
+        Begin(last.Source.Label, null);
+        // The options first: the preview queued next reads apply on open from them.
+        beforeReapply = unsaved;
+        unsaved = last.Options;
+        reapplied = true;
+        Opened(last.Source);
+        return true;
+    }
+
+    /// <summary>Takes a source already read (a built-in pose, a reapply, the Bridge tool's file) as if it had been picked; <paramref name="path"/> for a file.</summary>
+    public void Take(ImportSource source, string? path = null)
+    {
+        Begin(source.Label, path);
+        Opened(source);
+    }
+
+    /// <summary>Cancels the preview, any reading under way and another actor's copying, and starts on a new source.</summary>
+    private void Begin(string? label, string? path)
+    {
+        Cancel(null);
+        loading?.Cancel();
+        loading = null;
+        StopCopy();
+        // Options a reapply held go with it.
+        if (reapplied)
+        {
+            unsaved = beforeReapply;
+            reapplied = false;
+        }
+        Label = label;
+        Path = path;
+        Source = null;
+        Plan = null;
+        Error = null;
+        Message = null;
+    }
+
+    /// <summary>Runs <paramref name="read"/> on a task; the preview begins once it has read the source.</summary>
+    private void Read(string label, string? path, Func<CancellationToken, ImportSource> read)
+    {
+        Begin(label, path);
+        var source = new CancellationTokenSource();
+        loading = source;
         var token = source.Token;
         _ = Task.Run(() =>
         {
-            PoseFile? file = null;
+            ImportSource? result = null;
             string? error = null;
             try
             {
-                if (new FileInfo(path).Length > PoseFiles.MaximumBytes)
-                    throw new InvalidDataException("The file is too large for a pose.");
-                var bytes = System.IO.File.ReadAllBytes(path);
-                token.ThrowIfCancellationRequested();
-                file = PoseFiles.Parse(bytes);
+                result = read(token);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
-            // Any other failure is the file's: the reading must always end, or Open would stay disabled.
+            // Any other failure is the source's: the reading must always end, or Open would stay disabled.
             catch (Exception e)
             {
                 error = e.Message;
             }
             if (!token.IsCancellationRequested)
-                Interlocked.Exchange(ref loaded, new Loaded(source, file, error));
+                Interlocked.Exchange(ref loaded, new Loaded(source, result, error));
         }, token);
     }
 
-    /// <summary>Takes a file already read (the Bridge tool) as if it had been picked from <paramref name="path"/>.</summary>
-    public void Take(string path, PoseFile file)
-    {
-        Cancel(null);
-        loading?.Cancel();
-        loading = null;
-        Path = path;
-        Error = null;
-        Message = null;
-        Opened(file);
-    }
+    // ---- Options and presets ----
 
     /// <summary>
     /// New options for this import and the next: the plan worked out again and the preview sent again. Saved in the configuration with
-    /// <paramref name="persist"/>; without (the Bridge tool), they hold until <see cref="DropUnsaved"/> or the next saved change.
+    /// <paramref name="persist"/>; without (the Bridge tool), they hold until <see cref="DropUnsaved"/> or the next saved change. While a
+    /// reapply's options are in use they change those alone, never saved, and go with them when the next source is picked.
     /// </summary>
     public void SetOptions(ImportOptions options, bool persist = true)
     {
         if (options == Options)
             return;
-        if (persist)
+        if (persist && !reapplied)
         {
             unsaved = null;
             config.ImportOptions = options;
@@ -169,9 +307,11 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             Send();
     }
 
-    /// <summary>Back to the saved options, dropping those set without saving.</summary>
+    /// <summary>Back to the saved options and presets, dropping those changed without saving.</summary>
     public void DropUnsaved()
     {
+        unsavedPresets = null;
+        reapplied = false;
         if (unsaved == null)
             return;
         unsaved = null;
@@ -180,10 +320,42 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             Send();
     }
 
-    /// <summary>Opens the preview again after an apply or a cancel. False without a file.</summary>
+    /// <summary>Applies a preset's options (the apply-on-open switch kept). False when there is no such preset.</summary>
+    public bool ApplyPreset(string name, bool persist = true)
+    {
+        if (ImportPresets.Find(Presets, name, editor.Filter.Categories) is not { } preset)
+            return false;
+        SetOptions(ImportPresets.Applied(preset, Options), persist);
+        Message = $"Preset '{name}' applied.";
+        return true;
+    }
+
+    /// <summary>Saves the options as a preset; the name saved. <see cref="ArgumentException"/> for a bad name.</summary>
+    public string SavePreset(string name, bool persist = true) => ChangePresets(presets => ImportPresets.Save(presets, name, Options), persist);
+
+    /// <summary>Renames a saved preset. Null when renamed, else why not.</summary>
+    public string? RenamePreset(string from, string to, bool persist = true) => ChangePresets(presets => ImportPresets.Rename(presets, from, to), persist);
+
+    /// <summary>Deletes a saved preset; false for a built-in or a name not saved.</summary>
+    public bool DeletePreset(string name, bool persist = true) => ChangePresets(presets => ImportPresets.Delete(presets, name), persist);
+
+    /// <summary>A change to the presets: to the saved ones with <paramref name="persist"/>, else to a copy that holds until <see cref="DropUnsaved"/>.</summary>
+    private T ChangePresets<T>(Func<IDictionary<string, ImportOptions>, T> change, bool persist)
+    {
+        if (!persist)
+            return change(unsavedPresets ??= new Dictionary<string, ImportOptions>(config.ImportPresets));
+        unsavedPresets = null;
+        var result = change(config.ImportPresets);
+        save();
+        return result;
+    }
+
+    // ---- The preview ----
+
+    /// <summary>Opens the preview again after an apply or a cancel. False without a source.</summary>
     public bool Restart()
     {
-        if (File == null || Previewing)
+        if (Source == null || Previewing)
             return false;
         pending = true;
         applyPending = false;
@@ -191,7 +363,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         return true;
     }
 
-    /// <summary>Ends the preview as one undo step. False when none is open, or while its last send missed a partial (it is sent again next tick).</summary>
+    /// <summary>Ends the preview as one undo step, remembered for Reapply. False when none is open, or while its last send missed a partial (it is sent again next tick).</summary>
     public bool Apply()
     {
         if (!Previewing)
@@ -203,6 +375,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
         var changed = session.Gestures.EndGroup();
         Message = changed ? "Imported: one undo step." : "Imported: nothing changed.";
+        if (Source != null)
+            session.LastImports[previewActor] = (Source, Options);
         group = null;
         return true;
     }
@@ -223,14 +397,15 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         return was;
     }
 
-    /// <summary>The panel went (window closed): the preview and the reading are cancelled, the watches come off.</summary>
+    /// <summary>The panel went (window closed): the preview, the reading and another actor's copying are cancelled, the watches come off.</summary>
     public void Close()
     {
         Cancel(null);
+        StopCopy();
         Unwatch();
     }
 
-    /// <summary>Once a framework tick: takes a file read, ends a preview whose panel or actor went, and begins or sends a preview due.</summary>
+    /// <summary>Once a framework tick: takes a source read, ends a preview whose panel or actor went, and begins or sends a preview due.</summary>
     public void Tick(IFramework _)
     {
         try
@@ -240,13 +415,21 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                 loading = null;
                 done.Source.Dispose();
                 Error = done.Error;
-                if (done.File != null)
-                    Opened(done.File);
+                if (done.Read != null)
+                    Opened(done.Read);
             }
             // With the game's UI hidden (for a screenshot) the panel isn't drawn but hasn't closed: it counts as seen.
-            if (seen >= 0 && uiHidden())
-                seen = session.Frame;
+            if (uiHidden())
+            {
+                if (seen >= 0)
+                    seen = session.Frame;
+                if (watching >= 0)
+                    watching = session.Frame;
+            }
             var shown = seen >= 0 && session.Frame - seen <= SeenFrames;
+            var kept = watching >= 0 && session.Frame - watching <= SeenFrames;
+            if (copyActor >= 0)
+                Copy(shown);
             if (group != null)
             {
                 if (session.Gestures.Group != group)
@@ -260,20 +443,25 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                 else if (dirty || Options.SelectedBones && !Selected().SequenceEqual(previewSelection))
                     Send();
             }
+            if (!kept)
+            {
+                if (watched.Count > 0)
+                    Unwatch();
+                watching = -1;
+            }
             if (!shown)
             {
                 pending = false;
-                if (watched.Count > 0)
-                    Unwatch();
                 seen = -1;
             }
-            else if (pending && File != null)
+            else if (pending && Source != null)
                 Begin();
         }
         catch (Exception error)
         {
             log.Error(error, "The pose import failed.");
             Cancel(null);
+            StopCopy();
             Message = $"The import failed: {error.Message}";
         }
     }
@@ -303,12 +491,45 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         return null;
     }
 
-    private void Opened(PoseFile file)
+    private void Opened(ImportSource source)
     {
-        File = file;
+        Source = source;
+        Label = source.Label;
         Replan();
         pending = true;
         applyPending = Options.ApplyOnSelect;
+    }
+
+    /// <summary>Another actor's pose being copied: taken as the source once every body partial has a fresh copy, given up after a while or when the panel goes.</summary>
+    private void Copy(bool shown)
+    {
+        var actor = session.Tracker.Find(copyActor);
+        if (!shown || actor == null || !session.GPose.IsGPosing)
+        {
+            StopCopy();
+            Error = "The actor's pose couldn't be copied: it went, or the panel closed.";
+            return;
+        }
+        if (Bones(actor, out _) is { } bones)
+        {
+            StopCopy();
+            Opened(new ImportSource(SourceKind.Character, actor.Name, new PoseFile("Instant", bones) { RaceSexId = RaceSexId(actor.Body.RaceCode) }));
+            return;
+        }
+        if (++copyTicks > CopyFrames)
+        {
+            StopCopy();
+            Error = "The actor's pose couldn't be copied.";
+        }
+    }
+
+    private void StopCopy()
+    {
+        copyActor = -1;
+        foreach (var key in copyWatched)
+            if (!watched.Contains(key))
+                session.Captures.Unwatch(key);
+        copyWatched.Clear();
     }
 
     /// <summary>The body partials the import works on: every one with bones, a rest pose and parents before their children.</summary>
@@ -325,8 +546,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     private void Replan()
     {
-        Plan = File != null && editor.Actor is { } actor
-            ? ImportChoice.Plan(File, Options, actor.Body.Model, Selected(), editor.Filter.Categories)
+        Plan = Source != null && editor.Actor is { } actor
+            ? ImportChoice.Plan(Source, Options, actor.Body.Model, Selected(), editor.Filter.Categories)
             : null;
     }
 
@@ -367,20 +588,28 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Apply();
     }
 
-    /// <summary>Sends every partial its target from the file, worked out on the pose it had before the preview.</summary>
+    /// <summary>
+    /// Sends every partial its target from the source, worked out on the pose it had before the preview: a .livepose's adjustments played
+    /// on the newest base pose in place of the edits they replace (<see cref="LivePoses.Target"/>), any other source's pose chosen bone by
+    /// bone (<see cref="ImportChoice.Target"/>).
+    /// </summary>
     private void Send()
     {
-        if (group == null || File == null || editor.Actor is not { } actor)
+        if (group == null || Source == null || editor.Actor is not { } actor)
             return;
         previewSelection = Selected();
-        Plan = ImportChoice.Plan(File, Options, actor.Body.Model, previewSelection, editor.Filter.Categories);
+        Plan = ImportChoice.Plan(Source, Options, actor.Body.Model, previewSelection, editor.Filter.Categories);
         var plan = Plan;
         var missed = false;
         foreach (var member in group.Members)
         {
             var partial = member.Partial;
-            if (!session.Gestures.Update(member.Key, pose => ImportChoice.Target(plan, partial, pose)))
-                missed = true;
+            var key = member.Key;
+            var start = member.StartOffsets;
+            var sent = plan.Source.Live != null
+                ? session.Gestures.Update(key, pose => session.Captures.Latest(key) is { } capture ? LivePoses.Target(plan, partial, capture.Base, start, pose) : null)
+                : session.Gestures.Update(key, pose => ImportChoice.Target(plan, partial, pose));
+            missed |= !sent;
         }
         dirty = missed;
     }
@@ -388,24 +617,54 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     private void Unwatch()
     {
         foreach (var key in watched)
-            session.Captures.Unwatch(key);
+            if (!copyWatched.Contains(key))
+                session.Captures.Unwatch(key);
         watched.Clear();
     }
 
-    /// <summary>
-    /// Saves the actor's final pose to <paramref name="path"/> in Brio's shape: the body, face and hair bones merged by name (a later
-    /// partial's over an earlier one's, partial roots but the skeleton's own left out, as Brio exports), the actor's place as absolute
-    /// values and as Brio's difference from where the game had it, and the metadata Brio writes. With <paramref name="remember"/> its folder
-    /// is the dialogs' next start (not for the Bridge tool's saves). Null when saved, else why not.
-    /// </summary>
-    public unsafe string? Export(string path, bool remember = true)
+    // ---- The stash ----
+
+    /// <summary>Keeps the actor's edits in its stash (Brio's "To Stash", as edits). Refused while a preview is open, whose edits aren't the pose's yet.</summary>
+    public bool StashEdits()
     {
+        if (editor.Actor is not { } actor)
+            return false;
         if (Previewing || pending)
-            return "Apply or cancel the preview first.";
-        if (PoseFiles.NameProblem(System.IO.Path.GetFileNameWithoutExtension(path)) is { } problem)
-            return problem;
-        if (editor.Actor is not { } actor || session.Tracker.Validate(actor) is var character && character == null)
-            return "No actor to save.";
+        {
+            Message = "Apply or cancel the preview first.";
+            return false;
+        }
+        var snapshot = session.Edits.Snapshot;
+        session.Stash[actor.ObjectIndex] = snapshot;
+        var count = EditStore.ActorEdits(snapshot, actor.ObjectIndex).Length;
+        Message = $"Stashed {count} {(count == 1 ? "edit" : "edits")}.";
+        return true;
+    }
+
+    /// <summary>Gives the actor its stashed edits back as one undo step (an open preview is cancelled first). False when there is no stash or nothing changed.</summary>
+    public bool LoadStash()
+    {
+        if (editor.Actor is not { } actor || !session.Stash.TryGetValue(actor.ObjectIndex, out var stash))
+            return false;
+        if (session.Gestures.Active != null || editor.ModelEditing)
+        {
+            Message = "Finish the edit under way first.";
+            return false;
+        }
+        Cancel(null);
+        var changed = session.Gestures.Replace(actor.ObjectIndex, stash);
+        Message = changed ? "Loaded the stash: one undo step." : "The stash holds the edits the actor has.";
+        return changed;
+    }
+
+    // ---- Export ----
+
+    /// <summary>
+    /// The actor's final pose by bone name: the body, face and hair bones merged (a later partial's over an earlier one's, partial roots but
+    /// the skeleton's own left out, as Brio exports). Null, with why in <paramref name="problem"/>, while a partial isn't copied.
+    /// </summary>
+    private ImmutableDictionary<string, MotionTransform>? Bones(ActorPose actor, out string? problem)
+    {
         var bones = ImmutableDictionary.CreateBuilder<string, MotionTransform>(StringComparer.Ordinal);
         foreach (var partial in actor.Body.Model.Partials)
         {
@@ -413,20 +672,43 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                 continue;
             var capture = session.Captures.Latest(new PartialKey(actor.ObjectIndex, SkeletonSlot.Body, partial.Index));
             if (capture == null || capture.Partial != partial)
-                return "The pose isn't copied yet; try again.";
+            {
+                problem = "The pose isn't copied yet; try again.";
+                return null;
+            }
             foreach (var bone in partial.Bones)
                 if (!(bone.IsPartialRoot && !bone.IsSkeletonRoot))
                     bones[bone.Name] = capture.Final[bone.Index];
         }
-        if (bones.Count == 0)
-            return "The actor has no pose to save.";
+        problem = bones.Count == 0 ? "The actor has no pose to save." : null;
+        return problem == null ? bones.ToImmutable() : null;
+    }
+
+    /// <summary>
+    /// The actor's final pose as a file in Brio's shape: its bones (<see cref="Bones"/>), the actor's place as absolute values and as Brio's
+    /// difference from where the game had it, and the metadata Brio writes. Null, with why in <paramref name="problem"/>, when it can't be made.
+    /// </summary>
+    private unsafe PoseFile? Exported(out string? problem)
+    {
+        if (Previewing || pending)
+        {
+            problem = "Apply or cancel the preview first.";
+            return null;
+        }
+        if (editor.Actor is not { } actor || session.Tracker.Validate(actor) is var character && character == null)
+        {
+            problem = "No actor to save.";
+            return null;
+        }
+        if (Bones(actor, out problem) is not { } bones)
+            return null;
         var absolute = editor.ModelNow() is { } now ? new MotionTransform(now.Position, now.Rotation, now.Scale) : (MotionTransform?)null;
         MotionTransform? difference = session.Transforms.Get(actor.ObjectIndex) is { } moved
             ? new MotionTransform(moved.Value.Position - moved.Original.Position,
                 System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion.Conjugate(moved.Original.Rotation) * moved.Value.Rotation),
                 moved.Value.Scale - moved.Original.Scale)
             : null;
-        var file = new PoseFile("Instant", bones.ToImmutable())
+        return new PoseFile("Instant", bones)
         {
             ModelDifference = difference,
             ModelAbsoluteValues = absolute,
@@ -436,6 +718,21 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             FaceId = actor.Body.IsHuman ? ((byte*)&character->DrawData.CustomizeData)[5] : null,
             GameVersion = GameFramework.Instance() != null ? GameFramework.Instance()->GameVersionString : null,
         };
+    }
+
+    /// <summary>
+    /// Saves the actor's final pose to <paramref name="path"/> in Brio's shape (<see cref="Exported"/>), with <paramref name="metadata"/> when
+    /// given (Brio's export with metadata). With <paramref name="remember"/> its folder is the dialogs' next start (not for the Bridge tool's
+    /// saves). Null when saved, else why not.
+    /// </summary>
+    public string? Export(string path, PoseMetadata? metadata = null, bool remember = true)
+    {
+        if (PoseFiles.NameProblem(System.IO.Path.GetFileNameWithoutExtension(path)) is { } problem)
+            return problem;
+        if (Exported(out problem) is not { } file)
+            return problem;
+        if (metadata != null)
+            file = metadata.ApplyTo(file);
         try
         {
             PoseFiles.Save(path, PoseFiles.Write(file));
@@ -451,6 +748,15 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
         Message = $"Saved {System.IO.Path.GetFileName(path)}.";
         return null;
+    }
+
+    /// <summary>The actor's final pose as Brio's clipboard text (<see cref="PoseClipboard.Encode"/>); null, with why in <paramref name="problem"/>, when it can't be made.</summary>
+    public string? ClipboardText(out string? problem)
+    {
+        if (Exported(out problem) is not { } file)
+            return null;
+        Message = "Copied the pose to the clipboard.";
+        return PoseClipboard.Encode(file);
     }
 
     /// <summary>

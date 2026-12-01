@@ -65,11 +65,17 @@
     <Compile Include="..\InstantPose\Posing\PoseFiles.cs" Link="Plugin\PoseFiles.cs" />
     <Compile Include="..\InstantPose\Posing\PoseImport.cs" Link="Plugin\PoseImport.cs" />
     <Compile Include="..\InstantPose\Posing\ImportChoice.cs" Link="Plugin\ImportChoice.cs" />
+    <Compile Include="..\InstantPose\Posing\ImportSources.cs" Link="Plugin\ImportSources.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseClipboard.cs" Link="Plugin\PoseClipboard.cs" />
+    <Compile Include="..\InstantPose\Posing\CmpFiles.cs" Link="Plugin\CmpFiles.cs" />
+    <Compile Include="..\InstantPose\Posing\LivePoses.cs" Link="Plugin\LivePoses.cs" />
   </ItemGroup>
 
-  <!-- Brio's categories, under the name the plugin embeds them by: BoneCategories.Load reads the compiling assembly's. -->
+  <!-- Brio's categories and its A-pose and T-pose, under the names the plugin embeds them by: BoneCategories.Load and BuiltInPoses.Load read the compiling assembly's. -->
   <ItemGroup>
     <EmbeddedResource Include="..\InstantPose\Resources\Data\BoneCategories.json" LogicalName="InstantPose.Data.BoneCategories.json" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\BrioAPose.pose" LogicalName="InstantPose.Data.BrioAPose.pose" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\BrioTPose.pose" LogicalName="InstantPose.Data.BrioTPose.pose" />
   </ItemGroup>
 
 </Project>

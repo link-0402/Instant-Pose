@@ -78,6 +78,15 @@ internal sealed class PoseSession : IDisposable
 
     public PhysicsFreeze Physics { get; } = null!;
 
+    /// <summary>
+    /// Each actor's stash (Brio's pose stash, kept as edits): an <see cref="EditStore.Snapshot"/> whose part for the actor
+    /// <see cref="PoseGestures.Replace"/> gives back. Dropped with the actor's edits. Framework thread only.
+    /// </summary>
+    public Dictionary<int, BoneEdit[]> Stash { get; } = [];
+
+    /// <summary>Each actor's last applied import and the options it ran with, for Reapply. Dropped with the actor's edits. Framework thread only.</summary>
+    public Dictionary<int, (ImportSource Source, ImportOptions Options)> LastImports { get; } = [];
+
     /// <summary>Every hook, in the order the debug view lists them.</summary>
     public IReadOnlyList<HookStatus> Hooks { get; } = [];
 
@@ -131,11 +140,13 @@ internal sealed class PoseSession : IDisposable
         Gestures.Drop(objectIndex);
         History.Clear(objectIndex);
         Captures.ClearActor(objectIndex);
+        Stash.Remove(objectIndex);
+        LastImports.Remove(objectIndex);
         if (dropped > 0)
             log.Information($"Dropped {dropped} edits of actor {objectIndex}.");
     }
 
-    /// <summary>Drops every edit with the gestures, the undo steps and the captures that go with them.</summary>
+    /// <summary>Drops every edit with the gestures, the undo steps, the captures, the stashes and the imports to reapply that go with them.</summary>
     private void DropAll()
     {
         Edits.ClearAll();
@@ -143,6 +154,8 @@ internal sealed class PoseSession : IDisposable
         History.ClearAll();
         Captures.ClearAll();
         Transforms.ClearAll();
+        Stash.Clear();
+        LastImports.Clear();
     }
 
     public void Dispose()

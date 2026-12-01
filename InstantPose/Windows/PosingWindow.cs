@@ -95,6 +95,10 @@ internal sealed class PosingWindow : ToolWindow
     private PoseFile? fileShown;
     private string fileText = string.Empty;
     private string? exportProblem;
+    // The importer presets' picked entry, the name being typed and why the last change was refused.
+    private int importPresetIndex;
+    private string importPresetName = string.Empty;
+    private string? importPresetProblem;
 
     // The settings: the dot offset's bone being typed.
     private string offsetBone = string.Empty;
@@ -115,6 +119,9 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The pose file panel's import and export, once the posing core has started.</summary>
     public ImportPreview? Import { get; set; }
+
+    /// <summary>The export details window (Brio's metadata), which the pose file panel opens.</summary>
+    public ExportDetailsWindow? Details { get; set; }
 
     /// <summary>Opens the window on the Pose tab with the pose file panel shown (the Bridge tool).</summary>
     public void ShowImport()
@@ -1134,24 +1141,61 @@ internal sealed class PosingWindow : ToolWindow
     // ---- Pose files ----
 
     /// <summary>
-    /// The pose file panel, in the right pane while it is open: a .pose file (Brio's, Ktisis's or Anamnesis's) picked and read, what to
-    /// know about it, the import's options (p2-map section 4) with the live preview they change, Apply and Cancel; then saving the
-    /// actor's pose to a file in Brio's shape. Options as Ktisis's import dialog (<c>Interface/Windows/Import/PoseImportDialog.cs</c>) and
-    /// Brio's importer buttons offer them.
+    /// The pose file panel, in the right pane while it is open: a source picked and read (a .pose file of Brio's, Ktisis's or Anamnesis's,
+    /// a .cmp, a .livepose, the clipboard, Brio's A-pose or T-pose, another actor, the last import again), what to know about it, the
+    /// import's options (p2-map section 4) and presets with the live preview they change, Apply and Cancel; the actor's stash; then saving
+    /// the actor's pose to a file in Brio's shape, with details, or to the clipboard. Options as Ktisis's import dialog
+    /// (<c>Interface/Windows/Import/PoseImportDialog.cs</c>) and Brio's importer buttons offer them; the sources as Brio's pose menu
+    /// (<c>UI/Controls/Stateless/FileUIHelpers.cs</c>).
     /// </summary>
     private void DrawImport(PoseEditor editor, ImportPreview import)
     {
         import.Seen();
-        Ui.SectionHeader("Pose file", import.Path is { } path ? Path.GetFileName(path) : null);
+        Ui.SectionHeader("Pose file", import.Label);
         if (Ui.PrimaryButton("Open", FontAwesomeIcon.FolderOpen, !import.Loading))
-            dialogs.OpenFileDialog("Open a pose", "Pose files{.pose}", (ok, paths) =>
+            dialogs.OpenFileDialog("Open a pose", "Poses{.pose,.cmp,.livepose},Pose files{.pose},CMTool poses{.cmp},LivePose files{.livepose}", (ok, paths) =>
             {
                 if (ok && paths.Count > 0)
                     import.Load(paths[0]);
             }, 1, import.Folder, false);
-        Ui.Tooltip("Pick a .pose file (Brio, Ktisis or Anamnesis). Its pose shows on the actor until you apply or cancel it.");
+        Ui.Tooltip("Pick a .pose file (Brio, Ktisis or Anamnesis), a .cmp (CMTool) or a .livepose (Instant Edit). Its pose shows on the actor until you apply or cancel it.");
+        ImGui.SameLine();
+        if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Import the pose on the clipboard (Brio's copy, or a .pose file's text)", !import.Loading))
+            import.Paste(ImGui.GetClipboardText() ?? string.Empty);
+        ImGui.SameLine();
+        if (Ui.IconButton("import-reapply", FontAwesomeIcon.Redo, "Import the actor's last applied pose again, with the options it had", !import.Loading && import.CanReapply))
+            import.Reapply();
+        ImGui.SameLine();
+        if (ImGui.Button("A-pose") && !import.Loading)
+            import.LoadBuiltIn(BuiltInPoses.APose);
+        Ui.Tooltip("Brio's A-pose: rotations only, on the body.");
+        ImGui.SameLine();
+        if (ImGui.Button("T-pose") && !import.Loading)
+            import.LoadBuiltIn(BuiltInPoses.TPose);
+        Ui.Tooltip("Brio's T-pose: rotations only, on the body.");
+        ImGui.SameLine();
+        using (Ui.Disabled(import.Loading))
+            if (ImGui.Button("From actor"))
+                ImGui.OpenPopup("import-actor");
+        Ui.Tooltip("Another GPose actor's pose as it shows now.");
+        if (ImGui.BeginPopup("import-actor"))
+        {
+            var any = false;
+            for (var i = 0; i < actorIndices.Length; i++)
+            {
+                if (actorIndices[i] == editor.ActorIndex)
+                    continue;
+                any = true;
+                if (ImGui.Selectable(actorLabels[i]))
+                    import.LoadActor(actorIndices[i]);
+            }
+            if (!any)
+                Ui.Hint("No other actor.");
+            ImGui.EndPopup();
+        }
+
         if (import.Loading)
-            Ui.Hint("Reading the file...");
+            Ui.Hint("Reading the pose...");
         else if (import.Error is { } error)
             Ui.Banner("import-error", Severity.Error, error);
         else if (import.File is { } file)
@@ -1181,56 +1225,135 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (ImGui.Button("Preview again"))
                 import.Restart();
-            Ui.Tooltip("Shows the file's pose on the actor again, to apply or cancel.");
+            Ui.Tooltip("Shows the source's pose on the actor again, to apply or cancel.");
         }
         if (import.Message is { } message)
             Ui.Hint(message);
 
         ImGui.Spacing();
         DrawImportOptions(editor, import);
+        ImGui.Spacing();
+        DrawImportPresets(import);
+
+        ImGui.Spacing();
+        Ui.SectionHeader("Stash", "The actor's edits, kept until GPose ends");
+        var previewing = import.Previewing || import.Pending;
+        if (ImGui.Button("To stash") && !previewing)
+            import.StashEdits();
+        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Keeps the actor's edits as they are now.");
+        ImGui.SameLine();
+        using (Ui.Disabled(!import.HasStash))
+            if (ImGui.Button("Load from stash"))
+                import.LoadStash();
+        Ui.Tooltip("Gives the actor the stashed edits back, as one undo step.");
 
         ImGui.Spacing();
         Ui.SectionHeader("Save", "The actor's pose as it shows now");
-        if (Ui.PrimaryButton("Save pose", FontAwesomeIcon.Save, !import.Previewing && !import.Pending))
+        if (Ui.PrimaryButton("Save pose", FontAwesomeIcon.Save, !previewing))
             dialogs.SaveFileDialog("Save the pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
             {
                 if (ok)
                     exportProblem = import.Export(file);
             }, import.Folder, false);
-        Ui.Tooltip(import.Previewing || import.Pending ? "Apply or cancel the preview first." : "Saves the body, face and hair as Brio saves a pose, so Brio, Ktisis and Anamnesis open it.");
+        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Saves the body, face and hair as Brio saves a pose, so Brio, Ktisis and Anamnesis open it.");
+        ImGui.SameLine();
+        using (Ui.Disabled(previewing || Details == null))
+            if (ImGui.Button("Save with details..."))
+                Details!.IsOpen = true;
+        Ui.Tooltip("Saves the pose with an author, a version, tags, a description and a picture, as Brio's export with metadata.");
+        ImGui.SameLine();
+        if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, "Copy the pose to the clipboard, for Brio or another Instant Pose", !previewing))
+        {
+            if (import.ClipboardText(out var problem) is { } text)
+                ImGui.SetClipboardText(text);
+            exportProblem = problem;
+        }
         if (exportProblem != null)
             Ui.Banner("export-error", Severity.Error, exportProblem);
+    }
+
+    /// <summary>The importer presets: the built-in ones and the saved, to apply, save the options as, rename and delete.</summary>
+    private void DrawImportPresets(ImportPreview import)
+    {
+        Ui.SectionHeader("Presets", "Named sets of import options");
+        var names = ImportPresets.Names(import.Presets);
+        importPresetIndex = Math.Clamp(importPresetIndex, 0, names.Length - 1);
+        var picked = names[importPresetIndex];
+        var builtIn = ImportPresets.IsBuiltIn(picked);
+        ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+        Ui.Combo("##import-preset", ref importPresetIndex, names);
+        ImGui.SameLine();
+        if (Ui.IconButton("import-preset-apply", FontAwesomeIcon.Check, "Apply the preset's options"))
+            import.ApplyPreset(picked);
+        ImGui.SameLine();
+        if (Ui.IconButton("import-preset-delete", FontAwesomeIcon.Trash, builtIn ? "A built-in preset can't be deleted" : "Delete the preset", !builtIn, danger: true))
+            import.DeletePreset(picked);
+        ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+        ImGui.InputTextWithHint("##import-preset-name", "Preset's name", ref importPresetName, 64);
+        var nameProblem = ImportPresets.Problem(importPresetName);
+        ImGui.SameLine();
+        if (Ui.IconButton("import-preset-save", FontAwesomeIcon.Save, "Save the options as this preset (replacing one of that name)", nameProblem == null))
+        {
+            var saved = import.SavePreset(importPresetName);
+            importPresetIndex = Array.IndexOf(ImportPresets.Names(import.Presets), saved);
+            importPresetName = string.Empty;
+            importPresetProblem = null;
+        }
+        ImGui.SameLine();
+        if (Ui.IconButton("import-preset-rename", FontAwesomeIcon.Edit, builtIn ? "A built-in preset can't be renamed" : "Rename the picked preset to this name",
+                !builtIn && nameProblem == null))
+        {
+            importPresetProblem = import.RenamePreset(picked, importPresetName);
+            if (importPresetProblem == null)
+            {
+                importPresetIndex = Array.IndexOf(ImportPresets.Names(import.Presets), importPresetName.Trim());
+                importPresetName = string.Empty;
+            }
+        }
+        if (importPresetProblem != null)
+            Ui.Hint(importPresetProblem);
     }
 
     /// <summary>The import's options; a change makes new options, which the preview takes at once.</summary>
     private static void DrawImportOptions(PoseEditor editor, ImportPreview import)
     {
         Ui.SectionHeader("Import", "What the file gives the actor");
+        if (import.Reapplied)
+            Ui.HintWrapped("The last import's options, for this import only: changes here aren't saved.");
         var options = import.Options;
         var next = options;
-        bool rotation = options.Rotation, position = import.Plan?.Positions ?? options.Position ?? true, scale = options.Scale;
-        if (ImGui.Checkbox("Rotation", ref rotation))
-            next = next with { Rotation = rotation };
-        ImGui.SameLine();
-        if (ImGui.Checkbox("Position", ref position))
-            next = next with { Position = position };
-        Ui.Tooltip(options.Position == null
-            ? "Automatic: on unless the pose is from a different body shape."
-            : "Set by hand. The wand beside it goes back to automatic.");
-        if (options.Position != null)
+        // A source that fixes some options (a .cmp, the A-pose and the T-pose) shows the ones it runs with, unchangeable, and says why.
+        var forced = import.Source?.Forced;
+        var shown = import.Source?.Effective(options) ?? options;
+        bool rotation = shown.Rotation, position = import.Plan?.Positions ?? shown.Position ?? true, scale = shown.Scale;
+        using (Ui.Disabled(forced != null))
         {
+            if (ImGui.Checkbox("Rotation", ref rotation))
+                next = next with { Rotation = rotation };
             ImGui.SameLine();
-            if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Automatic: on unless the pose is from a different body shape"))
-                next = next with { Position = null };
+            if (ImGui.Checkbox("Position", ref position))
+                next = next with { Position = position };
+            Ui.Tooltip(forced ?? (options.Position == null
+                ? "Automatic: on unless the pose is from a different body shape."
+                : "Set by hand. The wand beside it goes back to automatic."));
+            if (options.Position != null && forced == null)
+            {
+                ImGui.SameLine();
+                if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Automatic: on unless the pose is from a different body shape"))
+                    next = next with { Position = null };
+            }
+            ImGui.SameLine();
+            if (ImGui.Checkbox("Scale", ref scale))
+                next = next with { Scale = scale };
         }
-        ImGui.SameLine();
-        if (ImGui.Checkbox("Scale", ref scale))
-            next = next with { Scale = scale };
+        if (forced != null)
+            Ui.HintWrapped(forced);
 
-        var mode = (int)options.Mode;
+        var mode = (int)shown.Mode;
         Ui.Label("Parts", "The face is the face and the hair; the body is everything else.");
-        if (Ui.TabStrip("import-mode", ImportModeNames, ref mode))
-            next = next with { Mode = (ImportMode)mode };
+        using (Ui.Disabled(import.Source?.Kind == SourceKind.Builtin))
+            if (Ui.TabStrip("import-mode", ImportModeNames, ref mode))
+                next = next with { Mode = (ImportMode)mode };
         var bones = options.SelectedBones ? 1 : 0;
         Ui.Label("Bones", "The whole pose, or only the selected bones: a selected bone under one that isn't takes its pose relative to its parent.");
         if (Ui.TabStrip("import-bones", ImportBoneNames, ref bones))

@@ -15,8 +15,10 @@
         <ProjectReference Include="..\LinkUi\LinkUi\LinkUi.csproj" />
     </ItemGroup>
     <ItemGroup>
-        <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md) and Brio's bone categories. -->
+        <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories and its A-pose and T-pose. -->
         <EmbeddedResource Include="Resources\Pose\*.png" LogicalName="InstantPose.Pose.%(Filename)%(Extension)" />
         <EmbeddedResource Include="Resources\Data\BoneCategories.json" LogicalName="InstantPose.Data.BoneCategories.json" />
+        <EmbeddedResource Include="Resources\Data\BrioAPose.pose" LogicalName="InstantPose.Data.BrioAPose.pose" />
+        <EmbeddedResource Include="Resources\Data\BrioTPose.pose" LogicalName="InstantPose.Data.BrioTPose.pose" />
     </ItemGroup>
 </Project>

@@ -315,6 +315,24 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return removed;
     }
 
+    /// <summary>
+    /// Gives the actor the edits it has in <paramref name="edits"/> (an earlier <see cref="EditStore.Snapshot"/>: the stash) as one undo step.
+    /// False, changing nothing, while a gesture or a group that doesn't yield is under way (a preview is cancelled first), or when the actor
+    /// has those edits already.
+    /// </summary>
+    public bool Replace(int objectIndex, BoneEdit[] edits)
+    {
+        if (Active != null || !Yield())
+            return false;
+        var before = store.Snapshot;
+        if (EditStore.SameActor(before, edits, objectIndex))
+            return false;
+        store.RestoreActor(objectIndex, edits);
+        history.Push(objectIndex, before, store.Snapshot);
+        restoredFrame = captures.Frame;
+        return true;
+    }
+
     /// <summary>Drops every actor's edits, one undo step per actor. The number dropped; nothing while a gesture is active.</summary>
     public int ClearAll()
     {

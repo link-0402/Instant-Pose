@@ -33,6 +33,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration configuration;
     private readonly ShortcutKeys keys;
     private readonly PosingWindow posingWindow;
+    private readonly ExportDetailsWindow detailsWindow;
     private readonly Action togglePosing;
     private readonly CancellationTokenSource stop = new();
     private PoseSession? session;
@@ -59,6 +60,9 @@ public sealed class Plugin : IDalamudPlugin
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
         posingWindow = new PosingWindow(keys, textures);
         windowSystem.AddWindow(posingWindow);
+        detailsWindow = new ExportDetailsWindow(textures);
+        windowSystem.AddWindow(detailsWindow);
+        posingWindow.Details = detailsWindow;
         host.Draw += windowSystem.Draw;
         togglePosing = posingWindow.Toggle;
         pluginInterface.UiBuilder.OpenMainUi += togglePosing;
@@ -103,6 +107,7 @@ public sealed class Plugin : IDalamudPlugin
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import);
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
+            detailsWindow.Import = import;
             posingWindow.Editor = editor;
         }
         catch (Exception error)
@@ -111,6 +116,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.StartError = $"The posing core did not start: {error.Message}";
             posingWindow.Editor = null;
             posingWindow.Import = null;
+            detailsWindow.Import = null;
             if (import != null)
                 framework.Update -= import.Tick;
             import?.Dispose();

@@ -47,6 +47,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>The last pose import's options (p2-map section 4): the next import starts with them.</summary>
     public ImportOptions ImportOptions { get; set; } = new();
 
+    /// <summary>Named import options (the importer presets); the built-in ones aren't stored.</summary>
+    public Dictionary<string, ImportOptions> ImportPresets { get; set; } = [];
+
     /// <summary>The folder a pose file was last opened from or saved to; null before the first.</summary>
     public string? PoseFolder { get; set; }
 }

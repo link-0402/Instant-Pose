@@ -52,8 +52,12 @@ public sealed record ImportOptions
 /// <summary>A pose file and the options it is imported with, worked out once for one character's skeleton and selection.</summary>
 internal sealed class ImportPlan
 {
-    public required PoseFile File { get; init; }
+    /// <summary>Where the pose came from; a .livepose's targets are built by <see cref="LivePoses.Target"/>.</summary>
+    public required ImportSource Source { get; init; }
 
+    public PoseFile File => Source.File;
+
+    /// <summary>The options the import runs with: those given, with what the source fixes (<see cref="ImportSource.Effective"/>).</summary>
     public required ImportOptions Options { get; init; }
 
     /// <summary>Whether chosen bones take the file's positions: the option, or by default unless <see cref="OtherProportions"/>.</summary>
@@ -143,17 +147,27 @@ internal static class ImportChoice
     /// <paramref name="selection"/> the selected bones' names and <paramref name="categories"/> Brio's bone filters.
     /// </summary>
     public static ImportPlan Plan(PoseFile file, ImportOptions options, Skeleton skeleton, IEnumerable<string> selection,
+        ImmutableArray<BoneCategory> categories) => Plan(ImportSource.Of(file), options, skeleton, selection, categories);
+
+    /// <summary>
+    /// <see cref="Plan(PoseFile, ImportOptions, Skeleton, IEnumerable{string}, ImmutableArray{BoneCategory})"/> for a pose from
+    /// <paramref name="source"/>, with the options it fixes and its notes. A source of turns only, or of adjustments (a .livepose), says
+    /// nothing of proportions; a .livepose's adjustments fit any face, so the face guard leaves them alone.
+    /// </summary>
+    public static ImportPlan Plan(ImportSource source, ImportOptions options, Skeleton skeleton, IEnumerable<string> selection,
         ImmutableArray<BoneCategory> categories)
     {
+        var file = source.File;
+        options = source.Effective(options);
         var filter = new BoneFilter(categories, showNsfw: true);
         filter.SetEnabled(categories.Where(category => !category.IsGroup).Select(category => category.Id).Except(options.LeftOut));
 
-        var other = skeleton.Partial(0)?.Description is { } body &&
+        var other = !source.RotationOnly && source.Live == null && skeleton.Partial(0)?.Description is { } body &&
                     PoseImports.FromModel(body, file.Bones, body.Bones.Select(bone => MotionTransform.From(bone.Reference)).ToArray()).OtherProportions;
         var positions = options.Position ?? !other;
         var partials = skeleton.Partials.Where(partial => partial != null).Select(partial => partial!).ToArray();
         // Only a file with face bones can bring a face made the other way: a body-only file keeps its head turn.
-        var guarded = options.FaceGuard && file.Bones.Keys.Any(name => name.StartsWith(FacePrefix, StringComparison.Ordinal)) &&
+        var guarded = source.Live == null && options.FaceGuard && file.Bones.Keys.Any(name => name.StartsWith(FacePrefix, StringComparison.Ordinal)) &&
                       partials.Any(partial => partial.IndexOf(DawntrailFace) >= 0) != file.Bones.ContainsKey(DawntrailFace);
 
         HashSet<string>? chosen = null;
@@ -171,12 +185,15 @@ internal static class ImportChoice
         var missing = file.Bones.Keys.Where(name => !known.Contains(name)).Order(StringComparer.Ordinal).ToArray();
 
         var notes = new List<string>();
+        if (source.Forced is { } forced)
+            notes.Add(forced);
+        notes.AddRange(source.Notes);
         if (missing.Length > 0)
             notes.Add($"{missing.Length} {(missing.Length == 1 ? "bone" : "bones")} of the file aren't on this character and are left out " +
                       $"({string.Join(", ", missing.Take(NamedMissing))}{(missing.Length > NamedMissing ? ", ..." : "")}).");
         if (other && options.Position == null)
             notes.Add("The pose is from a different body shape, so bones can only turn.");
-        else if (!positions)
+        else if (!positions && !source.RotationOnly)
             notes.Add("Positions are off, so bones can only turn.");
         if (guarded)
             notes.Add("The file's face and this character's are made differently (one has a Dawntrail face), so the face and the head are left out.");
@@ -188,7 +205,7 @@ internal static class ImportChoice
 
         return new ImportPlan
         {
-            File = file,
+            Source = source,
             Options = options,
             Positions = positions,
             OtherProportions = other,
@@ -203,12 +220,12 @@ internal static class ImportChoice
     /// <summary>
     /// The model-space target for <paramref name="partial"/> whose current pose is <paramref name="pose"/> (model space, the pose a
     /// gesture builds on). A fresh array; <paramref name="pose"/> copied unchanged when the plan doesn't take the partial or it has
-    /// no rest pose of its length.
+    /// no rest pose of its length, or the plan's source is a .livepose (<see cref="LivePoses.Target"/> builds those).
     /// </summary>
     public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose)
     {
         var target = (MotionTransform[])pose.Clone();
-        if (!plan.Takes(partial.Index) || partial.Description is not { } skeleton || pose.Length != skeleton.Bones.Length ||
+        if (plan.Source.Live != null || !plan.Takes(partial.Index) || partial.Description is not { } skeleton || pose.Length != skeleton.Bones.Length ||
             partial.Bones.Length != pose.Length)
             return target;
         var current = MotionMath.LocalSpace(skeleton, pose);

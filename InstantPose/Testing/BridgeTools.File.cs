@@ -5,8 +5,11 @@ using InstantPose.Windows;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The pose file tool: reads a .pose and says what it holds, imports one through the pose file panel's own preview (the window and the
-/// panel open, so the preview lives as it does for the mouse), changes the options, applies or cancels, and saves the actor's pose.
+/// The pose file tool: reads a .pose, .cmp or .livepose and says what it holds, imports one, the clipboard's text, Brio's A-pose or
+/// T-pose, another actor's pose or the last import again through the pose file panel's own preview (the window and the panel open, so the
+/// preview lives as it does for the mouse), changes the options and the importer presets, applies or cancels, stashes the actor's edits
+/// and gives them back, and saves the actor's pose to a file (with Brio's metadata) or as clipboard text. Nothing it changes is saved to the
+/// user's configuration, and it never touches the real clipboard.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -19,41 +22,44 @@ internal sealed partial class BridgeTools
             case "parse":
             {
                 var path = String(arguments, "path") ?? throw new ArgumentException("Give the file's path.");
-                return FileSummary(path, Read(path));
+                return FileSummary(path, ReadSource(path));
             }
             case "import":
             {
                 var path = String(arguments, "path") ?? throw new ArgumentException("Give the file's path.");
-                var file = Read(path);
-                var preview = arguments["preview"] is not JsonValue value || !value.TryGetValue<bool>(out var wanted) || wanted;
-                OnFramework(() =>
-                {
-                    window.ShowImport();
-                    editor.Refresh();
-                    // Seen now, so a tick before the panel's first draw doesn't drop the import as unshown.
-                    import.Seen();
-                    // The tool's options aren't saved: the user's stay as they set them (reset_options drops the tool's).
-                    if (arguments["options"] is JsonObject options)
-                        import.SetOptions(OptionsOf(options, import.Options), persist: false);
-                    import.Take(path, file);
-                    return true;
-                });
-                // The panel draws, watches the body's partials and begins the preview once they are copied.
-                var begun = AwaitImport(() => !import.Pending);
-                var message = OnFramework(() =>
-                {
-                    if (!begun)
-                        return "The preview hasn't begun; is GPose on and the window drawing?";
-                    // Applied on select, refused, or dropped with the panel.
-                    if (!import.Previewing)
-                        return import.Message ?? "The preview didn't begin; is GPose on and the window drawing?";
-                    if (preview)
-                        return "Previewing.";
-                    import.Apply();
-                    return import.Message;
-                });
-                return OnFramework(() => FileState(message));
+                var source = ReadSource(path);
+                return Preview(arguments, () => import.Take(source, path));
             }
+            case "clipboard_import":
+            {
+                var text = String(arguments, "text") ?? throw new ArgumentException("Give the clipboard's text.");
+                return Preview(arguments, () => import.Paste(text));
+            }
+            case "builtin":
+            {
+                var name = String(arguments, "pose")?.ToLowerInvariant() switch
+                {
+                    "a" or "apose" or "a-pose" => BuiltInPoses.APose,
+                    "t" or "tpose" or "t-pose" => BuiltInPoses.TPose,
+                    _ => throw new ArgumentException("Give pose a or t."),
+                };
+                return Preview(arguments, () => import.LoadBuiltIn(name));
+            }
+            case "character":
+            {
+                var index = Int(arguments, "object_index") ?? throw new ArgumentException("Give the actor's object_index.");
+                return Preview(arguments, () =>
+                {
+                    if (!import.LoadActor(index))
+                        throw new ArgumentException($"Actor {index} isn't tracked.");
+                });
+            }
+            case "reapply":
+                return Preview(arguments, () =>
+                {
+                    if (!import.Reapply())
+                        throw new ArgumentException("The actor has no import to reapply.");
+                });
             case "options":
             {
                 var options = arguments["options"] as JsonObject ?? throw new ArgumentException("Give the options.");
@@ -73,7 +79,7 @@ internal sealed partial class BridgeTools
                     return import.Restart();
                 });
                 if (!restarted)
-                    return OnFramework(() => FileState("Nothing to preview again: no file, or the preview is open."));
+                    return OnFramework(() => FileState("Nothing to preview again: no source, or the preview is open."));
                 AwaitImport(() => import.Previewing || !import.Pending);
                 return OnFramework(() => FileState(import.Previewing ? "Previewing." : "The preview hasn't begun."));
             }
@@ -83,29 +89,79 @@ internal sealed partial class BridgeTools
                 return OnFramework(() =>
                 {
                     import.DropUnsaved();
-                    return FileState("Back to the saved options.");
+                    return FileState("Back to the saved options and presets.");
                 });
             case "cancel":
                 return OnFramework(() => FileState(import.Cancel() ? "Cancelled; the pose is back as it was." : "No preview is open."));
+            case "stash":
+                return OnFramework(() =>
+                {
+                    editor.Refresh();
+                    if (editor.Actor == null)
+                        return FileState("No actor to stash.");
+                    import.StashEdits();
+                    return FileState(import.Message);
+                });
+            case "unstash":
+                return OnFramework(() =>
+                {
+                    editor.Refresh();
+                    if (!import.HasStash)
+                        return FileState("The actor has no stash.");
+                    import.LoadStash();
+                    return FileState(import.Message);
+                });
+            case "presets":
+                return OnFramework(() => FileState(null));
+            case "preset_apply":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                return OnFramework(() => import.ApplyPreset(name, persist: false)
+                    ? FileState(import.Message)
+                    : throw new ArgumentException($"There is no preset '{name}'."));
+            }
+            case "preset_save":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                return OnFramework(() => FileState($"Saved preset '{import.SavePreset(name, persist: false)}'."));
+            }
+            case "preset_rename":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                var to = String(arguments, "new_name") ?? throw new ArgumentException("Give the new name.");
+                return OnFramework(() => import.RenamePreset(name, to, persist: false) is { } problem
+                    ? throw new ArgumentException(problem)
+                    : FileState($"Renamed preset '{name}'."));
+            }
+            case "preset_delete":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                return OnFramework(() => import.DeletePreset(name, persist: false)
+                    ? FileState($"Deleted preset '{name}'.")
+                    : throw new ArgumentException($"There is no saved preset '{name}'."));
+            }
             case "export":
             {
                 var path = String(arguments, "path") ?? throw new ArgumentException("Give the file's path.");
-                var body = OnFramework(() =>
-                {
-                    window.ShowImport();
-                    editor.Refresh();
-                    // Seen now, so a tick before the panel's first draw doesn't drop the import as unshown.
-                    import.Seen();
-                    return editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null;
-                }) ?? throw new ArgumentException("No actor is tracked.");
-                // The panel watches the body's partials from its first draw; their copies come the frame after.
-                framework.DelayTicks(2).GetAwaiter().GetResult();
-                AwaitCapture(body);
+                var metadata = arguments["metadata"] is JsonObject details ? MetadataOf(details) : null;
+                AwaitBody();
                 // The tool's saves don't move the dialogs' folder.
-                var problem = OnFramework(() => import.Export(path, remember: false));
+                var problem = OnFramework(() => import.Export(path, metadata, remember: false));
                 if (problem != null)
                     throw new ArgumentException(problem);
-                var node = FileSummary(path, Read(path));
+                var node = FileSummary(path, ReadSource(path));
+                node["message"] = OnFramework(() => import.Message);
+                return node;
+            }
+            case "clipboard_export":
+            {
+                AwaitBody();
+                string? problem = null;
+                var text = OnFramework(() => import.ClipboardText(out problem));
+                if (text == null)
+                    throw new ArgumentException(problem ?? "The pose wasn't copied.");
+                var node = FileSummary("Clipboard", ImportSource.Of(PoseClipboard.Decode(text), "Clipboard"));
+                node["text"] = text;
                 node["message"] = OnFramework(() => import.Message);
                 return node;
             }
@@ -116,11 +172,69 @@ internal sealed partial class BridgeTools
         }
     }
 
-    private static PoseFile Read(string path)
+    /// <summary>
+    /// Opens the panel, sets the given options, starts a source with <paramref name="start"/>, and waits until it is read and its preview
+    /// begun; preview false applies it at once.
+    /// </summary>
+    private JsonNode Preview(JsonObject arguments, Action start)
+    {
+        var preview = arguments["preview"] is not JsonValue value || !value.TryGetValue<bool>(out var wanted) || wanted;
+        OnFramework(() =>
+        {
+            window.ShowImport();
+            editor.Refresh();
+            // Seen now, so a tick before the panel's first draw doesn't drop the import as unshown.
+            import.Seen();
+            // The tool's options aren't saved: the user's stay as they set them (reset_options drops the tool's).
+            if (arguments["options"] is JsonObject options)
+                import.SetOptions(OptionsOf(options, import.Options), persist: false);
+            start();
+            return true;
+        });
+        // The source is read (on a task, or another actor's pose over a few frames), then the panel draws, watches the body's partials and
+        // begins the preview once they are copied.
+        var begun = AwaitImport(() => !import.Loading && !import.Pending, 90);
+        var message = OnFramework(() =>
+        {
+            if (!begun)
+                return "The preview hasn't begun; is GPose on and the window drawing?";
+            if (import.Error != null)
+                return $"The source couldn't be read: {import.Error}";
+            // Applied on select, refused, or dropped with the panel.
+            if (!import.Previewing)
+                return import.Message ?? "The preview didn't begin; is GPose on and the window drawing?";
+            if (preview)
+                return "Previewing.";
+            import.Apply();
+            return import.Message;
+        });
+        return OnFramework(() => FileState(message));
+    }
+
+    /// <summary>Opens the panel so it watches the actor's body, and waits for the writer's copies (exports need the final pose).</summary>
+    private void AwaitBody()
+    {
+        var body = OnFramework(() =>
+        {
+            window.ShowImport();
+            editor.Refresh();
+            // Seen now, so a tick before the panel's first draw doesn't drop the import as unshown.
+            import.Seen();
+            return editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null;
+        }) ?? throw new ArgumentException("No actor is tracked.");
+        // The panel watches the body's partials from its first draw; their copies come the frame after.
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+        AwaitCapture(body);
+    }
+
+    /// <summary>A .pose, .cmp or .livepose as the panel reads it, by its extension.</summary>
+    private static ImportSource ReadSource(string path)
     {
         try
         {
-            return PoseFiles.Parse(File.ReadAllBytes(path));
+            if (new FileInfo(path).Length > PoseFiles.MaximumBytes)
+                throw new InvalidDataException("The file is too large for a pose.");
+            return ImportPreview.Parse(Path.GetFileName(path), File.ReadAllBytes(path));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -128,10 +242,37 @@ internal sealed partial class BridgeTools
         }
     }
 
-    /// <summary>Waits up to thirty frames for <paramref name="done"/>, checked on the framework thread; false when it never was.</summary>
-    private bool AwaitImport(Func<bool> done)
+    /// <summary>Brio's metadata from the tool's object: author, version, tags (an array or comma separated), description, image (a PNG or JPEG's path).</summary>
+    private static PoseMetadata MetadataOf(JsonObject details)
     {
-        for (var tries = 0; tries < 30; tries++)
+        var tags = details["tags"] is JsonArray array
+            ? [.. array.Select(tag => tag?.GetValue<string>()?.Trim() ?? string.Empty).Where(tag => tag.Length > 0)]
+            : PoseFiles.SplitTags(String(details, "tags") ?? string.Empty);
+        string? image = null;
+        if (String(details, "image") is { } imagePath)
+        {
+            byte[] bytes;
+            try
+            {
+                if (new FileInfo(imagePath).Length > PoseFiles.MaximumImageBytes)
+                    throw new ArgumentException($"The picture is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.");
+                bytes = File.ReadAllBytes(imagePath);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new ArgumentException(e.Message);
+            }
+            if (PoseFiles.ImageProblem(bytes) is { } problem)
+                throw new ArgumentException(problem);
+            image = Convert.ToBase64String(bytes);
+        }
+        return new PoseMetadata(String(details, "author"), String(details, "version"), String(details, "description"), tags, image);
+    }
+
+    /// <summary>Waits up to <paramref name="frames"/> frames for <paramref name="done"/>, checked on the framework thread; false when it never was.</summary>
+    private bool AwaitImport(Func<bool> done, int frames = 30)
+    {
+        for (var tries = 0; tries < frames; tries++)
         {
             framework.DelayTicks(1).GetAwaiter().GetResult();
             if (OnFramework(done))
@@ -167,33 +308,42 @@ internal sealed partial class BridgeTools
         return next;
     }
 
-    /// <summary>What a file holds, in a few lines.</summary>
-    private static JsonObject FileSummary(string path, PoseFile file) => new()
+    /// <summary>What a source holds, in a few lines.</summary>
+    private static JsonObject FileSummary(string path, ImportSource source)
     {
-        ["path"] = path,
-        ["tool"] = file.Tool,
-        ["typeName"] = file.TypeName,
-        ["fileVersion"] = file.FileVersion,
-        ["bones"] = file.Bones.Count,
-        ["sample"] = new JsonArray(file.Bones.Keys.Order(StringComparer.Ordinal).Take(8).Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
-        ["slots"] = new JsonObject
+        var file = source.File;
+        return new JsonObject
         {
-            ["mainHand"] = file.MainHand.Count,
-            ["offHand"] = file.OffHand.Count,
-            ["prop"] = file.Prop.Count,
-            ["ornament"] = file.Ornament.Count,
-        },
-        ["modelDifference"] = file.ModelDifference is { } difference ? Transform(difference) : null,
-        ["modelAbsolute"] = file.ModelAbsoluteValues is { } absolute ? Transform(absolute) : null,
-        ["legacy"] = file.Position != null || file.Rotation != null || file.Scale != null,
-        ["modelId"] = file.ModelId,
-        ["raceSexId"] = file.RaceSexId,
-        ["faceId"] = file.FaceId,
-        ["gameVersion"] = file.GameVersion,
-        ["author"] = file.Author,
-        ["tags"] = file.Tags.Length,
-        ["image"] = file.Base64Image?.Length,
-    };
+            ["path"] = path,
+            ["kind"] = source.Kind.ToString(),
+            ["tool"] = file.Tool,
+            ["typeName"] = file.TypeName,
+            ["fileVersion"] = file.FileVersion,
+            ["bones"] = file.Bones.Count,
+            ["sample"] = new JsonArray(file.Bones.Keys.Order(StringComparer.Ordinal).Take(8).Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
+            ["slots"] = new JsonObject
+            {
+                ["mainHand"] = file.MainHand.Count,
+                ["offHand"] = file.OffHand.Count,
+                ["prop"] = file.Prop.Count,
+                ["ornament"] = file.Ornament.Count,
+            },
+            ["modelDifference"] = file.ModelDifference is { } difference ? Transform(difference) : null,
+            ["modelAbsolute"] = file.ModelAbsoluteValues is { } absolute ? Transform(absolute) : null,
+            ["legacy"] = file.Position != null || file.Rotation != null || file.Scale != null,
+            ["modelId"] = file.ModelId,
+            ["raceSexId"] = file.RaceSexId,
+            ["faceId"] = file.FaceId,
+            ["gameVersion"] = file.GameVersion,
+            ["author"] = file.Author,
+            ["version"] = file.Version,
+            ["description"] = file.Description,
+            ["tags"] = new JsonArray(file.Tags.Select(tag => (JsonNode)JsonValue.Create(tag)).ToArray()),
+            ["image"] = file.Base64Image?.Length,
+            ["liveBones"] = source.Live?.Length,
+            ["sourceNotes"] = new JsonArray(source.Notes.Select(note => (JsonNode)JsonValue.Create(note)).ToArray()),
+        };
+    }
 
     /// <summary>The panel's state and the actor's edits, in a few lines.</summary>
     private JsonObject FileState(string? message)
@@ -205,6 +355,9 @@ internal sealed partial class BridgeTools
             ["message"] = message,
             ["panelMessage"] = import.Message,
             ["path"] = import.Path,
+            ["source"] = import.Source?.Kind.ToString(),
+            ["label"] = import.Label,
+            ["forced"] = import.Source?.Forced,
             ["bones"] = import.File?.Bones.Count,
             ["loading"] = import.Loading,
             ["error"] = import.Error,
@@ -225,6 +378,10 @@ internal sealed partial class BridgeTools
                 ["leftOut"] = new JsonArray(options.LeftOut.Select(id => (JsonNode)JsonValue.Create(id)).ToArray()),
                 ["applyOnSelect"] = options.ApplyOnSelect,
             },
+            ["presets"] = new JsonArray(ImportPresets.Names(import.Presets).Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
+            ["canReapply"] = import.CanReapply,
+            ["reapplied"] = import.Reapplied,
+            ["stash"] = import.HasStash,
             ["positions"] = import.Plan?.Positions,
             ["otherProportions"] = import.Plan?.OtherProportions,
             ["faceGuarded"] = import.Plan?.FaceGuarded,

@@ -64,6 +64,25 @@ internal sealed record PoseFile(string Tool, ImmutableDictionary<string, MotionT
 }
 
 /// <summary>
+/// What an export with metadata adds to a pose (Brio's <c>UI/Modals/MetadataModal.cs</c>): the author, version, tags and description as
+/// typed, a blank one left out, and a preview picture stored as the file was (a PNG or a JPEG in base64), null for none.
+/// </summary>
+internal sealed record PoseMetadata(string? Author, string? Version, string? Description, ImmutableArray<string> Tags, string? Base64Image)
+{
+    /// <summary><paramref name="file"/> with this metadata; blank texts are left out, as Brio leaves them.</summary>
+    public PoseFile ApplyTo(PoseFile file) => file with
+    {
+        Author = Text(Author),
+        Version = Text(Version),
+        Description = Text(Description),
+        Tags = Tags.IsDefault ? [] : Tags,
+        Base64Image = Base64Image,
+    };
+
+    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}
+
+/// <summary>
 /// Reads .pose files as Anamnesis, Ktisis and Brio write them: JSON whose Bones object holds each
 /// bone's Position, Rotation and Scale as "x, y, z" or "x, y, z, w" strings in the character's model
 /// space. A bone whose values can't be read is skipped; rotations are normalised, and one of no length
@@ -249,17 +268,42 @@ internal static class PoseFiles
         return null;
     }
 
-    /// <summary>The Tags array's texts; empty when missing.</summary>
+    /// <summary>The Tags array's texts, or its objects' Name (Brio's tags copied to the clipboard without their converter); empty when missing.</summary>
     private static ImmutableArray<string> Tags(JsonElement root)
     {
         if (!root.TryGetProperty("Tags", out var tags) || tags.ValueKind != JsonValueKind.Array)
             return [];
         var result = ImmutableArray.CreateBuilder<string>();
         foreach (var tag in tags.EnumerateArray())
-            if (tag.ValueKind == JsonValueKind.String && tag.GetString() is { Length: > 0 } text)
+        {
+            var value = tag.ValueKind == JsonValueKind.Object && tag.TryGetProperty("Name", out var name) ? name : tag;
+            if (value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text)
                 result.Add(text);
+        }
         return result.ToImmutable();
     }
+
+    // ── Metadata ─────────────────────────────────────────────────────────────
+
+    /// <summary>The largest preview picture a pose takes, so the file with its bones stays well within <see cref="MaximumBytes"/> (base64 adds a third).</summary>
+    public const int MaximumImageBytes = 8 * 1024 * 1024;
+
+    /// <summary>Why <paramref name="bytes"/> can't be a pose's preview picture (not a PNG or a JPEG, empty, too large), or null when it can.</summary>
+    public static string? ImageProblem(byte[] bytes)
+    {
+        if (bytes.Length == 0)
+            return "The picture is empty.";
+        if (bytes.Length > MaximumImageBytes)
+            return $"The picture is larger than {MaximumImageBytes / (1024 * 1024)} MB.";
+        ReadOnlySpan<byte> png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        var isPng = bytes.AsSpan().StartsWith(png);
+        var isJpeg = bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+        return isPng || isJpeg ? null : "The picture isn't a PNG or a JPEG.";
+    }
+
+    /// <summary>Brio's tags box: the text split at commas, each trimmed, empty and repeated ones left out.</summary>
+    public static ImmutableArray<string> SplitTags(string text) =>
+        [.. text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase)];
 
     // ── Writing ──────────────────────────────────────────────────────────────
 
