@@ -43,6 +43,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     // A preview to begin once every partial has a fresh capture, and whether it applies at once (apply on select).
     private bool pending;
     private bool applyPending;
+    // The source being read applies at once when its preview begins (a double click in the library).
+    private bool applyNext;
     // Whether the last send missed a partial, so the next tick sends again.
     private bool dirty;
     private long seen = -1;
@@ -146,11 +148,11 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     /// <summary>
     /// Reads <paramref name="path"/> on a task (a .pose, a .cmp or a .livepose, by its extension), cancelling the preview and any reading under
-    /// way; the preview begins once it is read.
+    /// way; the preview begins once it is read. With <paramref name="remember"/> its folder is the file dialogs' next start (not for the library's picks).
     /// </summary>
-    public void Load(string path)
+    public void Load(string path, bool remember = true)
     {
-        if (System.IO.Path.GetDirectoryName(path) is { Length: > 0 } folder && folder != config.PoseFolder)
+        if (remember && System.IO.Path.GetDirectoryName(path) is { Length: > 0 } folder && folder != config.PoseFolder)
         {
             config.PoseFolder = folder;
             save();
@@ -233,12 +235,30 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Opened(source);
     }
 
+    /// <summary>
+    /// The source picked applies at once, as apply on select does (a double click in the library): now when its preview is open, else as it
+    /// begins. False when there is no source being read, waiting or previewed.
+    /// </summary>
+    public bool ApplyWhenOpen()
+    {
+        if (Previewing)
+            return Apply();
+        if (pending)
+            applyPending = true;
+        else if (Loading)
+            applyNext = true;
+        else
+            return false;
+        return true;
+    }
+
     /// <summary>Cancels the preview, any reading under way and another actor's copying, and starts on a new source.</summary>
     private void Begin(string? label, string? path)
     {
         Cancel(null);
         loading?.Cancel();
         loading = null;
+        applyNext = false;
         StopCopy();
         // Options a reapply held go with it.
         if (reapplied)
@@ -497,7 +517,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Label = source.Label;
         Replan();
         pending = true;
-        applyPending = Options.ApplyOnSelect;
+        applyPending = Options.ApplyOnSelect || applyNext;
+        applyNext = false;
     }
 
     /// <summary>Another actor's pose being copied: taken as the source once every body partial has a fresh copy, given up after a while or when the panel goes.</summary>
@@ -688,21 +709,37 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// The actor's final pose as a file in Brio's shape: its bones (<see cref="Bones"/>), the actor's place as absolute values and as Brio's
     /// difference from where the game had it, and the metadata Brio writes. Null, with why in <paramref name="problem"/>, when it can't be made.
     /// </summary>
-    private unsafe PoseFile? Exported(out string? problem)
+    private PoseFile? Exported(out string? problem)
     {
+        if (editor.Actor is not { } actor)
+        {
+            problem = "No actor to save.";
+            return null;
+        }
+        return PoseOf(actor, out problem);
+    }
+
+    /// <summary>
+    /// <paramref name="actor"/>'s final pose as a file in Brio's shape, any tracked actor (the autosave's): see <see cref="Exported"/>. Its
+    /// body partials must be watched, or have edits, for their copies to be there. Null, with why in <paramref name="problem"/>, when it can't be made.
+    /// </summary>
+    public unsafe PoseFile? PoseOf(ActorPose actor, out string? problem)
+    {
+        // A preview's edits aren't the pose's yet, whichever actor is asked for.
         if (Previewing || pending)
         {
             problem = "Apply or cancel the preview first.";
             return null;
         }
-        if (editor.Actor is not { } actor || session.Tracker.Validate(actor) is var character && character == null)
+        if (session.Tracker.Validate(actor) is var character && character == null)
         {
             problem = "No actor to save.";
             return null;
         }
         if (Bones(actor, out problem) is not { } bones)
             return null;
-        var absolute = editor.ModelNow() is { } now ? new MotionTransform(now.Position, now.Rotation, now.Scale) : (MotionTransform?)null;
+        var model = session.Transforms.Get(actor.ObjectIndex) is { } pose ? pose.Value : session.Models.Read(actor);
+        var absolute = model is { } now ? new MotionTransform(now.Position, now.Rotation, now.Scale) : (MotionTransform?)null;
         MotionTransform? difference = session.Transforms.Get(actor.ObjectIndex) is { } moved
             ? new MotionTransform(moved.Value.Position - moved.Original.Position,
                 System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion.Conjugate(moved.Original.Rotation) * moved.Value.Rotation),

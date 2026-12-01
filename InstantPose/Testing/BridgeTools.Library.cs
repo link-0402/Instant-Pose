@@ -1,0 +1,195 @@
+using System.Text.Json.Nodes;
+using InstantPose.Posing;
+
+namespace InstantPose.Testing;
+
+/// <summary>
+/// The pose library tool: the library's folders and favourites (changed in memory only, never saved to the user's configuration), a
+/// folder listed or searched as the library lists it, a pose's tags read through its cache, a pose picked as a click in the library picks
+/// it (through the pose file panel's preview), and the autosave run now and listed. An autosave the tool starts goes to a test folder beside
+/// the real one (<see cref="PoseAutoSaver.TestRoot"/>), prunes nothing and leaves the actors' marks alone; reset deletes that folder.
+/// </summary>
+internal sealed partial class BridgeTools
+{
+    // The most entries a listing returns.
+    private const int ListedEntries = 200;
+
+    /// <summary>Runs on the bridge's worker thread: listings and tags read files there, picks and autosaves wait for frames.</summary>
+    private JsonNode LibraryTool(JsonObject arguments)
+    {
+        var library = browser.Library;
+        var action = String(arguments, "action") ?? "roots";
+        switch (action)
+        {
+            case "roots":
+                return OnFramework(LibraryRoots);
+            case "add_root":
+            {
+                var path = String(arguments, "path") ?? throw new ArgumentException("Give the folder's path.");
+                if (!Directory.Exists(path))
+                    throw new ArgumentException($"There is no folder '{path}'.");
+                return OnFramework(() => library.AddRoot(path, persist: false) ? LibraryRoots() : throw new ArgumentException("The folder is listed already."));
+            }
+            case "remove_root":
+            {
+                var path = String(arguments, "path") ?? throw new ArgumentException("Give the folder's path.");
+                return OnFramework(() => library.RemoveRoot(path, persist: false) ? LibraryRoots() : throw new ArgumentException("The folder isn't listed."));
+            }
+            case "list":
+            {
+                var folder = String(arguments, "path");
+                var text = (String(arguments, "text") ?? string.Empty).Trim();
+                var favourites = Bool(arguments, "favourites");
+                var work = OnFramework(() => folder == null || library.RootOf(folder) != null
+                    ? library.Listing(folder, text, favourites)
+                    : throw new ArgumentException("The folder isn't in the library."));
+                List<PoseLibraryEntry> found;
+                try
+                {
+                    found = PoseLibrary.Sorted(work(CancellationToken.None), false);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    throw new ArgumentException(e.Message);
+                }
+                return OnFramework(() => new JsonObject
+                {
+                    ["folder"] = folder,
+                    ["text"] = text,
+                    ["favourites"] = favourites,
+                    ["count"] = found.Count,
+                    ["entries"] = new JsonArray([.. found.Take(ListedEntries).Select(entry => (JsonNode)LibraryEntry(entry))]),
+                });
+            }
+            case "tags":
+            {
+                var path = String(arguments, "path") ?? throw new ArgumentException("Give the pose's path.");
+                if (!File.Exists(path))
+                    throw new ArgumentException($"There is no file '{path}'.");
+                var written = File.GetLastWriteTimeUtc(path);
+                var cached = library.Tags.Get(path, written) != null;
+                for (var tries = 0; tries < 250 && library.Tags.Get(path, written) == null; tries++)
+                {
+                    // At most a few files are read at once: a tile's read under way leaves none started here, so wait and ask again.
+                    if (library.Tags.Request(path, written) is { } reading)
+                        reading.Wait(5000);
+                    else
+                        Thread.Sleep(20);
+                }
+                var tags = library.Tags.Get(path, written) ?? throw new ArgumentException("The tags weren't read in time.");
+                return new JsonObject
+                {
+                    ["path"] = path,
+                    ["cached"] = cached,
+                    ["tags"] = new JsonArray([.. tags.Select(tag => (JsonNode)JsonValue.Create(tag))]),
+                };
+            }
+            case "favourite":
+            {
+                var path = String(arguments, "path") ?? throw new ArgumentException("Give the pose's path.");
+                bool? on = arguments["on"] is JsonValue value && value.TryGetValue<bool>(out var wanted) ? wanted : null;
+                return OnFramework(() =>
+                {
+                    var state = library.SetFavourite(path, on, persist: false) ?? throw new ArgumentException("The pose isn't in a library folder.");
+                    var node = LibraryRoots();
+                    node["message"] = state ? "A favourite." : "Not a favourite.";
+                    return node;
+                });
+            }
+            case "pick":
+            {
+                var path = String(arguments, "path") ?? throw new ArgumentException("Give the pose's path.");
+                if (!File.Exists(path))
+                    throw new ArgumentException($"There is no file '{path}'.");
+                return Preview(arguments, () =>
+                {
+                    if (browser.Pick(path) is { } blocked)
+                        throw new ArgumentException(blocked);
+                });
+            }
+            case "autosave_now":
+            {
+                var why = OnFramework(() => autoSaver.Start(Bool(arguments, "force"), testing: true));
+                if (why != null)
+                    return OnFramework(() => AutoSaveState(why));
+                // The poses are built once the bodies are copied (a few frames), then written on a task.
+                for (var tries = 0; tries < 300 && OnFramework(() => autoSaver.Busy); tries++)
+                    framework.DelayTicks(1).GetAwaiter().GetResult();
+                return OnFramework(() => AutoSaveState(autoSaver.Busy ? "The autosave hasn't finished yet." : autoSaver.Message));
+            }
+            case "autosave_list":
+            {
+                var listed = Bool(arguments, "test") ? autoSaver.TestRoot : autoSaver.Root;
+                return new JsonObject
+                {
+                    ["root"] = listed,
+                    ["folders"] = new JsonArray([.. PoseAutoSaves.List(listed).Select(save => (JsonNode)new JsonObject
+                    {
+                        ["folder"] = save.Folder,
+                        ["poses"] = new JsonArray([.. save.Poses.Select(pose => (JsonNode)JsonValue.Create(pose))]),
+                    })]),
+                };
+            }
+            case "reset":
+                return OnFramework(() =>
+                {
+                    library.DropUnsaved();
+                    var node = LibraryRoots();
+                    node["testFolderDeleted"] = autoSaver.ClearTest();
+                    return node;
+                });
+            default:
+                throw new ArgumentException($"Unknown action '{action}'.");
+        }
+    }
+
+    /// <summary>The library's folders (the autosave folder first) and favourites.</summary>
+    private JsonObject LibraryRoots()
+    {
+        var library = browser.Library;
+        return new JsonObject
+        {
+            ["autoSaveRoot"] = library.AutoSaveRoot,
+            ["autoSaveExists"] = Directory.Exists(library.AutoSaveRoot),
+            ["roots"] = new JsonArray([.. library.Roots.Select(root => (JsonNode)JsonValue.Create(root))]),
+            ["favourites"] = new JsonArray([.. library.Favourites.Order(StringComparer.Ordinal).Select(key => (JsonNode)JsonValue.Create(key))]),
+        };
+    }
+
+    private JsonObject LibraryEntry(PoseLibraryEntry entry)
+    {
+        var library = browser.Library;
+        var node = new JsonObject
+        {
+            ["name"] = entry.Name,
+            ["path"] = entry.Path,
+            ["folder"] = entry.Folder,
+            ["readOnly"] = library.ReadOnly(entry.Path),
+            ["picture"] = entry.Own ?? entry.Shared,
+        };
+        if (!entry.Folder)
+        {
+            node["favourite"] = library.IsFavourite(entry.Path);
+            node["tags"] = library.Tags.Get(entry.Path, entry.Written) is { } tags
+                ? new JsonArray([.. tags.Select(tag => (JsonNode)JsonValue.Create(tag))])
+                : null;
+        }
+        return node;
+    }
+
+    /// <summary>The autosave's settings and its last result.</summary>
+    private JsonObject AutoSaveState(string? message) => new()
+    {
+        ["message"] = message,
+        ["enabled"] = autoSaver.Enabled,
+        ["seconds"] = autoSaver.Seconds,
+        ["keep"] = autoSaver.Keep,
+        ["busy"] = autoSaver.Busy,
+        ["root"] = autoSaver.Root,
+        ["testRoot"] = autoSaver.TestRoot,
+        ["lastFolder"] = autoSaver.LastFolder,
+        ["lastPoses"] = autoSaver.LastFolder is { } folder && Directory.Exists(folder)
+            ? new JsonArray([.. Directory.EnumerateFiles(folder, "*" + PoseFiles.Extension).Select(file => (JsonNode)JsonValue.Create(Path.GetFileName(file)))])
+            : null,
+    };
+}

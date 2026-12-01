@@ -1,0 +1,137 @@
+using System.Globalization;
+
+namespace InstantPose.Posing;
+
+/// <summary>
+/// The pose autosave's files (p2-map section 6, after Brio's <c>Game/Core/AutoSaveService.cs</c>, its per-actor poses only): a folder
+/// per autosave named for its time, <c>yyyy-MM-dd-HH-mm-ss</c>, holding one .pose per actor named safely; the newest kept, the rest
+/// deleted. Only folders named that way are ever deleted. No game access: the offline tests compile this file.
+/// </summary>
+internal static class PoseAutoSaves
+{
+    public const string FolderFormat = "yyyy-MM-dd-HH-mm-ss";
+
+    /// <summary>Brio's interval and count (<c>Config/AutoSaveConfiguration.cs</c>), and the bounds the settings allow.</summary>
+    public const int DefaultSeconds = 60, DefaultKeep = 60, MinSeconds = 10, MaxSeconds = 3600, MinKeep = 1, MaxKeep = 1000;
+
+    // A name past this is cut: the folder's path stays far within Windows's limit.
+    private const int MaxName = 64;
+
+    /// <summary>Seconds between autosaves as the settings allow them.</summary>
+    public static int ClampSeconds(int seconds) => Math.Clamp(seconds, MinSeconds, MaxSeconds);
+
+    /// <summary>How many autosave folders are kept, as the settings allow: at least one, so a prune never empties the folder.</summary>
+    public static int ClampKeep(int keep) => Math.Clamp(keep, MinKeep, MaxKeep);
+
+    /// <summary>The folder the Bridge tool's autosaves go to: beside <paramref name="root"/> with "-Test" after its name, never inside it.</summary>
+    public static string TestRoot(string root)
+    {
+        root = Path.TrimEndingDirectorySeparator(root);
+        return Path.Combine(Path.GetDirectoryName(root) ?? root, Path.GetFileName(root) + "-Test");
+    }
+
+    public static string FolderName(DateTime time) => time.ToString(FolderFormat, CultureInfo.InvariantCulture);
+
+    public static bool IsFolderName(string name) =>
+        DateTime.TryParseExact(name, FolderFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+
+    /// <summary>
+    /// A file name (without the extension) for <paramref name="actor"/>'s pose that <see cref="PoseFiles.NameProblem"/> takes: characters a
+    /// file can't have become "_", a trailing dot goes, a name Windows keeps gets "_" before it, none becomes "Actor"; a name already in
+    /// <paramref name="used"/> (which should ignore case) gets " (2)", " (3)"... Added to <paramref name="used"/>.
+    /// </summary>
+    public static string FileName(string actor, ISet<string> used)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var name = new string([.. actor.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c)]).Trim();
+        if (name.Length > MaxName)
+            name = name[..MaxName].Trim();
+        name = name.TrimEnd('.', ' ');
+        if (name.Length == 0)
+            name = "Actor";
+        if (PoseFiles.NameProblem(name) != null)
+            name = "_" + name;
+        var unique = name;
+        for (var n = 2; !used.Add(unique); n++)
+            unique = $"{name} ({n})";
+        return unique;
+    }
+
+    /// <summary>The autosave folders among <paramref name="names"/> past the newest <paramref name="keep"/>; other names are never picked.</summary>
+    public static List<string> Pruned(IEnumerable<string> names, int keep) =>
+        [.. names.Where(IsFolderName).OrderByDescending(name => name, StringComparer.Ordinal).Skip(Math.Max(0, keep))];
+
+    /// <summary>Deletes the autosave folders in <paramref name="root"/> past the newest <paramref name="keep"/>; how many went.</summary>
+    public static int Prune(string root, int keep)
+    {
+        if (!Directory.Exists(root))
+            return 0;
+        var deleted = 0;
+        foreach (var name in Pruned(Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)), keep))
+        {
+            try
+            {
+                Directory.Delete(Path.Combine(root, name), true);
+                deleted++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // In use: the next autosave tries again.
+            }
+        }
+        return deleted;
+    }
+
+    /// <summary>
+    /// Writes each pose (its file name, from <see cref="FileName"/>, and its file) into the folder for <paramref name="time"/> in
+    /// <paramref name="root"/>, whole (<see cref="PoseFiles.Save"/>), then prunes to the newest <paramref name="keep"/> unless it is null.
+    /// The folder written.
+    /// </summary>
+    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep)
+    {
+        var folder = Path.Combine(root, FolderName(time));
+        Directory.CreateDirectory(folder);
+        foreach (var (name, file) in poses)
+            PoseFiles.Save(PoseFiles.PathFor(folder, name), PoseFiles.Write(file));
+        if (keep is { } count)
+            Prune(root, count);
+        return folder;
+    }
+
+    /// <summary>The autosave folders in <paramref name="root"/>, newest first, with their poses' file names.</summary>
+    public static List<(string Folder, string[] Poses)> List(string root)
+    {
+        if (!Directory.Exists(root))
+            return [];
+        return [.. Directory.EnumerateDirectories(root).Where(path => IsFolderName(Path.GetFileName(path)))
+            .OrderByDescending(path => Path.GetFileName(path), StringComparer.Ordinal)
+            .Select(path => (path, Directory.EnumerateFiles(path, "*" + PoseFiles.Extension).Select(file => Path.GetFileName(file)).Order(StringComparer.OrdinalIgnoreCase).ToArray()))];
+    }
+}
+
+/// <summary>
+/// What each actor's last autosave held: its edits and its model transform. An actor is due when it is edited (an edit, or a model
+/// transform of Instant Pose's) and either changed since its last autosave or never saved. Framework thread only. Pure.
+/// </summary>
+internal sealed class AutoSaveMarks
+{
+    private readonly Dictionary<int, (BoneEdit[] Edits, ModelPose? Model)> saved = [];
+
+    public static bool Edited(ReadOnlySpan<BoneEdit> edits, ModelPose? model) => edits.Length > 0 || model != null;
+
+    public bool Due(int objectIndex, ReadOnlySpan<BoneEdit> edits, ModelPose? model) =>
+        Edited(edits, model) && (!saved.TryGetValue(objectIndex, out var last) || !last.Edits.AsSpan().SequenceEqual(edits) || last.Model != model);
+
+    /// <summary>The actor was autosaved holding these edits and this model transform.</summary>
+    public void Saved(int objectIndex, ReadOnlySpan<BoneEdit> edits, ModelPose? model) => saved[objectIndex] = (edits.ToArray(), model);
+
+    /// <summary>Forgets the actors not in <paramref name="tracked"/>: an index handed out again is a new actor.</summary>
+    public void Keep(IEnumerable<int> tracked)
+    {
+        var keep = tracked.ToHashSet();
+        foreach (var index in saved.Keys.Where(index => !keep.Contains(index)).ToArray())
+            saved.Remove(index);
+    }
+
+    public void Clear() => saved.Clear();
+}

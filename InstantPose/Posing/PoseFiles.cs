@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace InstantPose.Posing;
 
@@ -304,6 +305,73 @@ internal static class PoseFiles
     /// <summary>Brio's tags box: the text split at commas, each trimmed, empty and repeated ones left out.</summary>
     public static ImmutableArray<string> SplitTags(string text) =>
         [.. text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>A pose file's tags alone, without reading its bones (the library's tiles); none for bytes that aren't JSON.</summary>
+    public static ImmutableArray<string> ReadTags(byte[] bytes)
+    {
+        if (bytes.Length > MaximumBytes)
+            return [];
+        try
+        {
+            using var document = JsonDocument.Parse(bytes.AsMemory(Bom(bytes)), ReadOptions);
+            return document.RootElement.ValueKind == JsonValueKind.Object ? Tags(document.RootElement) : [];
+        }
+        // Text that isn't UTF-8 inside a string throws InvalidOperationException from GetString.
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The pose file <paramref name="bytes"/> with <paramref name="metadata"/> (Author, Version, Description, Tags and Base64Image; blank ones
+    /// taken out): the rest of the JSON as it was, its bones and every field this reader doesn't know untouched, so Anamnesis names, a legacy
+    /// root and another tool's fields stay. <see cref="InvalidDataException"/> for anything that isn't a pose.
+    /// </summary>
+    public static byte[] WithMetadata(byte[] bytes, PoseMetadata metadata)
+    {
+        // Read as a pose first: only a pose is rewritten, and its texts come out trimmed as an export writes them.
+        var applied = metadata.ApplyTo(Parse(bytes));
+        try
+        {
+            var root = JsonNode.Parse(bytes.AsSpan(Bom(bytes)), null, ReadOptions) as JsonObject ?? throw new InvalidDataException("The file is not a pose file.");
+            // The object reads its fields here, the first time it is touched.
+            Put(root, "Author", applied.Author);
+            Put(root, "Version", applied.Version);
+            Put(root, "Description", applied.Description);
+            Put(root, "Base64Image", applied.Base64Image);
+            if (applied.Tags.Length > 0)
+                root["Tags"] = new JsonArray([.. applied.Tags.Select(tag => (JsonNode)JsonValue.Create(tag))]);
+            else
+                root.Remove("Tags");
+            using var stream = new MemoryStream();
+            using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+                root.WriteTo(json);
+            return stream.ToArray();
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException("The file is not a pose file.");
+        }
+        // A field written twice: which one each tool reads isn't sure, so the file isn't rewritten.
+        catch (ArgumentException)
+        {
+            throw new InvalidDataException("The file has a field written twice; its details can't be changed safely.");
+        }
+    }
+
+    private static void Put(JsonObject root, string name, string? value)
+    {
+        if (value == null)
+            root.Remove(name);
+        else
+            root[name] = value;
+    }
+
+    private static readonly JsonDocumentOptions ReadOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+
+    /// <summary>Where the JSON starts: after a byte order mark, which the JSON reader doesn't skip.</summary>
+    private static int Bom(byte[] bytes) => bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
 
     // ── Writing ──────────────────────────────────────────────────────────────
 

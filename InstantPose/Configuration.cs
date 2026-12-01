@@ -52,4 +52,30 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The folder a pose file was last opened from or saved to; null before the first.</summary>
     public string? PoseFolder { get; set; }
+
+    /// <summary>The pose library's folders (p2-map section 6); none until the user adds one.</summary>
+    public List<string> PoseLibraryFolders { get; set; } = [];
+
+    /// <summary>The library folder shown last, empty for the library's own list.</summary>
+    public string PoseLibraryFolder { get; set; } = string.Empty;
+
+    /// <summary>Whether the library shows the newest poses first rather than by name.</summary>
+    public bool PoseLibraryNewestFirst { get; set; }
+
+    /// <summary>The library's picture size, in pixels at 100% (Brio's <c>IconSize</c>).</summary>
+    public int PoseLibraryTile { get; set; } = 120;
+
+    public const int MinPoseLibraryTile = 64, MaxPoseLibraryTile = 256;
+
+    /// <summary>Favourite poses, by path relative to their library folder (Brio's <c>Library.Favorites</c>, <see cref="Posing.PoseFavourites"/>).</summary>
+    public HashSet<string> PoseFavourites { get; set; } = [];
+
+    /// <summary>Whether each edited actor's pose is saved now and then (Brio's <c>AutoSaveSystemEnabled</c>, on by default).</summary>
+    public bool AutoSave { get; set; } = true;
+
+    /// <summary>Seconds between autosaves (Brio's <c>AutoSaveInterval</c>).</summary>
+    public int AutoSaveSeconds { get; set; } = PoseAutoSaves.DefaultSeconds;
+
+    /// <summary>How many autosave folders are kept, the newest (Brio's <c>MaxAutoSaves</c>).</summary>
+    public int AutoSaveKeep { get; set; } = PoseAutoSaves.DefaultKeep;
 }

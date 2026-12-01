@@ -8,6 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>InstantPose.Tests</RootNamespace>
     <AssemblyName>InstantPose.Tests</AssemblyName>
+    <!-- RecycleBin's shell call takes a struct of pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <!-- The plugin's pure files, compiled in directly: they use no Dalamud or FFXIVClientStructs type. -->
@@ -69,6 +71,10 @@
     <Compile Include="..\InstantPose\Posing\PoseClipboard.cs" Link="Plugin\PoseClipboard.cs" />
     <Compile Include="..\InstantPose\Posing\CmpFiles.cs" Link="Plugin\CmpFiles.cs" />
     <Compile Include="..\InstantPose\Posing\LivePoses.cs" Link="Plugin\LivePoses.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseLibrary.cs" Link="Plugin\PoseLibrary.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseAutoSaves.cs" Link="Plugin\PoseAutoSaves.cs" />
+    <Compile Include="..\InstantPose\Posing\RecycleBin.cs" Link="Plugin\RecycleBin.cs" />
+    <Compile Include="..\InstantPose\Windows\PoseLibraryState.cs" Link="Plugin\PoseLibraryState.cs" />
   </ItemGroup>
 
   <!-- Brio's categories and its A-pose and T-pose, under the names the plugin embeds them by: BoneCategories.Load and BuiltInPoses.Load read the compiling assembly's. -->

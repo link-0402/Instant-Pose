@@ -1,0 +1,398 @@
+using System.Collections.Immutable;
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+using InstantPose.Windows;
+
+namespace InstantPose.Tests;
+
+/// <summary>
+/// The pose library and the autosave (P2.3a): folders read as Instant Edit's pose browser reads them (its <c>PoseFileFixture.Library</c>
+/// cases), favourites kept by the path relative to their library folder, tags read for a write time and found by the search, details
+/// written into a pose with its bones untouched, and the autosave's due actors, safe file names and pruning.
+/// </summary>
+internal static class LibraryScenarios
+{
+    public static void Run()
+    {
+        Scenarios.Run(LibraryFolders);
+        Scenarios.Run(RecycleBinRefusesGone);
+        Scenarios.Run(EmbeddedImages);
+        Scenarios.Run(FavouritesByRelativePath);
+        Scenarios.Run(FavouritesAndTagsInSearch);
+        Scenarios.Run(TagCacheByWriteTime);
+        Scenarios.Run(TagsRead);
+        Scenarios.Run(DetailsKeepTheBones);
+        Scenarios.Run(AutoSaveDueOnChange);
+        Scenarios.Run(AutoSaveFileNames);
+        Scenarios.Run(AutoSavePruning);
+        Scenarios.Run(AutoSaveKeepAndTestFolder);
+        Scenarios.Run(SavedKeysIgnoreBridgeFolders);
+    }
+
+    static byte[] Json(string text, bool bom = false) => [.. bom ? new byte[] { 0xEF, 0xBB, 0xBF } : [], .. Encoding.UTF8.GetBytes(text)];
+
+    /// <summary>A folder in the temp folder for one scenario, deleted after it.</summary>
+    static void InTemp(Action<string> run)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "InstantPoseLibrary-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            run(root);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    static string Make(string root, string relative, string text = "{}")
+    {
+        // The full path, with Windows's separators, as the scan gives it.
+        var path = Path.GetFullPath(Path.Combine(root, relative));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    static string PoseText(params string[] tags) =>
+        "{\"Tags\":[" + string.Join(",", tags.Select(tag => $"\"{tag}\"")) +
+        """],"Bones":{"j_kosi":{"Position":"0, 1, 0","Rotation":"0, 0, 0, 1","Scale":"1, 1, 1"}}}""";
+
+    // ---- Instant Edit's library cases ----
+
+    static void LibraryFolders() => InTemp(root =>
+    {
+        Make(root, "Pack A/Pack A.png");
+        Make(root, "Pack A/x.pose");
+        Make(root, "Pack A/y.pose");
+        Make(root, "Pack A/y.jpg");
+        Make(root, "Lone/only.png");
+        Make(root, "Lone/p.pose");
+        Make(root, "solo/z.pose");
+        Make(root, "[Tag] Last/w.pose");
+        Make(root, "top.pose");
+        Make(root, "notes.txt");
+
+        var top = PoseLibrary.List(root, CancellationToken.None);
+        Assertions.Check(top.Select(entry => entry.Name).SequenceEqual(["Lone", "Pack A", "solo", "[Tag] Last", "top"]) &&
+                         top.Take(4).All(entry => entry.Folder) && !top[4].Folder,
+            "library: a folder lists its folders, then its poses, each in name order and brackets last");
+        Assertions.Check(top[0].Own?.EndsWith("only.png") == true && top[1].Own?.EndsWith("Pack A.png") == true && top[2].Own == null,
+            "library: a folder's picture is the image named like it, or the only one in it");
+        var pack = PoseLibrary.List(Path.Combine(root, "Pack A"), CancellationToken.None);
+        Assertions.Check(pack.Count == 2 && pack[0].Own == null && pack[0].Shared?.EndsWith("Pack A.png") == true && pack[1].Own?.EndsWith("y.jpg") == true,
+            "library: a pose shows the image named like it, else its folder's");
+        Assertions.Check(pack.All(entry => entry.Written == File.GetLastWriteTimeUtc(entry.Path)), "library: a pose carries its write time, the tag cache's key");
+        Assertions.Check(PoseLibrary.Search(root, "Y", 10, CancellationToken.None).Select(entry => entry.Name).SequenceEqual(["y"]) &&
+                         PoseLibrary.Search(root, "pack", 10, CancellationToken.None) is [{ Folder: true, Name: "Pack A" }] &&
+                         PoseLibrary.Search(root, ".pose", 10, CancellationToken.None).Count == 0 &&
+                         PoseLibrary.Search(root, "o", 2, CancellationToken.None).Count == 2,
+            "library: a search finds folders and poses below by name, up to its limit");
+        Assertions.Check(PoseLibrary.Roots([root, Path.Combine(root, "gone")], CancellationToken.None) is [{ Folder: true }, { Name: "gone", Own: null }],
+            "library: a library folder that is gone stays listed");
+
+        // A copy keeps its old write time but is made when it arrives: that counts.
+        void Dated(string relative, int made, int written)
+        {
+            var path = Path.Combine(root, relative);
+            File.SetCreationTimeUtc(path, new DateTime(made, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            File.SetLastWriteTimeUtc(path, new DateTime(written, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        }
+        Make(root, "Pack A/q.pose");
+        Dated("Pack A/x.pose", 2020, 2020);
+        Dated("Pack A/y.pose", 2021, 2024);
+        Dated("Pack A/q.pose", 2025, 2019);
+        var dated = PoseLibrary.List(Path.Combine(root, "Pack A"), CancellationToken.None);
+        Assertions.Check(PoseLibrary.Sorted(dated, true).Select(entry => entry.Name).SequenceEqual(["q", "y", "x"]) &&
+                         PoseLibrary.Sorted(dated, false).Select(entry => entry.Name).SequenceEqual(["q", "x", "y"]),
+            "library: newest first goes by when a pose was made or written, whichever is later; by name otherwise");
+        var mixed = PoseLibrary.Sorted(PoseLibrary.List(root, CancellationToken.None), true);
+        Assertions.Check(mixed.Take(4).All(entry => entry.Folder) && !mixed[4].Folder, "library: folders come before poses in either order");
+    });
+
+    static void RecycleBinRefusesGone()
+    {
+        // Moving a real file would leave it in your Recycle Bin, so only the refusal is checked here.
+        var gone = RecycleBin.MoveAsync(Path.Combine(Path.GetTempPath(), "InstantPoseLibrary-" + Guid.NewGuid().ToString("N"), "gone.pose"));
+        Assertions.Check(((IAsyncResult)gone).AsyncWaitHandle.WaitOne(5000) && gone.Exception?.InnerException is FileNotFoundException,
+            "library: a pose that is gone can't be moved to the Recycle Bin, and says so");
+    }
+
+    static void EmbeddedImages() =>
+        Assertions.Check(PoseLibrary.EmbeddedImage(Json("""{"Base64Image":"AQID","Bones":{}}""", bom: true)) is [1, 2, 3] &&
+                         PoseLibrary.EmbeddedImage(Json("""{"Base64Image":""}""")) == null &&
+                         PoseLibrary.EmbeddedImage(Json("""{"Base64Image":"not base64!"}""")) == null &&
+                         PoseLibrary.EmbeddedImage(Json("not a pose")) == null,
+            "library: a pose file's own picture is read, and none is found in one without");
+
+    // ---- Favourites ----
+
+    static void FavouritesByRelativePath()
+    {
+        var a = Path.Combine(Path.GetTempPath(), "LibraryA");
+        var b = Path.Combine(Path.GetTempPath(), "Moved", "LibraryB");
+        var favourites = new HashSet<string>(StringComparer.Ordinal);
+        var pose = Path.Combine(a, "Pack", "wave.pose");
+        Assertions.Check(PoseFavourites.Key([a], pose) == "Pack/wave.pose" && PoseFavourites.Key([a], a) == null &&
+                         PoseFavourites.Key([a], Path.Combine(Path.GetTempPath(), "LibraryAB", "x.pose")) == null,
+            "favourites: a pose's key is its path relative to its library folder, with forward slashes; a folder's own path or a look-alike folder has none");
+        Assertions.Check(PoseFavourites.Set(favourites, [a], pose) == true && favourites.SetEquals(["Pack/wave.pose"]),
+            "favourites: the heart keeps the relative key");
+        Assertions.Check(PoseFavourites.Is(favourites, [b], Path.Combine(b, "Pack", "wave.pose")) && !PoseFavourites.Is(favourites, [b], Path.Combine(b, "wave.pose")),
+            "favourites: the same pose in the library moved elsewhere is still a favourite; another path isn't");
+        var nested = Path.Combine(a, "Pack");
+        Assertions.Check(PoseFavourites.Key([a, nested], pose) == "wave.pose", "favourites: in nested library folders the deepest one keys it");
+        Assertions.Check(PoseFavourites.Set(favourites, [a], pose) == false && favourites.Count == 0 &&
+                         PoseFavourites.Set(favourites, [a], pose, false) == false && favourites.Count == 0 &&
+                         PoseFavourites.Set(favourites, [a], Path.Combine(b, "x.pose")) == null,
+            "favourites: a second heart takes it out, an explicit off stays off, a pose outside the library can't be one");
+    }
+
+    static void FavouritesAndTagsInSearch() => InTemp(root =>
+    {
+        var wave = Make(root, "Pack/wave.pose", PoseText());
+        Make(root, "Pack/sit.pose", PoseText());
+        var lie = Make(root, "Other/lie.pose", PoseText());
+        var favourites = new HashSet<string>(StringComparer.Ordinal) { "Pack/wave.pose", "Other/lie.pose" };
+        bool Keep(string path) => PoseFavourites.Is(favourites, [root], path);
+        var found = PoseLibrary.Search(root, string.Empty, 50, CancellationToken.None, Keep);
+        Assertions.Check(found.Select(entry => entry.Path).Order().SequenceEqual(new[] { lie, wave }.Order()) && found.All(entry => !entry.Folder),
+            "favourites: the filter finds the favourite poses in and below the folder, and no folders");
+        Assertions.Check(PoseLibrary.Search(root, "wa", 50, CancellationToken.None, Keep) is [{ Name: "wave" }],
+            "favourites: with a text, only the favourites whose names hold it");
+        var tagged = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { lie };
+        Assertions.Check(PoseLibrary.Search(root, "relaxed", 50, CancellationToken.None, tagged: tagged) is [{ Name: "lie" }],
+            "tags: a search finds a pose whose tags, read, hold the text, whatever its name");
+    });
+
+    // ---- Tags ----
+
+    static void TagCacheByWriteTime() => InTemp(root =>
+    {
+        var path = Make(root, "a.pose", PoseText("Sitting", "outdoor"));
+        var first = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var second = new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, first);
+        var cache = new PoseTagCache();
+        Assertions.Check(cache.Get(path, first) == null, "tags: nothing is known before a tile asks");
+        var reading = cache.Request(path, first);
+        reading?.Wait(5000);
+        Assertions.Check(reading != null && cache.Get(path, first) is { } tags && tags.SequenceEqual(["Sitting", "outdoor"]),
+            "tags: a tile's request reads the file's tags on a task");
+        Assertions.Check(cache.Request(path, first) == null, "tags: tags read for that write time aren't read again");
+        Assertions.Check(cache.Matching("SIT").Contains(path) && cache.Matching("indoor").Count == 0 && cache.Matching("").Count == 0,
+            "tags: the search matches tags read, in any case");
+
+        File.WriteAllText(path, PoseText("Standing"));
+        File.SetLastWriteTimeUtc(path, second);
+        Assertions.Check(cache.Get(path, second) == null, "tags: a file written since isn't taken from the cache");
+        cache.Request(path, second)?.Wait(5000);
+        Assertions.Check(cache.Get(path, second) is { } again && again.SequenceEqual(["Standing"]) && cache.Get(path, first) == null &&
+                         !cache.Matching("sitting").Contains(path),
+            "tags: the new write time reads the new tags, and the old ones go");
+    });
+
+    static void TagsRead()
+    {
+        Assertions.Check(PoseFiles.ReadTags(Json("""{"Tags":["a",{"Name":"b"},"",3],"Bones":{}}""", bom: true)).SequenceEqual(["a", "b"]) &&
+                         PoseFiles.ReadTags(Json("""{"Bones":{}}""")).Length == 0 && PoseFiles.ReadTags(Json("not json")).Length == 0,
+            "tags: read alone from texts or Brio's named objects; none from a file without or from bytes that aren't JSON");
+        byte[] broken = [.. Encoding.UTF8.GetBytes("{\"Tags\":[\"a"), 0xFF, .. Encoding.UTF8.GetBytes("\"],\"Bones\":{}}")];
+        Assertions.Check(PoseFiles.ReadTags(broken).Length == 0, "tags: a tag that isn't UTF-8 reads as none, without throwing");
+        InTemp(root =>
+        {
+            var cache = new PoseTagCache();
+            var written = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var bad = Enumerable.Range(0, 6).Select(i =>
+            {
+                var path = Path.Combine(root, $"bad{i}.pose");
+                File.WriteAllBytes(path, broken);
+                return path;
+            }).ToArray();
+            foreach (var path in bad)
+                cache.Request(path, written)?.Wait(5000);
+            var good = Make(root, "good.pose", PoseText("fine"));
+            cache.Request(good, written)?.Wait(5000);
+            Assertions.Check(bad.All(path => cache.Get(path, written) is { Length: 0 }) && cache.Get(good, written) is ["fine"],
+                "tags: files whose tags can't be read count as read without tags, and never stop the next ones");
+        });
+    }
+
+    // ---- Edit details ----
+
+    static void DetailsKeepTheBones()
+    {
+        // Anamnesis's names, a legacy root, a field no reader here knows, comments and a trailing comma: all must stay as they are.
+        var original = Json("""
+            {
+              // Written by hand.
+              "FileExtension": ".pose",
+              "TypeName": "Anamnesis Pose",
+              "Author": "Old",
+              "Tags": ["old"],
+              "Position": "1.5, 0, -2.25",
+              "Rotation": "0, 0.70710677, 0, 0.70710677",
+              "Scale": "1, 1, 1",
+              "CustomThing": { "Kept": [1, 2, 3] },
+              "Bones": {
+                "Waist": { "Position": "0, 1.0500000, 0.01", "Rotation": "0.1, 0.2, 0.3, 0.9", "Scale": "1, 1, 1" },
+                "j_kosi": { "Position": "0, 1, 0", "Rotation": "0, 0, 0, 1" },
+                "far": { "Position": "5000, 0, 0", "Rotation": "0, 0, 0, 1" },
+              },
+            }
+            """, bom: true);
+        var image = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1]);
+        var written = PoseFiles.WithMetadata(original, new PoseMetadata("  Luci  ", "2", "A wave", ["standing", "wave"], image));
+        var options = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+        using var before = JsonDocument.Parse(original.AsMemory(3), options);
+        using var after = JsonDocument.Parse(written);
+        var was = before.RootElement;
+        var now = after.RootElement;
+        Assertions.Check(JsonElement.DeepEquals(was.GetProperty("Bones"), now.GetProperty("Bones")),
+            "edit details: the bones stay exactly as written, Anamnesis's names and the bone no reader takes included");
+        Assertions.Check(JsonElement.DeepEquals(was.GetProperty("CustomThing"), now.GetProperty("CustomThing")) &&
+                         now.GetProperty("Position").GetString() == "1.5, 0, -2.25" && now.GetProperty("TypeName").GetString() == "Anamnesis Pose" &&
+                         !now.TryGetProperty("FileVersion", out _),
+            "edit details: the legacy root, the type and another tool's field stay; nothing is added but the details");
+        Assertions.Check(now.GetProperty("Author").GetString() == "Luci" && now.GetProperty("Version").GetString() == "2" &&
+                         now.GetProperty("Description").GetString() == "A wave" && now.GetProperty("Base64Image").GetString() == image &&
+                         now.GetProperty("Tags").EnumerateArray().Select(tag => tag.GetString()).SequenceEqual(["standing", "wave"]),
+            "edit details: the details are written, trimmed as an export writes them");
+        var read = PoseFiles.Parse(written);
+        var old = PoseFiles.Parse(original);
+        Assertions.Check(read.Bones.Count == old.Bones.Count && old.Bones.All(bone => read.Bones[bone.Key] == bone.Value) && read.Position == old.Position,
+            "edit details: the pose reads back the same, bone for bone");
+
+        var cleared = PoseFiles.WithMetadata(written, new PoseMetadata(" ", null, "", [], null));
+        using var blank = JsonDocument.Parse(cleared);
+        Assertions.Check(!blank.RootElement.TryGetProperty("Author", out _) && !blank.RootElement.TryGetProperty("Tags", out _) &&
+                         !blank.RootElement.TryGetProperty("Base64Image", out _) && !blank.RootElement.TryGetProperty("Description", out _) &&
+                         JsonElement.DeepEquals(blank.RootElement.GetProperty("Bones"), was.GetProperty("Bones")),
+            "edit details: blank details are taken out, as an export leaves them out");
+        Assertions.Reject(() => PoseFiles.WithMetadata(Json("""{"Author":"x"}"""), new PoseMetadata("y", null, null, [], null)),
+            "edit details: a file without bones isn't rewritten");
+        var twice = Json("""{"Author":"a","Author":"b","Bones":{"j_kosi":{"Position":"0, 1, 0","Rotation":"0, 0, 0, 1"}}}""");
+        try
+        {
+            PoseFiles.WithMetadata(twice, new PoseMetadata("y", null, null, [], null));
+            Assertions.Fail("edit details: a field written twice is refused as not safe to rewrite (it was rewritten)");
+        }
+        catch (Exception e)
+        {
+            Assertions.Check(e is InvalidDataException && e.Message.Contains("twice"),
+                $"edit details: a field written twice is refused as not safe to rewrite ({e.GetType().Name}: {e.Message})");
+        }
+    }
+
+    // ---- Autosave ----
+
+    static void AutoSaveDueOnChange()
+    {
+        BoneEdit Edit(int actor, string bone, float x) => new(new BoneKey(actor, SkeletonSlot.Body, 0, bone), new BoneOffset(new Vector3(x, 0, 0), Quaternion.Identity, Vector3.Zero));
+        var marks = new AutoSaveMarks();
+        Assertions.Check(!marks.Due(201, [], null), "autosave: an actor without edits isn't saved");
+        BoneEdit[] edits = [Edit(201, "j_kosi", .1f), Edit(201, "j_kubi", .2f)];
+        Assertions.Check(marks.Due(201, edits, null), "autosave: an edited actor never saved is due");
+        marks.Saved(201, edits, null);
+        Assertions.Check(!marks.Due(201, [Edit(201, "j_kosi", .1f), Edit(201, "j_kubi", .2f)], null), "autosave: the same edits since the last autosave aren't saved again");
+        Assertions.Check(marks.Due(201, [Edit(201, "j_kosi", .1f), Edit(201, "j_kubi", .25f)], null) && marks.Due(201, [Edit(201, "j_kosi", .1f)], null),
+            "autosave: an edit changed or dropped since makes it due");
+        var moved = new ModelPose(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.One), new ActorTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One));
+        Assertions.Check(marks.Due(201, edits, moved) && marks.Due(202, [], moved), "autosave: a model transform set counts as an edit and a change");
+        marks.Saved(202, [], moved);
+        marks.Keep([202]);
+        Assertions.Check(marks.Due(201, edits, null) && !marks.Due(202, [], moved), "autosave: an actor gone is forgotten; one still there keeps its mark");
+    }
+
+    static void AutoSaveFileNames()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string[] names = [PoseAutoSaves.FileName("Aya Brea", used), PoseAutoSaves.FileName("a/b:c*?\"<>|", used), PoseAutoSaves.FileName("CON", used),
+            PoseAutoSaves.FileName("  ", used), PoseAutoSaves.FileName("Name.", used), PoseAutoSaves.FileName("aya brea", used),
+            PoseAutoSaves.FileName("Aya Brea", used), PoseAutoSaves.FileName(new string('x', 200), used)];
+        Assertions.Check(names[0] == "Aya Brea" && names[1] == "a_b_c______" && names[2] == "_CON" && names[3] == "Actor" && names[4] == "Name",
+            "autosave: an actor's name is made safe: bad characters, a name Windows keeps, none, a trailing dot");
+        Assertions.Check(names[5] == "aya brea (2)" && names[6] == "Aya Brea (3)", "autosave: two actors of the same name (in any case) get their own files");
+        Assertions.Check(names[7].Length == 64 && names.All(name => PoseFiles.NameProblem(name) == null), "autosave: every name is one a pose file can have");
+    }
+
+    static void AutoSavePruning()
+    {
+        var names = new[] { "2026-01-01-10-00-00", "2026-01-01-09-00-00", "2026-02-01-00-00-00", "My poses", "2026-13-01-00-00-00", "2025-12-31-23-59-59" };
+        Assertions.Check(PoseAutoSaves.Pruned(names, 2).SequenceEqual(["2026-01-01-09-00-00", "2025-12-31-23-59-59"]),
+            "autosave: pruning picks the oldest autosave folders past the newest N, and never another folder");
+        Assertions.Check(PoseAutoSaves.FolderName(new DateTime(2026, 12, 1, 9, 5, 7)) == "2026-12-01-09-05-07" && PoseAutoSaves.IsFolderName("2026-12-01-09-05-07"),
+            "autosave: a folder is named for its time and read back as one");
+
+        InTemp(root =>
+        {
+            foreach (var name in names)
+                Make(root, Path.Combine(name, "x.pose"));
+            var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
+            var written = PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 0), [("Aya", file), ("Aya (2)", file)], 3);
+            var left = Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).ToArray();
+            Assertions.Check(left.SequenceEqual(["2026-01-01-10-00-00", "2026-02-01-00-00-00", "2026-03-01-12-00-00", "2026-13-01-00-00-00", "My poses"]),
+                "autosave: a write keeps the newest N autosave folders, its own included, and leaves other folders alone");
+            Assertions.Check(Path.GetFileName(written) == "2026-03-01-12-00-00" &&
+                             PoseAutoSaves.List(root) is [{ Poses: ["Aya (2).pose", "Aya.pose"] }, ..] &&
+                             PoseFiles.Parse(File.ReadAllBytes(Path.Combine(written, "Aya.pose"))).Bones.ContainsKey("j_kosi"),
+                "autosave: each actor's pose is written whole in the new folder, which lists first");
+            PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 1), [("Aya", file)], null);
+            Assertions.Check(Directory.EnumerateDirectories(root).Count() == 6, "autosave: a write without a count (the Bridge tool's) prunes nothing");
+        });
+    }
+
+    static void AutoSaveKeepAndTestFolder()
+    {
+        Assertions.Check(PoseAutoSaves.ClampKeep(0) == 1 && PoseAutoSaves.ClampKeep(-5) == 1 && PoseAutoSaves.ClampKeep(5000) == PoseAutoSaves.MaxKeep &&
+                         PoseAutoSaves.ClampKeep(60) == 60 && PoseAutoSaves.ClampSeconds(0) == PoseAutoSaves.MinSeconds,
+            "autosave: the kept count a prune reads is the saved one, at least one, so a prune never empties the folder");
+        InTemp(temp =>
+        {
+            var root = Path.Combine(temp, "AutoSaves");
+            var test = PoseAutoSaves.TestRoot(root + Path.DirectorySeparatorChar);
+            Assertions.Check(test == Path.Combine(temp, "AutoSaves-Test") && !test.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
+                "autosave: the Bridge tool's test folder sits beside the real one, never in it");
+            var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
+            PoseAutoSaves.Write(root, new DateTime(2026, 1, 1, 0, 0, 0), [("Aya", file)], PoseAutoSaves.ClampKeep(0));
+            PoseAutoSaves.Write(root, new DateTime(2026, 1, 2, 0, 0, 0), [("Aya", file)], PoseAutoSaves.ClampKeep(0));
+            PoseAutoSaves.Write(test, new DateTime(2026, 1, 3, 0, 0, 0), [("Aya", file)], null);
+            Assertions.Check(PoseAutoSaves.List(root) is [{ Folder: var kept }] && kept.EndsWith("2026-01-02-00-00-00") &&
+                             PoseAutoSaves.List(test).Count == 1,
+                "autosave: a keep of nothing still keeps the newest; a test save lands in the test folder and leaves the real one as it was");
+        });
+    }
+
+    static void SavedKeysIgnoreBridgeFolders() => InTemp(temp =>
+    {
+        var library = Path.Combine(temp, "Library");
+        var pack = Path.Combine(library, "Pack");
+        var other = Path.Combine(temp, "Other");
+        var savedRoots = new List<string> { library };
+        var savedFavourites = new HashSet<string>(StringComparer.Ordinal);
+        var saves = 0;
+        var state = new PoseLibraryState(savedRoots, savedFavourites, () => saves++, Path.Combine(temp, "AutoSaves"));
+        // The Bridge tool's folders: one inside the saved one, one elsewhere.
+        state.AddRoot(pack, persist: false);
+        state.AddRoot(other, persist: false);
+        Assertions.Check(savedRoots.SequenceEqual([library]) && saves == 0 && state.Roots.Count == 3,
+            "library state: folders the Bridge tool adds are kept in memory, the saved list untouched");
+        var wave = Path.Combine(pack, "wave.pose");
+        Assertions.Check(state.SetFavourite(wave) == true && savedFavourites.SetEquals(["Pack/wave.pose"]) && saves == 1 && state.IsFavourite(wave),
+            "library state: a favourite saved is keyed against the saved folder, not the Bridge tool's folder inside it");
+        var elsewhere = Path.Combine(other, "x.pose");
+        Assertions.Check(state.SetFavourite(elsewhere) == true && savedFavourites.SetEquals(["Pack/wave.pose"]) && saves == 1 && state.IsFavourite(elsewhere),
+            "library state: a favourite only in a Bridge tool's folder is kept in memory, never saved");
+        Assertions.Check(state.IsSaved(Path.Combine(pack, "Sub")) && !state.IsSaved(other) && !state.IsSaved(Path.Combine(other, "Sub")),
+            "library state: only a folder in a saved library folder may be saved as the folder shown");
+        state.DropUnsaved();
+        Assertions.Check(!state.IsFavourite(elsewhere) && state.IsFavourite(wave) && state.Roots.SequenceEqual([library]),
+            "library state: a reset drops the Bridge tool's folders and favourites and keeps the saved ones");
+        Assertions.Check(state.SetFavourite(wave, false, persist: false) == false && savedFavourites.Count == 1 && !state.IsFavourite(wave) && saves == 1,
+            "library state: a change without saving leaves the saved favourites as they were");
+    });
+}

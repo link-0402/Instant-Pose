@@ -89,7 +89,8 @@ internal sealed partial class BridgeTools
                 return OnFramework(() =>
                 {
                     import.DropUnsaved();
-                    return FileState("Back to the saved options and presets.");
+                    browser.Library.DropUnsaved();
+                    return FileState("Back to the saved options, presets, library folders and favourites.");
                 });
             case "cancel":
                 return OnFramework(() => FileState(import.Cancel() ? "Cancelled; the pose is back as it was." : "No preview is open."));

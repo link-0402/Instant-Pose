@@ -35,12 +35,14 @@ internal sealed partial class BridgeTools : IDisposable
     private readonly PosingWindow window;
     private readonly PosingOverlay overlay;
     private readonly ImportPreview import;
+    private readonly PoseBrowserWindow browser;
+    private readonly PoseAutoSaver autoSaver;
     private readonly ICallGateProvider<string, string, string> invoke;
     private readonly ICallGateSubscriber<object> ready;
     private readonly Dictionary<string, Func<JsonObject, JsonNode?>> tools;
 
     public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, PoseSession session, PoseEditor editor, PosingWindow window,
-        PosingOverlay overlay, ImportPreview import)
+        PosingOverlay overlay, ImportPreview import, PoseBrowserWindow browser, PoseAutoSaver autoSaver)
     {
         this.pi = pi;
         this.framework = framework;
@@ -50,6 +52,8 @@ internal sealed partial class BridgeTools : IDisposable
         this.window = window;
         this.overlay = overlay;
         this.import = import;
+        this.browser = browser;
+        this.autoSaver = autoSaver;
         tools = new Dictionary<string, Func<JsonObject, JsonNode?>>(StringComparer.Ordinal)
         {
             ["instantpose_state"] = arguments => framework.RunOnFrameworkThread(State).GetAwaiter().GetResult(),
@@ -59,6 +63,7 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_pose"] = Pose,
             ["instantpose_ui"] = UiTool,
             ["instantpose_file"] = FileTool,
+            ["instantpose_library"] = LibraryTool,
         };
 
         invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
@@ -173,7 +178,19 @@ internal sealed partial class BridgeTools : IDisposable
               "new_name": { "type": "string", "description": "preset_rename: the new name." },
               "metadata": { "type": "object", "description": "export: author, version, description, tags (array or comma separated), image (a PNG or JPEG's full path)." },
               "preview": { "type": "boolean", "description": "import, clipboard_import, builtin, character, reapply: leave the preview open (default true) or apply at once." },
-              "options": { "type": "object", "description": "import, clipboard_import, builtin, character, options (reapply runs with the last import's own): rotation, position (true, false or null for automatic), scale, mode (all, body, face), selected_bones, descendants, anchors, exclude_ears, face_guard, left_out (category ids), apply_on_select." } } } }
+              "options": { "type": "object", "description": "import, clipboard_import, builtin, character, options (reapply runs with the last import's own): rotation, position (true, false or null for automatic), scale, mode (all, body, face), selected_bones, descendants, anchors, exclude_ears, face_guard, left_out (category ids), apply_on_select." } } } },
+          { "name": "instantpose_library",
+            "description": "The pose library and the autosave. roots: the library's folders (the autosave folder first, read-only) and the favourites. add_root, remove_root: change the folders, in memory only. list: a folder's folders and poses (no folder: the library's own list), or with text what a search finds in and below it (names, and tags already read), or with favourites only the favourite poses; each with its favourite state and its tags once read. tags: reads a pose's tags through the library's cache and waits for them. favourite: makes a pose a favourite or not (toggles without on), in memory only. pick: picks a pose as the library does (the posing window opens on the pose file panel) and waits for its preview; preview false applies it at once, as a double click does. autosave_now: saves the edited actors' poses now as an autosave (changed ones, or every edited one with force) and waits for the write; it goes to the test folder beside the real AutoSaves (testRoot), prunes nothing and doesn't mark the actors saved. autosave_list: the autosave folders, newest first, with their poses (the test folder's with test). reset: back to the saved folders and favourites, and the test folder deleted. Nothing this tool changes is saved to the user's configuration.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["roots", "add_root", "remove_root", "list", "tags", "favourite", "pick", "autosave_now", "autosave_list", "reset"], "description": "Default roots." },
+              "path": { "type": "string", "description": "add_root, remove_root: the folder. list: the folder (none for the library's list). tags, favourite, pick: the pose file's full path." },
+              "text": { "type": "string", "description": "list: the search text." },
+              "favourites": { "type": "boolean", "description": "list: only the favourite poses, in and below the folder." },
+              "on": { "type": "boolean", "description": "favourite: the state wanted. Default the other way round." },
+              "preview": { "type": "boolean", "description": "pick: leave the preview open (default true) or apply at once." },
+              "options": { "type": "object", "description": "pick: the import options, as instantpose_file's." },
+              "force": { "type": "boolean", "description": "autosave_now: every edited actor, changed or not. Default false." },
+              "test": { "type": "boolean", "description": "autosave_list: list the test folder rather than the real one." } } } }
         ]
         """;
 

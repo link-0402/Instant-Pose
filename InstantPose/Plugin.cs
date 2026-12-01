@@ -34,11 +34,13 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ShortcutKeys keys;
     private readonly PosingWindow posingWindow;
     private readonly ExportDetailsWindow detailsWindow;
+    private readonly PoseBrowserWindow browserWindow;
     private readonly Action togglePosing;
     private readonly CancellationTokenSource stop = new();
     private PoseSession? session;
     private PoseEditor? editor;
     private ImportPreview? import;
+    private PoseAutoSaver? autoSaver;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
@@ -63,6 +65,11 @@ public sealed class Plugin : IDalamudPlugin
         detailsWindow = new ExportDetailsWindow(textures);
         windowSystem.AddWindow(detailsWindow);
         posingWindow.Details = detailsWindow;
+        var library = new PoseLibraryState(configuration.PoseLibraryFolders, configuration.PoseFavourites, () => pluginInterface.SavePluginConfig(configuration),
+            Path.Combine(pluginInterface.GetPluginConfigDirectory(), "AutoSaves"));
+        browserWindow = new PoseBrowserWindow(configuration, () => pluginInterface.SavePluginConfig(configuration), library, textures, posingWindow, detailsWindow);
+        windowSystem.AddWindow(browserWindow);
+        posingWindow.Library = browserWindow;
         host.Draw += windowSystem.Draw;
         togglePosing = posingWindow.Toggle;
         pluginInterface.UiBuilder.OpenMainUi += togglePosing;
@@ -79,10 +86,14 @@ public sealed class Plugin : IDalamudPlugin
         disposed = true;
         stop.Cancel();
         bridgeTools?.Dispose();
+        if (autoSaver != null)
+            framework.Update -= autoSaver.Tick;
+        autoSaver?.Dispose();
         if (import != null)
             framework.Update -= import.Tick;
         import?.Dispose();
         editor?.Dispose();
+        browserWindow.Dispose();
         session?.Dispose();
         keys.Dispose();
         commands.RemoveHandler(Command);
@@ -102,12 +113,17 @@ public sealed class Plugin : IDalamudPlugin
             editor = new PoseEditor(session, configuration, () => pluginInterface.SavePluginConfig(configuration));
             import = new ImportPreview(session, editor, configuration, () => pluginInterface.SavePluginConfig(configuration), () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;
+            autoSaver = new PoseAutoSaver(session, import, configuration, () => pluginInterface.SavePluginConfig(configuration), browserWindow.Library.AutoSaveRoot, log);
+            framework.Update += autoSaver.Tick;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver);
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
             detailsWindow.Import = import;
+            browserWindow.Import = import;
+            browserWindow.Editor = editor;
+            posingWindow.AutoSaver = autoSaver;
             posingWindow.Editor = editor;
         }
         catch (Exception error)
@@ -117,6 +133,13 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Editor = null;
             posingWindow.Import = null;
             detailsWindow.Import = null;
+            browserWindow.Import = null;
+            browserWindow.Editor = null;
+            posingWindow.AutoSaver = null;
+            if (autoSaver != null)
+                framework.Update -= autoSaver.Tick;
+            autoSaver?.Dispose();
+            autoSaver = null;
             if (import != null)
                 framework.Update -= import.Tick;
             import?.Dispose();

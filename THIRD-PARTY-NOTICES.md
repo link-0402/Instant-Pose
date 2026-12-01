@@ -109,6 +109,15 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
 - `UI/Modals/MetadataModal.cs` and `Resources/ResourceProvider.cs` (`GetNewPreviewImage`): a pose saved with an author, a version, tags,
   a description and a picture kept as its bytes in base64, in `InstantPose/Windows/ExportDetailsWindow.cs` and
   `InstantPose/Posing/PoseFiles.cs` (`PoseMetadata`).
+- `Config/LibraryConfiguration.cs` (`Favorites`, and the `Documents/Brio/Poses` and `Documents/Anamnesis/Poses` folders of
+  `ReEstablishDefaultPaths`), `Services/Library/ItemEntryBase.cs` (the heart) and `Services/Library/LibraryFavoritesFilter.cs`: favourite
+  poses kept in the configuration, made one with a heart and shown alone by a filter, here keyed by the path relative to the library
+  folder, and the Brio and Anamnesis pose folders offered, in `InstantPose/Posing/PoseLibrary.cs` (`PoseFavourites`),
+  `InstantPose/Windows/PoseLibraryState.cs`, `InstantPose/Windows/PoseBrowserWindow.cs` and `InstantPose/Configuration.cs`.
+- `Game/Core/AutoSaveService.cs` (its per-actor poses only), `Config/AutoSaveConfiguration.cs` and `UI/Windows/SettingsWindow.cs` (its
+  autosave part): each actor's pose saved every 60 seconds while posing, on by default, in a folder per autosave named for its time, the
+  newest 60 kept, set in the settings, in `InstantPose/Posing/PoseAutoSaves.cs`, `InstantPose/Windows/PoseAutoSaver.cs`,
+  `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Anamnesis
 
@@ -229,6 +238,12 @@ its `Dalamud-Plugin/` folder.
   `Models/AnimationEdit.cs` (`PoseComponents`, `PoseBoneId`, `PoseStack`, `PoseBone`) and the scale limits and the offset rule of
   `Services/Animations/Motion/MotionEvaluator.cs` (`OffsetBone`), in `InstantPose/Posing/LivePoses.cs`; the LivePose cases of
   `Tests/AnimationRegression/TimelineToolsFixture.cs` (lines 50 to 125), in `InstantPose.Tests/SourceScenarios.cs`.
+- `Services/Animations/Motion/PoseLibrary.cs` (with the scan's write time and a search that keeps only some poses or finds them by
+  their tags), in `InstantPose/Posing/PoseLibrary.cs`; `Ui/Timeline/PoseThumbnails.cs`, in `InstantPose/Windows/PoseThumbnails.cs`;
+  `Services/RecycleBin.cs`, in `InstantPose/Posing/RecycleBin.cs`; the pose browser of `Ui/Timeline/PoseBrowser.cs` and
+  `Ui/PoseBrowserWindow.cs` (the path bar, the tile grid, the footer, the order and the size, the folders added and taken off, the search,
+  Save pose here with its Replace it?, the Recycle Bin; without its timeline half), in `InstantPose/Windows/PoseBrowserWindow.cs`; and
+  the library cases of `Tests/AnimationRegression/PoseFileFixture.cs` (lines 249 to 320), in `InstantPose.Tests/LibraryScenarios.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

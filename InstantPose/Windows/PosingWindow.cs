@@ -100,6 +100,10 @@ internal sealed class PosingWindow : ToolWindow
     private string importPresetName = string.Empty;
     private string? importPresetProblem;
 
+    // The autosave sliders' values while dragged, set when let go.
+    private int? heldSeconds;
+    private int? heldKeep;
+
     // The settings: the dot offset's bone being typed.
     private string offsetBone = string.Empty;
     private string selectionText = string.Empty;
@@ -122,6 +126,12 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The export details window (Brio's metadata), which the pose file panel opens.</summary>
     public ExportDetailsWindow? Details { get; set; }
+
+    /// <summary>The pose library, which the pose file panel opens.</summary>
+    public PoseBrowserWindow? Library { get; set; }
+
+    /// <summary>The pose autosave, set in the Settings tab, once the posing core has started.</summary>
+    public PoseAutoSaver? AutoSaver { get; set; }
 
     /// <summary>Opens the window on the Pose tab with the pose file panel shown (the Bridge tool).</summary>
     public void ShowImport()
@@ -1160,6 +1170,9 @@ internal sealed class PosingWindow : ToolWindow
             }, 1, import.Folder, false);
         Ui.Tooltip("Pick a .pose file (Brio, Ktisis or Anamnesis), a .cmp (CMTool) or a .livepose (Instant Edit). Its pose shows on the actor until you apply or cancel it.");
         ImGui.SameLine();
+        if (Ui.IconButton("import-library", FontAwesomeIcon.Images, "The pose library: your pose folders as pictures, the favourites and the autosaves", Library != null))
+            Library!.IsOpen = true;
+        ImGui.SameLine();
         if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Import the pose on the clipboard (Brio's copy, or a .pose file's text)", !import.Loading))
             import.Paste(ImGui.GetClipboardText() ?? string.Empty);
         ImGui.SameLine();
@@ -1259,7 +1272,7 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.SameLine();
         using (Ui.Disabled(previewing || Details == null))
             if (ImGui.Button("Save with details..."))
-                Details!.IsOpen = true;
+                Details!.ShowExport();
         Ui.Tooltip("Saves the pose with an author, a version, tags, a description and a picture, as Brio's export with metadata.");
         ImGui.SameLine();
         if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, "Copy the pose to the clipboard, for Brio or another Instant Pose", !previewing))
@@ -1410,6 +1423,51 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.Spacing();
         Ui.SectionHeader("Dot offsets", "Where a bone's dot and gizmo show; the bone doesn't move");
         DrawDotOffsets(editor);
+        if (AutoSaver is { } autoSaver)
+        {
+            ImGui.Spacing();
+            Ui.SectionHeader("Autosave", "Each edited actor's pose, saved now and then in GPose");
+            DrawAutoSave(autoSaver);
+        }
+    }
+
+    /// <summary>Brio's autosave settings (<c>UI/Windows/SettingsWindow.cs</c>, its autosave part): on or off, how often, how many kept; and a save now.</summary>
+    private void DrawAutoSave(PoseAutoSaver autoSaver)
+    {
+        var enabled = autoSaver.Enabled;
+        if (ImGui.Checkbox("Save the poses now and then", ref enabled))
+            autoSaver.Enabled = enabled;
+        Ui.Tooltip("Only actors whose pose changed since their last autosave are saved.");
+        var scale = Theme.Current.Metrics.Scale;
+        using (Ui.Disabled(!enabled))
+        {
+            // Held here while dragged, set (and saved) once when let go: an autosave meanwhile runs and prunes by the saved values.
+            var seconds = heldSeconds ?? autoSaver.Seconds;
+            Ui.Label("Every", "Seconds between autosaves.");
+            ImGui.SetNextItemWidth(160 * scale);
+            if (ImGui.SliderInt("##autosave-seconds", ref seconds, PoseAutoSaves.MinSeconds, 600, "%d s"))
+                heldSeconds = seconds;
+            if (ImGui.IsItemDeactivated())
+            {
+                if (heldSeconds is { } let)
+                    autoSaver.SetSeconds(let);
+                heldSeconds = null;
+            }
+        }
+        var keep = heldKeep ?? autoSaver.Keep;
+        Ui.Label("Keep", "The newest autosaves kept; older ones are deleted.");
+        ImGui.SetNextItemWidth(160 * scale);
+        if (ImGui.SliderInt("##autosave-keep", ref keep, PoseAutoSaves.MinKeep, 200))
+            heldKeep = keep;
+        if (ImGui.IsItemDeactivated())
+        {
+            if (heldKeep is { } kept)
+                autoSaver.SetKeep(kept);
+            heldKeep = null;
+        }
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save now", "Saves every edited actor's pose now, as an autosave.", enabled: !autoSaver.Busy))
+            autoSaver.SaveNow();
+        Ui.HintWrapped(autoSaver.Message ?? $"In {autoSaver.Root}; the pose library shows them.");
     }
 
     /// <summary>
