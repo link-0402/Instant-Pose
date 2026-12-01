@@ -1,0 +1,86 @@
+# Third-party notices
+
+Instant Pose is licensed under GPL-3.0; see [LICENSE](LICENSE). It adapts code from the projects below (Brio,
+Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
+
+# Brio
+
+[Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
+`700705a`. Paths are relative to its `Brio/` folder.
+
+- `Game/GPose/GPoseService.cs`: the `UIModule` EnterGPose and ExitGPose hooks and the per-tick check for an exit
+  the hooks miss, in `InstantPose/Game/GPoseService.cs`.
+- `Brio.cs`: starting the services that hook the game two ticks after load, in `InstantPose/Plugin.cs`.
+- `Game/Posing/SkeletonService.cs`: the `UpdateBonePhysics` and `FinalizeSkeletons` signatures and their detours'
+  order (the game's function first), in `InstantPose/Game/SkeletonHooks.cs`.
+- `Game/Core/ObjectMonitorService.cs`: running character init and destroy through hooks, in
+  `InstantPose/Game/ActorTracker.cs` (the hooks themselves follow Ktisis, below).
+- `Entities/EntityActorManager.cs`, `Game/Actor/ActorTableHelpers.cs` and `Game/Actor/Extensions/GameObjectExtensions.cs` (`IsGPose`): which actors are tracked (characters,
+  not ornaments, object indices 201 to 439) and the one-tick wait after a character is created, in
+  `InstantPose/Game/GPoseIndices.cs` and `InstantPose/Game/ActorTracker.cs`.
+- `Game/Posing/Skeletons/Skeleton.cs`, `PartialSkeleton.cs` and `Bone.cs`: the skeleton model (partials, bones,
+  roots, partial roots linked to the body by the game's connected bone indices or by name, the first visible bone),
+  in `InstantPose/Posing/Skeleton.cs`, `PartialSkeleton.cs` and `Bone.cs`.
+- `Game/Posing/SkeletonService.cs` (`BeginSkeletonUpdate`, `ApplySnapshot`, `ReparentPartials`): the per-frame writer
+  that applies bone offsets after the game's bone physics update, move and turn carried to the children, partial
+  roots set to the body bone they hang from, in `InstantPose/Posing/PoseWriter.cs`.
+- `Core/Transform.cs` and `Game/Posing/PoseInfo.cs`: the model-space delta algebra (move added, turn multiplied on the
+  right, scale added) and edits keyed by bone name, partial and slot, in `InstantPose/Posing/BoneOffset.cs` and
+  `InstantPose/Posing/EditStore.cs`.
+- `Game/Posing/PhysicsService.cs`: the physics freeze (four bytes at the match and three bytes nine before it made
+  NOPs, turned off when GPose ends), in `InstantPose/Game/PhysicsFreeze.cs` and `InstantPose/Posing/PhysicsSite.cs`.
+  Its byte writer credits [SimpleTweaks](https://github.com/Caraxi/SimpleTweaksPlugin) by Caraxi (`Tweaks/HighResScreenshots.cs`).
+- `Capabilities/Posing/SkeletonPosingCapability.cs` and `Game/Actor/Extensions/CharacterExtensions.cs`: an actor's
+  skeleton slots (body, main hand, off hand, prop, ornament), where each comes from, and the tail, IVCS and
+  Dawntrail face marker bones, in `InstantPose/Posing/ActorPose.cs` and `InstantPose/Posing/SkeletonFlags.cs`.
+
+# Anamnesis
+
+The physics freeze signature (`0F 11 48 10 41 0F 10 44 24 ?? 0F 11 40 20 48 8B 46 28`) and its patch sites come from
+[Anamnesis](https://github.com/imchillin/Anamnesis) by imchillin and contributors, `AddressService.cs`
+("SkeletonFreezePhysics"), as Brio's `PhysicsService.cs` credits it. Instant Pose uses it through Brio's code (above);
+no other Anamnesis source is included. Anamnesis is under the MIT License (its `LICENSE.md`, read 2026-12-01):
+
+```text
+MIT License
+
+Copyright (c) 2020–2023 W & A Walsh;
+Copyright (c) 2023–2026 Aetherworks Group;
+For individual Copyright Holders visit: https://github.com/imchillin/Anamnesis/graphs/contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+# Ktisis
+
+[Ktisis](https://github.com/ktisis-tools/Ktisis) by the Ktisis contributors (GPL-3.0), revision `2c8015c6`.
+Paths are relative to its `Ktisis/` folder.
+
+- `Scene/Modules/Actors/ActorModule.cs`: hooking character creation and destruction through the FFXIVClientStructs
+  `Character` vtable members `OnInitialize`, `Dtor` and `Terminate`, in `InstantPose/Game/ActorTracker.cs`.
+- `Scene/Entities/Skeleton/EntityPose.cs`: reading each partial's pose again every frame and rebuilding its bones
+  when the partial's skeleton resource id changes, and the `j_f_face` Dawntrail face test, in
+  `InstantPose/Posing/SkeletonReader.cs`, `InstantPose/Posing/PartialIdentity.cs` and `InstantPose/Posing/SkeletonFlags.cs`.
+
+# Instant Edit
+
+Instant Edit is by the same author, GPL-3.0; these files are copied from revision `f0de8cf7`:
+`Dalamud-Plugin/Ui/Pose/GameCamera.cs` and part of `Dalamud-Plugin/Ui/Pose/PoseGizmo.cs` (in `InstantPose/Camera/`),
+the live pose read in `Dalamud-Plugin/Services/Animations/Preview/ActorPose.cs` (in `InstantPose/Posing/SkeletonReader.cs`)
+and the XIV Bridge tool registration in `Dalamud-Plugin/Services/Testing/BridgeTools.cs` (in `InstantPose/Testing/BridgeTools.cs`).
+
+As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
+[Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
+`73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` with the camera's
+projection from `Game/Camera/CameraExtensions.cs`. `GameCamera` and `PoseGizmo` carry that projection.

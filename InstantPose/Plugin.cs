@@ -4,12 +4,14 @@ using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using InstantPose.Game;
+using InstantPose.Testing;
 using InstantPose.Windows;
 using LinkUi;
 
 namespace InstantPose;
 
-/// <summary>Instant Pose: the plugin entry, which sets up the LinkUi host and the main window.</summary>
+/// <summary>Instant Pose: the plugin entry, which sets up the LinkUi host, the main window and the posing core.</summary>
 public sealed class Plugin : IDalamudPlugin
 {
     private const string Command = "/ipose";
@@ -19,15 +21,32 @@ public sealed class Plugin : IDalamudPlugin
 
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly ICommandManager commands;
+    private readonly IFramework framework;
+    private readonly IClientState clientState;
+    private readonly IObjectTable objects;
+    private readonly ISigScanner scanner;
+    private readonly IGameInteropProvider interop;
+    private readonly IPluginLog log;
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
     private readonly MainWindow mainWindow;
     private readonly Action toggleMain;
+    private readonly CancellationTokenSource stop = new();
+    private PoseSession? session;
+    private BridgeTools? bridgeTools;
+    private bool disposed;
 
-    public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log)
+    public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
+        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop)
     {
         this.pluginInterface = pluginInterface;
         this.commands = commands;
+        this.framework = framework;
+        this.clientState = clientState;
+        this.objects = objects;
+        this.scanner = scanner;
+        this.interop = interop;
+        this.log = log;
         // The host comes first: a ToolWindow throws without one.
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
         mainWindow = new MainWindow();
@@ -35,16 +54,46 @@ public sealed class Plugin : IDalamudPlugin
         host.Draw += windowSystem.Draw;
         toggleMain = mainWindow.Toggle;
         pluginInterface.UiBuilder.OpenMainUi += toggleMain;
+        // Posing happens in GPose, where Dalamud hides plugin windows unless told not to.
+        pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand) { HelpMessage = "Open Instant Pose." });
+        // Brio creates its hooks two ticks after load ("why do we need to wait several frames for some users?");
+        // kept until the reason is known. It also puts every game access on the framework thread.
+        framework.RunOnTick(Start, delayTicks: 2, cancellationToken: stop.Token);
     }
 
     public void Dispose()
     {
+        disposed = true;
+        stop.Cancel();
+        bridgeTools?.Dispose();
+        session?.Dispose();
         commands.RemoveHandler(Command);
         pluginInterface.UiBuilder.OpenMainUi -= toggleMain;
         host.Draw -= windowSystem.Draw;
         windowSystem.RemoveAllWindows();
         host.Dispose();
+    }
+
+    private void Start()
+    {
+        if (disposed)
+            return;
+        try
+        {
+            session = new PoseSession(framework, clientState, objects, scanner, interop, log);
+            mainWindow.Session = session;
+            if (pluginInterface.IsDev)
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session);
+        }
+        catch (Exception error)
+        {
+            log.Error(error, "The posing core did not start.");
+            mainWindow.StartError = $"The posing core did not start: {error.Message}";
+            mainWindow.Session = null;
+            session?.Dispose();
+            session = null;
+        }
     }
 
     private void OnCommand(string command, string args) => mainWindow.Toggle();

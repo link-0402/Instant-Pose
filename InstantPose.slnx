@@ -3,4 +3,5 @@
     <Project Path="LinkUi/LinkUi/LinkUi.csproj" />
   </Folder>
   <Project Path="InstantPose/InstantPose.csproj" />
+  <Project Path="InstantPose.Tests/InstantPose.Tests.csproj" />
 </Solution>

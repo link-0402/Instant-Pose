@@ -9,6 +9,7 @@
         <Description>Posing and scene tools for GPose.</Description>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="..\LinkUi\LinkUi\LinkUi.csproj" />

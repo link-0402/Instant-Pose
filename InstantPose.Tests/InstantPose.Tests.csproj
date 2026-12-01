@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>InstantPose.Tests</RootNamespace>
+    <AssemblyName>InstantPose.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <!-- The plugin's pure files, compiled in directly: they use no Dalamud or FFXIVClientStructs type. -->
+  <ItemGroup>
+    <Compile Include="..\InstantPose\Game\GPoseIndices.cs" Link="Plugin\GPoseIndices.cs" />
+    <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />
+    <Compile Include="..\InstantPose\Posing\PartialIdentity.cs" Link="Plugin\PartialIdentity.cs" />
+    <Compile Include="..\InstantPose\Posing\Bone.cs" Link="Plugin\Bone.cs" />
+    <Compile Include="..\InstantPose\Posing\PartialSkeleton.cs" Link="Plugin\PartialSkeleton.cs" />
+    <Compile Include="..\InstantPose\Posing\Skeleton.cs" Link="Plugin\Skeleton.cs" />
+    <Compile Include="..\InstantPose\Camera\PoseGizmo.cs" Link="Plugin\PoseGizmo.cs" />
+    <Compile Include="..\InstantPose\Posing\SkeletonSlot.cs" Link="Plugin\SkeletonSlot.cs" />
+    <Compile Include="..\InstantPose\Posing\BoneOffset.cs" Link="Plugin\BoneOffset.cs" />
+    <Compile Include="..\InstantPose\Posing\EditStore.cs" Link="Plugin\EditStore.cs" />
+    <Compile Include="..\InstantPose\Posing\PhysicsSite.cs" Link="Plugin\PhysicsSite.cs" />
+    <Compile Include="..\InstantPose\Posing\SampleRing.cs" Link="Plugin\SampleRing.cs" />
+  </ItemGroup>
+
+</Project>
