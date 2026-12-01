@@ -114,7 +114,8 @@ internal sealed class PosingOverlay : Window
         for (var i = 0; i < dotBones.Length; i++)
         {
             var bone = dotBones[i];
-            dotShown[i] = BoneOverlayModes.Dot(mode, editor.Selection.Contains(bone.Name)) && live.TryGet(bone, out var transform) &&
+            // The category filter decides which bones get a dot (Brio's overlay filter); the writer still applies every edit.
+            dotShown[i] = BoneOverlayModes.Dot(mode, editor.Selection.Contains(bone.Name)) && editor.Shows(bone) && live.TryGet(bone, out var transform) &&
                           PoseGizmo.Project(transform.Position, toClip, viewport.Pos, viewport.Size, out dotAt[i]);
             if (dotShown[i])
                 DotsShown++;
@@ -136,7 +137,7 @@ internal sealed class PosingOverlay : Window
         // The game must not take the click as well.
         ImGui.SetNextFrameWantCaptureMouse(true);
         var hovered = dotBones[hover];
-        ImGui.SetTooltip($"{BoneNames.Readable(hovered.Name)}\n{hovered.Name}");
+        ImGui.SetTooltip($"{BoneNames.Readable(hovered.Name)}\n{hovered.Name}" + (editor.IsLocked(hovered) ? "\nLocked" : string.Empty));
         if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             editor.Click(hovered, keys.Ctrl, keys.Shift);
     }
@@ -165,7 +166,10 @@ internal sealed class PosingOverlay : Window
         dotHelper = Array.ConvertAll(dotBones, bone => BoneOverlayModes.IsHelper(bone.Name));
     }
 
-    /// <summary>The dots and the lines joining each to the nearest dot above it: lit below the primary bone, selected dots filled, edited ones ringed.</summary>
+    /// <summary>
+    /// The dots and the lines joining each to the nearest dot above it: lit below the primary bone, selected dots filled, edited ones
+    /// ringed, locked ones greyed.
+    /// </summary>
     private void DrawDots(int hover)
     {
         var p = Theme.Current.Palette;
@@ -200,10 +204,11 @@ internal sealed class PosingOverlay : Window
             var bone = dotBones[i];
             var at = dotAt[i];
             var edited = editor.IsEdited(bone);
-            var fill = ImGui.GetColorU32(editor.Selection.Contains(bone.Name) ? p.Accent with { W = .9f } : p.Panel with { W = .75f });
+            var locked = editor.IsLocked(bone);
+            var fill = ImGui.GetColorU32(editor.Selection.Contains(bone.Name) ? p.Accent with { W = locked ? .45f : .9f } : p.Panel with { W = .75f });
             drawList.AddCircleFilled(at, radius + Scaled(1.5f), shadow);
             drawList.AddCircleFilled(at, radius, fill);
-            drawList.AddCircle(at, radius, ImGui.GetColorU32(edited ? p.Info : p.Text with { W = .8f }), 0, Scaled(edited ? 2.5f : 1.5f));
+            drawList.AddCircle(at, radius, ImGui.GetColorU32(locked ? p.Disabled : edited ? p.Info : p.Text with { W = .8f }), 0, Scaled(edited ? 2.5f : 1.5f));
             if (bone == primary)
                 drawList.AddCircle(at, radius + Scaled(3), ImGui.GetColorU32(p.Accent), 0, Scaled(1.5f));
             if (i == hover)
@@ -237,8 +242,9 @@ internal sealed class PosingOverlay : Window
         };
         // ImGuizmo scales only along the bone's own axes.
         var mode = chosen == GizmoOperation.Scale || editor.Axes == GizmoAxes.Bone ? ImGuizmoMode.Local : ImGuizmoMode.World;
-        // Another edit under way (the ball, a field, a Bridge drag) keeps the gizmo still.
-        var free = editor.Drag == DragSource.Mouse || editor.Session.Gestures.Active == null;
+        // Another edit under way (the ball, a field, a Bridge drag) keeps the gizmo still, and a locked bone's gizmo shows greyed.
+        // A field being typed in doesn't: the gizmo's drag ends it first.
+        var free = !editor.PrimaryLocked && (editor.Drag == DragSource.Mouse || editor.Session.Gestures.Active == null || editor.FieldEditing);
 
         ImGuizmo.SetID(GizmoId);
         ImGuizmo.BeginFrame();

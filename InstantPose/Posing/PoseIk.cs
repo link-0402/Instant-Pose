@@ -36,6 +36,9 @@ internal static class PoseIk
     /// <summary>Why a part without a reference pose has no IK: every solver measures from it.</summary>
     public const string NoReference = "This part's skeleton has no reference pose, so IK can't solve it.";
 
+    /// <summary>The tip while the IK box is off.</summary>
+    public const string OffTip = "IK is off: the gizmo and the ball move and turn the selected bones alone. Tick the box to bend the limb or the body with them.";
+
     /// <summary>The hands and the wrist helpers that follow their roll.</summary>
     public static readonly (string Hand, string Helper)[] WristHelpers = [("j_te_l", "n_hte_l"), ("j_te_r", "n_hte_r")];
 
@@ -77,6 +80,7 @@ internal static class PoseIk
         var withIk = ik && enabled;
         var head = why == null && primary != PinChains.Hips && HeadDrag(skeleton, primary);
         var tip = !enabled ? why ?? NoReference
+            : !withIk ? OffTip
             : why == null ? primary == PinChains.Hips ? "The gizmo moves the hips. Ticked bones stay put."
                 : head ? primary == PinChains.Head ? "The gizmo moves the head. Ticked bones stay put." : "The back leans to follow. Ticked bones stay put."
                 : "The gizmo drags the bone; the limb above bends to follow."

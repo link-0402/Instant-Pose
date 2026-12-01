@@ -40,7 +40,7 @@ public sealed class Plugin : IDalamudPlugin
     private bool disposed;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
-        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState)
+        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures)
     {
         this.pluginInterface = pluginInterface;
         this.commands = commands;
@@ -54,7 +54,7 @@ public sealed class Plugin : IDalamudPlugin
         keys = new ShortcutKeys(keyState, framework);
         // The host comes first: a ToolWindow throws without one.
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
-        posingWindow = new PosingWindow(keys);
+        posingWindow = new PosingWindow(keys, textures);
         windowSystem.AddWindow(posingWindow);
         host.Draw += windowSystem.Draw;
         togglePosing = posingWindow.Toggle;

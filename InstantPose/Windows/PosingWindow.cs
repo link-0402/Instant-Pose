@@ -2,17 +2,22 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
+using Dalamud.Plugin.Services;
 using InstantPose.Camera;
 using InstantPose.Posing;
 using LinkUi;
 
 namespace InstantPose.Windows;
 
+/// <summary>One bone's dot on the bone map as last drawn: the bone, its picture, its place on the screen, and whether it is a handle.</summary>
+internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, bool Handle);
+
 /// <summary>
 /// The posing window, laid out after Instant Edit's Bones window (<c>Ui/BonesWindow.cs</c>, <c>Ui/Timeline/BonesPanel.cs</c>
-/// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone list with its search on
-/// the left; the primary bone's rotation ball and value fields on the right. The P0 debug view is its Debug tab. Every
-/// edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
+/// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
+/// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
+/// right. The Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The P0 debug view is its Debug tab.
+/// Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
@@ -20,8 +25,12 @@ internal sealed class PosingWindow : ToolWindow
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
+    private static readonly string[] PageNames = ["Map", "All bones"];
+    private static readonly string[] MapPageNames = ["Body", "Face"];
+    private static readonly string LockGlyph = FontAwesomeIcon.Lock.ToIconString();
 
     private readonly ShortcutKeys keys;
+    private readonly ITextureProvider textures;
     private readonly DebugView debug = new();
     private int tab;
     private string search = string.Empty;
@@ -39,6 +48,18 @@ internal sealed class PosingWindow : ToolWindow
     private readonly Dictionary<Bone, string> labels = [];
     private readonly List<Bone> hits = [];
     private string hitsFor = string.Empty;
+    private int treeFilter = -1;
+
+    // The left pane's page (Map or All bones), the map's (body or face), and the map as last drawn, for the Bridge tool.
+    private int page;
+    private int mapPage;
+    private readonly List<MapSpot> mapSpots = [];
+    private readonly List<string> mapSections = [];
+    private Bone? mapMenuBone;
+
+    // The Filter menu's preset name being typed and the preset picked.
+    private string presetName = string.Empty;
+    private int presetIndex;
 
     // The fields' values: the bone's while no field is taken, held while one is.
     private Vector3 fieldPosition;
@@ -48,10 +69,11 @@ internal sealed class PosingWindow : ToolWindow
     private string selectionText = string.Empty;
     private int selectionShown = -1;
 
-    public PosingWindow(ShortcutKeys keys)
+    public PosingWindow(ShortcutKeys keys, ITextureProvider textures)
         : base("Instant Pose###instantpose-main", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         this.keys = keys;
+        this.textures = textures;
         Size = new Vector2(640, 660);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
@@ -61,6 +83,24 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>Why the posing core didn't start, if it didn't.</summary>
     public string? StartError { get; set; }
+
+    /// <summary>Whether the left pane shows the bone map rather than the bone list.</summary>
+    public bool MapView { get => page == 0; set => page = value ? 0 : 1; }
+
+    /// <summary>Whether the map shows the face's picture rather than the body's.</summary>
+    public bool MapFace { get => mapPage == 1; set => mapPage = value ? 1 : 0; }
+
+    /// <summary>The map's dots as last drawn.</summary>
+    public IReadOnlyList<MapSpot> MapSpots => mapSpots;
+
+    /// <summary>The pictures the map placed when last drawn, by key.</summary>
+    public IReadOnlyList<string> MapSections => mapSections;
+
+    /// <summary>The ImGui frame the map was last drawn in, -1 before the first.</summary>
+    public int MapDrawnFrame { get; private set; } = -1;
+
+    /// <summary>How near a map dot the mouse must be to take it, in pixels.</summary>
+    public static float MapReach => 14 * Theme.Current.Metrics.Scale;
 
     public override void OnClose()
     {
@@ -122,11 +162,19 @@ internal sealed class PosingWindow : ToolWindow
         DrawTools(editor);
         ImGui.Spacing();
 
+        // As Instant Edit's Bones panel: the editor takes about a third, the map or the list the rest.
         var scale = Theme.Current.Metrics.Scale;
         var available = ImGui.GetContentRegionAvail();
-        var listWidth = MathF.Max(180 * scale, available.X * .45f);
-        if (ImGui.BeginChild("bones", new Vector2(listWidth, 0), true))
-            DrawList(editor, actor);
+        var panelWidth = Math.Clamp(available.X * .34f, 250 * scale, 340 * scale);
+        var listWidth = MathF.Max(160 * scale, available.X - panelWidth - ImGui.GetStyle().ItemSpacing.X);
+        if (ImGui.BeginChild("bones", new Vector2(listWidth, 0), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        {
+            Ui.TabStrip("page", PageNames, ref page);
+            if (page == 0)
+                DrawMap(editor, actor);
+            else
+                DrawList(editor, actor);
+        }
         ImGui.EndChild();
         ImGui.SameLine();
         // The wheel turns the ball; it mustn't scroll the panel too.
@@ -211,12 +259,24 @@ internal sealed class PosingWindow : ToolWindow
                 editor.SelectSiblings(primary!, add);
             if (ImGui.MenuItem(add ? "Add descendants" : "Descendants", false, primary != null))
                 editor.SelectDescendants(primary!, add);
+            // Instant Edit's groups, each only when the body has a shown bone of it.
+            var groups = editor.Groups();
+            if (groups.Count > 0)
+                ImGui.Separator();
+            foreach (var (group, members) in groups)
+                if (ImGui.MenuItem(group.Name))
+                    editor.SelectGroup(members, add);
             ImGui.Separator();
             if (ImGui.MenuItem("Clear selection", false, editor.Selection.Count > 0))
                 editor.ClearSelection();
-            Ui.Hint("Of the primary bone; Ctrl adds them.");
+            Ui.Hint("Ctrl adds them to the selection.");
             ImGui.EndPopup();
         }
+        ImGui.SameLine();
+        if (ImGui.Button("Filter"))
+            ImGui.OpenPopup("filter-menu");
+        Ui.Tooltip("Which bone categories the list and the dots on the character show, and saved sets of them.");
+        DrawFilterMenu(editor);
         ImGui.SameLine();
         if (editor.Selection.Count != selectionShown)
         {
@@ -234,10 +294,225 @@ internal sealed class PosingWindow : ToolWindow
 
     // ---- Bone list ----
 
+    /// <summary>
+    /// Brio's category filter, as its <c>PosingEditorCommon.DrawBoneFilterEditor</c> draws it: all, none, each group with a box for its
+    /// filters (a right click shows only that one); then Ktisis's NSFW switch and its named presets (save, apply, delete).
+    /// </summary>
+    private void DrawFilterMenu(PoseEditor editor)
+    {
+        if (!ImGui.BeginPopup("filter-menu"))
+            return;
+        var filter = editor.Filter;
+        if (Ui.IconButton("filter-all", FontAwesomeIcon.Check, "Show every category"))
+            filter.All(true);
+        ImGui.SameLine();
+        if (Ui.IconButton("filter-none", FontAwesomeIcon.Minus, "Hide every category"))
+            filter.All(false);
+        ImGui.SameLine();
+        if (Ui.IconButton("filter-reset", FontAwesomeIcon.Undo, "Back to the start: everything but Dawntrail other, weapons, clothes, legacy and other, as Brio's overlay"))
+            filter.Reset();
+        foreach (var category in filter.Categories)
+        {
+            if (!filter.Offered(category))
+                continue;
+            if (category.IsGroup)
+            {
+                ImGui.Separator();
+                var state = filter.GroupState(category);
+                var on = state == true;
+                ImGuiP.PushItemFlag(ImGuiItemFlags.MixedValue, state == null);
+                // Mixed or off, a click turns the group on (Brio's tri-state box).
+                if (ImGui.Checkbox($"{category.Name}##category-{category.Id}", ref on))
+                    filter.Set(category.Id, on);
+                ImGuiP.PopItemFlag();
+            }
+            else
+            {
+                ImGui.Indent();
+                var on = filter.IsEnabled(category.Id);
+                if (ImGui.Checkbox($"{category.Name}##category-{category.Id}", ref on))
+                    filter.Set(category.Id, on);
+                ImGui.Unindent();
+            }
+            if (ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+                filter.Only(category.Id);
+        }
+        ImGui.Separator();
+        var nsfw = editor.ShowNsfw;
+        if (ImGui.Checkbox("Show NSFW bones", ref nsfw))
+            editor.ShowNsfw = nsfw;
+        Ui.Tooltip("The IVCS penis, vagina and butt categories, as Ktisis's switch. Needs IVCS or a skeleton like it.");
+
+        ImGui.Separator();
+        Ui.Label("Presets", "Saved sets of shown categories. Applying one shows exactly its categories.");
+        var names = CategoryPresets.Names(editor.Presets);
+        presetIndex = Math.Clamp(presetIndex, 0, Math.Max(0, names.Length - 1));
+        ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+        using (Ui.Disabled(names.Length == 0))
+            Ui.Combo("##preset", ref presetIndex, names.Length == 0 ? ["No presets"] : names);
+        ImGui.SameLine();
+        if (Ui.IconButton("preset-apply", FontAwesomeIcon.Check, "Apply the preset", names.Length > 0))
+            editor.ApplyPreset(names[presetIndex]);
+        ImGui.SameLine();
+        if (Ui.IconButton("preset-delete", FontAwesomeIcon.Trash, "Delete the preset", names.Length > 0, danger: true))
+            editor.DeletePreset(names[presetIndex]);
+        ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+        ImGui.InputTextWithHint("##preset-name", "New preset's name", ref presetName, 64);
+        ImGui.SameLine();
+        if (Ui.IconButton("preset-save", FontAwesomeIcon.Save, "Save the categories shown now as this preset (replacing one of that name)",
+                CategoryPresets.Problem(presetName) == null))
+        {
+            var saved = editor.SavePreset(presetName);
+            presetIndex = Array.IndexOf(CategoryPresets.Names(editor.Presets), saved);
+            presetName = string.Empty;
+        }
+        ImGui.EndPopup();
+    }
+
+    // ---- Bone map ----
+
+    /// <summary>
+    /// Instant Edit's bone map (<c>Ui/Timeline/BonesPanel.cs</c>, <c>DrawBoneMap</c>), on the live actor: the body's pictures (the armor,
+    /// toes, groin and tail ones when the body has their bones) or the face's picture for the race in the body skeleton's path, a dot for
+    /// each bone the skeleton has, joined to the nearest dot above it on the same picture (lit below the primary bone). Dots are filled when
+    /// selected, ringed in the info colour when edited, ringed again on the primary bone, greyed with a lock when locked. The NSFW switch
+    /// hides its bones here too; the category filter doesn't, so a picture always shows its bones. A click selects as in the list (Ctrl
+    /// adds, Shift takes the bones below), a right click opens the bone's menu, and a click on empty space clears the selection.
+    /// </summary>
+    private void DrawMap(PoseEditor editor, ActorPose actor)
+    {
+        Ui.TabStrip("map-page", MapPageNames, ref mapPage);
+        var model = actor.Body.Model;
+        var scale = Theme.Current.Metrics.Scale;
+        var p = Theme.Current.Palette;
+        MapDrawnFrame = ImGui.GetFrameCount();
+        mapSpots.Clear();
+        mapSections.Clear();
+        Bone? Spotted(string name) => model.FirstVisible(name) is { } bone && !editor.Filter.Gated(name) ? bone : null;
+
+        var origin = ImGui.GetCursorScreenPos();
+        var size = Vector2.Max(ImGui.GetContentRegionAvail(), Vector2.One);
+        ImGui.InvisibleButton("##bone-map", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
+        var hovered = ImGui.IsItemHovered();
+        var clicked = ImGui.IsItemClicked(ImGuiMouseButton.Left);
+        var rightClicked = ImGui.IsItemClicked(ImGuiMouseButton.Right);
+        var drawList = ImGui.GetWindowDrawList();
+
+        List<PosePlacement> placements;
+        if (mapPage == 1)
+            placements = PoseMap.FaceLayout(PoseMap.FaceSection(PoseMap.Race(model.Partial(0)?.FileName), name => model.FirstVisible(name) != null), size);
+        else
+        {
+            var (armor, toes, groin, tail) = PoseMap.Extras(name => Spotted(name) != null);
+            placements = PoseMap.Layout(size, 8 * scale, armor, toes, groin, tail);
+        }
+        foreach (var placement in placements)
+        {
+            var min = origin + placement.Origin;
+            var image = textures.GetFromManifestResource(typeof(PosingWindow).Assembly, PoseMap.Resource(placement.Section)).GetWrapOrEmpty();
+            drawList.AddImage(image.Handle, min, min + placement.Section.Size * placement.Scale);
+            mapSections.Add(placement.Section.Key);
+            foreach (var spot in PoseMap.Place(placement.Section, false))
+                if (Spotted(spot.Bone) is { } bone)
+                    mapSpots.Add(new MapSpot(bone, placement.Section.Key, min + spot.Position * placement.Scale, spot.Handle));
+        }
+        var hover = hovered ? MapHit(mapSpots, ImGui.GetMousePos(), MapReach) : -1;
+
+        // Lines first, from each dot to the nearest dot above it on the same picture.
+        var placed = new Dictionary<(string, Bone), Vector2>();
+        foreach (var spot in mapSpots)
+            if (!spot.Handle)
+                placed[(spot.Section, spot.Bone)] = spot.At;
+        var primary = editor.PrimaryBone;
+        var radius = 6 * scale;
+        var lineColour = ImGui.GetColorU32(p.Muted with { W = .35f });
+        var litColour = ImGui.GetColorU32(p.Accent with { W = .85f });
+        foreach (var spot in mapSpots)
+        {
+            if (spot.Handle)
+                continue;
+            for (var parent = spot.Bone.Parent; parent != null; parent = parent.Parent)
+            {
+                if (!placed.TryGetValue((spot.Section, parent), out var above))
+                    continue;
+                var along = above - spot.At;
+                if (along.LengthSquared() > radius * radius * 4)
+                {
+                    var step = Vector2.Normalize(along) * radius;
+                    // A lit line: the bone moves with the primary bone.
+                    var lit = BoneTree.IsBelow(spot.Bone, primary);
+                    drawList.AddLine(spot.At + step, above - step, lit ? litColour : lineColour, (lit ? 2 : 1) * scale);
+                }
+                break;
+            }
+        }
+        if (mapSpots.Count == 0)
+        {
+            ImGui.SetCursorScreenPos(origin + new Vector2(8 * scale));
+            Ui.HintWrapped(model.Partial(0) is { Bones.Length: > 0 } ? "This skeleton has none of the map's bones. Pick them under All bones." : "The skeleton is still being read.");
+        }
+
+        for (var i = 0; i < mapSpots.Count; i++)
+        {
+            var spot = mapSpots[i];
+            var bone = spot.Bone;
+            var selected = editor.Selection.Contains(bone.Name);
+            var locked = editor.IsLocked(bone);
+            var edited = editor.IsEdited(bone);
+            drawList.AddCircleFilled(spot.At, radius + 1.5f * scale, 0xC0000000);
+            drawList.AddCircleFilled(spot.At, radius, ImGui.GetColorU32(p.Panel));
+            if (selected)
+                drawList.AddCircleFilled(spot.At, radius - 1.5f * scale, ImGui.GetColorU32(p.Accent with { W = locked ? .4f : .85f }));
+            drawList.AddCircle(spot.At, radius, ImGui.GetColorU32(locked ? p.Disabled : edited ? p.Info : p.Text with { W = .8f }), 0, (edited ? 2.5f : 1.5f) * scale);
+            if (bone == primary)
+                drawList.AddCircle(spot.At, radius + 3 * scale, ImGui.GetColorU32(p.Accent), 0, 1.5f * scale);
+            if (i == hover)
+                drawList.AddCircle(spot.At, radius + 1 * scale, ImGui.GetColorU32(p.Text), 0, 1.5f * scale);
+            if (locked)
+                using (Fonts.Icons())
+                    drawList.AddText(spot.At + new Vector2(radius, -radius * 2.2f), ImGui.GetColorU32(p.Muted), LockGlyph);
+        }
+
+        if (hover >= 0)
+        {
+            var bone = mapSpots[hover].Bone;
+            ImGui.SetTooltip($"{BoneNames.Readable(bone.Name)}\n{bone.Name}" + (editor.IsLocked(bone) ? "\nLocked" : string.Empty));
+            if (clicked)
+                editor.Click(bone, keys.Ctrl, keys.Shift);
+            if (rightClicked)
+            {
+                mapMenuBone = bone;
+                ImGui.OpenPopup("map-bone-menu");
+            }
+        }
+        else if (clicked && !keys.Ctrl && !keys.Shift)
+            editor.ClearSelection();
+        if (mapMenuBone != null && ImGui.BeginPopup("map-bone-menu"))
+        {
+            BoneMenu(editor, mapMenuBone);
+            ImGui.EndPopup();
+        }
+    }
+
+    /// <summary>The map dot nearest <paramref name="mouse"/> within <paramref name="reach"/>, or -1: the mouse's test, and the Bridge tool's.</summary>
+    public static int MapHit(IReadOnlyList<MapSpot> spots, Vector2 mouse, float reach)
+    {
+        var at = new Vector2[spots.Count];
+        var shown = new bool[spots.Count];
+        for (var i = 0; i < spots.Count; i++)
+        {
+            at[i] = spots[i].At;
+            shown[i] = true;
+        }
+        return BoneOverlayModes.Nearest(at, shown, mouse, reach);
+    }
+
+    // ---- Bone list ----
+
     private void DrawList(PoseEditor editor, ActorPose actor)
     {
         var model = actor.Body.Model;
-        BuildTree(model);
+        BuildTree(editor, model);
         Ui.SearchBox("##search", ref search, "Search bones");
         if (!ImGui.BeginChild("tree", Vector2.Zero))
         {
@@ -249,7 +524,7 @@ internal sealed class PosingWindow : ToolWindow
         else if (search.Length > 0)
         {
             if (!string.Equals(search, hitsFor, StringComparison.Ordinal))
-                FindHits(model);
+                FindHits(editor, model);
             foreach (var bone in hits)
             {
                 Row(editor, bone, ImGui.Selectable(Label(bone), editor.Selection.Contains(bone.Name)));
@@ -267,7 +542,7 @@ internal sealed class PosingWindow : ToolWindow
 
     private void DrawBone(PoseEditor editor, Bone bone, int depth)
     {
-        var below = Children(bone);
+        var below = Children(editor, bone);
         var flags = ImGuiTreeNodeFlags.OpenOnArrow | ImGuiTreeNodeFlags.OpenOnDoubleClick | ImGuiTreeNodeFlags.SpanAvailWidth;
         if (below.Count == 0)
             flags |= ImGuiTreeNodeFlags.Leaf | ImGuiTreeNodeFlags.NoTreePushOnOpen;
@@ -276,8 +551,9 @@ internal sealed class PosingWindow : ToolWindow
         if (editor.Selection.Contains(bone.Name))
             flags |= ImGuiTreeNodeFlags.Selected;
         bool open;
-        // A bone with an edit shows in the info colour.
-        using (Style.Override().Colour(ImGuiCol.Text, editor.IsEdited(bone) ? Theme.Current.Palette.Info : Theme.Current.Palette.Text))
+        // A bone with an edit shows in the info colour, a locked one greyed.
+        var p = Theme.Current.Palette;
+        using (Style.Override().Colour(ImGuiCol.Text, editor.IsLocked(bone) ? p.Disabled : editor.IsEdited(bone) ? p.Info : p.Text))
             open = ImGui.TreeNodeEx(Label(bone), flags);
         Row(editor, bone, ImGui.IsItemClicked() && !ImGui.IsItemToggledOpen());
         if (!open || below.Count == 0)
@@ -287,15 +563,29 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.TreePop();
     }
 
-    /// <summary>A row's click, tooltip and menu.</summary>
+    /// <summary>A row's click, tooltip and menu, and a lock after a locked bone's name.</summary>
     private void Row(PoseEditor editor, Bone bone, bool clicked)
     {
         if (clicked)
             editor.Click(bone, keys.Ctrl, keys.Shift);
-        Ui.Tooltip(bone.Name);
+        var locked = editor.IsLocked(bone);
+        Ui.Tooltip(locked ? bone.Name + "\nLocked" : bone.Name);
         // The row's label is unique to the bone, so it names the bone's menu too.
-        if (!ImGui.BeginPopupContextItem(Label(bone)))
-            return;
+        if (ImGui.BeginPopupContextItem(Label(bone)))
+        {
+            BoneMenu(editor, bone);
+            ImGui.EndPopup();
+        }
+        if (locked)
+        {
+            ImGui.SameLine();
+            Ui.Icon(FontAwesomeIcon.Lock, Theme.Current.Palette.Muted);
+        }
+    }
+
+    /// <summary>A bone's menu, in the list and on the map: its siblings and descendants, and its lock.</summary>
+    private static void BoneMenu(PoseEditor editor, Bone bone)
+    {
         if (ImGui.MenuItem("Select siblings"))
             editor.SelectSiblings(bone, false);
         if (ImGui.MenuItem("Add siblings"))
@@ -304,34 +594,59 @@ internal sealed class PosingWindow : ToolWindow
             editor.SelectDescendants(bone, false);
         if (ImGui.MenuItem("Add descendants"))
             editor.SelectDescendants(bone, true);
-        ImGui.EndPopup();
+        ImGui.Separator();
+        var locked = editor.IsLocked(bone);
+        if (ImGui.MenuItem(locked ? "Unlock" : "Lock"))
+            editor.SetLock(bone, !locked);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("A locked bone keeps its own pose: the gizmo, the ball and the fields leave it alone, edits of several bones and the resets skip it, and IK doesn't bend it. It still follows its parent.");
     }
 
-    private void BuildTree(Skeleton model)
+    /// <summary>The shown tree, made again when the body's partials or the category filter change.</summary>
+    private void BuildTree(PoseEditor editor, Skeleton model)
     {
-        var same = model == treeModel && treeParts.Length == model.Partials.Count;
+        var same = model == treeModel && treeParts.Length == model.Partials.Count && treeFilter == editor.Filter.Version;
         for (var p = 0; same && p < treeParts.Length; p++)
             same = treeParts[p] == model.Partials[p];
         if (same)
             return;
         treeModel = model;
         treeParts = [.. model.Partials];
-        roots = BoneTree.VisibleRoots(model);
+        treeFilter = editor.Filter.Version;
+        roots = Shown(editor, BoneTree.VisibleRoots(model));
         children.Clear();
         labels.Clear();
         hitsFor = string.Empty;
         hits.Clear();
     }
 
-    private List<Bone> Children(Bone bone)
+    private List<Bone> Children(PoseEditor editor, Bone bone)
     {
         if (!children.TryGetValue(bone, out var list))
         {
-            list = [];
-            BoneTree.VisibleChildren(bone, list);
-            children[bone] = list;
+            var below = new List<Bone>();
+            BoneTree.VisibleChildren(bone, below);
+            children[bone] = list = Shown(editor, below);
         }
         return list;
+    }
+
+    /// <summary><paramref name="bones"/> as the filter shows them: a bone it hides is replaced by the shown bones below it, as a hidden bone is.</summary>
+    private static List<Bone> Shown(PoseEditor editor, List<Bone> bones)
+    {
+        var shown = new List<Bone>();
+        foreach (var bone in bones)
+        {
+            if (editor.Shows(bone))
+            {
+                shown.Add(bone);
+                continue;
+            }
+            var below = new List<Bone>();
+            BoneTree.VisibleChildren(bone, below);
+            shown.AddRange(Shown(editor, below));
+        }
+        return shown;
     }
 
     private string Label(Bone bone)
@@ -341,7 +656,7 @@ internal sealed class PosingWindow : ToolWindow
         return label;
     }
 
-    private void FindHits(Skeleton model)
+    private void FindHits(PoseEditor editor, Skeleton model)
     {
         hitsFor = search;
         hits.Clear();
@@ -350,7 +665,7 @@ internal sealed class PosingWindow : ToolWindow
             if (partial == null)
                 continue;
             foreach (var bone in partial.Bones)
-                if (!bone.IsHidden && (bone.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                if (!bone.IsHidden && editor.Shows(bone) && (bone.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
                                        BoneNames.Readable(bone.Name).Contains(search, StringComparison.OrdinalIgnoreCase)))
                     hits.Add(bone);
         }
@@ -376,6 +691,15 @@ internal sealed class PosingWindow : ToolWindow
             return;
         }
         Ui.SectionHeader(BoneNames.Readable(bone.Name), bone.Name);
+        var locked = editor.PrimaryLocked;
+        if (Ui.IconButton("lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
+                locked ? "Unlock the bone." : "Lock the bone: the gizmo, the ball and the fields leave it alone, edits of several bones and the resets skip it, and IK doesn't bend it."))
+            editor.SetLock(bone, !locked);
+        if (locked)
+        {
+            ImGui.SameLine();
+            Ui.Hint("Locked");
+        }
         if (editor.FaceCameraTurnsHead)
             Ui.Banner("face-camera", Severity.Warning, "GPose's Face Camera is on: the game turns the head and neck after Instant Pose, so their edits don't show.");
         if (editor.SpansPartials)
@@ -390,7 +714,8 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.TabStrip("axes", AxesNames, ref axes))
             editor.Axes = (GizmoAxes)axes;
         Ui.Tooltip("Whose axes the ball's rings and the gizmo use: the bone's own, or the character's.");
-        DrawBall(editor, transform);
+        using (Ui.Disabled(locked))
+            DrawBall(editor, transform);
 
         var operation = (int)editor.Operation;
         Ui.Label("Gizmo");
@@ -398,7 +723,8 @@ internal sealed class PosingWindow : ToolWindow
             editor.Operation = (GizmoOperation)operation;
         DrawIk(editor);
         ImGui.Spacing();
-        DrawFields(editor, transform);
+        using (Ui.Disabled(locked))
+            DrawFields(editor, transform);
     }
 
     /// <summary>

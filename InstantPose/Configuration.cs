@@ -23,4 +23,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether gizmo drags and ball turns solve IK where the bone allows it (Instant Edit's IK box, on by default).</summary>
     public bool Ik { get; set; } = true;
+
+    /// <summary>Whether the bones of the NSFW categories (IVCS penis, vagina, butt) can show (Ktisis's <c>ShowNsfwBones</c>; off here).</summary>
+    public bool ShowNsfwBones { get; set; }
+
+    /// <summary>Named category presets: a name to the enabled categories' ids (Ktisis's presets, on Brio's categories).</summary>
+    public Dictionary<string, List<string>> CategoryPresets { get; set; } = [];
 }

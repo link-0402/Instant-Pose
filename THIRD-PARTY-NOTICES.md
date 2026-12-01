@@ -44,6 +44,17 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   one undo step when the field is let go, in `InstantPose/Windows/PosingWindow.cs`.
 - `Config/PosingConfiguration.cs`: the gizmo axis flip setting (on by default) and rotate as the first operation, in
   `InstantPose/Configuration.cs`.
+- `Game/Posing/BoneCategories.cs` and `Game/Posing/BoneFilter.cs`: the bone categories (filters of name prefixes and groups of
+  filters), a bone shown when a prefix of an enabled filter starts its name or, matching none, while "other" is enabled, and
+  `n_throw` never shown, in `InstantPose/Posing/BoneCategories.cs` and `InstantPose/Posing/BoneFilter.cs`.
+  `Resources/Embedded/Data/BoneCategories.json` ships unmodified as `InstantPose/Resources/Data/BoneCategories.json`; the
+  categories' names come from `Resources/Embedded/Language/en.json` (`bone_categories`).
+- `Entities/Actor/ActorEntity.cs` (`OnAttached`, lines 106 to 113): the overlay filter's start, with Dawntrail other, weapons,
+  clothes, legacy and other off, in `InstantPose/Posing/BoneCategories.cs`.
+- `UI/Controls/Editors/PosingEditorCommon.cs` (`DrawBoneFilterEditor`, lines 93 to 215): the filter editor (all, none, a
+  tri-state box per group over its filters, a right click showing only one), in `InstantPose/Windows/PosingWindow.cs`.
+- `Game/Posing/Skeletons/Bone.cs` (`IsHidden`, lines 49 to 66): `j_ago` hidden in a human's body partial, in
+  `InstantPose/Posing/Bone.cs` and `InstantPose/Posing/PartialSkeleton.cs`.
 
 # Anamnesis
 
@@ -83,6 +94,14 @@ Paths are relative to its `Ktisis/` folder.
 - `Scene/Entities/Skeleton/EntityPose.cs`: reading each partial's pose again every frame and rebuilding its bones
   when the partial's skeleton resource id changes, and the `j_f_face` Dawntrail face test, in
   `InstantPose/Posing/SkeletonReader.cs`, `InstantPose/Posing/PartialIdentity.cs` and `InstantPose/Posing/SkeletonFlags.cs`.
+- `Data/Config/Sections/CategoryConfig.cs` (`ShowNsfwBones`), `Data/Config/Bones/BoneCategory.cs` (`IsNsfw`),
+  `Scene/Factory/Builders/PoseBuilder.cs` (lines 104 to 105, an NSFW category's bones left out while the switch is off) and
+  `Data/Schema/Categories.xml` (lines 558 to 605, the IVCS genital and bottom categories marked NSFW): the NSFW switch over the
+  same three IVCS categories of Brio's file, in `InstantPose/Posing/BoneCategories.cs`, `InstantPose/Posing/BoneFilter.cs` and
+  `InstantPose/Configuration.cs`.
+- `Data/Config/Sections/PresetConfig.cs` and `Interface/Components/Config/PresetEditor.cs`: named presets kept in the
+  configuration (a name to a set) with a small editor that deletes them, here naming categories rather than bones, in
+  `InstantPose/Posing/BoneFilter.cs` (`CategoryPresets`), `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Instant Edit
 
@@ -125,6 +144,11 @@ its `Dalamud-Plugin/` folder.
   `InstantPose/Windows/PosingWindow.cs`.
 - The face camera check of `Services/Animations/Preview/AnimationPlayback.cs` (`FaceCameraTurnsHead`), in
   `InstantPose/Game/GPoseService.cs`.
+- `Ui/Pose/PoseMap.cs` (the bone map's pictures, positions, layout, the face picture per race, the Viera ears from the
+  skeleton and the Select menu's groups; without the breast variant and the used-bone filter), in `InstantPose/Windows/PoseMap.cs`,
+  with the map's drawing (`DrawBoneMap`), its Map and All bones pages and the Select menu's groups (`DrawGroupMenu`) of
+  `Ui/Timeline/BonesPanel.cs`, in `InstantPose/Windows/PosingWindow.cs`. `Resources/Pose/PoseGroin.png` and the groin's
+  positions are Instant Edit's own; the picture ships unmodified in `InstantPose/Resources/Pose`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
@@ -133,3 +157,13 @@ with the camera's projection from `Game/Camera/CameraExtensions.cs`, and the rot
 `UI/Controls/Stateless/ImBrio.Gizmo.cs` (`DrawRotation`). `GameCamera`, `PoseGizmo` and `PosingOverlay` carry the
 overlay and the projection, `RotationBall` and `BallTurns` the ball. The body part
 names in `BoneNames` come from that Brio revision's `Resources/Embedded/Language/en.json`, as they do in Instant Edit.
+
+The bone map (`PoseMap`, `PosingWindow`) carries Instant Edit's Brio credits too. Brio revision
+`73e30cb11be94bb3ca72d062c8305a990f58756b`: its posing artwork (`Brio/Resources/Embedded/Images/PoseBody.png`, `PoseArmor.png`,
+`PoseHand.png`, `PoseToes.png` and `PoseTail.png`), which ships unmodified in `InstantPose/Resources/Pose`; the bone positions on
+those pictures from `Resources/Embedded/Data/GraphicalBonePosePositions.json`; the mirrored layout from
+`UI/Windows/Specialized/PosingGraphicalWindow.cs`; and the Select menu's bone groups from `Resources/Embedded/Data/BoneCategories.json`.
+Brio revision `fd01093cae9f7145025d854c1bdd51a68c4d9f0f`: the head pictures (`Brio/Resources/Embedded/Images/PoseHeadWithEars.png`,
+`PoseHeadMiqote.png`, `PoseHeadHroth.png` and `PoseHeadVieraFloppy.png`), unmodified in `InstantPose/Resources/Pose`, and their bone
+positions (`human_head`, `miqote_head`, `hrothgar_head`, `viera_head_base` and the Viera ear variants) from that revision's
+`GraphicalBonePosePositions.json`.

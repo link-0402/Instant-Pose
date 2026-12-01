@@ -74,7 +74,7 @@ internal sealed class PartialSkeleton
             int parent = parents[i];
             if (parent >= count || parent == i)
                 parent = -1;
-            bones[i] = new Bone(i, names[i], index, parent < 0 ? -1 : parent);
+            bones[i] = new Bone(i, names[i], index, parent < 0 ? -1 : parent, HiddenJaw(index, fileName, names[i]));
         }
         foreach (var bone in bones)
         {
@@ -86,6 +86,13 @@ internal sealed class PartialSkeleton
         var description = SkeletonDescription.Describe(fileName, names, parents, reference);
         return new PartialSkeleton(index, identity, fileName, bones, connectedParentBoneIndex, connectedBoneIndex, description) { PosePresent = count > 0 };
     }
+
+    /// <summary>
+    /// Whether <paramref name="bone"/> is the old jaw Brio hides: <c>j_ago</c> in partial 0 of a human (Brio checks the draw object's
+    /// model type; here a human body's skeleton lives under <c>chara/human/</c>).
+    /// </summary>
+    public static bool HiddenJaw(int partial, string fileName, string bone) =>
+        partial == 0 && bone == "j_ago" && fileName.Contains("chara/human/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A partial under <paramref name="identity"/> whose pose can't be read yet: no bones.</summary>
     public static PartialSkeleton Empty(int index, PartialIdentity identity, string fileName) =>

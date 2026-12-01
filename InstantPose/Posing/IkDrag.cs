@@ -38,50 +38,81 @@ internal sealed class IkDrag
     private readonly ImmutableArray<HipAnchor> anchors = [];
     private readonly ImmutableArray<int> bent = [];
     private readonly TurnIkState state = new();
+    private readonly Func<int, bool>? locked;
 
     /// <summary>
     /// The IK of a gesture on bone <paramref name="primary"/> of <paramref name="skeleton"/> (its part's), with <paramref name="selected"/>
     /// (indices in the part) and <paramref name="selectedNames"/> (every selected bone's name) as the selection stands. A move drags with IK
     /// when <paramref name="move"/> is set and <see cref="PoseIk.Why"/> finds nothing against it; a turn solves the joints when
-    /// <paramref name="turn"/> is set. A hip or head drag holds the bones <paramref name="holds"/> has ticked now.
+    /// <paramref name="turn"/> is set. A hip or head drag holds the bones <paramref name="holds"/> has ticked now. A bone
+    /// <paramref name="locked"/> holds (<see cref="BoneLocks"/>) is never turned: a move whose solve may turn one runs without IK
+    /// (<see cref="LockedBy"/>), and a turn whose joints would carry into one turns the bone alone.
     /// </summary>
     public IkDrag(SkeletonDescription skeleton, int primary, IReadOnlyList<int> selected, IReadOnlyList<string> selectedNames, DragHolds holds, bool move,
-        bool turn)
+        bool turn, Func<int, bool>? locked = null)
     {
         this.skeleton = skeleton;
         this.primary = primary;
+        this.locked = locked;
         Turns = turn;
         if (turn)
             turned = PoseIk.Turned(skeleton, primary, selected);
         var name = skeleton.Bones[primary].Name;
         if (!move || PoseIk.Why(skeleton, name) != null)
             return;
+        var solve = MoveSolve(skeleton, name, holds, selectedNames);
+        if (locked != null && BoneLocks.FirstLocked(Touched(solve), locked) is var held and >= 0)
+        {
+            LockedBy = skeleton.Bones[held].Name;
+            return;
+        }
+        (Moves, hips, chain, rest, anchors, bent) = solve;
+    }
+
+    /// <summary>
+    /// What a move of <paramref name="name"/> solves: which solve, the hips, the chain it bends and its rest, the bones it holds and every
+    /// bone it may turn. The bone must pass <see cref="PoseIk.Why"/>.
+    /// </summary>
+    private static (IkMove Moves, int Hips, PinChain? Chain, LimbRest LimbRest, ImmutableArray<HipAnchor> Anchors, ImmutableArray<int> Bent) MoveSolve(
+        SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames)
+    {
         var index = MotionMath.Index(skeleton);
         if (name == PinChains.Hips)
         {
-            Moves = IkMove.Hips;
-            hips = primary;
-            anchors = holds.Anchors(skeleton, false, selectedNames);
-            bent = HipSolver.Turned(anchors.AsSpan());
+            var anchors = holds.Anchors(skeleton, false, selectedNames);
+            return (IkMove.Hips, index[name], null, LimbRest.None, anchors, HipSolver.Turned(anchors.AsSpan()));
         }
-        else if (HeadSolver.Back(skeleton, name) is { } back)
+        if (HeadSolver.Back(skeleton, name) is { } back)
         {
-            Moves = IkMove.Head;
-            hips = index[PinChains.Hips];
-            chain = back;
-            anchors = holds.Anchors(skeleton, true, selectedNames, name);
-            bent = HeadSolver.Turned(back, anchors.AsSpan());
+            var anchors = holds.Anchors(skeleton, true, selectedNames, name);
+            return (IkMove.Head, index[PinChains.Hips], back, LimbRest.None, anchors, HeadSolver.Turned(back, anchors.AsSpan()));
         }
-        else
-        {
-            (chain, rest) = PoseIk.Limb(skeleton, name);
-            Moves = PinChains.Tongue(name) && chain.Shape == PinChainShape.Chain ? IkMove.Tongue : IkMove.Reach;
-            bent = chain.Bones;
-        }
+        var (chain, rest) = PoseIk.Limb(skeleton, name);
+        return (PinChains.Tongue(name) && chain.Shape == PinChainShape.Chain ? IkMove.Tongue : IkMove.Reach, -1, chain, rest, [], chain.Bones);
     }
+
+    /// <summary>
+    /// The locked bone a move of <paramref name="name"/> with IK may turn (its chain, the bones it holds or their chains), or null; the
+    /// IK row says so before a drag. Null for a bone <see cref="PoseIk.Why"/> doesn't drag.
+    /// </summary>
+    public static string? LockedIn(SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames, Func<int, bool> locked)
+    {
+        if (PoseIk.Why(skeleton, name) != null)
+            return null;
+        var solve = MoveSolve(skeleton, name, holds, selectedNames);
+        var held = BoneLocks.FirstLocked(Touched(solve), locked);
+        return held >= 0 ? skeleton.Bones[held].Name : null;
+    }
+
+    /// <summary>Every bone a move's solve may change: the bones it turns, the bones it holds, and the hips a head drag moves.</summary>
+    private static IEnumerable<int> Touched((IkMove Moves, int Hips, PinChain? Chain, LimbRest LimbRest, ImmutableArray<HipAnchor> Anchors, ImmutableArray<int> Bent) solve) =>
+        solve.Bent.Concat(solve.Anchors.Select(anchor => anchor.Bone)).Concat(solve.Moves == IkMove.Head ? [solve.Hips] : []);
 
     /// <summary>What a move does: <see cref="IkMove.None"/> leaves it to the plain edit.</summary>
     public IkMove Moves { get; }
+
+    /// <summary>The locked bone that kept a move from dragging with IK, or null.</summary>
+    public string? LockedBy { get; }
 
     /// <summary>Whether a turn solves the joints (<see cref="TurnSolver"/>).</summary>
     public bool Turns { get; }
@@ -146,8 +177,19 @@ internal sealed class IkDrag
         var (start, local, model) = Solving(pose);
         turn = Quaternion.Normalize(turn);
         var changed = new SortedSet<int>();
+        var alone = false;
         if (turned.Length == 1)
+        {
             changed.UnionWith(TurnSolver.Solve(skeleton, local, model, turned[0], Quaternion.Normalize(turn * pose[turned[0]].Rotation), start, state));
+            // The joints carried the turn into a locked bone: the bone turns alone instead, as with the IK box off.
+            if (locked != null && BoneLocks.FirstLocked(changed, locked) >= 0)
+            {
+                (start, local, model) = Solving(pose);
+                PinSolver.HoldTurn(skeleton, local, model, turned[0], Quaternion.Normalize(turn * pose[turned[0]].Rotation));
+                changed = [turned[0]];
+                alone = true;
+            }
+        }
         else
         {
             foreach (var b in turned)
@@ -157,14 +199,14 @@ internal sealed class IkDrag
         var index = MotionMath.Index(skeleton);
         foreach (var (handName, helperName) in PoseIk.WristHelpers)
             if (index.TryGetValue(handName, out var hand) && changed.Contains(hand) && index.TryGetValue(helperName, out var helper) &&
-                !turned.Contains(helper) && skeleton.Bones[helper].Parent == skeleton.Bones[hand].Parent)
+                !turned.Contains(helper) && skeleton.Bones[helper].Parent == skeleton.Bones[hand].Parent && locked?.Invoke(helper) != true)
             {
                 local[helper] = local[helper] with { Rotation = PoseIk.HelperTurn(skeleton, hand, start[hand].Rotation, local[hand].Rotation, start[helper].Rotation) };
                 PinSolver.Refresh(skeleton, local, model, helper);
                 changed.Add(helper);
             }
         var end = turned[0];
-        Last = new IkReport(turned.Length == 1 ? "turn" : "hold turn", end, skeleton.Bones[end].Name, Names(changed), [], null, 0, 0,
+        Last = new IkReport(alone ? "turn alone (a locked bone)" : turned.Length == 1 ? "turn" : "hold turn", end, skeleton.Bones[end].Name, Names(changed), [], null, 0, 0,
             Angle(model[end].Rotation, Quaternion.Normalize(turn * pose[end].Rotation)));
         return Target(pose, start, local, model);
     }

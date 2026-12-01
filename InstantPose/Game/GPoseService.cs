@@ -107,8 +107,8 @@ internal sealed unsafe class GPoseService : IDisposable
     }
 
     /// <summary>
-    /// Whether GPose's motion freeze holds <paramref name="character"/>'s motion: bit 2 of the byte at <c>Character + 0x1BA4</c>, which
-    /// <c>EventGPoseController.ToggleMotionFreeze</c> sets (measured 2026-12-01, p1-map section 5; ClientStructs has the byte as
+    /// Whether GPose's motion freeze holds <paramref name="character"/>'s motion: bit 1 (value 2) of the byte at <c>Character + 0x1BA4</c>, which
+    /// <c>EventGPoseController.ToggleMotionFreeze</c> sets (measured 2026-12-01 in game: 2 frozen, 0 not; p1-map section 5; ClientStructs has the byte as
     /// <c>RepresentationContainer.Unk24</c> and names no freeze). False without a character. Framework thread only.
     /// </summary>
     public static bool MotionFrozen(Character* character) =>
@@ -130,7 +130,7 @@ internal sealed unsafe class GPoseService : IDisposable
     }
 
     private const int MotionFreezeOffset = 0x1BA4;
-    private const byte MotionFreezeBit = 1 << 2;
+    private const byte MotionFreezeBit = 1 << 1;
 
     private void Apply(bool state, string source)
     {

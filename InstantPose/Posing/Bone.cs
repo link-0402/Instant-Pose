@@ -5,7 +5,7 @@ namespace InstantPose.Posing;
 /// bone it hangs from (<see cref="Skeleton.Link"/>), so <see cref="Parent"/> can lie in another partial.
 /// Adapted from Brio's <c>Bone</c>. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class Bone(int index, string name, int partialIndex, int parentIndex)
+internal sealed class Bone(int index, string name, int partialIndex, int parentIndex, bool hidden = false)
 {
     /// <summary>The bone's index in its partial's Havok skeleton.</summary>
     public int Index { get; } = index;
@@ -28,8 +28,8 @@ internal sealed class Bone(int index, string name, int partialIndex, int parentI
     public bool IsSkeletonRoot => IsPartialRoot && PartialIndex == 0;
 
     /// <summary>
-    /// Brio hides partial roots: each copies a body bone (the face partial's <c>j_kao</c>, for one). Brio's other
-    /// hidden bone, <c>j_ago</c> in a human body, is left to the posing phase that needs it.
+    /// Brio hides partial roots: each copies a body bone (the face partial's <c>j_kao</c>, for one), and the old jaw <c>j_ago</c> in a
+    /// human's body partial (<c>Game/Posing/Skeletons/Bone.cs</c>, <c>IsHidden</c>; see <see cref="PartialSkeleton.HiddenJaw"/>).
     /// </summary>
-    public bool IsHidden => IsPartialRoot;
+    public bool IsHidden => IsPartialRoot || hidden;
 }

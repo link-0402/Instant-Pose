@@ -18,6 +18,7 @@ internal static class IkScenarios
         Scenarios.Run(KeptThroughStartGesture);
         Scenarios.Run(ChoiceRules);
         Scenarios.Run(AimAccumulates);
+        Scenarios.Run(LockedBonesKeepTheirPose);
     }
 
     // A body after the game's: x left, y up, z forward; each bone's X along it (to its first child, else its parent's).
@@ -200,6 +201,58 @@ internal static class IkScenarios
         gestures.End();
     }
 
+    /// <summary>
+    /// A locked bone's local pose never changes: a move whose solve would bend it runs without IK, and a turn whose joints would carry
+    /// into it turns the bone alone. Checked after a limb reach, a hip drag, a head drag, a single turn and the wrist helper's roll.
+    /// </summary>
+    static void LockedBonesKeepTheirPose()
+    {
+        var (skeleton, pose, at) = Setup();
+        var start = MotionMath.LocalSpace(skeleton, pose);
+        bool Kept(MotionTransform[] target, string bone) =>
+            MotionMath.LocalSpace(skeleton, target)[at(bone)] is var local && PoseFixture.Near(local.Rotation, start[at(bone)].Rotation, 1e-5f) &&
+            PoseFixture.Near(local.Position, start[at(bone)].Position);
+        IkDrag Locked(string bone, bool move, bool turn, params string[] locked) =>
+            new(skeleton, at(bone), [at(bone)], [bone], new DragHolds(), move, turn, b => locked.Contains(skeleton.Bones[b].Name));
+
+        var reach = Locked("j_te_l", true, false, "j_ude_b_l");
+        Assertions.Check(reach.Moves == IkMove.None && reach.LockedBy == "j_ude_b_l", "a hand's drag with its forearm locked runs without IK, naming the bone");
+        Assertions.Check(IkDrag.LockedIn(skeleton, "j_te_l", new DragHolds(), ["j_te_l"], b => skeleton.Bones[b].Name == "j_ude_b_l") == "j_ude_b_l" &&
+                         IkDrag.LockedIn(skeleton, "j_te_l", new DragHolds(), ["j_te_l"], _ => false) == null, "the IK row can tell before the drag");
+        Assertions.Check(Locked("j_te_l", true, false, "j_te_r").Moves == IkMove.Reach, "a lock elsewhere leaves the drag its IK");
+        var hips = Locked("j_kosi", true, false, "j_asi_d_l");
+        Assertions.Check(hips.Moves == IkMove.None && hips.LockedBy == "j_asi_d_l", "a hip drag holding a locked foot runs without IK");
+        var head = Locked("j_kao", true, false, "j_sebo_b");
+        Assertions.Check(head.Moves == IkMove.None && head.LockedBy == "j_sebo_b", "a head drag that would lean a locked back bone runs without IK");
+
+        // Every bone locked in turn: a move either runs without IK or leaves that bone's own pose as it was.
+        foreach (var (dragged, move) in new[] { ("j_kosi", new Vector3(0, -0.15f, 0.05f)), ("j_kao", new Vector3(0, -0.02f, 0.12f)), ("j_te_l", new Vector3(-0.05f, 0.04f, 0.12f)) })
+            for (var b = 0; b < pose.Length; b++)
+            {
+                var name = skeleton.Bones[b].Name;
+                if (name == dragged)
+                    continue;
+                var drag = Locked(dragged, true, false, name);
+                Assertions.Require(drag.Moves == IkMove.None || Kept(drag.Move(pose, move, 0), name), $"dragging {dragged} with {name} locked leaves {name}'s own pose alone");
+            }
+
+        var twist = Locked("j_kao", false, true, "j_kubi");
+        var axis = Vector3.Transform(Vector3.UnitX, pose[at("j_kao")].Rotation);
+        var asked = Quaternion.CreateFromAxisAngle(axis, 60 * MathF.PI / 180);
+        var turned = twist.Turn(pose, asked);
+        Assertions.Check(Kept(turned, "j_kubi") && twist.Last!.Solver.Contains("alone", StringComparison.Ordinal) && twist.Last.AngleShort < 0.1f,
+            "a head twist past its range with the neck locked turns the head alone, all the way");
+        var free = Locked("j_kao", false, true).Turn(pose, asked);
+        Assertions.Check(!Kept(free, "j_kubi"), "unlocked, the neck takes part of it");
+
+        var hand = Locked("j_te_l", false, true, "j_ude_b_l", "n_hte_l");
+        var handAxis = Vector3.Transform(Vector3.UnitX, pose[at("j_te_l")].Rotation);
+        var rolled = hand.Turn(pose, Quaternion.CreateFromAxisAngle(handAxis, 150 * MathF.PI / 180));
+        Assertions.Check(Kept(rolled, "j_ude_b_l") && Kept(rolled, "n_hte_l"), "a hand twist leaves a locked forearm and a locked wrist helper as they were");
+        var helperOnly = Locked("j_te_l", false, true, "n_hte_l").Turn(pose, Quaternion.CreateFromAxisAngle(handAxis, 40 * MathF.PI / 180));
+        Assertions.Check(Kept(helperOnly, "n_hte_l"), "a locked wrist helper doesn't roll with the hand");
+    }
+
     static void ChoiceRules()
     {
         var (skeleton, _, _) = Setup();
@@ -210,7 +263,7 @@ internal static class IkScenarios
         Assertions.Check(PoseIk.Choose(skeleton, "j_kao", true) is { Drags: true, Holds: DragHold.Head }, "the head drags and holds");
         Assertions.Check(PoseIk.Choose(skeleton, "j_sebo_b", true) is { Drags: true, Holds: DragHold.Head }, "a back bone drags as the head does");
         Assertions.Check(PoseIk.Choose(skeleton, "j_te_l", true) is { Drags: true, Holds: DragHold.None, Bends: true }, "a hand drags and bends");
-        Assertions.Check(PoseIk.Choose(skeleton, "j_te_l", false) is { Ik: false, Drags: false, IkEnabled: true }, "the box off: no IK");
+        Assertions.Check(PoseIk.Choose(skeleton, "j_te_l", false) is { Ik: false, Drags: false, IkEnabled: true, Tip: PoseIk.OffTip }, "the box off: no IK, and the tip says so");
         Assertions.Check(PoseIk.Choose(null, "j_te_l", true) is { Ik: false, IkEnabled: false, Tip: PoseIk.NoReference }, "no reference pose: no IK");
 
         string[] names = ["j_kao", "j_f_face", "j_f_ago", "j_f_bero_01", "j_f_bero_02", "j_f_bero_03"];

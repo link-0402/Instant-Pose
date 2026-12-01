@@ -64,6 +64,15 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     public PoseSelection Selection { get; } = new();
 
+    /// <summary>Which bones the tree, the dots and the selection groups show (Brio's categories, Ktisis's NSFW switch).</summary>
+    public BoneFilter Filter { get; } = new(BoneCategories.Load(), config.ShowNsfwBones);
+
+    /// <summary>The bones locked for this GPose session; cleared when GPose ends.</summary>
+    public BoneLocks Locks { get; } = new();
+
+    /// <summary>The named category presets, kept in the configuration.</summary>
+    public IDictionary<string, List<string>> Presets => config.CategoryPresets;
+
     /// <summary>The chosen actor's object index, -1 for none.</summary>
     public int ActorIndex { get; private set; } = -1;
 
@@ -140,7 +149,10 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     public SkeletonDescription? PrimarySkeleton =>
         PrimaryBone is { } bone ? Actor?.Body.Model.Partial(bone.PartialIndex)?.Description : null;
 
-    /// <summary>The IK row for the primary bone (<see cref="PoseIk.Choose"/>).</summary>
+    /// <summary>
+    /// The IK row for the primary bone (<see cref="PoseIk.Choose"/>). A move whose solve may turn a locked bone (its chain, a ticked Hold
+    /// bone or its chain) runs without IK, and the tip says which bone.
+    /// </summary>
     public IkChoice Choice
     {
         get
@@ -151,8 +163,66 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 choice = PoseIk.Choose(wanted.Skeleton, wanted.Primary, wanted.Ik);
                 choiceFor = wanted;
             }
+            if (choice.Drags && Locks.Count > 0 && wanted.Skeleton is { } skeleton && PrimaryBone is { } bone &&
+                IkDrag.LockedIn(skeleton, bone.Name, Holds, Selection.Bones, LockedIn(bone.PartialIndex, skeleton)) is { } held)
+                return choice with
+                {
+                    Drags = false,
+                    Bends = false,
+                    Tip = $"{BoneNames.Readable(held)} is locked, and this drag would bend it: the gizmo moves the bone alone. Unlock it" +
+                          (choice.Holds != DragHold.None ? " or untick it." : "."),
+                };
             return choice;
         }
+    }
+
+    /// <summary>Whether the bone is locked (<see cref="Locks"/>).</summary>
+    public bool IsLocked(Bone bone) => Locks.IsLocked(Key(bone));
+
+    /// <summary>Whether the primary bone is locked: the gizmo, the ball and the fields leave it alone.</summary>
+    public bool PrimaryLocked => PrimaryBone is { } bone && IsLocked(bone);
+
+    /// <summary>Locks or unlocks a bone of the actor's body.</summary>
+    public void SetLock(Bone bone, bool on) => Locks.Set(Key(bone), on);
+
+    /// <summary>Whether the tree, the dots and the selection groups show the bone (<see cref="Filter"/>).</summary>
+    public bool Shows(Bone bone) => Filter.Shows(bone.Name);
+
+    /// <summary>The NSFW switch, saved in the configuration.</summary>
+    public bool ShowNsfw
+    {
+        get => config.ShowNsfwBones;
+        set
+        {
+            Filter.ShowNsfw = value;
+            Set(config.ShowNsfwBones != value, () => config.ShowNsfwBones = value);
+        }
+    }
+
+    public string SavePreset(string name)
+    {
+        var saved = CategoryPresets.Save(config.CategoryPresets, name, Filter);
+        save();
+        return saved;
+    }
+
+    public bool ApplyPreset(string name) => CategoryPresets.Apply(config.CategoryPresets, name, Filter);
+
+    public bool DeletePreset(string name)
+    {
+        var deleted = CategoryPresets.Delete(config.CategoryPresets, name);
+        if (deleted)
+            save();
+        return deleted;
+    }
+
+    private BoneKey Key(Bone bone) => new(ActorIndex, SkeletonSlot.Body, bone.PartialIndex, bone.Name);
+
+    /// <summary>Whether bone <c>b</c> of the actor's body partial <paramref name="partialIndex"/> (named as <paramref name="skeleton"/> has it) is locked.</summary>
+    private Func<int, bool> LockedIn(int partialIndex, SkeletonDescription skeleton)
+    {
+        var actor = ActorIndex;
+        return b => Locks.IsLocked(new BoneKey(actor, SkeletonSlot.Body, partialIndex, skeleton.Bones[b].Name));
     }
 
     public PoseSession Session => session;
@@ -170,6 +240,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         refreshed = session.Frame;
         if (gesture != null && session.Gestures.Active != gesture)
             Forget();
+        // Locks are for one GPose session: object indices are handed out again in the next.
+        if (!session.GPose.IsGPosing)
+            Locks.Clear();
 
         ActorPose? actor = null;
         var actors = session.Tracker.Actors;
@@ -291,10 +364,16 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         Refresh();
     }
 
-    /// <summary>A click on a bone in the list or on the character (<see cref="BoneTree.Click"/>).</summary>
+    /// <summary>
+    /// A click on a bone in the list, the map or on the character (<see cref="BoneTree.Click"/>); a Shift+click's bones below it are
+    /// only the ones the filter shows.
+    /// </summary>
     public void Click(Bone bone, bool ctrl, bool shift)
     {
-        BoneTree.Click(Selection, bone, ctrl, shift);
+        if (shift)
+            Selection.Set(Shown(BoneTree.Subtree(bone), bone.Name), ctrl, bone.Name);
+        else
+            BoneTree.Click(Selection, bone, ctrl, shift);
         Changed();
     }
 
@@ -302,15 +381,34 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     {
         if (Actor == null)
             return;
-        Selection.Set(BoneTree.Siblings(Actor.Body.Model, bone), add, bone.Name);
+        Selection.Set(Shown(BoneTree.Siblings(Actor.Body.Model, bone), bone.Name), add, bone.Name);
         Changed();
     }
 
     public void SelectDescendants(Bone bone, bool add)
     {
-        Selection.Set(BoneTree.Descendants(bone), add);
+        Selection.Set(Shown(BoneTree.Descendants(bone)), add);
         Changed();
     }
+
+    /// <summary>The Select menu's groups the actor's body has a shown bone of, body groups then face groups (<see cref="PoseMap.Available"/>).</summary>
+    public List<(PoseGroup Group, string[] Members)> Groups()
+    {
+        if (Actor?.Body.Model is not { } body)
+            return [];
+        string[] names = [.. body.VisibleBoneNames().Where(Filter.Shows).Distinct(StringComparer.Ordinal)];
+        return PoseMap.Available(PoseMap.Groups.Concat(PoseMap.FaceGroups), names);
+    }
+
+    public void SelectGroup(string[] members, bool add)
+    {
+        Selection.Set(members, add);
+        Changed();
+    }
+
+    /// <summary>The names the filter shows, and <paramref name="keep"/> whatever it says.</summary>
+    private IEnumerable<string> Shown(IEnumerable<string> names, string? keep = null) =>
+        names.Where(name => name == keep || Filter.Shows(name));
 
     /// <summary>Selects bones by name (the Bridge tool), in place of the selection or added to it.</summary>
     public void SelectBones(IEnumerable<string> names, bool add, string? primary)
@@ -340,8 +438,16 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// </summary>
     private bool Start(string name, bool ikMove = false, bool ikTurn = false)
     {
+        // A field still being typed in ends first, what it typed as its own undo step, so the gizmo or the ball can begin.
+        if (FieldEditing)
+            FieldEnd();
         if (session.Gestures.Active != null || Actor == null || PrimaryBone is not { } primary)
             return false;
+        if (IsLocked(primary))
+        {
+            LastGesture = $"{name}: {BoneNames.Readable(primary.Name)} is locked.";
+            return false;
+        }
         var key = new PartialKey(ActorIndex, SkeletonSlot.Body, primary.PartialIndex);
         // IK solves from the gesture's start pose (p1-map section 1). A face's or hair's start pose has its root set on the body's
         // head, which its offsets aren't converted against, so those parts solve from this frame's pose: the same under the freeze.
@@ -359,8 +465,10 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return false;
         }
         var bones = new SortedSet<int>();
+        // A locked bone keeps its own pose: an edit of several bones leaves it out.
         foreach (var bone in Selection.Bones)
-            if (Actor.Body.Model.FirstVisible(bone) is { } found && found.PartialIndex == primary.PartialIndex && partial.IndexOf(bone) is var index and >= 0)
+            if (Actor.Body.Model.FirstVisible(bone) is { } found && found.PartialIndex == primary.PartialIndex && !IsLocked(found) &&
+                partial.IndexOf(bone) is var index and >= 0)
                 bones.Add(index);
         gestureBones = [.. bones];
         // The partial's root above the primary bone: a face's frames stand on it.
@@ -368,7 +476,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         while (partial.Bones[rootIndex].ParentIndex >= 0)
             rootIndex = partial.Bones[rootIndex].ParentIndex;
         ikDrag = ik && partial.Description is { } skeleton
-            ? new IkDrag(skeleton, primaryIndex, gestureBones, Selection.Bones, Holds, ikMove, ikTurn)
+            ? new IkDrag(skeleton, primaryIndex, gestureBones, Selection.Bones, Holds, ikMove, ikTurn, LockedIn(primary.PartialIndex, skeleton))
             : null;
         return true;
     }
@@ -552,16 +660,17 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         foreach (var name in Selection.Bones)
             if (body.FirstVisible(name) is { } bone)
                 keys.Add(new BoneKey(ActorIndex, SkeletonSlot.Body, bone.PartialIndex, name));
-        return Report("Reset bones", session.Gestures.Clear(ActorIndex, keys.Contains));
+        return Report("Reset bones", session.Gestures.Clear(ActorIndex, Locks.Except(keys.Contains)));
     }
 
-    public int ResetFace() => CanChange ? Report("Reset face", session.Gestures.Clear(ActorIndex, PoseTargets.Face(Actor!.Body.Model))) : 0;
+    // The resets keep the locked bones' edits.
+    public int ResetFace() => CanChange ? Report("Reset face", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.Face(Actor!.Body.Model)))) : 0;
 
     /// <summary>Drops the body partial's edits (face and hair keep theirs).</summary>
     public int ResetBody() =>
-        CanChange ? Report("Reset body", session.Gestures.Clear(ActorIndex, PoseTargets.OnePartial(new PartialKey(ActorIndex, SkeletonSlot.Body, 0)))) : 0;
+        CanChange ? Report("Reset body", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.OnePartial(new PartialKey(ActorIndex, SkeletonSlot.Body, 0))))) : 0;
 
-    public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, PoseTargets.WholeActor)) : 0;
+    public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.WholeActor))) : 0;
 
     /// <summary>Whether the primary bone's partial has a reference pose to reset to.</summary>
     public bool CanResetToReference =>

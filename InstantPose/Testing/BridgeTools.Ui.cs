@@ -163,6 +163,47 @@ internal sealed partial class BridgeTools
                 }
                 return editor.LastGesture;
             }
+            case "map":
+                if (arguments["view"] is JsonValue)
+                    window.MapView = Bool(arguments, "view");
+                if (String(arguments, "page") is { } mapPage)
+                    window.MapFace = mapPage switch
+                    {
+                        "body" => false,
+                        "face" => true,
+                        _ => throw new ArgumentException($"Unknown map page '{mapPage}'."),
+                    };
+                return $"Map {(window.MapView ? "shown" : "hidden")}, {(window.MapFace ? "face" : "body")}; it draws on the next frame.";
+            case "map_spot":
+                return MapSpotAction(arguments);
+            case "categories":
+            {
+                var filter = editor.Filter;
+                if (arguments["nsfw"] is JsonValue)
+                    editor.ShowNsfw = Bool(arguments, "nsfw");
+                if (arguments["all"] is JsonValue)
+                    filter.All(Bool(arguments, "all"));
+                if (Bool(arguments, "reset"))
+                    filter.Reset();
+                if (String(arguments, "only") is { } only)
+                    filter.Only(CategoryNamed(only));
+                if (String(arguments, "category") is { } category)
+                    filter.Set(CategoryNamed(category), arguments["enabled"] is JsonValue ? Bool(arguments, "enabled") : !filter.IsEnabled(category));
+                return "Categories set.";
+            }
+            case "preset_save":
+                return $"Saved '{editor.SavePreset(String(arguments, "name") ?? throw new ArgumentException("Name the preset."))}'.";
+            case "preset_apply":
+                return editor.ApplyPreset(String(arguments, "name") ?? throw new ArgumentException("Name the preset.")) ? "Applied." : throw new ArgumentException("No such preset.");
+            case "preset_delete":
+                return editor.DeletePreset(String(arguments, "name") ?? throw new ArgumentException("Name the preset.")) ? "Deleted." : throw new ArgumentException("No such preset.");
+            case "lock":
+            case "unlock":
+            {
+                var bone = BoneNamed(arguments, true);
+                editor.SetLock(bone, action == "lock");
+                return $"{bone.Name} {action}ed.";
+            }
             case "undo":
                 return editor.Undo() ? "Undone." : "Nothing to undo, or a gesture is under way.";
             case "redo":
@@ -204,6 +245,8 @@ internal sealed partial class BridgeTools
                     ["scale"] = Vector(stored.Scale),
                 },
                 ["captured"] = editor.PrimaryCaptured,
+                ["locked"] = editor.PrimaryLocked,
+                ["inFilter"] = editor.Shows(bone),
             };
         }
         var active = session.Gestures.Active;
@@ -250,6 +293,16 @@ internal sealed partial class BridgeTools
                 ["updates"] = active.Updates,
                 ["offsets"] = active.Offsets?.Count(offset => !offset.IsIdentity),
             },
+            ["map"] = MapNode(),
+            ["categories"] = CategoriesNode(),
+            ["presets"] = new JsonObject(editor.Presets.OrderBy(preset => preset.Key, StringComparer.OrdinalIgnoreCase).Select(preset =>
+                KeyValuePair.Create(preset.Key, (JsonNode?)new JsonArray(preset.Value.Select(id => (JsonNode)JsonValue.Create(id)).ToArray())))),
+            ["locks"] = new JsonArray(editor.Locks.Actor(editor.ActorIndex).Select(key => (JsonNode)JsonValue.Create($"{key.Partial}:{key.Bone}")).ToArray()),
+            ["groups"] = new JsonArray(editor.Groups().Select(group => (JsonNode)new JsonObject
+            {
+                ["name"] = group.Group.Name,
+                ["members"] = group.Members.Length,
+            }).ToArray()),
             ["lastGesture"] = editor.LastGesture,
             ["undo"] = editor.UndoCount,
             ["redo"] = editor.RedoCount,
@@ -323,6 +376,72 @@ internal sealed partial class BridgeTools
         editor.GizmoEnd();
         return editor.LastGesture;
     }
+
+    /// <summary>
+    /// map_spot: where the map drew <c>bone</c>'s dots at its last draw, and which bone the mouse's hit test takes at each; with click, a
+    /// click there (ctrl, shift) through the same handler the map's click calls.
+    /// </summary>
+    private string MapSpotAction(JsonObject arguments)
+    {
+        var name = String(arguments, "bone") ?? throw new ArgumentException("Name the bone.");
+        if (!window.MapView || window.MapDrawnFrame < 0)
+            throw new ArgumentException("The map isn't shown: set it with the map action and let a frame draw.");
+        var spots = window.MapSpots.Where(spot => spot.Bone.Name == name).ToArray();
+        if (spots.Length == 0)
+            return $"The map has no dot for {name} (on the {(window.MapFace ? "face" : "body")} page).";
+        var hit = PosingWindow.MapHit(window.MapSpots, spots[0].At, PosingWindow.MapReach);
+        var taken = hit >= 0 ? window.MapSpots[hit].Bone : null;
+        if (Bool(arguments, "click"))
+        {
+            if (taken == null)
+                throw new ArgumentException("The hit test took no dot there.");
+            editor.Click(taken, Bool(arguments, "ctrl"), Bool(arguments, "shift"));
+        }
+        return $"{spots.Length} dot(s): " + string.Join("; ", spots.Select(spot => $"{spot.Section} at ({Round(spot.At.X)}, {Round(spot.At.Y)})")) +
+               $"; the hit test there takes {taken?.Name ?? "nothing"}" + (Bool(arguments, "click") ? ", clicked." : ".");
+    }
+
+    /// <summary>The map as last drawn.</summary>
+    private JsonObject MapNode()
+    {
+        var model = editor.Actor?.Body.Model;
+        var race = PoseMap.Race(model?.Partial(0)?.FileName);
+        return new JsonObject
+        {
+            ["view"] = window.MapView,
+            ["page"] = window.MapFace ? "face" : "body",
+            ["drawnFrame"] = window.MapDrawnFrame,
+            ["race"] = race,
+            ["faceSection"] = model != null ? PoseMap.FaceSection(race, bone => model.FirstVisible(bone) != null).Key : null,
+            ["sections"] = new JsonArray(window.MapSections.Select(key => (JsonNode)JsonValue.Create(key)).ToArray()),
+            ["spots"] = window.MapSpots.Count,
+            ["spotBones"] = new JsonArray(window.MapSpots.Select(spot => spot.Bone.Name).Distinct().Select(bone => (JsonNode)JsonValue.Create(bone)).ToArray()),
+        };
+    }
+
+    /// <summary>The category filter as the Filter menu shows it.</summary>
+    private JsonObject CategoriesNode()
+    {
+        var filter = editor.Filter;
+        return new JsonObject
+        {
+            ["nsfw"] = editor.ShowNsfw,
+            ["version"] = filter.Version,
+            ["enabled"] = new JsonArray(filter.Enabled.Select(id => (JsonNode)JsonValue.Create(id)).ToArray()),
+            ["list"] = new JsonArray(filter.Categories.Select(category => (JsonNode)new JsonObject
+            {
+                ["id"] = category.Id,
+                ["name"] = category.Name,
+                ["group"] = category.IsGroup,
+                ["offered"] = filter.Offered(category),
+                ["enabled"] = category.IsGroup ? filter.GroupState(category) is { } state ? JsonValue.Create(state) : JsonValue.Create("mixed") : JsonValue.Create(filter.IsEnabled(category.Id)),
+                ["nsfw"] = category.IsNsfw,
+            }).ToArray()),
+        };
+    }
+
+    private string CategoryNamed(string id) =>
+        editor.Filter.Categories.Any(category => category.Id == id) ? id : throw new ArgumentException($"Unknown category '{id}'.");
 
     /// <summary>The IK row as the window shows it, the GPose settings it warns about, and the last IK solve.</summary>
     private JsonObject IkNode()

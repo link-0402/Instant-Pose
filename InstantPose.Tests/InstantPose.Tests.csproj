@@ -49,6 +49,15 @@
     <Compile Include="..\InstantPose\Posing\PoseIk.cs" Link="Plugin\PoseIk.cs" />
     <Compile Include="..\InstantPose\Posing\IkDrag.cs" Link="Plugin\IkDrag.cs" />
     <Compile Include="..\InstantPose\Windows\FieldRelease.cs" Link="Plugin\FieldRelease.cs" />
+    <Compile Include="..\InstantPose\Posing\BoneCategories.cs" Link="Plugin\BoneCategories.cs" />
+    <Compile Include="..\InstantPose\Posing\BoneFilter.cs" Link="Plugin\BoneFilter.cs" />
+    <Compile Include="..\InstantPose\Posing\BoneLocks.cs" Link="Plugin\BoneLocks.cs" />
+    <Compile Include="..\InstantPose\Windows\PoseMap.cs" Link="Plugin\PoseMap.cs" />
+  </ItemGroup>
+
+  <!-- Brio's categories, under the name the plugin embeds them by: BoneCategories.Load reads the compiling assembly's. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\BoneCategories.json" LogicalName="InstantPose.Data.BoneCategories.json" />
   </ItemGroup>
 
 </Project>
