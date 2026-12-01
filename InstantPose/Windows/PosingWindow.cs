@@ -28,6 +28,8 @@ internal sealed class PosingWindow : ToolWindow
     private static readonly string[] PageNames = ["Map", "All bones"];
     private static readonly string[] MapPageNames = ["Body", "Face"];
     private static readonly string LockGlyph = FontAwesomeIcon.Lock.ToIconString();
+    private static readonly string[] HandSideNames = ["Left", "Right", "Both"];
+    private static readonly string[] HandShapeNames = [.. HandShapes.Order.Select(id => HandShapes.BuiltIn[id].Name)];
 
     private readonly ShortcutKeys keys;
     private readonly ITextureProvider textures;
@@ -56,6 +58,12 @@ internal sealed class PosingWindow : ToolWindow
     private readonly List<MapSpot> mapSpots = [];
     private readonly List<string> mapSections = [];
     private Bone? mapMenuBone;
+
+    // The hand menu's choices: the hand (left, right, both), the shape, and Curl and Spread in percent.
+    private int handSide = 2;
+    private int handShape;
+    private int handCurl;
+    private int handSpread;
 
     // The Filter menu's preset name being typed and the preset picked.
     private string presetName = string.Empty;
@@ -229,11 +237,46 @@ internal sealed class PosingWindow : ToolWindow
                 editor.ResetAll();
             ImGui.EndPopup();
         }
+        ImGui.SameLine();
+        if (Ui.IconButton("mirror-pose", FontAwesomeIcon.ArrowsAltH, "Mirror the pose: left and right swap, mirrored across the character's middle (the body; the face and hair keep theirs). One undo step.",
+                editor.CanChange))
+            editor.MirrorPose();
+        ImGui.SameLine();
+        if (Ui.IconButton("hands", FontAwesomeIcon.HandPaper, "Hand shapes", editor.CanChange))
+            ImGui.OpenPopup("hand-menu");
+        DrawHandMenu(editor);
         if (editor.LastGesture is { } last)
         {
             ImGui.SameLine();
             Ui.Hint(last);
         }
+    }
+
+    /// <summary>
+    /// Instant Edit's hand shape panel (<c>Ui/Timeline/HandShapePanel.cs</c>), cut to what a still pose needs: the hand, the shape, Curl
+    /// and Spread, and Apply, which sets the fingers as one undo step.
+    /// </summary>
+    private void DrawHandMenu(PoseEditor editor)
+    {
+        if (!ImGui.BeginPopup("hand-menu"))
+            return;
+        var scale = Theme.Current.Metrics.Scale;
+        Ui.Label("Hand");
+        Ui.TabStrip("hand-side", HandSideNames, ref handSide);
+        Ui.Label("Shape");
+        ImGui.SetNextItemWidth(180 * scale);
+        Ui.Combo("##hand-shape", ref handShape, HandShapeNames);
+        Ui.Label("Curl", "Close the fingers more, or open them. Ctrl+click to type.");
+        ImGui.SetNextItemWidth(180 * scale);
+        ImGui.SliderInt("##hand-curl", ref handCurl, -100, 100, "%d%%");
+        Ui.Label("Spread", "Spread the fingers apart, or bring them together. Ctrl+click to type.");
+        ImGui.SetNextItemWidth(180 * scale);
+        ImGui.SliderInt("##hand-spread", ref handSpread, (int)(HandShapes.MinSpread * 100), 100, "%d%%");
+        if (ImGui.Button("Apply##hand-apply"))
+            editor.ApplyHandShape(handSide switch { 0 => MotionSide.Left, 1 => MotionSide.Right, _ => null },
+                new HandShape(HandShapes.Order[handShape], Math.Clamp(handCurl, -100, 100) / 100f, Math.Clamp(handSpread, -100, 100) / 100f));
+        Ui.Tooltip("Sets the fingers to the shape, as one undo step. Locked finger bones keep their pose.");
+        ImGui.EndPopup();
     }
 
     private void DrawTools(PoseEditor editor)
@@ -400,7 +443,7 @@ internal sealed class PosingWindow : ToolWindow
 
         List<PosePlacement> placements;
         if (mapPage == 1)
-            placements = PoseMap.FaceLayout(PoseMap.FaceSection(PoseMap.Race(model.Partial(0)?.FileName), name => model.FirstVisible(name) != null), size);
+            placements = PoseMap.FaceLayout(PoseMap.FaceSection(PoseMap.Race(actor.Body.RaceCode, model.Partial(0)?.FileName), name => model.FirstVisible(name) != null), size);
         else
         {
             var (armor, toes, groin, tail) = PoseMap.Extras(name => Spotted(name) != null);
@@ -695,6 +738,8 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.IconButton("lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
                 locked ? "Unlock the bone." : "Lock the bone: the gizmo, the ball and the fields leave it alone, edits of several bones and the resets skip it, and IK doesn't bend it."))
             editor.SetLock(bone, !locked);
+        ImGui.SameLine();
+        DrawMirrorMode(editor, bone);
         if (locked)
         {
             ImGui.SameLine();
@@ -722,9 +767,31 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.TabStrip("operation", OperationNames, ref operation))
             editor.Operation = (GizmoOperation)operation;
         DrawIk(editor);
+        var pivot = editor.Pivot;
+        if (ImGui.Checkbox("Pivot##gizmo-pivot", ref pivot))
+            editor.Pivot = pivot;
+        Ui.Tooltip("With several bones selected, a turn turns them together about the primary bone, as one piece, without IK. Off, each turns about itself.");
         ImGui.Spacing();
         using (Ui.Disabled(locked))
             DrawFields(editor, transform);
+    }
+
+    /// <summary>
+    /// Brio's mirror mode button (<c>UI/Controls/Editors/PosingEditorCommon.cs</c>, <c>DrawMirrorModeSelect</c>): it shows the primary
+    /// bone's mode and a click (or Ctrl+M) moves it on, None, Copy, Mirror; greyed for a bone without a twin.
+    /// </summary>
+    private static void DrawMirrorMode(PoseEditor editor, Bone bone)
+    {
+        var mode = editor.MirrorModeOf(bone);
+        var icon = mode switch { MirrorMode.Copy => FontAwesomeIcon.Link, MirrorMode.Mirror => FontAwesomeIcon.YinYang, _ => FontAwesomeIcon.Unlink };
+        var tip = mode switch
+        {
+            MirrorMode.Copy => "Mirror mode: Copy. An edit to this bone gives its twin the same turn in its own axes. Click or Ctrl+M for Mirror.",
+            MirrorMode.Mirror => "Mirror mode: Mirror. An edit to this bone gives its twin the change mirrored across the body. Click or Ctrl+M for none.",
+            _ => "Mirror mode: none. Click or Ctrl+M to give this bone's edits to its twin on the other side too.",
+        };
+        if (Ui.IconButton("mirror-mode", icon, editor.HasTwin(bone) ? tip : "This bone has no twin on the other side.", editor.HasTwin(bone)))
+            editor.CycleMirrorMode();
     }
 
     /// <summary>
@@ -886,5 +953,8 @@ internal sealed class PosingWindow : ToolWindow
         }
         else if (keys.Ctrl && keys.Pressed(ImGuiKey.Y, VirtualKey.Y, ctrl: true))
             editor.Redo();
+        // Brio's toggle-link key: the primary bone's mirror mode.
+        else if (keys.Ctrl && keys.Pressed(ImGuiKey.M, VirtualKey.M, ctrl: true))
+            editor.CycleMirrorMode();
     }
 }

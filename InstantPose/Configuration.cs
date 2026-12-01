@@ -24,6 +24,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether gizmo drags and ball turns solve IK where the bone allows it (Instant Edit's IK box, on by default).</summary>
     public bool Ik { get; set; } = true;
 
+    /// <summary>Whether a turn of several bones turns them together about the primary bone (the pivot toggle; off by default, Brio's rule).</summary>
+    public bool PivotTurns { get; set; }
+
     /// <summary>Whether the bones of the NSFW categories (IVCS penis, vagina, butt) can show (Ktisis's <c>ShowNsfwBones</c>; off here).</summary>
     public bool ShowNsfwBones { get; set; }
 

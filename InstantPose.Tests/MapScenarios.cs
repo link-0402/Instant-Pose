@@ -135,6 +135,7 @@ internal static class MapScenarios
     {
         static string Path(string race) => $"chara/human/{race}/skeleton/base/b0001/skl_{race}b0001.sklb";
         Assertions.Check(PoseMap.Race(Path("c0801")) == "c0801" && PoseMap.Race("|default_1|" + Path("c1801")) == "c1801", "the race comes from the body skeleton's name");
+        Assertions.Check(PoseMap.Race("c1801", Path("c0801")) == "c1801" && PoseMap.Race("", Path("c0801")) == "c0801", "the game's race first, the path's as a fallback");
         Assertions.Check(PoseMap.Race(null) == "" && PoseMap.Race("chara/monster/m0001/skeleton/base/b0001/skl_m0001b0001.sklb") == "", "a path with no race gives none");
         static string Face(string race) => PoseMap.FaceSection(PoseMap.Race(Path(race)), _ => false).Key;
         Assertions.Check(Face("c0701") == "miqote-head" && Face("c0801") == "miqote-head", "a Miqo'te gets the Miqo'te face");
@@ -187,9 +188,10 @@ internal static class MapScenarios
     {
         string[] names = ["n_root", "j_kao", "j_ago"];
         short[] parents = [-1, 0, 1];
-        var human = PartialSkeleton.Build(0, new PartialIdentity(1, 1, 3), "chara/human/c0101/skeleton/base/b0001/skl_c0101b0001.sklb", names, parents, -1, -1);
+        // The model type tells a human, not the file, which a mod's redirect puts anywhere.
+        var human = PartialSkeleton.Build(0, new PartialIdentity(1, 1, 3), "G:/Mods/Skeleton/common/11/skl_c0801b0001.sklb", names, parents, -1, -1, human: true);
         Assertions.Check(human.Find("j_ago")!.IsHidden && !human.Find("j_kao")!.IsHidden, "a human body's j_ago is hidden, as Brio hides it");
-        var face = PartialSkeleton.Build(1, new PartialIdentity(2, 2, 3), "chara/human/c0101/skeleton/face/f0001/skl_c0101f0001.sklb", names, parents, -1, -1);
+        var face = PartialSkeleton.Build(1, new PartialIdentity(2, 2, 3), "chara/human/c0101/skeleton/face/f0001/skl_c0101f0001.sklb", names, parents, -1, -1, human: true);
         Assertions.Check(!face.Find("j_ago")!.IsHidden, "only in the body partial");
         var monster = PartialSkeleton.Build(0, new PartialIdentity(3, 3, 3), "chara/monster/m0001/skeleton/base/b0001/skl_m0001b0001.sklb", names, parents, -1, -1);
         Assertions.Check(!monster.Find("j_ago")!.IsHidden, "and only on a human");

@@ -18,16 +18,60 @@ internal sealed partial class BridgeTools
     private JsonNode UiTool(JsonObject arguments)
     {
         var action = String(arguments, "action") ?? "state";
-        var primary = OnFramework(() =>
+        var (primary, body) = OnFramework(() =>
         {
-            // The overlay draws, and the editor watches the primary bone's partial, while the window is open.
+            // The overlay draws, and the editor watches the primary bone's partial and the body, while the window is open.
             window.IsOpen = action != "close";
             editor.Refresh();
-            return editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, bone.PartialIndex) : (PartialKey?)null;
+            return (editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, bone.PartialIndex) : (PartialKey?)null,
+                editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null);
         });
         if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset")
             AwaitCapture(key);
-        return OnFramework(() => UiState(UiAction(action, arguments)));
+        if (body is { } bodyKey && action is "mirror_pose" or "hand_shape")
+            AwaitCapture(bodyKey);
+        var full = action == "state" || String(arguments, "detail") == "full";
+        var sections = arguments["sections"] is JsonArray wanted ? wanted.Select(name => name?.GetValue<string>() ?? string.Empty).ToHashSet(StringComparer.Ordinal) : null;
+        return OnFramework(() =>
+        {
+            var message = UiAction(action, arguments);
+            return full ? Sections(UiState(message), sections) : UiSummary(message);
+        });
+    }
+
+    /// <summary>The reply to an action without detail: what it said and where the editing stands, in a few lines.</summary>
+    private JsonObject UiSummary(string? message)
+    {
+        var active = session.Gestures.Active;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["actor"] = editor.Actor?.ObjectIndex,
+            // A Shift+click can select half the body: the count and the first dozen.
+            ["selected"] = editor.Selection.Count,
+            ["selection"] = new JsonArray(editor.Selection.Bones.Take(12).Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
+            ["primary"] = editor.Selection.Primary,
+            ["primaryLocked"] = editor.PrimaryLocked,
+            ["gesture"] = active == null ? null : $"partial {active.Key.Partial}, {active.Updates} updates{(editor.Editing ? string.Empty : ", not this window's")}",
+            ["lastGesture"] = editor.LastGesture,
+            ["undo"] = editor.UndoCount,
+            ["redo"] = editor.RedoCount,
+            ["actorEdits"] = editor.ActorIndex >= 0 ? EditStore.ActorEdits(session.Edits.Snapshot, editor.ActorIndex).Length : 0,
+        };
+    }
+
+    /// <summary>Only the state's <paramref name="sections"/> (its top-level names) with the message; all of it when none are named.</summary>
+    private static JsonObject Sections(JsonObject state, HashSet<string>? sections)
+    {
+        if (sections == null || sections.Count == 0)
+            return state;
+        var unknown = sections.Where(name => !state.ContainsKey(name)).ToArray();
+        if (unknown.Length > 0)
+            throw new ArgumentException($"Unknown section(s) {string.Join(", ", unknown)}; the sections are {string.Join(", ", state.Select(pair => pair.Key))}.");
+        var picked = new JsonObject { ["message"] = state["message"]?.DeepClone() };
+        foreach (var name in sections)
+            picked[name] = state[name]?.DeepClone();
+        return picked;
     }
 
     private string? UiAction(string action, JsonObject arguments)
@@ -204,6 +248,43 @@ internal sealed partial class BridgeTools
                 editor.SetLock(bone, action == "lock");
                 return $"{bone.Name} {action}ed.";
             }
+            case "mirror_pose":
+                if (!editor.CanChange)
+                    throw new ArgumentException("A gesture is under way or no actor is chosen.");
+                if (!editor.MirrorPose())
+                    throw new ArgumentException(editor.LastGesture ?? "The mirror was refused.");
+                return editor.LastGesture;
+            case "mirror_mode":
+            {
+                var bone = BoneNamed(arguments, true);
+                if (!editor.HasTwin(bone))
+                    throw new ArgumentException($"{bone.Name} has no twin in its part.");
+                editor.SetMirrorMode(bone, String(arguments, "mirror") is { } mode ? Parse<MirrorMode>(mode) : MirrorModes.Next(editor.MirrorModeOf(bone)));
+                return $"{bone.Name}: mirror mode {editor.MirrorModeOf(bone)}.";
+            }
+            case "hand_shape":
+            {
+                if (!editor.CanChange)
+                    throw new ArgumentException("A gesture is under way or no actor is chosen.");
+                var shape = String(arguments, "shape") ?? throw new ArgumentException("Name the shape.");
+                if (!HandShapes.BuiltIn.ContainsKey(shape))
+                    throw new ArgumentException($"Unknown shape '{shape}'; the shapes are {string.Join(", ", HandShapes.Order)}.");
+                MotionSide? side = (String(arguments, "side") ?? "both") switch
+                {
+                    "left" => MotionSide.Left,
+                    "right" => MotionSide.Right,
+                    "both" => null,
+                    var other => throw new ArgumentException($"Unknown side '{other}'."),
+                };
+                var curl = arguments["curl"] is JsonValue ? Math.Clamp(Float(arguments, "curl"), -1, 1) : 0;
+                var spread = arguments["spread"] is JsonValue ? Math.Clamp(Float(arguments, "spread"), -1, 1) : 0;
+                if (!editor.ApplyHandShape(side, new HandShape(shape, curl, spread)))
+                    throw new ArgumentException(editor.LastGesture ?? "The hand shape was refused.");
+                return editor.LastGesture;
+            }
+            case "pivot":
+                editor.Pivot = Bool(arguments, "enabled");
+                return $"Pivot {(editor.Pivot ? "on" : "off")}.";
             case "undo":
                 return editor.Undo() ? "Undone." : "Nothing to undo, or a gesture is under way.";
             case "redo":
@@ -246,6 +327,7 @@ internal sealed partial class BridgeTools
                 },
                 ["captured"] = editor.PrimaryCaptured,
                 ["locked"] = editor.PrimaryLocked,
+                ["mirrorMode"] = editor.HasTwin(bone) ? editor.MirrorModeOf(bone).ToString() : "no twin",
                 ["inFilter"] = editor.Shows(bone),
             };
         }
@@ -298,6 +380,9 @@ internal sealed partial class BridgeTools
             ["presets"] = new JsonObject(editor.Presets.OrderBy(preset => preset.Key, StringComparer.OrdinalIgnoreCase).Select(preset =>
                 KeyValuePair.Create(preset.Key, (JsonNode?)new JsonArray(preset.Value.Select(id => (JsonNode)JsonValue.Create(id)).ToArray())))),
             ["locks"] = new JsonArray(editor.Locks.Actor(editor.ActorIndex).Select(key => (JsonNode)JsonValue.Create($"{key.Partial}:{key.Bone}")).ToArray()),
+            ["mirrorModes"] = new JsonObject(editor.Mirrors.Actor(editor.ActorIndex).Select(pair =>
+                KeyValuePair.Create($"{pair.Key.Partial}:{pair.Key.Bone}", (JsonNode?)JsonValue.Create(pair.Mode.ToString())))),
+            ["pivot"] = editor.Pivot,
             ["groups"] = new JsonArray(editor.Groups().Select(group => (JsonNode)new JsonObject
             {
                 ["name"] = group.Group.Name,
@@ -405,7 +490,7 @@ internal sealed partial class BridgeTools
     private JsonObject MapNode()
     {
         var model = editor.Actor?.Body.Model;
-        var race = PoseMap.Race(model?.Partial(0)?.FileName);
+        var race = PoseMap.Race(editor.Actor?.Body.RaceCode, model?.Partial(0)?.FileName);
         return new JsonObject
         {
             ["view"] = window.MapView,

@@ -141,6 +141,12 @@ internal sealed unsafe class SlotSkeleton(SkeletonSlot slot, string owner)
 
     public string ModelType { get; private set; } = string.Empty;
 
+    /// <summary>Whether the draw object is a human's (Brio's <c>GetModelType() == Human</c>), read when the draw object changes.</summary>
+    public bool IsHuman { get; private set; }
+
+    /// <summary>A human's race and sex as its skeleton files name them (<c>c0801</c>), from the game; empty for anything else.</summary>
+    public string RaceCode { get; private set; } = string.Empty;
+
     public Skeleton Model { get; private set; } = new();
 
     /// <summary>How many ticks rebuilt any of this slot's partials.</summary>
@@ -163,12 +169,14 @@ internal sealed unsafe class SlotSkeleton(SkeletonSlot slot, string owner)
             Model = new Skeleton();
             DrawObjectText = chara == null ? "none" : $"0x{(nint)chara:X}";
             ModelType = chara == null ? string.Empty : chara->GetModelType().ToString();
+            IsHuman = chara != null && chara->GetModelType() == CharacterBase.ModelType.Human;
+            RaceCode = IsHuman ? $"c{((Human*)chara)->RaceSexId:D4}" : string.Empty;
             changes.Add($"{label}: draw object {DrawObjectText} {ModelType}");
             changed = true;
         }
         if (render == null)
             return changed;
-        if (SkeletonReader.Refresh(Model, render, changes, label))
+        if (SkeletonReader.Refresh(Model, render, changes, label, IsHuman))
         {
             Rebuilds++;
             RebuildsText = Rebuilds == 1 ? "1 rebuild" : $"{Rebuilds} rebuilds";

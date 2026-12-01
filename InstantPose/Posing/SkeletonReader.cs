@@ -20,9 +20,10 @@ internal static unsafe class SkeletonReader
 
     /// <summary>
     /// Brings <paramref name="model"/> up to date with <paramref name="skeleton"/>, rebuilding only the partials whose
-    /// identity changed. Each change is described in <paramref name="changes"/>. True when anything changed.
+    /// identity changed. Each change is described in <paramref name="changes"/>. <paramref name="human"/> says the draw object is a human's.
+    /// True when anything changed.
     /// </summary>
-    public static bool Refresh(Skeleton model, RenderSkeleton* skeleton, List<string> changes, string owner)
+    public static bool Refresh(Skeleton model, RenderSkeleton* skeleton, List<string> changes, string owner, bool human)
     {
         var count = PartialCount(skeleton);
         var changed = model.Truncate(count);
@@ -49,7 +50,7 @@ internal static unsafe class SkeletonReader
                         parents[b] = havok->ParentIndices[b];
                     }
                     var built = PartialSkeleton.Build(i, new PartialIdentity(resourceId, (nint)havok, boneCount), FileName(handle), names, parents,
-                        partial->ConnectedParentBoneIndex, partial->ConnectedBoneIndex, ReferencePose(havok, boneCount));
+                        partial->ConnectedParentBoneIndex, partial->ConnectedBoneIndex, ReferencePose(havok, boneCount), human);
                     model.Set(built);
                     changed = true;
                     changes.Add($"{owner} partial {i}: resource {built.IdText} {built.FileName}, {boneCount} bones, "

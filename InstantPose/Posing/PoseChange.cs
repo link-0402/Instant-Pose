@@ -91,6 +91,41 @@ internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector
         return target;
     }
 
+    /// <summary>
+    /// <paramref name="pose"/> with the change made to <paramref name="bones"/> as one rigid group about a pivot, the primary bone's
+    /// place (the pivot toggle; Brio's <c>Core/TransformHelper.cs</c>, <c>RotateAroundPivot</c>, with the primary in place of the
+    /// centroid): every selected bone turns by the same model-space turn and its place orbits the pivot by it, then takes the same move.
+    /// A selected bone below another selected one is carried by it, as every bone below is, so nothing turns twice. Each bone is scaled
+    /// by the same factor along its own axes. Without a turn, or with fewer than two bones, it is <see cref="Apply"/>.
+    /// </summary>
+    public static MotionTransform[] AboutPivot(PartialSkeleton partial, MotionTransform[] pose, int primary, IReadOnlyList<int> bones, PoseChange change)
+    {
+        if (!change.Turns || bones.Count < 2)
+            return Apply(partial, pose, primary, bones, change);
+        var selected = new bool[pose.Length];
+        foreach (var bone in bones)
+            selected[bone] = true;
+        var pivot = pose[primary].Position;
+        var turn = Quaternion.Normalize(change.Turn);
+        var moves = change.Moves;
+        var target = pose;
+        foreach (var bone in bones.Order())
+        {
+            var above = partial.Bones[bone].ParentIndex;
+            while (above >= 0 && !selected[above])
+                above = partial.Bones[above].ParentIndex;
+            if (above >= 0)
+                continue;
+            var at = target[bone].Position;
+            target = PoseTargets.Turned(partial, target, bone, turn);
+            target = PoseTargets.Moved(partial, target, bone, pivot + Vector3.Transform(at - pivot, turn) - at + (moves ? change.Move : Vector3.Zero));
+        }
+        if (change.Scales)
+            foreach (var bone in bones)
+                target = PoseTargets.Scaled(target, bone, change.Scale);
+        return target;
+    }
+
     private static Vector3 Divide(Vector3 value, Vector3 by) => new(
         MathF.Abs(by.X) < 1e-6f ? 1 : value.X / by.X,
         MathF.Abs(by.Y) < 1e-6f ? 1 : value.Y / by.Y,

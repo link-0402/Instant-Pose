@@ -223,6 +223,12 @@ internal static class PoseMap
     // A body skeleton's file, such as chara/human/c0801/skeleton/base/b0001/skl_c0801b0001.sklb: its race is in its own name.
     private static readonly Regex RaceName = new(@"skl_(c\d{4})b\d{4}\.sklb", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
+    /// <summary>
+    /// The race (such as "c0801"): the game's (<paramref name="gameRace"/>, a human's race and sex), else the one in the body skeleton's
+    /// path, which a mod's redirect may rename; an empty string when neither names one.
+    /// </summary>
+    public static string Race(string? gameRace, string? bodySkeletonPath) => !string.IsNullOrEmpty(gameRace) ? gameRace : Race(bodySkeletonPath);
+
     /// <summary>The race (such as "c0801") in a body skeleton's path, or an empty string when the path names none.</summary>
     public static string Race(string? bodySkeletonPath) =>
         bodySkeletonPath != null && RaceName.Match(bodySkeletonPath) is { Success: true } match ? match.Groups[1].Value.ToLowerInvariant() : string.Empty;

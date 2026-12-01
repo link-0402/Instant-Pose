@@ -62,10 +62,11 @@ internal sealed class PartialSkeleton
     /// <summary>
     /// Builds the tree from the Havok skeleton's names and parent indices. A parent index outside the skeleton
     /// or pointing at the bone itself makes that bone a root rather than following it. <paramref name="reference"/>
-    /// is the skeleton's reference pose in local space, kept in <see cref="Description"/>.
+    /// is the skeleton's reference pose in local space, kept in <see cref="Description"/>. <paramref name="human"/> says the draw object is a
+    /// human's (<see cref="HiddenJaw"/>).
     /// </summary>
     public static PartialSkeleton Build(int index, PartialIdentity identity, string fileName, IReadOnlyList<string> names,
-        IReadOnlyList<short> parents, short connectedParentBoneIndex, short connectedBoneIndex, IReadOnlyList<MotionTransform>? reference = null)
+        IReadOnlyList<short> parents, short connectedParentBoneIndex, short connectedBoneIndex, IReadOnlyList<MotionTransform>? reference = null, bool human = false)
     {
         var count = Math.Min(names.Count, parents.Count);
         var bones = new Bone[count];
@@ -74,7 +75,7 @@ internal sealed class PartialSkeleton
             int parent = parents[i];
             if (parent >= count || parent == i)
                 parent = -1;
-            bones[i] = new Bone(i, names[i], index, parent < 0 ? -1 : parent, HiddenJaw(index, fileName, names[i]));
+            bones[i] = new Bone(i, names[i], index, parent < 0 ? -1 : parent, HiddenJaw(index, human, names[i]));
         }
         foreach (var bone in bones)
         {
@@ -89,10 +90,9 @@ internal sealed class PartialSkeleton
 
     /// <summary>
     /// Whether <paramref name="bone"/> is the old jaw Brio hides: <c>j_ago</c> in partial 0 of a human (Brio checks the draw object's
-    /// model type; here a human body's skeleton lives under <c>chara/human/</c>).
+    /// model type too, not the skeleton's file, which a mod's redirect puts anywhere).
     /// </summary>
-    public static bool HiddenJaw(int partial, string fileName, string bone) =>
-        partial == 0 && bone == "j_ago" && fileName.Contains("chara/human/", StringComparison.OrdinalIgnoreCase);
+    public static bool HiddenJaw(int partial, bool human, string bone) => partial == 0 && human && bone == "j_ago";
 
     /// <summary>A partial under <paramref name="identity"/> whose pose can't be read yet: no bones.</summary>
     public static PartialSkeleton Empty(int index, PartialIdentity identity, string fileName) =>

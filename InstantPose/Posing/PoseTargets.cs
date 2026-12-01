@@ -56,6 +56,23 @@ internal static class PoseTargets
         return target;
     }
 
+    /// <summary>
+    /// <paramref name="pose"/> with each bone of <paramref name="turns"/> (bone index to its local rotation under its parent, as
+    /// <see cref="HandShapes.Targets"/> gives them) turned to it about its own position, parents first, so a finger's b bone stands on
+    /// its a bone's new turn. The bones below follow; every other bone is copied as it was.
+    /// </summary>
+    public static MotionTransform[] WithLocalTurns(PartialSkeleton partial, MotionTransform[] pose, IReadOnlyDictionary<int, Quaternion> turns)
+    {
+        var target = pose;
+        foreach (var (bone, local) in turns.OrderBy(pair => pair.Key))
+        {
+            var parent = partial.Bones[bone].ParentIndex;
+            var want = Quaternion.Normalize((parent < 0 ? Quaternion.Identity : Quaternion.Normalize(target[parent].Rotation)) * local);
+            target = Turned(partial, target, bone, Quaternion.Normalize(want * Quaternion.Inverse(Quaternion.Normalize(target[bone].Rotation))));
+        }
+        return target;
+    }
+
     /// <summary>Picks one bone's edit.</summary>
     public static Func<BoneKey, bool> OneBone(BoneKey bone) => key => key == bone;
 

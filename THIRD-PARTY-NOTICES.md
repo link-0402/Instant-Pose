@@ -55,6 +55,13 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   tri-state box per group over its filters, a right click showing only one), in `InstantPose/Windows/PosingWindow.cs`.
 - `Game/Posing/Skeletons/Bone.cs` (`IsHidden`, lines 49 to 66): `j_ago` hidden in a human's body partial, in
   `InstantPose/Posing/Bone.cs` and `InstantPose/Posing/PartialSkeleton.cs`.
+- `Game/Posing/PoseInfo.cs` (`BonePoseInfo.MirrorMode` and `Apply`, lines 72 to 130) and `UI/Controls/Editors/PosingEditorCommon.cs`
+  (`DrawMirrorModeSelect`, lines 216 to 268): a mirror mode on each bone (None, Copy, Mirror) that one button and a key cycle, the twin
+  found by its `_l` or `_r` name, an edit to the bone made to the twin too, in `InstantPose/Posing/PoseMirror.cs`,
+  `InstantPose/Windows/PoseEditor.cs` and `InstantPose/Windows/PosingWindow.cs`. The Mirror mode reflects the change with Instant
+  Edit's maths (below), not Brio's inverted delta.
+- `Core/TransformHelper.cs` (`RotateAroundPivot`, lines 19 to 72): several transforms turned about one pivot, their places orbiting it,
+  here about the primary bone rather than the centroid, in `InstantPose/Posing/PoseChange.cs` (`AboutPivot`).
 
 # Anamnesis
 
@@ -149,6 +156,11 @@ its `Dalamud-Plugin/` folder.
   with the map's drawing (`DrawBoneMap`), its Map and All bones pages and the Select menu's groups (`DrawGroupMenu`) of
   `Ui/Timeline/BonesPanel.cs`, in `InstantPose/Windows/PosingWindow.cs`. `Resources/Pose/PoseGroin.png` and the groin's
   positions are Instant Edit's own; the picture ships unmodified in `InstantPose/Resources/Pose`.
+- `Services/Animations/Motion/MotionMirror.cs`, in `InstantPose/Posing/MotionMirror.cs`, and `Ui/Pose/PoseEdits.cs` (`MirrorOffset`, `Body`),
+  in `InstantPose/Posing/PoseMirror.cs`, with the whole-pose mirror and the mirror modes' twins built on them.
+- `Services/Animations/Motion/HandRig.cs` and `HandShapes.cs` (without the saved shapes), with `MotionSide` from
+  `Services/Animations/Motion/MotionLayer.cs`, in `InstantPose/Posing/HandRig.cs` and `InstantPose/Posing/HandShapes.cs`; the hand menu
+  after `Ui/Timeline/HandShapePanel.cs` (hand, shape, Curl, Spread), in `InstantPose/Windows/PosingWindow.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

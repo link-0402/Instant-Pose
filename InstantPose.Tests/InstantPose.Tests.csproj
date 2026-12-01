@@ -53,6 +53,10 @@
     <Compile Include="..\InstantPose\Posing\BoneFilter.cs" Link="Plugin\BoneFilter.cs" />
     <Compile Include="..\InstantPose\Posing\BoneLocks.cs" Link="Plugin\BoneLocks.cs" />
     <Compile Include="..\InstantPose\Windows\PoseMap.cs" Link="Plugin\PoseMap.cs" />
+    <Compile Include="..\InstantPose\Posing\MotionMirror.cs" Link="Plugin\MotionMirror.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseMirror.cs" Link="Plugin\PoseMirror.cs" />
+    <Compile Include="..\InstantPose\Posing\HandRig.cs" Link="Plugin\HandRig.cs" />
+    <Compile Include="..\InstantPose\Posing\HandShapes.cs" Link="Plugin\HandShapes.cs" />
   </ItemGroup>
 
   <!-- Brio's categories, under the name the plugin embeds them by: BoneCategories.Load reads the compiling assembly's. -->
