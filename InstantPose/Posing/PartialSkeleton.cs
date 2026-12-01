@@ -9,7 +9,8 @@ internal sealed class PartialSkeleton
 {
     private Dictionary<string, int>? byName;
 
-    private PartialSkeleton(int index, PartialIdentity identity, string fileName, Bone[] bones, short connectedParentBoneIndex, short connectedBoneIndex)
+    private PartialSkeleton(int index, PartialIdentity identity, string fileName, Bone[] bones, short connectedParentBoneIndex, short connectedBoneIndex,
+        SkeletonDescription? description)
     {
         Index = index;
         Identity = identity;
@@ -17,6 +18,7 @@ internal sealed class PartialSkeleton
         Bones = bones;
         ConnectedParentBoneIndex = connectedParentBoneIndex;
         ConnectedBoneIndex = connectedBoneIndex;
+        Description = description;
         IdText = $"0x{identity.ResourceId:X8}";
         BoneCountText = bones.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
         foreach (var bone in bones)
@@ -52,11 +54,18 @@ internal sealed class PartialSkeleton
     public bool PosePresent { get; set; }
 
     /// <summary>
+    /// The partial for the solvers, with the skeleton's reference pose read when the partial was built; null when the
+    /// skeleton had none of the right length (see <see cref="SkeletonDescription.Describe"/>).
+    /// </summary>
+    public SkeletonDescription? Description { get; }
+
+    /// <summary>
     /// Builds the tree from the Havok skeleton's names and parent indices. A parent index outside the skeleton
-    /// or pointing at the bone itself makes that bone a root rather than following it.
+    /// or pointing at the bone itself makes that bone a root rather than following it. <paramref name="reference"/>
+    /// is the skeleton's reference pose in local space, kept in <see cref="Description"/>.
     /// </summary>
     public static PartialSkeleton Build(int index, PartialIdentity identity, string fileName, IReadOnlyList<string> names,
-        IReadOnlyList<short> parents, short connectedParentBoneIndex, short connectedBoneIndex)
+        IReadOnlyList<short> parents, short connectedParentBoneIndex, short connectedBoneIndex, IReadOnlyList<MotionTransform>? reference = null)
     {
         var count = Math.Min(names.Count, parents.Count);
         var bones = new Bone[count];
@@ -74,12 +83,13 @@ internal sealed class PartialSkeleton
             bone.Parent = bones[bone.ParentIndex];
             bone.Parent.Children.Add(bone);
         }
-        return new PartialSkeleton(index, identity, fileName, bones, connectedParentBoneIndex, connectedBoneIndex) { PosePresent = count > 0 };
+        var description = SkeletonDescription.Describe(fileName, names, parents, reference);
+        return new PartialSkeleton(index, identity, fileName, bones, connectedParentBoneIndex, connectedBoneIndex, description) { PosePresent = count > 0 };
     }
 
     /// <summary>A partial under <paramref name="identity"/> whose pose can't be read yet: no bones.</summary>
     public static PartialSkeleton Empty(int index, PartialIdentity identity, string fileName) =>
-        new(index, identity, fileName, [], -1, -1);
+        new(index, identity, fileName, [], -1, -1, null);
 
     public Bone? Find(string name)
     {

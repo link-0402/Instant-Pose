@@ -5,9 +5,9 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
-/// skeleton hooks and the physics freeze, driven by one framework-tick handler so their order is fixed. Edits are
-/// dropped when their actor stops being tracked, when GPose ends and on dispose. Built and disposed on the framework
-/// thread.
+/// skeleton hooks and the physics freeze, driven by one framework-tick handler so their order is fixed. Edits, with
+/// their gestures, undo steps and pose captures, are dropped when their actor stops being tracked, when GPose ends and
+/// on dispose. Built and disposed on the framework thread.
 /// </summary>
 internal sealed class PoseSession : IDisposable
 {
@@ -20,13 +20,14 @@ internal sealed class PoseSession : IDisposable
         this.framework = framework;
         this.log = log;
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
+        Gestures = new PoseGestures(Edits, History, Captures);
         var hooks = new HookFactory(scanner, interop, log);
         // A failure part way must not leave hooks or patches behind: the user hot-reloads dev plugins.
         try
         {
             GPose = new GPoseService(clientState, hooks, log);
             Tracker = new ActorTracker(objects, hooks, log);
-            Writer = new PoseWriter(Tracker, Edits);
+            Writer = new PoseWriter(Tracker, Edits, Captures);
             Skeletons = new SkeletonHooks(hooks, log, AfterBonePhysics);
             Physics = new PhysicsFreeze(scanner, log);
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons];
@@ -55,6 +56,15 @@ internal sealed class PoseSession : IDisposable
     public EditStore Edits { get; } = new();
 
     public PoseWriter Writer { get; } = null!;
+
+    /// <summary>The partials whose base and final pose the writer copies out. Framework thread only.</summary>
+    public PoseCaptures Captures { get; } = new();
+
+    /// <summary>Undo and redo per actor. Framework thread only.</summary>
+    public PoseHistory History { get; } = new();
+
+    /// <summary>The gesture API every editing tool goes through. Framework thread only.</summary>
+    public PoseGestures Gestures { get; }
 
     public PhysicsFreeze Physics { get; } = null!;
 
@@ -97,7 +107,7 @@ internal sealed class PoseSession : IDisposable
             return;
         }
         Tracker.Clear("GPose ended");
-        Edits.ClearAll();
+        DropAll();
         Writer.SetProbe(null);
         Physics.Disable("GPose ended");
     }
@@ -105,8 +115,20 @@ internal sealed class PoseSession : IDisposable
     private void OnActorRemoved(int objectIndex)
     {
         var dropped = Edits.ClearActor(objectIndex);
+        Gestures.Drop(objectIndex);
+        History.Clear(objectIndex);
+        Captures.ClearActor(objectIndex);
         if (dropped > 0)
             log.Information($"Dropped {dropped} edits of actor {objectIndex}.");
+    }
+
+    /// <summary>Drops every edit with the gestures, the undo steps and the captures that go with them.</summary>
+    private void DropAll()
+    {
+        Edits.ClearAll();
+        Gestures.Reset();
+        History.ClearAll();
+        Captures.ClearAll();
     }
 
     public void Dispose()
@@ -120,6 +142,6 @@ internal sealed class PoseSession : IDisposable
         Physics?.Dispose();
         Tracker?.Dispose();
         GPose?.Dispose();
-        Edits.ClearAll();
+        DropAll();
     }
 }

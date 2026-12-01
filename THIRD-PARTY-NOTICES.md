@@ -33,6 +33,8 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
 - `Capabilities/Posing/SkeletonPosingCapability.cs` and `Game/Actor/Extensions/CharacterExtensions.cs`: an actor's
   skeleton slots (body, main hand, off hand, prop, ornament), where each comes from, and the tail, IVCS and
   Dawntrail face marker bones, in `InstantPose/Posing/ActorPose.cs` and `InstantPose/Posing/SkeletonFlags.cs`.
+- `Game/Posing/Skeletons/Bone.cs` (`IsFaceBone`): the face as `j_kao` and every bone below it, in
+  `InstantPose/Posing/PoseTargets.cs`.
 
 # Anamnesis
 
@@ -75,12 +77,25 @@ Paths are relative to its `Ktisis/` folder.
 
 # Instant Edit
 
-Instant Edit is by the same author, GPL-3.0; these files are copied from revision `f0de8cf7`:
-`Dalamud-Plugin/Ui/Pose/GameCamera.cs` and part of `Dalamud-Plugin/Ui/Pose/PoseGizmo.cs` (in `InstantPose/Camera/`),
-the live pose read in `Dalamud-Plugin/Services/Animations/Preview/ActorPose.cs` (in `InstantPose/Posing/SkeletonReader.cs`)
-and the XIV Bridge tool registration in `Dalamud-Plugin/Services/Testing/BridgeTools.cs` (in `InstantPose/Testing/BridgeTools.cs`).
+Instant Edit is by the same author, GPL-3.0; these files are copied from revision `f0de8cf7`. Paths are relative to
+its `Dalamud-Plugin/` folder.
+
+- `Ui/Pose/GameCamera.cs` and part of `Ui/Pose/PoseGizmo.cs`, in `InstantPose/Camera/`.
+- The live pose read in `Services/Animations/Preview/ActorPose.cs`, in `InstantPose/Posing/SkeletonReader.cs`.
+- The XIV Bridge tool registration in `Services/Testing/BridgeTools.cs`, in `InstantPose/Testing/BridgeTools.cs`.
+- `Models/AnimationEdit.cs` (`SkeletonDescription`, `SkeletonBone`, `BoneTransform`, without the fingerprint, float
+  slots and partitions), `Services/Animations/Motion/MotionSymmetry.cs` (`RestModel`) and the reference pose read of
+  `Services/Animations/AnimationSkeleton.cs` (`Describe`), in `InstantPose/Posing/SkeletonDescription.cs` and
+  `InstantPose/Posing/SkeletonReader.cs`.
+- `Services/Animations/Motion/MotionClip.cs` (`MotionTransform`), in `InstantPose/Posing/MotionTransform.cs`.
+- `Services/Animations/Motion/MotionEvaluator.cs` (`Index`, `Lerp`, `Slerp`, `Align`, `Pow`, `ModelSpace`,
+  `LocalSpace`, `Compose`, `Relative`, `Missing`, `Divide`), in `InstantPose/Posing/MotionMath.cs`, and the turn noise
+  threshold of `Ui/Pose/PoseEdits.cs` (`KeyTurns`), in `InstantPose/Posing/OffsetConverter.cs`.
+- `Services/Animations/AnimationPresentation.cs` (the bone labels and `BoneName`), in `InstantPose/Posing/BoneNames.cs`.
+- `Ui/Pose/PoseSelection.cs`, in `InstantPose/Posing/PoseSelection.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
 `73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` with the camera's
-projection from `Game/Camera/CameraExtensions.cs`. `GameCamera` and `PoseGizmo` carry that projection.
+projection from `Game/Camera/CameraExtensions.cs`. `GameCamera` and `PoseGizmo` carry that projection. The body part
+names in `BoneNames` come from that Brio revision's `Resources/Embedded/Language/en.json`, as they do in Instant Edit.

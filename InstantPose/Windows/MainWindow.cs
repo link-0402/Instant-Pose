@@ -132,8 +132,9 @@ internal sealed class MainWindow : ToolWindow
         }
         Ui.LabeledValue("Edits", editCountText);
         Ui.LabeledValue("Writer", writerText);
-        if (Ui.DangerButton("Clear all edits", session.Edits.Count > 0))
-            session.Edits.ClearAll();
+        // Through the gesture API, so each actor's clear is an undo step.
+        if (Ui.DangerButton("Clear all edits", session.Edits.Count > 0 && session.Gestures.Active == null))
+            session.Gestures.ClearAll();
     }
 
     /// <summary>The actor table; returns the selected actor.</summary>

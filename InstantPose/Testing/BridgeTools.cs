@@ -16,7 +16,8 @@ namespace InstantPose.Testing;
 /// Test tools for XIV Bridge, a separate dev plugin that lets Claude Code look inside the running game.
 /// Registered over Dalamud IPC only when Instant Pose runs as a dev plugin; without the bridge nothing happens. The
 /// bridge calls <c>InstantPose.XivBridge.Invoke</c> on a worker thread, and every tool hops to the framework thread,
-/// where the posing core lives. The edit tool changes only Instant Pose's own edit store and its physics freeze. Follows Instant Edit's <c>Services/Testing/BridgeTools.cs</c>.
+/// where the posing core lives. The edit and pose tools change only Instant Pose's own edit store, undo steps, pose
+/// captures and physics freeze. Follows Instant Edit's <c>Services/Testing/BridgeTools.cs</c>.
 /// </summary>
 internal sealed class BridgeTools : IDisposable
 {
@@ -43,6 +44,8 @@ internal sealed class BridgeTools : IDisposable
             ["instantpose_state"] = arguments => framework.RunOnFrameworkThread(State).GetAwaiter().GetResult(),
             ["instantpose_skeleton"] = arguments => framework.RunOnFrameworkThread(() => Skeleton(arguments)).GetAwaiter().GetResult(),
             ["instantpose_edit"] = arguments => framework.RunOnFrameworkThread(() => Edit(arguments)).GetAwaiter().GetResult(),
+            // Waits for frames between its steps, so it hops to the framework thread itself.
+            ["instantpose_pose"] = Pose,
         };
 
         invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
@@ -74,7 +77,19 @@ internal sealed class BridgeTools : IDisposable
               "position": { "type": "array", "items": { "type": "number" }, "description": "Position delta [x, y, z] in model space. Default zero." },
               "rotation": { "type": "array", "items": { "type": "number" }, "description": "Rotation delta in degrees [x pitch, y yaw, z roll], applied on the right of the bone's rotation. Default zero." },
               "scale": { "type": "array", "items": { "type": "number" }, "description": "Scale delta [x, y, z], added. Default zero." },
-              "samples": { "type": "integer", "description": "Probe samples to return, newest last. Default 60." } } } }
+              "samples": { "type": "integer", "description": "Probe samples to return, newest last. Default 60." } } } },
+          { "name": "instantpose_pose",
+            "description": "Drives the gesture API without a mouse and reads poses. watch makes the writer copy a partial's base pose (before the edits) and final pose (after the actor's writes) every frame until unwatch; begin and read watch for the moment and wait for the first copy, and leave no watch behind (a gesture watches its partial until it ends). begin starts a gesture on a partial; mode current (default) builds each update on this frame's pose (the newest base with the offsets from begin), so it rides along with running motion, mode start builds on the pose at begin and holds the changed bones there. update sends the whole change since begin for one bone: reset puts the bone at its reference local transform under its parent, rotation turns it by Euler degrees in model space, position moves it by a model-space vector (in that order; the bones below follow); bones it leaves alone keep their offsets exactly and the rest are converted against the newest base pose; update also reports how far the offsets, played back offline over that base, miss the target. end records one undo step if the edits changed, cancel puts them back. undo and redo work per actor. read reports, for one bone, the base, target and final model transforms of the writer's latest frame, the bone read live now (framework tick) and read live at the next UI draw next to the writer's final value of that same frame. Every action returns the active gesture, the actor's undo and redo counts and the partial's edit count.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["watch", "unwatch", "begin", "update", "end", "cancel", "undo", "redo", "read"], "description": "Default read." },
+              "mode": { "type": "string", "enum": ["current", "start"], "description": "begin: what updates build on. Default current." },
+              "index": { "type": "integer", "description": "The actor's object index. Default: the first tracked actor." },
+              "slot": { "type": "string", "enum": ["Body", "MainHand", "OffHand", "Prop", "Ornament"], "description": "Default Body." },
+              "partial": { "type": "integer", "description": "The partial skeleton's index. Default 0." },
+              "bone": { "type": "string", "description": "The bone's name, such as j_kubi. Needed by update and read." },
+              "reset": { "type": "boolean", "description": "update: put the bone at its reference (rest) local transform first. Default false." },
+              "rotation": { "type": "array", "items": { "type": "number" }, "description": "update: turn in degrees [x pitch, y yaw, z roll], in model space, since the gesture began." },
+              "position": { "type": "array", "items": { "type": "number" }, "description": "update: move [x, y, z] in model space, since the gesture began." } } } }
         ]
         """;
 
@@ -160,6 +175,7 @@ internal sealed class BridgeTools : IDisposable
                         ["havokSkeleton"] = $"0x{partial.Identity.HavokSkeleton:X}",
                         ["file"] = partial.FileName,
                         ["posePresent"] = partial.PosePresent,
+                        ["referencePose"] = partial.Description != null,
                         ["roots"] = new JsonArray(partial.RootBones.Select(bone => (JsonNode)new JsonObject
                         {
                             ["name"] = bone.Name,
@@ -265,18 +281,32 @@ internal sealed class BridgeTools : IDisposable
     private BoneKey Key(JsonObject arguments)
     {
         var bone = String(arguments, "bone") ?? throw new ArgumentException("Name the bone.");
-        var index = Int(arguments, "index") ?? session.Tracker.Actors.FirstOrDefault()?.ObjectIndex
-            ?? throw new ArgumentException("No actor is tracked; give an index.");
+        var partial = PartialOf(arguments);
+        return new BoneKey(partial.ObjectIndex, partial.Slot, partial.Partial, bone);
+    }
+
+    /// <summary>The partial a tool names: index (default the first tracked actor), slot (Body), partial (0).</summary>
+    private PartialKey PartialOf(JsonObject arguments)
+    {
+        var index = ActorIndex(arguments);
         var slotName = String(arguments, "slot") ?? nameof(SkeletonSlot.Body);
         if (!Enum.TryParse<SkeletonSlot>(slotName, true, out var slot) || !Enum.IsDefined(slot) || int.TryParse(slotName, out _))
             throw new ArgumentException($"Unknown slot '{slotName}'.");
-        // An edit for an actor that isn't tracked would never be cleared and would land on the next actor at that index.
-        if (session.Tracker.Find(index) == null)
-            throw new ArgumentException($"No tracked actor at index {index}.");
-        var key = new BoneKey(index, slot, Int(arguments, "partial") ?? 0, bone);
+        var key = new PartialKey(index, slot, Int(arguments, "partial") ?? 0);
         if (!EditStore.IsUsable(key))
             throw new ArgumentException("The partial index can't be negative.");
         return key;
+    }
+
+    /// <summary>The tracked actor a tool names, by default the first one.</summary>
+    private int ActorIndex(JsonObject arguments)
+    {
+        var index = Int(arguments, "index") ?? session.Tracker.Actors.FirstOrDefault()?.ObjectIndex
+            ?? throw new ArgumentException("No actor is tracked; give an index.");
+        // An edit for an actor that isn't tracked would never be cleared and would land on the next actor at that index.
+        if (session.Tracker.Find(index) == null)
+            throw new ArgumentException($"No tracked actor at index {index}.");
+        return index;
     }
 
     private bool BoneFound(BoneKey key) =>
@@ -357,6 +387,313 @@ internal sealed class BridgeTools : IDisposable
                 },
             }).ToArray()),
         };
+    }
+
+    /// <summary>The gesture tool. Runs on the bridge's worker thread: it waits for the writer between steps.</summary>
+    private JsonNode Pose(JsonObject arguments)
+    {
+        var action = String(arguments, "action") ?? "read";
+        switch (action)
+        {
+            case "watch":
+            case "begin":
+            case "read":
+            {
+                var (key, bone, updated, added) = OnFramework(() =>
+                {
+                    var wanted = PartialOf(arguments);
+                    BoneKey? named = action == "read" ? Key(arguments) : null;
+                    if (action == "begin" && session.Gestures.Active != null)
+                        throw new ArgumentException("A gesture is active; end or cancel it first.");
+                    // Only the watch action leaves a watch behind; begin and read take off the one they put on.
+                    var watchAdded = session.Captures.Watch(wanted);
+                    // A read waits for a frame written after the last update, so its final pose shows that update.
+                    var last = session.Gestures.Last;
+                    return (wanted, named, named != null && last?.Key == wanted ? last.UpdatedFrame : -1, watchAdded && action != "watch");
+                });
+                var copied = AwaitCapture(key, updated);
+                if (bone is { } read)
+                {
+                    try
+                    {
+                        var node = OnFramework(() => PoseReply(copied ? null : "The writer hasn't copied this partial's pose; is GPose on?", key, read, live: true));
+                        node["atDraw"] = DrawRead(read);
+                        node["watching"] = !added;
+                        return node;
+                    }
+                    finally
+                    {
+                        if (added)
+                            OnFramework(() => session.Captures.Unwatch(key));
+                    }
+                }
+                return OnFramework(() =>
+                {
+                    string message;
+                    if (action == "watch")
+                        message = copied ? "Watching." : "Watching, but the writer hasn't copied the pose yet; is GPose on?";
+                    else
+                    {
+                        // The gesture puts its own watch on and takes it off when it ends. The capture is from this frame either way.
+                        if (added)
+                            session.Captures.Unwatch(key);
+                        var mode = String(arguments, "mode") ?? "current";
+                        if (mode is not ("current" or "start"))
+                            throw new ArgumentException($"Unknown mode '{mode}'.");
+                        if (!session.Gestures.Begin(key, mode == "start" ? GestureMode.Start : GestureMode.Current))
+                            throw new ArgumentException(copied ? "The partial has no bones or a bone comes before its parent." : "The writer hasn't copied this partial's pose; is GPose on?");
+                        message = $"Began a gesture in {mode} mode on {key.Slot} partial {key.Partial} ({session.Gestures.Active!.Partial.Bones.Length} bones).";
+                    }
+                    return PoseReply(message, key, String(arguments, "bone") is { } name ? new BoneKey(key.ObjectIndex, key.Slot, key.Partial, name) : null);
+                });
+            }
+            case "unwatch":
+                return OnFramework(() =>
+                {
+                    var key = PartialOf(arguments);
+                    if (session.Gestures.Active?.Key == key)
+                        throw new ArgumentException("A gesture is active on this partial; end or cancel it first.");
+                    return PoseReply(session.Captures.Unwatch(key) ? "No longer watching." : "That partial wasn't watched.", key, null);
+                });
+            case "update":
+                return OnFramework(() => Update(arguments));
+            case "end":
+            case "cancel":
+                return OnFramework(() =>
+                {
+                    var gesture = session.Gestures.Active ?? throw new ArgumentException("No gesture is active.");
+                    var message = action == "cancel" ? (session.Gestures.Cancel() ? "Cancelled; the edits are back as they were." : "Nothing to cancel.")
+                        : session.Gestures.End() ? "Ended; one undo step recorded." : "Ended; the edits didn't change, so no undo step.";
+                    return PoseReply(message, gesture.Key, null);
+                });
+            case "undo":
+            case "redo":
+                return OnFramework(() =>
+                {
+                    var key = PartialOf(arguments);
+                    var done = action == "undo" ? session.Gestures.Undo(key.ObjectIndex) : session.Gestures.Redo(key.ObjectIndex);
+                    var message = done ? $"{(action == "undo" ? "Undone" : "Redone")}."
+                        : session.Gestures.Active != null ? "A gesture is active; end or cancel it first." : $"Nothing to {action}.";
+                    return PoseReply(message, key, null);
+                });
+            default:
+                throw new ArgumentException($"Unknown action '{action}'.");
+        }
+    }
+
+    /// <summary>update: the whole change since begin for one bone, built by the gesture on the pose its mode gives.</summary>
+    private JsonObject Update(JsonObject arguments)
+    {
+        var gesture = session.Gestures.Active ?? throw new ArgumentException("No gesture is active; begin one.");
+        var name = String(arguments, "bone") ?? throw new ArgumentException("Name the bone.");
+        var index = gesture.Partial.IndexOf(name);
+        if (index < 0)
+            throw new ArgumentException($"The partial has no bone {name}.");
+        var reset = arguments["reset"] is JsonValue value && value.TryGetValue<bool>(out var wanted) && wanted;
+        if (reset && gesture.Partial.Description == null)
+            throw new ArgumentException("The partial has no reference pose.");
+        System.Numerics.Quaternion? turn = arguments["rotation"] is JsonArray ? BoneOffset.FromEuler(Vector3Of(arguments, "rotation")) : null;
+        Vector3? move = arguments["position"] is JsonArray ? Vector3Of(arguments, "position") : null;
+        MotionTransform[]? Change(MotionTransform[] pose)
+        {
+            var built = reset ? PoseTargets.AtRest(gesture.Partial, pose, index) : pose;
+            if (built != null && turn is { } by)
+                built = PoseTargets.Turned(gesture.Partial, built, index, by);
+            if (built != null && move is { } delta)
+                built = PoseTargets.Moved(gesture.Partial, built, index, delta);
+            return built;
+        }
+        if (!session.Gestures.Update(Change))
+            throw new ArgumentException("The update was refused: the partial's pose wasn't copied in the writer's latest frame, it was rebuilt since the gesture began, or the target isn't finite.");
+        var target = gesture.Target!;
+
+        var reply = PoseReply($"Updated {name}.", gesture.Key, new BoneKey(gesture.Key.ObjectIndex, gesture.Key.Slot, gesture.Key.Partial, name));
+        // The converter checked offline on this frame's real base pose: the offsets played back the way the writer plays them.
+        if (session.Captures.Latest(gesture.Key) is { } capture && gesture.Offsets is { } offsets)
+        {
+            var played = OffsetConverter.Apply(gesture.Partial, capture.Base, offsets);
+            float position = 0, angle = 0, scale = 0;
+            for (var b = 0; b < played.Length; b++)
+            {
+                position = MathF.Max(position, Vector3.Distance(played[b].Position, target[b].Position));
+                angle = MathF.Max(angle, Angle(played[b].Rotation, target[b].Rotation));
+                scale = MathF.Max(scale, Vector3.Distance(played[b].Scale, target[b].Scale));
+            }
+            reply["playedBack"] = new JsonObject { ["maxPositionError"] = Round(position), ["maxAngleDegrees"] = Round(angle), ["maxScaleError"] = Round(scale) };
+        }
+        return reply;
+    }
+
+    /// <summary>What every gesture action returns, with one bone's poses when <paramref name="bone"/> is given.</summary>
+    private JsonObject PoseReply(string? message, PartialKey key, BoneKey? bone, bool live = false)
+    {
+        var active = session.Gestures.Active;
+        var reply = new JsonObject
+        {
+            ["message"] = message,
+            ["gposing"] = session.GPose.IsGPosing,
+            ["frame"] = session.Frame,
+            ["writerFrame"] = session.Writer.Frames,
+            ["gesture"] = active == null ? null : new JsonObject
+            {
+                ["index"] = active.Key.ObjectIndex,
+                ["slot"] = active.Key.Slot.ToString(),
+                ["partial"] = active.Key.Partial,
+                ["mode"] = active.Mode.ToString(),
+                ["updates"] = active.Updates,
+                ["offsets"] = active.Offsets?.Count(offset => !offset.IsIdentity),
+            },
+            ["undo"] = session.History.UndoCount(key.ObjectIndex),
+            ["redo"] = session.History.RedoCount(key.ObjectIndex),
+            ["partialEdits"] = session.Edits.Snapshot.Count(edit => edit.Key.PartialKey == key),
+            ["actorEdits"] = EditStore.ActorEdits(session.Edits.Snapshot, key.ObjectIndex).Length,
+            ["watching"] = session.Captures.IsWatched(key),
+        };
+        if (bone is { } wanted)
+            reply["bone"] = BoneRead(wanted, live);
+        return reply;
+    }
+
+    /// <summary>One bone's base, target and final model transforms from the writer's latest frame, and its stored offset.</summary>
+    private JsonObject BoneRead(BoneKey key, bool live)
+    {
+        var node = new JsonObject { ["name"] = key.Bone, ["readable"] = BoneNames.Readable(key.Bone) };
+        var capture = session.Captures.Latest(key.PartialKey);
+        var index = capture?.Partial.IndexOf(key.Bone) ?? -1;
+        if (capture == null || index < 0)
+        {
+            node["error"] = capture == null ? "No copy of the partial's pose from the writer's latest frame." : "The partial has no bone of that name.";
+            return node;
+        }
+        var final = capture.Final[index];
+        node["frame"] = capture.Frame;
+        node["base"] = Transform(capture.Base[index]);
+        node["final"] = Transform(final);
+        var stored = session.Edits.Get(key);
+        node["offset"] = new JsonObject
+        {
+            ["position"] = Vector(stored.Position),
+            ["rotationDegrees"] = Vector(BoneOffset.ToEuler(stored.Rotation)),
+            ["scale"] = Vector(stored.Scale),
+        };
+        var gesture = session.Gestures.Last;
+        if (gesture is { Target: { } target } && gesture.Key == key.PartialKey && gesture.Partial == capture.Partial)
+        {
+            node["target"] = Transform(target[index]);
+            node["targetOf"] = gesture == session.Gestures.Active ? "the active gesture" : "the last gesture";
+            // The final pose shows the last update only from the frame after the base it was converted against.
+            if (capture.Frame > gesture.UpdatedFrame)
+                node["finalVsTarget"] = Difference(final, target[index]);
+            else
+                node["finalVsTarget"] = "not yet: the writer hasn't run since the last update";
+        }
+        if (live)
+        {
+            if (session.Writer.ReadLive(key, out var now))
+            {
+                node["liveAtTick"] = Transform(now);
+                node["liveAtTickVsFinal"] = Difference(now, final);
+            }
+            else
+                node["liveAtTick"] = null;
+        }
+        return node;
+    }
+
+    /// <summary>
+    /// The bone read live at the next UI draw, after the frame's writes, next to the writer's final value from that same
+    /// frame: a difference means something changed the bone after the writer.
+    /// </summary>
+    private JsonNode DrawRead(BoneKey key)
+    {
+        var done = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnDraw()
+        {
+            pi.UiBuilder.Draw -= OnDraw;
+            try { done.TrySetResult(DrawSample(key)); }
+            catch (Exception error) { done.TrySetException(error); }
+        }
+        OnFramework(() =>
+        {
+            pi.UiBuilder.Draw += OnDraw;
+            return true;
+        });
+        try
+        {
+            return done.Task.Wait(TimeSpan.FromSeconds(2)) ? done.Task.Result : new JsonObject { ["error"] = "No UI draw within 2 seconds." };
+        }
+        catch (AggregateException error)
+        {
+            return new JsonObject { ["error"] = error.InnerException?.Message ?? error.Message };
+        }
+        finally
+        {
+            OnFramework(() =>
+            {
+                pi.UiBuilder.Draw -= OnDraw;
+                return true;
+            });
+        }
+    }
+
+    private JsonObject DrawSample(BoneKey key)
+    {
+        if (Environment.CurrentManagedThreadId != HookStatus.FrameworkThreadId)
+            return new JsonObject { ["error"] = "The UI drew on another thread than the framework's; the bone wasn't read.", ["thread"] = Environment.CurrentManagedThreadId };
+        var frame = session.Writer.Frames;
+        var node = new JsonObject { ["writerFrame"] = frame };
+        if (!session.Writer.ReadLive(key, out var live))
+        {
+            node["error"] = "The bone couldn't be read live.";
+            return node;
+        }
+        node["live"] = Transform(live);
+        var capture = session.Captures.Latest(key.PartialKey);
+        var index = capture?.Partial.IndexOf(key.Bone) ?? -1;
+        if (capture != null && index >= 0 && capture.Frame == frame)
+        {
+            node["writerFinal"] = Transform(capture.Final[index]);
+            node["liveVsWriterFinal"] = Difference(live, capture.Final[index]);
+        }
+        else
+            node["writerFinal"] = null;
+        return node;
+    }
+
+    /// <summary>Waits up to ten frames for the writer to copy the partial's pose in a frame after <paramref name="after"/>; false when it didn't.</summary>
+    private bool AwaitCapture(PartialKey key, long after = -1)
+    {
+        for (var tries = 0; tries < 10; tries++)
+        {
+            if (OnFramework(() => session.Captures.Latest(key)?.Frame > after))
+                return true;
+            framework.DelayTicks(1).GetAwaiter().GetResult();
+        }
+        return false;
+    }
+
+    private T OnFramework<T>(Func<T> run) => framework.RunOnFrameworkThread(run).GetAwaiter().GetResult();
+
+    private static JsonObject Transform(MotionTransform value) => new()
+    {
+        ["position"] = Vector(value.Position),
+        ["rotation"] = Quaternion(value.Rotation),
+        ["rotationDegrees"] = Vector(BoneOffset.ToEuler(value.Rotation)),
+        ["scale"] = Vector(value.Scale),
+    };
+
+    private static JsonObject Difference(MotionTransform a, MotionTransform b) => new()
+    {
+        ["position"] = Round(Vector3.Distance(a.Position, b.Position)),
+        ["angleDegrees"] = Round(Angle(a.Rotation, b.Rotation)),
+        ["scale"] = Round(Vector3.Distance(a.Scale, b.Scale)),
+    };
+
+    /// <summary>The angle between two rotations in degrees, q and -q being the same.</summary>
+    private static float Angle(System.Numerics.Quaternion a, System.Numerics.Quaternion b)
+    {
+        var dot = MathF.Abs(System.Numerics.Quaternion.Dot(System.Numerics.Quaternion.Normalize(a), System.Numerics.Quaternion.Normalize(b)));
+        return 2 * MathF.Acos(Math.Clamp(dot, 0f, 1f)) * 180f / MathF.PI;
     }
 
     private unsafe JsonNode Skeleton(JsonObject arguments)

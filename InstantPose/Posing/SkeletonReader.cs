@@ -49,10 +49,11 @@ internal static unsafe class SkeletonReader
                         parents[b] = havok->ParentIndices[b];
                     }
                     var built = PartialSkeleton.Build(i, new PartialIdentity(resourceId, (nint)havok, boneCount), FileName(handle), names, parents,
-                        partial->ConnectedParentBoneIndex, partial->ConnectedBoneIndex);
+                        partial->ConnectedParentBoneIndex, partial->ConnectedBoneIndex, ReferencePose(havok, boneCount));
                     model.Set(built);
                     changed = true;
-                    changes.Add($"{owner} partial {i}: resource {built.IdText} {built.FileName}, {boneCount} bones");
+                    changes.Add($"{owner} partial {i}: resource {built.IdText} {built.FileName}, {boneCount} bones, "
+                        + (built.Description != null ? "reference pose read" : "no reference pose"));
                     break;
                 }
                 case PartialChange.Clear:
@@ -86,6 +87,23 @@ internal static unsafe class SkeletonReader
         count = model->Length;
         return model->Data;
     }
+
+    /// <summary>
+    /// The skeleton's reference (bind) pose in local space, as Instant Edit's <c>AnimationSkeleton.Describe</c> reads
+    /// <c>hkaSkeleton.ReferencePose</c>; null when it can't be read or its length isn't the bone count.
+    /// </summary>
+    private static MotionTransform[]? ReferencePose(hkaSkeleton* havok, int boneCount)
+    {
+        var pose = havok->ReferencePose;
+        if (pose.Data == null || pose.Length != boneCount)
+            return null;
+        var reference = new MotionTransform[boneCount];
+        for (var b = 0; b < boneCount; b++)
+            reference[b] = Transform(pose.Data[b]);
+        return reference;
+    }
+
+    public static MotionTransform Transform(in hkQsTransformf transform) => new(Position(transform), Rotation(transform), Scale(transform));
 
     public static Vector3 Position(in hkQsTransformf transform) => new(transform.Translation.X, transform.Translation.Y, transform.Translation.Z);
 

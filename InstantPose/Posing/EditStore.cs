@@ -1,7 +1,13 @@
 namespace InstantPose.Posing;
 
 /// <summary>Which bone an edit belongs to: the actor's object index, the skeleton slot, the partial and the bone's name.</summary>
-internal readonly record struct BoneKey(int ObjectIndex, SkeletonSlot Slot, int Partial, string Bone);
+internal readonly record struct BoneKey(int ObjectIndex, SkeletonSlot Slot, int Partial, string Bone)
+{
+    public PartialKey PartialKey => new(ObjectIndex, Slot, Partial);
+}
+
+/// <summary>One partial skeleton of one actor: the object index, the skeleton slot and the partial's index.</summary>
+internal readonly record struct PartialKey(int ObjectIndex, SkeletonSlot Slot, int Partial);
 
 /// <summary>One stored edit.</summary>
 internal readonly record struct BoneEdit(BoneKey Key, BoneOffset Offset);
@@ -71,18 +77,74 @@ internal sealed class EditStore
     }
 
     /// <summary>Drops every edit of the actor at <paramref name="objectIndex"/>; the number dropped.</summary>
-    public int ClearActor(int objectIndex)
+    public int ClearActor(int objectIndex) => ClearActor(objectIndex, _ => true);
+
+    /// <summary>Drops the edits of the actor at <paramref name="objectIndex"/> that <paramref name="which"/> picks; the number dropped.</summary>
+    public int ClearActor(int objectIndex, Func<BoneKey, bool> which)
     {
         lock (gate)
         {
             var removed = 0;
-            foreach (var key in edits.Keys.Where(key => key.ObjectIndex == objectIndex).ToArray())
+            foreach (var key in edits.Keys.Where(key => key.ObjectIndex == objectIndex && which(key)).ToArray())
                 removed += edits.Remove(key) ? 1 : 0;
             if (removed > 0)
                 Publish();
             return removed;
         }
     }
+
+    /// <summary>
+    /// Replaces every edit of <paramref name="partial"/> with <paramref name="offsets"/> (bone name and offset; identity
+    /// offsets are left out) in one step, so the writer never sees half of it. False, changing nothing, when an offset is
+    /// invalid or a key unusable.
+    /// </summary>
+    public bool ReplacePartial(PartialKey partial, IReadOnlyList<(string Bone, BoneOffset Offset)> offsets)
+    {
+        if (!IsUsable(partial))
+            return false;
+        foreach (var (bone, offset) in offsets)
+            if (!offset.IsValid || string.IsNullOrEmpty(bone))
+                return false;
+        lock (gate)
+        {
+            foreach (var key in edits.Keys.Where(key => key.PartialKey == partial).ToArray())
+                edits.Remove(key);
+            foreach (var (bone, offset) in offsets)
+                if (!offset.IsIdentity)
+                    edits[new BoneKey(partial.ObjectIndex, partial.Slot, partial.Partial, bone)] = offset;
+            Publish();
+        }
+        return true;
+    }
+
+    /// <summary>Puts the actor's edits back as they were in <paramref name="snapshot"/>, an earlier <see cref="Snapshot"/>; other actors keep theirs.</summary>
+    public void RestoreActor(int objectIndex, BoneEdit[] snapshot)
+    {
+        lock (gate)
+        {
+            foreach (var key in edits.Keys.Where(key => key.ObjectIndex == objectIndex).ToArray())
+                edits.Remove(key);
+            foreach (var edit in ActorEdits(snapshot, objectIndex))
+                edits[edit.Key] = edit.Offset;
+            Publish();
+        }
+    }
+
+    /// <summary>The actor's edits in <paramref name="snapshot"/>, which is ordered by actor first.</summary>
+    public static ReadOnlySpan<BoneEdit> ActorEdits(BoneEdit[] snapshot, int objectIndex)
+    {
+        var start = 0;
+        while (start < snapshot.Length && snapshot[start].Key.ObjectIndex < objectIndex)
+            start++;
+        var end = start;
+        while (end < snapshot.Length && snapshot[end].Key.ObjectIndex == objectIndex)
+            end++;
+        return snapshot.AsSpan(start, end - start);
+    }
+
+    /// <summary>Whether two snapshots hold the same edits for the actor.</summary>
+    public static bool SameActor(BoneEdit[] a, BoneEdit[] b, int objectIndex) =>
+        ActorEdits(a, objectIndex).SequenceEqual(ActorEdits(b, objectIndex));
 
     public int ClearAll()
     {
@@ -95,8 +157,9 @@ internal sealed class EditStore
         }
     }
 
-    public static bool IsUsable(BoneKey key) =>
-        !string.IsNullOrEmpty(key.Bone) && Enum.IsDefined(key.Slot) && key.Partial >= 0 && key.ObjectIndex >= 0;
+    public static bool IsUsable(BoneKey key) => !string.IsNullOrEmpty(key.Bone) && IsUsable(key.PartialKey);
+
+    public static bool IsUsable(PartialKey key) => Enum.IsDefined(key.Slot) && key.Partial >= 0 && key.ObjectIndex >= 0;
 
     private void Publish()
     {

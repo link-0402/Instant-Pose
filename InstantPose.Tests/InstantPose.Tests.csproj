@@ -24,6 +24,16 @@
     <Compile Include="..\InstantPose\Posing\EditStore.cs" Link="Plugin\EditStore.cs" />
     <Compile Include="..\InstantPose\Posing\PhysicsSite.cs" Link="Plugin\PhysicsSite.cs" />
     <Compile Include="..\InstantPose\Posing\SampleRing.cs" Link="Plugin\SampleRing.cs" />
+    <Compile Include="..\InstantPose\Posing\MotionTransform.cs" Link="Plugin\MotionTransform.cs" />
+    <Compile Include="..\InstantPose\Posing\MotionMath.cs" Link="Plugin\MotionMath.cs" />
+    <Compile Include="..\InstantPose\Posing\SkeletonDescription.cs" Link="Plugin\SkeletonDescription.cs" />
+    <Compile Include="..\InstantPose\Posing\BoneNames.cs" Link="Plugin\BoneNames.cs" />
+    <Compile Include="..\InstantPose\Posing\OffsetConverter.cs" Link="Plugin\OffsetConverter.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseCaptures.cs" Link="Plugin\PoseCaptures.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseHistory.cs" Link="Plugin\PoseHistory.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseGestures.cs" Link="Plugin\PoseGestures.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseTargets.cs" Link="Plugin\PoseTargets.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseSelection.cs" Link="Plugin\PoseSelection.cs" />
   </ItemGroup>
 
 </Project>

@@ -13,15 +13,24 @@ namespace InstantPose.Posing;
 /// baseline. Adapted from Brio's <c>SkeletonService.BeginSkeletonUpdate</c>, <c>ApplySnapshot</c> and
 /// <c>ReparentPartials</c>. Each pose is fetched again with <c>GetHavokPose(0)</c> and checked against the identity the
 /// tracker read this tick; an actor whose draw object or skeleton changed since then is skipped for the frame.
-/// Framework thread only (a call from any other thread is counted and skipped).
+/// For every partial with edits or watched in <see cref="PoseCaptures"/>, the model-space pose is copied out just
+/// before the partial's edits (the base pose) and again after the actor's writes (the final pose); nothing is read for
+/// the other partials. Framework thread only (a call from any other thread is counted and skipped).
 /// </summary>
-internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store)
+internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, PoseCaptures captures)
 {
     public const int ProbeSamples = 60;
 
+    private static readonly SkeletonSlot[] AllSlots = Enum.GetValues<SkeletonSlot>();
     private static readonly Comparison<(int Index, BoneOffset Offset)> ByIndex = (a, b) => a.Index.CompareTo(b.Index);
 
     private readonly List<(int Index, BoneOffset Offset)> partialEdits = [];
+
+    /// <summary>This frame's actors: each one's object index and its run in the edit snapshot, empty for one only watched.</summary>
+    private readonly List<(int ObjectIndex, int Start, int End)> visits = [];
+
+    /// <summary>The partials of the slot being written whose base pose was copied, waiting for their final pose.</summary>
+    private readonly List<PoseCapture> pending = [];
 
     /// <summary>Frames the writer ran in GPose.</summary>
     public long Frames { get; private set; }
@@ -68,15 +77,16 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store)
             return;
         }
         Frames++;
+        captures.Frame = Frames;
         LastFrameActors = 0;
         LastFrameBones = 0;
 
         var probe = Probe;
-        Vector3 beforePosition = default, beforeScale = default;
-        var beforeRotation = Quaternion.Identity;
-        var probed = probe.HasValue && ReadBone(probe.Value, out beforePosition, out beforeRotation, out beforeScale);
+        var before = MotionTransform.Identity;
+        var probed = probe.HasValue && ReadLive(probe.Value, out before);
 
         var edits = store.Snapshot;
+        visits.Clear();
         var start = 0;
         while (start < edits.Length)
         {
@@ -84,23 +94,41 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store)
             var objectIndex = edits[start].Key.ObjectIndex;
             while (end < edits.Length && edits[end].Key.ObjectIndex == objectIndex)
                 end++;
+            visits.Add((objectIndex, start, end));
+            start = end;
+        }
+        if (captures.Watched.Count > 0)
+        {
+            foreach (var key in captures.Watched)
+                if (!Visiting(key.ObjectIndex))
+                    visits.Add((key.ObjectIndex, 0, 0));
+        }
+
+        foreach (var (objectIndex, first, last) in visits)
+        {
+            var edited = last > first;
             var actor = tracker.Find(objectIndex);
             var character = actor != null ? tracker.Validate(actor) : null;
-            if (character == null || !WriteActor(actor!, character, edits, start, end))
-                SkippedActors++;
-            else
+            if (character == null || !WriteActor(actor!, character, edits, first, last))
+            {
+                if (edited)
+                    SkippedActors++;
+            }
+            else if (edited)
             {
                 ActorsWritten++;
                 LastFrameActors++;
             }
-            start = end;
         }
 
-        if (probed && ReadBone(probe!.Value, out var afterPosition, out var afterRotation, out var afterScale))
-            ProbeRing.Add(new ProbeSample(Frames, beforePosition, beforeRotation, beforeScale, afterPosition, afterRotation, afterScale));
+        if (probed && ReadLive(probe!.Value, out var after))
+            ProbeRing.Add(new ProbeSample(Frames, before.Position, before.Rotation, before.Scale, after.Position, after.Rotation, after.Scale));
     }
 
-    /// <summary>Writes one actor's edits, slot by slot. False when a slot changed since the tick and the actor was skipped.</summary>
+    /// <summary>
+    /// Writes one actor's edits and copies out its captured partials, slot by slot. False when an edited slot changed
+    /// since the tick and the actor was skipped.
+    /// </summary>
     private bool WriteActor(ActorPose actor, Character* character, BoneEdit[] edits, int start, int end)
     {
         // Check every edited slot first, so an actor half-way through a redraw is left alone as a whole.
@@ -117,67 +145,118 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store)
                 return false;
         }
 
-        var slotStart = start;
-        while (slotStart < end)
+        // Edits are ordered by slot, as the slots are listed.
+        var slotEnd = start;
+        foreach (var slotKind in AllSlots)
         {
-            var slotEnd = slotStart;
-            var slotKind = edits[slotStart].Key.Slot;
+            var slotStart = slotEnd;
             while (slotEnd < end && edits[slotEnd].Key.Slot == slotKind)
                 slotEnd++;
+            var edited = slotEnd > slotStart;
+            if (!edited && !captures.IsWatched(actor.ObjectIndex, slotKind))
+                continue;
             var slot = actor.Slots[(int)slotKind];
             var chara = ActorPose.ResolveSlot(character, slotKind);
             if (chara == null)
             {
                 AbsentSlotEdits += slotEnd - slotStart;
+                continue;
             }
-            else
-            {
-                WriteSlot(slot, chara->Skeleton, edits, slotStart, slotEnd);
-                Reparent(slot, chara->Skeleton);
-            }
-            slotStart = slotEnd;
+            // A slot that is only watched wasn't checked above: one that changed since the tick is just not read.
+            if (!edited && ((nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null))
+                continue;
+            WriteSlot(actor.ObjectIndex, slot, chara->Skeleton, edits, slotStart, slotEnd);
         }
         return true;
     }
 
-    private void WriteSlot(SlotSkeleton slot, RenderSkeleton* render, BoneEdit[] edits, int start, int end)
+    /// <summary>
+    /// Writes one slot's edits partial by partial, copying each edited or watched partial's base pose just before its
+    /// edits, then sets the partial roots on the body (when anything was written) and copies the final poses.
+    /// </summary>
+    private void WriteSlot(int objectIndex, SlotSkeleton slot, RenderSkeleton* render, BoneEdit[] edits, int start, int end)
     {
         var partialCount = SkeletonReader.PartialCount(render);
-        var partialStart = start;
-        while (partialStart < end)
+        pending.Clear();
+        var i = start;
+        for (var p = 0; p < partialCount; p++)
         {
-            var partialEnd = partialStart;
-            var partialIndex = edits[partialStart].Key.Partial;
-            while (partialEnd < end && edits[partialEnd].Key.Partial == partialIndex)
-                partialEnd++;
-            var known = slot.Model.Partial(partialIndex);
-            var pose = partialIndex < partialCount ? LivePose(render, known) : null;
+            var runStart = i;
+            while (i < end && edits[i].Key.Partial == p)
+                i++;
+            var key = new PartialKey(objectIndex, slot.Slot, p);
+            if (runStart == i && !captures.IsWatched(key))
+                continue;
+            var known = slot.Model.Partial(p);
+            var pose = LivePose(render, known);
             if (pose == null)
             {
-                SkippedPartials++;
-                partialStart = partialEnd;
+                if (i > runStart)
+                    SkippedPartials++;
                 continue;
             }
-
-            // Parents before children, as Brio walks bones in index order, so a parent's change reaches the child first.
-            partialEdits.Clear();
-            for (var i = partialStart; i < partialEnd; i++)
-            {
-                var index = known!.IndexOf(edits[i].Key.Bone);
-                if (index < 0)
-                    MissingBones++;
-                else
-                    partialEdits.Add((index, edits[i].Offset));
-            }
-            partialEdits.Sort(ByIndex);
-            foreach (var (index, offset) in partialEdits)
-            {
-                Apply(pose, index, offset);
-                BonesWritten++;
-                LastFrameBones++;
-            }
-            partialStart = partialEnd;
+            var capture = captures.For(key, known!);
+            if (Copy(pose, capture.Base))
+                pending.Add(capture);
+            if (i > runStart)
+                WritePartial(pose, known!, edits, runStart, i);
         }
+        // Edits on partials the skeleton doesn't have now, one count per partial.
+        while (i < end)
+        {
+            var partial = edits[i].Key.Partial;
+            while (i < end && edits[i].Key.Partial == partial)
+                i++;
+            SkippedPartials++;
+        }
+        if (end > start)
+            Reparent(slot, render);
+        foreach (var capture in pending)
+        {
+            var pose = LivePose(render, capture.Partial);
+            if (pose != null && Copy(pose, capture.Final))
+                capture.Frame = Frames;
+        }
+    }
+
+    private void WritePartial(hkaPose* pose, PartialSkeleton known, BoneEdit[] edits, int start, int end)
+    {
+        // Parents before children, as Brio walks bones in index order, so a parent's change reaches the child first.
+        partialEdits.Clear();
+        for (var i = start; i < end; i++)
+        {
+            var index = known.IndexOf(edits[i].Key.Bone);
+            if (index < 0)
+                MissingBones++;
+            else
+                partialEdits.Add((index, edits[i].Offset));
+        }
+        partialEdits.Sort(ByIndex);
+        foreach (var (index, offset) in partialEdits)
+        {
+            Apply(pose, index, offset);
+            BonesWritten++;
+            LastFrameBones++;
+        }
+    }
+
+    /// <summary>Copies the pose's model-space transforms into <paramref name="into"/>; false when they can't be read or the count differs.</summary>
+    private static bool Copy(hkaPose* pose, MotionTransform[] into)
+    {
+        var model = SkeletonReader.ModelSpace(pose, out var count);
+        if (model == null || count != into.Length)
+            return false;
+        for (var b = 0; b < count; b++)
+            into[b] = SkeletonReader.Transform(model[b]);
+        return true;
+    }
+
+    private bool Visiting(int objectIndex)
+    {
+        foreach (var visit in visits)
+            if (visit.ObjectIndex == objectIndex)
+                return true;
+        return false;
     }
 
     /// <summary>
@@ -260,12 +339,10 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store)
         return pose;
     }
 
-    /// <summary>A bone's model-space transform right now, through the same checks as the writes.</summary>
-    private bool ReadBone(BoneKey key, out Vector3 position, out Quaternion rotation, out Vector3 scale)
+    /// <summary>A bone's model-space transform right now, through the same checks as the writes. Framework thread only.</summary>
+    public bool ReadLive(BoneKey key, out MotionTransform transform)
     {
-        position = default;
-        rotation = Quaternion.Identity;
-        scale = default;
+        transform = MotionTransform.Identity;
         var actor = tracker.Find(key.ObjectIndex);
         var character = actor != null ? tracker.Validate(actor) : null;
         if (character == null)
@@ -285,9 +362,7 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store)
         var model = SkeletonReader.ModelSpace(pose, out var count);
         if (model == null || index >= count)
             return false;
-        position = SkeletonReader.Position(model[index]);
-        rotation = SkeletonReader.Rotation(model[index]);
-        scale = SkeletonReader.Scale(model[index]);
+        transform = SkeletonReader.Transform(model[index]);
         return true;
     }
 }
