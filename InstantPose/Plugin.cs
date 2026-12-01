@@ -27,6 +27,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ISigScanner scanner;
     private readonly IGameInteropProvider interop;
     private readonly IPluginLog log;
+    private readonly IGameGui gameGui;
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
     private readonly Configuration configuration;
@@ -36,12 +37,14 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CancellationTokenSource stop = new();
     private PoseSession? session;
     private PoseEditor? editor;
+    private ImportPreview? import;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
-        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures)
+        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui)
     {
+        this.gameGui = gameGui;
         this.pluginInterface = pluginInterface;
         this.commands = commands;
         this.framework = framework;
@@ -72,6 +75,9 @@ public sealed class Plugin : IDalamudPlugin
         disposed = true;
         stop.Cancel();
         bridgeTools?.Dispose();
+        if (import != null)
+            framework.Update -= import.Tick;
+        import?.Dispose();
         editor?.Dispose();
         session?.Dispose();
         keys.Dispose();
@@ -90,10 +96,13 @@ public sealed class Plugin : IDalamudPlugin
         {
             session = new PoseSession(framework, clientState, objects, scanner, interop, log);
             editor = new PoseEditor(session, configuration, () => pluginInterface.SavePluginConfig(configuration));
+            import = new ImportPreview(session, editor, configuration, () => pluginInterface.SavePluginConfig(configuration), () => gameGui.GameUiHidden, log);
+            framework.Update += import.Tick;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import);
             windowSystem.AddWindow(overlay);
+            posingWindow.Import = import;
             posingWindow.Editor = editor;
         }
         catch (Exception error)
@@ -101,6 +110,11 @@ public sealed class Plugin : IDalamudPlugin
             log.Error(error, "The posing core did not start.");
             posingWindow.StartError = $"The posing core did not start: {error.Message}";
             posingWindow.Editor = null;
+            posingWindow.Import = null;
+            if (import != null)
+                framework.Update -= import.Tick;
+            import?.Dispose();
+            import = null;
             editor = null;
             session?.Dispose();
             session = null;

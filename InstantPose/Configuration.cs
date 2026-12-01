@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Configuration;
+using InstantPose.Posing;
 using InstantPose.Windows;
 
 namespace InstantPose;
@@ -42,4 +43,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The hotkeys by action (Brio's <c>InputManagerConfiguration.KeyBindings</c>); an action missing here takes its default.</summary>
     public Dictionary<HotkeyAction, HotkeyBinding> Hotkeys { get; set; } = new(Windows.Hotkeys.Defaults);
+
+    /// <summary>The last pose import's options (p2-map section 4): the next import starts with them.</summary>
+    public ImportOptions ImportOptions { get; set; } = new();
+
+    /// <summary>The folder a pose file was last opened from or saved to; null before the first.</summary>
+    public string? PoseFolder { get; set; }
 }

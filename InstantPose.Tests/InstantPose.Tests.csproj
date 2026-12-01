@@ -61,6 +61,10 @@
     <Compile Include="..\InstantPose\Posing\SlotChoice.cs" Link="Plugin\SlotChoice.cs" />
     <Compile Include="..\InstantPose\Windows\DotOffsets.cs" Link="Plugin\DotOffsets.cs" />
     <Compile Include="..\InstantPose\Windows\Hotkeys.cs" Link="Plugin\Hotkeys.cs" />
+    <Compile Include="..\InstantPose\Posing\AnamnesisBoneNames.cs" Link="Plugin\AnamnesisBoneNames.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseFiles.cs" Link="Plugin\PoseFiles.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseImport.cs" Link="Plugin\PoseImport.cs" />
+    <Compile Include="..\InstantPose\Posing\ImportChoice.cs" Link="Plugin\ImportChoice.cs" />
   </ItemGroup>
 
   <!-- Brio's categories, under the name the plugin embeds them by: BoneCategories.Load reads the compiling assembly's. -->

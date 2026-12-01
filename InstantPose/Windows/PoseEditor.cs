@@ -357,10 +357,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 if (body.FirstVisible(name) is { } bone && bone.PartialIndex != PrimaryBone.PartialIndex)
                     SpansPartials = true;
 
-        // The watches move with the primary bone and the actor, but not under a gesture: one may be what the gesture stands on.
+        // The watches move with the primary bone and the actor, but not under a gesture or a group (an import's preview): one may be
+        // what it stands on.
         PartialKey? want = PrimaryBone != null ? new PartialKey(ActorIndex, Slot, PrimaryBone.PartialIndex) : null;
         PartialKey? wantBody = actor != null ? new PartialKey(ActorIndex, SkeletonSlot.Body, 0) : null;
-        if (session.Gestures.Active == null && (want != watching || wantBody != watchingBody))
+        if (session.Gestures.Active == null && session.Gestures.Group == null && (want != watching || wantBody != watchingBody))
         {
             Release();
             watching = want;
@@ -379,6 +380,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         released = true;
         // A gesture stands on a watch: they come off when the gesture finishes.
         if (session.Gestures.Active is { } active && (active.Key == watching || active.Key == watchingBody))
+            return;
+        if (session.Gestures.Group is { } group && group.Members.Any(member => member.Key == watching || member.Key == watchingBody))
             return;
         if (watching is { } key)
             session.Captures.Unwatch(key);
@@ -926,8 +929,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // ---- Resets and undo ----
 
-    /// <summary>Whether a reset or an undo can run: no gesture or model change under way and an actor chosen.</summary>
-    public bool CanChange => Actor != null && session.Gestures.Active == null && !ModelEditing;
+    /// <summary>
+    /// Whether a reset or an undo can run: no gesture or model change under way and an actor chosen. An import's preview doesn't stop
+    /// them: it yields to them (<see cref="PoseGestures.Yield"/>).
+    /// </summary>
+    public bool CanChange => Actor != null && session.Gestures.Active == null && session.Gestures.Group is null or { Yields: true } && !ModelEditing;
 
     /// <summary>Drops the selected bones' edits, one undo step.</summary>
     public int ResetBones()
@@ -1004,7 +1010,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         // A bone field still being typed in ends first, as its own undo step.
         if (FieldEditing)
             FieldEnd();
-        if (ModelEditing || !CanChange || !session.GPose.IsGPosing)
+        // An import's preview is cancelled first: the change's undo step mustn't land inside it.
+        if (ModelEditing || !CanChange || !session.GPose.IsGPosing || !session.Gestures.Yield())
             return false;
         modelBefore = session.Transforms.Get(ActorIndex);
         ModelEditing = true;
@@ -1033,7 +1040,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>Puts the actor back where the game had it before its first model change (Brio's <c>ResetTransform</c>), one undo step.</summary>
     public bool ModelReset()
     {
-        if (!CanChange || session.Transforms.Get(ActorIndex) is not { } before)
+        if (!CanChange || session.Transforms.Get(ActorIndex) is not { } before || !session.Gestures.Yield())
             return false;
         session.Transforms.Reset(ActorIndex);
         session.History.PushModel(ActorIndex, before, null);

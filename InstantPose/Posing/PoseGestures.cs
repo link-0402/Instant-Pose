@@ -59,34 +59,100 @@ internal sealed class PoseGesture(PartialKey key, GestureMode mode, PartialSkele
 }
 
 /// <summary>
+/// One gesture on several partials of one actor (a pose import: the body, the face, the hair), each member updated with its own
+/// target, ended as one undo step that holds the whole actor's edits. <see cref="Yields"/> marks a preview: another tool starting
+/// cancels it rather than waiting for it.
+/// </summary>
+internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseGesture[] members, bool yields)
+{
+    public int ObjectIndex { get; } = objectIndex;
+
+    /// <summary>The edit store's snapshot when the group began: what <see cref="PoseGestures.CancelGroup"/> puts back.</summary>
+    public BoneEdit[] StartEdits { get; } = startEdits;
+
+    /// <summary>One gesture per partial, in the order the keys were given.</summary>
+    public IReadOnlyList<PoseGesture> Members { get; } = members;
+
+    /// <summary>Whether another gesture, an undo, a redo or a reset cancels the group (a live preview) instead of being refused.</summary>
+    public bool Yields { get; } = yields;
+
+    public PoseGesture? Member(PartialKey key)
+    {
+        foreach (var member in Members)
+            if (member.Key == key)
+                return member;
+        return null;
+    }
+}
+
+/// <summary>
 /// Edits as gestures. A drag, a ball turn or a typed value begins on one partial, sends its change as often as it likes
 /// (the whole change since the gesture began, built with <see cref="PoseTargets"/> on the pose it is handed, see
 /// <see cref="GestureMode"/>), and ends with one undo step. Each update turns the target into the partial's whole offset
 /// set against the newest base pose (p1-map section 1), so the result depends only on the aim and doesn't drift. Bones
 /// the change leaves exactly as they were keep their offsets from the gesture's start, bit for bit; only the changed
-/// bones are converted. Framework thread only. No game access: the offline tests compile this file.
+/// bones are converted. A group gesture (<see cref="BeginGroup"/>) does the same on several partials of one actor at once
+/// and ends as one undo step; one that yields (a pose import's preview) is cancelled by whatever begins next, the central
+/// check every tool passes through (<see cref="Yield"/>). Framework thread only. No game access: the offline tests compile
+/// this file.
 /// </summary>
 internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCaptures captures)
 {
+    // The writer frame in which the edits last changed outside an update (a cancel, an undo, a reset): that frame's final
+    // poses still show the edits from before, so a gesture beginning in it builds its start from the base pose instead.
+    private long restoredFrame = -1;
+
+    /// <summary>The single-partial gesture under way, or null (a group gesture is <see cref="Group"/>).</summary>
     public PoseGesture? Active { get; private set; }
+
+    /// <summary>The group gesture under way, or null.</summary>
+    public GestureGroup? Group { get; private set; }
 
     /// <summary>The gesture that began last, active or ended, so its target can still be read.</summary>
     public PoseGesture? Last { get; private set; }
 
     /// <summary>
     /// Begins a gesture on a partial captured in the writer's latest frame (watch it a frame ahead). The partial stays
-    /// watched while the gesture lasts, so it is still captured when an update leaves it no offsets. False when a gesture
-    /// is active, the partial has no fresh capture, or its bones don't come after their parents.
+    /// watched while the gesture lasts, so it is still captured when an update leaves it no offsets. A group that yields is
+    /// cancelled first. False when a gesture or a group that doesn't yield is under way, the partial has no fresh capture,
+    /// or its bones don't come after their parents.
     /// </summary>
     public bool Begin(PartialKey key, GestureMode mode = GestureMode.Current)
     {
-        if (Active != null)
+        if (Active != null || !Yield())
             return false;
-        var capture = captures.Latest(key);
-        if (capture == null || capture.Partial.Bones.Length == 0 || !OffsetConverter.Fits(capture.Partial))
+        if (Start(key, mode, store.Snapshot) is not { } gesture)
+            return false;
+        Active = Last = gesture;
+        return true;
+    }
+
+    /// <summary>
+    /// Begins one gesture on several partials of one actor, every one captured in the writer's latest frame; <paramref name="yields"/>
+    /// makes it a preview that any other tool cancels. All or nothing: false, beginning none, when a gesture or a group is under way
+    /// (a group that yields is cancelled first), the keys are empty, repeat or span actors, or any partial has no fresh capture or
+    /// doesn't fit. Its members update with <see cref="Update(PartialKey, Func{MotionTransform[], MotionTransform[]})"/>.
+    /// </summary>
+    public bool BeginGroup(IReadOnlyList<PartialKey> keys, bool yields = false, GestureMode mode = GestureMode.Current)
+    {
+        if (Active != null || !Yield() || keys.Count == 0 || keys.Distinct().Count() != keys.Count || keys.Any(key => key.ObjectIndex != keys[0].ObjectIndex))
             return false;
         var edits = store.Snapshot;
-        Active = Last = new PoseGesture(key, mode, capture.Partial, [.. capture.Final], edits, Offsets(edits, key, capture.Partial), captures.Watch(key));
+        var members = new PoseGesture[keys.Count];
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (Start(keys[i], mode, edits) is { } member)
+            {
+                members[i] = member;
+                continue;
+            }
+            // The watches the members before put on come off again.
+            for (var j = 0; j < i; j++)
+                Finish(members[j]);
+            return false;
+        }
+        Group = new GestureGroup(keys[0].ObjectIndex, edits, members, yields);
+        Last = members[0];
         return true;
     }
 
@@ -96,11 +162,20 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     /// the newest base pose. False, changing nothing, when no gesture is active, the change refuses or gives a pose that
     /// doesn't fit the partial or isn't finite, or the partial has no fresh capture or was rebuilt since the gesture began.
     /// </summary>
-    public bool Update(Func<MotionTransform[], MotionTransform[]?> change)
+    public bool Update(Func<MotionTransform[], MotionTransform[]?> change) => Active is { } gesture && Update(gesture, change);
+
+    /// <summary>
+    /// <see cref="Update(Func{MotionTransform[], MotionTransform[]})"/> for the gesture on <paramref name="key"/>: the group's member on
+    /// that partial, or the single gesture when it is on it. False when neither is.
+    /// </summary>
+    public bool Update(PartialKey key, Func<MotionTransform[], MotionTransform[]?> change)
     {
-        var gesture = Active;
-        if (gesture == null)
-            return false;
+        var gesture = Group?.Member(key) ?? (Active?.Key == key ? Active : null);
+        return gesture != null && Update(gesture, change);
+    }
+
+    private bool Update(PoseGesture gesture, Func<MotionTransform[], MotionTransform[]?> change)
+    {
         var capture = captures.Latest(gesture.Key);
         if (capture == null || capture.Partial != gesture.Partial)
             return false;
@@ -146,12 +221,19 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         var gesture = Active;
         if (gesture == null)
             return false;
+        Active = null;
         Finish(gesture);
-        var after = store.Snapshot;
-        if (EditStore.SameActor(gesture.StartEdits, after, gesture.Key.ObjectIndex))
+        return Push(gesture.Key.ObjectIndex, gesture.StartEdits);
+    }
+
+    /// <summary>Ends the group as one undo step. True when it changed the actor's edits and left one.</summary>
+    public bool EndGroup()
+    {
+        var group = Group;
+        if (group == null)
             return false;
-        history.Push(gesture.Key.ObjectIndex, gesture.StartEdits, after);
-        return true;
+        FinishGroup(group);
+        return Push(group.ObjectIndex, group.StartEdits);
     }
 
     /// <summary>Ends the gesture and puts the actor's edits back as they were when it began. False when none was active.</summary>
@@ -160,15 +242,60 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         var gesture = Active;
         if (gesture == null)
             return false;
+        Active = null;
         Finish(gesture);
-        store.RestoreActor(gesture.Key.ObjectIndex, gesture.StartEdits);
+        Restore(gesture.Key.ObjectIndex, gesture.StartEdits);
         return true;
     }
 
-    /// <summary>Undoes the actor's last step; nothing while a gesture is active.</summary>
-    public bool Undo(int objectIndex) => Active == null && history.Undo(objectIndex, store);
+    /// <summary>Ends the group and puts the actor's edits back as they were when it began. False when none was under way.</summary>
+    public bool CancelGroup()
+    {
+        var group = Group;
+        if (group == null)
+            return false;
+        FinishGroup(group);
+        Restore(group.ObjectIndex, group.StartEdits);
+        return true;
+    }
 
-    public bool Redo(int objectIndex) => Active == null && history.Redo(objectIndex, store);
+    /// <summary>
+    /// Makes way for another tool: cancels a group that yields. False while a group that doesn't yield is under way; true otherwise,
+    /// a single gesture included (whoever calls checks <see cref="Active"/> as before).
+    /// </summary>
+    public bool Yield()
+    {
+        if (Group is not { } group)
+            return true;
+        if (!group.Yields)
+            return false;
+        CancelGroup();
+        return true;
+    }
+
+    /// <summary>
+    /// Undoes the actor's last step; nothing while a gesture is active. With a preview open (a group that yields) the undo only
+    /// cancels the preview, which puts back the edits from before it.
+    /// </summary>
+    public bool Undo(int objectIndex)
+    {
+        if (Active != null)
+            return false;
+        if (Group is { Yields: true })
+            return CancelGroup();
+        if (Group != null || !history.Undo(objectIndex, store))
+            return false;
+        restoredFrame = captures.Frame;
+        return true;
+    }
+
+    public bool Redo(int objectIndex)
+    {
+        if (Active != null || !Yield() || !history.Redo(objectIndex, store))
+            return false;
+        restoredFrame = captures.Frame;
+        return true;
+    }
 
     /// <summary>
     /// Drops the actor's edits <paramref name="which"/> picks (a bone, the face, a partial or all of them, from
@@ -176,19 +303,22 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     /// </summary>
     public int Clear(int objectIndex, Func<BoneKey, bool> which)
     {
-        if (Active != null)
+        if (Active != null || !Yield())
             return 0;
         var before = store.Snapshot;
         var removed = store.ClearActor(objectIndex, which);
         if (removed > 0)
+        {
             history.Push(objectIndex, before, store.Snapshot);
+            restoredFrame = captures.Frame;
+        }
         return removed;
     }
 
     /// <summary>Drops every actor's edits, one undo step per actor. The number dropped; nothing while a gesture is active.</summary>
     public int ClearAll()
     {
-        if (Active != null)
+        if (Active != null || !Yield())
             return 0;
         var removed = 0;
         foreach (var objectIndex in store.Snapshot.Select(edit => edit.Key.ObjectIndex).Distinct().ToArray())
@@ -200,7 +330,12 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     public void Drop(int objectIndex)
     {
         if (Active is { } active && active.Key.ObjectIndex == objectIndex)
+        {
+            Active = null;
             Finish(active);
+        }
+        if (Group is { } group && group.ObjectIndex == objectIndex)
+            FinishGroup(group);
         if (Last?.Key.ObjectIndex == objectIndex)
             Last = null;
     }
@@ -208,13 +343,54 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     public void Reset()
     {
         if (Active is { } active)
+        {
+            Active = null;
             Finish(active);
+        }
+        if (Group is { } group)
+            FinishGroup(group);
         Last = null;
+    }
+
+    /// <summary>
+    /// A gesture on the partial, its start taken from the latest capture: the final pose, or, when the edits changed since that
+    /// frame's writes, the base pose with the offsets <paramref name="edits"/> holds now. Null without a fresh capture or a
+    /// partial that fits.
+    /// </summary>
+    private PoseGesture? Start(PartialKey key, GestureMode mode, BoneEdit[] edits)
+    {
+        var capture = captures.Latest(key);
+        if (capture == null || capture.Partial.Bones.Length == 0 || !OffsetConverter.Fits(capture.Partial))
+            return null;
+        var offsets = Offsets(edits, key, capture.Partial);
+        var start = restoredFrame == captures.Frame ? OffsetConverter.Placed(capture.Partial, capture.Base, offsets) : [.. capture.Final];
+        return new PoseGesture(key, mode, capture.Partial, start, edits, offsets, captures.Watch(key));
+    }
+
+    private bool Push(int objectIndex, BoneEdit[] before)
+    {
+        var after = store.Snapshot;
+        if (EditStore.SameActor(before, after, objectIndex))
+            return false;
+        history.Push(objectIndex, before, after);
+        return true;
+    }
+
+    private void Restore(int objectIndex, BoneEdit[] edits)
+    {
+        store.RestoreActor(objectIndex, edits);
+        restoredFrame = captures.Frame;
+    }
+
+    private void FinishGroup(GestureGroup group)
+    {
+        Group = null;
+        foreach (var member in group.Members)
+            Finish(member);
     }
 
     private void Finish(PoseGesture gesture)
     {
-        Active = null;
         if (gesture.Watching)
             captures.Unwatch(gesture.Key);
     }

@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
+using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Plugin.Services;
 using InstantPose.Camera;
 using InstantPose.Posing;
@@ -31,6 +32,8 @@ internal sealed class PosingWindow : ToolWindow
     private static readonly string LockGlyph = FontAwesomeIcon.Lock.ToIconString();
     private static readonly string[] HandSideNames = ["Left", "Right", "Both"];
     private static readonly string[] HandShapeNames = [.. HandShapes.Order.Select(id => HandShapes.BuiltIn[id].Name)];
+    private static readonly string[] ImportModeNames = ["All", "Body", "Face"];
+    private static readonly string[] ImportBoneNames = ["Whole pose", "Selected bones"];
 
     private readonly ShortcutKeys keys;
     private readonly ITextureProvider textures;
@@ -86,6 +89,13 @@ internal sealed class PosingWindow : ToolWindow
     // Escape went down while it closed a popup or cleared the selection: the window ignores it until it is let go.
     private bool escapeHeld;
 
+    // The pose file panel: shown in the right pane, its dialogs, the file it last described and why the last save failed.
+    private bool importShown;
+    private readonly FileDialogManager dialogs = new();
+    private PoseFile? fileShown;
+    private string fileText = string.Empty;
+    private string? exportProblem;
+
     // The settings: the dot offset's bone being typed.
     private string offsetBone = string.Empty;
     private string selectionText = string.Empty;
@@ -102,6 +112,29 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The posing core's editor, once it has started.</summary>
     public PoseEditor? Editor { get; set; }
+
+    /// <summary>The pose file panel's import and export, once the posing core has started.</summary>
+    public ImportPreview? Import { get; set; }
+
+    /// <summary>Opens the window on the Pose tab with the pose file panel shown (the Bridge tool).</summary>
+    public void ShowImport()
+    {
+        IsOpen = true;
+        tab = 0;
+        importShown = true;
+    }
+
+    /// <summary>Whether the right pane shows the pose file panel.</summary>
+    public bool ImportShown
+    {
+        get => importShown;
+        set
+        {
+            if (!value && importShown)
+                Import?.Close();
+            importShown = value;
+        }
+    }
 
     /// <summary>Why the posing core didn't start, if it didn't.</summary>
     public string? StartError { get; set; }
@@ -131,12 +164,15 @@ internal sealed class PosingWindow : ToolWindow
         Editor?.BallEnd();
         // A gizmo drag the window's closing stops drawing ends too, as Instant Edit's EndGizmo ends one.
         Editor?.GizmoEnd();
+        // An import's preview ends with the window, the pose put back.
+        Import?.Close();
         Editor?.Release();
     }
 
     protected override void DrawContent()
     {
         DrawWindow();
+        dialogs.Draw();
         // A field let go with none taken since (a Tab takes the next box, this frame or the next) ends its gesture, whatever drew.
         if (fieldRelease.Ends(ImGui.GetFrameCount()))
             Editor?.FieldEnd();
@@ -231,8 +267,13 @@ internal sealed class PosingWindow : ToolWindow
         // The wheel turns the ball; it mustn't scroll the panel too.
         if (ImGui.BeginChild("editor", Vector2.Zero, false, ballHovered || RotationBall.Dragging ? ImGuiWindowFlags.NoScrollWithMouse : ImGuiWindowFlags.None))
         {
-            DrawActorSection(editor);
-            DrawEditor(editor);
+            if (importShown && Import is { } import)
+                DrawImport(editor, import);
+            else
+            {
+                DrawActorSection(editor);
+                DrawEditor(editor);
+            }
         }
         ImGui.EndChild();
     }
@@ -302,6 +343,10 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.IconButton("hands", FontAwesomeIcon.HandPaper, "Hand shapes", editor.CanChange))
             ImGui.OpenPopup("hand-menu");
         DrawHandMenu(editor);
+        ImGui.SameLine();
+        if (Ui.IconButton("pose-file", FontAwesomeIcon.FileImport, importShown ? "Close the pose file panel" : "Import a pose file, or save the pose to one",
+                Import != null))
+            ImportShown = !importShown;
         if (editor.LastGesture is { } last)
         {
             ImGui.SameLine();
@@ -1005,6 +1050,9 @@ internal sealed class PosingWindow : ToolWindow
     /// </summary>
     private void HandleKeys(PoseEditor editor)
     {
+        // Clear selection's key, asked about while bones were selected, is the game's again once none is.
+        if (Hotkeys.Unasked(editor.HotkeyTable, editor.Selection.Count > 0) is { } unasked)
+            keys.Unask(unasked);
         if (!ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) || ImGui.GetIO().WantTextInput)
             return;
         keys.Claim();
@@ -1081,6 +1129,146 @@ internal sealed class PosingWindow : ToolWindow
         }
         if (changed && editor.ModelEditing)
             editor.ModelChange(new ActorTransform(actorPosition, BoneOffset.FromEuler(actorEuler), actorScale));
+    }
+
+    // ---- Pose files ----
+
+    /// <summary>
+    /// The pose file panel, in the right pane while it is open: a .pose file (Brio's, Ktisis's or Anamnesis's) picked and read, what to
+    /// know about it, the import's options (p2-map section 4) with the live preview they change, Apply and Cancel; then saving the
+    /// actor's pose to a file in Brio's shape. Options as Ktisis's import dialog (<c>Interface/Windows/Import/PoseImportDialog.cs</c>) and
+    /// Brio's importer buttons offer them.
+    /// </summary>
+    private void DrawImport(PoseEditor editor, ImportPreview import)
+    {
+        import.Seen();
+        Ui.SectionHeader("Pose file", import.Path is { } path ? Path.GetFileName(path) : null);
+        if (Ui.PrimaryButton("Open", FontAwesomeIcon.FolderOpen, !import.Loading))
+            dialogs.OpenFileDialog("Open a pose", "Pose files{.pose}", (ok, paths) =>
+            {
+                if (ok && paths.Count > 0)
+                    import.Load(paths[0]);
+            }, 1, import.Folder, false);
+        Ui.Tooltip("Pick a .pose file (Brio, Ktisis or Anamnesis). Its pose shows on the actor until you apply or cancel it.");
+        if (import.Loading)
+            Ui.Hint("Reading the file...");
+        else if (import.Error is { } error)
+            Ui.Banner("import-error", Severity.Error, error);
+        else if (import.File is { } file)
+        {
+            if (file != fileShown)
+            {
+                fileShown = file;
+                fileText = $"{file.Bones.Count} bones{(file.Tool.Length > 0 ? $", saved by {file.Tool}" : "")}";
+            }
+            Ui.Hint(fileText);
+        }
+        if (import.Plan is { } plan)
+            foreach (var note in plan.Notes)
+                Ui.HintWrapped(note);
+
+        if (import.Previewing)
+        {
+            if (Ui.PrimaryButton("Apply", FontAwesomeIcon.Check))
+                import.Apply();
+            Ui.Tooltip("Keeps the imported pose, as one undo step.");
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel##import-cancel"))
+                import.Cancel();
+            Ui.Tooltip("Puts the pose back as it was.");
+        }
+        else if (import.File != null && !import.Pending)
+        {
+            if (ImGui.Button("Preview again"))
+                import.Restart();
+            Ui.Tooltip("Shows the file's pose on the actor again, to apply or cancel.");
+        }
+        if (import.Message is { } message)
+            Ui.Hint(message);
+
+        ImGui.Spacing();
+        DrawImportOptions(editor, import);
+
+        ImGui.Spacing();
+        Ui.SectionHeader("Save", "The actor's pose as it shows now");
+        if (Ui.PrimaryButton("Save pose", FontAwesomeIcon.Save, !import.Previewing && !import.Pending))
+            dialogs.SaveFileDialog("Save the pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
+            {
+                if (ok)
+                    exportProblem = import.Export(file);
+            }, import.Folder, false);
+        Ui.Tooltip(import.Previewing || import.Pending ? "Apply or cancel the preview first." : "Saves the body, face and hair as Brio saves a pose, so Brio, Ktisis and Anamnesis open it.");
+        if (exportProblem != null)
+            Ui.Banner("export-error", Severity.Error, exportProblem);
+    }
+
+    /// <summary>The import's options; a change makes new options, which the preview takes at once.</summary>
+    private static void DrawImportOptions(PoseEditor editor, ImportPreview import)
+    {
+        Ui.SectionHeader("Import", "What the file gives the actor");
+        var options = import.Options;
+        var next = options;
+        bool rotation = options.Rotation, position = import.Plan?.Positions ?? options.Position ?? true, scale = options.Scale;
+        if (ImGui.Checkbox("Rotation", ref rotation))
+            next = next with { Rotation = rotation };
+        ImGui.SameLine();
+        if (ImGui.Checkbox("Position", ref position))
+            next = next with { Position = position };
+        Ui.Tooltip(options.Position == null
+            ? "Automatic: on unless the pose is from a different body shape."
+            : "Set by hand. The wand beside it goes back to automatic.");
+        if (options.Position != null)
+        {
+            ImGui.SameLine();
+            if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Automatic: on unless the pose is from a different body shape"))
+                next = next with { Position = null };
+        }
+        ImGui.SameLine();
+        if (ImGui.Checkbox("Scale", ref scale))
+            next = next with { Scale = scale };
+
+        var mode = (int)options.Mode;
+        Ui.Label("Parts", "The face is the face and the hair; the body is everything else.");
+        if (Ui.TabStrip("import-mode", ImportModeNames, ref mode))
+            next = next with { Mode = (ImportMode)mode };
+        var bones = options.SelectedBones ? 1 : 0;
+        Ui.Label("Bones", "The whole pose, or only the selected bones: a selected bone under one that isn't takes its pose relative to its parent.");
+        if (Ui.TabStrip("import-bones", ImportBoneNames, ref bones))
+            next = next with { SelectedBones = bones == 1 };
+        if (options.SelectedBones)
+        {
+            bool descendants = options.Descendants, anchors = options.Anchors;
+            if (ImGui.Checkbox("With the bones below them", ref descendants))
+                next = next with { Descendants = descendants };
+            if (ImGui.Checkbox("Anchor groups", ref anchors))
+                next = next with { Anchors = anchors };
+            Ui.Tooltip("The top bone of each selected group keeps its place and only turns.");
+        }
+        bool ears = options.ExcludeEars, guard = options.FaceGuard, onOpen = options.ApplyOnSelect;
+        if (ImGui.Checkbox("Leave out the ears", ref ears))
+            next = next with { ExcludeEars = ears };
+        if (ImGui.Checkbox("Face guard", ref guard))
+            next = next with { FaceGuard = guard };
+        Ui.Tooltip("When the file's face and the actor's are made differently (one has a Dawntrail face), the face and the head are left out.");
+        if (ImGui.CollapsingHeader("Categories##import-categories"))
+        {
+            Ui.Hint("Unticked categories are left out.");
+            foreach (var category in editor.Filter.Categories)
+            {
+                if (category.IsGroup || !editor.Filter.Offered(category))
+                    continue;
+                var on = !options.LeftOut.Contains(category.Id);
+                ImGui.PushID(category.Id);
+                if (ImGui.Checkbox(category.Name, ref on))
+                    next = next with { LeftOut = on ? [.. next.LeftOut.Where(id => id != category.Id)] : [.. next.LeftOut, category.Id] };
+                ImGui.PopID();
+            }
+        }
+        if (ImGui.Checkbox("Apply on open", ref onOpen))
+            next = next with { ApplyOnSelect = onOpen };
+        Ui.Tooltip("A file picked is applied at once, as one undo step, without the preview.");
+        if (next != options)
+            import.SetOptions(next);
     }
 
     // ---- Settings ----

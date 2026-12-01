@@ -45,6 +45,16 @@ internal static class ExtrasScenarios
         Assertions.Check(!Hotkeys.EscapeFires(rebound, true), "Clear selection on Ctrl+Escape: a plain Escape runs nothing");
         rebound[HotkeyAction.Undo] = new(Hotkeys.Escape);
         Assertions.Check(Hotkeys.EscapeFires(rebound, false), "another action on a plain Escape fires with nothing selected");
+
+        // Clear selection on a plain Q: asked about while bones were selected, its key goes back to the game once none is.
+        var onQ = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [HotkeyAction.ClearSelection] = new(0x51) };
+        var asked = new HashSet<int> { none };
+        Assertions.Check(Hotkeys.Unasked(onQ, true) == null && Hotkeys.Takes(0x51, asked, none), "with bones selected, Clear selection's plain Q is taken");
+        if (Hotkeys.Unasked(onQ, false) is { } unasked)
+            asked.Remove(Hotkeys.Modifiers(unasked.Ctrl, unasked.Shift, unasked.Alt));
+        Assertions.Check(!Hotkeys.Takes(0x51, asked, none), "with nothing selected, Clear selection's plain Q is the game's again");
+        var shared = new Dictionary<HotkeyAction, HotkeyBinding>(onQ) { [HotkeyAction.Undo] = new(0x51) };
+        Assertions.Check(Hotkeys.Unasked(shared, false) == null, "a key an earlier action runs (Undo on Q) stays taken");
     }
 
     static void TwinIkAims()

@@ -141,7 +141,12 @@ internal sealed class PosingOverlay : Window
         var hovered = dotBones[hover];
         ImGui.SetTooltip($"{BoneNames.Readable(hovered.Name)}\n{hovered.Name}" + (editor.IsLocked(hovered) ? "\nLocked" : string.Empty));
         if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        {
             editor.Click(hovered, keys.Ctrl, keys.Shift);
+            // The overlay takes no input, so to ImGui the click fell on nothing and the posing window lost the keyboard: it gets it
+            // back, so Escape and the hotkeys stay the window's rather than reaching the game.
+            window.BringToFront();
+        }
     }
 
     /// <summary>The shown bones of every partial, each with the nearest shown bone above it (a face's under the body's head).</summary>
@@ -282,7 +287,11 @@ internal sealed class PosingOverlay : Window
         if (editor.Drag != DragSource.Mouse)
             return;
         if (!dragging)
+        {
             editor.GizmoEnd();
+            // As after a dot's click: the drag's click fell on nothing, so the window takes the keyboard back.
+            window.BringToFront();
+        }
         else if (moved || matrix != shown)
             editor.GizmoStep(DotOffsets.Unshown(matrix, shift));
     }

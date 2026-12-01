@@ -70,6 +70,16 @@ internal sealed partial class ShortcutKeys : IDisposable
         taken.Clear();
     }
 
+    /// <summary>
+    /// Stops taking <paramref name="binding"/>'s key with its modifiers from the game, until a shortcut asks about it again (Clear
+    /// selection with nothing selected, <see cref="Hotkeys.Unasked"/>).
+    /// </summary>
+    public void Unask(HotkeyBinding binding)
+    {
+        if (binding.IsBound && watched.TryGetValue((VirtualKey)binding.Key, out var asked))
+            asked.Remove(Hotkeys.Modifiers(binding.Ctrl, binding.Shift, binding.Alt));
+    }
+
     /// <summary>Forgets released keys, once a frame.</summary>
     public void Refresh()
     {

@@ -113,6 +113,19 @@ internal static class Hotkeys
     public static bool EscapeFires(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table, bool selected) =>
         Match(table, Escape, false, false, false) is { } action && (action != HotkeyAction.ClearSelection || selected);
 
+    /// <summary>
+    /// The binding the window must stop taking from the game now: Clear selection's while no bone is <paramref name="selected"/> (and it is
+    /// the action its key and modifiers run), so its key, once asked about, goes back to the game until bones are selected again. Null when
+    /// none.
+    /// </summary>
+    public static HotkeyBinding? Unasked(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table, bool selected)
+    {
+        var binding = Of(table, HotkeyAction.ClearSelection);
+        return !selected && binding.IsBound && Match(table, binding.Key, binding.Ctrl, binding.Shift, binding.Alt) == HotkeyAction.ClearSelection
+            ? binding
+            : null;
+    }
+
     /// <summary>The modifiers held, as one number: Ctrl 1, Shift 2, Alt 4.</summary>
     public static int Modifiers(bool ctrl, bool shift, bool alt) => (ctrl ? 1 : 0) | (shift ? 2 : 0) | (alt ? 4 : 0);
 

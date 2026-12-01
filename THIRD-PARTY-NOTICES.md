@@ -82,6 +82,16 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   `InstantPose/Windows/PosingWindow.cs`, `InstantPose/Windows/PoseEditor.cs` (`Run`) and `InstantPose/Configuration.cs`.
 - `Game/Posing/BoneFilter.cs` and `Resources/Embedded/Data/BoneCategories.json` (the hair, ears and clothing categories): the bones
   the whole-pose mirror leaves to the game's physics, in `InstantPose/Posing/PoseMirror.cs` (`PhysicsDriven`).
+- `Files/PoseFile.cs` (`PoseData`, `PoseFile`, lines 78 to 157) and `Core/Transform.cs` (`CalculateDiff`): the fields a pose file keeps
+  (the weapon and prop slots, the model difference and absolute values, the legacy root transform, the metadata) and the shape
+  Instant Pose writes so Brio reads them, in `InstantPose/Posing/PoseFiles.cs` and `InstantPose/Windows/ImportPreview.cs` (`Export`).
+  `Capabilities/Posing/SkeletonPosingCapability.cs` (`ExportSkeletonPose`) and `Game/Posing/PoseImporter.cs`: partial roots other than
+  the skeleton's own left out of an export and an import, partials merged by name, in `InstantPose/Windows/ImportPreview.cs` and
+  `InstantPose/Posing/ImportChoice.cs`; `Capabilities/Actor/ActorAppearanceCapability.cs` (`GetPoseMetaData`): the model id, race and
+  sex, and face type written, in `InstantPose/Windows/ImportPreview.cs`.
+- `Files/Converters/AnamnesisBoneNameConverter.cs`: Anamnesis's bone names and the game's, applied to a file's bones on reading, in
+  `InstantPose/Posing/AnamnesisBoneNames.cs`. `Game/Posing/BoneCategories.cs` with the importer's default of leaving `ex` out: the
+  categories a pose import leaves out, in `InstantPose/Posing/ImportChoice.cs`.
 
 # Anamnesis
 
@@ -129,6 +139,13 @@ Paths are relative to its `Ktisis/` folder.
 - `Data/Config/Sections/PresetConfig.cs` and `Interface/Components/Config/PresetEditor.cs`: named presets kept in the
   configuration (a name to a set) with a small editor that deletes them, here naming categories rather than bones, in
   `InstantPose/Posing/BoneFilter.cs` (`CategoryPresets`), `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Editor/Posing/PosingManager.cs` (`ApplyPoseFile`, lines 225 to 295), `Editor/Posing/Data/PoseContainer.cs` (lines 130 to 224, a
+  selected bone under a parent left out takes its pose relative to that parent), `Common/Utility/PoseUtil.cs` (`EarBones`,
+  `BunnyEarBones`) and `Scene/Entities/Skeleton/EntityPose.cs` with `Data/Files/PoseFile.cs` (`HasDTFace`): the import's modes (the face as partials 1 and 2), selected bones with their
+  descendants and anchor groups, the ears left out and the face guard on `j_f_face`, in `InstantPose/Posing/ImportChoice.cs`.
+  `Interface/Windows/Import/PoseImportDialog.cs` and `Interface/KTK/PreviewNode.cs` (lines 165 to 300): the import's options and their
+  live preview, applied or cancelled, and applying on select (`ImportPoseApplyOnSelect`), in `InstantPose/Windows/PosingWindow.cs` and
+  `InstantPose/Windows/ImportPreview.cs`.
 
 # Instant Edit
 
@@ -183,6 +200,12 @@ its `Dalamud-Plugin/` folder.
 - `Services/Animations/Motion/HandRig.cs` and `HandShapes.cs` (without the saved shapes), with `MotionSide` from
   `Services/Animations/Motion/MotionLayer.cs`, in `InstantPose/Posing/HandRig.cs` and `InstantPose/Posing/HandShapes.cs`; the hand menu
   after `Ui/Timeline/HandShapePanel.cs` (hand, shape, Curl, Spread), in `InstantPose/Windows/PosingWindow.cs`.
+- `Services/Animations/Motion/PoseFiles.cs` (reading, `NameProblem`, `PathFor` and the atomic `Save`), in `InstantPose/Posing/PoseFiles.cs`,
+  extended with Brio's fields (above). `Services/Animations/Motion/PoseImport.cs` (`PoseImports.FromModel` with `FaceWithHips`,
+  `Positional`, `Away`, `Measures`; without `FromLocal`), with `MotionFixes.Twist` and `MotionHold.Body` inlined, and the
+  positions rule and hint of `Ui/Timeline/PoseKeyOptions.cs` (positions off for a pose from other proportions), in
+  `InstantPose/Posing/PoseImport.cs` and `InstantPose/Posing/ImportChoice.cs`. The file dialog's use (last folder, a read on a task
+  with cancel) after `Ui/Timeline/PoseBrowser.cs`, in `InstantPose/Windows/ImportPreview.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

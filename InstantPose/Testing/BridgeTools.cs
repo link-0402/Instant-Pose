@@ -34,12 +34,13 @@ internal sealed partial class BridgeTools : IDisposable
     private readonly PoseEditor editor;
     private readonly PosingWindow window;
     private readonly PosingOverlay overlay;
+    private readonly ImportPreview import;
     private readonly ICallGateProvider<string, string, string> invoke;
     private readonly ICallGateSubscriber<object> ready;
     private readonly Dictionary<string, Func<JsonObject, JsonNode?>> tools;
 
     public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, PoseSession session, PoseEditor editor, PosingWindow window,
-        PosingOverlay overlay)
+        PosingOverlay overlay, ImportPreview import)
     {
         this.pi = pi;
         this.framework = framework;
@@ -48,6 +49,7 @@ internal sealed partial class BridgeTools : IDisposable
         this.editor = editor;
         this.window = window;
         this.overlay = overlay;
+        this.import = import;
         tools = new Dictionary<string, Func<JsonObject, JsonNode?>>(StringComparer.Ordinal)
         {
             ["instantpose_state"] = arguments => framework.RunOnFrameworkThread(State).GetAwaiter().GetResult(),
@@ -56,6 +58,7 @@ internal sealed partial class BridgeTools : IDisposable
             // Waits for frames between its steps, so it hops to the framework thread itself.
             ["instantpose_pose"] = Pose,
             ["instantpose_ui"] = UiTool,
+            ["instantpose_file"] = FileTool,
         };
 
         invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
@@ -157,7 +160,14 @@ internal sealed partial class BridgeTools : IDisposable
               "use_offsets": { "type": "boolean", "description": "dot_offset: whether offsets apply at all." },
               "hotkey": { "type": "string", "enum": ["Undo", "Redo", "RedoAlternate", "GizmoTranslate", "GizmoRotate", "GizmoScale", "GizmoUniversal", "ToggleAxes", "ToggleOverlay", "ToggleIk", "CycleMirrorMode", "ClearSelection", "SelectParent"], "description": "hotkey_set, press: the action." },
               "key": { "type": "string", "description": "hotkey_set: a VirtualKey name (Z, ESCAPE, F1...), none, or default." },
-              "alt": { "type": "boolean", "description": "hotkey_set: Alt held." } } } }
+              "alt": { "type": "boolean", "description": "hotkey_set: Alt held." } } } },
+          { "name": "instantpose_file",
+            "description": "Pose files through the posing window's pose file panel (opened by import, restart and export). parse reads a .pose (path) and reports what it holds: tool, bone count and a sample, Brio's weapon and prop slots, the actor transform (difference and absolute), the metadata. import reads it and opens the live preview on the actor (every body partial as one group gesture), options first; preview false applies it at once (one undo step). options changes the import's options (each kept when not given), which the open preview takes at once; the tool's options are never saved, and reset_options goes back to the user's saved ones. state reports the panel: file, previewing or pending, the options, positions, otherProportions, faceGuarded, missing bones, the notes, the group, undo and redo counts and the actor's edit count. apply ends the preview as one undo step (refused while its last send missed a partial), cancel puts the actor back, restart previews the file again. export saves the actor's final pose in Brio's shape to path (refused while a preview is open) and reports the saved file as parse does. A refused action replies with error.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["parse", "import", "options", "reset_options", "state", "apply", "cancel", "restart", "export"], "description": "Default state." },
+              "path": { "type": "string", "description": "parse, import, export: the file's full path." },
+              "preview": { "type": "boolean", "description": "import: leave the preview open (default true) or apply at once." },
+              "options": { "type": "object", "description": "import, options: rotation, position (true, false or null for automatic), scale, mode (all, body, face), selected_bones, descendants, anchors, exclude_ears, face_guard, left_out (category ids), apply_on_select." } } } }
         ]
         """;
 
