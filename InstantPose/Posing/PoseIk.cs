@@ -23,7 +23,7 @@ internal readonly record struct IkChoice(bool Ik, bool IkEnabled, bool Drags, st
 /// a turn's end fell short of the turn asked for.
 /// </summary>
 internal sealed record IkReport(string Solver, int End, string EndName, string[] Chain, string[] Anchors, Vector3? Aim, float Miss, float AnchorMiss,
-    float AngleShort);
+    float AngleShort, string? TwinEnd = null, Vector3? TwinAim = null, float? TwinMiss = null);
 
 /// <summary>
 /// When a drag uses IK, after Instant Edit's rules (<c>Ui/TimelineWindowViews.cs</c> <c>DragGizmo</c>, <c>Gizmo</c> and

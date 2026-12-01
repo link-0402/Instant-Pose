@@ -3,6 +3,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.Havok.Animation.Rig;
 using FFXIVClientStructs.Havok.Common.Base.Math.QsTransform;
 using InstantPose.Game;
+using FrameworkTask = FFXIVClientStructs.FFXIV.Client.System.Framework.Task;
 using RenderSkeleton = FFXIVClientStructs.FFXIV.Client.Graphics.Render.Skeleton;
 
 namespace InstantPose.Posing;
@@ -15,7 +16,9 @@ namespace InstantPose.Posing;
 /// tracker read this tick; an actor whose draw object or skeleton changed since then is skipped for the frame.
 /// For every partial with edits or watched in <see cref="PoseCaptures"/>, the model-space pose is copied out just
 /// before the partial's edits (the base pose) and again after the actor's writes (the final pose); nothing is read for
-/// the other partials. Framework thread only (a call from any other thread is counted and skipped).
+/// the other partials. After every actor is written, the weapons, prop and ornament of each edited actor are moved to where their bone
+/// now is (Brio's <c>ReparentAttachments</c>), so a weapon follows an edited hand. Framework thread only (a call from any other thread is
+/// counted and skipped); the session runs it in GPose only.
 /// </summary>
 internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, PoseCaptures captures)
 {
@@ -28,6 +31,9 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
 
     /// <summary>This frame's actors: each one's object index and its run in the edit snapshot, empty for one only watched.</summary>
     private readonly List<(int ObjectIndex, int Start, int End)> visits = [];
+
+    /// <summary>This frame's written actors with edits and their characters (as addresses, checked this frame), whose attachments follow.</summary>
+    private readonly List<(ActorPose Actor, nint Character)> followers = [];
 
     /// <summary>The partials of the slot being written whose base pose was copied, waiting for their final pose.</summary>
     private readonly List<PoseCapture> pending = [];
@@ -57,6 +63,19 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
 
     public int LastFrameBones { get; private set; }
 
+    /// <summary>Attachment updates run (a weapon, prop or ornament moved to its bone), since the plugin started.</summary>
+    public long AttachRuns { get; private set; }
+
+    public int LastFrameAttachRuns { get; private set; }
+
+    /// <summary>Attachments not updated because their attach data didn't name the slot's own skeleton and an owner.</summary>
+    public long AttachSkips { get; private set; }
+
+    /// <summary>Attachment updates that threw, and the last error.</summary>
+    public long AttachErrors { get; private set; }
+
+    public string? LastAttachError { get; private set; }
+
     /// <summary>The bone measured before and after each frame's writes, or null.</summary>
     public BoneKey? Probe { get; private set; }
 
@@ -80,6 +99,8 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
         captures.Frame = Frames;
         LastFrameActors = 0;
         LastFrameBones = 0;
+        LastFrameAttachRuns = 0;
+        followers.Clear();
 
         var probe = Probe;
         var before = MotionTransform.Identity;
@@ -118,8 +139,11 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
             {
                 ActorsWritten++;
                 LastFrameActors++;
+                followers.Add((actor!, (nint)character));
             }
         }
+        foreach (var (actor, character) in followers)
+            FollowBones(actor, (Character*)character);
 
         if (probed && ReadLive(probe!.Value, out var after))
             ProbeRing.Add(new ProbeSample(Frames, before.Position, before.Rotation, before.Scale, after.Position, after.Rotation, after.Scale));
@@ -237,6 +261,43 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
             Apply(pose, index, offset);
             BonesWritten++;
             LastFrameBones++;
+        }
+    }
+
+    /// <summary>
+    /// Brio's <c>ReparentAttachments</c> (<c>Game/Posing/SkeletonService.cs</c>): runs the attachment's own update of each non-body draw
+    /// object, which places it on the bone it hangs from as that bone is now. ClientStructs has the <c>Attach</c> struct at
+    /// <c>CharacterBase + 0xD8</c> but names nothing before its 0x50; Brio's layout (<c>Game/Actor/Interop/BrioCharacterBase.cs</c>) has a
+    /// <c>Task</c> at its start, whose <c>Execute(null)</c> Brio calls. Each slot passes the writer's identity checks, and its attach data
+    /// must name the slot's own skeleton and an owner. A managed exception is caught and counted (an access violation wouldn't be).
+    /// </summary>
+    private void FollowBones(ActorPose actor, Character* character)
+    {
+        foreach (var slotKind in AllSlots)
+        {
+            if (slotKind == SkeletonSlot.Body)
+                continue;
+            var slot = actor.Slots[(int)slotKind];
+            var chara = ActorPose.ResolveSlot(character, slotKind);
+            if (chara == null || (nint)chara != slot.DrawObject || chara->Skeleton == null || (nint)chara->Skeleton != slot.RenderSkeleton)
+                continue;
+            var attach = &chara->Attach;
+            if (attach->TargetSkeleton != chara->Skeleton || attach->OwnerSkeleton == null)
+            {
+                AttachSkips++;
+                continue;
+            }
+            try
+            {
+                ((FrameworkTask*)attach)->Execute(null);
+                AttachRuns++;
+                LastFrameAttachRuns++;
+            }
+            catch (Exception error)
+            {
+                AttachErrors++;
+                LastAttachError = error.Message;
+            }
         }
     }
 

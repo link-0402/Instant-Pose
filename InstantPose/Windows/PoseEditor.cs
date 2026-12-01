@@ -19,12 +19,14 @@ internal enum DragSource
 /// The window and the overlay only read the mouse and call these; the Bridge tool calls the same ones. Every edit goes to
 /// the primary bone's partial, to the selected bones in it (Brio's rule for several bones, <see cref="PoseChange.Apply"/>).
 /// With the IK box on, gizmo drags and ball turns solve IK as Instant Edit's do (<see cref="IkDrag"/>, <see cref="PoseIk"/>).
-/// The bone list and the overlay show the body slot for now. Framework thread only (ImGui draws there).
+/// The bone list, the overlay and every bone edit work on the chosen skeleton slot (<see cref="Slot"/>: the body, a weapon, the
+/// prop or the ornament); the whole-pose mirror, the hand shapes, the face and body resets and the map stay on the body. The actor's
+/// model transform (<see cref="ModelBegin"/>) moves the whole actor. Framework thread only (ImGui draws there).
 /// </summary>
 internal sealed class PoseEditor(PoseSession session, Configuration config, Action save) : IDisposable
 {
     private readonly LiveSlot live = new();
-    private (long Frame, long Writer, int Actor) liveRead = (-1, -1, -1);
+    private (long Frame, long Writer, int Actor, SkeletonSlot Slot) liveRead = (-1, -1, -1, SkeletonSlot.Body);
     private long refreshed = -1;
 
     // The partial this editor watches, a frame ahead of a gesture (PoseGestures.Begin needs a fresh capture), and the body
@@ -40,8 +42,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private int primaryIndex;
     private int rootIndex;
     private int[] gestureBones = [];
-    // The gesture's IK, null when it solves none.
+    // The gesture's IK, null when it solves none, and its twin's when the primary's mirror mode gives the drag to the twin.
     private IkDrag? ikDrag;
+    private IkDrag? twinDrag;
+    private int twinIndex = -1;
+    private MirrorMode twinDragMode;
     // Each changed bone's mirror mode in the gesture's partial (by index), null when no bone of the gesture has one.
     private Func<int, MirrorMode>? twinMode;
     private Func<int, bool>? twinLocked;
@@ -64,7 +69,13 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private Vector3 fieldStartEuler;
 
     private BoneEdit[]? editedFrom;
-    private int editedActor = -1;
+    private (int Actor, SkeletonSlot Slot) editedFor = (-1, SkeletonSlot.Body);
+
+    // A model transform change: the actor's model pose when it began.
+    private ModelPose? modelBefore;
+
+    // The overlay mode the overlay key turns back on.
+    private BoneOverlayMode overlayShown = BoneOverlayMode.All;
     private readonly HashSet<(int Partial, string Bone)> edited = [];
 
     public PoseSelection Selection { get; } = new();
@@ -96,7 +107,16 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     public ActorPose? Actor { get; private set; }
 
-    /// <summary>The primary bone in the actor's body skeleton, or null.</summary>
+    /// <summary>The skeleton slot the bone list, the overlay and the bone edits work on.</summary>
+    public SkeletonSlot Slot { get; private set; } = SkeletonSlot.Body;
+
+    /// <summary>The chosen slot's bone data, or null without an actor.</summary>
+    public Skeleton? SlotModel => Actor?.Slots[(int)Slot].Model;
+
+    /// <summary>The slots the picker offers for the actor: the body and every slot with a draw object now.</summary>
+    public SkeletonSlot[] OfferedSlots => Actor is { } actor ? SlotChoice.Offered(slot => actor.Slots[(int)slot].DrawObject != 0) : [SkeletonSlot.Body];
+
+    /// <summary>The primary bone in the chosen slot's skeleton, or null.</summary>
     public Bone? PrimaryBone { get; private set; }
 
     /// <summary>Whether the selection has bones in more than one partial; an edit changes only those in the primary bone's.</summary>
@@ -110,6 +130,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>Whether a value field is being edited.</summary>
     public bool FieldEditing { get; private set; }
+
+    /// <summary>Whether a change of the actor's model transform is under way (its fields taken).</summary>
+    public bool ModelEditing { get; private set; }
 
     /// <summary>What the last gesture did, for the window and the Bridge tool.</summary>
     public string? LastGesture { get; private set; }
@@ -165,7 +188,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>The primary bone's part's skeleton for the solvers, null without a primary bone or a reference pose.</summary>
     public SkeletonDescription? PrimarySkeleton =>
-        PrimaryBone is { } bone ? Actor?.Body.Model.Partial(bone.PartialIndex)?.Description : null;
+        PrimaryBone is { } bone ? SlotModel?.Partial(bone.PartialIndex)?.Description : null;
 
     /// <summary>
     /// The IK row for the primary bone (<see cref="PoseIk.Choose"/>). A move whose solve may turn a locked bone (its chain, a ticked Hold
@@ -190,7 +213,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                     Tip = $"{BoneNames.Readable(wanted.Primary!)} is locked: the gizmo, the ball and the fields leave it alone. Unlock it to pose it.",
                 };
             if (choice.Drags && Locks.Count > 0 && wanted.Skeleton is { } skeleton && PrimaryBone is { } bone &&
-                IkDrag.LockedIn(skeleton, bone.Name, Holds, Selection.Bones, LockedIn(bone.PartialIndex, skeleton)) is { } held)
+                IkDrag.LockedIn(skeleton, bone.Name, Holds, Selection.Bones, LockedIn(Slot, bone.PartialIndex, skeleton)) is { } held)
                 return choice with
                 {
                     Drags = false,
@@ -208,7 +231,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>Whether the primary bone is locked: the gizmo, the ball and the fields leave it alone.</summary>
     public bool PrimaryLocked => PrimaryBone is { } bone && IsLocked(bone);
 
-    /// <summary>Locks or unlocks a bone of the actor's body.</summary>
+    /// <summary>Locks or unlocks a bone of the chosen slot.</summary>
     public void SetLock(Bone bone, bool on) => Locks.Set(Key(bone), on);
 
     /// <summary>The bone's mirror mode (<see cref="Mirrors"/>).</summary>
@@ -218,7 +241,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>Whether the bone has a twin ("_l" and "_r") in its own partial, which a mirror mode can give its edits to.</summary>
     public bool HasTwin(Bone bone) =>
-        MotionMirror.Twin(bone.Name) is { } twin && Actor?.Body.Model.Partial(bone.PartialIndex)?.IndexOf(twin) >= 0;
+        MotionMirror.Twin(bone.Name) is { } twin && SlotModel?.Partial(bone.PartialIndex)?.IndexOf(twin) >= 0;
 
     /// <summary>Brio's mirror button and key: the primary bone's mode goes None, Copy, Mirror, None. False without a primary bone with a twin.</summary>
     public bool CycleMirrorMode()
@@ -229,8 +252,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         return true;
     }
 
-    /// <summary>Whether the tree, the dots and the selection groups show the bone (<see cref="Filter"/>).</summary>
-    public bool Shows(Bone bone) => Filter.Shows(bone.Name);
+    /// <summary>Whether the tree, the dots and the selection groups show the bone (<see cref="Filter"/> on the body; every bone of another slot).</summary>
+    public bool Shows(Bone bone) => !SlotChoice.Filtered(Slot) || Filter.Shows(bone.Name);
 
     /// <summary>The NSFW switch, saved in the configuration.</summary>
     public bool ShowNsfw
@@ -260,28 +283,28 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         return deleted;
     }
 
-    private BoneKey Key(Bone bone) => new(ActorIndex, SkeletonSlot.Body, bone.PartialIndex, bone.Name);
+    private BoneKey Key(Bone bone) => new(ActorIndex, Slot, bone.PartialIndex, bone.Name);
 
-    /// <summary>Whether bone <c>b</c> of the actor's body partial <paramref name="partialIndex"/> (named as <paramref name="skeleton"/> has it) is locked.</summary>
-    private Func<int, bool> LockedIn(int partialIndex, SkeletonDescription skeleton)
+    /// <summary>Whether bone <c>b</c> of the actor's <paramref name="slot"/> partial <paramref name="partialIndex"/> (named as <paramref name="skeleton"/> has it) is locked.</summary>
+    private Func<int, bool> LockedIn(SkeletonSlot slot, int partialIndex, SkeletonDescription skeleton)
     {
         var actor = ActorIndex;
-        return b => Locks.IsLocked(new BoneKey(actor, SkeletonSlot.Body, partialIndex, skeleton.Bones[b].Name));
+        return b => Locks.IsLocked(new BoneKey(actor, slot, partialIndex, skeleton.Bones[b].Name));
     }
 
-    /// <summary>Whether bone <c>b</c> of the actor's body partial <paramref name="partial"/> is locked.</summary>
-    private Func<int, bool> LockedIn(PartialSkeleton partial)
+    /// <summary>Whether bone <c>b</c> of the actor's <paramref name="slot"/> partial <paramref name="partial"/> is locked.</summary>
+    private Func<int, bool> LockedIn(SkeletonSlot slot, PartialSkeleton partial)
     {
         var actor = ActorIndex;
-        return b => Locks.IsLocked(new BoneKey(actor, SkeletonSlot.Body, partial.Index, partial.Bones[b].Name));
+        return b => Locks.IsLocked(new BoneKey(actor, slot, partial.Index, partial.Bones[b].Name));
     }
 
     public PoseSession Session => session;
 
     /// <summary>
     /// Follows the session once a framework tick: keeps the actor (the first tracked one when it is gone, with the selection
-    /// cleared), drops selected bones the body lacks, forgets a gesture the session dropped, and watches the primary bone's
-    /// partial so a gesture can begin on it.
+    /// cleared) and the slot (the body when the chosen one's draw object went), drops selected bones the slot lacks, forgets a
+    /// gesture the session dropped, and watches the primary bone's partial so a gesture can begin on it.
     /// </summary>
     public void Refresh()
     {
@@ -296,6 +319,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         {
             Locks.Clear();
             Mirrors.Clear();
+            // The session put the model transforms back and dropped the undo steps: a change under way ends with nothing to record.
+            ModelEditing = false;
         }
 
         ActorPose? actor = null;
@@ -306,11 +331,21 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         actor ??= actors.Count > 0 ? actors[0] : null;
         if ((actor?.ObjectIndex ?? -1) != ActorIndex)
         {
+            // The old actor is no longer tracked: the session forgot its model transform and dropped its undo steps, so a change
+            // under way ends with nothing to record (as at GPose's end).
+            ModelEditing = false;
             ActorIndex = actor?.ObjectIndex ?? -1;
+            Slot = SkeletonSlot.Body;
             Selection.Clear();
         }
         Actor = actor;
-        var body = actor?.Body.Model;
+        // A weapon put away: back to the body, unless a gesture stands on the slot (it ends as the writer stops finding it).
+        if (actor != null && session.Gestures.Active == null && SlotChoice.Keep(Slot, slot => actor.Slots[(int)slot].DrawObject != 0) is var kept && kept != Slot)
+        {
+            Slot = kept;
+            Selection.Clear();
+        }
+        var body = SlotModel;
         // A body still being read has no bones yet: its selection waits rather than empties.
         if (body?.Partial(0) is { Bones.Length: > 0 })
             Selection.Keep(name => body.FirstVisible(name) != null);
@@ -323,7 +358,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                     SpansPartials = true;
 
         // The watches move with the primary bone and the actor, but not under a gesture: one may be what the gesture stands on.
-        PartialKey? want = PrimaryBone != null ? new PartialKey(ActorIndex, SkeletonSlot.Body, PrimaryBone.PartialIndex) : null;
+        PartialKey? want = PrimaryBone != null ? new PartialKey(ActorIndex, Slot, PrimaryBone.PartialIndex) : null;
         PartialKey? wantBody = actor != null ? new PartialKey(ActorIndex, SkeletonSlot.Body, 0) : null;
         if (session.Gestures.Active == null && (want != watching || wantBody != watchingBody))
         {
@@ -365,18 +400,18 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // ---- The pose as the game shows it ----
 
-    /// <summary>The actor's body read live, once per frame: after the writer and anything after it (Customize+).</summary>
+    /// <summary>The actor's chosen slot read live, once per frame: after the writer and anything after it (Customize+).</summary>
     public LiveSlot? Live()
     {
         if (Actor == null)
             return null;
-        var key = (session.Frame, session.Writer.Frames, ActorIndex);
+        var key = (session.Frame, session.Writer.Frames, ActorIndex, Slot);
         if (key != liveRead)
         {
             liveRead = key;
-            session.Writer.ReadLive(ActorIndex, SkeletonSlot.Body, live);
+            session.Writer.ReadLive(ActorIndex, Slot, live);
         }
-        return live.Valid && live.Model == Actor.Body.Model ? live : null;
+        return live.Valid && live.Model == SlotModel ? live : null;
     }
 
     /// <summary>The primary bone's model-space transform as the game shows it, or null.</summary>
@@ -398,13 +433,13 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     public bool IsEdited(Bone bone)
     {
         var snapshot = session.Edits.Snapshot;
-        if (!ReferenceEquals(snapshot, editedFrom) || editedActor != ActorIndex)
+        if (!ReferenceEquals(snapshot, editedFrom) || editedFor != (ActorIndex, Slot))
         {
             editedFrom = snapshot;
-            editedActor = ActorIndex;
+            editedFor = (ActorIndex, Slot);
             edited.Clear();
             foreach (var edit in EditStore.ActorEdits(snapshot, ActorIndex))
-                if (edit.Key.Slot == SkeletonSlot.Body)
+                if (edit.Key.Slot == Slot)
                     edited.Add((edit.Key.Partial, edit.Key.Bone));
         }
         return edited.Contains((bone.PartialIndex, bone.Name));
@@ -412,7 +447,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>Whether the primary bone's partial has bones to edit and has been copied this frame, so a gesture can begin.</summary>
     public bool PrimaryCaptured =>
-        PrimaryBone is { } bone && session.Captures.Latest(new PartialKey(ActorIndex, SkeletonSlot.Body, bone.PartialIndex)) != null;
+        PrimaryBone is { } bone && session.Captures.Latest(new PartialKey(ActorIndex, Slot, bone.PartialIndex)) != null;
 
     // ---- Selection ----
 
@@ -420,10 +455,25 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     {
         if (objectIndex == ActorIndex || Editing)
             return;
+        ModelEnd();
         ActorIndex = objectIndex;
+        Slot = SkeletonSlot.Body;
         Selection.Clear();
         refreshed = -1;
         Refresh();
+    }
+
+    /// <summary>Picks the skeleton slot to pose (the slot picker); the selection empties. False under a gesture or for a slot the actor doesn't offer.</summary>
+    public bool SelectSlot(SkeletonSlot slot)
+    {
+        if (session.Gestures.Active != null || !OfferedSlots.Contains(slot))
+            return false;
+        if (slot == Slot)
+            return true;
+        Slot = slot;
+        Selection.Clear();
+        Changed();
+        return true;
     }
 
     /// <summary>
@@ -443,7 +493,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     {
         if (Actor == null)
             return;
-        Selection.Set(Shown(BoneTree.Siblings(Actor.Body.Model, bone), bone.Name), add, bone.Name);
+        Selection.Set(Shown(BoneTree.Siblings(SlotModel!, bone), bone.Name), add, bone.Name);
         Changed();
     }
 
@@ -453,10 +503,10 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         Changed();
     }
 
-    /// <summary>The Select menu's groups the actor's body has a shown bone of, body groups then face groups (<see cref="PoseMap.Available"/>).</summary>
+    /// <summary>The Select menu's groups the actor's body has a shown bone of, body groups then face groups (<see cref="PoseMap.Available"/>); none on another slot.</summary>
     public List<(PoseGroup Group, string[] Members)> Groups()
     {
-        if (Actor?.Body.Model is not { } body)
+        if (Slot != SkeletonSlot.Body || Actor?.Body.Model is not { } body)
             return [];
         string[] names = [.. body.VisibleBoneNames().Where(Filter.Shows).Distinct(StringComparer.Ordinal)];
         return PoseMap.Available(PoseMap.Groups.Concat(PoseMap.FaceGroups), names);
@@ -468,9 +518,18 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         Changed();
     }
 
-    /// <summary>The names the filter shows, and <paramref name="keep"/> whatever it says.</summary>
+    /// <summary>The names the filter shows (all on a slot it doesn't filter), and <paramref name="keep"/> whatever it says.</summary>
     private IEnumerable<string> Shown(IEnumerable<string> names, string? keep = null) =>
-        names.Where(name => name == keep || Filter.Shows(name));
+        names.Where(name => name == keep || !SlotChoice.Filtered(Slot) || Filter.Shows(name));
+
+    /// <summary>Selects the primary bone's shown parent in its place (Brio's Select Parent). False without one.</summary>
+    public bool SelectParent()
+    {
+        if (PrimaryBone is not { } bone || BoneTree.VisibleParent(bone) is not { } parent)
+            return false;
+        Click(parent, false, false);
+        return true;
+    }
 
     /// <summary>Selects bones by name (the Bridge tool), in place of the selection or added to it.</summary>
     public void SelectBones(IEnumerable<string> names, bool add, string? primary)
@@ -503,6 +562,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         // A field still being typed in ends first, what it typed as its own undo step, so the gizmo or the ball can begin.
         if (FieldEditing)
             FieldEnd();
+        ModelEnd();
         if (session.Gestures.Active != null || Actor == null || PrimaryBone is not { } primary)
             return false;
         if (IsLocked(primary))
@@ -510,7 +570,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             LastGesture = $"{name}: {BoneNames.Readable(primary.Name)} is locked.";
             return false;
         }
-        var key = new PartialKey(ActorIndex, SkeletonSlot.Body, primary.PartialIndex);
+        var key = new PartialKey(ActorIndex, Slot, primary.PartialIndex);
         // IK solves from the gesture's start pose (p1-map section 1). A face's or hair's start pose has its root set on the body's
         // head, which its offsets aren't converted against, so those parts solve from this frame's pose: the same under the freeze.
         var ik = ikMove || ikTurn;
@@ -529,7 +589,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var bones = new SortedSet<int>();
         // A locked bone keeps its own pose: an edit of several bones leaves it out.
         foreach (var bone in Selection.Bones)
-            if (Actor.Body.Model.FirstVisible(bone) is { } found && found.PartialIndex == primary.PartialIndex && !IsLocked(found) &&
+            if (SlotModel!.FirstVisible(bone) is { } found && found.PartialIndex == primary.PartialIndex && !IsLocked(found) &&
                 partial.IndexOf(bone) is var index and >= 0)
                 bones.Add(index);
         gestureBones = [.. bones];
@@ -543,9 +603,34 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         ik = ikMove || ikTurn;
         TwinModes(partial, bones);
         ikDrag = ik && partial.Description is { } skeleton
-            ? new IkDrag(skeleton, primaryIndex, gestureBones, Selection.Bones, Holds, ikMove, ikTurn, LockedIn(primary.PartialIndex, skeleton))
+            ? new IkDrag(skeleton, primaryIndex, gestureBones, Selection.Bones, Holds, ikMove, ikTurn, LockedIn(Slot, primary.PartialIndex, skeleton))
             : null;
+        TwinDrag(partial);
         return true;
+    }
+
+    /// <summary>
+    /// An IK move of a bone whose mirror mode gives its edits to its twin: the twin solves its own limb (or strand) to its own aim, its
+    /// start place plus the move copied or mirrored, rather than taking the chain's turns bone by bone, which miss the mirrored place
+    /// on a pose that isn't symmetric. Holds as the primary's drag would; none when the twin is locked, its solve would bend a
+    /// locked bone, or the two solves share a bone (<see cref="PoseMirror.TwinSolvesApart"/>): the bone-by-bone rule then stands.
+    /// </summary>
+    private void TwinDrag(PartialSkeleton partial)
+    {
+        twinDrag = null;
+        twinIndex = -1;
+        if (ikDrag is not { Moves: not IkMove.None } || twinMode == null || partial.Description is not { } skeleton)
+            return;
+        var mode = twinMode(primaryIndex);
+        var twin = PoseMirror.TwinIndex(partial, primaryIndex);
+        if (mode == MirrorMode.None || twin < 0 || twinLocked?.Invoke(twin) == true)
+            return;
+        var drag = new IkDrag(skeleton, twin, [twin], Selection.Bones, Holds, true, false, LockedIn(Slot, partial.Index, skeleton));
+        if (drag.Moves != ikDrag.Moves || !PoseMirror.TwinSolvesApart(primaryIndex, ikDrag.Touches, twin, drag.Touches))
+            return;
+        twinDrag = drag;
+        twinIndex = twin;
+        twinDragMode = mode;
     }
 
     /// <summary>
@@ -555,12 +640,13 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private void TwinModes(PartialSkeleton partial, IReadOnlySet<int> selected)
     {
         var actor = ActorIndex;
-        MirrorMode ModeOf(int b) => Mirrors.Get(new BoneKey(actor, SkeletonSlot.Body, partial.Index, partial.Bones[b].Name));
+        var slot = Slot;
+        MirrorMode ModeOf(int b) => Mirrors.Get(new BoneKey(actor, slot, partial.Index, partial.Bones[b].Name));
         var primaryMode = ModeOf(primaryIndex);
         twinMode = primaryMode != MirrorMode.None || selected.Any(b => ModeOf(b) != MirrorMode.None)
             ? b => selected.Contains(b) ? ModeOf(b) : primaryMode
             : null;
-        twinLocked = LockedIn(partial);
+        twinLocked = LockedIn(Slot, partial);
     }
 
     /// <summary>
@@ -571,6 +657,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     {
         if (FieldEditing)
             FieldEnd();
+        ModelEnd();
         if (session.Gestures.Active != null || Actor == null)
             return false;
         if (!session.Gestures.Begin(new PartialKey(ActorIndex, SkeletonSlot.Body, partialIndex)))
@@ -582,6 +669,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         gestureName = name;
         gestureBones = [];
         ikDrag = null;
+        twinDrag = null;
         twinMode = null;
         return true;
     }
@@ -602,16 +690,18 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>
     /// Instant Edit's mirror over the whole body (row 45): every bone of the body partial takes its twin's pose mirrored across the
-    /// character's middle, a bone in the middle its own (<see cref="PoseMirror.Flipped"/>); locked bones keep theirs. The face and hair
-    /// keep their own edits. One gesture, one undo step.
+    /// character's middle, a bone in the middle its own (<see cref="PoseMirror.Flipped"/>); locked bones keep theirs, and so do the bones
+    /// the game's physics drives (hair, ears, clothes, <c>_phys</c> bones, <see cref="PoseMirror.PhysicsDriven"/>), so the mirror neither pins
+    /// them nor stops their simulation. The face and hair keep their own edits. One gesture, one undo step.
     /// </summary>
     public bool MirrorPose()
     {
         if (!StartPart(0, "Mirror pose"))
             return false;
         var partial = gesture!.Partial;
-        var locked = LockedIn(partial);
-        return SendOnce(pose => PoseMirror.Flipped(partial, pose, locked), "refused, the body has no reference pose");
+        var locked = LockedIn(SkeletonSlot.Body, partial);
+        var physics = PoseMirror.PhysicsDriven(Filter.Categories);
+        return SendOnce(pose => PoseMirror.Flipped(partial, pose, b => locked(b) || physics(partial.Bones[b].Name)), "refused, the body has no reference pose");
     }
 
     /// <summary>
@@ -627,7 +717,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var turns = new Dictionary<int, Quaternion>();
         if (partial.Description is { } skeleton)
         {
-            var locked = LockedIn(partial);
+            var locked = LockedIn(SkeletonSlot.Body, partial);
             foreach (var hand in side is { } one ? [one] : new[] { MotionSide.Left, MotionSide.Right })
                 if (HandRig.For(skeleton, hand) is { } rig)
                     foreach (var (bone, turn) in HandShapes.Targets(skeleton, rig, shape, rig.HasTips))
@@ -663,6 +753,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var pivot = Pivot;
         var mode = twinMode;
         var locked = twinLocked;
+        var twin = twinDrag;
+        var twinAt = twinIndex;
+        var twinHow = twinDragMode;
+        Vector3? twinAim = null;
+        float? primaryMiss = null;
         var sent = session.Gestures.Update(pose =>
         {
             var framed = change;
@@ -672,7 +767,19 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             if (ik is { Turns: true } && framed.Turns)
                 target = ik.Turn(pose, framed.Turn);
             else if (ik is { Moves: not IkMove.None } && framed.Moves)
+            {
                 target = ik.Move(pose, framed.Move, bend);
+                if (twin == null)
+                    return mode != null ? PoseMirror.Twinned(active.Partial, pose, target, mode, locked) : target;
+                if (active.Partial.Description is not { } skeleton)
+                    return target;
+                // The twin solves to its own aim with its own Bend, as the mirror mode makes them (PoseMirror.TwinAim, TwinBend).
+                twinAim = PoseMirror.TwinAim(skeleton, pose, primary, twinAt, framed.Move, twinHow);
+                var both = twin.MoveTo(target, twinAim.Value, PoseMirror.TwinBend(bend, twinHow));
+                // The primary's miss as the twin's solve left it.
+                primaryMiss = Vector3.Distance(both[primary].Position, pose[primary].Position + framed.Move);
+                return both;
+            }
             else if (pivot)
                 target = PoseChange.AboutPivot(active.Partial, pose, primary, bones, framed);
             else
@@ -681,7 +788,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return mode != null ? PoseMirror.Twinned(active.Partial, pose, target, mode, locked) : target;
         });
         if (sent && ik?.Last is { } solved)
-            LastIk = solved;
+            LastIk = twin?.Last is { } other && twinAim is { } aimed
+                ? solved with { Miss = primaryMiss ?? solved.Miss, TwinEnd = other.EndName, TwinAim = aimed, TwinMiss = other.Miss }
+                : solved;
         return sent;
     }
 
@@ -701,6 +810,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     {
         gesture = null;
         ikDrag = null;
+        twinDrag = null;
+        twinIndex = -1;
         twinMode = null;
         twinLocked = null;
         Drag = null;
@@ -815,19 +926,19 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // ---- Resets and undo ----
 
-    /// <summary>Whether a reset or an undo can run: no gesture under way and an actor chosen.</summary>
-    public bool CanChange => Actor != null && session.Gestures.Active == null;
+    /// <summary>Whether a reset or an undo can run: no gesture or model change under way and an actor chosen.</summary>
+    public bool CanChange => Actor != null && session.Gestures.Active == null && !ModelEditing;
 
     /// <summary>Drops the selected bones' edits, one undo step.</summary>
     public int ResetBones()
     {
         if (!CanChange)
             return 0;
-        var body = Actor!.Body.Model;
+        var model = SlotModel!;
         var keys = new HashSet<BoneKey>();
         foreach (var name in Selection.Bones)
-            if (body.FirstVisible(name) is { } bone)
-                keys.Add(new BoneKey(ActorIndex, SkeletonSlot.Body, bone.PartialIndex, name));
+            if (model.FirstVisible(name) is { } bone)
+                keys.Add(new BoneKey(ActorIndex, Slot, bone.PartialIndex, name));
         return Report("Reset bones", session.Gestures.Clear(ActorIndex, Locks.Except(keys.Contains)));
     }
 
@@ -842,7 +953,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>Whether the primary bone's partial has a reference pose to reset to.</summary>
     public bool CanResetToReference =>
-        CanChange && PrimaryBone is { } bone && Actor!.Body.Model.Partial(bone.PartialIndex)?.Description != null;
+        CanChange && PrimaryBone is { } bone && SlotModel?.Partial(bone.PartialIndex)?.Description != null;
 
     /// <summary>Puts the selected bones in the primary bone's partial at their reference local transforms, parents first: one gesture.</summary>
     public bool ResetToReference()
@@ -877,6 +988,154 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     public int UndoCount => ActorIndex >= 0 ? session.History.UndoCount(ActorIndex) : 0;
 
     public int RedoCount => ActorIndex >= 0 ? session.History.RedoCount(ActorIndex) : 0;
+
+    // ---- Model transform ----
+
+    /// <summary>The actor's model transform: its override, or where the game has it; null when it can't be read.</summary>
+    public ActorTransform? ModelNow() =>
+        Actor == null ? null : session.Transforms.Get(ActorIndex) is { } pose ? pose.Value : session.Models.Read(Actor);
+
+    /// <summary>Whether the actor has a model transform of Instant Pose's.</summary>
+    public bool ModelSet => ActorIndex >= 0 && session.Transforms.Get(ActorIndex) != null;
+
+    /// <summary>The actor's model fields were taken: what they change is one undo step when they are let go (<see cref="ModelEnd"/>).</summary>
+    public bool ModelBegin()
+    {
+        // A bone field still being typed in ends first, as its own undo step.
+        if (FieldEditing)
+            FieldEnd();
+        if (ModelEditing || !CanChange || !session.GPose.IsGPosing)
+            return false;
+        modelBefore = session.Transforms.Get(ActorIndex);
+        ModelEditing = true;
+        return true;
+    }
+
+    /// <summary>Sets the actor's model transform to <paramref name="value"/> (Brio's <c>ModelPosingCapability.Transform</c>). False when refused.</summary>
+    public bool ModelChange(ActorTransform value) => ModelEditing && Actor != null && session.Models.Set(Actor, value);
+
+    /// <summary>Ends a model change: one undo step when it changed anything.</summary>
+    public void ModelEnd()
+    {
+        if (!ModelEditing)
+            return;
+        ModelEditing = false;
+        var after = session.Transforms.Get(ActorIndex);
+        if (after == modelBefore)
+        {
+            LastGesture = "Actor: nothing changed.";
+            return;
+        }
+        session.History.PushModel(ActorIndex, modelBefore, after);
+        LastGesture = "Actor: one undo step.";
+    }
+
+    /// <summary>Puts the actor back where the game had it before its first model change (Brio's <c>ResetTransform</c>), one undo step.</summary>
+    public bool ModelReset()
+    {
+        if (!CanChange || session.Transforms.Get(ActorIndex) is not { } before)
+            return false;
+        session.Transforms.Reset(ActorIndex);
+        session.History.PushModel(ActorIndex, before, null);
+        LastGesture = "Actor reset: one undo step.";
+        return true;
+    }
+
+    // ---- Hotkeys ----
+
+    /// <summary>The hotkey table (saved in the configuration).</summary>
+    public IReadOnlyDictionary<HotkeyAction, HotkeyBinding> HotkeyTable => config.Hotkeys;
+
+    public HotkeyBinding HotkeyOf(HotkeyAction action) => Hotkeys.Of(config.Hotkeys, action);
+
+    /// <summary>Binds an action (<see cref="HotkeyBinding.None"/> unbinds it), saved.</summary>
+    public void SetHotkey(HotkeyAction action, HotkeyBinding binding)
+    {
+        config.Hotkeys[action] = binding;
+        save();
+    }
+
+    /// <summary>
+    /// Runs a hotkey's action, as its key does and the Bridge tool's press: the one dispatcher. What it did, for the Bridge tool.
+    /// </summary>
+    public string Run(HotkeyAction action)
+    {
+        switch (action)
+        {
+            case HotkeyAction.Undo:
+                return Undo() ? "Undone." : "Nothing to undo, or a gesture is under way.";
+            case HotkeyAction.Redo:
+            case HotkeyAction.RedoAlternate:
+                return Redo() ? "Redone." : "Nothing to redo, or a gesture is under way.";
+            case HotkeyAction.GizmoTranslate:
+            case HotkeyAction.GizmoRotate:
+            case HotkeyAction.GizmoScale:
+            case HotkeyAction.GizmoUniversal:
+                if (Drag != null)
+                    return "A drag is under way.";
+                Operation = action switch
+                {
+                    HotkeyAction.GizmoTranslate => GizmoOperation.Translate,
+                    HotkeyAction.GizmoScale => GizmoOperation.Scale,
+                    HotkeyAction.GizmoUniversal => GizmoOperation.Universal,
+                    _ => GizmoOperation.Rotate,
+                };
+                return $"Gizmo {Operation}.";
+            case HotkeyAction.ToggleAxes:
+                Axes = Axes == GizmoAxes.Bone ? GizmoAxes.Character : GizmoAxes.Bone;
+                return $"{Axes} axes.";
+            case HotkeyAction.ToggleOverlay:
+                if (OverlayMode != BoneOverlayMode.Off)
+                {
+                    overlayShown = OverlayMode;
+                    OverlayMode = BoneOverlayMode.Off;
+                }
+                else
+                    OverlayMode = overlayShown;
+                return $"Overlay {OverlayMode}.";
+            case HotkeyAction.ToggleIk:
+                Ik = !Ik;
+                return $"IK {(Ik ? "on" : "off")}.";
+            case HotkeyAction.CycleMirrorMode:
+                return CycleMirrorMode() ? $"Mirror mode {MirrorModeOf(PrimaryBone!)}." : "The primary bone has no twin.";
+            case HotkeyAction.ClearSelection:
+                ClearSelection();
+                return "Cleared.";
+            case HotkeyAction.SelectParent:
+                return SelectParent() ? $"Selected {Selection.Primary}." : "The primary bone has no shown parent.";
+            default:
+                return "Unknown action.";
+        }
+    }
+
+    // ---- Dot offsets ----
+
+    public bool UseDotOffsets
+    {
+        get => config.UseOverlayOffset;
+        set => Set(config.UseOverlayOffset != value, () => config.UseOverlayOffset = value);
+    }
+
+    /// <summary>The dot offsets by bone name (saved in the configuration).</summary>
+    public IReadOnlyDictionary<string, Vector3> DotOffsetTable => config.BoneOverlayOffsets;
+
+    /// <summary>The bone's dot offset in its own axes, zero when none or offsets are off.</summary>
+    public Vector3 DotOffset(string bone) => DotOffsets.For(config.BoneOverlayOffsets, config.UseOverlayOffset, bone);
+
+    /// <summary>Sets a bone's dot offset (saved unless <paramref name="persist"/> is false, as during a drag); null removes it. False for an empty name or a value that isn't finite.</summary>
+    public bool SetDotOffset(string bone, Vector3? offset, bool persist = true)
+    {
+        bone = bone.Trim();
+        if (bone.Length == 0 || offset is { } value && !(float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z)))
+            return false;
+        if (offset is { } set)
+            config.BoneOverlayOffsets[bone] = set;
+        else if (!config.BoneOverlayOffsets.Remove(bone))
+            return false;
+        if (persist)
+            save();
+        return true;
+    }
 
     private int Report(string name, int removed)
     {

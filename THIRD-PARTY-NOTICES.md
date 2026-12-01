@@ -62,6 +62,26 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   Edit's maths (below), not Brio's inverted delta.
 - `Core/TransformHelper.cs` (`RotateAroundPivot`, lines 19 to 72): several transforms turned about one pivot, their places orbiting it,
   here about the primary bone rather than the centroid, in `InstantPose/Posing/PoseChange.cs` (`AboutPivot`).
+- `Game/Posing/ModelTransformService.cs` and `Capabilities/Posing/ModelPosingCapability.cs`: an actor's model transform (the draw
+  object's position, rotation and scale), the `GameObject.SetPosition` hook that puts an override back in GPose instead of the game's
+  move, the original kept from the first change and written back on reset, in `InstantPose/Game/ModelTransformService.cs` and
+  `InstantPose/Posing/ActorTransforms.cs`.
+- `Game/Posing/SkeletonService.cs` (`ReparentAttachments`, lines 165 to 204) and `Game/Actor/Interop/BrioCharacterBase.cs` (the
+  `Attach` layout at `CharacterBase + 0xD8` with its `Task` at the start): running the attachment's `Task.Execute(null)` after the
+  writes so a weapon follows an edited hand, in `InstantPose/Posing/PoseWriter.cs`. `Game/Posing/Skeletons/Bone.cs` (`IsHidden`, lines
+  49 to 66): an attached skeleton's root shown, in `InstantPose/Posing/Bone.cs`, `InstantPose/Posing/PartialSkeleton.cs` and
+  `InstantPose/Posing/SlotChoice.cs`.
+- `Config/PosingConfiguration.cs` (`UseOverlayOffset`, `BoneOverlayOffsets`, lines 68 to 69), `UI/Windows/Specialized/PosingOverlayWindow.cs`
+  (lines 188 to 193, 245 to 250, 602 to 618 and 706 to 707) and `UI/Windows/SettingsWindow.cs` (`DrawBoneOverlayOffsets`, lines 739 to
+  870): the dot offsets per bone name, in the bone's axes, moving the dots and the gizmo and taken off the dragged matrix, with their
+  editor, in `InstantPose/Windows/DotOffsets.cs`, `InstantPose/Windows/PosingOverlay.cs`, `InstantPose/Windows/PosingWindow.cs` and
+  `InstantPose/Configuration.cs`.
+- `Services/Input/InputManagerService.cs`, `Services/Input/InputAction.cs`, `Services/Input/KeyConfig.cs`, `Services/Input/KeyBind.cs`,
+  `Services/Input/KeybindEditor.cs` and `Config/InputManagerConfiguration.cs`: the hotkey action table (a key with Ctrl, Shift and Alt
+  per action, defaults, back to default), its polling and its editor, in `InstantPose/Windows/Hotkeys.cs`,
+  `InstantPose/Windows/PosingWindow.cs`, `InstantPose/Windows/PoseEditor.cs` (`Run`) and `InstantPose/Configuration.cs`.
+- `Game/Posing/BoneFilter.cs` and `Resources/Embedded/Data/BoneCategories.json` (the hair, ears and clothing categories): the bones
+  the whole-pose mirror leaves to the game's physics, in `InstantPose/Posing/PoseMirror.cs` (`PhysicsDriven`).
 
 # Anamnesis
 
@@ -119,7 +139,9 @@ its `Dalamud-Plugin/` folder.
   `Ui/Timeline/BoneEditor.cs`, in `InstantPose/Camera/GameCamera.cs`.
 - `Ui/Pose/RotationBall.cs`, in `InstantPose/Windows/RotationBall.cs` and `InstantPose/Camera/BallTurns.cs`.
 - `Ui/Pose/BoneOverlayModes.cs` (without the onion skins), in `InstantPose/Windows/BoneOverlayModes.cs`.
-- `Ui/Timeline/ShortcutKeys.cs` (without the key bindings), in `InstantPose/Windows/ShortcutKeys.cs`.
+- `Ui/Timeline/ShortcutKeys.cs` (with `Pressed(KeyBinding)`, the exact-modifier match, and `ClaimOnly`, as `Withhold`), in `InstantPose/Windows/ShortcutKeys.cs` and
+  `InstantPose/Windows/Hotkeys.cs`; `Configuration.cs` (`KeyBinding`, a key with Ctrl, Shift and Alt), in `InstantPose/Windows/Hotkeys.cs`
+  (`HotkeyBinding`).
 - `Ui/BonesOverlay.cs`, with the dots, their lines and the gizmo after `Ui/Timeline/TimelineWorkspace.Overlay.cs`, in
   `InstantPose/Windows/PosingOverlay.cs`.
 - The Bones window's layout (`Ui/BonesWindow.cs`, `Ui/Timeline/BonesPanel.cs`, `Ui/Timeline/BoneEditor.cs`) and the click

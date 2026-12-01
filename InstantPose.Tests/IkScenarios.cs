@@ -79,7 +79,7 @@ internal static class IkScenarios
         return dot < -0.9999f ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) : Quaternion.Normalize(new Quaternion(Vector3.Cross(Vector3.UnitX, d), 1 + dot));
     }
 
-    static (SkeletonDescription Skeleton, MotionTransform[] Pose, Func<string, int> At) Setup()
+    internal static (SkeletonDescription Skeleton, MotionTransform[] Pose, Func<string, int> At) Setup()
     {
         var partial = Partial(out var rest);
         var skeleton = partial.Description!;

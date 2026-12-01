@@ -1,3 +1,4 @@
+using System.Numerics;
 using Dalamud.Configuration;
 using InstantPose.Windows;
 
@@ -32,4 +33,13 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Named category presets: a name to the enabled categories' ids (Ktisis's presets, on Brio's categories).</summary>
     public Dictionary<string, List<string>> CategoryPresets { get; set; } = [];
+
+    /// <summary>Whether the dot offsets move the dots and the gizmo (Brio's <c>UseOverlayOffset</c>, on by default).</summary>
+    public bool UseOverlayOffset { get; set; } = true;
+
+    /// <summary>Per bone name, a nudge in the bone's own axes for where its dot and gizmo show (Brio's <c>BoneOverlayOffsets</c>); the bone doesn't move.</summary>
+    public Dictionary<string, Vector3> BoneOverlayOffsets { get; set; } = [];
+
+    /// <summary>The hotkeys by action (Brio's <c>InputManagerConfiguration.KeyBindings</c>); an action missing here takes its default.</summary>
+    public Dictionary<HotkeyAction, HotkeyBinding> Hotkeys { get; set; } = new(Windows.Hotkeys.Defaults);
 }

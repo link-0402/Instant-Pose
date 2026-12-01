@@ -63,10 +63,12 @@ internal sealed class PartialSkeleton
     /// Builds the tree from the Havok skeleton's names and parent indices. A parent index outside the skeleton
     /// or pointing at the bone itself makes that bone a root rather than following it. <paramref name="reference"/>
     /// is the skeleton's reference pose in local space, kept in <see cref="Description"/>. <paramref name="human"/> says the draw object is a
-    /// human's (<see cref="HiddenJaw"/>).
+    /// human's (<see cref="HiddenJaw"/>). <paramref name="attached"/> says the skeleton hangs on another (<see cref="SlotChoice.Attached"/>): the
+    /// body partial's root then shows.
     /// </summary>
     public static PartialSkeleton Build(int index, PartialIdentity identity, string fileName, IReadOnlyList<string> names,
-        IReadOnlyList<short> parents, short connectedParentBoneIndex, short connectedBoneIndex, IReadOnlyList<MotionTransform>? reference = null, bool human = false)
+        IReadOnlyList<short> parents, short connectedParentBoneIndex, short connectedBoneIndex, IReadOnlyList<MotionTransform>? reference = null, bool human = false,
+        bool attached = false)
     {
         var count = Math.Min(names.Count, parents.Count);
         var bones = new Bone[count];
@@ -75,7 +77,7 @@ internal sealed class PartialSkeleton
             int parent = parents[i];
             if (parent >= count || parent == i)
                 parent = -1;
-            bones[i] = new Bone(i, names[i], index, parent < 0 ? -1 : parent, HiddenJaw(index, human, names[i]));
+            bones[i] = new Bone(i, names[i], index, parent < 0 ? -1 : parent, HiddenJaw(index, human, names[i]), attached && index == 0 && parent < 0);
         }
         foreach (var bone in bones)
         {

@@ -23,7 +23,7 @@ internal sealed partial class BridgeTools
             // The overlay draws, and the editor watches the primary bone's partial and the body, while the window is open.
             window.IsOpen = action != "close";
             editor.Refresh();
-            return (editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, bone.PartialIndex) : (PartialKey?)null,
+            return (editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, editor.Slot, bone.PartialIndex) : (PartialKey?)null,
                 editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null);
         });
         if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset")
@@ -47,6 +47,7 @@ internal sealed partial class BridgeTools
         {
             ["message"] = message,
             ["actor"] = editor.Actor?.ObjectIndex,
+            ["slot"] = editor.Slot.ToString(),
             // A Shift+click can select half the body: the count and the first dozen.
             ["selected"] = editor.Selection.Count,
             ["selection"] = new JsonArray(editor.Selection.Bones.Take(12).Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
@@ -57,6 +58,7 @@ internal sealed partial class BridgeTools
             ["undo"] = editor.UndoCount,
             ["redo"] = editor.RedoCount,
             ["actorEdits"] = editor.ActorIndex >= 0 ? EditStore.ActorEdits(session.Edits.Snapshot, editor.ActorIndex).Length : 0,
+            ["actorMoved"] = editor.ModelSet,
         };
     }
 
@@ -127,7 +129,7 @@ internal sealed partial class BridgeTools
                     throw new ArgumentException("The overlay doesn't draw (overlay Off, the window closed or out of GPose): a drag ends when it stops drawing.");
                 var matrix = editor.GizmoMatrix() ?? throw new ArgumentException("No primary bone, or it can't be read this frame.");
                 if (!editor.GizmoBegin(matrix, DragSource.Tool))
-                    throw new ArgumentException("The drag didn't begin: a gesture is under way or the pose isn't copied yet.");
+                    throw new ArgumentException(Refusal("The drag didn't begin: a gesture is under way or the pose isn't copied yet."));
                 return "Drag began.";
             }
             case "drag_step":
@@ -154,7 +156,7 @@ internal sealed partial class BridgeTools
                 var steps = Math.Max(1, Int(arguments, "steps") ?? 1);
                 var angle = Float(arguments, "degrees") * MathF.PI / 180f;
                 if (!editor.BallBegin())
-                    throw new ArgumentException("The ball drag didn't begin: a gesture is under way or the pose isn't copied yet.");
+                    throw new ArgumentException(Refusal("The ball drag didn't begin: a gesture is under way or the pose isn't copied yet."));
                 for (var i = 0; i < steps; i++)
                     editor.BallStep(BallTurns.AxisTurn(axis, angle / steps));
                 editor.BallEnd();
@@ -162,7 +164,7 @@ internal sealed partial class BridgeTools
             }
             case "wheel":
                 if (!editor.BallWheel(BallTurns.WheelTurn(Axis(arguments), Float(arguments, "notches"), Bool(arguments, "fine"))))
-                    throw new ArgumentException("The wheel turn was refused: a gesture is under way or the pose isn't copied yet.");
+                    throw new ArgumentException(Refusal("The wheel turn was refused: a gesture is under way or the pose isn't copied yet."));
                 return editor.LastGesture;
             case "field":
             {
@@ -171,7 +173,7 @@ internal sealed partial class BridgeTools
                     throw new ArgumentException("Give the value.");
                 var value = Vector3Of(arguments, "value");
                 if (!editor.FieldBegin())
-                    throw new ArgumentException("The field wasn't taken: a gesture is under way or the pose isn't copied yet.");
+                    throw new ArgumentException(Refusal("The field wasn't taken: a gesture is under way or the pose isn't copied yet."));
                 var (position, euler, scale) = editor.FieldStart;
                 switch (field)
                 {
@@ -200,7 +202,8 @@ internal sealed partial class BridgeTools
                     case "reference":
                         if (!editor.CanResetToReference)
                             throw new ArgumentException("The primary bone's partial has no reference pose, or no bone is selected.");
-                        editor.ResetToReference();
+                        if (!editor.ResetToReference())
+                            throw new ArgumentException(Refusal(editor.LastGesture ?? "Reset to reference refused."));
                         break;
                     default:
                         throw new ArgumentException($"Unknown reset '{which}'.");
@@ -285,6 +288,63 @@ internal sealed partial class BridgeTools
             case "pivot":
                 editor.Pivot = Bool(arguments, "enabled");
                 return $"Pivot {(editor.Pivot ? "on" : "off")}.";
+            case "slot":
+            {
+                var slotName = String(arguments, "slot") ?? throw new ArgumentException("Name the slot.");
+                var slot = Parse<SkeletonSlot>(slotName);
+                if (!editor.SelectSlot(slot))
+                    throw new ArgumentException($"Slot {slot} refused: a gesture is under way or the actor has nothing there; offered {string.Join(", ", editor.OfferedSlots)}.");
+                return $"Slot {editor.Slot}.";
+            }
+            case "actor_transform":
+                return ActorTransformAction(arguments);
+            case "attach":
+            {
+                var writer = session.Writer;
+                return $"Attachment updates: {writer.AttachRuns} run ({writer.LastFrameAttachRuns} last frame), {writer.AttachSkips} skipped, {writer.AttachErrors} errors" +
+                       (writer.LastAttachError is { } error ? $" (last: {error})." : ".");
+            }
+            case "dot_offset":
+            {
+                if (arguments["use_offsets"] is JsonValue)
+                    editor.UseDotOffsets = Bool(arguments, "use_offsets");
+                if (String(arguments, "bone") is { } offsetBone)
+                {
+                    if (Bool(arguments, "clear"))
+                    {
+                        if (!editor.SetDotOffset(offsetBone, null))
+                            throw new ArgumentException($"{offsetBone} has no dot offset.");
+                    }
+                    else if (arguments["offset"] is JsonArray)
+                    {
+                        if (!editor.SetDotOffset(offsetBone, Vector3Of(arguments, "offset")))
+                            throw new ArgumentException("The offset was refused (empty name or not finite).");
+                    }
+                    else
+                        throw new ArgumentException("Give offset or clear.");
+                }
+                return $"Dot offsets {(editor.UseDotOffsets ? "on" : "off")}: " + (editor.DotOffsetTable.Count == 0 ? "none." :
+                    string.Join("; ", editor.DotOffsetTable.Select(pair => $"{pair.Key} ({Round(pair.Value.X)}, {Round(pair.Value.Y)}, {Round(pair.Value.Z)})")) + ".");
+            }
+            case "hotkeys":
+                return string.Join("; ", Hotkeys.Order.Select(hotkey => $"{hotkey}: {Hotkeys.Describe(editor.HotkeyOf(hotkey), key => ((Dalamud.Game.ClientState.Keys.VirtualKey)key).ToString())}")) +
+                       (Hotkeys.Conflicts(editor.HotkeyTable) is { Count: > 0 } conflicts ? $". Conflicts: {string.Join(", ", conflicts.Select(pair => $"{pair.First}/{pair.Second}"))}." : ".");
+            case "hotkey_set":
+            {
+                var hotkey = Parse<HotkeyAction>(String(arguments, "hotkey") ?? throw new ArgumentException("Name the hotkey action."));
+                var keyName = String(arguments, "key") ?? throw new ArgumentException("Give the key (a VirtualKey name such as Z or ESCAPE, none, or default).");
+                var binding = keyName.ToLowerInvariant() switch
+                {
+                    "none" => HotkeyBinding.None,
+                    "default" => Hotkeys.Defaults.GetValueOrDefault(hotkey) ?? HotkeyBinding.None,
+                    _ => new HotkeyBinding((int)Parse<Dalamud.Game.ClientState.Keys.VirtualKey>(keyName), Bool(arguments, "ctrl"), Bool(arguments, "shift"), Bool(arguments, "alt")),
+                };
+                editor.SetHotkey(hotkey, binding);
+                window.HotkeysChanged();
+                return $"{hotkey}: {Hotkeys.Describe(editor.HotkeyOf(hotkey), key => ((Dalamud.Game.ClientState.Keys.VirtualKey)key).ToString())}.";
+            }
+            case "press":
+                return editor.Run(Parse<HotkeyAction>(String(arguments, "hotkey") ?? throw new ArgumentException("Name the hotkey action.")));
             case "undo":
                 return editor.Undo() ? "Undone." : "Nothing to undo, or a gesture is under way.";
             case "redo":
@@ -311,7 +371,7 @@ internal sealed partial class BridgeTools
         JsonObject? primary = null;
         if (bone != null)
         {
-            var key = new BoneKey(editor.ActorIndex, SkeletonSlot.Body, bone.PartialIndex, bone.Name);
+            var key = new BoneKey(editor.ActorIndex, editor.Slot, bone.PartialIndex, bone.Name);
             var stored = session.Edits.Get(key);
             primary = new JsonObject
             {
@@ -339,6 +399,12 @@ internal sealed partial class BridgeTools
             ["frame"] = session.Frame,
             ["windowOpen"] = window.IsOpen,
             ["actor"] = editor.Actor is { } actor ? new JsonObject { ["index"] = actor.ObjectIndex, ["name"] = actor.Name } : null,
+            ["slot"] = new JsonObject
+            {
+                ["chosen"] = editor.Slot.ToString(),
+                ["offered"] = new JsonArray(editor.OfferedSlots.Select(slot => (JsonNode)JsonValue.Create(slot.ToString())).ToArray()),
+            },
+            ["actorTransform"] = ActorTransformNode(),
             ["selection"] = new JsonObject
             {
                 ["bones"] = new JsonArray(editor.Selection.Bones.Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
@@ -445,7 +511,7 @@ internal sealed partial class BridgeTools
             throw new ArgumentException($"Unknown turn_space '{space}'.");
         var steps = Math.Max(1, Int(arguments, "steps") ?? 1);
         if (!editor.GizmoBegin(start, DragSource.Tool))
-            throw new ArgumentException("The drag didn't begin: a gesture is under way or the pose isn't copied yet.");
+            throw new ArgumentException(Refusal("The drag didn't begin: a gesture is under way or the pose isn't copied yet."));
         for (var i = 1; i <= steps; i++)
         {
             var part = NQuaternion.Slerp(NQuaternion.Identity, turn, (float)i / steps);
@@ -563,6 +629,9 @@ internal sealed partial class BridgeTools
                 ["aimMiss"] = last.Aim != null ? Round(last.Miss) : null,
                 ["anchorMiss"] = Round(last.AnchorMiss),
                 ["turnShortDegrees"] = last.Aim == null ? Round(last.AngleShort) : null,
+                ["twinEnd"] = last.TwinEnd,
+                ["twinAim"] = last.TwinAim is { } twinAim ? Vector(twinAim) : null,
+                ["twinMiss"] = last.TwinMiss is { } twinMiss ? Round(twinMiss) : null,
             };
             // Where the writer put the end since: on the body only, as a face's or hair's final pose stands on the body's head.
             if (last.Aim is { } aimed && session.Gestures.Last is { Key.Partial: 0 } gesture && session.Captures.Latest(gesture.Key) is { } capture &&
@@ -619,7 +688,69 @@ internal sealed partial class BridgeTools
         var name = String(arguments, "bone");
         if (name == null)
             return orPrimary && editor.PrimaryBone is { } primary ? primary : throw new ArgumentException("Name the bone.");
-        return editor.Actor?.Body.Model.FirstVisible(name) ?? throw new ArgumentException($"The actor's body has no shown bone {name}.");
+        return editor.SlotModel?.FirstVisible(name) ?? throw new ArgumentException($"The actor's {editor.Slot} has no shown bone {name}.");
+    }
+
+    /// <summary>Why a begin was refused: the primary bone's lock when it has one, else <paramref name="otherwise"/>.</summary>
+    private string Refusal(string otherwise) =>
+        editor.PrimaryLocked ? $"{editor.PrimaryBone!.Name} is locked: unlock it to pose it." : otherwise;
+
+    /// <summary>
+    /// actor_transform: op read (default), set (actor_position, actor_rotation in degrees, actor_scale; each left as it is when not given)
+    /// as the Actor fields do (one undo step), or reset (back to the original, one undo step).
+    /// </summary>
+    private string ActorTransformAction(JsonObject arguments)
+    {
+        var op = String(arguments, "op") ?? "read";
+        switch (op)
+        {
+            case "read":
+                return ActorTransformNode()?.ToJsonString() ?? "The actor's place can't be read.";
+            case "set":
+            {
+                if (editor.ModelNow() is not { } now)
+                    throw new ArgumentException("The actor's place can't be read.");
+                var value = new ActorTransform(
+                    arguments["actor_position"] is JsonArray ? Vector3Of(arguments, "actor_position") : now.Position,
+                    arguments["actor_rotation"] is JsonArray ? BoneOffset.FromEuler(Vector3Of(arguments, "actor_rotation")) : now.Rotation,
+                    arguments["actor_scale"] is JsonArray ? Vector3Of(arguments, "actor_scale") : now.Scale);
+                if (!editor.ModelBegin())
+                    throw new ArgumentException("A gesture or another change is under way, no actor is chosen, or not in GPose.");
+                var set = editor.ModelChange(value);
+                editor.ModelEnd();
+                if (!set)
+                    throw new ArgumentException("The transform was refused: not finite, a scale near zero, or the actor's draw object changed.");
+                return editor.LastGesture ?? "Set.";
+            }
+            case "reset":
+                if (!editor.ModelReset())
+                    throw new ArgumentException("Nothing to reset, or a gesture is under way.");
+                return editor.LastGesture ?? "Reset.";
+            default:
+                throw new ArgumentException($"Unknown op '{op}'.");
+        }
+    }
+
+    /// <summary>The actor's model transform as the game has it now, its stored override and original.</summary>
+    private JsonObject? ActorTransformNode()
+    {
+        if (editor.Actor is not { } actor)
+            return null;
+        static JsonObject Node(ActorTransform value) => new()
+        {
+            ["position"] = Vector(value.Position),
+            ["rotationDegrees"] = Vector(BoneOffset.ToEuler(value.Rotation)),
+            ["scale"] = Vector(value.Scale),
+        };
+        var stored = session.Transforms.Get(actor.ObjectIndex);
+        return new JsonObject
+        {
+            ["game"] = session.Models.Read(actor) is { } now ? Node(now) : null,
+            ["override"] = stored is { } pose ? Node(pose.Value) : null,
+            ["original"] = stored is { } kept ? Node(kept.Original) : null,
+            ["reapplied"] = session.Models.Reapplied,
+            ["setPositionHook"] = session.Models.SetPositionHook.Summary,
+        };
     }
 
     private static int Axis(JsonObject arguments)

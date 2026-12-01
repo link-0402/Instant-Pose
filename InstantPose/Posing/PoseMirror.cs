@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Numerics;
 
 namespace InstantPose.Posing;
@@ -51,6 +52,26 @@ internal static class PoseMirror
 {
     /// <summary>A change of a bone's local place within this on every axis is float noise (a bone that only follows its parent comes back a little off).</summary>
     private const float MoveNoise = 1e-5f;
+
+    /// <summary>
+    /// The categories of Brio's <c>BoneCategories.json</c> whose bones the game's physics drives: hair, ears and clothes (skirts, coats).
+    /// The whole-pose mirror leaves them, and every <c>_phys</c> bone, out: an edit would pin them and stop their simulation.
+    /// </summary>
+    public static readonly ImmutableArray<string> PhysicsCategories = ["hair", "ears", "clothing"];
+
+    /// <summary>The clothing entries the animation moves, not the physics: elbow, knee and shoulder armour nodes. The mirror flips them with the limbs.</summary>
+    public static readonly ImmutableArray<string> AnimatedGear = ["n_hijisoubi_", "n_hizasoubi_", "n_kataarmor_"];
+
+    /// <summary>
+    /// Whether a bone is one the game's physics drives, by <see cref="PhysicsCategories"/>'s name prefixes in <paramref name="categories"/>
+    /// (less <see cref="AnimatedGear"/>) or <c>_phys</c> in its name.
+    /// </summary>
+    public static Func<string, bool> PhysicsDriven(IEnumerable<BoneCategory> categories)
+    {
+        string[] prefixes = [.. categories.Where(category => !category.IsGroup && PhysicsCategories.Contains(category.Id)).SelectMany(category => category.Entries)
+            .Where(entry => !AnimatedGear.Contains(entry))];
+        return name => name.Contains("_phys", StringComparison.Ordinal) || prefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));
+    }
 
     /// <summary>The index of the bone's twin in the partial ("_l" and "_r"), or -1 for a bone in the middle or a twin the partial lacks.</summary>
     public static int TwinIndex(PartialSkeleton partial, int bone) =>
@@ -183,7 +204,29 @@ internal static class PoseMirror
         return new(MotionMirror.Position(value.Position, body), Quaternion.Normalize(rotation), value.Scale);
     }
 
-    /// <summary>Instant Edit's <c>PoseEdits.Body</c>: how the bone above both sides is turned from rest in <paramref name="model"/>; the body's middle turns with it.</summary>
+    /// <summary>
+    /// Where a mirror mode's twin aims when the primary bone's IK move <paramref name="move"/> (model space) gives it its own solve: its
+    /// place in <paramref name="pose"/> plus the move, the same for Copy, mirrored across the body's middle as the bone above both turns it
+    /// for Mirror (Instant Edit's <c>MirrorOffset</c>).
+    /// </summary>
+    public static Vector3 TwinAim(SkeletonDescription skeleton, MotionTransform[] pose, int primary, int twin, Vector3 move, MirrorMode mode) =>
+        pose[twin].Position + (mode == MirrorMode.Mirror ? MotionMirror.Position(move, Body(skeleton, pose, skeleton.RestModel(), primary, twin)) : move);
+
+    /// <summary>The twin's Bend: a mirror turns the other way about the mirrored line, so Mirror flips it; Copy keeps it.</summary>
+    public static float TwinBend(float bend, MirrorMode mode) => mode == MirrorMode.Mirror ? -bend : bend;
+
+    /// <summary>
+    /// Whether the twin's IK solve can run after the primary's: only when neither bone nor any bone the two solves may change
+    /// (<see cref="IkDrag.Touches"/>) is shared. Shared bones (both shoulders' strand down the back, both legs' hips) would be bent
+    /// twice, the twin's undoing the primary's; the twin then takes the primary's change bone by bone (<see cref="Twinned"/>).
+    /// </summary>
+    public static bool TwinSolvesApart(int primary, IEnumerable<int> primaryTouches, int twin, IEnumerable<int> twinTouches)
+    {
+        var mine = primaryTouches.Append(primary).ToHashSet();
+        return !twinTouches.Append(twin).Any(mine.Contains);
+    }
+
+    /// <summary>Instant Edit's <c>PoseEdits.Body</c>:how the bone above both sides is turned from rest in <paramref name="model"/>; the body's middle turns with it.</summary>
     public static Quaternion Body(SkeletonDescription skeleton, MotionTransform[] model, MotionTransform[] rest, int bone, int twin) =>
         MotionMirror.CommonAncestor(skeleton, bone, twin) is var middle and >= 0
             ? Quaternion.Normalize(model[middle].Rotation * Quaternion.Inverse(Quaternion.Normalize(rest[middle].Rotation)))

@@ -16,12 +16,13 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// The posing window, laid out after Instant Edit's Bones window (<c>Ui/BonesWindow.cs</c>, <c>Ui/Timeline/BonesPanel.cs</c>
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
-/// right. The Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The P0 debug view is its Debug tab.
-/// Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
+/// right, under the actor's own place, turn and scale. A slot picker poses a weapon, the prop or the ornament instead of the body. The
+/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Settings tab holds the hotkeys and the dot
+/// offsets; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
-    private static readonly string[] Tabs = ["Pose", "Debug"];
+    private static readonly string[] Tabs = ["Pose", "Settings", "Debug"];
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
@@ -74,6 +75,19 @@ internal sealed class PosingWindow : ToolWindow
     private Vector3 fieldEuler;
     private Vector3 fieldScale = Vector3.One;
     private readonly FieldRelease fieldRelease = new();
+
+    // The actor's model fields: where the game has it while none is taken, held while one is.
+    private Vector3 actorPosition;
+    private Vector3 actorEuler;
+    private Vector3 actorScale = Vector3.One;
+    // An actor field was taken this frame.
+    private bool actorFieldTaken;
+
+    // Escape went down while it closed a popup or cleared the selection: the window ignores it until it is let go.
+    private bool escapeHeld;
+
+    // The settings: the dot offset's bone being typed.
+    private string offsetBone = string.Empty;
     private string selectionText = string.Empty;
     private int selectionShown = -1;
 
@@ -113,6 +127,7 @@ internal sealed class PosingWindow : ToolWindow
     public override void OnClose()
     {
         Editor?.FieldEnd();
+        Editor?.ModelEnd();
         Editor?.BallEnd();
         // A gizmo drag the window's closing stops drawing ends too, as Instant Edit's EndGizmo ends one.
         Editor?.GizmoEnd();
@@ -125,6 +140,10 @@ internal sealed class PosingWindow : ToolWindow
         // A field let go with none taken since (a Tab takes the next box, this frame or the next) ends its gesture, whatever drew.
         if (fieldRelease.Ends(ImGui.GetFrameCount()))
             Editor?.FieldEnd();
+        // A model change whose field stopped drawing while taken (the Actor header folded, another tab) ends too.
+        if (!actorFieldTaken && Editor?.ModelEditing == true)
+            Editor.ModelEnd();
+        actorFieldTaken = false;
     }
 
     private void DrawWindow()
@@ -140,9 +159,27 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
             return;
         }
+        // On the Pose tab, Escape closes the open popup, and runs the action bound to it (clearing the selection) when that fires: it
+        // mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did one of those.
+        // The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
+        var escapeDown = ShortcutKeys.Down(VirtualKey.ESCAPE);
+        var guarded = tab == 0 && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
+                      (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
+                       !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
+        escapeHeld = tab == 0 && escapeDown && (escapeHeld || guarded);
+        RespectCloseHotkey = !(guarded || escapeHeld);
+        if (!RespectCloseHotkey)
+            keys.Withhold(VirtualKey.ESCAPE);
         Ui.TabStrip("tabs", Tabs, ref tab);
         ImGui.Spacing();
         if (tab == 1)
+        {
+            if (ImGui.BeginChild("settings", Vector2.Zero))
+                DrawSettings(editor);
+            ImGui.EndChild();
+            return;
+        }
+        if (tab == 2)
         {
             if (ImGui.BeginChild("debug", Vector2.Zero))
                 debug.Draw(editor.Session);
@@ -177,17 +214,26 @@ internal sealed class PosingWindow : ToolWindow
         var listWidth = MathF.Max(160 * scale, available.X - panelWidth - ImGui.GetStyle().ItemSpacing.X);
         if (ImGui.BeginChild("bones", new Vector2(listWidth, 0), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
-            Ui.TabStrip("page", PageNames, ref page);
-            if (page == 0)
-                DrawMap(editor, actor);
+            // The map is the body's: another slot shows its bone list.
+            if (editor.Slot != SkeletonSlot.Body)
+                DrawList(editor);
             else
-                DrawList(editor, actor);
+            {
+                Ui.TabStrip("page", PageNames, ref page);
+                if (page == 0)
+                    DrawMap(editor, actor);
+                else
+                    DrawList(editor);
+            }
         }
         ImGui.EndChild();
         ImGui.SameLine();
         // The wheel turns the ball; it mustn't scroll the panel too.
         if (ImGui.BeginChild("editor", Vector2.Zero, false, ballHovered || RotationBall.Dragging ? ImGuiWindowFlags.NoScrollWithMouse : ImGuiWindowFlags.None))
+        {
+            DrawActorSection(editor);
             DrawEditor(editor);
+        }
         ImGui.EndChild();
     }
 
@@ -209,16 +255,27 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Tooltip("The GPose actor to pose.");
 
         ImGui.SameLine();
-        if (Ui.IconButton("undo", FontAwesomeIcon.Undo, "Undo (Ctrl+Z)", editor.CanChange && editor.UndoCount > 0))
+        var slots = editor.OfferedSlots;
+        var slotIndex = Array.IndexOf(slots, editor.Slot);
+        ImGui.SetNextItemWidth(110 * Theme.Current.Metrics.Scale);
+        using (Ui.Disabled(editor.Session.Gestures.Active != null || slots.Length < 2))
+            if (Ui.Combo("##slot", ref slotIndex, [.. slots.Select(SlotChoice.Label)]) && (uint)slotIndex < (uint)slots.Length)
+                editor.SelectSlot(slots[slotIndex]);
+        Ui.Tooltip("Which skeleton to pose: the body, or the weapon, prop or ornament the actor has out.");
+
+        ImGui.SameLine();
+        if (Ui.IconButton("undo", FontAwesomeIcon.Undo, $"Undo ({KeyText(editor, HotkeyAction.Undo)})", editor.CanChange && editor.UndoCount > 0))
             editor.Undo();
         ImGui.SameLine();
-        if (Ui.IconButton("redo", FontAwesomeIcon.Redo, "Redo (Ctrl+Shift+Z or Ctrl+Y)", editor.CanChange && editor.RedoCount > 0))
+        if (Ui.IconButton("redo", FontAwesomeIcon.Redo, $"Redo ({KeyText(editor, HotkeyAction.Redo)} or {KeyText(editor, HotkeyAction.RedoAlternate)})",
+                editor.CanChange && editor.RedoCount > 0))
             editor.Redo();
         ImGui.SameLine();
         if (Ui.IconButton("reset", FontAwesomeIcon.Eraser, "Reset", editor.CanChange))
             ImGui.OpenPopup("reset-menu");
         if (ImGui.BeginPopup("reset-menu"))
         {
+            CloseOnEscape();
             var selected = editor.Selection.Count > 0;
             if (ImGui.MenuItem("Selected bones", false, selected))
                 editor.ResetBones();
@@ -260,6 +317,7 @@ internal sealed class PosingWindow : ToolWindow
     {
         if (!ImGui.BeginPopup("hand-menu"))
             return;
+        CloseOnEscape();
         var scale = Theme.Current.Metrics.Scale;
         Ui.Label("Hand");
         Ui.TabStrip("hand-side", HandSideNames, ref handSide);
@@ -296,6 +354,7 @@ internal sealed class PosingWindow : ToolWindow
             ImGui.OpenPopup("select-menu");
         if (ImGui.BeginPopup("select-menu"))
         {
+            CloseOnEscape();
             var add = keys.Ctrl;
             var primary = editor.PrimaryBone;
             if (ImGui.MenuItem(add ? "Add siblings" : "Siblings", false, primary != null))
@@ -345,6 +404,7 @@ internal sealed class PosingWindow : ToolWindow
     {
         if (!ImGui.BeginPopup("filter-menu"))
             return;
+        CloseOnEscape();
         var filter = editor.Filter;
         if (Ui.IconButton("filter-all", FontAwesomeIcon.Check, "Show every category"))
             filter.All(true);
@@ -532,6 +592,7 @@ internal sealed class PosingWindow : ToolWindow
             editor.ClearSelection();
         if (mapMenuBone != null && ImGui.BeginPopup("map-bone-menu"))
         {
+            CloseOnEscape();
             BoneMenu(editor, mapMenuBone);
             ImGui.EndPopup();
         }
@@ -552,9 +613,9 @@ internal sealed class PosingWindow : ToolWindow
 
     // ---- Bone list ----
 
-    private void DrawList(PoseEditor editor, ActorPose actor)
+    private void DrawList(PoseEditor editor)
     {
-        var model = actor.Body.Model;
+        var model = editor.SlotModel!;
         BuildTree(editor, model);
         Ui.SearchBox("##search", ref search, "Search bones");
         if (!ImGui.BeginChild("tree", Vector2.Zero))
@@ -616,6 +677,7 @@ internal sealed class PosingWindow : ToolWindow
         // The row's label is unique to the bone, so it names the bone's menu too.
         if (ImGui.BeginPopupContextItem(Label(bone)))
         {
+            CloseOnEscape();
             BoneMenu(editor, bone);
             ImGui.EndPopup();
         }
@@ -778,17 +840,18 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// Brio's mirror mode button (<c>UI/Controls/Editors/PosingEditorCommon.cs</c>, <c>DrawMirrorModeSelect</c>): it shows the primary
-    /// bone's mode and a click (or Ctrl+M) moves it on, None, Copy, Mirror; greyed for a bone without a twin.
+    /// bone's mode and a click (or its hotkey, Ctrl+M by default) moves it on, None, Copy, Mirror; greyed for a bone without a twin.
     /// </summary>
     private static void DrawMirrorMode(PoseEditor editor, Bone bone)
     {
         var mode = editor.MirrorModeOf(bone);
         var icon = mode switch { MirrorMode.Copy => FontAwesomeIcon.Link, MirrorMode.Mirror => FontAwesomeIcon.YinYang, _ => FontAwesomeIcon.Unlink };
+        var key = KeyText(editor, HotkeyAction.CycleMirrorMode);
         var tip = mode switch
         {
-            MirrorMode.Copy => "Mirror mode: Copy. An edit to this bone gives its twin the same turn in its own axes. Click or Ctrl+M for Mirror.",
-            MirrorMode.Mirror => "Mirror mode: Mirror. An edit to this bone gives its twin the change mirrored across the body. Click or Ctrl+M for none.",
-            _ => "Mirror mode: none. Click or Ctrl+M to give this bone's edits to its twin on the other side too.",
+            MirrorMode.Copy => $"Mirror mode: Copy. An edit to this bone gives its twin the same turn in its own axes (an IK drag: the same move, solved for the twin). Click or {key} for Mirror.",
+            MirrorMode.Mirror => $"Mirror mode: Mirror. An edit to this bone gives its twin the change mirrored across the body (an IK drag: the mirrored move, solved for the twin). Click or {key} for none.",
+            _ => $"Mirror mode: none. Click or {key} to give this bone's edits to its twin on the other side too.",
         };
         if (Ui.IconButton("mirror-mode", icon, editor.HasTwin(bone) ? tip : "This bone has no twin on the other side.", editor.HasTwin(bone)))
             editor.CycleMirrorMode();
@@ -935,7 +998,11 @@ internal sealed class PosingWindow : ToolWindow
 
     // ---- Keys ----
 
-    /// <summary>Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo, while the window has focus and no field takes text.</summary>
+    /// <summary>
+    /// The hotkeys (<see cref="Hotkeys"/>, Brio's action table polled as its <c>InputManagerService</c> does), while the window has focus and
+    /// no field takes text: each bound key is asked about once a frame, and only when a binding on it matches the modifiers held, so a
+    /// plain Z or Y stays the game's (as Instant Edit's Bones panel). The action runs through <see cref="PoseEditor.Run"/>.
+    /// </summary>
     private void HandleKeys(PoseEditor editor)
     {
         if (!ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) || ImGui.GetIO().WantTextInput)
@@ -943,18 +1010,203 @@ internal sealed class PosingWindow : ToolWindow
         keys.Claim();
         if (ImGui.IsAnyItemActive() || ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel))
             return;
-        // As Instant Edit's Bones panel: a plain Z or Y stays the game's.
-        if (keys.Ctrl && keys.Pressed(ImGuiKey.Z, VirtualKey.Z, ctrl: true))
+        var table = editor.HotkeyTable;
+        foreach (var key in Hotkeys.Keys(table))
         {
-            if (keys.Shift)
-                editor.Redo();
-            else
-                editor.Undo();
+            // Clear selection with nothing selected isn't asked about: asked, its key would be taken, and an Escape couldn't close the window.
+            if (Hotkeys.Match(table, key, keys.Ctrl, keys.Shift, keys.Alt) is { } action && (action != HotkeyAction.ClearSelection || editor.Selection.Count > 0) &&
+                keys.Pressed(editor.HotkeyOf(action)))
+                editor.Run(action);
         }
-        else if (keys.Ctrl && keys.Pressed(ImGuiKey.Y, VirtualKey.Y, ctrl: true))
-            editor.Redo();
-        // Brio's toggle-link key: the primary bone's mirror mode.
-        else if (keys.Ctrl && keys.Pressed(ImGuiKey.M, VirtualKey.M, ctrl: true))
-            editor.CycleMirrorMode();
+    }
+
+    /// <summary>A hotkey was bound again: the keys taken from the game start over.</summary>
+    public void HotkeysChanged() => keys.Forget();
+
+    /// <summary>Escape closes the popup being drawn (ImGui leaves it open without keyboard navigation).</summary>
+    private void CloseOnEscape()
+    {
+        if (keys.Pressed(ImGuiKey.Escape, VirtualKey.ESCAPE, Hotkeys.Modifiers(false, false, false)))
+            ImGui.CloseCurrentPopup();
+    }
+
+    private static string KeyText(PoseEditor editor, HotkeyAction action) => Hotkeys.Describe(editor.HotkeyOf(action), KeyName);
+
+    private static string KeyName(int key) => ((VirtualKey)key).GetFancyName();
+
+    // ---- Actor ----
+
+    /// <summary>
+    /// The actor's model transform (Brio's <c>ModelPosingCapability</c>): its place, turn (degrees) and scale in the world, a field taken
+    /// begins a change and letting go ends it as one undo step; Reset puts it back where the game had it.
+    /// </summary>
+    private void DrawActorSection(PoseEditor editor)
+    {
+        if (!ImGui.CollapsingHeader("Actor##actor-section"))
+            return;
+        if (!editor.ModelEditing)
+        {
+            if (editor.ModelNow() is not { } now)
+            {
+                Ui.Hint("The actor's place can't be read this frame.");
+                return;
+            }
+            actorPosition = now.Position;
+            actorEuler = BoneOffset.ToEuler(now.Rotation);
+            actorScale = now.Scale;
+        }
+        Ui.Label("Position", "Where the whole actor stands in the world.");
+        ModelField(editor, ImGui.DragFloat3("##actor-position", ref actorPosition, .01f, 0, 0, "%.3f"));
+        Ui.Label("Rotation", "Degrees about X, Y and Z in the world.");
+        ModelField(editor, ImGui.DragFloat3("##actor-rotation", ref actorEuler, .5f, 0, 0, "%.1f°"));
+        Ui.Label("Scale");
+        ModelField(editor, ImGui.DragFloat3("##actor-scale", ref actorScale, .005f, ActorTransform.MinScale, 100, "%.3f"));
+        if (Ui.IconButton("actor-reset", FontAwesomeIcon.Undo, "Put the actor back where the game had it, as one undo step.", editor.CanChange && editor.ModelSet))
+            editor.ModelReset();
+        ImGui.SameLine();
+        Ui.Hint(editor.ModelSet ? "Moved by Instant Pose" : "Where the game has it");
+        ImGui.Separator();
+    }
+
+    /// <summary>One actor field's frame: a box let go ends its change (one undo step per box), a box held begins one, even the frame a Tab moves on.</summary>
+    private void ModelField(PoseEditor editor, bool changed)
+    {
+        if (ImGui.IsItemDeactivated())
+            editor.ModelEnd();
+        if (ImGui.IsItemActive())
+        {
+            actorFieldTaken = true;
+            if (!editor.ModelEditing)
+                editor.ModelBegin();
+        }
+        if (changed && editor.ModelEditing)
+            editor.ModelChange(new ActorTransform(actorPosition, BoneOffset.FromEuler(actorEuler), actorScale));
+    }
+
+    // ---- Settings ----
+
+    private static readonly VirtualKey[] BindableKeys = [.. Enum.GetValues<VirtualKey>().Distinct().Where(key => key is not (VirtualKey.NO_KEY or VirtualKey.LBUTTON
+        or VirtualKey.RBUTTON or VirtualKey.CANCEL or VirtualKey.MBUTTON or VirtualKey.XBUTTON1 or VirtualKey.XBUTTON2 or VirtualKey.SHIFT or VirtualKey.CONTROL
+        or VirtualKey.MENU or VirtualKey.LWIN or VirtualKey.RWIN or VirtualKey.LSHIFT or VirtualKey.RSHIFT or VirtualKey.LCONTROL or VirtualKey.RCONTROL
+        or VirtualKey.LMENU or VirtualKey.RMENU) && Dalamud.Interface.Utility.ImGuiHelpers.VirtualKeyToImGuiKey(key) != ImGuiKey.None)];
+
+    private static readonly string[] BindableNames = ["None", .. BindableKeys.Select(key => key.GetFancyName())];
+
+    private void DrawSettings(PoseEditor editor)
+    {
+        Ui.SectionHeader("Hotkeys", "While the posing window has the keyboard");
+        DrawHotkeys(editor);
+        ImGui.Spacing();
+        Ui.SectionHeader("Dot offsets", "Where a bone's dot and gizmo show; the bone doesn't move");
+        DrawDotOffsets(editor);
+    }
+
+    /// <summary>
+    /// Brio's keybind editor (<c>Services/Input/KeybindEditor.cs</c>): per action, Ctrl, Shift and Alt boxes, the key, and back to the
+    /// default; here also a button that unbinds it, and a warning for keys two actions share.
+    /// </summary>
+    private void DrawHotkeys(PoseEditor editor)
+    {
+        var conflicts = Hotkeys.Conflicts(editor.HotkeyTable);
+        if (conflicts.Count > 0)
+            Ui.Banner("hotkey-conflicts", Severity.Warning, "Shared keys, only the first runs: " +
+                string.Join("; ", conflicts.Select(pair => $"{Hotkeys.Name(pair.First)} and {Hotkeys.Name(pair.Second)}")));
+        if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
+            Ui.HintWrapped("Escape also closes popups; with bones selected it clears them and the window stays open.");
+        if (!ImGui.BeginTable("hotkeys", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
+            return;
+        var scale = Theme.Current.Metrics.Scale;
+        foreach (var action in Hotkeys.Order)
+        {
+            ImGui.PushID((int)action);
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(Hotkeys.Name(action));
+            var binding = editor.HotkeyOf(action);
+            var next = binding;
+            ImGui.TableNextColumn();
+            bool ctrl = binding.Ctrl, shift = binding.Shift, alt = binding.Alt;
+            if (ImGui.Checkbox("##ctrl", ref ctrl))
+                next = next with { Ctrl = ctrl };
+            Ui.Tooltip("Ctrl");
+            ImGui.SameLine();
+            if (ImGui.Checkbox("##shift", ref shift))
+                next = next with { Shift = shift };
+            Ui.Tooltip("Shift");
+            ImGui.SameLine();
+            if (ImGui.Checkbox("##alt", ref alt))
+                next = next with { Alt = alt };
+            Ui.Tooltip("Alt");
+            ImGui.TableNextColumn();
+            var index = binding.IsBound ? Array.IndexOf(BindableKeys, (VirtualKey)binding.Key) + 1 : 0;
+            ImGui.SetNextItemWidth(110 * scale);
+            if (Ui.Combo("##key", ref index, BindableNames))
+                next = index <= 0 ? HotkeyBinding.None : next with { Key = (int)BindableKeys[index - 1] };
+            ImGui.TableNextColumn();
+            if (Ui.IconButton("default", FontAwesomeIcon.Undo, $"Back to the default ({Hotkeys.Describe(Hotkeys.Defaults.GetValueOrDefault(action) ?? HotkeyBinding.None, KeyName)})"))
+                next = Hotkeys.Defaults.GetValueOrDefault(action) ?? HotkeyBinding.None;
+            ImGui.SameLine();
+            if (Ui.IconButton("unbind", FontAwesomeIcon.Times, "No key", binding.IsBound))
+                next = HotkeyBinding.None;
+            if (next != binding)
+            {
+                editor.SetHotkey(action, next);
+                HotkeysChanged();
+            }
+            ImGui.PopID();
+        }
+        ImGui.EndTable();
+    }
+
+    /// <summary>
+    /// Brio's dot offsets editor (<c>UI/Windows/SettingsWindow.cs</c>, <c>DrawBoneOverlayOffsets</c>): the switch, a row per bone with its
+    /// nudge in the bone's own axes and a delete button, and a row to add a bone by name or the primary bone.
+    /// </summary>
+    private void DrawDotOffsets(PoseEditor editor)
+    {
+        var use = editor.UseDotOffsets;
+        if (ImGui.Checkbox("Use dot offsets", ref use))
+            editor.UseDotOffsets = use;
+        string? remove = null;
+        using (Ui.Disabled(!use))
+        {
+            if (editor.DotOffsetTable.Count == 0)
+                Ui.Hint("No offsets. Add one below.");
+            foreach (var (bone, offset) in editor.DotOffsetTable.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray())
+            {
+                ImGui.PushID(bone);
+                ImGui.SetNextItemWidth(MathF.Max(120, ImGui.GetContentRegionAvail().X - 220 * Theme.Current.Metrics.Scale));
+                var value = offset;
+                // Shown as it is dragged, saved once when let go.
+                if (ImGui.DragFloat3("##offset", ref value, .0001f, -10f, 10f, "%.4f"))
+                    editor.SetDotOffset(bone, value, persist: false);
+                if (ImGui.IsItemDeactivatedAfterEdit())
+                    editor.SetDotOffset(bone, value);
+                ImGui.SameLine();
+                ImGui.TextUnformatted(BoneNames.Readable(bone));
+                Ui.Tooltip(bone);
+                ImGui.SameLine();
+                if (Ui.IconButton("remove", FontAwesomeIcon.Trash, $"Remove {bone}'s offset", danger: true))
+                    remove = bone;
+                ImGui.PopID();
+            }
+            if (remove != null)
+                editor.SetDotOffset(remove, null);
+            ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+            ImGui.InputTextWithHint("##offset-bone", "Bone name (j_kubi...)", ref offsetBone, 64);
+            ImGui.SameLine();
+            if (Ui.IconButton("offset-add", FontAwesomeIcon.Plus, "Add an offset for this bone",
+                    offsetBone.Trim().Length > 0 && !editor.DotOffsetTable.ContainsKey(offsetBone.Trim())))
+            {
+                editor.SetDotOffset(offsetBone, Vector3.Zero);
+                offsetBone = string.Empty;
+            }
+            ImGui.SameLine();
+            var primary = editor.PrimaryBone;
+            if (Ui.IconButton("offset-primary", FontAwesomeIcon.Crosshairs, primary != null ? $"Add an offset for {primary.Name}" : "Select a bone first",
+                    primary != null && !editor.DotOffsetTable.ContainsKey(primary.Name)))
+                editor.SetDotOffset(primary!.Name, Vector3.Zero);
+        }
     }
 }

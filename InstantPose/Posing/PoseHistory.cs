@@ -1,15 +1,22 @@
 namespace InstantPose.Posing;
 
-/// <summary>One undo step: the edit store's snapshot before and after a gesture.</summary>
-internal readonly record struct HistoryStep(BoneEdit[] Before, BoneEdit[] After);
+/// <summary>
+/// One undo step: the edit store's snapshot before and after a gesture, or, for a change of the actor's model transform, its
+/// <see cref="ModelPose"/> before and after (none being no override) in <paramref name="Model"/>.
+/// </summary>
+internal readonly record struct HistoryStep(BoneEdit[] Before, BoneEdit[] After, ModelStep? Model = null);
+
+/// <summary>An actor's model transform before and after one change; null where it had no override.</summary>
+internal readonly record struct ModelStep(ModelPose? Before, ModelPose? After);
 
 /// <summary>
 /// Undo and redo per actor, one step per gesture, the oldest dropped past <see cref="Limit"/>. A step holds two
 /// <see cref="EditStore.Snapshot"/> arrays, which never change once published, so nothing is cloned; undo and redo put
-/// back only that actor's part of them. Cleared with the actor's edits. Framework thread only. No game access: the
-/// offline tests compile this file.
+/// back only that actor's part of them. A model transform change is a step of its own on the same stack, so undo takes bone
+/// edits and moves of the whole actor back in the order they were made (<paramref name="models"/>). Cleared with the actor's
+/// edits. Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class PoseHistory
+internal sealed class PoseHistory(ActorTransforms? models = null)
 {
     public const int Limit = 50;
 
@@ -25,6 +32,18 @@ internal sealed class PoseHistory
             stacks.Undo.RemoveAt(0);
     }
 
+    /// <summary>Records a change of the actor's model transform from <paramref name="before"/> to <paramref name="after"/>; nothing when they are the same.</summary>
+    public void PushModel(int objectIndex, ModelPose? before, ModelPose? after)
+    {
+        if (before == after)
+            return;
+        var stacks = Stacks(objectIndex);
+        stacks.Redo.Clear();
+        stacks.Undo.Add(new HistoryStep([], [], new ModelStep(before, after)));
+        if (stacks.Undo.Count > Limit)
+            stacks.Undo.RemoveAt(0);
+    }
+
     /// <summary>Puts the actor's edits back as they were before its last step. False when there is none.</summary>
     public bool Undo(int objectIndex, EditStore store)
     {
@@ -32,7 +51,7 @@ internal sealed class PoseHistory
             return false;
         var step = stacks.Undo[^1];
         stacks.Undo.RemoveAt(stacks.Undo.Count - 1);
-        store.RestoreActor(objectIndex, step.Before);
+        Put(objectIndex, store, step, true);
         stacks.Redo.Add(step);
         return true;
     }
@@ -44,7 +63,7 @@ internal sealed class PoseHistory
             return false;
         var step = stacks.Redo[^1];
         stacks.Redo.RemoveAt(stacks.Redo.Count - 1);
-        store.RestoreActor(objectIndex, step.After);
+        Put(objectIndex, store, step, false);
         stacks.Undo.Add(step);
         return true;
     }
@@ -56,6 +75,14 @@ internal sealed class PoseHistory
     public void Clear(int objectIndex) => actors.Remove(objectIndex);
 
     public void ClearAll() => actors.Clear();
+
+    private void Put(int objectIndex, EditStore store, HistoryStep step, bool before)
+    {
+        if (step.Model is { } model)
+            models?.Restore(objectIndex, before ? model.Before : model.After);
+        else
+            store.RestoreActor(objectIndex, before ? step.Before : step.After);
+    }
 
     private (List<HistoryStep> Undo, List<HistoryStep> Redo) Stacks(int objectIndex)
     {

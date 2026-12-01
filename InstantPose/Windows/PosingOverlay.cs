@@ -15,7 +15,9 @@ namespace InstantPose.Windows;
 /// on their own, and only a gizmo drag makes it take the mouse. Copied from Instant Edit's <c>Ui/BonesOverlay.cs</c>,
 /// with the dots and the gizmo after its <c>Ui/Timeline/TimelineWorkspace.Overlay.cs</c> (from Brio's posing overlay,
 /// GPL-3.0, see THIRD-PARTY-NOTICES.md). Dots and gizmo stand where the game shows the bones this frame, after
-/// Customize+; a drag sends only its change since it began (<see cref="PoseEditor.GizmoStep"/>).
+/// Customize+; a drag sends only its change since it began (<see cref="PoseEditor.GizmoStep"/>). It shows the chosen slot's bones (a
+/// weapon's when one is picked). A bone's dot offset (<see cref="DotOffsets"/>, Brio's) moves where its dot and its gizmo show; the
+/// gizmo's drag takes the same nudge off again before the editor sees it.
 /// </summary>
 internal sealed class PosingOverlay : Window
 {
@@ -30,7 +32,7 @@ internal sealed class PosingOverlay : Window
     private readonly PoseEditor editor;
     private readonly ShortcutKeys keys;
 
-    // The dots, one per shown bone of the body slot, made again when its partials change.
+    // The dots, one per shown bone of the chosen slot, made again when its partials change.
     private Skeleton? dotModel;
     private PartialSkeleton?[] dotParts = [];
     private Bone[] dotBones = [];
@@ -116,7 +118,7 @@ internal sealed class PosingOverlay : Window
             var bone = dotBones[i];
             // The category filter decides which bones get a dot (Brio's overlay filter); the writer still applies every edit.
             dotShown[i] = BoneOverlayModes.Dot(mode, editor.Selection.Contains(bone.Name)) && editor.Shows(bone) && live.TryGet(bone, out var transform) &&
-                          PoseGizmo.Project(transform.Position, toClip, viewport.Pos, viewport.Size, out dotAt[i]);
+                          PoseGizmo.Project(DotOffsets.Dot(transform, editor.DotOffset(bone.Name)), toClip, viewport.Pos, viewport.Size, out dotAt[i]);
             if (dotShown[i])
                 DotsShown++;
         }
@@ -231,6 +233,10 @@ internal sealed class PosingOverlay : Window
             return;
         }
         var before = matrix;
+        // Brio's gizmo offset: shown moved by the primary bone's dot offset, taken off again after the drag.
+        var shift = editor.PrimaryBone is { } primaryBone ? DotOffsets.GizmoShift(matrix, editor.DotOffset(primaryBone.Name)) : Vector3.Zero;
+        matrix = DotOffsets.Shown(matrix, shift);
+        var shown = matrix;
         var view = modelView;
         var chosen = editor.Operation;
         var operation = chosen switch
@@ -261,7 +267,7 @@ internal sealed class PosingOverlay : Window
         ImGuizmo.SetID(NoGizmoId);
         gizmoOver = over;
         GizmoMatrix = before;
-        if (PoseGizmo.Project(before.Translation, toClip, viewport.Pos, viewport.Size, out var centre))
+        if (PoseGizmo.Project(shown.Translation, toClip, viewport.Pos, viewport.Size, out var centre))
             GizmoScreen = centre;
 
         // The game must not turn its camera with the drag.
@@ -277,8 +283,8 @@ internal sealed class PosingOverlay : Window
             return;
         if (!dragging)
             editor.GizmoEnd();
-        else if (moved || matrix != before)
-            editor.GizmoStep(matrix);
+        else if (moved || matrix != shown)
+            editor.GizmoStep(DotOffsets.Unshown(matrix, shift));
     }
 
     /// <summary>Ends a mouse drag whose gizmo went away under the mouse, and ImGuizmo's with it so it can't go on later.</summary>

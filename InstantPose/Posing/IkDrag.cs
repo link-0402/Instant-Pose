@@ -67,7 +67,11 @@ internal sealed class IkDrag
             return;
         }
         (Moves, hips, chain, rest, anchors, bent) = solve;
+        Touches = [.. Touched(solve)];
     }
+
+    /// <summary>Every bone a move's solve may change (its chain, the bones it holds, the hips a head drag moves); empty when the move doesn't drag with IK.</summary>
+    public ImmutableArray<int> Touches { get; } = [];
 
     /// <summary>
     /// What a move of <paramref name="name"/> solves: which solve, the hips, the chain it bends and its rest, the bones it holds and every
@@ -127,12 +131,17 @@ internal sealed class IkDrag
     /// <paramref name="pose"/> (model space, the gesture's start) with the move's solve: the primary bone aimed at its place there plus
     /// <paramref name="move"/> (model space), a limb turned about the line to the aim by <paramref name="bend"/> degrees.
     /// </summary>
-    public MotionTransform[] Move(MotionTransform[] pose, Vector3 move, float bend)
+    public MotionTransform[] Move(MotionTransform[] pose, Vector3 move, float bend) => MoveTo(pose, pose[primary].Position + move, bend);
+
+    /// <summary>
+    /// <paramref name="pose"/> with the move's solve aimed at <paramref name="aim"/> (model space): a mirror mode's twin solves its own limb
+    /// to its own aim, its start place plus the primary's move mirrored, on the pose the primary's solve left.
+    /// </summary>
+    public MotionTransform[] MoveTo(MotionTransform[] pose, Vector3 aim, float bend)
     {
         if (Moves == IkMove.None)
             return pose;
         var (start, local, model) = Solving(pose);
-        var aim = pose[primary].Position + move;
         switch (Moves)
         {
             case IkMove.Reach:

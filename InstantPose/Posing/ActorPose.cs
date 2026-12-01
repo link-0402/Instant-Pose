@@ -176,7 +176,7 @@ internal sealed unsafe class SlotSkeleton(SkeletonSlot slot, string owner)
         }
         if (render == null)
             return changed;
-        if (SkeletonReader.Refresh(Model, render, changes, label, IsHuman))
+        if (SkeletonReader.Refresh(Model, render, changes, label, IsHuman, SlotChoice.Attached(Slot)))
         {
             Rebuilds++;
             RebuildsText = Rebuilds == 1 ? "1 rebuild" : $"{Rebuilds} rebuilds";

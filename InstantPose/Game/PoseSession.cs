@@ -5,9 +5,10 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
-/// skeleton hooks and the physics freeze, driven by one framework-tick handler so their order is fixed. Edits, with
-/// their gestures, undo steps and pose captures, are dropped when their actor stops being tracked, when GPose ends and
-/// on dispose. Built and disposed on the framework thread.
+/// skeleton hooks, the physics freeze and the actors' model transforms, driven by one framework-tick handler so their order is
+/// fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being tracked, when GPose
+/// ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while the
+/// actors are still tracked), and forgotten with an actor that went. Built and disposed on the framework thread.
 /// </summary>
 internal sealed class PoseSession : IDisposable
 {
@@ -20,6 +21,7 @@ internal sealed class PoseSession : IDisposable
         this.framework = framework;
         this.log = log;
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
+        History = new PoseHistory(Transforms);
         Gestures = new PoseGestures(Edits, History, Captures);
         var hooks = new HookFactory(scanner, interop, log);
         // A failure part way must not leave hooks or patches behind: the user hot-reloads dev plugins.
@@ -30,7 +32,9 @@ internal sealed class PoseSession : IDisposable
             Writer = new PoseWriter(Tracker, Edits, Captures);
             Skeletons = new SkeletonHooks(hooks, log, AfterBonePhysics);
             Physics = new PhysicsFreeze(scanner, log);
-            Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons];
+            Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
+            Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
+                Models.SetPositionHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -60,8 +64,14 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The partials whose base and final pose the writer copies out. Framework thread only.</summary>
     public PoseCaptures Captures { get; } = new();
 
-    /// <summary>Undo and redo per actor. Framework thread only.</summary>
-    public PoseHistory History { get; } = new();
+    /// <summary>The actors' model transforms (position, rotation and scale of the whole actor). Framework thread only.</summary>
+    public ActorTransforms Transforms { get; } = new();
+
+    /// <summary>Puts the model transforms on the game's draw objects.</summary>
+    public ModelTransformService Models { get; } = null!;
+
+    /// <summary>Undo and redo per actor, bone edits and model transforms. Framework thread only.</summary>
+    public PoseHistory History { get; }
 
     /// <summary>The gesture API every editing tool goes through. Framework thread only.</summary>
     public PoseGestures Gestures { get; }
@@ -92,6 +102,7 @@ internal sealed class PoseSession : IDisposable
             GPose.Tick();
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
+            Models.Tick();
         }
         catch (Exception error)
         {
@@ -106,6 +117,7 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
+        Models.RestoreAll();
         Tracker.Clear("GPose ended");
         DropAll();
         Writer.SetProbe(null);
@@ -114,6 +126,7 @@ internal sealed class PoseSession : IDisposable
 
     private void OnActorRemoved(int objectIndex)
     {
+        Models.Forget(objectIndex);
         var dropped = Edits.ClearActor(objectIndex);
         Gestures.Drop(objectIndex);
         History.Clear(objectIndex);
@@ -129,11 +142,15 @@ internal sealed class PoseSession : IDisposable
         Gestures.Reset();
         History.ClearAll();
         Captures.ClearAll();
+        Transforms.ClearAll();
     }
 
     public void Dispose()
     {
         framework.Update -= OnUpdate;
+        // The actors are still tracked: their model transforms go back first.
+        Models?.RestoreAll();
+        Models?.Dispose();
         if (GPose != null)
             GPose.StateChanged -= OnGPoseChanged;
         if (Tracker != null)

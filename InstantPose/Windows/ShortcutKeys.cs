@@ -12,16 +12,19 @@ namespace InstantPose.Windows;
 /// it, and a key taken from there is cleared so the game doesn't act on it as well. Clearing it while drawing is too late,
 /// though: the game has already acted on it that frame. So while the window has the keyboard (<see cref="Claim"/>), the
 /// shortcut keys are taken from the game's state at the start of the next game frame, before the camera reads them, and
-/// kept for the draw. Copied from Instant Edit's <c>Ui/Timeline/ShortcutKeys.cs</c> without its key bindings and the
-/// keys it takes while nothing draws or for the posed character.
+/// kept for the draw. Copied from Instant Edit's <c>Ui/Timeline/ShortcutKeys.cs</c>, with its exact-modifier key bindings
+/// (<see cref="Pressed(HotkeyBinding)"/>) and its <c>ClaimOnly</c> as <see cref="Withhold"/> (one key, whatever has the keyboard),
+/// and without the keys it takes for the posed character.
 /// </summary>
 internal sealed partial class ShortcutKeys : IDisposable
 {
     private readonly IKeyState keys;
     private readonly IFramework framework;
-    // Keys a shortcut has asked about: the ones taken from the game while the window has the keyboard,
-    // each only while Ctrl is down (true), up (false) or either way (null), as its shortcut needs.
-    private readonly Dictionary<VirtualKey, bool?> watched = [];
+    // Keys a shortcut has asked about: the ones taken from the game while the window has the keyboard, each only
+    // with exactly the modifiers one of its shortcuts needs held (Hotkeys.Modifiers, Hotkeys.Takes).
+    private readonly Dictionary<VirtualKey, HashSet<int>> watched = [];
+    // Keys the next game frame takes whatever has the keyboard (Withhold).
+    private readonly HashSet<VirtualKey> withheld = [];
     // Keys taken from the game's state at the start of this game frame, for this frame's draw.
     private readonly HashSet<VirtualKey> taken = [];
     // Keys that were pressed and are still held down: their key repeats aren't new presses.
@@ -48,6 +51,25 @@ internal sealed partial class ShortcutKeys : IDisposable
     /// </summary>
     public void Claim() => claimed = true;
 
+    /// <summary>
+    /// The next game frame takes <paramref name="key"/> from the game whatever has the keyboard, even a text field (Instant Edit's
+    /// <c>ClaimOnly</c>, without its modifier rule): Escape on the frames it closes a popup or clears the selection, so GPose doesn't end too.
+    /// </summary>
+    public void Withhold(VirtualKey key) => withheld.Add(key);
+
+    /// <summary>Whether <paramref name="binding"/> went down this frame, with exactly its modifiers held (Instant Edit's <c>Pressed(KeyBinding)</c>).</summary>
+    public bool Pressed(HotkeyBinding binding) =>
+        Hotkeys.Matches(binding, Ctrl, Shift, Alt) &&
+        Pressed(Dalamud.Interface.Utility.ImGuiHelpers.VirtualKeyToImGuiKey((VirtualKey)binding.Key), (VirtualKey)binding.Key,
+            Hotkeys.Modifiers(binding.Ctrl, binding.Shift, binding.Alt));
+
+    /// <summary>Forgets the keys the shortcuts asked about, as when a hotkey is bound again: a key no binding uses any more stays the game's.</summary>
+    public void Forget()
+    {
+        watched.Clear();
+        taken.Clear();
+    }
+
     /// <summary>Forgets released keys, once a frame.</summary>
     public void Refresh()
     {
@@ -59,16 +81,17 @@ internal sealed partial class ShortcutKeys : IDisposable
     }
 
     /// <summary>
-    /// Whether the key went down this frame (with <paramref name="repeat"/>, also its key repeats).
-    /// <paramref name="ctrl"/> is whether its shortcut needs Ctrl down or up; null takes it either way.
+    /// Whether the key went down this frame (with <paramref name="repeat"/>, also its key repeats). <paramref name="modifiers"/>
+    /// (<see cref="Hotkeys.Modifiers"/>) are the ones its shortcut needs held: the game's key is taken only with exactly those.
     /// </summary>
-    public bool Pressed(ImGuiKey key, VirtualKey virtualKey, bool repeat = false, bool? ctrl = null)
+    public bool Pressed(ImGuiKey key, VirtualKey virtualKey, int modifiers, bool repeat = false)
     {
         Refresh();
-        // A caller that names the Ctrl it needs wins over one that doesn't.
-        if (!watched.TryGetValue(virtualKey, out var need) || need == null)
-            watched[virtualKey] = ctrl;
-        if (ImGui.IsKeyPressed(key, repeat))
+        if (!watched.TryGetValue(virtualKey, out var asked))
+            watched[virtualKey] = asked = [];
+        asked.Add(modifiers);
+        // A virtual key ImGui has no name for is read from the game's state alone.
+        if (key != ImGuiKey.None && ImGui.IsKeyPressed(key, repeat))
         {
             // The game's own repeats of this held key aren't new presses.
             held.Add(virtualKey);
@@ -89,16 +112,24 @@ internal sealed partial class ShortcutKeys : IDisposable
     private void Take(IFramework _)
     {
         taken.Clear();
+        foreach (var key in withheld)
+        {
+            if (!keys.IsVirtualKeyValid(key) || !keys[key])
+                continue;
+            keys[key] = false;
+            taken.Add(key);
+        }
+        withheld.Clear();
         if (!claimed)
             return;
         claimed = false;
         if (GameTyping())
             return;
-        var ctrl = Down(VirtualKey.CONTROL);
-        foreach (var (key, need) in watched)
+        var held = Hotkeys.Modifiers(Down(VirtualKey.CONTROL), Down(VirtualKey.SHIFT), Down(VirtualKey.MENU));
+        foreach (var (key, asked) in watched)
         {
-            // A key whose shortcut won't fire with this Ctrl is the game's (a plain Z in GPose).
-            if (need is { } wanted && wanted != ctrl || !keys.IsVirtualKeyValid(key) || !keys[key])
+            // A key no shortcut fires with these modifiers is the game's (a plain Z in GPose, or a Z bound only with Shift).
+            if (!Hotkeys.Takes((int)key, asked, held) || !keys.IsVirtualKeyValid(key) || !keys[key])
                 continue;
             keys[key] = false;
             taken.Add(key);
