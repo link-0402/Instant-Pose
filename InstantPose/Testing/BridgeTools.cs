@@ -88,7 +88,7 @@ internal sealed partial class BridgeTools : IDisposable
               "scale": { "type": "array", "items": { "type": "number" }, "description": "Scale delta [x, y, z], added. Default zero." },
               "samples": { "type": "integer", "description": "Probe samples to return, newest last. Default 60." } } } },
           { "name": "instantpose_pose",
-            "description": "Drives the gesture API without a mouse and reads poses. watch makes the writer copy a partial's base pose (before the edits) and final pose (after the actor's writes) every frame until unwatch; begin and read watch for the moment and wait for the first copy, and leave no watch behind (a gesture watches its partial until it ends). begin starts a gesture on a partial; mode current (default) builds each update on this frame's pose (the newest base with the offsets from begin), so it rides along with running motion, mode start builds on the pose at begin and holds the changed bones there. update sends the whole change since begin for one bone: reset puts the bone at its reference local transform under its parent, rotation turns it by Euler degrees in model space, position moves it by a model-space vector (in that order; the bones below follow); bones it leaves alone keep their offsets exactly and the rest are converted against the newest base pose; update also reports how far the offsets, played back offline over that base, miss the target. end records one undo step if the edits changed, cancel puts them back. undo and redo work per actor. read reports, for one bone, the base, target and final model transforms of the writer's latest frame, the bone read live now (framework tick) and read live at the next UI draw next to the writer's final value of that same frame. Every action returns the active gesture, the actor's undo and redo counts and the partial's edit count.",
+            "description": "Drives the gesture API without a mouse and reads poses. watch makes the writer copy a partial's base pose (before the edits) and final pose (after the actor's writes) every frame until unwatch; begin and read watch for the moment and wait for the first copy, and leave no watch behind (a gesture watches its partial until it ends). begin starts a gesture on a partial; mode current (default) builds each update on this frame's pose (the newest base with the offsets from begin), so it rides along with running motion, mode start builds on the pose at begin and holds the changed bones there. update sends the whole change since begin for one bone: reset puts the bone at its reference local transform under its parent, rotation turns it by Euler degrees in model space, position moves it by a model-space vector (in that order; the bones below follow); bones it leaves alone keep their offsets exactly and the rest are converted against the newest base pose; update also reports how far the offsets, played back offline over that base, miss the target on the bones it converted (those it changed and the bones below them; the rest keep their offsets, so in start mode they sit off the target by however far the base moved since begin). end records one undo step if the edits changed, cancel puts them back. undo and redo work per actor. read reports, for one bone, the base, target and final model transforms of the writer's latest frame, the bone read live now (framework tick) and read live at the next UI draw next to the writer's final value of that same frame. Every action returns the active gesture, the actor's undo and redo counts and the partial's edit count.",
             "inputSchema": { "type": "object", "properties": {
               "action": { "type": "string", "enum": ["watch", "unwatch", "begin", "update", "end", "cancel", "undo", "redo", "read"], "description": "Default read." },
               "mode": { "type": "string", "enum": ["current", "start"], "description": "begin: what updates build on. Default current." },
@@ -100,9 +100,9 @@ internal sealed partial class BridgeTools : IDisposable
               "rotation": { "type": "array", "items": { "type": "number" }, "description": "update: turn in degrees [x pitch, y yaw, z roll], in model space, since the gesture began." },
               "position": { "type": "array", "items": { "type": "number" }, "description": "update: move [x, y, z] in model space, since the gesture began." } } } },
           { "name": "instantpose_ui",
-            "description": "Drives the posing window and the overlay through the same handlers the mouse uses, and reports their state. Every call opens the posing window. actor picks the GPose actor; click clicks a bone as in the list or on the character (ctrl, shift); select sets the selection by names; siblings and descendants select those of a bone (default the primary), add keeps the selection; clear_selection empties it. overlay sets the dots mode; gizmo sets the operation, the axes (bone = ImGuizmo local, character = world) and axis flip. drag_begin starts a gizmo drag from the gizmo's matrix now, drag_step moves it (matrix: 16 numbers M11..M44 in model space; or turn in degrees about the bone's axes (turn_space bone) or the character's (model), move in model space, scale as a factor, each relative to where the drag has the gizmo now) through the exact function the ImGuizmo handler calls, drag_end ends it (one undo step). ball turns a ring (axis 0 X, 1 Y, 2 Z of the ball's frame) by degrees in steps as one drag; wheel turns it by notches (fine: Shift). field types a value into position, rotation (degrees) or scale as the value fields do. reset drops edits (bones = selected, face, body, all) or puts the selected bones at the reference pose (reference). undo and redo. Begin-type actions wait for the writer to copy the primary bone's partial. Replies with the selection, the overlay, the gizmo (matrix, centre on screen at the last overlay draw and now), the gesture and the primary bone's transform as the game shows it with its stored offset.",
+            "description": "Drives the posing window and the overlay through the same handlers the mouse uses, and reports their state. Every call opens the posing window. actor picks the GPose actor; click clicks a bone as in the list or on the character (ctrl, shift); select sets the selection by names; siblings and descendants select those of a bone (default the primary), add keeps the selection; clear_selection empties it. overlay sets the dots mode; gizmo sets the operation, the axes (bone = ImGuizmo local, character = world) and axis flip. drag_begin starts a gizmo drag from the gizmo's matrix now, drag_step moves it (matrix: 16 numbers M11..M44 in model space; or turn in degrees about the bone's axes (turn_space bone) or the character's (model), move in model space, scale as a factor, each relative to where the drag has the gizmo now) through the exact function the ImGuizmo handler calls, drag_end ends it (one undo step); drag_begin needs the overlay drawing (not Off, window open, in GPose), and a drag ends when the overlay stops drawing. With the IK box on, a move drags with IK where the bone allows it (limb, strand, tongue, hips or head with the ticked Hold bones held) and a turn solves the joints, as the mouse's drag does. ik sets the IK box (enabled), the Bend slider (bend, degrees) and the Hold boxes the primary bone's drag shows (holds: bone name to true or false). ik_drag runs one whole gizmo drag (begin, steps, end) by move (model space) or turn (degrees, turn_space), the gizmo's operation allowing it. ball turns a ring (axis 0 X, 1 Y, 2 Z of the ball's frame) by degrees in steps as one drag; wheel turns it by notches (fine: Shift). field types a value into position, rotation (degrees) or scale as the value fields do. reset drops edits (bones = selected, face, body, all) or puts the selected bones at the reference pose (reference). undo and redo. Begin-type actions wait for the writer to copy the primary bone's partial. Replies with the selection, the overlay, the gizmo (matrix, centre on screen at the last overlay draw and now), the IK row (box, whether IK applies and drags, tip, bend, holds, whether GPose's motion freeze holds the actor and Face Camera turns its head) with the last IK solve (solver, end bone, chain bones, held anchors, aim, aimMiss: how far the solve left the end from the aim, anchorMiss, finalMiss: the writer's final pose against the aim once it has run, turnShortDegrees for turns), the gesture and the primary bone's transform as the game shows it with its stored offset.",
             "inputSchema": { "type": "object", "properties": {
-              "action": { "type": "string", "enum": ["state", "open", "close", "actor", "click", "select", "siblings", "descendants", "clear_selection", "overlay", "gizmo", "drag_begin", "drag_step", "drag_end", "ball", "wheel", "field", "reset", "undo", "redo"], "description": "Default state." },
+              "action": { "type": "string", "enum": ["state", "open", "close", "actor", "click", "select", "siblings", "descendants", "clear_selection", "overlay", "gizmo", "drag_begin", "drag_step", "drag_end", "ik", "ik_drag", "ball", "wheel", "field", "reset", "undo", "redo"], "description": "Default state." },
               "index": { "type": "integer", "description": "actor: the object index." },
               "bone": { "type": "string", "description": "click, siblings, descendants: the bone's name." },
               "bones": { "type": "array", "items": { "type": "string" }, "description": "select: bone names." },
@@ -115,13 +115,16 @@ internal sealed partial class BridgeTools : IDisposable
               "axes": { "type": "string", "enum": ["bone", "character"], "description": "gizmo: also the ball's frame." },
               "axis_flip": { "type": "boolean", "description": "gizmo." },
               "matrix": { "type": "array", "items": { "type": "number" }, "description": "drag_step: the gizmo's new model-space matrix, 16 numbers row by row." },
-              "turn": { "type": "array", "items": { "type": "number" }, "description": "drag_step: degrees [x, y, z]." },
-              "turn_space": { "type": "string", "enum": ["bone", "model"], "description": "drag_step: whose axes turn uses. Default bone." },
-              "move": { "type": "array", "items": { "type": "number" }, "description": "drag_step: model-space move [x, y, z]." },
+              "turn": { "type": "array", "items": { "type": "number" }, "description": "drag_step, ik_drag: degrees [x, y, z]." },
+              "turn_space": { "type": "string", "enum": ["bone", "model"], "description": "drag_step, ik_drag: whose axes turn uses. Default bone." },
+              "move": { "type": "array", "items": { "type": "number" }, "description": "drag_step, ik_drag: model-space move [x, y, z]." },
+              "enabled": { "type": "boolean", "description": "ik: the IK box." },
+              "bend": { "type": "number", "description": "ik: the Bend slider, degrees (-180 to 180)." },
+              "holds": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "ik: Hold boxes to tick or untick, by bone name (j_asi_d_l, j_te_r...)." },
               "scale": { "type": "array", "items": { "type": "number" }, "description": "drag_step: scale factor [x, y, z]." },
               "axis": { "type": "integer", "description": "ball, wheel: 0 X, 1 Y, 2 Z." },
               "degrees": { "type": "number", "description": "ball: the whole turn." },
-              "steps": { "type": "integer", "description": "ball: drag steps. Default 1." },
+              "steps": { "type": "integer", "description": "ball, ik_drag: drag steps. Default 1." },
               "notches": { "type": "number", "description": "wheel: wheel notches." },
               "fine": { "type": "boolean", "description": "wheel: Shift held." },
               "field": { "type": "string", "enum": ["position", "rotation", "scale"], "description": "field." },
@@ -545,18 +548,33 @@ internal sealed partial class BridgeTools : IDisposable
         var target = gesture.Target!;
 
         var reply = PoseReply($"Updated {name}.", gesture.Key, new BoneKey(gesture.Key.ObjectIndex, gesture.Key.Slot, gesture.Key.Partial, name));
-        // The converter checked offline on this frame's real base pose: the offsets played back the way the writer plays them.
-        if (session.Captures.Latest(gesture.Key) is { } capture && gesture.Offsets is { } offsets)
+        // The converter checked offline on this frame's real base pose: the offsets played back the way the writer plays them. Only the
+        // bones the update converted count, as PoseGestures.Update picks them: those it changed and the bones below them. The others keep
+        // their start offsets, so in start mode they sit off the target by the base's drift since begin, not by the converter's error.
+        if (session.Captures.Latest(gesture.Key) is { } capture && gesture.Offsets is { } offsets && gesture.Pose is { } pose)
         {
             var played = OffsetConverter.Apply(gesture.Partial, capture.Base, offsets);
+            var converted = new bool[played.Length];
             float position = 0, angle = 0, scale = 0;
+            var compared = 0;
             for (var b = 0; b < played.Length; b++)
             {
+                var parent = gesture.Partial.Bones[b].ParentIndex;
+                converted[b] = target[b] != pose[b] || parent >= 0 && converted[parent];
+                if (!converted[b])
+                    continue;
+                compared++;
                 position = MathF.Max(position, Vector3.Distance(played[b].Position, target[b].Position));
                 angle = MathF.Max(angle, Angle(played[b].Rotation, target[b].Rotation));
                 scale = MathF.Max(scale, Vector3.Distance(played[b].Scale, target[b].Scale));
             }
-            reply["playedBack"] = new JsonObject { ["maxPositionError"] = Round(position), ["maxAngleDegrees"] = Round(angle), ["maxScaleError"] = Round(scale) };
+            reply["playedBack"] = new JsonObject
+            {
+                ["bonesCompared"] = compared,
+                ["maxPositionError"] = Round(position),
+                ["maxAngleDegrees"] = Round(angle),
+                ["maxScaleError"] = Round(scale),
+            };
         }
         return reply;
     }

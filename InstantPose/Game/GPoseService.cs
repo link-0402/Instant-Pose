@@ -1,5 +1,8 @@
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using FFXIVClientStructs.FFXIV.Client.UI;
 
@@ -9,7 +12,8 @@ namespace InstantPose.Game;
 /// Whether the game is in GPose. Adapted from Brio's <c>GPoseService</c>: the <c>UIModule</c> EnterGPose and
 /// ExitGPose hooks set the state as the game changes it, and every framework tick also compares it with
 /// <see cref="IClientState.IsGPosing"/>, so a missing hook or an exit without the hook (Brio's "snapped out")
-/// only costs a tick. <see cref="StateChanged"/> is raised from the tick, on the framework thread.
+/// only costs a tick. <see cref="StateChanged"/> is raised from the tick, on the framework thread. It also reads the two GPose
+/// settings the posing window warns about: the motion freeze and Face Camera.
 /// </summary>
 internal sealed unsafe class GPoseService : IDisposable
 {
@@ -101,6 +105,32 @@ internal sealed unsafe class GPoseService : IDisposable
             ExitHook.Fail(error, log);
         }
     }
+
+    /// <summary>
+    /// Whether GPose's motion freeze holds <paramref name="character"/>'s motion: bit 2 of the byte at <c>Character + 0x1BA4</c>, which
+    /// <c>EventGPoseController.ToggleMotionFreeze</c> sets (measured 2026-12-01, p1-map section 5; ClientStructs has the byte as
+    /// <c>RepresentationContainer.Unk24</c> and names no freeze). False without a character. Framework thread only.
+    /// </summary>
+    public static bool MotionFrozen(Character* character) =>
+        character != null && (((byte*)character)[MotionFreezeOffset] & MotionFreezeBit) != 0;
+
+    /// <summary>
+    /// Whether GPose's Face Camera turns <paramref name="character"/>'s head after the writer, so head and neck edits don't show: the
+    /// setting is on and aims the character's look-at. Copied from Instant Edit's <c>AnimationPlayback.FaceCameraTurnsHead</c>
+    /// (<c>Services/Animations/Preview/AnimationPlayback.cs</c>). Framework thread only.
+    /// </summary>
+    public static bool FaceCameraTurnsHead(Character* character)
+    {
+        if (character == null)
+            return false;
+        var events = EventFramework.Instance();
+        if (events == null || !events->EventSceneModule.EventGPoseController.IsFaceCameraEnabled())
+            return false;
+        return character->LookAt.Controller.Params[0].TargetParam.Type != CharacterLookAtTargetParam.TargetInfoType.None;
+    }
+
+    private const int MotionFreezeOffset = 0x1BA4;
+    private const byte MotionFreezeBit = 1 << 2;
 
     private void Apply(bool state, string source)
     {

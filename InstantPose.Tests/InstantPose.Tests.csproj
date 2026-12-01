@@ -38,6 +38,17 @@
     <Compile Include="..\InstantPose\Posing\BoneTree.cs" Link="Plugin\BoneTree.cs" />
     <Compile Include="..\InstantPose\Camera\BallTurns.cs" Link="Plugin\BallTurns.cs" />
     <Compile Include="..\InstantPose\Windows\BoneOverlayModes.cs" Link="Plugin\BoneOverlayModes.cs" />
+    <Compile Include="..\InstantPose\Posing\JointLimits.cs" Link="Plugin\JointLimits.cs" />
+    <Compile Include="..\InstantPose\Posing\LimbSwing.cs" Link="Plugin\LimbSwing.cs" />
+    <Compile Include="..\InstantPose\Posing\PinChains.cs" Link="Plugin\PinChains.cs" />
+    <Compile Include="..\InstantPose\Posing\PinSolver.cs" Link="Plugin\PinSolver.cs" />
+    <Compile Include="..\InstantPose\Posing\TurnSolver.cs" Link="Plugin\TurnSolver.cs" />
+    <Compile Include="..\InstantPose\Posing\HipSolver.cs" Link="Plugin\HipSolver.cs" />
+    <Compile Include="..\InstantPose\Posing\HeadSolver.cs" Link="Plugin\HeadSolver.cs" />
+    <Compile Include="..\InstantPose\Posing\DragHolds.cs" Link="Plugin\DragHolds.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseIk.cs" Link="Plugin\PoseIk.cs" />
+    <Compile Include="..\InstantPose\Posing\IkDrag.cs" Link="Plugin\IkDrag.cs" />
+    <Compile Include="..\InstantPose\Windows\FieldRelease.cs" Link="Plugin\FieldRelease.cs" />
   </ItemGroup>
 
 </Project>

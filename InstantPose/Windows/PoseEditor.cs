@@ -2,6 +2,7 @@ using System.Numerics;
 using InstantPose.Camera;
 using InstantPose.Game;
 using InstantPose.Posing;
+using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
 namespace InstantPose.Windows;
 
@@ -17,6 +18,7 @@ internal enum DragSource
 /// them in, and one handler per edit (gizmo, ball, fields, resets, undo), each a gesture through <see cref="PoseGestures"/>.
 /// The window and the overlay only read the mouse and call these; the Bridge tool calls the same ones. Every edit goes to
 /// the primary bone's partial, to the selected bones in it (Brio's rule for several bones, <see cref="PoseChange.Apply"/>).
+/// With the IK box on, gizmo drags and ball turns solve IK as Instant Edit's do (<see cref="IkDrag"/>, <see cref="PoseIk"/>).
 /// The bone list and the overlay show the body slot for now. Framework thread only (ImGui draws there).
 /// </summary>
 internal sealed class PoseEditor(PoseSession session, Configuration config, Action save) : IDisposable
@@ -36,6 +38,12 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private int primaryIndex;
     private int rootIndex;
     private int[] gestureBones = [];
+    // The gesture's IK, null when it solves none.
+    private IkDrag? ikDrag;
+
+    // The IK row, worked out again when the primary bone, its part or the IK box changes.
+    private IkChoice choice;
+    private (SkeletonDescription? Skeleton, string? Primary, bool Ik)? choiceFor;
 
     // A gizmo drag: the matrix when it began and the matrix it is at, fed back to ImGuizmo (Brio's _trackingTransform).
     private Matrix4x4 dragStart;
@@ -106,6 +114,47 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         set => Set(config.AllowAxisFlip != value, () => config.AllowAxisFlip = value);
     }
 
+    /// <summary>The IK box: whether drags and turns solve IK where the bone allows it (<see cref="Choice"/>).</summary>
+    public bool Ik
+    {
+        get => config.Ik;
+        set => Set(config.Ik != value, () => config.Ik = value);
+    }
+
+    /// <summary>The Hold boxes' ticks, kept while the plugin runs, as Instant Edit keeps them.</summary>
+    public DragHolds Holds { get; } = new();
+
+    /// <summary>The Bend slider: how far a hand's or a foot's drag turns the elbow or knee about the line to the aim, in degrees. Back to none after such a drag.</summary>
+    public float DragBend { get; set; }
+
+    /// <summary>What the last IK solve did, for the window and the Bridge tool.</summary>
+    public IkReport? LastIk { get; private set; }
+
+    /// <summary>Whether GPose's motion freeze holds the chosen actor, as of the last <see cref="Refresh"/>.</summary>
+    public bool MotionFrozen { get; private set; }
+
+    /// <summary>Whether GPose's Face Camera turns the chosen actor's head, as of the last <see cref="Refresh"/>.</summary>
+    public bool FaceCameraTurnsHead { get; private set; }
+
+    /// <summary>The primary bone's part's skeleton for the solvers, null without a primary bone or a reference pose.</summary>
+    public SkeletonDescription? PrimarySkeleton =>
+        PrimaryBone is { } bone ? Actor?.Body.Model.Partial(bone.PartialIndex)?.Description : null;
+
+    /// <summary>The IK row for the primary bone (<see cref="PoseIk.Choose"/>).</summary>
+    public IkChoice Choice
+    {
+        get
+        {
+            var wanted = (Skeleton: PrimarySkeleton, Primary: PrimaryBone?.Name, config.Ik);
+            if (choiceFor is not { } made || !ReferenceEquals(made.Skeleton, wanted.Skeleton) || made.Primary != wanted.Primary || made.Ik != wanted.Ik)
+            {
+                choice = PoseIk.Choose(wanted.Skeleton, wanted.Primary, wanted.Ik);
+                choiceFor = wanted;
+            }
+            return choice;
+        }
+    }
+
     public PoseSession Session => session;
 
     /// <summary>
@@ -139,6 +188,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         if (body?.Partial(0) is { Bones.Length: > 0 })
             Selection.Keep(name => body.FirstVisible(name) != null);
         PrimaryBone = Selection.Primary is { } primary ? body?.FirstVisible(primary) : null;
+        ReadGame(actor);
         SpansPartials = false;
         if (PrimaryBone != null && body != null)
             foreach (var name in Selection.Bones)
@@ -169,6 +219,14 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     }
 
     public void Dispose() => Release();
+
+    /// <summary>The GPose settings the window warns about, read for the chosen actor once a tick.</summary>
+    private unsafe void ReadGame(ActorPose? actor)
+    {
+        var character = actor != null ? session.Tracker.Validate(actor) : (Character*)null;
+        MotionFrozen = GPoseService.MotionFrozen(character);
+        FaceCameraTurnsHead = GPoseService.FaceCameraTurnsHead(character);
+    }
 
     // ---- The pose as the game shows it ----
 
@@ -276,13 +334,19 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // ---- Gestures ----
 
-    /// <summary>Begins a gesture on the primary bone's partial for the selected bones in it. False when one can't begin now.</summary>
-    private bool Start(string name)
+    /// <summary>
+    /// Begins a gesture on the primary bone's partial for the selected bones in it, whose moves drag with IK when
+    /// <paramref name="ikMove"/> and whose turns solve IK when <paramref name="ikTurn"/>. False when one can't begin now.
+    /// </summary>
+    private bool Start(string name, bool ikMove = false, bool ikTurn = false)
     {
         if (session.Gestures.Active != null || Actor == null || PrimaryBone is not { } primary)
             return false;
         var key = new PartialKey(ActorIndex, SkeletonSlot.Body, primary.PartialIndex);
-        if (!session.Gestures.Begin(key, GestureMode.Current))
+        // IK solves from the gesture's start pose (p1-map section 1). A face's or hair's start pose has its root set on the body's
+        // head, which its offsets aren't converted against, so those parts solve from this frame's pose: the same under the freeze.
+        var ik = ikMove || ikTurn;
+        if (!session.Gestures.Begin(key, ik && primary.PartialIndex == 0 ? GestureMode.Start : GestureMode.Current))
             return false;
         gesture = session.Gestures.Active!;
         gestureName = name;
@@ -303,12 +367,17 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         rootIndex = primaryIndex;
         while (partial.Bones[rootIndex].ParentIndex >= 0)
             rootIndex = partial.Bones[rootIndex].ParentIndex;
+        ikDrag = ik && partial.Description is { } skeleton
+            ? new IkDrag(skeleton, primaryIndex, gestureBones, Selection.Bones, Holds, ikMove, ikTurn)
+            : null;
         return true;
     }
 
     /// <summary>
     /// Sends the whole change since the gesture began, in the character's model space as the game shows it. A face's or
-    /// hair's frames stand on their own head, not the body's (p1-map section 5), so the change is turned into them.
+    /// hair's frames stand on their own head, not the body's (p1-map section 5), so the change is turned into them. With the
+    /// gesture's IK a turn solves the joints and a move drags (<see cref="IkDrag"/>, the move added to the bone's place in the pose
+    /// the gesture hands over); a scale, and a move IK can't drag, are plain edits.
     /// </summary>
     private bool Send(PoseChange change)
     {
@@ -324,19 +393,31 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var bones = gestureBones;
         var primary = primaryIndex;
         var root = rootIndex;
-        return session.Gestures.Update(pose =>
+        var ik = ikDrag;
+        var bend = DragBend;
+        var sent = session.Gestures.Update(pose =>
         {
             var framed = change;
             if (active.Key.Partial > 0 && session.Captures.Latest(active.Key) is { } latest)
                 framed = change.Into(PoseGizmo.RootTurn(latest.Final[root].Rotation, pose[root].Rotation));
+            if (ik is { Turns: true } && framed.Turns)
+                return ik.Turn(pose, framed.Turn);
+            if (ik is { Moves: not IkMove.None } && framed.Moves)
+                return ik.Move(pose, framed.Move, bend);
             return PoseChange.Apply(active.Partial, pose, primary, bones, framed);
         });
+        if (sent && ik?.Last is { } solved)
+            LastIk = solved;
+        return sent;
     }
 
     private void Finish()
     {
         if (Editing)
             LastGesture = session.Gestures.End() ? $"{gestureName}: one undo step." : $"{gestureName}: nothing changed.";
+        // A limb's drag shaped the pose with its Bend; kept, the next drag would turn that pose by as much again.
+        if (ikDrag?.Reached == true)
+            DragBend = 0;
         Forget();
         if (released)
             Release();
@@ -345,6 +426,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private void Forget()
     {
         gesture = null;
+        ikDrag = null;
         Drag = null;
         BallDragging = false;
         FieldEditing = false;
@@ -352,10 +434,16 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // ---- Gizmo ----
 
-    /// <summary>A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space).</summary>
+    /// <summary>
+    /// A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space). With IK a move drags the bone where it can
+    /// and a turn solves the joints; a scale never uses IK.
+    /// </summary>
     public bool GizmoBegin(Matrix4x4 start, DragSource source)
     {
-        if (Drag != null || !Start("Gizmo"))
+        var ik = Choice;
+        var operation = Operation;
+        if (Drag != null || !Start("Gizmo", ik.Drags && operation is GizmoOperation.Translate or GizmoOperation.Universal,
+                ik.Ik && operation is GizmoOperation.Rotate or GizmoOperation.Universal))
             return false;
         dragStart = start;
         dragAt = start;
@@ -390,7 +478,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     public bool BallBegin()
     {
-        if (BallDragging || PrimaryTransform() is not { } primary || !Start("Ball"))
+        if (BallDragging || PrimaryTransform() is not { } primary || !Start("Ball", ikTurn: Choice.Ik))
             return false;
         ballTotal = Quaternion.Identity;
         ballBone = primary.Rotation;

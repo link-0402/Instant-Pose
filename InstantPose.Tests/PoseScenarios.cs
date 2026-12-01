@@ -25,6 +25,7 @@ internal static class PoseScenarios
         Scenarios.Run(GestureKeepsItsWatch);
         Scenarios.Run(RidesAlongWithMotion);
         Scenarios.Run(StartModeHoldsTheChange);
+        Scenarios.Run(NoiseLeavesNoOffsets);
         Scenarios.Run(ClearPicks);
     }
 
@@ -378,6 +379,38 @@ internal static class PoseScenarios
         Assertions.Check(Near(final[Leg], OffsetConverter.Apply(partial, moving, gestures.Active!.StartOffsets)[Leg]), "and rides along");
         gestures.Cancel();
         Assertions.Check(store.Count == 2 && store.Get(new BoneKey(Key.ObjectIndex, Key.Slot, Key.Partial, PoseFixture.Names[Head])) == head, "cancel");
+    }
+
+    /// <summary>
+    /// A parent turned by less than <see cref="OffsetConverter.TurnNoise"/> stays put, and the bones below it, which only follow
+    /// it, get no offset either: measured in model space they would have got moves of a few micrometres (the zero-value edits a
+    /// reset to reference left on the hair and ears).
+    /// </summary>
+    static void NoiseLeavesNoOffsets()
+    {
+        for (var seed = 0; seed < 50; seed++)
+        {
+            var random = new Random(seed);
+            var locals = Locals(seed);
+            locals[Root] = locals[Root] with { Position = new Vector3(0.3f, 1.2f, -0.4f) };
+            var partial = Partial(Locals(seed + 1000));
+            var basePose = Model(locals);
+            var target = PoseTargets.Turned(partial, basePose, Spine, RandomTurn(random, 2e-4f));
+            Assertions.Check(Count(OffsetConverter.ToOffsets(partial, basePose, target)) == 0, $"seed {seed}: a turn below the noise leaves no offset");
+        }
+
+        var (captures, store, _, gestures) = Session();
+        var moved = Locals();
+        moved[Root] = moved[Root] with { Position = new Vector3(0.3f, 1.2f, -0.4f) };
+        var body = Partial();
+        Frame(captures, store, body, Model(moved));
+        gestures.Begin(Key);
+        Assertions.Check(gestures.Update(pose => PoseTargets.Turned(body, pose, Spine, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1e-4f))) && store.Count == 0,
+            "a gesture's nudge below the noise stores nothing");
+        Assertions.Check(gestures.Update(pose => PoseTargets.Turned(body, pose, Spine, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.3f)))
+            && store.Count == 1 && !store.Get(new BoneKey(Key.ObjectIndex, Key.Slot, Key.Partial, PoseFixture.Names[Spine])).IsIdentity,
+            "a real turn is one offset; the bones below follow it");
+        gestures.End();
     }
 
     static void ClearPicks()

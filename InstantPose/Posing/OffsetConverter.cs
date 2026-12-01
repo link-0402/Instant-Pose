@@ -36,7 +36,8 @@ internal static class OffsetConverter
     /// The offset for each bone (identity where none is needed) that puts the partial in <paramref name="target"/>
     /// when written on top of <paramref name="basePose"/>. A bone the edit store can't key (no name, or a name an earlier
     /// bone has) gets none, and its children are solved from where it then stays. A bone with a value in
-    /// <paramref name="kept"/> takes that offset as it is, unconverted, and its children are solved from where it puts it.
+    /// <paramref name="kept"/> takes that offset as it is, unconverted, and its children are solved from where it puts it. A bone
+    /// that only follows its parent (<see cref="Follows"/>) gets none either.
     /// </summary>
     public static BoneOffset[] ToOffsets(PartialSkeleton partial, ReadOnlySpan<MotionTransform> basePose, ReadOnlySpan<MotionTransform> target,
         BoneOffset?[]? kept = null)
@@ -47,14 +48,33 @@ internal static class OffsetConverter
             throw new ArgumentException("The kept offsets don't match the partial's bones.");
         var offsets = new BoneOffset[bones.Length];
         var placed = new MotionTransform[bones.Length];
+        var follows = new bool[bones.Length];
         for (var b = 0; b < bones.Length; b++)
         {
-            var start = Start(bones[b].ParentIndex, basePose, placed, b);
-            var offset = kept?[b] is { } keep ? keep : Keyable(partial, b) ? Offset(start, target[b]) : BoneOffset.Identity;
+            var parent = bones[b].ParentIndex;
+            var start = Start(parent, basePose, placed, b);
+            follows[b] = kept?[b] == null && Follows(parent, basePose, target, placed, follows, start, b);
+            var offset = kept?[b] is { } keep ? keep : Keyable(partial, b) && !follows[b] ? Offset(start, target[b]) : BoneOffset.Identity;
             offsets[b] = offset;
             placed[b] = Place(start, offset);
         }
         return offsets;
+    }
+
+    /// <summary>
+    /// Whether bone <paramref name="b"/> only follows its parent: the parent landed on its target or follows too, and the
+    /// bone's target local transform is its base one, all within noise. It then needs no offset. Measured in model space, a
+    /// parent turn below <see cref="TurnNoise"/> (snapped, so the parent stays put) carried out along a long bone would give
+    /// it a move of a few micrometres, an offset that changes nothing visible.
+    /// </summary>
+    private static bool Follows(int parent, ReadOnlySpan<MotionTransform> basePose, ReadOnlySpan<MotionTransform> target, MotionTransform[] placed,
+        bool[] follows, MotionTransform start, int b)
+    {
+        if (parent < 0 || !follows[parent] && !Offset(placed[parent], target[parent]).IsIdentity)
+            return false;
+        var local = Offset(MotionMath.Relative(basePose[parent], basePose[b]), MotionMath.Relative(target[parent], target[b]));
+        // The writer scales a bone alone, so the scale is the bone's own in model space.
+        return local.Position == Vector3.Zero && local.Rotation == Quaternion.Identity && Snap(target[b].Scale - start.Scale) == Vector3.Zero;
     }
 
     /// <summary>

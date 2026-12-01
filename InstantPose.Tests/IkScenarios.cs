@@ -1,0 +1,244 @@
+using System.Numerics;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+
+namespace InstantPose.Tests;
+
+/// <summary>P1.3's IK: limb reach, joint limits, the hip and head drags, turn overflow, untouched bones, the IK-choice rules and the aim.</summary>
+internal static class IkScenarios
+{
+    public static void Run()
+    {
+        Scenarios.Run(LimbReach);
+        Scenarios.Run(LimbReachKeepsOtherBones);
+        Scenarios.Run(HeadTwistClamps);
+        Scenarios.Run(HipDragHoldsFeet);
+        Scenarios.Run(HeadDragLeansBack);
+        Scenarios.Run(HandTwistRollsForearm);
+        Scenarios.Run(KeptThroughStartGesture);
+        Scenarios.Run(ChoiceRules);
+        Scenarios.Run(AimAccumulates);
+    }
+
+    // A body after the game's: x left, y up, z forward; each bone's X along it (to its first child, else its parent's).
+    static readonly (string Name, string? Parent, Vector3 At)[] Body =
+    [
+        ("n_root", null, Vector3.Zero),
+        ("n_hara", "n_root", new(0, 1.0f, 0)),
+        ("j_kosi", "n_hara", new(0, 1.0f, 0)),
+        ("j_asi_a_l", "j_kosi", new(0.1f, 0.95f, 0)),
+        ("j_asi_b_l", "j_asi_a_l", new(0.1f, 0.52f, 0.03f)),
+        ("j_asi_c_l", "j_asi_b_l", new(0.1f, 0.3f, 0.01f)),
+        ("j_asi_d_l", "j_asi_c_l", new(0.1f, 0.08f, 0)),
+        ("j_asi_a_r", "j_kosi", new(-0.1f, 0.95f, 0)),
+        ("j_asi_b_r", "j_asi_a_r", new(-0.1f, 0.52f, 0.03f)),
+        ("j_asi_c_r", "j_asi_b_r", new(-0.1f, 0.3f, 0.01f)),
+        ("j_asi_d_r", "j_asi_c_r", new(-0.1f, 0.08f, 0)),
+        ("j_sebo_a", "n_hara", new(0, 1.05f, 0)),
+        ("j_sebo_b", "j_sebo_a", new(0, 1.2f, 0)),
+        ("j_sebo_c", "j_sebo_b", new(0, 1.35f, 0)),
+        ("j_kubi", "j_sebo_c", new(0, 1.5f, 0)),
+        ("j_kao", "j_kubi", new(0, 1.58f, 0)),
+        ("j_sako_l", "j_sebo_c", new(0.05f, 1.45f, 0)),
+        ("j_ude_a_l", "j_sako_l", new(0.18f, 1.45f, 0)),
+        ("j_ude_b_l", "j_ude_a_l", new(0.35f, 1.25f, -0.03f)),
+        ("j_te_l", "j_ude_b_l", new(0.5f, 1.08f, 0.02f)),
+        ("n_hte_l", "j_ude_b_l", new(0.48f, 1.1f, 0.02f)),
+        ("j_sako_r", "j_sebo_c", new(-0.05f, 1.45f, 0)),
+        ("j_ude_a_r", "j_sako_r", new(-0.18f, 1.45f, 0)),
+        ("j_ude_b_r", "j_ude_a_r", new(-0.35f, 1.25f, -0.03f)),
+        ("j_te_r", "j_ude_b_r", new(-0.5f, 1.08f, 0.02f)),
+        ("n_hte_r", "j_ude_b_r", new(-0.48f, 1.1f, 0.02f)),
+    ];
+
+    static readonly PartialKey Key = new(201, SkeletonSlot.Body, 0);
+
+    static PartialSkeleton Partial(out MotionTransform[] rest)
+    {
+        var names = Body.Select(bone => bone.Name).ToArray();
+        var parents = Body.Select(bone => (short)(bone.Parent == null ? -1 : Array.IndexOf(names, bone.Parent))).ToArray();
+        rest = new MotionTransform[names.Length];
+        for (var b = 0; b < names.Length; b++)
+        {
+            var child = Array.FindIndex(parents, p => p == b);
+            rest[b] = new MotionTransform(Body[b].At,
+                child >= 0 && Body[child].At != Body[b].At ? Along(Body[child].At - Body[b].At) : parents[b] >= 0 ? rest[parents[b]].Rotation : Quaternion.Identity,
+                Vector3.One);
+        }
+        var reference = new MotionTransform[names.Length];
+        for (var b = 0; b < names.Length; b++)
+            reference[b] = parents[b] < 0 ? rest[b] : MotionMath.Relative(rest[parents[b]], rest[b]);
+        return PartialSkeleton.Build(0, new PartialIdentity(1, 0x100, names.Length), "body.sklb", names, parents, -1, -1, reference);
+    }
+
+    static Quaternion Along(Vector3 direction)
+    {
+        var d = Vector3.Normalize(direction);
+        var dot = Vector3.Dot(Vector3.UnitX, d);
+        return dot < -0.9999f ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) : Quaternion.Normalize(new Quaternion(Vector3.Cross(Vector3.UnitX, d), 1 + dot));
+    }
+
+    static (SkeletonDescription Skeleton, MotionTransform[] Pose, Func<string, int> At) Setup()
+    {
+        var partial = Partial(out var rest);
+        var skeleton = partial.Description!;
+        // The solver pose is the rest model, worked out as the solvers do it.
+        var pose = skeleton.RestModel();
+        Assertions.Check(Enumerable.Range(0, rest.Length).All(b => Vector3.Distance(pose[b].Position, rest[b].Position) < 1e-4f), "the synthetic body's rest model is as built");
+        return (skeleton, pose, name => partial.IndexOf(name));
+    }
+
+    static IkDrag Drag(SkeletonDescription skeleton, Func<string, int> at, string bone, bool move, bool turn, DragHolds? holds = null) =>
+        new(skeleton, at(bone), [at(bone)], [bone], holds ?? new DragHolds(), move, turn);
+
+    static void LimbReach()
+    {
+        var (skeleton, pose, at) = Setup();
+        var ik = Drag(skeleton, at, "j_te_l", true, false);
+        Assertions.Check(ik.Moves == IkMove.Reach, "a hand drags with the limb solve");
+        var hand = at("j_te_l");
+        var move = new Vector3(0.45f, 1.15f, 0.2f) - pose[hand].Position;
+        var target = ik.Move(pose, move, 0);
+        Assertions.Check(ik.Last is { Solver: "limb" } last && last.Miss < 1e-3f && ik.Reached, $"the hand reaches its aim (miss {ik.Last?.Miss})");
+        var (shoulder, elbow) = (target[at("j_ude_a_l")].Position, target[at("j_ude_b_l")].Position);
+        Assertions.Check(MathF.Abs(Vector3.Distance(shoulder, elbow) - Vector3.Distance(pose[at("j_ude_a_l")].Position, pose[at("j_ude_b_l")].Position)) < 1e-4f
+            && MathF.Abs(Vector3.Distance(elbow, target[hand].Position) - Vector3.Distance(pose[at("j_ude_b_l")].Position, pose[hand].Position)) < 1e-4f,
+            "the upper arm and the forearm keep their lengths");
+        var middle = (shoulder + target[hand].Position) / 2;
+        Assertions.Check(elbow.Y < middle.Y && elbow.X > middle.X - 0.01f, "the elbow bends down and out, as an arm does");
+    }
+
+    static void LimbReachKeepsOtherBones()
+    {
+        var (skeleton, pose, at) = Setup();
+        var ik = Drag(skeleton, at, "j_te_l", true, false);
+        var target = ik.Move(pose, new Vector3(-0.05f, 0.04f, 0.12f), 0);
+        var arm = new[] { "j_ude_a_l", "j_ude_b_l", "j_te_l", "n_hte_l" }.Select(at).ToHashSet();
+        var untouched = Enumerable.Range(0, pose.Length).Where(b => !arm.Contains(b)).ToArray();
+        Assertions.Check(untouched.All(b => target[b] == pose[b]), "every bone outside the arm comes back bit for bit");
+        Assertions.Check(arm.All(b => target[b].Scale == pose[b].Scale), "the solved bones keep their scale");
+    }
+
+    static void HeadTwistClamps()
+    {
+        var (skeleton, pose, at) = Setup();
+        var head = at("j_kao");
+        var ik = Drag(skeleton, at, "j_kao", false, true);
+        // The head's own X runs up the neck: a 60 degree twist about it, more than its 30.
+        var axis = Vector3.Transform(Vector3.UnitX, pose[head].Rotation);
+        var target = ik.Turn(pose, Quaternion.CreateFromAxisAngle(axis, 60 * MathF.PI / 180));
+        var local = MotionMath.LocalSpace(skeleton, target);
+        var twist = JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, local[head].Rotation).X;
+        Assertions.Check(MathF.Abs(twist) <= 30.5f, $"the head twists no more than its limit ({twist:F1} degrees)");
+        Assertions.Check(ik.Last is { Solver: "turn" } last && last.Chain.Contains("j_kubi") && target[at("j_kubi")] != pose[at("j_kubi")],
+            "the neck takes the rest");
+        Assertions.Check(ik.Last!.AngleShort < 5, $"the head ends close to the turn asked for ({ik.Last.AngleShort:F1} short)");
+    }
+
+    static void HipDragHoldsFeet()
+    {
+        var (skeleton, pose, at) = Setup();
+        var ik = Drag(skeleton, at, "j_kosi", true, false);
+        Assertions.Check(ik.Moves == IkMove.Hips, "the hips drag with the hip solve");
+        var target = ik.Move(pose, new Vector3(0, -0.15f, 0), 0);
+        Assertions.Check(Vector3.Distance(target[at("j_kosi")].Position, pose[at("j_kosi")].Position + new Vector3(0, -0.15f, 0)) < 1e-3f, "the hips go down");
+        foreach (var held in new[] { "j_asi_d_l", "j_asi_d_r", "j_te_l", "j_te_r" })
+            Assertions.Check(Vector3.Distance(target[at(held)].Position, pose[at(held)].Position) < 1e-3f, $"{held} holds where it was");
+        Assertions.Check(ik.Last!.Anchors.Length == 4 && ik.Last.AnchorMiss < 1e-3f, "the report names the four held bones");
+        Assertions.Check(target[at("j_asi_b_l")].Position.Z > pose[at("j_asi_b_l")].Position.Z && target[at("j_asi_b_r")].Position.Z > pose[at("j_asi_b_r")].Position.Z,
+            "the knees bend forward");
+    }
+
+    static void HeadDragLeansBack()
+    {
+        var (skeleton, pose, at) = Setup();
+        var ik = Drag(skeleton, at, "j_kao", true, false);
+        Assertions.Check(ik.Moves == IkMove.Head, "the head drags with the head solve");
+        var target = ik.Move(pose, new Vector3(0, -0.02f, 0.12f), 0);
+        Assertions.Check(ik.Last!.Miss < 1e-2f, $"the head reaches its aim (miss {ik.Last.Miss})");
+        Assertions.Check(target[at("j_sebo_b")] != pose[at("j_sebo_b")], "the back leans");
+        foreach (var held in new[] { "j_asi_d_l", "j_asi_d_r" })
+            Assertions.Check(Vector3.Distance(target[at(held)].Position, pose[at(held)].Position) < 1e-3f, $"{held} holds where it was");
+    }
+
+    static void HandTwistRollsForearm()
+    {
+        var (skeleton, pose, at) = Setup();
+        var hand = at("j_te_l");
+        var forearm = at("j_ude_b_l");
+        var ik = Drag(skeleton, at, "j_te_l", false, true);
+        var axis = Vector3.Transform(Vector3.UnitX, pose[hand].Rotation);
+        var target = ik.Turn(pose, Quaternion.CreateFromAxisAngle(axis, 150 * MathF.PI / 180));
+        var local = MotionMath.LocalSpace(skeleton, target);
+        var handTwist = JointLimits.Angles(skeleton.Bones[hand].Reference.Rotation, local[hand].Rotation).X;
+        var roll = JointLimits.Angles(skeleton.Bones[forearm].Reference.Rotation, local[forearm].Rotation).X;
+        Assertions.Check(MathF.Abs(handTwist) <= 95.5f, $"the wrist twists no more than its limit ({handTwist:F1})");
+        Assertions.Check(MathF.Abs(MathF.Abs(roll) - 55) < 15, $"the forearm rolls the rest, about 55 degrees ({roll:F1})");
+        Assertions.Check(target[at("n_hte_l")] != pose[at("n_hte_l")] && ik.Last!.Chain.Contains("n_hte_l"), "the wrist helper rolls with it");
+    }
+
+    /// <summary>An IK drag through a Start-mode gesture: a bone it doesn't touch keeps its stored offset exactly.</summary>
+    static void KeptThroughStartGesture()
+    {
+        var partial = Partial(out _);
+        var skeleton = partial.Description!;
+        var captures = new PoseCaptures();
+        var store = new EditStore();
+        var gestures = new PoseGestures(store, new PoseHistory(), captures);
+        var foot = new BoneKey(Key.ObjectIndex, Key.Slot, Key.Partial, "j_asi_d_r");
+        var footTurn = BoneOffset.Identity with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f) };
+        store.Set(foot, footTurn);
+        var basePose = skeleton.RestModel();
+        PoseFixture.Frame(captures, store, partial, basePose, Key);
+        Assertions.Check(gestures.Begin(Key, GestureMode.Start), "a Start-mode gesture begins");
+        var hand = partial.IndexOf("j_te_l");
+        var ik = new IkDrag(skeleton, hand, [hand], ["j_te_l"], new DragHolds(), true, false);
+        Assertions.Check(gestures.Update(pose => ik.Move(pose, new Vector3(0, 0.1f, 0.1f), 0)), "the drag updates");
+        Assertions.Check(store.Get(foot) == footTurn, "the foot keeps its offset bit for bit");
+        var final = PoseFixture.Frame(captures, store, partial, basePose, Key).Final;
+        Assertions.Check(Vector3.Distance(final[hand].Position, ik.Last!.Aim!.Value) < 1e-3f, "the writer puts the hand on the aim");
+        gestures.End();
+    }
+
+    static void ChoiceRules()
+    {
+        var (skeleton, _, _) = Setup();
+        var hara = PoseIk.Choose(skeleton, "n_hara", true);
+        Assertions.Check(hara.Ik && hara.IkEnabled && !hara.Drags && hara.Tip.Contains("whole character"), "the body turns with IK but doesn't drag");
+        Assertions.Check(!PoseIk.Choose(skeleton, "n_root", true).Drags, "the root doesn't drag");
+        Assertions.Check(PoseIk.Choose(skeleton, "j_kosi", true) is { Drags: true, Holds: DragHold.Hips, Bends: false }, "the hips drag and hold");
+        Assertions.Check(PoseIk.Choose(skeleton, "j_kao", true) is { Drags: true, Holds: DragHold.Head }, "the head drags and holds");
+        Assertions.Check(PoseIk.Choose(skeleton, "j_sebo_b", true) is { Drags: true, Holds: DragHold.Head }, "a back bone drags as the head does");
+        Assertions.Check(PoseIk.Choose(skeleton, "j_te_l", true) is { Drags: true, Holds: DragHold.None, Bends: true }, "a hand drags and bends");
+        Assertions.Check(PoseIk.Choose(skeleton, "j_te_l", false) is { Ik: false, Drags: false, IkEnabled: true }, "the box off: no IK");
+        Assertions.Check(PoseIk.Choose(null, "j_te_l", true) is { Ik: false, IkEnabled: false, Tip: PoseIk.NoReference }, "no reference pose: no IK");
+
+        string[] names = ["j_kao", "j_f_face", "j_f_ago", "j_f_bero_01", "j_f_bero_02", "j_f_bero_03"];
+        short[] parents = [-1, 0, 1, 2, 3, 4];
+        var reference = names.Select((_, i) => new MotionTransform(i == 0 ? Vector3.Zero : new Vector3(0.02f, 0, 0), Quaternion.Identity, Vector3.One)).ToArray();
+        var face = PartialSkeleton.Build(1, new PartialIdentity(2, 0x200, names.Length), "face.sklb", names, parents, 15, 0, reference).Description!;
+        Assertions.Check(PoseIk.Choose(face, "j_f_face", true) is { IkEnabled: false, Drags: false }, "a face bone with nothing above it has no IK");
+        Assertions.Check(PoseIk.Choose(face, "j_f_bero_03", true) is { Drags: true, Bends: false }, "the tongue drags");
+        var tongue = new IkDrag(face, 5, [5], ["j_f_bero_03"], new DragHolds(), true, false);
+        Assertions.Check(tongue.Moves == IkMove.Tongue, "with the tongue's sliding solve");
+    }
+
+    /// <summary>A drag's aim is the bone's place in the pose handed over plus the whole move since the drag began; steps add up, solves don't drift.</summary>
+    static void AimAccumulates()
+    {
+        var start = Matrix4x4.CreateFromQuaternion(Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f)) * Matrix4x4.CreateTranslation(0.5f, 1.1f, 0);
+        var now = start;
+        foreach (var step in new[] { new Vector3(0.01f, 0, 0), new Vector3(0, 0.02f, 0), new Vector3(0, 0, -0.03f) })
+            now *= Matrix4x4.CreateTranslation(step);
+        var total = PoseChange.Between(start, now);
+        Assertions.Check(Vector3.Distance(total.Move, new Vector3(0.01f, 0.02f, -0.03f)) < 1e-5f && !total.Turns, "the change since the start is the steps' sum");
+
+        var (skeleton, pose, at) = Setup();
+        var ik = Drag(skeleton, at, "j_te_l", true, false);
+        ik.Move(pose, new Vector3(0.05f, 0, 0), 0);
+        var again = ik.Move(pose, total.Move, 0);
+        var fresh = Drag(skeleton, at, "j_te_l", true, false).Move(pose, total.Move, 0);
+        Assertions.Check(ik.Last!.Aim == pose[at("j_te_l")].Position + total.Move, "the aim is the pose's hand plus the move");
+        Assertions.Check(Enumerable.Range(0, pose.Length).All(b => again[b] == fresh[b]), "a solve after another is the same as a first one: no drift");
+    }
+}

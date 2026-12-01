@@ -25,7 +25,7 @@ internal sealed partial class BridgeTools
             editor.Refresh();
             return editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, bone.PartialIndex) : (PartialKey?)null;
         });
-        if (primary is { } key && action is "drag_begin" or "ball" or "wheel" or "field" or "reset")
+        if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset")
             AwaitCapture(key);
         return OnFramework(() => UiState(UiAction(action, arguments)));
     }
@@ -79,6 +79,8 @@ internal sealed partial class BridgeTools
             {
                 if (editor.Drag != null)
                     throw new ArgumentException($"A {editor.Drag} drag is under way.");
+                if (!overlay.Wanted)
+                    throw new ArgumentException("The overlay doesn't draw (overlay Off, the window closed or out of GPose): a drag ends when it stops drawing.");
                 var matrix = editor.GizmoMatrix() ?? throw new ArgumentException("No primary bone, or it can't be read this frame.");
                 if (!editor.GizmoBegin(matrix, DragSource.Tool))
                     throw new ArgumentException("The drag didn't begin: a gesture is under way or the pose isn't copied yet.");
@@ -98,6 +100,10 @@ internal sealed partial class BridgeTools
                     throw new ArgumentException("No tool drag is under way.");
                 editor.GizmoEnd();
                 return editor.LastGesture;
+            case "ik":
+                return IkSettings(arguments);
+            case "ik_drag":
+                return IkDragAction(arguments);
             case "ball":
             {
                 var axis = Axis(arguments);
@@ -234,6 +240,7 @@ internal sealed partial class BridgeTools
                 ["drawnMatrix"] = overlay.GizmoMatrix is { } drawn ? MatrixNode(drawn) : null,
                 ["drawnScreen"] = overlay.GizmoScreen is { } at ? new JsonArray(Round(at.X), Round(at.Y)) : null,
             },
+            ["ik"] = IkNode(),
             ["ballDragging"] = editor.BallDragging,
             ["fieldEditing"] = editor.FieldEditing,
             ["gesture"] = active == null ? null : new JsonObject
@@ -248,6 +255,120 @@ internal sealed partial class BridgeTools
             ["redo"] = editor.RedoCount,
             ["actorEdits"] = editor.ActorIndex >= 0 ? EditStore.ActorEdits(session.Edits.Snapshot, editor.ActorIndex).Length : 0,
         };
+    }
+
+    /// <summary>ik: sets the IK box, the Bend slider and the Hold boxes the primary bone's drag shows, as the window's controls do.</summary>
+    private string IkSettings(JsonObject arguments)
+    {
+        if (arguments["enabled"] is JsonValue)
+            editor.Ik = Bool(arguments, "enabled");
+        if (arguments["bend"] is JsonValue)
+            editor.DragBend = Math.Clamp(Float(arguments, "bend"), -180, 180);
+        if (arguments["holds"] is JsonObject holds)
+        {
+            var choice = editor.Choice;
+            if (choice.Holds == DragHold.None || editor.PrimarySkeleton is not { } skeleton || editor.PrimaryBone is not { } bone)
+                throw new ArgumentException("The primary bone's drag shows no Hold boxes: select the hips, the head or a back bone, with IK on.");
+            var head = choice.Holds == DragHold.Head;
+            var offered = editor.Holds.Bones(skeleton, head, editor.Selection.Bones, head ? bone.Name : PinChains.Head);
+            foreach (var (name, value) in holds)
+            {
+                if (!offered.Contains(name))
+                    throw new ArgumentException($"No Hold box for {name}; the boxes are {string.Join(", ", offered)}.");
+                editor.Holds.Hold(head, name, value is JsonValue held && held.TryGetValue<bool>(out var flag) && flag);
+            }
+        }
+        return "IK set.";
+    }
+
+    /// <summary>
+    /// ik_drag: one gizmo drag through the handlers ImGuizmo's drag calls (begin, steps, end), the gizmo matrix moved by move (model
+    /// space) or turned by turn (degrees, turn_space) over steps equal steps. IK runs as the IK box and the gizmo operation have it.
+    /// </summary>
+    private string? IkDragAction(JsonObject arguments)
+    {
+        if (editor.Drag != null)
+            throw new ArgumentException($"A {editor.Drag} drag is under way.");
+        var turning = arguments["turn"] is JsonArray;
+        var moving = arguments["move"] is JsonArray;
+        if (turning == moving)
+            throw new ArgumentException("Give move or turn.");
+        var operation = editor.Operation;
+        if (moving && operation is not (GizmoOperation.Translate or GizmoOperation.Universal) ||
+            turning && operation is not (GizmoOperation.Rotate or GizmoOperation.Universal))
+            throw new ArgumentException($"The gizmo's operation is {operation}; set it with the gizmo action first.");
+        var start = editor.GizmoMatrix() ?? throw new ArgumentException("No primary bone, or it can't be read this frame.");
+        if (!Matrix4x4.Decompose(start, out var scale, out var rotation, out var position))
+            throw new ArgumentException("The gizmo's matrix can't be taken apart.");
+        var move = Vector3Of(arguments, "move");
+        var turn = BoneOffset.FromEuler(Vector3Of(arguments, "turn"));
+        var space = String(arguments, "turn_space") ?? "bone";
+        if (space is not ("bone" or "model"))
+            throw new ArgumentException($"Unknown turn_space '{space}'.");
+        var steps = Math.Max(1, Int(arguments, "steps") ?? 1);
+        if (!editor.GizmoBegin(start, DragSource.Tool))
+            throw new ArgumentException("The drag didn't begin: a gesture is under way or the pose isn't copied yet.");
+        for (var i = 1; i <= steps; i++)
+        {
+            var part = NQuaternion.Slerp(NQuaternion.Identity, turn, (float)i / steps);
+            var turned = space == "bone" ? rotation * part : part * rotation;
+            var matrix = Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(NQuaternion.Normalize(turned)) *
+                         Matrix4x4.CreateTranslation(position + move * i / steps);
+            if (!editor.GizmoStep(matrix))
+            {
+                editor.GizmoEnd();
+                throw new ArgumentException($"Step {i} was refused: the pose wasn't copied this frame or the gesture was dropped.");
+            }
+        }
+        editor.GizmoEnd();
+        return editor.LastGesture;
+    }
+
+    /// <summary>The IK row as the window shows it, the GPose settings it warns about, and the last IK solve.</summary>
+    private JsonObject IkNode()
+    {
+        var choice = editor.Choice;
+        var node = new JsonObject
+        {
+            ["box"] = editor.Ik,
+            ["ik"] = choice.Ik,
+            ["enabled"] = choice.IkEnabled,
+            ["drags"] = choice.Drags,
+            ["tip"] = choice.Tip,
+            ["bendShown"] = choice.Bends,
+            ["bend"] = Round(editor.DragBend),
+            ["motionFrozen"] = editor.MotionFrozen,
+            ["faceCameraTurnsHead"] = editor.FaceCameraTurnsHead,
+        };
+        if (choice.Holds != DragHold.None && editor.PrimarySkeleton is { } skeleton && editor.PrimaryBone is { } bone)
+        {
+            var head = choice.Holds == DragHold.Head;
+            node["holds"] = new JsonArray(editor.Holds.Bones(skeleton, head, editor.Selection.Bones, head ? bone.Name : PinChains.Head)
+                .Select(name => (JsonNode)new JsonObject { ["bone"] = name, ["label"] = DragHolds.Label(name), ["held"] = editor.Holds.Holds(head, name) })
+                .ToArray());
+        }
+        if (editor.LastIk is { } last)
+        {
+            var solve = new JsonObject
+            {
+                ["solver"] = last.Solver,
+                ["end"] = last.EndName,
+                ["chain"] = new JsonArray(last.Chain.Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
+                ["anchors"] = new JsonArray(last.Anchors.Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
+                ["aim"] = last.Aim is { } aim ? Vector(aim) : null,
+                ["aimMiss"] = last.Aim != null ? Round(last.Miss) : null,
+                ["anchorMiss"] = Round(last.AnchorMiss),
+                ["turnShortDegrees"] = last.Aim == null ? Round(last.AngleShort) : null,
+            };
+            // Where the writer put the end since: on the body only, as a face's or hair's final pose stands on the body's head.
+            if (last.Aim is { } aimed && session.Gestures.Last is { Key.Partial: 0 } gesture && session.Captures.Latest(gesture.Key) is { } capture &&
+                capture.Partial == gesture.Partial && last.End < capture.Final.Length)
+                solve["finalMiss"] = capture.Frame > gesture.UpdatedFrame
+                    ? Round(Vector3.Distance(capture.Final[last.End].Position, aimed))
+                    : "not yet: the writer hasn't run since the last update";
+            node["last"] = solve;
+        }
+        return node;
     }
 
     /// <summary>The gizmo's matrix moved from <paramref name="current"/> by the turn, move and scale factor the arguments give.</summary>

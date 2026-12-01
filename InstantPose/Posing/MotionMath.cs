@@ -87,6 +87,9 @@ internal static class MotionMath
             Quaternion.Normalize(inverse * model.Rotation), Divide(model.Scale, parent.Scale));
     }
 
+    /// <summary>The smooth ease from 0 to 1 over <paramref name="t"/> in [0, 1], Instant Edit's <c>AnimationPoseRules.SmoothStep</c>: the solvers' fades.</summary>
+    public static float SmoothStep(float t) => t * t * (3 - 2 * t);
+
     internal static InvalidDataException Missing(string bone) =>
         new($"This skeleton has no bone {BoneNames.Readable(bone)}.");
 

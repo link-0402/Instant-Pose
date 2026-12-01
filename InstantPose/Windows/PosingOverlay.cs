@@ -37,6 +37,7 @@ internal sealed class PosingOverlay : Window
     private int[] dotParent = [];
     private Vector2[] dotAt = [];
     private bool[] dotShown = [];
+    private bool[] dotHelper = [];
     private bool gizmoOver;
 
     public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys)
@@ -124,7 +125,7 @@ internal sealed class PosingOverlay : Window
         if (editor.Drag == null && !gizmoOver && !ImGui.IsWindowHovered(ImGuiHoveredFlags.AnyWindow) && !ImGui.IsAnyItemActive() &&
             !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) &&
             (!ImGui.IsAnyMouseDown() || ImGui.IsMouseClicked(ImGuiMouseButton.Left)))
-            hover = BoneOverlayModes.Nearest(dotAt, dotShown, ImGui.GetMousePos(), Scaled(10));
+            hover = BoneOverlayModes.Nearest(dotAt, dotShown, ImGui.GetMousePos(), Scaled(10), dotHelper);
         // The dots first, so the gizmo draws over them.
         DrawDots(hover);
         DrawGizmo(modelView, camera.Projection, toClip, viewport);
@@ -161,6 +162,7 @@ internal sealed class PosingOverlay : Window
         dotParent = Array.ConvertAll(dotBones, bone => BoneTree.VisibleParent(bone) is { } parent && at.TryGetValue(parent, out var index) ? index : -1);
         dotAt = new Vector2[dotBones.Length];
         dotShown = new bool[dotBones.Length];
+        dotHelper = Array.ConvertAll(dotBones, bone => BoneOverlayModes.IsHelper(bone.Name));
     }
 
     /// <summary>The dots and the lines joining each to the nearest dot above it: lit below the primary bone, selected dots filled, edited ones ringed.</summary>
@@ -282,11 +284,17 @@ internal sealed class PosingOverlay : Window
         Abandon();
     }
 
-    /// <summary>Ends a drag whose overlay stopped drawing: GPose ended, the window closed or the overlay was switched off.</summary>
+    /// <summary>
+    /// Ends a drag whose overlay stopped drawing (GPose ended, the window closed or the overlay was switched off), the mouse's or
+    /// the Bridge tool's, as Instant Edit's <c>EndGizmo</c> does: one undo step for what it did, and the partial no longer watched.
+    /// </summary>
     private void CheckGizmo()
     {
-        if (!Wanted)
-            EndMouseDrag();
+        if (Wanted || editor.Drag is not { } source)
+            return;
+        editor.GizmoEnd();
+        if (source == DragSource.Mouse)
+            Abandon();
     }
 
     private static void Abandon()

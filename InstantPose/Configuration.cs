@@ -20,4 +20,7 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether ImGuizmo may flip an axis toward the camera (Brio's <c>AllowGizmoAxisFlip</c>, on by default).</summary>
     public bool AllowAxisFlip { get; set; } = true;
+
+    /// <summary>Whether gizmo drags and ball turns solve IK where the bone allows it (Instant Edit's IK box, on by default).</summary>
+    public bool Ik { get; set; } = true;
 }

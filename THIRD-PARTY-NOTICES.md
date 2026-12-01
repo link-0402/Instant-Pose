@@ -111,6 +111,20 @@ its `Dalamud-Plugin/` folder.
   threshold of `Ui/Pose/PoseEdits.cs` (`KeyTurns`), in `InstantPose/Posing/OffsetConverter.cs`.
 - `Services/Animations/AnimationPresentation.cs` (the bone labels and `BoneName`), in `InstantPose/Posing/BoneNames.cs`.
 - `Ui/Pose/PoseSelection.cs`, in `InstantPose/Posing/PoseSelection.cs`.
+- The IK solvers in `Services/Animations/Motion/`: `PinSolver.cs` (without `Pin` and `PinSpace`), `PinChains.cs` (with
+  `PinSpec` in place of `MotionPin`, without the pin layer's checks), `TurnSolver.cs` (without `TurnStart`),
+  `JointLimits.cs`, `LimbSwing.cs`, `HipSolver.cs` and `HeadSolver.cs`, in `InstantPose/Posing/`, and
+  `AnimationPoseRules.cs` (`SmoothStep`), in `InstantPose/Posing/MotionMath.cs`.
+- `Ui/Timeline/DragHolds.cs`, in `InstantPose/Posing/DragHolds.cs`.
+- When a drag uses IK, from `Ui/Pose/GizmoChoice.cs` and `Ui/TimelineWindowViews.cs` (`DragGizmo`, `Gizmo`, `HeadDrag`),
+  and `Ui/Pose/PoseEdits.cs` (`Limb`, `Turned`, `HelperTurn`), in `InstantPose/Posing/PoseIk.cs`.
+- The IK drag's solves from `Ui/Pose/PoseEdits.cs` (`Reach`, `ReachSliding`, `DragHips`, `DragHead`, `TurnIk`) and its
+  flow from `Ui/Timeline/TimelineWorkspace.Overlay.cs` (`DrawGizmo`, `EndGizmo`), in `InstantPose/Posing/IkDrag.cs`,
+  `InstantPose/Windows/PoseEditor.cs` and `InstantPose/Windows/PosingOverlay.cs`.
+- The IK row, the Hold boxes and the Bend slider of `Ui/Timeline/BoneEditor.cs` (`DrawGizmoChoice`, `DrawHolds`), in
+  `InstantPose/Windows/PosingWindow.cs`.
+- The face camera check of `Services/Animations/Preview/AnimationPlayback.cs` (`FaceCameraTurnsHead`), in
+  `InstantPose/Game/GPoseService.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

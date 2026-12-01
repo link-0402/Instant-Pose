@@ -44,6 +44,7 @@ internal sealed class PosingWindow : ToolWindow
     private Vector3 fieldPosition;
     private Vector3 fieldEuler;
     private Vector3 fieldScale = Vector3.One;
+    private readonly FieldRelease fieldRelease = new();
     private string selectionText = string.Empty;
     private int selectionShown = -1;
 
@@ -65,10 +66,20 @@ internal sealed class PosingWindow : ToolWindow
     {
         Editor?.FieldEnd();
         Editor?.BallEnd();
+        // A gizmo drag the window's closing stops drawing ends too, as Instant Edit's EndGizmo ends one.
+        Editor?.GizmoEnd();
         Editor?.Release();
     }
 
     protected override void DrawContent()
+    {
+        DrawWindow();
+        // A field let go with none taken since (a Tab takes the next box, this frame or the next) ends its gesture, whatever drew.
+        if (fieldRelease.Ends(ImGui.GetFrameCount()))
+            Editor?.FieldEnd();
+    }
+
+    private void DrawWindow()
     {
         if (StartError != null)
         {
@@ -365,6 +376,8 @@ internal sealed class PosingWindow : ToolWindow
             return;
         }
         Ui.SectionHeader(BoneNames.Readable(bone.Name), bone.Name);
+        if (editor.FaceCameraTurnsHead)
+            Ui.Banner("face-camera", Severity.Warning, "GPose's Face Camera is on: the game turns the head and neck after Instant Pose, so their edits don't show.");
         if (editor.SpansPartials)
             Ui.HintWrapped("The selection spans the body and the face or hair: an edit changes only the selected bones in the primary bone's part.");
         if (editor.PrimaryTransform() is not { } transform)
@@ -383,8 +396,82 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Label("Gizmo");
         if (Ui.TabStrip("operation", OperationNames, ref operation))
             editor.Operation = (GizmoOperation)operation;
+        DrawIk(editor);
         ImGui.Spacing();
         DrawFields(editor, transform);
+    }
+
+    /// <summary>
+    /// The IK row, after Instant Edit's gizmo row (<c>Ui/Timeline/BoneEditor.cs</c>, <c>DrawGizmoChoice</c>): the IK box with its tip, the
+    /// Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot.
+    /// </summary>
+    private void DrawIk(PoseEditor editor)
+    {
+        var choice = editor.Choice;
+        using (Ui.Disabled(!choice.IkEnabled))
+        {
+            var ik = choice.Ik;
+            if (ImGui.Checkbox("IK##gizmo-ik", ref ik))
+                editor.Ik = ik;
+        }
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(choice.Tip);
+        if (choice.Ik && !editor.MotionFrozen)
+            Ui.HintWrapped("The game's motion is running: IK solves and held hands and feet hold against the pose at the drag's start. " +
+                           "Freeze motion in GPose for a still pose.");
+        if (editor.PrimarySkeleton is not { } skeleton || editor.PrimaryBone is not { } bone)
+            return;
+        if (choice.Holds != DragHold.None)
+            DrawHolds(editor, skeleton, choice.Holds == DragHold.Head, choice.Holds == DragHold.Head ? bone.Name : PinChains.Head);
+        if (!choice.Bends)
+            return;
+        Ui.Label("Bend");
+        var bend = editor.DragBend;
+        ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
+        if (ImGui.SliderFloat("##drag-bend", ref bend, -180, 180, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
+            editor.DragBend = Math.Clamp(bend, -180, 180);
+        Ui.Tooltip("Turns the knee or elbow around the line to the aim as you drag. Ctrl+click to type.");
+    }
+
+    /// <summary>
+    /// The Hold boxes while a drag moves the hips or the <paramref name="head"/> or a bone of its back (<paramref name="end"/>): a box for
+    /// each bone that can hold where it is (<see cref="DragHolds"/>), wrapping under the first. Instant Edit's <c>BoneEditor.DrawHolds</c>.
+    /// </summary>
+    private static void DrawHolds(PoseEditor editor, SkeletonDescription skeleton, bool head, string end)
+    {
+        var holds = editor.Holds;
+        var bones = holds.Bones(skeleton, head, editor.Selection.Bones, end);
+        var any = false;
+        if (bones.Length > 0)
+        {
+            Ui.Label("Hold", !head
+                ? "Ticked bones stay put while you drag the hips. Select a bone, then Ctrl+click the hips to add it."
+                : end == PinChains.Head
+                    ? "Ticked bones stay put while you drag the head. Select a bone, then Ctrl+click the head to add it."
+                    : "Ticked bones stay put while you drag the back. Select a bone, then Ctrl+click the back bone to add it.");
+            var start = ImGui.GetCursorPosX();
+            for (var i = 0; i < bones.Length; i++)
+            {
+                var bone = bones[i];
+                var label = DragHolds.Label(bone);
+                if (i > 0)
+                {
+                    ImGui.SameLine();
+                    if (ImGui.GetContentRegionAvail().X < ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X)
+                    {
+                        ImGui.NewLine();
+                        ImGui.SetCursorPosX(start);
+                    }
+                }
+                var held = holds.Holds(head, bone);
+                if (ImGui.Checkbox($"{label}##hold-{bone}", ref held))
+                    holds.Hold(head, bone, held);
+                any |= held;
+                Ui.Tooltip(BoneNames.Readable(bone));
+            }
+        }
+        if (!any)
+            Ui.HintWrapped(!head ? "Nothing holds; the hips move alone." : end == PinChains.Head ? "Nothing holds; the whole body follows the head." : "Nothing holds; the whole body follows the back.");
     }
 
     private void DrawBall(PoseEditor editor, MotionTransform transform)
@@ -432,14 +519,25 @@ internal sealed class PosingWindow : ToolWindow
         Field(editor, ImGui.DragFloat3("##scale", ref fieldScale, .001f, 0, 0, "%.4f"));
     }
 
+    /// <summary>One field's frame. Letting go ends the gesture only after a frame with no box taken (<see cref="FieldRelease"/>), so a Tab goes on with it.</summary>
     private void Field(PoseEditor editor, bool changed)
     {
-        if (ImGui.IsItemActivated())
-            editor.FieldBegin();
+        if (ImGui.IsItemDeactivated())
+        {
+            // A click elsewhere ends it now, so the gizmo or the ball that click takes can begin its own.
+            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                editor.FieldEnd();
+            else
+                fieldRelease.LetGo(ImGui.GetFrameCount());
+        }
+        if (ImGui.IsItemActive())
+        {
+            fieldRelease.Taken();
+            if (ImGui.IsItemActivated() && !editor.FieldEditing)
+                editor.FieldBegin();
+        }
         if (changed && editor.FieldEditing)
             editor.FieldSet(fieldPosition, fieldEuler, fieldScale);
-        if (ImGui.IsItemDeactivated())
-            editor.FieldEnd();
     }
 
     // ---- Keys ----

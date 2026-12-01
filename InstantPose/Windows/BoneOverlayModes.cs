@@ -58,8 +58,11 @@ internal static class BoneOverlayModes
         _ => false,
     };
 
-    /// <summary>The shown dot nearest <paramref name="mouse"/> and closer than <paramref name="reach"/>, or -1; the first of two as near.</summary>
-    public static int Nearest(ReadOnlySpan<Vector2> at, ReadOnlySpan<bool> shown, Vector2 mouse, float reach)
+    /// <summary>
+    /// The shown dot nearest <paramref name="mouse"/> and closer than <paramref name="reach"/>, or -1; the first of two as near. Of
+    /// two dots within a pixel of each other (a helper on its joint), one that isn't <paramref name="helper"/> wins.
+    /// </summary>
+    public static int Nearest(ReadOnlySpan<Vector2> at, ReadOnlySpan<bool> shown, Vector2 mouse, float reach, ReadOnlySpan<bool> helper = default)
     {
         var best = reach;
         var nearest = -1;
@@ -68,7 +71,10 @@ internal static class BoneOverlayModes
             if (!shown[i])
                 continue;
             var distance = Vector2.Distance(at[i], mouse);
-            if (distance < best)
+            var wins = nearest >= 0 && Vector2.Distance(at[i], at[nearest]) <= 1 && Helper(helper, i) != Helper(helper, nearest)
+                ? !Helper(helper, i)
+                : distance < best;
+            if (wins)
             {
                 best = distance;
                 nearest = i;
@@ -76,4 +82,9 @@ internal static class BoneOverlayModes
         }
         return nearest;
     }
+
+    /// <summary>Whether a bone's dot is a helper's (<c>n_</c> or <c>nf_</c>), which loses to a joint's on the same spot.</summary>
+    public static bool IsHelper(string name) => name.StartsWith("n_", StringComparison.Ordinal) || name.StartsWith("nf_", StringComparison.Ordinal);
+
+    private static bool Helper(ReadOnlySpan<bool> helper, int i) => i < helper.Length && helper[i];
 }
