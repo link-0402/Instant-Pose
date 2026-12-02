@@ -130,6 +130,20 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   lines 398 to 409) and `Game/Actor/Extensions/CharacterExtensions.cs` (`HasSpawnedCompanion`): a clone's companion slot reserved
   (`CreateBattleCharacter` param 1) with the companion, mount and ornament copied when the source has one out and drawn once ready, and
   the clone placed at the source's drawn spot, in `InstantPose/Game/ActorSpawner.cs`.
+- `Game/Actor/ActorSpawnService.cs` (`DestroyCompanion`, `CreateCompanion` and `publicSetCompanion`, lines 258 to 298),
+  `Game/Actor/Extensions/CharacterExtensions.cs` (`HasCompanionSlot` and `GetCompanionInfo`, lines 23 to 66),
+  `Capabilities/Actor/CompanionCapability.cs` (`CreateIfEligible`) and `Game/Types/CompanionTypes.cs` (`CompanionKind`): a minion, mount or
+  ornament set up in a spawn's reserved companion slot (`SetupCompanion(id, 0)`, `CreateAndSetupMount(id, 0, 0, 0, 0, 0, 0)`,
+  `SetupOrnament(id, 0)`, id 0 destroying), the one out destroyed first, read back from the companion, mount and ornament containers, and
+  its object drawn once the game shows it out and ready, a frame after the setup at the earliest and for up to 1000 frames; only on an
+  actor with a companion slot. Here all three kinds are read and destroyed one at a time in Brio's order (ornament, mount, minion), read
+  again after each; a setup that never reads back is cleaned up; and every delete destroys what a spawn has out first. In `InstantPose/Game/ActorSpawns.cs`, `InstantPose/Game/ActorSpawner.cs` and
+  `InstantPose/Game/ActorList.cs` (`ActorRules`).
+- `Resources/GameDataProvider.cs` (`FilteredMounts`, `FilteredCompanions` and `FilteredOrnaments`, lines 58 to 60, and
+  `TryGetCompanionName`, `TryGetMountName` and `TryGetOrnamentName`, lines 156 to 220), `UI/Controls/Selectors/CompanionSelector.cs` and
+  `UI/Widgets/Actor/CompanionWidget.cs`: the minions, mounts and ornaments with a model, named through Dalamud's string evaluator with a
+  fallback, sorted by name with the unnamed last, picked with a search and None, in `InstantPose/Game/CompanionCatalog.cs` and
+  `InstantPose/Windows/PosingWindow.cs`.
 - `Game/GPose/GPoseService.cs` (`HeightScaleUpdate`, lines 60 to 128): the guard hook's signature and its detour skipping the game's
   function in GPose, in `InstantPose/Game/ActorSpawner.cs`.
 - `Game/Core/TargetService.cs` (`OnFrameworkUpdate`, lines 61 to 79) and `Config/PosingConfiguration.cs` (`GPoseTargetChangesWithBrio` and

@@ -13,7 +13,10 @@ namespace InstantPose.Game;
 /// Brio's spawn flags (<c>Game/Actor/ActorSpawnService.cs</c>, GPL-3.0): a reserved companion slot (<c>CreateBattleCharacter</c> param 1,
 /// with the companion, mount and ornament copied) and the source's drawn spot. Also Brio's <c>HeightScaleUpdate</c> guard
 /// (<c>Game/GPose/GPoseService.cs</c>): the game's function is skipped in GPose, where it crashes on a spawn's null effect container
-/// after GPose began in water, and also while a spawn of ours outlives GPose until its delete; spawning is refused without it. Addresses are identity keys only: every call looks the slot up again and
+/// after GPose began in water, and also while a spawn of ours outlives GPose until its delete; spawning is refused without it. Brio's
+/// companion calls (<c>Game/Actor/ActorSpawnService.cs</c> <c>CreateCompanion</c> and <c>publicSetCompanion</c>,
+/// <c>Game/Actor/Extensions/CharacterExtensions.cs</c> <c>HasCompanionSlot</c> and <c>GetCompanionInfo</c>): a minion, mount or ornament set
+/// up in a reserved companion slot, read back, and its object drawn once ready. Addresses are identity keys only: every call looks the slot up again and
 /// touches the actor only while the slot still holds that address. Framework thread only, but for the guard's detour.
 /// </summary>
 internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
@@ -121,6 +124,23 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         catch (Exception e)
         {
             log.Warning(e, $"Actor spawn failed: {step}");
+            // A companion copied before the failure goes first, as on every other delete: one at a time, read again after each.
+            if (reserveCompanion)
+            {
+                for (var round = 0; round < 3 && CompanionsOf(actor).Next is { } pick; round++)
+                {
+                    try
+                    {
+                        if (!SetupCompanion(actor, pick.Kind, 0))
+                            break;
+                    }
+                    catch (Exception destroy)
+                    {
+                        log.Warning(destroy, $"Could not destroy the failed spawn's {pick}.");
+                        break;
+                    }
+                }
+            }
             Delete(actor);
             return (null, $"Could not spawn the actor ({step}).");
         }
@@ -168,6 +188,68 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
             return false;
         child->EnableDraw();
         return true;
+    }
+
+    /// <summary>
+    /// Brio's <c>GetCompanionInfo</c>, with all three read: each kind whose object is out in the companion slot, by its row id. A minion is out
+    /// while its object pointer is set; its id is the container's <c>CompanionId</c>, else its object's <c>BaseId</c> (Brio's) when that is 0.
+    /// </summary>
+    public CompanionsOut CompanionsOf(SpawnedActor actor)
+    {
+        var character = Held(actor);
+        if (character == null || character->ChildObject == null)
+            return default;
+        var companion = character->CompanionData.CompanionObject;
+        var companionId = character->CompanionData.CompanionId;
+        return new CompanionsOut(
+            companion == null ? (ushort)0 : companionId != 0 ? companionId : (ushort)companion->Character.GameObject.BaseId,
+            character->Mount.MountObject != null ? character->Mount.MountId : (ushort)0,
+            character->OrnamentData.OrnamentObject != null ? character->OrnamentData.OrnamentId : (ushort)0);
+    }
+
+    /// <summary>
+    /// Brio's <c>ActorSpawnService.publicSetCompanion</c>: <c>SetupCompanion(id, 0)</c>, <c>CreateAndSetupMount(id, 0, 0, 0, 0, 0, 0)</c> or
+    /// <c>SetupOrnament(id, 0)</c>; id 0 destroys. Only with the companion slot's child object there (Brio's <c>HasCompanionSlot</c>): the
+    /// game's setup doesn't check for one.
+    /// </summary>
+    public bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id)
+    {
+        var character = Held(actor);
+        if (character == null || character->ChildObject == null)
+            return false;
+        switch (kind)
+        {
+            case CompanionKind.Companion:
+                character->CompanionData.SetupCompanion((short)id, 0);
+                return true;
+            case CompanionKind.Mount:
+                character->Mount.CreateAndSetupMount((short)id, 0, 0, 0, 0, 0, 0);
+                return true;
+            case CompanionKind.Ornament:
+                character->OrnamentData.SetupOrnament((short)id, 0);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    public bool CompanionReadyToDraw(SpawnedActor actor)
+    {
+        var character = Held(actor);
+        return character != null && character->ChildObject != null && character->ChildObject->GameObject.IsReadyToDraw();
+    }
+
+    public bool CompanionDrawn(SpawnedActor actor)
+    {
+        var character = Held(actor);
+        return character != null && character->ChildObject != null && character->ChildObject->GameObject.DrawObject != null;
+    }
+
+    public void EnableCompanionDraw(SpawnedActor actor)
+    {
+        var character = Held(actor);
+        if (character != null && character->ChildObject != null)
+            character->ChildObject->GameObject.EnableDraw();
     }
 
     /// <summary>

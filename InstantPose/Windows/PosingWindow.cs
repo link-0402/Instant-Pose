@@ -55,6 +55,11 @@ internal sealed class PosingWindow : ToolWindow
     private string renameText = string.Empty;
     private bool confirmDeleteAll;
     private string? actorsProblem;
+    // The companion picker: the row it is open for, its search and the entries the search finds, found again when the search changes.
+    private int companionRow = -1;
+    private string companionSearch = string.Empty;
+    private string? companionFoundFor;
+    private CompanionEntry[] companionFound = [];
     // The Actors tab's presets under the list.
     private readonly PresetPanel presets;
 
@@ -1216,7 +1221,7 @@ internal sealed class PosingWindow : ToolWindow
             var reserve = roster.ReserveCompanion;
             if (ImGui.Checkbox("Reserve a companion slot", ref reserve))
                 roster.ReserveCompanion = reserve;
-            Ui.Tooltip("Lets the copy take the source's companion, mount or ornament.");
+            Ui.Tooltip("Lets the copy take the source's companion, mount or ornament, and lets you give it one from its row.");
             var copyPosition = roster.CopyPosition;
             if (ImGui.Checkbox("Spawn where the source is drawn", ref copyPosition))
                 roster.CopyPosition = copyPosition;
@@ -1319,13 +1324,15 @@ internal sealed class PosingWindow : ToolWindow
                 tip += editor.Session.Presets.Find(spawn.Preset.Value) is { } preset ? $"\nFrom the preset {preset.Name}" : "\nFrom a preset since deleted";
             if (spawn.Collection != null)
                 tip += $"\nPenumbra collection: {spawn.Collection}";
+            if (spawn.CompanionSlot)
+                tip += $"\nCompanion: {roster.Companions.Describe(spawn.Companions)}";
             foreach (var note in spawn.Notes)
                 tip += "\n" + note;
         }
         Ui.Tooltip(tip + "\nClick to pose it. Ctrl+click or Shift+click picks it.");
     }
 
-    /// <summary>A row's buttons: hide or show (the state the game draws now), rename, Move to you, Move to camera, clone, delete (ours only).</summary>
+    /// <summary>A row's buttons: hide or show (the state the game draws now), rename, Move to you, Move to camera, clone, delete (ours only), companion (ours with a slot only).</summary>
     private void DrawActorButtons(PoseEditor editor, ActorRoster roster, ActorRow row)
     {
         var hidden = row.Visible == false;
@@ -1377,6 +1384,64 @@ internal sealed class PosingWindow : ToolWindow
         refused = roster.Refusal(row, ActorAction.Delete);
         if (Ui.IconButton("delete", FontAwesomeIcon.Trash, refused ?? "Delete it.", refused == null, danger: true))
             actorsProblem = roster.Delete(row.Index);
+        ImGui.SameLine();
+        DrawCompanionButton(roster, row);
+    }
+
+    /// <summary>
+    /// A row's minion, mount or ornament (Brio's <c>CompanionWidget</c> and <c>CompanionSelector</c>, GPL-3.0): a button whose tooltip says
+    /// what the actor has out, opening a picker with a search, None and every minion, mount and ornament by name. Disabled, with why, on a row
+    /// the rules don't allow (<see cref="ActorRules.CompanionRefusal"/>).
+    /// </summary>
+    private void DrawCompanionButton(ActorRoster roster, ActorRow row)
+    {
+        var refused = roster.Refusal(row, ActorAction.Companion);
+        var spawn = row.Spawn;
+        var tip = refused ?? (spawn?.CompanionPending is { } pending
+            ? $"Setting up {roster.Companions.Describe(pending)}. Click to change."
+            : $"Companion: {roster.Companions.Describe(spawn?.Companions ?? default)}. Click to change.");
+        if (Ui.IconButton("companion", FontAwesomeIcon.Paw, tip, refused == null))
+        {
+            companionRow = row.Index;
+            companionSearch = string.Empty;
+            companionFoundFor = null;
+            ImGui.OpenPopup("companion");
+        }
+        if (companionRow != row.Index || !ImGui.BeginPopup("companion"))
+            return;
+        CloseOnEscape();
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextItemWidth(260 * scale);
+        Ui.SearchBox("##companion-search", ref companionSearch, "Search minions, mounts and ornaments");
+        if (companionFoundFor != companionSearch)
+        {
+            companionFoundFor = companionSearch;
+            var search = companionSearch.Trim();
+            companionFound = [.. roster.Companions.Entries.Where(entry => search.Length == 0 ||
+                entry.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                CompanionCatalog.KindName(entry.Kind).Contains(search, StringComparison.OrdinalIgnoreCase))];
+        }
+        var now = spawn?.Companions ?? default;
+        if (ImGui.BeginChild("##companion-list", new Vector2(260 * scale, 300 * scale)))
+        {
+            if (ImGui.Selectable("None##companion-none", !now.Any))
+            {
+                actorsProblem = roster.SetCompanion(row.Index, CompanionKind.None, 0);
+                ImGui.CloseCurrentPopup();
+            }
+            foreach (var entry in companionFound)
+            {
+                if (ImGui.Selectable($"{entry.Name} ({CompanionCatalog.KindName(entry.Kind)})##{entry.Kind}{entry.Id}", now.Id(entry.Kind) == entry.Id))
+                {
+                    actorsProblem = roster.SetCompanion(row.Index, entry.Kind, entry.Id);
+                    ImGui.CloseCurrentPopup();
+                }
+            }
+        }
+        ImGui.EndChild();
+        ImGui.EndPopup();
     }
 
     // ---- Pose files ----

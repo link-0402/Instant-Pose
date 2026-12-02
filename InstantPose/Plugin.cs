@@ -30,6 +30,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IPluginLog log;
     private readonly IGameGui gameGui;
     private readonly ITargetManager targets;
+    private readonly IDataManager data;
+    private readonly ISeStringEvaluator strings;
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
     private readonly Configuration configuration;
@@ -50,10 +52,12 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
         IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui,
-        ITargetManager targets)
+        ITargetManager targets, IDataManager data, ISeStringEvaluator strings)
     {
         this.gameGui = gameGui;
         this.targets = targets;
+        this.data = data;
+        this.strings = strings;
         this.pluginInterface = pluginInterface;
         this.commands = commands;
         this.framework = framework;
@@ -133,7 +137,8 @@ public sealed class Plugin : IDalamudPlugin
             framework.Update += autoSaver.Tick;
             session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
             // After the session's handler, so the tracker has run this tick.
-            roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => posingWindow.IsOpen, log);
+            roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => posingWindow.IsOpen,
+                new CompanionCatalog(data, strings, log), log);
             framework.Update += roster.Tick;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)

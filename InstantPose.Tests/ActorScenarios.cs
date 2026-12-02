@@ -11,7 +11,9 @@ namespace InstantPose.Tests;
 /// the guard hook missing or held past GPose, the same slot and address handed out again, the autosave marks, locks and mirror modes
 /// forgetting an actor that went, and the source's look: applied after Ready, undone in reverse on every delete path, missing plugins,
 /// nothing to copy, a redraw during the apply or a frame after it, an actor gone with no Penumbra or game call, a clone of a clone, the copy
-/// off, refusals, a spawn tied to another object with no look call, and failed clears and undos reported.
+/// off, refusals, a spawn tied to another object with no look call, and failed clears and undos reported. And a minion, mount or ornament
+/// on a spawn with a companion slot: who may have one, set up then drawn once ready, destroyed before the delete on every path, a setup
+/// that fails leaving nothing out, one replaced by another, and a spawn gone by itself getting no call.
 /// </summary>
 internal static class ActorScenarios
 {
@@ -56,6 +58,14 @@ internal static class ActorScenarios
         Scenarios.Run(LookParented);
         Scenarios.Run(LookRedrawLate);
         Scenarios.Run(LookUndoFailed);
+        Scenarios.Run(CompanionRules);
+        Scenarios.Run(CompanionSetupWaitDraw);
+        Scenarios.Run(CompanionDestroyedBeforeDelete);
+        Scenarios.Run(CompanionSetupFailed);
+        Scenarios.Run(CompanionReplaced);
+        Scenarios.Run(CompanionSharedSlot);
+        Scenarios.Run(CompanionStepThrows);
+        Scenarios.Run(CompanionLost);
     }
 
     private static readonly Guid Users = Guid.NewGuid();
@@ -99,6 +109,13 @@ internal static class ActorScenarios
             Slots[slot] = address;
             if (ReadyAtOnce)
                 Ready.Add(address);
+            Out.Remove(address);
+            if (reserveCompanion)
+                Slotted.Add(address);
+            else
+                Slotted.Remove(address);
+            if (copyCompanion)
+                Out[address] = SourceCompanion;
             return (new SpawnedActor(slot, (ushort)(200 + slot), address), null);
         }
 
@@ -126,6 +143,51 @@ internal static class ActorScenarios
             return CompanionReady;
         }
 
+        // The companion slot: the actors spawned with one, what each has out, whether a setup takes (shows in the containers) or throws after
+        // it took, whether the slot's object is ready to draw, and the source's companion a copy takes.
+        public readonly HashSet<nint> Slotted = [];
+        public readonly Dictionary<nint, CompanionsOut> Out = [];
+        public bool SetupTakes = true;
+        public bool SetupThrows;
+        public bool ChildReady = true;
+        public bool ChildDrawn;
+        public bool ReadyThrows;
+        // The kinds share one slot object: a destroy of any kind takes every kind out.
+        public bool SharedSlot;
+        public CompanionsOut SourceCompanion = new(7, 0, 0);
+
+        public CompanionsOut CompanionsOf(SpawnedActor actor) => Exists(actor) ? Out.GetValueOrDefault(actor.Address) : default;
+
+        public bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id)
+        {
+            Add($"companion setup {actor.ObjectIndex} {kind} {id}");
+            if (!Exists(actor) || !Slotted.Contains(actor.Address))
+                return false;
+            if (id == 0 && SharedSlot)
+                Out[actor.Address] = default;
+            else if (id == 0 || SetupTakes)
+            {
+                var now = Out.GetValueOrDefault(actor.Address);
+                Out[actor.Address] = kind switch
+                {
+                    CompanionKind.Companion => now with { Companion = id },
+                    CompanionKind.Mount => now with { Mount = id },
+                    CompanionKind.Ornament => now with { Ornament = id },
+                    _ => now,
+                };
+            }
+            if (SetupThrows && id != 0)
+                throw new InvalidOperationException("setup broke");
+            return true;
+        }
+
+        public bool CompanionReadyToDraw(SpawnedActor actor) =>
+            ReadyThrows ? throw new InvalidOperationException("ready check broke") : Exists(actor) && ChildReady;
+
+        public bool CompanionDrawn(SpawnedActor actor) => Exists(actor) && ChildDrawn;
+
+        public void EnableCompanionDraw(SpawnedActor actor) => Add($"companion draw {actor.ObjectIndex}");
+
         public void ClearDrawOffset(SpawnedActor actor) => Add($"clear offset {actor.ObjectIndex}");
 
         public void Delete(SpawnedActor actor)
@@ -137,7 +199,15 @@ internal static class ActorScenarios
             Drawn.Remove(actor.Address);
         }
 
-        public void SpawnsLive(bool live) => Live = live;
+        // How many calls had been made when the guard last heard that no spawn of ours lives.
+        public int LiveOffAt = -1;
+
+        public void SpawnsLive(bool live)
+        {
+            Live = live;
+            if (!live)
+                LiveOffAt = order.Count;
+        }
 
         private void Add(string call)
         {
@@ -1009,6 +1079,267 @@ internal static class ActorScenarios
                              ["profile remove t1", "glamourer forget Pose One", "assign 202 none create=False delete=True", "delete 202"]) &&
                          !game.Exists(spawned!.Actor),
             "undo failed: the collection is still put back and the actor deleted" + Detail(order));
+    }
+
+    /// <summary>A rig with no Penumbra (each spawn draws on its first step) and a settled spawn at 202 made with a companion slot.</summary>
+    private static (ActorSpawns Spawns, FakeGame Game, List<string> Warnings) MakeSlotted()
+    {
+        var (spawns, game, collections, warnings) = Make();
+        collections.Available = false;
+        spawns.Clone(201, true, true);
+        Settle(spawns);
+        return (spawns, game, warnings);
+    }
+
+    private static SpawnView ViewAt(ActorSpawns spawns, int objectIndex) => spawns.Views.Single(view => view.Actor.ObjectIndex == objectIndex);
+
+    private static string[] Setups(IEnumerable<string> calls) => [.. calls.Where(call => call.StartsWith("companion setup") || call.StartsWith("companion draw"))];
+
+    static void CompanionRules()
+    {
+        Assertions.Check(ActorRules.CompanionRefusal(ActorKind.Ours, true) == null, "companion rules: a spawn of ours with a companion slot can have one");
+        Assertions.Check(ActorRules.CompanionRefusal(ActorKind.Ours, false) == ActorRules.NoCompanionSlot &&
+                         ActorRules.CompanionRefusal(ActorKind.Yours, true) == ActorRules.NotOursCompanion &&
+                         ActorRules.CompanionRefusal(ActorKind.NotOurs, true) == ActorRules.NotOursCompanion &&
+                         ActorRules.CompanionRefusal(ActorKind.OursCompanion, true) is { } itself && itself.Contains("companion itself"),
+            "companion rules: refused for a spawn without a slot, your copy, another tool's actor and a companion");
+
+        var (spawns, game, collections, _) = Make();
+        collections.Available = false;
+        spawns.Clone(201, false, true);
+        spawns.Clone(201, true, true);
+        Assertions.Check(spawns.SetCompanion(203, CompanionKind.Mount, 5) == "Still being drawn." && Setups(game.Calls).Length == 0,
+            "companion rules: a spawn still being drawn is refused");
+        Settle(spawns);
+        Assertions.Check(spawns.SetCompanion(201, CompanionKind.Mount, 5) == ActorRules.NotOursCompanion &&
+                         spawns.SetCompanion(240, CompanionKind.Mount, 5) == ActorRules.NotOursCompanion &&
+                         spawns.SetCompanion(202, CompanionKind.Mount, 5) == ActorRules.NoCompanionSlot && Setups(game.Calls).Length == 0,
+            "companion rules: the player's copy, another tool's actor and our spawn without a slot are refused with no game call" + Detail(game.Calls));
+        game.InGPose = false;
+        Assertions.Check(spawns.SetCompanion(203, CompanionKind.Mount, 5) is { } outside && outside.Contains("GPose") && Setups(game.Calls).Length == 0,
+            "companion rules: none outside GPose");
+        game.InGPose = true;
+        Assertions.Check(spawns.SetCompanion(203, CompanionKind.Mount, 5) == null && Setups(game.Calls).SequenceEqual(["companion setup 203 Mount 5"]),
+            "companion rules: our spawn with a slot gets the setup");
+        Assertions.Check(ViewAt(spawns, 203).CompanionSlot && !ViewAt(spawns, 202).CompanionSlot, "companion rules: the list says which spawn has a slot");
+    }
+
+    static void CompanionSetupWaitDraw()
+    {
+        var (spawns, game, warnings) = MakeSlotted();
+        // Without Penumbra the spawn has its default-look note already.
+        var warned = warnings.Count;
+        var noted = ViewAt(spawns, 202).Notes.Count;
+        var before = order.Count;
+        Assertions.Check(spawns.SetCompanion(202, CompanionKind.Mount, 5) == null && order.Skip(before).SequenceEqual(["companion setup 202 Mount 5"]),
+            "setup: with nothing out, only the setup is called" + Detail(order.Skip(before)));
+        Assertions.Check(ViewAt(spawns, 202) is { CompanionPending: { Kind: CompanionKind.Mount, Id: 5 }, Companions.Mount: 5, Settled: true },
+            "setup: it waits to draw, shows what is out, and the spawn stays settled");
+        spawns.Step();
+        Assertions.Check(!game.Calls.Contains("companion draw 202"), "setup: not drawn in the first step, even when ready (Brio waits a frame)");
+        game.ChildReady = false;
+        for (var i = 0; i < 5; i++)
+            spawns.Step();
+        Assertions.Check(!game.Calls.Contains("companion draw 202") && ViewAt(spawns, 202).CompanionPending != null, "setup: not drawn while it isn't ready");
+        game.ChildReady = true;
+        spawns.Step();
+        var setup = order.IndexOf("companion setup 202 Mount 5");
+        var draw = order.IndexOf("companion draw 202");
+        Assertions.Check(setup >= 0 && draw > setup && game.Calls.Count(call => call == "companion draw 202") == 1 && ViewAt(spawns, 202).CompanionPending == null,
+            "setup: ready, it is drawn once, after the setup" + Detail(order));
+        Settle(spawns);
+        Assertions.Check(game.Calls.Count(call => call == "companion draw 202") == 1 && warnings.Count == warned && ViewAt(spawns, 202).Notes.Count == noted,
+            "setup: drawn once only, with no note" + Detail(warnings));
+
+        // The game drew it by itself: it isn't ready to draw again, and needs no draw.
+        game.ChildReady = false;
+        game.ChildDrawn = true;
+        spawns.SetCompanion(202, CompanionKind.Ornament, 2);
+        spawns.Step();
+        spawns.Step();
+        Assertions.Check(ViewAt(spawns, 202) is { CompanionPending: null, Companions.Ornament: 2 } && game.Calls.Count(call => call == "companion draw 202") == 1,
+            "setup: one with its draw object already counts as drawn, with no draw call");
+    }
+
+    static void CompanionDestroyedBeforeDelete()
+    {
+        string[] undo = ["companion setup 202 Mount 0", "profile remove t1", "glamourer forget Pose One", "assign 202 none create=False delete=True", "delete 202"];
+        foreach (var (path, delete) in new (string, Action<ActorSpawns, FakeGame>)[]
+                 {
+                     ("delete", (spawns, _) => spawns.Delete(202)),
+                     // Also GPose's end and the unload: PoseSession calls this DeleteAll for both.
+                     ("delete all", (spawns, _) => spawns.DeleteAll()),
+                     ("sweep", (spawns, game) => { game.InGPose = false; spawns.Step(); }),
+                 })
+        {
+            var (spawns, game, _, warnings) = MakeLooked();
+            spawns.Clone(201, true, true);
+            Settle(spawns);
+            spawns.SetCompanion(202, CompanionKind.Mount, 5);
+            spawns.Step();
+            spawns.Step();
+            var before = order.Count;
+            delete(spawns, game);
+            var calls = order.Skip(before).ToArray();
+            Assertions.Check(calls.SequenceEqual(undo) && spawns.Count == 0 && warnings.Count == 0,
+                $"destroy, {path}: the mount first, then the profile, the state, the collection and the actor" + Detail(calls));
+            Assertions.Check(!game.Live && game.LiveOffAt > order.LastIndexOf("delete 202") && game.LiveOffAt > before,
+                $"destroy, {path}: the guard is let go only after the destroy and the delete (at call {game.LiveOffAt})" + Detail(calls));
+        }
+
+        var (copied, copiedGame, copiedCollections, _) = Make();
+        copiedCollections.Available = false;
+        copiedGame.Sources[201] = new SpawnSource("Player One", true);
+        copied.Clone(201, true, true);
+        Settle(copied);
+        Assertions.Check(ViewAt(copied, 202).Companions == new CompanionsOut(7, 0, 0), "destroy: a clone shows the minion it copied");
+        var start = order.Count;
+        copied.Delete(202);
+        Assertions.Check(order.Skip(start).SequenceEqual(["companion setup 202 Companion 0", "delete 202"]),
+            "destroy: a minion copied from the source is destroyed before the delete too" + Detail(order.Skip(start)));
+
+        var (preset, presetGame, presetCollections, _) = Make();
+        presetGame.Sources[201] = new SpawnSource("Player One", true);
+        presetCollections.Parents[202] = 0;
+        var (refused, why) = preset.SpawnPreset(new PartnerPreset(Guid.NewGuid(), "Test Partner", null, null, null), reserveCompanion: true);
+        Assertions.Check(refused == null && why == ActorSpawns.TreatedAsYou &&
+                         order.SequenceEqual(["spawn 201 Test Partner reserve=True companion=True position=False", "companion setup 202 Companion 0", "delete 202"]),
+            "destroy: a preset spawn refused as you has its copied minion destroyed before its delete" + Detail(order));
+    }
+
+    static void CompanionSetupFailed()
+    {
+        var (thrown, thrownGame, warnings) = MakeSlotted();
+        thrownGame.SetupThrows = true;
+        var before = order.Count;
+        var problem = thrown.SetCompanion(202, CompanionKind.Mount, 5);
+        Assertions.Check(problem is { } broke && broke.Contains("setup broke") && warnings.Any(warning => warning.Contains("setup broke")) &&
+                         order.Skip(before).SequenceEqual(["companion setup 202 Mount 5", "companion setup 202 Mount 0"]) &&
+                         thrownGame.CompanionsOf(ViewAt(thrown, 202).Actor) == default && ViewAt(thrown, 202).CompanionPending == null,
+            "failed: a setup that throws is said, and what it left is destroyed" + Detail(order.Skip(before)));
+
+        var (unseen, unseenGame, _) = MakeSlotted();
+        unseenGame.SetupTakes = false;
+        unseen.SetCompanion(202, CompanionKind.Mount, 5);
+        for (var i = 0; i < ActorSpawns.CompanionSetupFrames; i++)
+            unseen.Step();
+        Assertions.Check(ViewAt(unseen, 202).CompanionPending != null, "failed: the setup is waited for");
+        before = order.Count;
+        unseen.Step();
+        Assertions.Check(ViewAt(unseen, 202) is { CompanionPending: null, Companions.Any: false } view && view.Notes.Any(note => note.Contains("didn't set up")) &&
+                         Setups(order.Skip(before)).Length == 0,
+            "failed: a setup the game never shows is given up with a note and nothing to destroy" + Detail(order.Skip(before)));
+
+        var (unready, unreadyGame, _) = MakeSlotted();
+        unreadyGame.ChildReady = false;
+        unready.SetCompanion(202, CompanionKind.Ornament, 2);
+        for (var i = 0; i < ActorSpawns.CompanionSetupFrames; i++)
+            unready.Step();
+        before = order.Count;
+        unready.Step();
+        Assertions.Check(Setups(order.Skip(before)).Length == 0 &&
+                         ViewAt(unready, 202) is { CompanionPending: null, Companions.Ornament: 2 } shown && shown.Notes.Any(note => note.Contains("stays out undrawn")) &&
+                         !unreadyGame.Calls.Contains("companion draw 202"),
+            "failed: one that reads back but is never ready to draw stays out with a note, as Brio leaves it" + Detail(order.Skip(before)));
+
+        var (slotless, slotlessGame, _) = MakeSlotted();
+        slotlessGame.Slotted.Clear();
+        before = order.Count;
+        Assertions.Check(slotless.SetCompanion(202, CompanionKind.Mount, 5) is { } noSlot && noSlot.Contains("no companion slot") &&
+                         order.Skip(before).SequenceEqual(["companion setup 202 Mount 5"]) && ViewAt(slotless, 202).CompanionPending == null,
+            "failed: the game side refusing the setup (no slot object) leaves nothing to wait for" + Detail(order.Skip(before)));
+    }
+
+    static void CompanionReplaced()
+    {
+        var (spawns, game, _) = MakeSlotted();
+        spawns.SetCompanion(202, CompanionKind.Companion, 3);
+        spawns.Step();
+        spawns.Step();
+        var before = order.Count;
+        Assertions.Check(spawns.SetCompanion(202, CompanionKind.Mount, 5) == null &&
+                         order.Skip(before).SequenceEqual(["companion setup 202 Companion 0", "companion setup 202 Mount 5"]) &&
+                         ViewAt(spawns, 202).Companions == new CompanionsOut(0, 5, 0),
+            "replace: the minion out is destroyed, then the mount set up (Brio's order)" + Detail(order.Skip(before)));
+        spawns.Step();
+        spawns.Step();
+        before = order.Count;
+        Assertions.Check(spawns.SetCompanion(202, CompanionKind.Mount, 5) == null && order.Count == before, "replace: the same one again changes nothing");
+
+        game.ChildReady = false;
+        spawns.SetCompanion(202, CompanionKind.Ornament, 2);
+        before = order.Count;
+        spawns.SetCompanion(202, CompanionKind.Companion, 4);
+        Assertions.Check(order.Skip(before).SequenceEqual(["companion setup 202 Ornament 0", "companion setup 202 Companion 4"]) &&
+                         ViewAt(spawns, 202).CompanionPending == new CompanionPick(CompanionKind.Companion, 4),
+            "replace: one still waiting to draw is destroyed and replaced" + Detail(order.Skip(before)));
+
+        before = order.Count;
+        Assertions.Check(spawns.SetCompanion(202, CompanionKind.None, 0) == null && order.Skip(before).SequenceEqual(["companion setup 202 Companion 0"]) &&
+                         ViewAt(spawns, 202) is { CompanionPending: null, Companions.Any: false },
+            "replace: None destroys what is out and stops the wait" + Detail(order.Skip(before)));
+        before = order.Count;
+        Assertions.Check(spawns.SetCompanion(202, CompanionKind.None, 0) == null && order.Count == before, "replace: None with nothing out calls nothing");
+    }
+
+    static void CompanionSharedSlot()
+    {
+        var (shared, sharedGame, _) = MakeSlotted();
+        var address = FakeGame.AddressOf(2);
+        // Every container reads as out, though they share one slot object: one destroy takes them all.
+        sharedGame.Out[address] = new CompanionsOut(3, 5, 2);
+        sharedGame.SharedSlot = true;
+        var before = order.Count;
+        shared.Delete(202);
+        Assertions.Check(order.Skip(before).SequenceEqual(["companion setup 202 Ornament 0", "delete 202"]),
+            "shared slot: one destroy, in Brio's order, then a read again finds nothing more" + Detail(order.Skip(before)));
+
+        var (apart, apartGame, warnings) = MakeSlotted();
+        apartGame.Out[address] = new CompanionsOut(3, 5, 2);
+        before = order.Count;
+        apart.Delete(202);
+        Assertions.Check(order.Skip(before).SequenceEqual(["companion setup 202 Ornament 0", "companion setup 202 Mount 0", "companion setup 202 Companion 0", "delete 202"]) &&
+                         !warnings.Any(warning => warning.Contains("still has")),
+            "shared slot: kinds apart are destroyed one at a time, ornament, mount, minion" + Detail(order.Skip(before)));
+    }
+
+    static void CompanionStepThrows()
+    {
+        var (spawns, game, _) = MakeSlotted();
+        spawns.SetCompanion(202, CompanionKind.Mount, 5);
+        game.ReadyThrows = true;
+        spawns.Step();
+        var before = order.Count;
+        spawns.Step();
+        Assertions.Check(order.Skip(before).SequenceEqual(["companion setup 202 Mount 0"]) && game.CompanionsOf(ViewAt(spawns, 202).Actor) == default &&
+                         ViewAt(spawns, 202) is { CompanionPending: null } view && view.Notes.Any(note => note.Contains("ready check broke")),
+            "step throws: a step that fails while a setup waits destroys what is out, with a note" + Detail(order.Skip(before)));
+        game.ReadyThrows = false;
+        before = order.Count;
+        spawns.Step();
+        Assertions.Check(Setups(order.Skip(before)).Length == 0, "step throws: nothing more is tried after");
+    }
+
+    static void CompanionLost()
+    {
+        var (spawns, game, warnings) = MakeSlotted();
+        spawns.SetCompanion(202, CompanionKind.Mount, 5);
+        spawns.Step();
+        spawns.Step();
+        var before = order.Count;
+        game.Slots.Remove(2);
+        spawns.Step();
+        Assertions.Check(spawns.Count == 0 && Setups(order.Skip(before)).Length == 0 && warnings.Last().Contains("mount 5"),
+            "lost: a spawn whose slot went gets no destroy call, and the warning names the mount it had out" + Detail(warnings));
+
+        var (tracked, _, trackedWarnings) = MakeSlotted();
+        tracked.SetCompanion(202, CompanionKind.Ornament, 2);
+        tracked.Step();
+        tracked.Step();
+        before = order.Count;
+        tracked.ActorGone(202);
+        Assertions.Check(tracked.Count == 0 && Setups(order.Skip(before)).Length == 0 && trackedWarnings.Last().Contains("ornament 2"),
+            "lost: one the tracker dropped gets none either, as its index may hold another actor" + Detail(trackedWarnings));
     }
 
     private static string Detail(IEnumerable<string> calls) => $" ({string.Join(" | ", calls)})";

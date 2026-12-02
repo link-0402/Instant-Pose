@@ -16,7 +16,8 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
 /// <summary>
 /// The actor list's actions, shared by the posing window's Actors tab and the Bridge tool: the rows (the player's copy, our spawns with their
 /// companions, every other tracked actor marked not ours), rename (the list's name only, Brio's design), hide and show, Move to you, Move to
-/// camera, clone and delete (ours only), each on any row the rules allow (<see cref="ActorRules"/>); the partner presets spawned, saved and
+/// camera, clone and delete (ours only), a minion, mount or ornament (ours with a companion slot only, from <see cref="CompanionCatalog"/>),
+/// each on any row the rules allow (<see cref="ActorRules"/>); the partner presets spawned, saved and
 /// deleted (<see cref="PartnerPresetStore"/>, <see cref="ActorSpawns.SpawnPreset"/>); and the GPose target sync, Brio's
 /// <c>Game/Core/TargetService.cs</c> (GPL-3.0) with its two settings (<c>Config/PosingConfiguration.cs</c>), run once a tick
 /// (<see cref="TargetSync"/>). Framework thread only.
@@ -35,8 +36,9 @@ internal sealed class ActorRoster : IDisposable
     private readonly HookStatus tickErrors = new("GPose target sync", "framework tick");
 
     public ActorRoster(PoseSession session, PoseEditor editor, Configuration config, Action save, ITargetManager targets, IObjectTable objects,
-        Func<bool> windowOpen, IPluginLog log)
+        Func<bool> windowOpen, CompanionCatalog companions, IPluginLog log)
     {
+        Companions = companions;
         this.session = session;
         this.editor = editor;
         this.config = config;
@@ -48,6 +50,9 @@ internal sealed class ActorRoster : IDisposable
         editor.ActorPicked += OnPicked;
         session.Tracker.ActorRemoved += OnActorRemoved;
     }
+
+    /// <summary>The minions, mounts and ornaments a spawn with a companion slot can be given.</summary>
+    public CompanionCatalog Companions { get; }
 
     /// <summary>The New actor button's options, for this session: a companion slot reserved, and the source's drawn spot.</summary>
     public bool ReserveCompanion { get; set; }
@@ -115,9 +120,27 @@ internal sealed class ActorRoster : IDisposable
     /// <summary>Why the action can't run on the actor now, or null.</summary>
     public string? Refusal(ActorRow row, ActorAction action)
     {
-        if (ActorRules.Refusal(row.Kind, action) is { } refused)
+        var refused = action == ActorAction.Companion
+            ? ActorRules.CompanionRefusal(row.Kind, row.Spawn?.CompanionSlot == true)
+            : ActorRules.Refusal(row.Kind, action);
+        if (refused != null)
             return refused;
-        return action is ActorAction.Hide or ActorAction.MoveToYou or ActorAction.MoveToCamera or ActorAction.Clone ? row.NotReady : null;
+        return action is ActorAction.Hide or ActorAction.MoveToYou or ActorAction.MoveToCamera or ActorAction.Clone or ActorAction.Companion ? row.NotReady : null;
+    }
+
+    /// <summary>
+    /// Gives our spawn at the index the minion, mount or ornament, or takes away what it has out with <see cref="CompanionKind.None"/> or id 0
+    /// (<see cref="ActorSpawns.SetCompanion"/>); refused for any actor the rules don't allow, and for an id the game's sheets don't list. Why
+    /// not, or null.
+    /// </summary>
+    public string? SetCompanion(int objectIndex, CompanionKind kind, ushort id)
+    {
+        if (Find(objectIndex, ActorAction.Companion, out _) is { } problem)
+            return problem;
+        var pick = new CompanionPick(kind, id);
+        if (kind != CompanionKind.None && id != 0 && Companions.Find(pick) == null)
+            return $"The game has no {pick} with a model.";
+        return session.Spawns.SetCompanion(objectIndex, kind, id);
     }
 
     /// <summary>The list's name for the actor; empty goes back to the game's. The game object keeps its name. Why not, or null.</summary>

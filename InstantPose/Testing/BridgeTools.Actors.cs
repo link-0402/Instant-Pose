@@ -8,13 +8,17 @@ namespace InstantPose.Testing;
 /// The actors tool: the tracked GPose actors with which of them Instant Pose spawned, a clone of one spawned (waiting for it to be drawn),
 /// and our spawns deleted, one or all. Another tool's actor is never deleted. The actor list's row actions through the same
 /// <see cref="ActorRoster"/> the Actors tab uses: pick the actor to pose, rename, hide and show, Move to you, Move to camera; the GPose
-/// target sync's two settings; and the partner presets: listed, made, changed and deleted only in the store's unsaved copy (dropped by
-/// release_settings), and spawned.
+/// target sync's two settings; the partner presets: listed, made, changed and deleted only in the store's unsaved copy (dropped by
+/// release_settings), and spawned; and a minion, mount or ornament set on a spawn with a companion slot, waiting for it to be drawn.
 /// </summary>
 internal sealed partial class BridgeTools
 {
-    // How long a spawn is waited for to settle.
+    // How long a spawn is waited for to settle, and a companion set up on it to draw.
     private static readonly TimeSpan SpawnWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan CompanionWait = TimeSpan.FromSeconds(10);
+
+    // How many minions, mounts and ornaments of each kind list's lists returns.
+    private const int CompanionListSize = 10;
 
     /// <summary>Runs on the bridge's worker thread: a spawn waits for frames.</summary>
     private JsonNode ActorsTool(JsonObject arguments)
@@ -23,7 +27,38 @@ internal sealed partial class BridgeTools
         switch (action)
         {
             case "list":
-                return OnFramework(ActorList);
+            {
+                var lists = Bool(arguments, "lists");
+                var search = String(arguments, "search");
+                return OnFramework(() =>
+                {
+                    var node = ActorList();
+                    if (lists)
+                        node["companionLists"] = CompanionListsNode(search);
+                    return node;
+                });
+            }
+            case "companion":
+            {
+                var index = Int(arguments, "index") ?? throw new ArgumentException("Give the index of the spawn.");
+                var kind = String(arguments, "kind")?.ToLowerInvariant() switch
+                {
+                    null or "none" => CompanionKind.None,
+                    "companion" or "minion" => CompanionKind.Companion,
+                    "mount" => CompanionKind.Mount,
+                    "ornament" => CompanionKind.Ornament,
+                    var other => throw new ArgumentException($"Unknown kind '{other}': companion, mount, ornament or none."),
+                };
+                var id = Int(arguments, "id") ?? (String(arguments, "id") is { } text ? int.TryParse(text, out var parsed) ? parsed
+                    : throw new ArgumentException($"Id '{text}' isn't a number.") : 0);
+                if (id is < 0 or > short.MaxValue)
+                    throw new ArgumentException($"Id {id} is out of range.");
+                var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
+                var made = OnFramework(() => roster.SetCompanion(index, kind, (ushort)id) is { } why
+                    ? throw new ArgumentException(why)
+                    : session.Spawns.Views.First(view => view.Actor.ObjectIndex == index));
+                return CompanionSettled(made, wait);
+            }
             case "spawn":
             {
                 var source = Int(arguments, "source") ?? GPoseIndices.First;
@@ -180,6 +215,52 @@ internal sealed partial class BridgeTools
         });
     }
 
+    /// <summary>Waits for a companion set up on a spawn to be drawn, up to <see cref="CompanionWait"/> unless <paramref name="wait"/> is false; the reply with the spawn and the list.</summary>
+    private JsonNode CompanionSettled(SpawnView made, bool wait)
+    {
+        var started = DateTime.UtcNow;
+        var view = made;
+        while (wait && view.CompanionPending != null && DateTime.UtcNow - started < CompanionWait)
+        {
+            Thread.Sleep(50);
+            if (OnFramework(() => session.Spawns.Views.FirstOrDefault(other => other.Actor == made.Actor)) is not { } now)
+                throw new ArgumentException($"The spawn at object {made.Actor.ObjectIndex} went before its companion was drawn.");
+            view = now;
+        }
+        return OnFramework(() => new JsonObject
+        {
+            ["message"] = view.CompanionPending is { } pending
+                ? $"Set up {pending} on object {view.Actor.ObjectIndex}; {(wait ? "not drawn in time" : "not waited for")}."
+                : $"Object {view.Actor.ObjectIndex} has {view.Companions} out.",
+            ["waitedMs"] = (int)(DateTime.UtcNow - started).TotalMilliseconds,
+            ["spawned"] = SpawnNode(view),
+            ["list"] = ActorList(),
+        });
+    }
+
+    /// <summary>Up to <see cref="CompanionListSize"/> minions, mounts and ornaments of each kind whose name holds <paramref name="search"/>, with their ids. Framework thread.</summary>
+    private JsonObject CompanionListsNode(string? search)
+    {
+        var node = new JsonObject();
+        foreach (var kind in new[] { CompanionKind.Companion, CompanionKind.Mount, CompanionKind.Ornament })
+            node[kind.ToString().ToLowerInvariant()] = new JsonArray([.. roster.Companions.Entries
+                .Where(entry => entry.Kind == kind && (string.IsNullOrEmpty(search) || entry.Name.Contains(search, StringComparison.OrdinalIgnoreCase)))
+                .Take(CompanionListSize)
+                .Select(entry => (JsonNode)new JsonObject { ["id"] = entry.Id, ["name"] = entry.Name })]);
+        return node;
+    }
+
+    /// <summary>What a spawn has out, each kind's id and name, null for none.</summary>
+    private JsonObject CompanionsNode(CompanionsOut companions)
+    {
+        var node = new JsonObject();
+        foreach (var kind in new[] { CompanionKind.Companion, CompanionKind.Mount, CompanionKind.Ornament })
+            node[kind.ToString().ToLowerInvariant()] = companions.Id(kind) is var id and not 0
+                ? new JsonObject { ["id"] = id, ["name"] = roster.Companions.Find(new CompanionPick(kind, id))?.Name }
+                : null;
+        return node;
+    }
+
     /// <summary>The preset with this id, or else this name (case ignored). Framework thread.</summary>
     private PartnerPreset FindPreset(string key) =>
         (Guid.TryParse(key, out var id) ? session.Presets.Find(id) : session.Presets.Find(key)) ?? throw new ArgumentException($"There is no preset '{key}'.");
@@ -323,6 +404,12 @@ internal sealed partial class BridgeTools
         ["glamourer"] = view.Glamourer,
         ["customizePlus"] = view.CustomizePlus,
         ["preset"] = view.Preset?.ToString(),
+        // Spawned with a companion slot; the minion, mount and ornament it has out; one set up that waits to draw.
+        ["companionSlot"] = view.CompanionSlot,
+        ["companions"] = CompanionsNode(view.Companions),
+        ["companionPending"] = view.CompanionPending is { } pending
+            ? new JsonObject { ["kind"] = pending.Kind.ToString().ToLowerInvariant(), ["id"] = pending.Id }
+            : null,
         ["notes"] = new JsonArray([.. view.Notes.Select(note => (JsonNode)note)]),
     };
 

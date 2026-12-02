@@ -685,6 +685,21 @@ internal static class PresetScenarios
 
         public bool DrawCompanion(SpawnedActor actor) => true;
 
+        // Companions: ActorScenarios.
+        public CompanionsOut CompanionsOf(SpawnedActor actor) => default;
+
+        public bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id)
+        {
+            calls.Add($"companion setup {actor.ObjectIndex} {kind} {id}");
+            return true;
+        }
+
+        public bool CompanionReadyToDraw(SpawnedActor actor) => true;
+
+        public bool CompanionDrawn(SpawnedActor actor) => false;
+
+        public void EnableCompanionDraw(SpawnedActor actor) => calls.Add($"companion draw {actor.ObjectIndex}");
+
         public void ClearDrawOffset(SpawnedActor actor) => calls.Add($"clear offset {actor.ObjectIndex}");
 
         public void Delete(SpawnedActor actor)
