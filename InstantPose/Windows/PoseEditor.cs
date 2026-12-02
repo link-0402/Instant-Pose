@@ -376,8 +376,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>
     /// A tracked actor went (<see cref="ActorTracker.ActorRemoved"/>): its locks and mirror modes are forgotten, and when it was the chosen
-    /// actor the slot, the selection and a model change under way go too, as when <see cref="Refresh"/> finds the actor gone. Without this a
-    /// spawn taking its index at once would inherit them.
+    /// actor the slot, the selection, a model change under way and the choice itself go too (the next <see cref="Refresh"/> takes the first
+    /// tracked actor), as when <see cref="Refresh"/> finds the actor gone. Without this a spawn taking its index at once would inherit them,
+    /// and with the window closed (no Refresh in between) would become the posed actor.
     /// </summary>
     public void ActorRemoved(int objectIndex)
     {
@@ -386,6 +387,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         if (objectIndex != ActorIndex)
             return;
         ModelEditing = false;
+        ActorIndex = -1;
+        Actor = null;
         Slot = SkeletonSlot.Body;
         Selection.Clear();
     }
