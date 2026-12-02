@@ -56,15 +56,15 @@ internal sealed class ExportDetailsWindow : ToolWindow
     /// <summary>Opens the window to save the actor's pose, with the details typed for the last save.</summary>
     public void ShowExport()
     {
-        // A save that ended while the window was closed is taken first: its library is told.
-        PollWrite();
+        // A save that ended while the window was closed is taken first: its library is told, or its failure stays shown.
+        var failed = PollWrite();
         if (editing != null && exportDetails is { } kept)
             (author, version, tags, description, imagePath, image) = kept;
         editing = null;
         exportDetails = null;
         reading = null;
         unreadable = false;
-        problem = null;
+        problem = failed;
         WindowName = ExportTitle;
         IsOpen = true;
     }
@@ -72,16 +72,20 @@ internal sealed class ExportDetailsWindow : ToolWindow
     /// <summary>Opens the window on <paramref name="path"/>'s details, read on a task; <paramref name="done"/> runs once they are saved into it.</summary>
     public void Edit(string path, Action<string> done)
     {
-        // A save that ended while the window was closed is taken first; one still under way keeps the window on its file.
-        PollWrite();
+        // A save that ended while the window was closed is taken first; one still under way keeps the window on its file, shown.
+        var failed = PollWrite();
         if (writing is { Task.IsCompleted: false })
+        {
+            IsOpen = true;
+            BringToFront();
             return;
+        }
         if (editing == null)
             exportDetails = (author, version, tags, description, imagePath, image);
         editing = path;
         edited = done;
         unreadable = false;
-        (author, version, tags, description, imagePath, image, problem) = (string.Empty, string.Empty, string.Empty, string.Empty, null, null, null);
+        (author, version, tags, description, imagePath, image, problem) = (string.Empty, string.Empty, string.Empty, string.Empty, null, null, failed);
         reading = Task.Run(() =>
         {
             if (new FileInfo(path).Length > PoseFiles.MaximumBytes)
@@ -207,21 +211,24 @@ internal sealed class ExportDetailsWindow : ToolWindow
 
     /// <summary>
     /// Takes the end of a save, whenever it is called (this window's draw, the library's, the next Edit or export): the library told (it
-    /// reads the folder again) and the window closed if it still shows that file, or why it failed.
+    /// reads the folder again) and the window closed if it still shows that file, or why it failed, shown in the window (opened again if
+    /// it was closed) and returned.
     /// </summary>
-    public void PollWrite()
+    public string? PollWrite()
     {
         if (writing is not { Task.IsCompleted: true } written)
-            return;
+            return null;
         writing = null;
         if (written.Task.IsCompletedSuccessfully)
         {
             written.Done?.Invoke(written.Path);
             if (editing == written.Path)
                 IsOpen = false;
+            return null;
         }
-        else
-            problem = $"The details of {Path.GetFileName(written.Path)} weren't saved: {written.Task.Exception?.InnerException?.Message}";
+        problem = $"The details of {Path.GetFileName(written.Path)} weren't saved: {written.Task.Exception?.InnerException?.Message}";
+        IsOpen = true;
+        return problem;
     }
 
     /// <summary>Saves <paramref name="metadata"/> into <paramref name="path"/> on a task: read, the details changed, written whole.</summary>
