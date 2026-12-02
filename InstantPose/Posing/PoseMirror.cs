@@ -64,14 +64,14 @@ internal static class PoseMirror
 
     /// <summary>
     /// Whether a bone is one the game's physics drives, by <see cref="PhysicsCategories"/>'s name prefixes in <paramref name="categories"/>
-    /// (less <see cref="AnimatedGear"/>) or <c>_phys</c> in its name. A prefix also counts after an underscore inside the name, as modded
+    /// (less <see cref="AnimatedGear"/>) or <c>_phy</c> in its name (<c>_phys</c>, and IVCS's <c>iv_funyachin_phy_a</c>). A prefix also counts after an underscore inside the name, as modded
     /// skeletons prefix the game's bones (<c>nf_skrt_j_sk_b_a_l</c> is a <c>j_sk_</c> skirt bone).
     /// </summary>
     public static Func<string, bool> PhysicsDriven(IEnumerable<BoneCategory> categories)
     {
         string[] prefixes = [.. categories.Where(category => !category.IsGroup && PhysicsCategories.Contains(category.Id)).SelectMany(category => category.Entries)
             .Where(entry => !AnimatedGear.Contains(entry))];
-        return name => name.Contains("_phys", StringComparison.Ordinal) ||
+        return name => name.Contains("_phy", StringComparison.Ordinal) ||
                        prefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal) || name.Contains("_" + prefix, StringComparison.Ordinal));
     }
 

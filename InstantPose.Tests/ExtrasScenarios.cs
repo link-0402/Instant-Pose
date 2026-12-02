@@ -300,6 +300,7 @@ internal static class ExtrasScenarios
         Assertions.Check(physics("nf_skrt_j_sk_b_a_l") && physics("j_sk_b_a_l"), "a modded skeleton's prefixed skirt bone is the physics', as the game's is");
         Assertions.Check(!physics("nf_x_n_hijisoubi_l") && !physics("j_ude_a_l"), "a prefixed armour node and a limb aren't");
         Assertions.Check(physics("ya_shiri_phys"), "a _phys bone still is");
+        Assertions.Check(physics("iv_funyachin_phy_a"), "a _phy_ bone is the physics' too");
     }
 
     private static ActorTransform Place(float x, float y, float z) => new(new Vector3(x, y, z), Quaternion.Identity, Vector3.One);
