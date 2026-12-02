@@ -8,6 +8,7 @@ using InstantPose.Game;
 using InstantPose.Testing;
 using InstantPose.Windows;
 using LinkUi;
+using Newtonsoft.Json;
 
 namespace InstantPose;
 
@@ -31,6 +32,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
     private readonly Configuration configuration;
+    private readonly SettingsHold<Configuration> settings;
     private readonly ShortcutKeys keys;
     private readonly PosingWindow posingWindow;
     private readonly ExportDetailsWindow detailsWindow;
@@ -57,17 +59,20 @@ public sealed class Plugin : IDalamudPlugin
         this.interop = interop;
         this.log = log;
         configuration = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        // Every save goes through the hold, which a Bridge test takes so the user's file stays as it is (Dalamud's own JSON for the copy).
+        settings = new SettingsHold<Configuration>(configuration, () => pluginInterface.SavePluginConfig(configuration),
+            config => JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(config))!);
         keys = new ShortcutKeys(keyState, framework);
         // The host comes first: a ToolWindow throws without one.
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
-        posingWindow = new PosingWindow(keys, textures);
+        posingWindow = new PosingWindow(keys, textures) { SettingsHeld = () => settings.Held };
         windowSystem.AddWindow(posingWindow);
         detailsWindow = new ExportDetailsWindow(textures);
         windowSystem.AddWindow(detailsWindow);
         posingWindow.Details = detailsWindow;
-        var library = new PoseLibraryState(configuration.PoseLibraryFolders, configuration.PoseFavourites, () => pluginInterface.SavePluginConfig(configuration),
+        var library = new PoseLibraryState(configuration.PoseLibraryFolders, configuration.PoseFavourites, settings.Save,
             Path.Combine(pluginInterface.GetPluginConfigDirectory(), "AutoSaves"));
-        browserWindow = new PoseBrowserWindow(configuration, () => pluginInterface.SavePluginConfig(configuration), library, textures, posingWindow, detailsWindow);
+        browserWindow = new PoseBrowserWindow(configuration, settings.Save, library, textures, posingWindow, detailsWindow);
         windowSystem.AddWindow(browserWindow);
         posingWindow.Library = browserWindow;
         host.Draw += windowSystem.Draw;
@@ -110,14 +115,14 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             session = new PoseSession(framework, clientState, objects, scanner, interop, log);
-            editor = new PoseEditor(session, configuration, () => pluginInterface.SavePluginConfig(configuration));
-            import = new ImportPreview(session, editor, configuration, () => pluginInterface.SavePluginConfig(configuration), () => gameGui.GameUiHidden, log);
+            editor = new PoseEditor(session, configuration, settings.Save);
+            import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;
-            autoSaver = new PoseAutoSaver(session, import, configuration, () => pluginInterface.SavePluginConfig(configuration), browserWindow.Library.AutoSaveRoot, log);
+            autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log);
             framework.Update += autoSaver.Tick;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, settings);
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
             detailsWindow.Import = import;

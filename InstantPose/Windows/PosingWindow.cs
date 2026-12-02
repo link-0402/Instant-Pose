@@ -133,6 +133,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The pose autosave, set in the Settings tab, once the posing core has started.</summary>
     public PoseAutoSaver? AutoSaver { get; set; }
 
+    /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
+    public Func<bool>? SettingsHeld { get; init; }
+
     /// <summary>Opens the window on the Pose tab with the pose file panel shown (the Bridge tool).</summary>
     public void ShowImport()
     {
@@ -1442,6 +1445,8 @@ internal sealed class PosingWindow : ToolWindow
 
     private void DrawSettings(PoseEditor editor)
     {
+        if (SettingsHeld?.Invoke() == true)
+            Ui.Banner("settings-held", Severity.Warning, "A Bridge test is running: settings changes aren't saved until it ends, and are then put back.");
         Ui.SectionHeader("Hotkeys", "While the posing window has the keyboard");
         DrawHotkeys(editor);
         ImGui.Spacing();

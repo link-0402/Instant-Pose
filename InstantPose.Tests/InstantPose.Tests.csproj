@@ -75,6 +75,7 @@
     <Compile Include="..\InstantPose\Posing\PoseAutoSaves.cs" Link="Plugin\PoseAutoSaves.cs" />
     <Compile Include="..\InstantPose\Posing\RecycleBin.cs" Link="Plugin\RecycleBin.cs" />
     <Compile Include="..\InstantPose\Windows\PoseLibraryState.cs" Link="Plugin\PoseLibraryState.cs" />
+    <Compile Include="..\InstantPose\SettingsHold.cs" Link="Plugin\SettingsHold.cs" />
   </ItemGroup>
 
   <!-- Brio's categories and its A-pose and T-pose, under the names the plugin embeds them by: BoneCategories.Load and BuiltInPoses.Load read the compiling assembly's. -->

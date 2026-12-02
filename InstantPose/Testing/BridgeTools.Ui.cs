@@ -46,6 +46,7 @@ internal sealed partial class BridgeTools
         return new JsonObject
         {
             ["message"] = message,
+            ["settingsHeld"] = settings.Held,
             ["actor"] = editor.Actor?.ObjectIndex,
             ["slot"] = editor.Slot.ToString(),
             // A Shift+click can select half the body: the count and the first dozen.
@@ -62,7 +63,7 @@ internal sealed partial class BridgeTools
         };
     }
 
-    /// <summary>Only the state's <paramref name="sections"/> (its top-level names) with the message; all of it when none are named.</summary>
+    /// <summary>Only the state's <paramref name="sections"/> (its top-level names) with the message and whether the settings are held; all of it when none are named.</summary>
     private static JsonObject Sections(JsonObject state, HashSet<string>? sections)
     {
         if (sections == null || sections.Count == 0)
@@ -70,7 +71,7 @@ internal sealed partial class BridgeTools
         var unknown = sections.Where(name => !state.ContainsKey(name)).ToArray();
         if (unknown.Length > 0)
             throw new ArgumentException($"Unknown section(s) {string.Join(", ", unknown)}; the sections are {string.Join(", ", state.Select(pair => pair.Key))}.");
-        var picked = new JsonObject { ["message"] = state["message"]?.DeepClone() };
+        var picked = new JsonObject { ["message"] = state["message"]?.DeepClone(), ["settingsHeld"] = state["settingsHeld"]?.DeepClone() };
         foreach (var name in sections)
             picked[name] = state[name]?.DeepClone();
         return picked;
@@ -349,6 +350,15 @@ internal sealed partial class BridgeTools
                 return editor.Undo() ? "Undone." : "Nothing to undo, or a gesture is under way.";
             case "redo":
                 return editor.Redo() ? "Redone." : "Nothing to redo, or a gesture is under way.";
+            case "release_settings":
+            {
+                // The settings first: the importer's options worked out again below are the user's.
+                var released = ReleaseSettings();
+                import.DropUnsaved();
+                browser.Library.DropUnsaved();
+                return (released ? "Settings released: the user's are back in memory, nothing was saved." : "The settings weren't held.") +
+                       " The importer's and the library's unsaved changes were dropped.";
+            }
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -395,6 +405,7 @@ internal sealed partial class BridgeTools
         return new JsonObject
         {
             ["message"] = message,
+            ["settingsHeld"] = settings.Held,
             ["gposing"] = session.GPose.IsGPosing,
             ["frame"] = session.Frame,
             ["windowOpen"] = window.IsOpen,

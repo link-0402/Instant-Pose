@@ -133,8 +133,10 @@ internal sealed partial class BridgeTools
             case "reset":
                 return OnFramework(() =>
                 {
+                    var released = ReleaseSettings();
                     library.DropUnsaved();
                     var node = LibraryRoots();
+                    node["settingsReleased"] = released;
                     node["testFolderDeleted"] = autoSaver.ClearTest();
                     return node;
                 });

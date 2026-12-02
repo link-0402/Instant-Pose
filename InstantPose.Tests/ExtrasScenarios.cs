@@ -297,6 +297,9 @@ internal static class ExtrasScenarios
             "hair, clothes, ears and _phys bones are the physics'");
         Assertions.Check(!physics("j_ude_a_l") && !physics("j_kosi") && !physics("n_sippo_a") && !physics("j_te_r"), "limbs, hips and tail aren't");
         Assertions.Check(!physics("n_hijisoubi_l") && !physics("n_hizasoubi_r") && !physics("n_kataarmor_l"), "the elbow, knee and shoulder armour nodes are animated: they mirror");
+        Assertions.Check(physics("nf_skrt_j_sk_b_a_l") && physics("j_sk_b_a_l"), "a modded skeleton's prefixed skirt bone is the physics', as the game's is");
+        Assertions.Check(!physics("nf_x_n_hijisoubi_l") && !physics("j_ude_a_l"), "a prefixed armour node and a limb aren't");
+        Assertions.Check(physics("ya_shiri_phys"), "a _phys bone still is");
     }
 
     private static ActorTransform Place(float x, float y, float z) => new(new Vector3(x, y, z), Quaternion.Identity, Vector3.One);

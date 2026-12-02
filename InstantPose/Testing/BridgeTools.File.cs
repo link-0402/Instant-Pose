@@ -88,9 +88,11 @@ internal sealed partial class BridgeTools
             case "reset_options":
                 return OnFramework(() =>
                 {
+                    // The settings first: the options worked out again are the user's.
+                    var released = ReleaseSettings();
                     import.DropUnsaved();
                     browser.Library.DropUnsaved();
-                    return FileState("Back to the saved options, presets, library folders and favourites.");
+                    return FileState("Back to the saved options, presets, library folders and favourites" + (released ? "; the settings hold released." : "."));
                 });
             case "cancel":
                 return OnFramework(() => FileState(import.Cancel() ? "Cancelled; the pose is back as it was." : "No preview is open."));
