@@ -212,20 +212,24 @@ internal sealed partial class BridgeTools
         return OnFramework(() => FileState(message));
     }
 
-    /// <summary>Opens the panel so it watches the actor's body, and waits for the writer's copies (exports need the final pose).</summary>
+    /// <summary>
+    /// Opens the panel so it watches the actor's body, weapons and props (<see cref="ImportPreview.PoseKeys"/>), and waits for the writer's
+    /// copies (exports need the final pose).
+    /// </summary>
     private void AwaitBody()
     {
-        var body = OnFramework(() =>
+        var keys = OnFramework(() =>
         {
             window.ShowImport();
             editor.Refresh();
             // Seen now, so a tick before the panel's first draw doesn't drop the import as unshown.
             import.Seen();
-            return editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null;
+            return editor.Actor is { } actor ? ImportPreview.PoseKeys(actor).ToArray() : null;
         }) ?? throw new ArgumentException("No actor is tracked.");
-        // The panel watches the body's partials from its first draw; their copies come the frame after.
+        // The panel watches the partials from its first draw; their copies come the frame after.
         framework.DelayTicks(2).GetAwaiter().GetResult();
-        AwaitCapture(body);
+        foreach (var key in keys)
+            AwaitCapture(key);
     }
 
     /// <summary>A .pose, .cmp or .livepose as the panel reads it, by its extension.</summary>
@@ -296,6 +300,10 @@ internal sealed partial class BridgeTools
             ExcludeEars = Flag("exclude_ears") ?? current.ExcludeEars,
             FaceGuard = Flag("face_guard") ?? current.FaceGuard,
             ApplyOnSelect = Flag("apply_on_select") ?? current.ApplyOnSelect,
+            Weapons = Flag("weapons") ?? current.Weapons,
+            Prop = Flag("prop") ?? current.Prop,
+            Ornament = Flag("ornament") ?? current.Ornament,
+            ModelTransform = Flag("actor_transform") ?? current.ModelTransform,
         };
         if (options.ContainsKey("position"))
             next = next with { Position = Flag("position") };
@@ -308,6 +316,8 @@ internal sealed partial class BridgeTools
             next = next with { LeftOut = [.. leftOut.Select(id => id?.GetValue<string>() ?? string.Empty).Where(id => id.Length > 0)] };
         return next;
     }
+
+    private static JsonArray SlotNames(IEnumerable<SkeletonSlot> slots) => new(slots.Select(slot => (JsonNode)JsonValue.Create(slot.ToString())).ToArray());
 
     /// <summary>What a source holds, in a few lines.</summary>
     private static JsonObject FileSummary(string path, ImportSource source)
@@ -329,6 +339,7 @@ internal sealed partial class BridgeTools
                 ["prop"] = file.Prop.Count,
                 ["ornament"] = file.Ornament.Count,
             },
+            ["writtenSlots"] = SlotNames(ImportChoice.OtherSlots.Where(slot => file.SlotBones(slot).Count > 0)),
             ["modelDifference"] = file.ModelDifference is { } difference ? Transform(difference) : null,
             ["modelAbsolute"] = file.ModelAbsoluteValues is { } absolute ? Transform(absolute) : null,
             ["legacy"] = file.Position != null || file.Rotation != null || file.Scale != null,
@@ -378,7 +389,22 @@ internal sealed partial class BridgeTools
                 ["faceGuard"] = options.FaceGuard,
                 ["leftOut"] = new JsonArray(options.LeftOut.Select(id => (JsonNode)JsonValue.Create(id)).ToArray()),
                 ["applyOnSelect"] = options.ApplyOnSelect,
+                ["weapons"] = options.Weapons,
+                ["prop"] = options.Prop,
+                ["ornament"] = options.Ornament,
+                ["actorTransform"] = options.ModelTransform,
             },
+            // The slots the file poses, the actor's out now, the ones the import takes, and the open group's partials by slot.
+            ["fileSlots"] = import.File is { } file ? SlotNames(ImportChoice.OtherSlots.Where(slot => file.SlotBones(slot).Count > 0)) : null,
+            ["liveSlots"] = editor.Actor is { } actor ? SlotNames(ImportChoice.OtherSlots.Where(slot => actor.Slots[(int)slot].DrawObject != 0)) : null,
+            ["slotsTaken"] = import.Plan is { } taken ? SlotNames(taken.Slots) : null,
+            ["groupSlots"] = group == null ? null : SlotNames(group.Members.Select(member => member.Key.Slot).Where(slot => slot != SkeletonSlot.Body).Distinct()),
+            ["modelDifference"] = import.Plan?.ModelDifference is { } difference ? Transform(difference) : null,
+            ["modelProblem"] = import.ModelProblem,
+            ["leftOut"] = import.LeftOut,
+            ["actorModel"] = editor.ActorIndex >= 0 && session.Transforms.Get(editor.ActorIndex) is { } model
+                ? new JsonObject { ["original"] = Transform(model.Original.AsMotion()), ["value"] = Transform(model.Value.AsMotion()) }
+                : null,
             ["presets"] = new JsonArray(ImportPresets.Names(import.Presets).Select(name => (JsonNode)JsonValue.Create(name)).ToArray()),
             ["canReapply"] = import.CanReapply,
             ["reapplied"] = import.Reapplied,

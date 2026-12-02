@@ -22,7 +22,7 @@ internal sealed class PoseSession : IDisposable
         this.log = log;
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
         History = new PoseHistory(Transforms);
-        Gestures = new PoseGestures(Edits, History, Captures);
+        Gestures = new PoseGestures(Edits, History, Captures, Transforms);
         var hooks = new HookFactory(scanner, interop, log);
         // A failure part way must not leave hooks or patches behind: the user hot-reloads dev plugins.
         try

@@ -45,11 +45,15 @@ internal sealed record ImportSource(SourceKind Kind, string Label, PoseFile File
     /// <summary>
     /// The options an import of this source runs with: a .cmp takes rotations only (Brio's <c>DefaultCMPImporterOptions</c>, Ktisis turns
     /// Position and Scale off for one), the A-pose and the T-pose rotations only on the body (Brio's <c>LoadResourcesPose</c> as a body).
+    /// Neither poses the weapons and props or moves the actor.
     /// </summary>
     public ImportOptions Effective(ImportOptions options) => Kind switch
     {
-        SourceKind.Cmp => options with { Rotation = true, Position = false, Scale = false },
-        SourceKind.Builtin => options with { Rotation = true, Position = false, Scale = false, Mode = ImportMode.Body },
+        SourceKind.Cmp => options with { Rotation = true, Position = false, Scale = false, Weapons = false, Prop = false, Ornament = false, ModelTransform = false },
+        SourceKind.Builtin => options with
+        {
+            Rotation = true, Position = false, Scale = false, Mode = ImportMode.Body, Weapons = false, Prop = false, Ornament = false, ModelTransform = false,
+        },
         _ => options,
     };
 
@@ -92,8 +96,10 @@ internal static class BuiltInPoses
 /// Named sets of import options kept in the configuration, like the category presets (<see cref="CategoryPresets"/>), with three built in
 /// after Brio's importer options (<c>Game/Posing/PosingService.cs</c>, lines 41 to 90): Default, rotations with the weapon and <c>ex</c>
 /// bones left out; Body, rotations and positions without the head's categories (head, ears, hair, face, eyes, lips, jaw) and the legacy
-/// and <c>ex</c> bones; Expression, every component of the head's categories only. Built-ins can't be saved over, renamed or deleted.
-/// Options go in and out as copies, so a preset never shares its category array with the options in use. Pure.
+/// and <c>ex</c> bones; Expression, every component of the head's categories only. None poses the weapons and props or moves the actor
+/// (Brio's three keep <c>ApplyModelTransform</c> off; it has no built-in that takes everything but its IPC and scene options, which aren't
+/// importer presets). Built-ins can't be saved over, renamed or deleted. Options go in and out as copies, so a preset never shares its
+/// category array with the options in use. Pure.
 /// </summary>
 internal static class ImportPresets
 {

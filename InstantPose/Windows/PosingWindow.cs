@@ -1176,7 +1176,7 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Import the pose on the clipboard (Brio's copy, or a .pose file's text)", !import.Loading))
             import.Paste(ImGui.GetClipboardText() ?? string.Empty);
         ImGui.SameLine();
-        if (Ui.IconButton("import-reapply", FontAwesomeIcon.Redo, "Import the actor's last applied pose again, with the options it had", !import.Loading && import.CanReapply))
+        if (Ui.IconButton("import-reapply", FontAwesomeIcon.Redo, "Import the actor's last applied pose again, with the options it had (the actor isn't moved again)", !import.Loading && import.CanReapply))
             import.Reapply();
         ImGui.SameLine();
         if (ImGui.Button("A-pose") && !import.Loading)
@@ -1216,13 +1216,19 @@ internal sealed class PosingWindow : ToolWindow
             if (file != fileShown)
             {
                 fileShown = file;
-                fileText = $"{file.Bones.Count} bones{(file.Tool.Length > 0 ? $", saved by {file.Tool}" : "")}";
+                var slots = ImportChoice.OtherSlots.Where(slot => file.SlotBones(slot).Count > 0).Select(slot => SlotChoice.Label(slot).ToLowerInvariant()).ToArray();
+                fileText = $"{file.Bones.Count} bones{(slots.Length > 0 ? $", with the {string.Join(", ", slots)}" : "")}" +
+                           $"{(file.Tool.Length > 0 ? $", saved by {file.Tool}" : "")}";
             }
             Ui.Hint(fileText);
         }
         if (import.Plan is { } plan)
             foreach (var note in plan.Notes)
                 Ui.HintWrapped(note);
+        if (import.LeftOut is { } leftOut)
+            Ui.HintWrapped(leftOut);
+        if (import.ModelProblem is { } modelProblem)
+            Ui.HintWrapped(modelProblem);
 
         if (import.Previewing)
         {
@@ -1399,6 +1405,24 @@ internal sealed class PosingWindow : ToolWindow
                     next = next with { LeftOut = on ? [.. next.LeftOut.Where(id => id != category.Id)] : [.. next.LeftOut, category.Id] };
                 ImGui.PopID();
             }
+        }
+        // Brio's weapon, prop and ornament switches and its import transform button; a source that fixes the options shows them off.
+        bool weapons = shown.Weapons, prop = shown.Prop, ornament = shown.Ornament, transform = shown.ModelTransform;
+        using (Ui.Disabled(forced != null))
+        {
+            Ui.Label("Weapons and props", "The file's weapons, prop and ornament go to the actor's, when it has them out.");
+            if (ImGui.Checkbox("Weapons", ref weapons))
+                next = next with { Weapons = weapons };
+            Ui.Tooltip("The main hand's and the off hand's weapons, together.");
+            ImGui.SameLine();
+            if (ImGui.Checkbox("Prop", ref prop))
+                next = next with { Prop = prop };
+            ImGui.SameLine();
+            if (ImGui.Checkbox("Ornament", ref ornament))
+                next = next with { Ornament = ornament };
+            if (ImGui.Checkbox("Apply the file's actor transform", ref transform))
+                next = next with { ModelTransform = transform };
+            Ui.Tooltip("Moves, turns and scales the actor by as much as the file's actor was moved, from where it stands now (Brio's import transform). Part of the same undo step.");
         }
         if (ImGui.Checkbox("Apply on open", ref onOpen))
             next = next with { ApplyOnSelect = onOpen };

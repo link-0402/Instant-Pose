@@ -708,24 +708,33 @@ internal sealed partial class BridgeTools
                 return ActorTransformNode()?.ToJsonString() ?? "The actor's place can't be read.";
             case "set":
             {
-                if (editor.ModelNow() is not { } now)
-                    throw new ArgumentException("The actor's place can't be read.");
-                var value = new ActorTransform(
-                    arguments["actor_position"] is JsonArray ? Vector3Of(arguments, "actor_position") : now.Position,
-                    arguments["actor_rotation"] is JsonArray ? BoneOffset.FromEuler(Vector3Of(arguments, "actor_rotation")) : now.Rotation,
-                    arguments["actor_scale"] is JsonArray ? Vector3Of(arguments, "actor_scale") : now.Scale);
+                Vector3? position = arguments["actor_position"] is JsonArray ? Vector3Of(arguments, "actor_position") : null;
+                NQuaternion? rotation = arguments["actor_rotation"] is JsonArray ? BoneOffset.FromEuler(Vector3Of(arguments, "actor_rotation")) : null;
+                Vector3? scale = arguments["actor_scale"] is JsonArray ? Vector3Of(arguments, "actor_scale") : null;
+                // The begin cancels an open preview, taking back any move of its: the values not given are where the actor is after it.
                 if (!editor.ModelBegin())
                     throw new ArgumentException("A gesture or another change is under way, no actor is chosen, or not in GPose.");
-                var set = editor.ModelChange(value);
+                if (editor.ModelNow() is not { } now)
+                {
+                    editor.ModelEnd();
+                    throw new ArgumentException("The actor's place can't be read.");
+                }
+                var set = editor.ModelChange(new ActorTransform(position ?? now.Position, rotation ?? now.Rotation, scale ?? now.Scale));
                 editor.ModelEnd();
                 if (!set)
                     throw new ArgumentException("The transform was refused: not finite, a scale near zero, or the actor's draw object changed.");
                 return editor.LastGesture ?? "Set.";
             }
             case "reset":
-                if (!editor.ModelReset())
-                    throw new ArgumentException("Nothing to reset, or a gesture is under way.");
-                return editor.LastGesture ?? "Reset.";
+            {
+                // A preview whose move was the actor's only one is cancelled by the reset, which leaves nothing more to reset: done all the same.
+                var previewing = import.Previewing;
+                if (editor.ModelReset())
+                    return editor.LastGesture ?? "Reset.";
+                if (previewing && !import.Previewing)
+                    return "The preview was cancelled; the actor is back.";
+                throw new ArgumentException("Nothing to reset, or a gesture is under way.");
+            }
             default:
                 throw new ArgumentException($"Unknown op '{op}'.");
         }

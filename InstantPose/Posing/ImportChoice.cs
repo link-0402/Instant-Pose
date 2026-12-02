@@ -45,6 +45,24 @@ public sealed record ImportOptions
     /// <summary>Brio's bone filters left out of the import; <c>ex</c> by default, as Brio's importer does.</summary>
     public string[] LeftOut { get; init; } = ["ex"];
 
+    /// <summary>
+    /// The main and off hand's weapons take the file's <c>MainHand</c> and <c>OffHand</c>, together (Brio's <c>WeaponsAllowed</c>, one
+    /// switch for both). Off by default.
+    /// </summary>
+    public bool Weapons { get; init; }
+
+    /// <summary>The prop takes the file's <c>Prop</c> (Brio's <c>PropAllowed</c>). Off by default.</summary>
+    public bool Prop { get; init; }
+
+    /// <summary>The ornament takes the file's <c>Ornament</c> (Brio's <c>OrnamentsAllowed</c>). Off by default.</summary>
+    public bool Ornament { get; init; }
+
+    /// <summary>
+    /// The file's actor transform (its <c>ModelDifference</c>) moves the actor on from where it stands, as Brio's import transform button
+    /// (<c>doTransform</c>, <c>ImportModelPose</c>) does. Off by default, as Brio's.
+    /// </summary>
+    public bool ModelTransform { get; init; }
+
     /// <summary>Picking a file applies it at once instead of opening the preview (Ktisis's <c>ImportPoseApplyOnSelect</c>).</summary>
     public bool ApplyOnSelect { get; init; }
 }
@@ -80,6 +98,12 @@ internal sealed class ImportPlan
 
     /// <summary>What the user should know about this import, one line each.</summary>
     public required string[] Notes { get; init; }
+
+    /// <summary>The weapon and prop slots the import poses: switched on, in the file, and on the character now; in slot order.</summary>
+    public IReadOnlyList<SkeletonSlot> Slots { get; init; } = [];
+
+    /// <summary>The file's actor transform to move the actor by (its <c>ModelDifference</c>), null when the import doesn't take it.</summary>
+    public MotionTransform? ModelDifference { get; init; }
 
     /// <summary>Whether the import takes partial <paramref name="index"/> at all: by the mode, and never the face once guarded.</summary>
     public bool Takes(int index)
@@ -120,11 +144,16 @@ internal sealed class ImportPlan
 /// Composed parents first, a chosen bone under a parent that isn't imported lands at its file-local transform under the current
 /// parent (Ktisis's selective rule). Scale is taken per bone in model space, only for chosen bones with Scale on, so a parent's
 /// scale never spreads to bones left out. A chain with nothing chosen at or above it keeps the current pose bit for bit, so the
-/// gesture keeps its offsets. Ktisis's ear list and face guard and Brio's categories decide what is chosen. Pure; the offline
+/// gesture keeps its offsets. Ktisis's ear list and face guard and Brio's categories decide what is chosen. The weapon, prop and
+/// ornament slots take the file's slots of the same name when switched on (Brio's <c>PoseImporter.ApplyBone</c> routing), with the
+/// components alone deciding (<see cref="Target(ImportPlan, SkeletonSlot, PartialSkeleton, MotionTransform[])"/>). Pure; the offline
 /// tests compile this file.
 /// </summary>
 internal static class ImportChoice
 {
+    /// <summary>The slots a pose file has besides the body, in Brio's order.</summary>
+    public static readonly SkeletonSlot[] OtherSlots = [SkeletonSlot.MainHand, SkeletonSlot.OffHand, SkeletonSlot.Prop, SkeletonSlot.Ornament];
+
     public const string Head = "j_kao";
 
     /// <summary>The Dawntrail face's bone: a file and a character differing in it have faces made differently (Ktisis's <c>HasDTFace</c>).</summary>
@@ -144,18 +173,21 @@ internal static class ImportChoice
 
     /// <summary>
     /// Works out <paramref name="options"/> for <paramref name="file"/> on <paramref name="skeleton"/> (the body slot, linked), with
-    /// <paramref name="selection"/> the selected bones' names and <paramref name="categories"/> Brio's bone filters.
+    /// <paramref name="selection"/> the selected bones' names and <paramref name="categories"/> Brio's bone filters. <paramref name="slots"/>
+    /// gives the character's skeleton in a weapon or prop slot, null when it has nothing there; <paramref name="transformable"/> says
+    /// whether the actor's transform can be set (the game's SetPosition hook is in).
     /// </summary>
     public static ImportPlan Plan(PoseFile file, ImportOptions options, Skeleton skeleton, IEnumerable<string> selection,
-        ImmutableArray<BoneCategory> categories) => Plan(ImportSource.Of(file), options, skeleton, selection, categories);
+        ImmutableArray<BoneCategory> categories, Func<SkeletonSlot, Skeleton?>? slots = null, bool transformable = true) =>
+        Plan(ImportSource.Of(file), options, skeleton, selection, categories, slots, transformable);
 
     /// <summary>
-    /// <see cref="Plan(PoseFile, ImportOptions, Skeleton, IEnumerable{string}, ImmutableArray{BoneCategory})"/> for a pose from
-    /// <paramref name="source"/>, with the options it fixes and its notes. A source of turns only, or of adjustments (a .livepose), says
-    /// nothing of proportions; a .livepose's adjustments fit any face, so the face guard leaves them alone.
+    /// <see cref="Plan(PoseFile, ImportOptions, Skeleton, IEnumerable{string}, ImmutableArray{BoneCategory}, Func{SkeletonSlot, Skeleton}, bool)"/>
+    /// for a pose from <paramref name="source"/>, with the options it fixes and its notes. A source of turns only, or of adjustments (a
+    /// .livepose), says nothing of proportions; a .livepose's adjustments fit any face, so the face guard leaves them alone.
     /// </summary>
     public static ImportPlan Plan(ImportSource source, ImportOptions options, Skeleton skeleton, IEnumerable<string> selection,
-        ImmutableArray<BoneCategory> categories)
+        ImmutableArray<BoneCategory> categories, Func<SkeletonSlot, Skeleton?>? slots = null, bool transformable = true)
     {
         var file = source.File;
         options = source.Effective(options);
@@ -203,6 +235,19 @@ internal static class ImportChoice
         if (plain > 0)
             notes.Add($"{plain} {(plain == 1 ? "part" : "parts")} of the skeleton have no rest pose and are left out.");
 
+        var taken = TakenSlots(source, options, slots, notes);
+
+        MotionTransform? difference = null;
+        if (source.Live == null && options.ModelTransform)
+        {
+            if (file.ModelDifference is not { } moved)
+                notes.Add("The file has no actor transform, so the actor stays where it is.");
+            else if (!transformable)
+                notes.Add("The actor's transform can't be set: the game's SetPosition hook isn't in. The actor stays where it is.");
+            else
+                difference = moved;
+        }
+
         return new ImportPlan
         {
             Source = source,
@@ -214,28 +259,104 @@ internal static class ImportChoice
             Keeps = filter.Shows,
             Missing = missing.Length,
             Notes = [.. notes],
+            Slots = taken,
+            ModelDifference = difference,
         };
     }
+
+    /// <summary>
+    /// The weapon and prop slots an import of <paramref name="source"/> poses, in slot order: each switched on that the file has goes to the
+    /// character's slot of the same name (Brio's routing) when it has one out there that can be posed (<paramref name="slots"/>: a rest pose,
+    /// bones after their parents); the rest are left out, said in <paramref name="notes"/> when given. A face import and an import of the
+    /// selected bones take none (they are no part of the face, and no bone of theirs is selected here); a .livepose's adjustments are the
+    /// body's. The preview checks it every tick to follow a weapon drawn or put away.
+    /// </summary>
+    public static List<SkeletonSlot> TakenSlots(ImportSource source, ImportOptions options, Func<SkeletonSlot, Skeleton?>? slots, List<string>? notes = null)
+    {
+        options = source.Effective(options);
+        var taken = new List<SkeletonSlot>();
+        if (source.Live != null)
+            return taken;
+        var asked = false;
+        foreach (var slot in OtherSlots)
+        {
+            if (!Wants(options, slot) || source.File.SlotBones(slot).Count == 0)
+                continue;
+            if (options.Mode == ImportMode.Face || options.SelectedBones)
+                asked = true;
+            else if (slots?.Invoke(slot) is { } live && live.Partials.Any(partial => partial is { Bones.Length: > 0 }))
+            {
+                if (live.Partials.Any(partial => partial is { Bones.Length: > 0, Description: not null } && OffsetConverter.Fits(partial)))
+                    taken.Add(slot);
+                else
+                    notes?.Add($"The {SlotName(slot)} has no rest pose to pose it on, so it is left out.");
+            }
+            else
+                notes?.Add($"The file poses the {SlotName(slot)}, but this character has none out now, so it is left out.");
+        }
+        if (asked)
+            notes?.Add(options.Mode == ImportMode.Face
+                ? "A face import leaves the weapons and props out."
+                : "Only the selected bones are imported, so the weapons and props are left out.");
+        return taken;
+    }
+
+    /// <summary>Whether <paramref name="options"/> switch <paramref name="slot"/> on: the main and off hand go together.</summary>
+    public static bool Wants(ImportOptions options, SkeletonSlot slot) => slot switch
+    {
+        SkeletonSlot.MainHand or SkeletonSlot.OffHand => options.Weapons,
+        SkeletonSlot.Prop => options.Prop,
+        SkeletonSlot.Ornament => options.Ornament,
+        _ => true,
+    };
+
+    private static string SlotName(SkeletonSlot slot) => slot switch
+    {
+        SkeletonSlot.MainHand => "main hand's weapon",
+        SkeletonSlot.OffHand => "off hand's weapon",
+        SkeletonSlot.Prop => "prop",
+        _ => "ornament",
+    };
 
     /// <summary>
     /// The model-space target for <paramref name="partial"/> whose current pose is <paramref name="pose"/> (model space, the pose a
     /// gesture builds on). A fresh array; <paramref name="pose"/> copied unchanged when the plan doesn't take the partial or it has
     /// no rest pose of its length, or the plan's source is a .livepose (<see cref="LivePoses.Target"/> builds those).
     /// </summary>
-    public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose)
+    public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose) =>
+        Build(plan, partial, pose, plan.Takes(partial.Index), plan.File.Bones, plan.Chooses,
+            (bone, import) => plan.Positions && import.Moved.Contains(bone.Name) && !plan.Anchored(bone));
+
+    /// <summary>
+    /// <see cref="Target(ImportPlan, PartialSkeleton, MotionTransform[])"/> for a partial of <paramref name="slot"/>. A weapon, prop or
+    /// ornament partial takes the file's slot of that name when the plan takes the slot (<see cref="ImportPlan.Slots"/>): every bone the
+    /// file has, by the components alone (no categories, selection, ears or face guard: those are the body's), its positions whenever
+    /// positions are on (Instant Edit's moved-bone test knows only the body's bones). The slot's root is taken too: it shows and is posed
+    /// as any bone (P1.5b's attached root, Brio's), and Brio writes and reads it, so the file's root puts the weapon in the hand as it was.
+    /// Other partials' roots copy a bone of the slot's first partial in the writer and are left out, as the body's are.
+    /// </summary>
+    public static MotionTransform[] Target(ImportPlan plan, SkeletonSlot slot, PartialSkeleton partial, MotionTransform[] pose) =>
+        slot == SkeletonSlot.Body
+            ? Target(plan, partial, pose)
+            : Build(plan, partial, pose, plan.Slots.Contains(slot), plan.File.SlotBones(slot), bone => !(bone.IsPartialRoot && !bone.IsSkeletonRoot),
+                (_, _) => plan.Positions);
+
+    /// <summary>The target built from <paramref name="bones"/> (the file's for the partial's slot), <paramref name="chooses"/> and <paramref name="positions"/> picking.</summary>
+    private static MotionTransform[] Build(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose, bool takes,
+        IReadOnlyDictionary<string, MotionTransform> bones, Func<Bone, bool> chooses, Func<Bone, PoseImport, bool> positions)
     {
         var target = (MotionTransform[])pose.Clone();
-        if (plan.Source.Live != null || !plan.Takes(partial.Index) || partial.Description is not { } skeleton || pose.Length != skeleton.Bones.Length ||
+        if (plan.Source.Live != null || !takes || partial.Description is not { } skeleton || pose.Length != skeleton.Bones.Length ||
             partial.Bones.Length != pose.Length)
             return target;
         var current = MotionMath.LocalSpace(skeleton, pose);
-        var import = PoseImports.FromModel(skeleton, plan.File.Bones, current);
+        var import = PoseImports.FromModel(skeleton, bones, current);
         var changed = new bool[pose.Length];
         for (var b = 0; b < pose.Length; b++)
         {
             var bone = partial.Bones[b];
             var parent = skeleton.Bones[b].Parent;
-            var chosen = import.Local.TryGetValue(bone.Name, out var file) && plan.Chooses(bone);
+            var chosen = import.Local.TryGetValue(bone.Name, out var file) && chooses(bone);
             // Nothing chosen here or above: the bone stays exactly where it is.
             if (!chosen && (parent < 0 || !changed[parent]))
                 continue;
@@ -244,11 +365,11 @@ internal static class ImportChoice
             {
                 if (plan.Options.Rotation)
                     local = local with { Rotation = file.Rotation };
-                if (plan.Positions && import.Moved.Contains(bone.Name) && !plan.Anchored(bone))
+                if (positions(bone, import))
                     local = local with { Position = file.Position };
             }
             var model = parent < 0 ? local : MotionMath.Compose(target[parent], local);
-            target[b] = model with { Scale = chosen && plan.Options.Scale ? plan.File.Bones[bone.Name].Scale : pose[b].Scale };
+            target[b] = model with { Scale = chosen && plan.Options.Scale ? bones[bone.Name].Scale : pose[b].Scale };
             changed[b] = true;
         }
         return target;

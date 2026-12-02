@@ -11,12 +11,16 @@ namespace InstantPose.Windows;
 /// The pose file panel's state: the pose being read and the import's live preview (p2-map section 2), Ktisis's preview
 /// (<c>Interface/KTK/PreviewNode.cs</c>) on Instant Pose's gestures. The pose comes from a source (p2-map section 5): a .pose, .cmp or
 /// .livepose file, the clipboard, Brio's A-pose or T-pose, another actor's pose, or the actor's last import again; every one goes through
-/// the same options and preview. The preview is a group gesture on every body partial of the actor left open: an option change sends the
-/// targets again, Apply ends it as one undo step, Cancel puts the actor back. It is cancelled on every path that could strand it, checked
+/// the same options and preview. The preview is a group gesture on every body partial of the actor, and on the partials of the weapons and
+/// props the import takes, left open: an option change sends the targets again (and begins the group again when the slots it takes
+/// changed), Apply ends it as one undo step, Cancel puts the actor back. The file's actor transform, when taken, is set on the actor while
+/// the group is open, so the group's undo step and every cancel hold it too (<see cref="PoseGestures"/>). It is cancelled on every path that could strand it, checked
 /// once a tick in <see cref="Tick"/>: the panel not drawn (window closed, tab switched, panel shut), another actor or slot picked, GPose
-/// ended, the actor gone, a partial rebuilt; another tool beginning cancels it in <see cref="PoseGestures.Yield"/>; a new source and the
+/// ended, the actor gone, a body partial rebuilt; a weapon or prop drawn, put away or rebuilt begins it again, one no longer copied is left
+/// out (<see cref="SlotsChanged"/>); another tool beginning cancels it in <see cref="PoseGestures.Yield"/>; a new source and the
 /// plugin's unloading cancel it here. The panel also keeps the actor's stash (its edits, given back as one undo step), the importer presets,
-/// and exports the actor's final pose to a file (with Brio's metadata when given) or to the clipboard. Framework thread only, but for the
+/// and exports the actor's final pose, its weapons and props and its transform to a file (with Brio's metadata when given) or to the
+/// clipboard. Framework thread only, but for the
 /// reading of a file or the clipboard, which runs on a task.
 /// </summary>
 internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Configuration config, Action save, Func<bool> uiHidden, IPluginLog log)
@@ -54,6 +58,20 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     private SkeletonSlot previewSlot = SkeletonSlot.Body;
     private string[] previewSelection = [];
     private int uncopied;
+    // The weapon and prop slots the open preview was begun for, and how many ticks a preview due has waited for their copies.
+    private SkeletonSlot[] previewSlots = [];
+    private int slotWait;
+    // The weapons and props the preview leaves out until it is opened again: not copied when it began, or no longer, for a while
+    // (slotUncopied ticks of the open preview's).
+    private readonly HashSet<SkeletonSlot> droppedSlots = [];
+    private int slotUncopied;
+    // A reapply of an import that moved the actor: the move isn't made again.
+    private bool modelLeftOut;
+    // Where the actor stood when the preview began (its override, or where the game had it): the file's actor transform is added to it.
+    private ActorTransform? modelStart;
+    // The session frame this panel last cancelled its preview in: a move it took back is written back to the game in the session's tick,
+    // so the next preview reads where the actor stands only once the session has ticked since.
+    private long cancelledFrame = -1;
     // The actor whose pose is being copied as a source, -1 for none, and for how many ticks.
     private int copyActor = -1;
     private int copyTicks;
@@ -99,6 +117,27 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>What happened last (applied, cancelled, saved, why not), null before anything.</summary>
     public string? Message { get; private set; }
 
+    /// <summary>Why the open preview couldn't move the actor by the file's transform, null when it could or wasn't asked to.</summary>
+    public string? ModelProblem { get; private set; }
+
+    /// <summary>
+    /// What the preview leaves out that the options ask for: a weapon or prop not copied (<see cref="droppedSlots"/>), the actor transform
+    /// on a reapply. Null when nothing.
+    /// </summary>
+    public string? LeftOut
+    {
+        get
+        {
+            var notes = new List<string>();
+            if (droppedSlots.Count > 0)
+                notes.Add($"The {string.Join(" and ", droppedSlots.Order().Select(slot => SlotChoice.Label(slot).ToLowerInvariant()))} " +
+                          $"{(droppedSlots.Count == 1 ? "isn't" : "aren't")} copied, so the preview leaves {(droppedSlots.Count == 1 ? "it" : "them")} out.");
+            if (reapplied && modelLeftOut && !Options.ModelTransform)
+                notes.Add("The actor transform isn't applied again.");
+            return notes.Count > 0 ? string.Join(" ", notes) : null;
+        }
+    }
+
     /// <summary>The folder the file dialogs start in: the last one used, else the plugin's default.</summary>
     public string? Folder => config.PoseFolder is { } folder && Directory.Exists(folder) ? folder : null;
 
@@ -119,8 +158,25 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     }
 
     /// <summary>
-    /// Something that exports is drawn this frame (the pose file panel, the details window): the body's partials stay watched, so their
-    /// copies are there for an export. Doesn't count as the panel shown: a preview still ends, and a pending one doesn't begin, without it.
+    /// The partials an export of <paramref name="actor"/> reads (<see cref="PoseOf"/>), to watch: every body partial with bones and every
+    /// partial with bones of a weapon, prop or ornament the actor has out now. The autosave and the Bridge tool watch the same.
+    /// </summary>
+    public static IEnumerable<PartialKey> PoseKeys(ActorPose actor)
+    {
+        foreach (var slot in actor.Slots)
+        {
+            if (slot.Slot != SkeletonSlot.Body && slot.DrawObject == 0)
+                continue;
+            foreach (var partial in slot.Model.Partials)
+                if (partial is { Bones.Length: > 0 })
+                    yield return new PartialKey(actor.ObjectIndex, slot.Slot, partial.Index);
+        }
+    }
+
+    /// <summary>
+    /// Something that exports is drawn this frame (the pose file panel, the details window): the body's partials and those of the weapons
+    /// and props out stay watched (<see cref="PoseKeys"/>), so their copies are there for an export and an import's preview. Doesn't count as
+    /// the panel shown: a preview still ends, and a pending one doesn't begin, without it.
     /// </summary>
     public void KeepWatching()
     {
@@ -138,9 +194,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             }
         if (editor.Actor is not { } actor)
             return;
-        foreach (var partial in actor.Body.Model.Partials)
-            if (partial is { Bones.Length: > 0 } && new PartialKey(actor.ObjectIndex, SkeletonSlot.Body, partial.Index) is var key &&
-                session.Captures.Watch(key))
+        foreach (var key in PoseKeys(actor))
+            if (session.Captures.Watch(key))
                 watched.Add(key);
     }
 
@@ -214,7 +269,10 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         return true;
     }
 
-    /// <summary>Imports the actor's last applied source again with the options it ran with (held without saving them). False when there is none.</summary>
+    /// <summary>
+    /// Imports the actor's last applied source again with the options it ran with (held without saving them), but for its actor transform:
+    /// the actor already stands where it moved it, so the move isn't made again (said in <see cref="LeftOut"/>). False when there is none.
+    /// </summary>
     public bool Reapply()
     {
         if (!session.LastImports.TryGetValue(editor.ActorIndex, out var last))
@@ -222,7 +280,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Begin(last.Source.Label, null);
         // The options first: the preview queued next reads apply on open from them.
         beforeReapply = unsaved;
-        unsaved = last.Options;
+        unsaved = last.Options with { ModelTransform = false };
+        modelLeftOut = last.Options.ModelTransform;
         reapplied = true;
         Opened(last.Source);
         return true;
@@ -272,6 +331,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Plan = null;
         Error = null;
         Message = null;
+        ModelProblem = null;
+        modelLeftOut = false;
+        droppedSlots.Clear();
     }
 
     /// <summary>Runs <paramref name="read"/> on a task; the preview begins once it has read the source.</summary>
@@ -324,7 +386,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             unsaved = options;
         Replan();
         if (Previewing)
-            Send();
+            Resend();
     }
 
     /// <summary>Back to the saved options and presets, dropping those changed without saving.</summary>
@@ -337,7 +399,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         unsaved = null;
         Replan();
         if (Previewing)
-            Send();
+            Resend();
     }
 
     /// <summary>Applies a preset's options (the apply-on-open switch kept). False when there is no such preset.</summary>
@@ -379,6 +441,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             return false;
         pending = true;
         applyPending = false;
+        slotWait = 0;
+        droppedSlots.Clear();
         Message = null;
         return true;
     }
@@ -410,7 +474,10 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         pending = false;
         applyPending = false;
         if (Previewing)
+        {
             session.Gestures.CancelGroup();
+            cancelledFrame = session.Frame;
+        }
         group = null;
         if (was && message != null)
             Message = message;
@@ -460,6 +527,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                 }
                 else if (Strands(shown) is { } why)
                     Cancel(why);
+                else if (SlotsChanged())
+                    Again();
                 else if (dirty || Options.SelectedBones && !Selected().SequenceEqual(previewSelection))
                     Send();
             }
@@ -486,7 +555,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
     }
 
-    /// <summary>Why the open preview must end now, or null while it can stay.</summary>
+    /// <summary>Why the open preview must end now, or null while it can stay. The weapons and props are <see cref="SlotsChanged"/>'s.</summary>
     private string? Strands(bool shown)
     {
         if (!shown)
@@ -500,6 +569,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         var copied = true;
         foreach (var member in group!.Members)
         {
+            if (member.Key.Slot != SkeletonSlot.Body)
+                continue;
             var capture = session.Captures.Latest(member.Key);
             if (capture != null && capture.Partial != member.Partial)
                 return "Cancelled: the character changed.";
@@ -511,12 +582,50 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         return null;
     }
 
+    /// <summary>
+    /// Whether the open preview must begin again on other weapons and props (a group's partials are fixed when it begins): one drawn or put
+    /// away since (<see cref="ImportChoice.TakenSlots"/> no longer the preview's), or one of the preview's rebuilt; or one that stopped being
+    /// copied for a while, left out from then on (<see cref="droppedSlots"/>) rather than cancelling the body's preview with it.
+    /// </summary>
+    private bool SlotsChanged()
+    {
+        var late = new HashSet<SkeletonSlot>();
+        foreach (var member in group!.Members)
+        {
+            if (member.Key.Slot == SkeletonSlot.Body)
+                continue;
+            var capture = session.Captures.Latest(member.Key);
+            if (capture == null)
+                late.Add(member.Key.Slot);
+            else if (capture.Partial != member.Partial)
+                return true;
+        }
+        slotUncopied = late.Count == 0 ? 0 : slotUncopied + 1;
+        if (slotUncopied > UncopiedFrames)
+        {
+            droppedSlots.UnionWith(late);
+            return true;
+        }
+        return Source != null && editor.Actor is { } actor &&
+               !ImportChoice.TakenSlots(Source, Options, slot => LiveSlot(actor, slot)).Except(droppedSlots).SequenceEqual(previewSlots);
+    }
+
+    /// <summary>Cancels the open preview to begin it again next tick, with its options and the slots it leaves out.</summary>
+    private void Again()
+    {
+        Cancel(null);
+        pending = true;
+        slotWait = 0;
+    }
+
     private void Opened(ImportSource source)
     {
         Source = source;
         Label = source.Label;
+        droppedSlots.Clear();
         Replan();
         pending = true;
+        slotWait = 0;
         applyPending = Options.ApplyOnSelect || applyNext;
         applyNext = false;
     }
@@ -553,31 +662,43 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         copyWatched.Clear();
     }
 
-    /// <summary>The body partials the import works on: every one with bones, a rest pose and parents before their children.</summary>
-    private List<PartialKey> Keys(ActorPose actor)
+    /// <summary>
+    /// The partials of <paramref name="slot"/> the import works on: every one with bones, a rest pose and parents before their children.
+    /// </summary>
+    private static List<PartialKey> Keys(ActorPose actor, SkeletonSlot slot)
     {
         var keys = new List<PartialKey>();
-        foreach (var partial in actor.Body.Model.Partials)
+        foreach (var partial in actor.Slots[(int)slot].Model.Partials)
             if (partial is { Bones.Length: > 0, Description: not null } && OffsetConverter.Fits(partial))
-                keys.Add(new PartialKey(actor.ObjectIndex, SkeletonSlot.Body, partial.Index));
+                keys.Add(new PartialKey(actor.ObjectIndex, slot, partial.Index));
         return keys;
     }
 
     private string[] Selected() => editor.Slot == SkeletonSlot.Body ? [.. editor.Selection.Bones] : [];
 
+    /// <summary>The slot's skeleton when the actor has something out there with bones (a weapon drawn or sheathed, a prop), else null.</summary>
+    private static Skeleton? LiveSlot(ActorPose actor, SkeletonSlot slot) =>
+        actor.Slots[(int)slot] is { DrawObject: not 0 } live && live.Model.Partials.Any(partial => partial is { Bones.Length: > 0 }) ? live.Model : null;
+
+    /// <summary>The import worked out for <paramref name="actor"/>: its body, its weapons and props out, and whether its transform can be set.</summary>
+    private ImportPlan PlanFor(ImportSource source, ActorPose actor, string[] selection) =>
+        ImportChoice.Plan(source, Options, actor.Body.Model, selection, editor.Filter.Categories, slot => LiveSlot(actor, slot),
+            session.Models.SetPositionHook.State == HookState.Installed);
+
     private void Replan()
     {
-        Plan = Source != null && editor.Actor is { } actor
-            ? ImportChoice.Plan(Source, Options, actor.Body.Model, Selected(), editor.Filter.Categories)
-            : null;
+        Plan = Source != null && editor.Actor is { } actor ? PlanFor(Source, actor, Selected()) : null;
     }
 
-    /// <summary>Begins the preview once every partial has a fresh capture; with apply on select, applies it at once.</summary>
+    /// <summary>
+    /// Begins the preview once every body partial has a fresh capture, and those of the weapons and props it takes (left out when they
+    /// aren't copied within a while); with apply on select, applies it at once.
+    /// </summary>
     private void Begin()
     {
-        if (editor.Actor is not { } actor || !session.GPose.IsGPosing)
+        if (editor.Actor is not { } actor || !session.GPose.IsGPosing || session.Frame <= cancelledFrame)
             return;
-        var keys = Keys(actor);
+        var keys = Keys(actor, SkeletonSlot.Body);
         if (keys.Count == 0)
         {
             pending = false;
@@ -586,13 +707,27 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
         if (keys.Any(key => session.Captures.Latest(key) == null))
             return;
-        // A gesture under way (a drag) finishes first; the preview begins after it.
-        if (session.Gestures.Active != null || !session.Gestures.BeginGroup(keys, yields: !applyPending))
+        // The weapons and props out now: one drawn or put away since the source was read counts. One not copied within a while is left
+        // out (until the preview is opened again) rather than holding the body's preview back.
+        Replan();
+        var slots = Plan?.Slots.Except(droppedSlots).ToList() ?? [];
+        var late = slots.Where(slot => Keys(actor, slot).Any(key => session.Captures.Latest(key) == null)).ToArray();
+        if (late.Length > 0 && ++slotWait <= UncopiedFrames)
+            return;
+        droppedSlots.UnionWith(late);
+        slots.RemoveAll(late.Contains);
+        keys.AddRange(slots.SelectMany(slot => Keys(actor, slot)));
+        // A gesture under way (a drag, a change of the actor's transform) finishes first; the preview begins after it.
+        if (session.Gestures.Active != null || editor.ModelEditing || !session.Gestures.BeginGroup(keys, yields: !applyPending))
             return;
         group = session.Gestures.Group;
         uncopied = 0;
+        slotUncopied = 0;
         previewActor = actor.ObjectIndex;
         previewSlot = editor.Slot;
+        previewSlots = [.. slots];
+        // An override taken away this frame (by an undo) isn't back in the game yet: its original is where the actor stands.
+        modelStart = session.Transforms.Get(actor.ObjectIndex)?.Value ?? session.Transforms.Waiting(actor.ObjectIndex) ?? session.Models.Read(actor);
         pending = false;
         Message = null;
         Send();
@@ -610,16 +745,32 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     }
 
     /// <summary>
+    /// Sends the open preview again; when the weapons and props it takes changed, cancels it and begins it again on theirs (a group's
+    /// partials are fixed when it begins).
+    /// </summary>
+    private void Resend()
+    {
+        if (Plan is { } plan && !plan.Slots.Except(droppedSlots).SequenceEqual(previewSlots))
+        {
+            Again();
+            return;
+        }
+        Send();
+    }
+
+    /// <summary>
     /// Sends every partial its target from the source, worked out on the pose it had before the preview: a .livepose's adjustments played
     /// on the newest base pose in place of the edits they replace (<see cref="LivePoses.Target"/>), any other source's pose chosen bone by
-    /// bone (<see cref="ImportChoice.Target"/>).
+    /// bone (<see cref="ImportChoice.Target(ImportPlan, SkeletonSlot, PartialSkeleton, MotionTransform[])"/>), the weapons and props from
+    /// the file's slots. Then the actor's transform (<see cref="SendModel"/>).
     /// </summary>
     private void Send()
     {
-        if (group == null || Source == null || editor.Actor is not { } actor)
+        // Another actor picked: the group's actor isn't the editor's (the next tick cancels the preview); nothing is sent to either.
+        if (group == null || Source == null || editor.Actor is not { } actor || actor.ObjectIndex != group.ObjectIndex)
             return;
         previewSelection = Selected();
-        Plan = ImportChoice.Plan(Source, Options, actor.Body.Model, previewSelection, editor.Filter.Categories);
+        Plan = PlanFor(Source, actor, previewSelection);
         var plan = Plan;
         var missed = false;
         foreach (var member in group.Members)
@@ -627,12 +778,45 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             var partial = member.Partial;
             var key = member.Key;
             var start = member.StartOffsets;
-            var sent = plan.Source.Live != null
+            var sent = plan.Source.Live != null && key.Slot == SkeletonSlot.Body
                 ? session.Gestures.Update(key, pose => session.Captures.Latest(key) is { } capture ? LivePoses.Target(plan, partial, capture.Base, start, pose) : null)
-                : session.Gestures.Update(key, pose => ImportChoice.Target(plan, partial, pose));
+                : session.Gestures.Update(key, pose => ImportChoice.Target(plan, key.Slot, partial, pose));
             missed |= !sent;
         }
         dirty = missed;
+        SendModel(actor, plan);
+    }
+
+    /// <summary>
+    /// Moves the actor by the file's actor transform (Brio's <c>ImportModelPose</c>): added to where it stood when the preview began, so
+    /// sending again never adds it twice; back where it began when the import doesn't take it. A refusal leaves the actor where it began and
+    /// is said in <see cref="ModelProblem"/>; it never holds the bones back.
+    /// </summary>
+    private void SendModel(ActorPose actor, ImportPlan plan)
+    {
+        ModelProblem = null;
+        if (plan.ModelDifference is not { } difference)
+        {
+            session.Gestures.RestoreGroupModel();
+            return;
+        }
+        if (modelStart is not { } start)
+        {
+            session.Gestures.RestoreGroupModel();
+            ModelProblem = "The actor's place couldn't be read when the preview began, so it stays where it is.";
+            return;
+        }
+        // A difference of none (within Brio's tolerance) sets nothing: no override, no undo step.
+        if (ActorTransform.Imported(start, difference) is not { } moved)
+        {
+            session.Gestures.RestoreGroupModel();
+            return;
+        }
+        if (!session.Models.Set(actor, moved))
+        {
+            session.Gestures.RestoreGroupModel();
+            ModelProblem = "The file's actor transform was refused (a scale near zero or not a number, or the actor's model changed), so the actor stays where it is.";
+        }
     }
 
     private void Unwatch()
@@ -686,28 +870,40 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// </summary>
     private ImmutableDictionary<string, MotionTransform>? Bones(ActorPose actor, out string? problem)
     {
+        var bones = Copied(actor, SkeletonSlot.Body);
+        problem = bones == null ? "The pose isn't copied yet; try again." : bones.Count == 0 ? "The actor has no pose to save." : null;
+        return problem == null ? bones : null;
+    }
+
+    /// <summary>
+    /// The final pose of the actor's <paramref name="slot"/> by bone name, its partials merged as <see cref="Bones"/> merges the body's (a
+    /// weapon's root is its skeleton's own, so it is written, as Brio writes it). Empty for a weapon, prop or ornament slot with nothing out
+    /// (Brio's export leaves a missing skeleton's slot empty); null while a partial with bones isn't copied.
+    /// </summary>
+    private ImmutableDictionary<string, MotionTransform>? Copied(ActorPose actor, SkeletonSlot slot)
+    {
+        var live = actor.Slots[(int)slot];
+        if (slot != SkeletonSlot.Body && live.DrawObject == 0)
+            return ImmutableDictionary<string, MotionTransform>.Empty;
         var bones = ImmutableDictionary.CreateBuilder<string, MotionTransform>(StringComparer.Ordinal);
-        foreach (var partial in actor.Body.Model.Partials)
+        foreach (var partial in live.Model.Partials)
         {
             if (partial is not { Bones.Length: > 0 })
                 continue;
-            var capture = session.Captures.Latest(new PartialKey(actor.ObjectIndex, SkeletonSlot.Body, partial.Index));
+            var capture = session.Captures.Latest(new PartialKey(actor.ObjectIndex, slot, partial.Index));
             if (capture == null || capture.Partial != partial)
-            {
-                problem = "The pose isn't copied yet; try again.";
                 return null;
-            }
             foreach (var bone in partial.Bones)
                 if (!(bone.IsPartialRoot && !bone.IsSkeletonRoot))
                     bones[bone.Name] = capture.Final[bone.Index];
         }
-        problem = bones.Count == 0 ? "The actor has no pose to save." : null;
-        return problem == null ? bones.ToImmutable() : null;
+        return bones.ToImmutable();
     }
 
     /// <summary>
-    /// The actor's final pose as a file in Brio's shape: its bones (<see cref="Bones"/>), the actor's place as absolute values and as Brio's
-    /// difference from where the game had it, and the metadata Brio writes. Null, with why in <paramref name="problem"/>, when it can't be made.
+    /// The actor's final pose as a file in Brio's shape: its bones (<see cref="Bones"/>), its weapons', prop's and ornament's
+    /// (<see cref="Copied"/>), the actor's place as absolute values and as Brio's difference from where the game had it, and the metadata Brio
+    /// writes. Null, with why in <paramref name="problem"/>, when it can't be made.
     /// </summary>
     private PoseFile? Exported(out string? problem)
     {
@@ -721,7 +917,11 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     /// <summary>
     /// <paramref name="actor"/>'s final pose as a file in Brio's shape, any tracked actor (the autosave's): see <see cref="Exported"/>. Its
-    /// body partials must be watched, or have edits, for their copies to be there. Null, with why in <paramref name="problem"/>, when it can't be made.
+    /// partials (<see cref="PoseKeys"/>) must be watched, or have edits, for their copies to be there; a weapon or prop without its copies
+    /// is left empty and named in <see cref="ExportNote"/>, the body's are needed. The actor transform is Brio's
+    /// <c>ExportModelPose</c>: the absolute values are where the actor is (its override, else where the game has it), the difference is
+    /// from its original (<see cref="ModelPose.Difference"/>), none when Instant Pose hasn't moved it. Null, with why in
+    /// <paramref name="problem"/>, when it can't be made.
     /// </summary>
     public unsafe PoseFile? PoseOf(ActorPose actor, out string? problem)
     {
@@ -738,24 +938,33 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
         if (Bones(actor, out problem) is not { } bones)
             return null;
-        var model = session.Transforms.Get(actor.ObjectIndex) is { } pose ? pose.Value : session.Models.Read(actor);
-        var absolute = model is { } now ? new MotionTransform(now.Position, now.Rotation, now.Scale) : (MotionTransform?)null;
-        MotionTransform? difference = session.Transforms.Get(actor.ObjectIndex) is { } moved
-            ? new MotionTransform(moved.Value.Position - moved.Original.Position,
-                System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion.Conjugate(moved.Original.Rotation) * moved.Value.Rotation),
-                moved.Value.Scale - moved.Original.Scale)
-            : null;
-        return new PoseFile("Instant", bones)
+        var moved = session.Transforms.Get(actor.ObjectIndex);
+        var model = moved is { } pose ? pose.Value : session.Models.Read(actor);
+        var file = new PoseFile("Instant", bones)
         {
-            ModelDifference = difference,
-            ModelAbsoluteValues = absolute,
+            ModelDifference = moved?.Difference(),
+            ModelAbsoluteValues = model?.AsMotion(),
             ModelId = character->ModelContainer.ModelCharaId,
             RaceSexId = RaceSexId(actor.Body.RaceCode),
             // Brio's FaceType: the customize data's sixth byte.
             FaceId = actor.Body.IsHuman ? ((byte*)&character->DrawData.CustomizeData)[5] : null,
             GameVersion = GameFramework.Instance() != null ? GameFramework.Instance()->GameVersionString : null,
         };
+        // A weapon or prop not copied (yet) is left empty rather than holding the body's pose back; the export says so.
+        var uncopied = new List<string>();
+        foreach (var slot in ImportChoice.OtherSlots)
+        {
+            if (Copied(actor, slot) is { } slotBones)
+                file = file.WithSlot(slot, slotBones);
+            else
+                uncopied.Add(SlotChoice.Label(slot).ToLowerInvariant());
+        }
+        ExportNote = uncopied.Count > 0 ? $"The {string.Join(" and ", uncopied)} wasn't copied, so the file leaves it out." : null;
+        return file;
     }
+
+    /// <summary>What the last pose made for an export left out (a weapon or a prop not copied), null when nothing.</summary>
+    public string? ExportNote { get; private set; }
 
     /// <summary>
     /// Saves the actor's final pose to <paramref name="path"/> in Brio's shape (<see cref="Exported"/>), with <paramref name="metadata"/> when
@@ -783,7 +992,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             config.PoseFolder = folder;
             save();
         }
-        Message = $"Saved {System.IO.Path.GetFileName(path)}.";
+        Message = $"Saved {System.IO.Path.GetFileName(path)}.{(ExportNote is { } note ? $" {note}" : "")}";
         return null;
     }
 
@@ -792,7 +1001,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     {
         if (Exported(out problem) is not { } file)
             return null;
-        Message = "Copied the pose to the clipboard.";
+        Message = $"Copied the pose to the clipboard.{(ExportNote is { } note ? $" {note}" : "")}";
         return PoseClipboard.Encode(file);
     }
 

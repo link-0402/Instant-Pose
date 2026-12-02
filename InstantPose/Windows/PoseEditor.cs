@@ -997,9 +997,12 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // ---- Model transform ----
 
-    /// <summary>The actor's model transform: its override, or where the game has it; null when it can't be read.</summary>
+    /// <summary>
+    /// The actor's model transform: its override, else the original waiting to be written back (an override taken away this frame, by a
+    /// cancelled preview or an undo, before the session's tick puts it back in the game), else where the game has it; null when it can't be read.
+    /// </summary>
     public ActorTransform? ModelNow() =>
-        Actor == null ? null : session.Transforms.Get(ActorIndex) is { } pose ? pose.Value : session.Models.Read(Actor);
+        Actor == null ? null : session.Transforms.Get(ActorIndex) is { } pose ? pose.Value : session.Transforms.Waiting(ActorIndex) ?? session.Models.Read(Actor);
 
     /// <summary>Whether the actor has a model transform of Instant Pose's.</summary>
     public bool ModelSet => ActorIndex >= 0 && session.Transforms.Get(ActorIndex) != null;
@@ -1028,7 +1031,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return;
         ModelEditing = false;
         var after = session.Transforms.Get(ActorIndex);
-        if (after == modelBefore)
+        if (ActorTransforms.SameValue(after, modelBefore))
         {
             LastGesture = "Actor: nothing changed.";
             return;
@@ -1040,7 +1043,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>Puts the actor back where the game had it before its first model change (Brio's <c>ResetTransform</c>), one undo step.</summary>
     public bool ModelReset()
     {
-        if (!CanChange || session.Transforms.Get(ActorIndex) is not { } before || !session.Gestures.Yield())
+        // An import's preview is cancelled first, putting back any transform it set: the step records the transform from before it.
+        if (!CanChange || session.Transforms.Get(ActorIndex) == null || !session.Gestures.Yield() || session.Transforms.Get(ActorIndex) is not { } before)
             return false;
         session.Transforms.Reset(ActorIndex);
         session.History.PushModel(ActorIndex, before, null);

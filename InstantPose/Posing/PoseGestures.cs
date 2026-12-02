@@ -59,16 +59,20 @@ internal sealed class PoseGesture(PartialKey key, GestureMode mode, PartialSkele
 }
 
 /// <summary>
-/// One gesture on several partials of one actor (a pose import: the body, the face, the hair), each member updated with its own
-/// target, ended as one undo step that holds the whole actor's edits. <see cref="Yields"/> marks a preview: another tool starting
-/// cancels it rather than waiting for it.
+/// One gesture on several partials of one actor (a pose import: the body, the face, the hair, the weapons), each member updated with
+/// its own target, ended as one undo step that holds the whole actor's edits and, when the actor's model transform changed while it was
+/// open (a pose import's actor transform), that change too. <see cref="Yields"/> marks a preview: another tool starting cancels it rather
+/// than waiting for it.
 /// </summary>
-internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseGesture[] members, bool yields)
+internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseGesture[] members, bool yields, ModelPose? modelStart = null)
 {
     public int ObjectIndex { get; } = objectIndex;
 
     /// <summary>The edit store's snapshot when the group began: what <see cref="PoseGestures.CancelGroup"/> puts back.</summary>
     public BoneEdit[] StartEdits { get; } = startEdits;
+
+    /// <summary>The actor's model transform when the group began (null for none): what <see cref="PoseGestures.CancelGroup"/> puts back.</summary>
+    public ModelPose? ModelStart { get; } = modelStart;
 
     /// <summary>One gesture per partial, in the order the keys were given.</summary>
     public IReadOnlyList<PoseGesture> Members { get; } = members;
@@ -93,10 +97,11 @@ internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseG
 /// the change leaves exactly as they were keep their offsets from the gesture's start, bit for bit; only the changed
 /// bones are converted. A group gesture (<see cref="BeginGroup"/>) does the same on several partials of one actor at once
 /// and ends as one undo step; one that yields (a pose import's preview) is cancelled by whatever begins next, the central
-/// check every tool passes through (<see cref="Yield"/>). Framework thread only. No game access: the offline tests compile
-/// this file.
+/// check every tool passes through (<see cref="Yield"/>). With <paramref name="models"/>, a change of the actor's model transform
+/// made while a group is open belongs to the group: its undo step holds it, and a cancel, whichever path it comes by, puts the
+/// transform back. Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCaptures captures)
+internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCaptures captures, ActorTransforms? models = null)
 {
     // The writer frame in which the edits last changed outside an update (a cancel, an undo, a reset): that frame's final
     // poses still show the edits from before, so a gesture beginning in it builds its start from the base pose instead.
@@ -151,10 +156,16 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
                 Finish(members[j]);
             return false;
         }
-        Group = new GestureGroup(keys[0].ObjectIndex, edits, members, yields);
+        Group = new GestureGroup(keys[0].ObjectIndex, edits, members, yields, models?.Get(keys[0].ObjectIndex));
         Last = members[0];
         return true;
     }
+
+    /// <summary>
+    /// Puts the open group's actor model transform back as it was when the group began (an import whose actor transform was switched
+    /// off). False when no group is open or the transform is as it began.
+    /// </summary>
+    public bool RestoreGroupModel() => Group is { } group && RestoreModel(group);
 
     /// <summary>
     /// Builds this update's target with <paramref name="change"/> (handed the pose to build on, a fresh copy, see
@@ -226,14 +237,14 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return Push(gesture.Key.ObjectIndex, gesture.StartEdits);
     }
 
-    /// <summary>Ends the group as one undo step. True when it changed the actor's edits and left one.</summary>
+    /// <summary>Ends the group as one undo step. True when it changed the actor's edits or its model transform and left one.</summary>
     public bool EndGroup()
     {
         var group = Group;
         if (group == null)
             return false;
         FinishGroup(group);
-        return Push(group.ObjectIndex, group.StartEdits);
+        return Push(group.ObjectIndex, group.StartEdits, group);
     }
 
     /// <summary>Ends the gesture and puts the actor's edits back as they were when it began. False when none was active.</summary>
@@ -248,7 +259,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return true;
     }
 
-    /// <summary>Ends the group and puts the actor's edits back as they were when it began. False when none was under way.</summary>
+    /// <summary>Ends the group and puts the actor's edits and model transform back as they were when it began. False when none was under way.</summary>
     public bool CancelGroup()
     {
         var group = Group;
@@ -256,6 +267,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return false;
         FinishGroup(group);
         Restore(group.ObjectIndex, group.StartEdits);
+        RestoreModel(group);
         return true;
     }
 
@@ -385,12 +397,17 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return new PoseGesture(key, mode, capture.Partial, start, edits, offsets, captures.Watch(key));
     }
 
-    private bool Push(int objectIndex, BoneEdit[] before)
+    /// <summary>One undo step for the actor's edits since <paramref name="before"/>, with the group's model transform change when it made one.</summary>
+    private bool Push(int objectIndex, BoneEdit[] before, GestureGroup? group = null)
     {
         var after = store.Snapshot;
-        if (EditStore.SameActor(before, after, objectIndex))
+        ModelStep? model = null;
+        // Only the override's value counts: a redraw's new original isn't a change the group made.
+        if (group != null && models?.Get(objectIndex) is var now && !ActorTransforms.SameValue(now, group.ModelStart))
+            model = new ModelStep(group.ModelStart, now);
+        if (model == null && EditStore.SameActor(before, after, objectIndex))
             return false;
-        history.Push(objectIndex, before, after);
+        history.Push(objectIndex, before, after, model);
         return true;
     }
 
@@ -398,6 +415,18 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     {
         store.RestoreActor(objectIndex, edits);
         restoredFrame = captures.Frame;
+    }
+
+    /// <summary>
+    /// The actor's model transform's value as the group began, its original kept as it is now (<see cref="ActorTransforms.Restore"/>); false
+    /// when it was so already (or nothing keeps transforms).
+    /// </summary>
+    private bool RestoreModel(GestureGroup group)
+    {
+        if (models == null || ActorTransforms.SameValue(models.Get(group.ObjectIndex), group.ModelStart))
+            return false;
+        models.Restore(group.ObjectIndex, group.ModelStart);
+        return true;
     }
 
     private void FinishGroup(GestureGroup group)

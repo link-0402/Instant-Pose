@@ -89,6 +89,14 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   the skeleton's own left out of an export and an import, partials merged by name, in `InstantPose/Windows/ImportPreview.cs` and
   `InstantPose/Posing/ImportChoice.cs`; `Capabilities/Actor/ActorAppearanceCapability.cs` (`GetPoseMetaData`): the model id, race and
   sex, and face type written, in `InstantPose/Windows/ImportPreview.cs`.
+- `Game/Posing/PoseImporter.cs` (`ApplyBone`, lines 28 to 86) with `Game/Posing/BoneFilter.cs` (`WeaponsAllowed`, `PropAllowed`,
+  `OrnamentsAllowed`) and `Capabilities/Posing/SkeletonPosingCapability.cs` (`ExportSkeletonPose`, lines 70 to 131, and `UpdateCache`,
+  lines 216 to 237): the weapon, prop and ornament slots of a pose file routed to the actor's slots of the same name, the main and off
+  hand under one switch, and written from them, in `InstantPose/Posing/ImportChoice.cs`, `InstantPose/Posing/PoseFiles.cs` and
+  `InstantPose/Windows/ImportPreview.cs`. `Capabilities/Posing/ModelPosingCapability.cs` (`ImportModelPose` and `ExportModelPose`, lines
+  80 to 128), `Core/Transform.cs` (`operator +`, `CalculateDiff`) and `UI/Controls/Stateless/FileUIHelpers.cs` (`doTransform`): the
+  file's model difference added to the actor's transform on import, off by default, and written on export, in
+  `InstantPose/Posing/ActorTransforms.cs` and `InstantPose/Windows/ImportPreview.cs`.
 - `Files/Converters/AnamnesisBoneNameConverter.cs`: Anamnesis's bone names and the game's, applied to a file's bones on reading, in
   `InstantPose/Posing/AnamnesisBoneNames.cs`. `Game/Posing/BoneCategories.cs` with the importer's default of leaving `ex` out: the
   categories a pose import leaves out, in `InstantPose/Posing/ImportChoice.cs`.

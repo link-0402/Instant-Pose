@@ -28,6 +28,29 @@ internal sealed record PoseFile(string Tool, ImmutableDictionary<string, MotionT
     public ImmutableDictionary<string, MotionTransform> Ornament { get; init; } = ImmutableDictionary<string, MotionTransform>.Empty;
 
     /// <summary>
+    /// The file's bones for <paramref name="slot"/>, mapped as Brio's <c>PoseImporter</c> and <c>ExportSkeletonPose</c> map them: the body's
+    /// <see cref="Bones"/>, the main and off hand's weapons, the prop (the game's system weapon slot) and the ornament.
+    /// </summary>
+    public ImmutableDictionary<string, MotionTransform> SlotBones(SkeletonSlot slot) => slot switch
+    {
+        SkeletonSlot.MainHand => MainHand,
+        SkeletonSlot.OffHand => OffHand,
+        SkeletonSlot.Prop => Prop,
+        SkeletonSlot.Ornament => Ornament,
+        _ => Bones,
+    };
+
+    /// <summary><see langword="this"/> with <paramref name="bones"/> as a weapon or prop slot's bones (the body's stay as they are).</summary>
+    public PoseFile WithSlot(SkeletonSlot slot, ImmutableDictionary<string, MotionTransform> bones) => slot switch
+    {
+        SkeletonSlot.MainHand => this with { MainHand = bones },
+        SkeletonSlot.OffHand => this with { OffHand = bones },
+        SkeletonSlot.Prop => this with { Prop = bones },
+        SkeletonSlot.Ornament => this with { Ornament = bones },
+        _ => this,
+    };
+
+    /// <summary>
     /// How far the actor was moved from where the game put it (Brio's <c>CalculateDiff</c>: position and scale differences, the
     /// rotation on the right of the original), null when the file has none. Its scale is a difference: zero for none.
     /// </summary>

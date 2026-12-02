@@ -17,10 +17,56 @@ internal readonly record struct ActorTransform(Vector3 Position, Quaternion Rota
 
     /// <summary>The same transform with a unit rotation.</summary>
     public ActorTransform Normalized() => this with { Rotation = Quaternion.Normalize(Rotation) };
+
+    /// <summary>The transform as a pose file writes it (<c>ModelAbsoluteValues</c>).</summary>
+    public MotionTransform AsMotion() => new(Position, Rotation, Scale);
+
+    /// <summary>
+    /// This transform moved on by a pose file's <c>ModelDifference</c>, as Brio's <c>ImportModelPose</c> adds it (<c>Core/Transform.cs</c>,
+    /// <c>operator +</c>): the positions and the scales added, the difference's rotation on the right.
+    /// </summary>
+    public ActorTransform Moved(MotionTransform difference) =>
+        new(Position + difference.Position, Quaternion.Normalize(Rotation * difference.Rotation), Scale + difference.Scale);
+
+    /// <summary>How near two transforms must be, per component, to count as the same (Brio's <c>IsApproximatelySame</c> default).</summary>
+    public const float Tolerance = 1e-6f;
+
+    /// <summary>Whether <paramref name="other"/> is this transform within <see cref="Tolerance"/> per component, q and -q being the same turn.</summary>
+    public bool IsApproximately(ActorTransform other) =>
+        Near(Position, other.Position) && Near(Scale, other.Scale) && (Near(Rotation, other.Rotation) || Near(Rotation, Quaternion.Negate(other.Rotation)));
+
+    /// <summary>
+    /// Where a pose import's actor transform (a file's <c>ModelDifference</c>) puts an actor standing at <paramref name="start"/>
+    /// (<see cref="Moved"/>), or null when it moves it nowhere: a difference within <see cref="Tolerance"/> of none (no move, no turn, no
+    /// scale), or a result within it of where the actor stands. Normalising alone changes a rotation's last bits, which must set nothing.
+    /// </summary>
+    public static ActorTransform? Imported(ActorTransform start, MotionTransform difference)
+    {
+        var none = Near(difference.Position, Vector3.Zero) && Near(difference.Scale, Vector3.Zero) &&
+                   (Near(difference.Rotation, Quaternion.Identity) || Near(difference.Rotation, Quaternion.Negate(Quaternion.Identity)));
+        if (none)
+            return null;
+        var moved = start.Moved(difference);
+        return moved.IsApproximately(start.Normalized()) ? null : moved;
+    }
+
+    private static bool Near(Vector3 a, Vector3 b) => MathF.Abs(a.X - b.X) <= Tolerance && MathF.Abs(a.Y - b.Y) <= Tolerance && MathF.Abs(a.Z - b.Z) <= Tolerance;
+
+    private static bool Near(Quaternion a, Quaternion b) =>
+        MathF.Abs(a.X - b.X) <= Tolerance && MathF.Abs(a.Y - b.Y) <= Tolerance && MathF.Abs(a.Z - b.Z) <= Tolerance && MathF.Abs(a.W - b.W) <= Tolerance;
 }
 
 /// <summary>One actor's model transform: where it stood before its first edit, and where it is set now.</summary>
-internal readonly record struct ModelPose(ActorTransform Original, ActorTransform Value);
+internal readonly record struct ModelPose(ActorTransform Original, ActorTransform Value)
+{
+    /// <summary>
+    /// How far the actor was moved from its original, as Brio writes a pose file's <c>ModelDifference</c> (<c>Core/Transform.cs</c>,
+    /// <c>CalculateDiff</c>): the positions and the scales subtracted, the rotation the original's conjugate times the value, so that
+    /// <see cref="ActorTransform.Moved"/> on the original gives the value back.
+    /// </summary>
+    public MotionTransform Difference() =>
+        new(Value.Position - Original.Position, Quaternion.Normalize(Quaternion.Conjugate(Original.Rotation) * Value.Rotation), Value.Scale - Original.Scale);
+}
 
 /// <summary>
 /// The actors' model transforms (Brio's <c>ModelPosingCapability</c>: an override and the original it replaced, kept from the first
@@ -81,17 +127,32 @@ internal sealed class ActorTransforms
         return true;
     }
 
-    /// <summary>Puts the actor's model transform as it was in an undo step: <paramref name="pose"/>, or none (its original written back).</summary>
+    /// <summary>
+    /// Puts the actor's model transform as it was in an undo step or when a preview began: <paramref name="pose"/>'s override value, or none
+    /// (its original written back). Only the value is the step's: the original stays the one the actor has now (a redraw since gave it a
+    /// new one, <see cref="Reoriginate"/>), or the one waiting to be written back, and only without either is the step's taken.
+    /// </summary>
     public void Restore(int objectIndex, ModelPose? pose)
     {
         if (pose is { } value)
         {
-            poses[objectIndex] = value;
+            var original = poses.TryGetValue(objectIndex, out var now) ? now.Original : Waiting(objectIndex) ?? value.Original;
+            poses[objectIndex] = value with { Original = original };
             restores.RemoveAll(restore => restore.ObjectIndex == objectIndex);
         }
         else
             Reset(objectIndex);
     }
+
+    /// <summary>The original waiting to be written back for the actor (its override taken away this frame), or null.</summary>
+    public ActorTransform? Waiting(int objectIndex)
+    {
+        var waiting = restores.FindLastIndex(restore => restore.ObjectIndex == objectIndex);
+        return waiting >= 0 ? restores[waiting].Original : null;
+    }
+
+    /// <summary>Whether two model transforms set the actor in the same place: both none, or the same override value, whatever their originals.</summary>
+    public static bool SameValue(ModelPose? a, ModelPose? b) => a?.Value == b?.Value;
 
     /// <summary>Forgets the actor, as when it stops being tracked: nothing is written back.</summary>
     public void Forget(int objectIndex)
