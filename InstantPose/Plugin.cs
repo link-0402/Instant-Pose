@@ -91,6 +91,7 @@ public sealed class Plugin : IDalamudPlugin
         disposed = true;
         stop.Cancel();
         bridgeTools?.Dispose();
+        StopActorRemoved();
         if (autoSaver != null)
             framework.Update -= autoSaver.Tick;
         autoSaver?.Dispose();
@@ -114,12 +115,16 @@ public sealed class Plugin : IDalamudPlugin
             return;
         try
         {
-            session = new PoseSession(framework, clientState, objects, scanner, interop, log);
+            session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, log);
             editor = new PoseEditor(session, configuration, settings.Save);
             import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;
+            // After the session's own handler: an actor that went leaves no index-keyed state behind for the next one at its index.
+            session.Tracker.ActorRemoved += editor.ActorRemoved;
+            session.Tracker.ActorRemoved += import.ActorRemoved;
             autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log);
             framework.Update += autoSaver.Tick;
+            session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, settings);
@@ -141,6 +146,7 @@ public sealed class Plugin : IDalamudPlugin
             browserWindow.Import = null;
             browserWindow.Editor = null;
             posingWindow.AutoSaver = null;
+            StopActorRemoved();
             if (autoSaver != null)
                 framework.Update -= autoSaver.Tick;
             autoSaver?.Dispose();
@@ -153,6 +159,19 @@ public sealed class Plugin : IDalamudPlugin
             session?.Dispose();
             session = null;
         }
+    }
+
+    /// <summary>The editor, the import panel and the autosave stop hearing of actors that went.</summary>
+    private void StopActorRemoved()
+    {
+        if (session == null)
+            return;
+        if (editor != null)
+            session.Tracker.ActorRemoved -= editor.ActorRemoved;
+        if (import != null)
+            session.Tracker.ActorRemoved -= import.ActorRemoved;
+        if (autoSaver != null)
+            session.Tracker.ActorRemoved -= autoSaver.ActorRemoved;
     }
 
     private void OnCommand(string command, string args) => posingWindow.Toggle();

@@ -40,6 +40,13 @@ internal sealed class MirrorModes
         [.. modes.Where(pair => pair.Key.ObjectIndex == objectIndex).OrderBy(pair => pair.Key.Partial).ThenBy(pair => pair.Key.Bone, StringComparer.Ordinal)
             .Select(pair => (pair.Key, pair.Value))];
 
+    /// <summary>Forgets an actor that went: the next one at its index starts with no mirror modes.</summary>
+    public void ForgetActor(int objectIndex)
+    {
+        foreach (var key in modes.Keys.Where(key => key.ObjectIndex == objectIndex).ToArray())
+            modes.Remove(key);
+    }
+
     public void Clear() => modes.Clear();
 }
 

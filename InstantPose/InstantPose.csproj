@@ -15,6 +15,10 @@
         <ProjectReference Include="..\LinkUi\LinkUi\LinkUi.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <!-- A spawn's Penumbra collection (Game/PenumbraCollections.cs), the version Instant Edit references. -->
+        <PackageReference Include="Penumbra.Api" Version="5.15.1" />
+    </ItemGroup>
+    <ItemGroup>
         <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories and its A-pose and T-pose. -->
         <EmbeddedResource Include="Resources\Pose\*.png" LogicalName="InstantPose.Pose.%(Filename)%(Extension)" />
         <EmbeddedResource Include="Resources\Data\BoneCategories.json" LogicalName="InstantPose.Data.BoneCategories.json" />

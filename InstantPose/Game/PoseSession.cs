@@ -1,3 +1,4 @@
+using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using InstantPose.Posing;
 
@@ -5,10 +6,11 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
-/// skeleton hooks, the physics freeze and the actors' model transforms, driven by one framework-tick handler so their order is
-/// fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being tracked, when GPose
-/// ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while the
-/// actors are still tracked), and forgotten with an actor that went. Built and disposed on the framework thread.
+/// skeleton hooks, the physics freeze, the actors' model transforms and the actors Instant Pose spawned, driven by one framework-tick
+/// handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
+/// the actors are still tracked), and forgotten with an actor that went; our spawns are deleted next, before the tracker lets go of the
+/// actors. Built and disposed on the framework thread.
 /// </summary>
 internal sealed class PoseSession : IDisposable
 {
@@ -16,7 +18,8 @@ internal sealed class PoseSession : IDisposable
     private readonly IPluginLog log;
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
 
-    public PoseSession(IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IPluginLog log)
+    public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
+        IGameInteropProvider interop, IPluginLog log)
     {
         this.framework = framework;
         this.log = log;
@@ -33,8 +36,12 @@ internal sealed class PoseSession : IDisposable
             Skeletons = new SkeletonHooks(hooks, log, AfterBonePhysics);
             Physics = new PhysicsFreeze(scanner, log);
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
+            Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, hooks, log);
+            Collections = new PenumbraCollections(pluginInterface, log);
+            Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            Spawns = new ActorSpawns(Spawner, Collections, Assignments, message => log.Warning(message));
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
-                Models.SetPositionHook];
+                Models.SetPositionHook, Spawner.GuardHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -78,6 +85,18 @@ internal sealed class PoseSession : IDisposable
 
     public PhysicsFreeze Physics { get; } = null!;
 
+    /// <summary>The game calls that spawn and delete actors, and the <c>HeightScaleUpdate</c> guard.</summary>
+    public ActorSpawner Spawner { get; } = null!;
+
+    /// <summary>Penumbra's collection calls for the spawns.</summary>
+    public PenumbraCollections Collections { get; } = null!;
+
+    /// <summary>The Penumbra assignments our spawns made and haven't undone yet, kept in their own file. Framework thread only.</summary>
+    public SpawnAssignments Assignments { get; } = null!;
+
+    /// <summary>The actors Instant Pose spawned, the only ones it ever deletes. Framework thread only.</summary>
+    public ActorSpawns Spawns { get; } = null!;
+
     /// <summary>
     /// Each actor's stash (Brio's pose stash, kept as edits): an <see cref="EditStore.Snapshot"/> whose part for the actor
     /// <see cref="PoseGestures.Replace"/> gives back. Dropped with the actor's edits. Framework thread only.
@@ -111,6 +130,7 @@ internal sealed class PoseSession : IDisposable
             GPose.Tick();
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
+            Spawns.Step();
             Models.Tick();
         }
         catch (Exception error)
@@ -127,14 +147,23 @@ internal sealed class PoseSession : IDisposable
             return;
         }
         Models.RestoreAll();
+        // The game keeps a spawned actor after GPose: ours go now, on the first frame without it.
+        DeleteSpawns("GPose ended");
         Tracker.Clear("GPose ended");
         DropAll();
         Writer.SetProbe(null);
         Physics.Disable("GPose ended");
     }
 
+    private void DeleteSpawns(string reason)
+    {
+        if (Spawns.DeleteAll() is var count and > 0)
+            log.Information($"Deleted {count} spawned {(count == 1 ? "actor" : "actors")}: {reason}.");
+    }
+
     private void OnActorRemoved(int objectIndex)
     {
+        Spawns.ActorGone(objectIndex);
         Models.Forget(objectIndex);
         var dropped = Edits.ClearActor(objectIndex);
         Gestures.Drop(objectIndex);
@@ -142,6 +171,9 @@ internal sealed class PoseSession : IDisposable
         Captures.ClearActor(objectIndex);
         Stash.Remove(objectIndex);
         LastImports.Remove(objectIndex);
+        // A Bridge probe on the actor would go on measuring the next one at its index.
+        if (Writer.Probe?.ObjectIndex == objectIndex)
+            Writer.SetProbe(null);
         if (dropped > 0)
             log.Information($"Dropped {dropped} edits of actor {objectIndex}.");
     }
@@ -161,8 +193,11 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
-        // The actors are still tracked: their model transforms go back first.
+        // The actors are still tracked: their model transforms go back first, then our spawns go (a hot reload leaves none behind).
         Models?.RestoreAll();
+        if (Spawns != null)
+            DeleteSpawns("the plugin unloads");
+        Spawner?.Dispose();
         Models?.Dispose();
         if (GPose != null)
             GPose.StateChanged -= OnGPoseChanged;

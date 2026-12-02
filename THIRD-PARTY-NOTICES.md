@@ -126,6 +126,12 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   autosave part): each actor's pose saved every 60 seconds while posing, on by default, in a folder per autosave named for its time, the
   newest 60 kept, set in the settings, in `InstantPose/Posing/PoseAutoSaves.cs`, `InstantPose/Windows/PoseAutoSaver.cs`,
   `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Game/Actor/ActorSpawnService.cs` (`CloneCharacter` and `CreateEmptyCharacter`, lines 108 to 172 and 300 to 330, and `SpawnFlags`,
+  lines 398 to 409) and `Game/Actor/Extensions/CharacterExtensions.cs` (`HasSpawnedCompanion`): a clone's companion slot reserved
+  (`CreateBattleCharacter` param 1) with the companion, mount and ornament copied when the source has one out and drawn once ready, and
+  the clone placed at the source's drawn spot, in `InstantPose/Game/ActorSpawner.cs`.
+- `Game/GPose/GPoseService.cs` (`HeightScaleUpdate`, lines 60 to 128): the guard hook's signature and its detour skipping the game's
+  function in GPose, in `InstantPose/Game/ActorSpawner.cs`.
 
 # Anamnesis
 
@@ -252,6 +258,14 @@ its `Dalamud-Plugin/` folder.
   `Ui/PoseBrowserWindow.cs` (the path bar, the tile grid, the footer, the order and the size, the folders added and taken off, the search,
   Save pose here with its Replace it?, the Recycle Bin; without its timeline half), in `InstantPose/Windows/PoseBrowserWindow.cs`; and
   the library cases of `Tests/AnimationRegression/PoseFileFixture.cs` (lines 249 to 320), in `InstantPose.Tests/LibraryScenarios.cs`.
+
+From Instant Edit revision `99b5344a`: `Services/Actors/ActorSpawner.cs` (the spawn, the address checks, the draw, the draw offset clear
+and the delete), in `InstantPose/Game/ActorSpawner.cs`; `Services/Actors/PartnerService.cs` (the frame step with its two-frame
+collection wait and the heels clear the step after Ready, the parent check, and the undo: the assignment put back, then the delete) and
+`Services/Actors/PartnerCollections.cs` (the Penumbra calls and what their answers mean), in `InstantPose/Game/ActorSpawns.cs` and
+`InstantPose/Game/PenumbraCollections.cs`; the owned assignments of `Services/Actors/PartnerPresetStore.cs` (`OwnsAssignment`), kept in
+their own file with the collection set and the one before it, in `InstantPose/Game/SpawnAssignments.cs`; and the fake rig of `Tests/AnimationRegression/PartnerFixture.cs`, in
+`InstantPose.Tests/ActorScenarios.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

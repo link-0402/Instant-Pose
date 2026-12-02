@@ -30,6 +30,13 @@ internal sealed class BoneLocks
     public BoneKey[] Actor(int objectIndex) =>
         [.. locked.Where(key => key.ObjectIndex == objectIndex).OrderBy(key => key.Partial).ThenBy(key => key.Bone, StringComparer.Ordinal)];
 
+    /// <summary>Forgets an actor that went: the next one at its index starts with nothing locked.</summary>
+    public void ForgetActor(int objectIndex)
+    {
+        if (locked.RemoveWhere(key => key.ObjectIndex == objectIndex) > 0)
+            Version++;
+    }
+
     public void Clear()
     {
         if (locked.Count == 0)

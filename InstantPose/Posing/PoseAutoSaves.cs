@@ -133,5 +133,8 @@ internal sealed class AutoSaveMarks
             saved.Remove(index);
     }
 
+    /// <summary>Forgets an actor that went: the next one at its index is a new actor.</summary>
+    public void Forget(int objectIndex) => saved.Remove(objectIndex);
+
     public void Clear() => saved.Clear();
 }

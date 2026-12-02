@@ -492,6 +492,28 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Unwatch();
     }
 
+    /// <summary>
+    /// A tracked actor went (<see cref="ActorTracker.ActorRemoved"/>, after the session dropped its captures and ended its gestures): a copy of
+    /// its pose as the source and a preview on it or waiting to begin on it end now, and its partials' watches are forgotten without
+    /// unwatching, so the next actor at its index (a spawn takes the slot again at once) is never mistaken for it.
+    /// </summary>
+    public void ActorRemoved(int objectIndex)
+    {
+        watched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+        copyWatched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+        if (copyActor == objectIndex)
+        {
+            StopCopy();
+            Error = "The actor's pose couldn't be copied: it went.";
+        }
+        if (group != null && previewActor == objectIndex || pending && editor.ActorIndex == objectIndex)
+        {
+            // The session already ended the group, its edits gone with the actor's. GPose's end drops every actor.
+            Cancel(null);
+            Message = session.GPose.IsGPosing ? "Cancelled: the actor went." : "Cancelled: GPose ended.";
+        }
+    }
+
     /// <summary>Once a framework tick: takes a source read, ends a preview whose panel or actor went, and begins or sends a preview due.</summary>
     public void Tick(IFramework _)
     {

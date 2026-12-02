@@ -244,6 +244,22 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         }
     }
 
+    /// <summary>
+    /// A tracked actor went (<see cref="ActorTracker.ActorRemoved"/>, after the session dropped its captures): its saved mark, its place in an
+    /// autosave being copied and its partials' watches are forgotten, without unwatching, so the next actor at its index starts afresh.
+    /// </summary>
+    public void ActorRemoved(int objectIndex)
+    {
+        marks.Forget(objectIndex);
+        watched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+        if (capturing == null || !capturing.Contains(objectIndex))
+            return;
+        capturing = [.. capturing.Where(index => index != objectIndex)];
+        startModels.Remove(objectIndex);
+        if (capturing.Length == 0)
+            StopCapture();
+    }
+
     private void StopCapture()
     {
         capturing = null;
