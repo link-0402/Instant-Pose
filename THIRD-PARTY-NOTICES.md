@@ -143,6 +143,8 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
 - `Entities/Actor/ActorEntity.cs` (`FriendlyName`, lines 35 to 51, and the rename on a double click, lines 76 to 79): a name shown in the
   actor list only, the game's name when none is given, in `InstantPose/Game/ActorList.cs` (`ActorNames`) and
   `InstantPose/Windows/PosingWindow.cs`.
+- `IPC/CustomizePlusService.cs` (`GetActiveProfile`, lines 119 to 131): an actor's Customize+ profile read as its active profile's id,
+  then that profile's data, in `InstantPose/Game/CustomizePlusProfiles.cs`.
 
 # Anamnesis
 
@@ -199,6 +201,9 @@ Paths are relative to its `Ktisis/` folder.
   `Interface/Windows/Import/PoseImportDialog.cs` and `Interface/KTK/PreviewNode.cs` (lines 165 to 300): the import's options and their
   live preview, applied or cancelled, and applying on select (`ImportPoseApplyOnSelect`), in `InstantPose/Windows/PosingWindow.cs` and
   `InstantPose/Windows/ImportPreview.cs`.
+- `Interop/Ipc/GlamourerIpcProvider.cs` (`CopyState`, lines 82 to 86, called by `Interface/Editor/Context/SceneEntityMenuBuilder.cs` line
+  206 on a duplicate): a copy's Glamourer state read from its source (`GetStateBase64`) and applied without a lock, so the user can still
+  edit it, in `InstantPose/Game/GlamourerStates.cs` and `InstantPose/Game/ActorSpawns.cs`.
 
 # Instant Edit
 
@@ -278,7 +283,12 @@ collection wait and the heels clear the step after Ready, the parent check, and 
 their own file with the collection set and the one before it, in `InstantPose/Game/SpawnAssignments.cs`; and the fake rig of `Tests/AnimationRegression/PartnerFixture.cs`, in
 `InstantPose.Tests/ActorScenarios.cs`. From the same revision, `Services/Actors/ActorSpawner.cs` (`SetVisible`, `ShowAll` and `MoveToYou`)
 with `Services/Actors/PartnerPlacement.cs` (`Grounded`): hiding an actor by its draw object's flag and only the weapons that were shown,
-showing them again on unload, and Move to you, on any tracked actor, in `InstantPose/Game/ActorActions.cs`.
+showing them again on unload, and Move to you, on any tracked actor, in `InstantPose/Game/ActorActions.cs`. From the same revision,
+`Services/GlamourerIpc.cs` (the IPC version check, the unlocked apply with flags 6 under a key of the plugin's own, what Glamourer's
+answers mean), `Services/CustomizePlusProfiles.cs` (the IPC version check, a profile put on as a temporary one and removed by its id) and
+`Services/Actors/PartnerService.cs` (`ApplyLinks`: the look, then the profile, once the actor is drawn, each recorded as it applies; and
+the undo in reverse, profile, look, collection, then the delete), in `InstantPose/Game/GlamourerStates.cs`,
+`InstantPose/Game/CustomizePlusProfiles.cs` and `InstantPose/Game/ActorSpawns.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

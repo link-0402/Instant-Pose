@@ -147,6 +147,12 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         return character != null && character->GameObject.DrawObject != null;
     }
 
+    public nint DrawObjectOf(SpawnedActor actor)
+    {
+        var character = Held(actor);
+        return character == null ? 0 : (nint)character->GameObject.DrawObject;
+    }
+
     /// <summary>Brio draws a clone's companion once it is ready (<c>ActorSpawnService.CloneCharacter</c>).</summary>
     public bool DrawCompanion(SpawnedActor actor)
     {
@@ -165,15 +171,17 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
     /// <summary>
     /// Simple Heels copies the source's base draw offset onto a copy in the game's frame after the spawn (Instant Edit measured a partner
     /// 0.1172 under the floor, 2026-11-18). Written directly, as Instant Edit's <c>ClearDrawOffset</c> does: through SetDrawOffset Simple
-    /// Heels would keep it as the actor's base.
+    /// Heels would keep it as the actor's base. The field is zeroed even without a draw object (a redraw under way), so the next one is built
+    /// without it.
     /// </summary>
     public void ClearDrawOffset(SpawnedActor actor)
     {
         var character = Held(actor);
-        if (character == null || character->GameObject.DrawObject == null)
+        if (character == null)
             return;
         character->GameObject.DrawOffset = default;
-        character->GameObject.DrawObject->Object.Position = character->GameObject.Position;
+        if (character->GameObject.DrawObject != null)
+            character->GameObject.DrawObject->Object.Position = character->GameObject.Position;
     }
 
     /// <summary>Takes the actor out of GPose and deletes it while its slot still holds it; never throws.</summary>

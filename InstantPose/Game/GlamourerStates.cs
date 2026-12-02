@@ -1,0 +1,120 @@
+using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Ipc.Exceptions;
+using Dalamud.Plugin.Services;
+
+namespace InstantPose.Game;
+
+/// <summary>
+/// The Glamourer calls a spawn makes, after Instant Edit's <c>Services/GlamourerIpc.cs</c>: the source's state read by object index
+/// (<c>GetStateBase64</c>), put on the spawn by object index without the Lock flag (<c>ApplyState</c>), so Glamourer's Actors tab can still
+/// edit it, and dropped by name at the delete (<c>DeletePlayerState</c>). Glamourer keys a state by the actor's identity, which for a spawn
+/// that is its own Penumbra parent is a player: its name and home world. The state outlives the actor in Glamourer's memory and is put on
+/// the next actor of that identity when it is drawn, so it is dropped rather than reverted. The copy, a state read and applied without a
+/// lock so the user can still edit it, is Ktisis's <c>Interop/Ipc/GlamourerIpcProvider.cs</c> (<c>CopyState</c>, GPL-3.0). Gates and
+/// argument types as Glamourer.Api 2.8.2 declares them. Nothing throws: without Glamourer each call answers NotLoaded, and any other error is logged and reported as a failure.
+/// Framework thread only.
+/// </summary>
+internal sealed class GlamourerStates : ISpawnLooks
+{
+    /// <summary>The key Instant Pose's calls pass ("IPOS"). Nothing is ever locked under it.</summary>
+    public const uint Key = 0x49504F53;
+
+    // Glamourer's IPC major version 1 (Glamourer.ApiVersion.V2); a new major version may change these calls.
+    private const int ApiMajor = 1;
+    // ApplyFlag: Equipment 2, Customization 4 (no Once 1, no Lock 8).
+    private const ulong ApplyFlags = 6;
+    // DeletePlayerState's world: every world.
+    private const ushort AnyWorld = ushort.MaxValue;
+
+    // GlamourerApiEc.
+    private const int Success = 0, NothingDone = 1, ActorNotFound = 2, ActorNotHuman = 3, InvalidKey = 6;
+
+    private readonly IPluginLog log;
+    private readonly ICallGateSubscriber<(int, int)> apiVersion;
+    private readonly ICallGateSubscriber<int, uint, (int, string?)> getState;
+    private readonly ICallGateSubscriber<object, int, uint, ulong, int> applyState;
+    private readonly ICallGateSubscriber<string, ushort, uint, int> deleteState;
+
+    public GlamourerStates(IDalamudPluginInterface pi, IPluginLog log)
+    {
+        this.log = log;
+        apiVersion = pi.GetIpcSubscriber<(int, int)>("Glamourer.ApiVersion.V2");
+        getState = pi.GetIpcSubscriber<int, uint, (int, string?)>("Glamourer.GetStateBase64");
+        applyState = pi.GetIpcSubscriber<object, int, uint, ulong, int>("Glamourer.ApplyState");
+        deleteState = pi.GetIpcSubscriber<string, ushort, uint, int>("Glamourer.DeletePlayerState");
+    }
+
+    public bool Available
+    {
+        get
+        {
+            try { return apiVersion.HasFunction && apiVersion.InvokeFunc().Item1 == ApiMajor; }
+            catch (IpcNotReadyError) { return false; }
+            catch (Exception e)
+            {
+                log.Warning(e, "Could not read Glamourer's IPC version.");
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The object's state. Glamourer makes one from the actor when it has none, so any human actor it identifies has one; an actor it can't
+    /// identify, or one that isn't human, is Nothing.
+    /// </summary>
+    public (LinkOutcome Outcome, string? State) Read(int objectIndex)
+    {
+        try
+        {
+            var (code, state) = getState.InvokeFunc(objectIndex, Key);
+            return code switch
+            {
+                Success when state is { Length: > 0 } => (new LinkOutcome(LinkStatus.Done), state),
+                Success or ActorNotFound or ActorNotHuman => (new LinkOutcome(LinkStatus.Nothing), null),
+                _ => (Outcome(code), null),
+            };
+        }
+        catch (IpcNotReadyError) { return (new LinkOutcome(LinkStatus.NotLoaded), null); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not read object {objectIndex}'s Glamourer state.");
+            return (new LinkOutcome(LinkStatus.Failed, -1), null);
+        }
+    }
+
+    public LinkOutcome Apply(int objectIndex, string state)
+    {
+        try { return Outcome(applyState.InvokeFunc(state, objectIndex, Key, ApplyFlags)); }
+        catch (IpcNotReadyError) { return new LinkOutcome(LinkStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not apply a Glamourer state to object {objectIndex}.");
+            return new LinkOutcome(LinkStatus.Failed, -1);
+        }
+    }
+
+    /// <summary>
+    /// Removes Glamourer's state of every player of the name (Glamourer ignores the world here); touches no actor. A real player nearby who
+    /// has a spawn's name ("Pose One") loses their Glamourer state too, which Glamourer then rebuilds from the game.
+    /// </summary>
+    public LinkOutcome Forget(string name)
+    {
+        try { return Outcome(deleteState.InvokeFunc(name, AnyWorld, Key)); }
+        // Glamourer keeps its states in memory only, so without it there is nothing left to drop.
+        catch (IpcNotReadyError) { return new LinkOutcome(LinkStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not drop Glamourer's state of {name}.");
+            return new LinkOutcome(LinkStatus.Failed, -1);
+        }
+    }
+
+    private static LinkOutcome Outcome(int code) => code switch
+    {
+        Success => new LinkOutcome(LinkStatus.Done),
+        NothingDone => new LinkOutcome(LinkStatus.Nothing),
+        InvalidKey => new LinkOutcome(LinkStatus.Locked, code),
+        _ => new LinkOutcome(LinkStatus.Failed, code),
+    };
+}

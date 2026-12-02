@@ -5,11 +5,13 @@ using InstantPose.Tests.Support;
 namespace InstantPose.Tests;
 
 /// <summary>
-/// The spawns' bookkeeping (<see cref="ActorSpawns"/>) on a fake game and a fake Penumbra, in the style of Instant Edit's
-/// <c>Tests/AnimationRegression/PartnerFixture.cs</c>: the frame steps, deletes of ours only, the GPose-end cleanup, a stale slot refused,
-/// the collection given and put back, an assignment left behind taken over or left to the user, its file, no Penumbra, the guard hook
-/// missing or held past GPose, the same slot and address handed out again, and the autosave marks, locks and mirror modes forgetting an
-/// actor that went.
+/// The spawns' bookkeeping (<see cref="ActorSpawns"/>) on a fake game, a fake Penumbra, a fake Glamourer and a fake Customize+, in the style
+/// of Instant Edit's <c>Tests/AnimationRegression/PartnerFixture.cs</c>: the frame steps, deletes of ours only, the GPose-end cleanup, a
+/// stale slot refused, the collection given and put back, an assignment left behind taken over or left to the user, its file, no Penumbra,
+/// the guard hook missing or held past GPose, the same slot and address handed out again, the autosave marks, locks and mirror modes
+/// forgetting an actor that went, and the source's look: applied after Ready, undone in reverse on every delete path, missing plugins,
+/// nothing to copy, a redraw during the apply or a frame after it, an actor gone with no Penumbra or game call, a clone of a clone, the copy
+/// off, refusals, a spawn tied to another object with no look call, and failed clears and undos reported.
 /// </summary>
 internal static class ActorScenarios
 {
@@ -42,6 +44,18 @@ internal static class ActorScenarios
         Scenarios.Run(LeftoverKept);
         Scenarios.Run(AssignmentsFile);
         Scenarios.Run(LocksAndMirrorsForget);
+        Scenarios.Run(LookAppliedAfterReady);
+        Scenarios.Run(LookUndoneInReverse);
+        Scenarios.Run(LookPluginsMissing);
+        Scenarios.Run(LookNothingToCopy);
+        Scenarios.Run(LookRedraw);
+        Scenarios.Run(LookActorGone);
+        Scenarios.Run(LookCloneOfOurs);
+        Scenarios.Run(LookNotCopied);
+        Scenarios.Run(LookRefused);
+        Scenarios.Run(LookParented);
+        Scenarios.Run(LookRedrawLate);
+        Scenarios.Run(LookUndoFailed);
     }
 
     private static readonly Guid Users = Guid.NewGuid();
@@ -99,6 +113,12 @@ internal static class ActorScenarios
 
         public bool IsDrawn(SpawnedActor actor) => Exists(actor) && Drawn.Contains(actor.Address);
 
+        // A redraw that builds its draw object at another address bumps the actor's generation.
+        public readonly Dictionary<nint, int> Generations = [];
+
+        public nint DrawObjectOf(SpawnedActor actor) =>
+            IsDrawn(actor) ? 0x100000 + actor.Address * 16 + Generations.GetValueOrDefault(actor.Address) : 0;
+
         public bool DrawCompanion(SpawnedActor actor)
         {
             Add($"companion {actor.ObjectIndex}");
@@ -154,9 +174,98 @@ internal static class ActorScenarios
         public static string Label(Guid? id) => id == null ? "none" : id == Users ? "Users" : id == Default ? "Default" : id == Old ? "Old" : id.ToString()!;
     }
 
-    // Every call either fake took, in order, and the assignments made, kept in memory.
+    /// <summary>Glamourer: a state per object (none means nothing to copy); the apply puts it on the object.</summary>
+    private sealed class FakeLooks(List<string> order) : ISpawnLooks
+    {
+        public readonly List<string> Calls = [];
+        public readonly Dictionary<int, string> States = [];
+        public bool Available { get; set; } = true;
+        public LinkOutcome? ReadAnswer;
+        public LinkOutcome ApplyAnswer = new(LinkStatus.Done);
+        public LinkOutcome ForgetAnswer = new(LinkStatus.Done);
+        // Runs inside the apply, as Glamourer's redraw of a body-changing state would start.
+        public Action<int>? Applying;
+
+        public (LinkOutcome Outcome, string? State) Read(int objectIndex)
+        {
+            Add($"glamourer read {objectIndex}");
+            if (ReadAnswer is { } answer)
+                return (answer, null);
+            return States.TryGetValue(objectIndex, out var state) ? (new LinkOutcome(LinkStatus.Done), state) : (new LinkOutcome(LinkStatus.Nothing), null);
+        }
+
+        public LinkOutcome Apply(int objectIndex, string state)
+        {
+            Add($"glamourer apply {objectIndex} {state}");
+            Applying?.Invoke(objectIndex);
+            if (ApplyAnswer.Status == LinkStatus.Done)
+                States[objectIndex] = state;
+            return ApplyAnswer;
+        }
+
+        public LinkOutcome Forget(string name)
+        {
+            Add($"glamourer forget {name}");
+            return ForgetAnswer;
+        }
+
+        private void Add(string call)
+        {
+            Calls.Add(call);
+            order.Add(call);
+        }
+    }
+
+    /// <summary>Customize+: an active profile per object (none means nothing to copy); temporary profiles labelled t1, t2...</summary>
+    private sealed class FakeProfiles(List<string> order) : ISpawnProfiles
+    {
+        public readonly List<string> Calls = [];
+        public readonly Dictionary<int, string> Active = [];
+        public readonly List<Guid> Made = [];
+        public bool Available { get; set; } = true;
+        public LinkOutcome? ApplyAnswer;
+        public LinkOutcome RemoveAnswer = new(LinkStatus.Done);
+        public LinkOutcome ClearAnswer = new(LinkStatus.Nothing);
+
+        public (LinkOutcome Outcome, string? Profile) Read(int objectIndex)
+        {
+            Add($"profile read {objectIndex}");
+            return Active.TryGetValue(objectIndex, out var profile) ? (new LinkOutcome(LinkStatus.Done), profile) : (new LinkOutcome(LinkStatus.Nothing), null);
+        }
+
+        public (LinkOutcome Outcome, Guid? Temporary) Apply(int objectIndex, string profile)
+        {
+            Add($"profile apply {objectIndex} {profile}");
+            if (ApplyAnswer is { } answer)
+                return (answer, null);
+            Made.Add(Guid.NewGuid());
+            return (new LinkOutcome(LinkStatus.Done), Made[^1]);
+        }
+
+        public LinkOutcome Remove(Guid temporary)
+        {
+            Add($"profile remove t{Made.IndexOf(temporary) + 1}");
+            return RemoveAnswer;
+        }
+
+        public LinkOutcome Clear(int objectIndex)
+        {
+            Add($"profile clear {objectIndex}");
+            return ClearAnswer;
+        }
+
+        private void Add(string call)
+        {
+            Calls.Add(call);
+            order.Add(call);
+        }
+    }
+
+    // Every call any fake took, in order, the assignments made, kept in memory, and the fake Glamourer and Customize+ of the last Make.
     private static List<string> order = [];
     private static SpawnAssignments store = new(null);
+    private static FakeLooks looks = new([]);
+    private static FakeProfiles profiles = new([]);
 
     private static (ActorSpawns Spawns, FakeGame Game, FakeCollections Collections, List<string> Warnings) Make()
     {
@@ -167,7 +276,29 @@ internal static class ActorScenarios
         collections.Assigned[201] = new CollectionInfo(false, Users, "Users");
         var warnings = new List<string>();
         store = new SpawnAssignments(null);
-        return (new ActorSpawns(game, collections, store, warnings.Add), game, collections, warnings);
+        looks = new FakeLooks(order);
+        profiles = new FakeProfiles(order);
+        return (new ActorSpawns(game, collections, looks, profiles, store, warnings.Add), game, collections, warnings);
+    }
+
+    /// <summary>
+    /// A game whose source has a look to copy: Glamourer has the player's state on 201, Customize+ the player's profile on object 0, which
+    /// Penumbra gives 201 the identity of (Customize+ answers none for 201 itself, measured 2026-11-21).
+    /// </summary>
+    private static (ActorSpawns Spawns, FakeGame Game, FakeCollections Collections, List<string> Warnings) MakeLooked()
+    {
+        var made = Make();
+        looks.States[201] = "G201";
+        profiles.Active[0] = "P0";
+        made.Collections.Parents[201] = 0;
+        return made;
+    }
+
+    // Past the draw, the apply and the wait for its redraw.
+    private static void Settle(ActorSpawns spawns)
+    {
+        for (var i = 0; i < 8 + ActorSpawns.RedrawFrames; i++)
+            spawns.Step();
     }
 
     static void Names()
@@ -593,6 +724,276 @@ internal static class ActorScenarios
         mirrors.ForgetActor(202);
         Assertions.Check(!locks.IsLocked(gone) && locks.IsLocked(kept) && locks.Version > version, "forget: an actor that went loses its locks, the others keep theirs");
         Assertions.Check(mirrors.Get(gone) == MirrorMode.None && mirrors.Get(kept) == MirrorMode.Copy, "forget: and its mirror modes");
+    }
+
+    static void LookAppliedAfterReady()
+    {
+        var (spawns, game, _, warnings) = MakeLooked();
+        var (spawned, _) = spawns.Clone(201, false, true);
+        Assertions.Check(order.SequenceEqual(["spawn 201 Pose One reserve=False companion=False position=True", "assign 202 Users create=True delete=True",
+                "glamourer forget Pose One", "glamourer read 201", "profile clear 202", "profile read 0"]),
+            "look: the spawn clears what its name holds, then reads the source's state and the profile of the object it takes its identity from" + Detail(order));
+        Assertions.Check(spawned is { Glamourer: false, CustomizePlus: false }, "look: nothing applied before the draw");
+        for (var i = 0; i < 3; i++)
+            spawns.Step();
+        Assertions.Check(!order.Any(call => call.Contains("apply")) && game.Calls.Contains("draw 202"), "look: drawn, the look waits for its draw object");
+        spawns.Step();
+        var draw = order.IndexOf("draw 202");
+        var state = order.IndexOf("glamourer apply 202 G201");
+        var profile = order.IndexOf("profile apply 202 P0");
+        Assertions.Check(draw >= 0 && state > draw && profile == state + 1 && spawns.Views[0] is { Stage: SpawnStage.Ready, Glamourer: true, CustomizePlus: true },
+            "look: once drawn it is Ready with the state, then the profile, applied" + Detail(order));
+        Assertions.Check(!game.Calls.Contains("clear offset 202"), "look: the offset isn't cleared in the apply's step");
+        for (var i = 0; i < ActorSpawns.RedrawFrames; i++)
+            spawns.Step();
+        Assertions.Check(!game.Calls.Contains("clear offset 202") && !spawns.Views[0].Settled,
+            "look: with the draw object from before the apply, the clear waits for a redraw that may start late");
+        spawns.Step();
+        Assertions.Check(game.Calls.Count(call => call == "clear offset 202") == 1 && spawns.Views[0].Settled && order.Last() == "clear offset 202",
+            "look: no redraw came, so the offset is cleared after the wait and it settles" + Detail(order));
+        Settle(spawns);
+        Assertions.Check(order.Count(call => call.Contains("apply")) == 2 && warnings.Count == 0 && spawns.Views[0].Notes.Count == 0,
+            "look: applied once, with no note");
+
+        var (unparented, _, collections, _) = MakeLooked();
+        collections.Available = false;
+        unparented.Clone(201, false, true);
+        Assertions.Check(profiles.Calls.SequenceEqual(["profile clear 202", "profile read 0"]),
+            "look: without Penumbra's answer the player's copy still takes the player's profile" + Detail(profiles.Calls));
+    }
+
+    static void LookUndoneInReverse()
+    {
+        string[] undo = ["profile remove t1", "glamourer forget Pose One", "assign 202 none create=False delete=True", "delete 202"];
+        foreach (var (path, delete) in new (string, Action<ActorSpawns, FakeGame>)[]
+                 {
+                     ("delete", (spawns, _) => spawns.Delete(202)),
+                     // Also GPose's end (PoseSession.OnGPoseChanged(false)) and the unload or hot reload (PoseSession.Dispose): both call this
+                     // DeleteAll, which doesn't look at GPose, so neither has a case of its own.
+                     ("delete all", (spawns, _) => spawns.DeleteAll()),
+                     // Out of GPose, the step's own sweep when that delete didn't run.
+                     ("sweep", (spawns, game) => { game.InGPose = false; spawns.Step(); }),
+                 })
+        {
+            var (spawns, game, _, warnings) = MakeLooked();
+            spawns.Clone(201, false, true);
+            Settle(spawns);
+            var before = order.Count;
+            delete(spawns, game);
+            var calls = order.Skip(before).ToArray();
+            Assertions.Check(calls.SequenceEqual(undo) && spawns.Count == 0 && warnings.Count == 0,
+                $"undo, {path}: the temporary profile, the Glamourer state, the collection assignment, then the actor" + Detail(calls));
+        }
+    }
+
+    static void LookPluginsMissing()
+    {
+        var (spawns, game, _, warnings) = MakeLooked();
+        looks.Available = false;
+        profiles.Available = false;
+        var (spawned, problem) = spawns.Clone(201, false, true);
+        Assertions.Check(problem == null && spawned!.Notes.SequenceEqual([ActorSpawns.NoGlamourer, ActorSpawns.NoCustomizePlus]),
+            "missing: without Glamourer or Customize+ it still spawns, with a note saying what it lacks");
+        Settle(spawns);
+        spawns.Delete(202);
+        Assertions.Check(looks.Calls.Count == 0 && profiles.Calls.Count == 0 && game.Calls.Contains("draw 202") && game.Calls.Contains("delete 202") &&
+                         spawns.Views.Count == 0 && warnings.Count == 2,
+            "missing: no call to either at the spawn, the steps or the delete" + Detail(order));
+
+        var (only, _, _, _) = MakeLooked();
+        profiles.Available = false;
+        only.Clone(201, false, true);
+        Settle(only);
+        Assertions.Check(only.Views[0] is { Glamourer: true, CustomizePlus: false } view && view.Notes.SequenceEqual([ActorSpawns.NoCustomizePlus]),
+            "missing: Glamourer's part still applies without Customize+");
+    }
+
+    static void LookNothingToCopy()
+    {
+        var (spawns, _, _, warnings) = Make();
+        spawns.Clone(201, false, true);
+        Settle(spawns);
+        Assertions.Check(spawns.Views[0] is { Settled: true, Glamourer: false, CustomizePlus: false, Notes.Count: 0 } && warnings.Count == 0,
+            "nothing: a source with no state or profile spawns with no note");
+        spawns.Delete(202);
+        Assertions.Check(looks.Calls.SequenceEqual(["glamourer forget Pose One", "glamourer read 201"]) &&
+                         profiles.Calls.SequenceEqual(["profile clear 202", "profile read 201"]),
+            "nothing: nothing applied and nothing undone, only the name cleared and the source read" + Detail(order));
+    }
+
+    static void LookRedraw()
+    {
+        var (spawns, game, _, _) = MakeLooked();
+        var address = FakeGame.AddressOf(2);
+        // A body-changing state: Glamourer redraws the actor, which has no draw object for a while.
+        looks.Applying = _ => game.Drawn.Remove(address);
+        spawns.Clone(201, false, true);
+        for (var i = 0; i < 4; i++)
+            spawns.Step();
+        Assertions.Check(order.Contains("glamourer apply 202 G201") && !game.IsDrawn(spawns.Views[0].Actor), "redraw: the apply starts a redraw");
+        for (var i = 0; i < 5; i++)
+            spawns.Step();
+        Assertions.Check(!game.Calls.Contains("clear offset 202") && spawns.Views[0] is { Stage: SpawnStage.Ready, Settled: false, CustomizePlus: true },
+            "redraw: while it has no draw object the offset clear waits and it isn't settled");
+        game.Drawn.Add(address);
+        spawns.Step();
+        Assertions.Check(game.Calls.Count(call => call == "clear offset 202") == 1 && spawns.Views[0].Settled && game.Calls.Count(call => call == "draw 202") == 1,
+            "redraw: drawn again, the offset is cleared once and it settles; Instant Pose doesn't draw it again itself");
+
+        var (stuck, gameTwo, _, _) = MakeLooked();
+        looks.Applying = _ => gameTwo.Drawn.Remove(FakeGame.AddressOf(2));
+        stuck.Clone(201, false, true);
+        for (var i = 0; i < 4 + ActorSpawns.DrawFrames; i++)
+            stuck.Step();
+        Assertions.Check(!gameTwo.Calls.Contains("clear offset 202"), "redraw: not cleared while the wait lasts");
+        stuck.Step();
+        Assertions.Check(gameTwo.Calls.Contains("clear offset 202") && stuck.Views[0].Settled && stuck.Views[0].Notes.Any(note => note.Contains("clear its draw offset")),
+            "redraw: never drawn again, the offset is cleared after the wait, with a note");
+    }
+
+    static void LookActorGone()
+    {
+        var (spawns, _, _, warnings) = MakeLooked();
+        spawns.Clone(201, false, true);
+        Settle(spawns);
+        var before = order.Count;
+        spawns.ActorGone(202);
+        Assertions.Check(spawns.Count == 0 && order.Skip(before).SequenceEqual(["profile remove t1", "glamourer forget Pose One"]),
+            "gone: an actor the tracker dropped is forgotten, its profile removed by id and its state by name, with no Penumbra or game call" +
+            Detail(order.Skip(before)));
+        Assertions.Check(warnings.Count == 1 && warnings[0].Contains("Penumbra keeps its collection assignment"), "gone: the assignment left on its name is reported");
+        before = order.Count;
+        // Its slot still holds an actor, so the respawn lands at 203 under the same name.
+        spawns.Clone(201, false, true);
+        var calls = order.Skip(before).ToArray();
+        Assertions.Check(calls.Contains("glamourer forget Pose One") && calls.Contains("profile clear 203") &&
+                         Array.IndexOf(calls, "glamourer forget Pose One") < Array.IndexOf(calls, "glamourer read 201"),
+            "gone: the next spawn of the name clears what Glamourer and Customize+ kept for it before reading" + Detail(calls));
+    }
+
+    static void LookCloneOfOurs()
+    {
+        var (spawns, game, _, _) = MakeLooked();
+        spawns.Clone(201, false, true);
+        Settle(spawns);
+        game.Sources[202] = new SpawnSource("Pose One", false);
+        spawns.Clone(202, false, true);
+        Settle(spawns);
+        Assertions.Check(order.Contains("glamourer read 202") && !order.Contains("profile read 202") && order.Contains("profile apply 203 P0") &&
+                         order.Contains("glamourer apply 203 G201") && spawns.Views[1] is { Glamourer: true, CustomizePlus: true },
+            "clone of ours: Glamourer's state is read from it, the profile it wears comes from the spawn, as Customize+ returns no temporary profile" +
+            Detail(order));
+        spawns.DeleteAll();
+        Assertions.Check(order.IndexOf("profile remove t2") < order.IndexOf("delete 203") && order.IndexOf("delete 203") < order.IndexOf("profile remove t1"),
+            "clone of ours: delete all undoes the newest first" + Detail(order));
+    }
+
+    static void LookNotCopied()
+    {
+        var (spawns, _, _, _) = MakeLooked();
+        var (spawned, _) = spawns.Clone(201, false, true, copyLook: false);
+        Settle(spawns);
+        spawns.Delete(202);
+        Assertions.Check(looks.Calls.SequenceEqual(["glamourer forget Pose One"]) && profiles.Calls.SequenceEqual(["profile clear 202"]) && spawned!.Notes.Count == 0,
+            "copy off: only the name is cleared, nothing read, applied or undone" + Detail(order));
+
+        var (missing, _, _, _) = Make();
+        looks.Available = false;
+        profiles.Available = false;
+        Assertions.Check(missing.Clone(201, false, true, copyLook: false).Spawned!.Notes.Count == 0, "copy off: missing plugins need no note");
+    }
+
+    static void LookRefused()
+    {
+        var (spawns, _, _, _) = MakeLooked();
+        looks.ReadAnswer = new LinkOutcome(LinkStatus.Locked, 6);
+        var (spawned, _) = spawns.Clone(201, false, true);
+        Assertions.Check(spawned!.Notes.Any(note => note.Contains("locks the source's Glamourer state")), "refused: a source locked by another plugin is said");
+        Settle(spawns);
+        Assertions.Check(!looks.Calls.Any(call => call.StartsWith("glamourer apply")) && spawns.Views[0] is { Glamourer: false, CustomizePlus: true },
+            "refused: no state to apply, the profile still is");
+
+        var (failed, _, _, _) = MakeLooked();
+        looks.ApplyAnswer = new LinkOutcome(LinkStatus.Failed, 7);
+        profiles.ApplyAnswer = new LinkOutcome(LinkStatus.Failed, 2);
+        failed.Clone(201, false, true);
+        Settle(failed);
+        var before = order.Count;
+        failed.Delete(202);
+        Assertions.Check(failed.Count == 0 && order.Skip(before).SequenceEqual(["assign 202 none create=False delete=True", "delete 202"]),
+            "refused: an apply either plugin refused is noted and has nothing to undo" + Detail(order.Skip(before)));
+    }
+
+    static void LookParented()
+    {
+        var (spawns, game, collections, _) = MakeLooked();
+        collections.Parents[202] = 201;
+        var (spawned, _) = spawns.Clone(201, false, true);
+        Settle(spawns);
+        spawns.Delete(202);
+        Assertions.Check(looks.Calls.Count == 0 && profiles.Calls.Count == 0 && game.Calls.Contains("delete 202") && spawns.Count == 0,
+            "parented: a spawn Penumbra ties to another object makes no Glamourer or Customize+ call, at the spawn or the delete" + Detail(order));
+        Assertions.Check(spawned!.Notes.Any(note => note.Contains("weren't copied")), "parented: the look not copied is said");
+
+        var (off, _, offCollections, _) = MakeLooked();
+        offCollections.Parents[202] = 201;
+        var (plain, _) = off.Clone(201, false, true, copyLook: false);
+        Assertions.Check(looks.Calls.Count == 0 && profiles.Calls.Count == 0 && !plain!.Notes.Any(note => note.Contains("weren't copied")),
+            "parented: with the copy off it needs no note either");
+    }
+
+    static void LookRedrawLate()
+    {
+        var (spawns, game, _, warnings) = MakeLooked();
+        var address = FakeGame.AddressOf(2);
+        spawns.Clone(201, false, true);
+        for (var i = 0; i < 4; i++)
+            spawns.Step();
+        Assertions.Check(order.Contains("glamourer apply 202 G201") && game.IsDrawn(spawns.Views[0].Actor), "late redraw: applied, the old draw object still there");
+        spawns.Step();
+        Assertions.Check(!game.Calls.Contains("clear offset 202"), "late redraw: the old draw object doesn't clear the offset");
+        game.Drawn.Remove(address);
+        spawns.Step();
+        Assertions.Check(!game.Calls.Contains("clear offset 202"), "late redraw: the redraw starts a frame after the apply, and the clear waits");
+        game.Generations[address] = 1;
+        game.Drawn.Add(address);
+        spawns.Step();
+        Assertions.Check(game.Calls.Count(call => call == "clear offset 202") == 1 && spawns.Views[0] is { Settled: true, Notes.Count: 0 } && warnings.Count == 0,
+            "late redraw: the new draw object clears the offset once, before the wait for a redraw ends, with no note");
+
+        var (moved, movedGame, _, _) = MakeLooked();
+        moved.Clone(201, false, true);
+        for (var i = 0; i < 5; i++)
+            moved.Step();
+        Assertions.Check(!movedGame.Calls.Contains("clear offset 202"), "late redraw: not cleared on the old draw object");
+        movedGame.Generations[address] = 1;
+        moved.Step();
+        Assertions.Check(movedGame.Calls.Count(call => call == "clear offset 202") == 1 && moved.Views[0].Settled,
+            "late redraw: a draw object at another address with no gap between also clears it");
+    }
+
+    static void LookUndoFailed()
+    {
+        var (spawns, game, _, warnings) = MakeLooked();
+        looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 5);
+        profiles.ClearAnswer = new LinkOutcome(LinkStatus.Failed, 4);
+        var (spawned, problem) = spawns.Clone(201, false, true);
+        Assertions.Check(problem == null && warnings.Count == 2 &&
+                         warnings.Any(warning => warning.Contains("Glamourer couldn't drop the state left on its name")) &&
+                         warnings.Any(warning => warning.Contains("Customize+ couldn't remove the temporary profile left on its name")),
+            "undo failed: a clear before the draw that fails is reported and the spawn goes on" + Detail(warnings));
+        Settle(spawns);
+        Assertions.Check(spawns.Views[0] is { Glamourer: true, CustomizePlus: true }, "undo failed: the look still applies");
+        profiles.RemoveAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+        spawns.Delete(202);
+        Assertions.Check(warnings.Count == 4 &&
+                         warnings.Any(warning => warning.Contains("Customize+ couldn't remove its temporary profile")) &&
+                         warnings.Any(warning => warning.Contains("Glamourer couldn't drop its state")),
+            "undo failed: a profile removal or state drop that fails at the delete is reported" + Detail(warnings));
+        Assertions.Check(spawns.Count == 0 && order.Skip(order.IndexOf("profile remove t1")).SequenceEqual(
+                             ["profile remove t1", "glamourer forget Pose One", "assign 202 none create=False delete=True", "delete 202"]) &&
+                         !game.Exists(spawned!.Actor),
+            "undo failed: the collection is still put back and the actor deleted" + Detail(order));
     }
 
     private static string Detail(IEnumerable<string> calls) => $" ({string.Join(" | ", calls)})";

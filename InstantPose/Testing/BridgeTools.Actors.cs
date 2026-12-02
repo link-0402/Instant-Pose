@@ -28,8 +28,9 @@ internal sealed partial class BridgeTools
                 var source = Int(arguments, "source") ?? GPoseIndices.First;
                 var reserve = Bool(arguments, "reserve_companion");
                 var copyPosition = Bool(arguments, "copy_position");
+                var copyLook = arguments["copy_look"] is not JsonValue lookValue || !lookValue.TryGetValue<bool>(out var lookFlag) || lookFlag;
                 var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
-                var (spawned, problem) = OnFramework(() => session.Spawns.Clone(source, reserve, copyPosition));
+                var (spawned, problem) = OnFramework(() => session.Spawns.Clone(source, reserve, copyPosition, copyLook));
                 if (spawned is not { } made)
                     throw new ArgumentException(problem);
                 var started = DateTime.UtcNow;
@@ -158,6 +159,8 @@ internal sealed partial class BridgeTools
                 ["problem"] = session.Spawner.GuardProblem,
             },
             ["penumbra"] = penumbra,
+            ["glamourer"] = session.Looks.Available,
+            ["customizePlus"] = session.Profiles.Available,
             // The names whose Penumbra assignment a spawn of ours made and hasn't undone (live spawns' and ones left behind).
             ["ownedAssignments"] = new JsonArray([.. session.Assignments.Names.Select(name => (JsonNode)name)]),
             ["posing"] = editor.ActorIndex,
@@ -200,6 +203,9 @@ internal sealed partial class BridgeTools
         ["settled"] = view.Settled,
         ["tracked"] = session.Tracker.Find(view.Actor.ObjectIndex) is { } actor && actor.Address == view.Actor.Address,
         ["collection"] = view.Collection,
+        // The source's Glamourer state, and its Customize+ profile as a temporary one, are on the spawn now.
+        ["glamourer"] = view.Glamourer,
+        ["customizePlus"] = view.CustomizePlus,
         ["notes"] = new JsonArray([.. view.Notes.Select(note => (JsonNode)note)]),
     };
 

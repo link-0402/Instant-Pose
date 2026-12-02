@@ -38,8 +38,10 @@ internal sealed class PoseSession : IDisposable
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, hooks, log);
             Collections = new PenumbraCollections(pluginInterface, log);
+            Looks = new GlamourerStates(pluginInterface, log);
+            Profiles = new CustomizePlusProfiles(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
-            Spawns = new ActorSpawns(Spawner, Collections, Assignments, message => log.Warning(message));
+            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message));
             Actions = new ActorActions(Tracker, log);
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook];
@@ -91,6 +93,12 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>Penumbra's collection calls for the spawns.</summary>
     public PenumbraCollections Collections { get; } = null!;
+
+    /// <summary>Glamourer's state calls for the spawns.</summary>
+    public GlamourerStates Looks { get; } = null!;
+
+    /// <summary>Customize+'s profile calls for the spawns.</summary>
+    public CustomizePlusProfiles Profiles { get; } = null!;
 
     /// <summary>The Penumbra assignments our spawns made and haven't undone yet, kept in their own file. Framework thread only.</summary>
     public SpawnAssignments Assignments { get; } = null!;
