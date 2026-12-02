@@ -16,7 +16,8 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
 /// <summary>
 /// The actor list's actions, shared by the posing window's Actors tab and the Bridge tool: the rows (the player's copy, our spawns with their
 /// companions, every other tracked actor marked not ours), rename (the list's name only, Brio's design), hide and show, Move to you, Move to
-/// camera, clone and delete (ours only), each on any row the rules allow (<see cref="ActorRules"/>); and the GPose target sync, Brio's
+/// camera, clone and delete (ours only), each on any row the rules allow (<see cref="ActorRules"/>); the partner presets spawned, saved and
+/// deleted (<see cref="PartnerPresetStore"/>, <see cref="ActorSpawns.SpawnPreset"/>); and the GPose target sync, Brio's
 /// <c>Game/Core/TargetService.cs</c> (GPL-3.0) with its two settings (<c>Config/PosingConfiguration.cs</c>), run once a tick
 /// (<see cref="TargetSync"/>). Framework thread only.
 /// </summary>
@@ -172,6 +173,36 @@ internal sealed class ActorRoster : IDisposable
 
     /// <summary>Deletes one of our spawns; any other actor is refused. Why not, or null.</summary>
     public string? Delete(int objectIndex) => Find(objectIndex, ActorAction.Delete, out _) ?? session.Spawns.Delete(objectIndex);
+
+    /// <summary>Spawns the preset with the New actor's options. The spawn isn't picked and doesn't become the GPose target.</summary>
+    public (SpawnView? Spawned, string? Problem) SpawnPreset(Guid id) =>
+        session.Presets.Find(id) is { } preset ? session.Spawns.SpawnPreset(preset, ReserveCompanion, CopyPosition) : (null, "There is no such preset.");
+
+    /// <summary>
+    /// Keeps the preset (a new one or an edit of one by its id), saved with <paramref name="persist"/>, else in the Bridge tool's unsaved copy.
+    /// Its live spawn keeps the look it spawned with. Why not, or null.
+    /// </summary>
+    public string? SavePreset(PartnerPreset preset, bool persist = true) =>
+        session.Presets.Save(preset, session.Spawner.PlayerName, out var error, persist) ? null : error;
+
+    /// <summary>
+    /// Deletes the preset, its live spawn first (Instant Edit's <c>PartnerService.Delete</c>). An unsaved delete of a saved preset (a Bridge
+    /// test's) leaves its spawn, which the release wouldn't bring back. False when there was no such preset.
+    /// </summary>
+    public bool DeletePreset(Guid id, bool persist = true)
+    {
+        if (session.Presets.Find(id) == null)
+            return false;
+        if ((persist || session.Presets.SavedPreset(id) == null) && session.Spawns.PresetSpawn(id) is { } spawned)
+            session.Spawns.Delete(spawned.Actor.ObjectIndex);
+        return session.Presets.Delete(id, persist);
+    }
+
+    /// <summary>Adds Instant Edit's partner presets whose Id and name are free here, and saves them (<see cref="PartnerPresetStore.Import"/>).</summary>
+    public (int Imported, IReadOnlyList<string> Skipped, string? Problem) ImportFromInstantEdit() =>
+        session.Presets.InstantEditPath is { } file
+            ? session.Presets.Import(file, session.Spawner.PlayerName)
+            : (0, [], "Instant Pose has no config folder to find Instant Edit's beside.");
 
     /// <summary>Clones every picked actor with the New actor's options: how many, and the first problem.</summary>
     public (int Done, string? Problem) ClonePicked()

@@ -11,7 +11,9 @@ namespace InstantPose.Game;
 /// edit it, and dropped by name at the delete (<c>DeletePlayerState</c>). Glamourer keys a state by the actor's identity, which for a spawn
 /// that is its own Penumbra parent is a player: its name and home world. The state outlives the actor in Glamourer's memory and is put on
 /// the next actor of that identity when it is drawn, so it is dropped rather than reverted. The copy, a state read and applied without a
-/// lock so the user can still edit it, is Ktisis's <c>Interop/Ipc/GlamourerIpcProvider.cs</c> (<c>CopyState</c>, GPL-3.0). Gates and
+/// lock so the user can still edit it, is Ktisis's <c>Interop/Ipc/GlamourerIpcProvider.cs</c> (<c>CopyState</c>, GPL-3.0). A preset's
+/// design, Instant Edit's <c>Services/GlamourerIpc.cs</c>: the designs listed (<c>GetDesignList.V2</c>) and one put on an object by its id
+/// without the Lock flag (<c>ApplyDesign</c>), dropped by name at the delete as a state is. Gates and
 /// argument types as Glamourer.Api 2.8.2 declares them. Nothing throws: without Glamourer each call answers NotLoaded, and any other error is logged and reported as a failure.
 /// Framework thread only.
 /// </summary>
@@ -28,13 +30,15 @@ internal sealed class GlamourerStates : ISpawnLooks
     private const ushort AnyWorld = ushort.MaxValue;
 
     // GlamourerApiEc.
-    private const int Success = 0, NothingDone = 1, ActorNotFound = 2, ActorNotHuman = 3, InvalidKey = 6;
+    private const int Success = 0, NothingDone = 1, ActorNotFound = 2, ActorNotHuman = 3, DesignNotFound = 4, InvalidKey = 6;
 
     private readonly IPluginLog log;
     private readonly ICallGateSubscriber<(int, int)> apiVersion;
     private readonly ICallGateSubscriber<int, uint, (int, string?)> getState;
     private readonly ICallGateSubscriber<object, int, uint, ulong, int> applyState;
     private readonly ICallGateSubscriber<string, ushort, uint, int> deleteState;
+    private readonly ICallGateSubscriber<Dictionary<Guid, string>> designList;
+    private readonly ICallGateSubscriber<Guid, int, uint, ulong, int> applyDesign;
 
     public GlamourerStates(IDalamudPluginInterface pi, IPluginLog log)
     {
@@ -43,6 +47,8 @@ internal sealed class GlamourerStates : ISpawnLooks
         getState = pi.GetIpcSubscriber<int, uint, (int, string?)>("Glamourer.GetStateBase64");
         applyState = pi.GetIpcSubscriber<object, int, uint, ulong, int>("Glamourer.ApplyState");
         deleteState = pi.GetIpcSubscriber<string, ushort, uint, int>("Glamourer.DeletePlayerState");
+        designList = pi.GetIpcSubscriber<Dictionary<Guid, string>>("Glamourer.GetDesignList.V2");
+        applyDesign = pi.GetIpcSubscriber<Guid, int, uint, ulong, int>("Glamourer.ApplyDesign");
     }
 
     public bool Available
@@ -90,6 +96,40 @@ internal sealed class GlamourerStates : ISpawnLooks
         catch (Exception e)
         {
             log.Warning(e, $"Could not apply a Glamourer state to object {objectIndex}.");
+            return new LinkOutcome(LinkStatus.Failed, -1);
+        }
+    }
+
+    /// <summary>The saved designs, by name; empty without Glamourer.</summary>
+    public IReadOnlyList<PartnerLink> Designs()
+    {
+        if (!Available)
+            return [];
+        try { return [.. designList.InvokeFunc().Select(pair => new PartnerLink(pair.Key, pair.Value)).OrderBy(link => link.Name, StringComparer.OrdinalIgnoreCase)]; }
+        catch (IpcNotReadyError) { return []; }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not list Glamourer's designs.");
+            return [];
+        }
+    }
+
+    /// <summary>Applies the design without locking it. Nothing done counts as applied, as Instant Edit's <c>GlamourerIpc.Outcome</c> has it.</summary>
+    public LinkOutcome ApplyDesign(int objectIndex, Guid design)
+    {
+        try
+        {
+            return applyDesign.InvokeFunc(design, objectIndex, Key, ApplyFlags) switch
+            {
+                NothingDone => new LinkOutcome(LinkStatus.Done),
+                DesignNotFound => new LinkOutcome(LinkStatus.Missing, DesignNotFound),
+                var code => Outcome(code),
+            };
+        }
+        catch (IpcNotReadyError) { return new LinkOutcome(LinkStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not apply a Glamourer design to object {objectIndex}.");
             return new LinkOutcome(LinkStatus.Failed, -1);
         }
     }

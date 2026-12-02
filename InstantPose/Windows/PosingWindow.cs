@@ -55,6 +55,8 @@ internal sealed class PosingWindow : ToolWindow
     private string renameText = string.Empty;
     private bool confirmDeleteAll;
     private string? actorsProblem;
+    // The Actors tab's presets under the list.
+    private readonly PresetPanel presets;
 
     // The shown tree, made again when the body's partials change.
     private Skeleton? treeModel;
@@ -124,6 +126,7 @@ internal sealed class PosingWindow : ToolWindow
     {
         this.keys = keys;
         this.textures = textures;
+        presets = new PresetPanel(CloseOnEscape);
         Size = new Vector2(640, 660);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
@@ -1182,7 +1185,7 @@ internal sealed class PosingWindow : ToolWindow
     /// actors): New actor, a copy of your character, with its options; the picked rows cloned or deleted together; Delete all spawned after
     /// a Yes; then a row per tracked actor, you first, our spawns with their companions, every other actor marked not ours. A click poses the
     /// row's actor, Ctrl or Shift picks rows. Each row hides or shows, renames in this list, moves to you or under the camera, clones, and,
-    /// ours only, deletes.
+    /// ours only, deletes. The presets come under the list (<see cref="PresetPanel"/>), and outside GPose too.
     /// </summary>
     private void DrawActors(PoseEditor editor)
     {
@@ -1194,6 +1197,8 @@ internal sealed class PosingWindow : ToolWindow
         if (!session.GPose.IsGPosing)
         {
             Ui.EmptyState(FontAwesomeIcon.Camera, "Not in GPose", "Enter GPose to spawn and manage actors.");
+            // Presets can be made and edited anywhere; they spawn only in GPose.
+            presets.Draw(session, roster);
             return;
         }
         var rows = roster.Rows();
@@ -1257,6 +1262,14 @@ internal sealed class PosingWindow : ToolWindow
             Ui.Banner("actors-problem", Severity.Warning, actorsProblem);
         Ui.HintWrapped("Click an actor to pose it. Ctrl+click or Shift+click picks several to clone or delete.");
 
+        DrawActorTable(editor, roster, rows);
+        ImGui.Spacing();
+        presets.Draw(session, roster);
+    }
+
+    /// <summary>A row per tracked actor: its name, whose it is (and whether it is the GPose target), its buttons.</summary>
+    private void DrawActorTable(PoseEditor editor, ActorRoster roster, List<ActorRow> rows)
+    {
         if (!ImGui.BeginTable("actor-list", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
             return;
         ImGui.TableSetupColumn("Actor", ImGuiTableColumnFlags.WidthStretch);
@@ -1302,6 +1315,8 @@ internal sealed class PosingWindow : ToolWindow
             tip += "\nRenamed in this list only; the game keeps its own name.";
         if (row.Spawn is { } spawn)
         {
+            if (spawn.Preset != null)
+                tip += editor.Session.Presets.Find(spawn.Preset.Value) is { } preset ? $"\nFrom the preset {preset.Name}" : "\nFrom a preset since deleted";
             if (spawn.Collection != null)
                 tip += $"\nPenumbra collection: {spawn.Collection}";
             foreach (var note in spawn.Notes)

@@ -77,6 +77,7 @@ internal static class ActorScenarios
         public readonly HashSet<string> Taken = new(StringComparer.OrdinalIgnoreCase) { "Player One", "Brio One" };
         public bool InGPose { get; set; } = true;
         public string? GuardProblem { get; set; }
+        public string? PlayerName => "Player One";
         public bool ReadyAtOnce = true;
         public bool CompanionReady = true;
         // What ActorSpawns last said: a spawn of ours lives, so the guard keeps skipping.
@@ -209,6 +210,13 @@ internal static class ActorScenarios
             return ForgetAnswer;
         }
 
+        // Presets: PresetScenarios.
+        public LinkOutcome ApplyDesign(int objectIndex, Guid design)
+        {
+            Add($"glamourer design {objectIndex}");
+            return ApplyAnswer;
+        }
+
         private void Add(string call)
         {
             Calls.Add(call);
@@ -252,6 +260,13 @@ internal static class ActorScenarios
         {
             Add($"profile clear {objectIndex}");
             return ClearAnswer;
+        }
+
+        // Presets: PresetScenarios.
+        public (LinkOutcome Outcome, string? Profile) ReadProfile(Guid profile)
+        {
+            Add("profile read by id");
+            return (new LinkOutcome(LinkStatus.Missing), null);
         }
 
         private void Add(string call)

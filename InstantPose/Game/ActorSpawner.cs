@@ -54,6 +54,8 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         return character == null ? null : new SpawnSource(tracker.Find(objectIndex)!.Name, HasCompanion(character));
     }
 
+    public string? PlayerName => objects.LocalPlayer?.Name.TextValue;
+
     public bool NameTaken(string name) =>
         string.Equals(objects.LocalPlayer?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase) ||
         tracker.Actors.Any(actor => string.Equals(actor.Name, name, StringComparison.OrdinalIgnoreCase));

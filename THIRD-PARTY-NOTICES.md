@@ -290,6 +290,19 @@ answers mean), `Services/CustomizePlusProfiles.cs` (the IPC version check, a pro
 the undo in reverse, profile, look, collection, then the delete), in `InstantPose/Game/GlamourerStates.cs`,
 `InstantPose/Game/CustomizePlusProfiles.cs` and `InstantPose/Game/ActorSpawns.cs`.
 
+From Instant Edit revision `a8efa893`, the partner presets: `Services/Actors/PartnerPreset.cs` (`PartnerLink`, `PartnerPreset` and
+`PartnerNames`, with the names kept for new actors and clones added) and `Services/Actors/PartnerPresetStore.cs` (the presets, their read
+with the .bak of a file that didn't read whole; without the owned assignments, which `SpawnAssignments` keeps, with Instant Pose's atomic
+writer and an unsaved copy for the Bridge tool), in `InstantPose/Game/PartnerPresets.cs`; `Services/Actors/PartnerService.cs` (`Spawn`: the
+name checks, the parent check that refuses a spawn Penumbra treats as you, the preset's collection; `ApplyLinks`: the design, then the
+profile, once drawn), in `InstantPose/Game/ActorSpawns.cs`; `Services/GlamourerIpc.cs` (`GetDesignList.V2`, `ApplyDesign` without the
+Lock flag, a design not found), `Services/CustomizePlusProfiles.cs` (`GetList`, a profile read by its id to put on as a temporary one) and
+`Services/Actors/PartnerCollections.cs` (`List`, Penumbra's collections), in `InstantPose/Game/GlamourerStates.cs`,
+`InstantPose/Game/CustomizePlusProfiles.cs` and `InstantPose/Game/PenumbraCollections.cs`; the + popup's presets, editor and pickers of
+`Ui/Timeline/ActorList.cs` (`DrawSpawnPopup`, `Edit`, `Picker`, `Link`, `ReadLists`), in `InstantPose/Windows/PresetPanel.cs`; and
+`Tests/AnimationRegression/PartnerFixture.cs` (the name, problem and store cases and the spawn and despawn sequences, without the
+recording and placement ones), in `InstantPose.Tests/PresetScenarios.cs`.
+
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
 `73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` (the dots and the gizmo)

@@ -41,7 +41,8 @@ internal sealed class PoseSession : IDisposable
             Looks = new GlamourerStates(pluginInterface, log);
             Profiles = new CustomizePlusProfiles(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
-            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message));
+            Presets = new PartnerPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses);
             Actions = new ActorActions(Tracker, log);
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook];
@@ -102,6 +103,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The Penumbra assignments our spawns made and haven't undone yet, kept in their own file. Framework thread only.</summary>
     public SpawnAssignments Assignments { get; } = null!;
+
+    /// <summary>The partner presets, kept in their own file. Framework thread only.</summary>
+    public PartnerPresetStore Presets { get; } = null!;
 
     /// <summary>The actors Instant Pose spawned, the only ones it ever deletes. Framework thread only.</summary>
     public ActorSpawns Spawns { get; } = null!;

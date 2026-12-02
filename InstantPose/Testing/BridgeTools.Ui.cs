@@ -357,7 +357,7 @@ internal sealed partial class BridgeTools
                 import.DropUnsaved();
                 browser.Library.DropUnsaved();
                 return (released ? "Settings released: the user's are back in memory, nothing was saved." : "The settings weren't held.") +
-                       " The importer's and the library's unsaved changes were dropped.";
+                       " The importer's, the library's and the presets' unsaved changes were dropped.";
             }
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");

@@ -7,8 +7,9 @@ namespace InstantPose.Testing;
 /// <summary>
 /// The actors tool: the tracked GPose actors with which of them Instant Pose spawned, a clone of one spawned (waiting for it to be drawn),
 /// and our spawns deleted, one or all. Another tool's actor is never deleted. The actor list's row actions through the same
-/// <see cref="ActorRoster"/> the Actors tab uses: pick the actor to pose, rename, hide and show, Move to you, Move to camera; and the GPose
-/// target sync's two settings.
+/// <see cref="ActorRoster"/> the Actors tab uses: pick the actor to pose, rename, hide and show, Move to you, Move to camera; the GPose
+/// target sync's two settings; and the partner presets: listed, made, changed and deleted only in the store's unsaved copy (dropped by
+/// release_settings), and spawned.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -31,25 +32,51 @@ internal sealed partial class BridgeTools
                 var copyLook = arguments["copy_look"] is not JsonValue lookValue || !lookValue.TryGetValue<bool>(out var lookFlag) || lookFlag;
                 var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
                 var (spawned, problem) = OnFramework(() => session.Spawns.Clone(source, reserve, copyPosition, copyLook));
-                if (spawned is not { } made)
-                    throw new ArgumentException(problem);
-                var started = DateTime.UtcNow;
-                var view = made;
-                while (wait && !view.Settled && DateTime.UtcNow - started < SpawnWait)
+                return Settled(spawned ?? throw new ArgumentException(problem), wait);
+            }
+            case "presets":
+            {
+                var lists = Bool(arguments, "lists");
+                return OnFramework(() => PresetsNode(lists));
+            }
+            case "preset_save":
+                return OnFramework(() =>
                 {
-                    Thread.Sleep(50);
-                    if (OnFramework(() => session.Spawns.Views.FirstOrDefault(other => other.Actor == made.Actor)) is not { } now)
-                        throw new ArgumentException($"The spawn at object {made.Actor.ObjectIndex} went before it settled.");
-                    view = now;
-                }
-                return OnFramework(() => new JsonObject
-                {
-                    ["message"] = view.Settled ? $"Spawned {view.Name} at object {view.Actor.ObjectIndex}." :
-                        $"Spawned {view.Name} at object {view.Actor.ObjectIndex}; {(wait ? "not settled in time" : "not waited for")}.",
-                    ["waitedMs"] = (int)(DateTime.UtcNow - started).TotalMilliseconds,
-                    ["spawned"] = SpawnNode(view),
-                    ["list"] = ActorList(),
+                    var old = String(arguments, "id") is { } id ? FindPreset(id) : null;
+                    var preset = new PartnerPreset(old?.Id ?? Guid.NewGuid(), String(arguments, "name") ?? old?.Name ?? throw new ArgumentException("Give the preset's name."),
+                        LinkArgument(arguments, "collection", session.Collections.List(), "Penumbra collection", old?.Collection),
+                        LinkArgument(arguments, "design", session.Looks.Designs(), "Glamourer design", old?.Design),
+                        LinkArgument(arguments, "profile", session.Profiles.List(), "Customize+ profile", old?.Profile));
+                    // Never saved: the store's unsaved copy, dropped by release_settings.
+                    if (roster.SavePreset(preset, persist: false) is { } why)
+                        throw new ArgumentException(why);
+                    return new JsonObject
+                    {
+                        ["message"] = $"{(old == null ? "Made" : "Changed")} the preset {preset.Name.Trim()}, not saved.",
+                        ["preset"] = PresetNode(session.Presets.Find(preset.Id)!),
+                        ["presets"] = PresetsNode(false),
+                    };
                 });
+            case "preset_delete":
+                return OnFramework(() =>
+                {
+                    var preset = FindPreset(String(arguments, "id") ?? String(arguments, "name") ?? throw new ArgumentException("Give the preset's id or name."));
+                    roster.DeletePreset(preset.Id, persist: false);
+                    return new JsonObject
+                    {
+                        ["message"] = $"Deleted the preset {preset.Name}, not saved.",
+                        ["presets"] = PresetsNode(false),
+                        ["list"] = ActorList(),
+                    };
+                });
+            case "preset_spawn":
+            {
+                var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
+                var reserve = Bool(arguments, "reserve_companion");
+                var copyPosition = Bool(arguments, "copy_position");
+                var key = String(arguments, "id") ?? String(arguments, "name") ?? throw new ArgumentException("Give the preset's id or name.");
+                var (spawned, problem) = OnFramework(() => session.Spawns.SpawnPreset(FindPreset(key), reserve, copyPosition));
+                return Settled(spawned ?? throw new ArgumentException(problem), wait);
             }
             case "delete":
             {
@@ -131,6 +158,95 @@ internal sealed partial class BridgeTools
         }
     }
 
+    /// <summary>Waits for a spawn to settle, up to <see cref="SpawnWait"/> unless <paramref name="wait"/> is false; the reply with the spawn and the list.</summary>
+    private JsonNode Settled(SpawnView made, bool wait)
+    {
+        var started = DateTime.UtcNow;
+        var view = made;
+        while (wait && !view.Settled && DateTime.UtcNow - started < SpawnWait)
+        {
+            Thread.Sleep(50);
+            if (OnFramework(() => session.Spawns.Views.FirstOrDefault(other => other.Actor == made.Actor)) is not { } now)
+                throw new ArgumentException($"The spawn at object {made.Actor.ObjectIndex} went before it settled.");
+            view = now;
+        }
+        return OnFramework(() => new JsonObject
+        {
+            ["message"] = view.Settled ? $"Spawned {view.Name} at object {view.Actor.ObjectIndex}." :
+                $"Spawned {view.Name} at object {view.Actor.ObjectIndex}; {(wait ? "not settled in time" : "not waited for")}.",
+            ["waitedMs"] = (int)(DateTime.UtcNow - started).TotalMilliseconds,
+            ["spawned"] = SpawnNode(view),
+            ["list"] = ActorList(),
+        });
+    }
+
+    /// <summary>The preset with this id, or else this name (case ignored). Framework thread.</summary>
+    private PartnerPreset FindPreset(string key) =>
+        (Guid.TryParse(key, out var id) ? session.Presets.Find(id) : session.Presets.Find(key)) ?? throw new ArgumentException($"There is no preset '{key}'.");
+
+    /// <summary>
+    /// A preset link from the arguments: missing keeps <paramref name="kept"/>, null or empty is none, a string is looked up by id or name
+    /// (case ignored) in the plugin's list, and an object {id, name} is taken as given, so a test can link something the plugin doesn't have.
+    /// </summary>
+    private static PartnerLink? LinkArgument(JsonObject arguments, string key, IReadOnlyList<PartnerLink> list, string what, PartnerLink? kept)
+    {
+        if (!arguments.TryGetPropertyValue(key, out var node))
+            return kept;
+        switch (node)
+        {
+            case null:
+                return null;
+            case JsonObject given:
+            {
+                var id = Guid.TryParse(String(given, "id"), out var parsed) ? parsed : throw new ArgumentException($"{key}: give its id.");
+                return new PartnerLink(id, String(given, "name") ?? id.ToString());
+            }
+            case JsonValue value when value.TryGetValue<string>(out var text):
+            {
+                if (text.Length == 0)
+                    return null;
+                var found = Guid.TryParse(text, out var id)
+                    ? list.FirstOrDefault(link => link.Id == id)
+                    : list.FirstOrDefault(link => string.Equals(link.Name, text, StringComparison.OrdinalIgnoreCase));
+                return found ?? throw new ArgumentException($"There is no {what} '{text}' (is the plugin loaded?).");
+            }
+            default:
+                throw new ArgumentException($"{key}: give a name, an id, an object with id and name, or null.");
+        }
+    }
+
+    /// <summary>The presets (the unsaved copy while a test changed them), each with its spawn; with <paramref name="lists"/>, the plugins' lists to pick from. Framework thread.</summary>
+    private JsonObject PresetsNode(bool lists)
+    {
+        var node = new JsonObject
+        {
+            ["file"] = PartnerPresetStore.FileName,
+            ["unsaved"] = session.Presets.Unsaved,
+            ["presets"] = new JsonArray([.. session.Presets.Presets.Select(preset => (JsonNode)PresetNode(preset))]),
+        };
+        if (lists)
+        {
+            node["collections"] = LinksNode(session.Collections.List());
+            node["designs"] = LinksNode(session.Looks.Designs());
+            node["profiles"] = LinksNode(session.Profiles.List());
+        }
+        return node;
+    }
+
+    private JsonObject PresetNode(PartnerPreset preset) => new()
+    {
+        ["id"] = preset.Id.ToString(),
+        ["name"] = preset.Name,
+        ["collection"] = LinkNode(preset.Collection),
+        ["design"] = LinkNode(preset.Design),
+        ["profile"] = LinkNode(preset.Profile),
+        ["spawned"] = session.Spawns.PresetSpawn(preset.Id) is { } view ? SpawnNode(view) : null,
+    };
+
+    private static JsonObject? LinkNode(PartnerLink? link) => link == null ? null : new JsonObject { ["id"] = link.Id.ToString(), ["name"] = link.Name };
+
+    private static JsonArray LinksNode(IReadOnlyList<PartnerLink> links) => new([.. links.Select(link => (JsonNode)LinkNode(link)!)]);
+
     /// <summary>Runs a row action on the framework thread: its refusal as an error, else the message and the list.</summary>
     private JsonNode ActorReply(Func<string?> run, string done) => OnFramework(() => run() is { } why ? throw new ArgumentException(why) : new JsonObject
     {
@@ -206,6 +322,7 @@ internal sealed partial class BridgeTools
         // The source's Glamourer state, and its Customize+ profile as a temporary one, are on the spawn now.
         ["glamourer"] = view.Glamourer,
         ["customizePlus"] = view.CustomizePlus,
+        ["preset"] = view.Preset?.ToString(),
         ["notes"] = new JsonArray([.. view.Notes.Select(note => (JsonNode)note)]),
     };
 

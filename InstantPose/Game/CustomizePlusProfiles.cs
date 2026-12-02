@@ -11,7 +11,9 @@ namespace InstantPose.Game;
 /// <c>IPC/CustomizePlusService.cs</c> <c>GetActiveProfile</c> does, GPL-3.0), put on the spawn by object index as a
 /// temporary profile, which Customize+ never saves (<c>SetTemporaryProfileOnCharacter</c>), and removed by its id at the delete
 /// (<c>DeleteTemporaryProfileByUniqueId</c>). Customize+ keys a temporary profile by the actor's identity (a spawn's player name), so
-/// <see cref="Clear"/> removes one left on a spawn's name before it is drawn. Nothing throws: without Customize+ each call answers
+/// <see cref="Clear"/> removes one left on a spawn's name before it is drawn. A preset's profile, Instant Edit's
+/// <c>Services/CustomizePlusProfiles.cs</c>: the profiles listed (<c>GetList</c>) and one read by its id (<c>GetByUniqueId</c>) to put on as a
+/// temporary profile. Nothing throws: without Customize+ each call answers
 /// NotLoaded, and any other error is logged and reported as a failure. Framework thread only: Customize+ reads the object table.
 /// </summary>
 internal sealed class CustomizePlusProfiles : ISpawnProfiles
@@ -29,10 +31,12 @@ internal sealed class CustomizePlusProfiles : ISpawnProfiles
     private readonly ICallGateSubscriber<ushort, string, (int, Guid?)> setTemporaryProfile;
     private readonly ICallGateSubscriber<Guid, int> deleteTemporaryProfile;
     private readonly ICallGateSubscriber<ushort, int> deleteTemporaryProfileOn;
+    private readonly ICallGateSubscriber<IList<(Guid, string, string, List<(string, ushort, byte, ushort)>, int, bool)>> profileList;
 
     public CustomizePlusProfiles(IDalamudPluginInterface pi, IPluginLog log)
     {
         this.log = log;
+        profileList = pi.GetIpcSubscriber<IList<(Guid, string, string, List<(string, ushort, byte, ushort)>, int, bool)>>("CustomizePlus.Profile.GetList");
         apiVersion = pi.GetIpcSubscriber<(int, int)>("CustomizePlus.General.GetApiVersion");
         activeProfile = pi.GetIpcSubscriber<ushort, (int, Guid?)>("CustomizePlus.Profile.GetActiveProfileIdOnCharacter");
         profileJson = pi.GetIpcSubscriber<Guid, (int, string?)>("CustomizePlus.Profile.GetByUniqueId");
@@ -74,6 +78,37 @@ internal sealed class CustomizePlusProfiles : ISpawnProfiles
         catch (Exception e)
         {
             log.Warning(e, $"Could not read object {objectIndex}'s Customize+ profile.");
+            return (new LinkOutcome(LinkStatus.Failed, -1), null);
+        }
+    }
+
+    /// <summary>The saved profiles, by name; empty without Customize+.</summary>
+    public IReadOnlyList<PartnerLink> List()
+    {
+        if (!Available)
+            return [];
+        try { return [.. profileList.InvokeFunc().Select(entry => new PartnerLink(entry.Item1, entry.Item2)).OrderBy(link => link.Name, StringComparer.OrdinalIgnoreCase)]; }
+        catch (IpcNotReadyError) { return []; }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not list Customize+'s profiles.");
+            return [];
+        }
+    }
+
+    public (LinkOutcome Outcome, string? Profile) ReadProfile(Guid profile)
+    {
+        try
+        {
+            var (read, json) = profileJson.InvokeFunc(profile);
+            if (read == ProfileNotFound)
+                return (new LinkOutcome(LinkStatus.Missing, read), null);
+            return read == Success && json is { Length: > 0 } ? (new LinkOutcome(LinkStatus.Done), json) : (new LinkOutcome(LinkStatus.Failed, read), null);
+        }
+        catch (IpcNotReadyError) { return (new LinkOutcome(LinkStatus.NotLoaded), null); }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not read a Customize+ profile.");
             return (new LinkOutcome(LinkStatus.Failed, -1), null);
         }
     }

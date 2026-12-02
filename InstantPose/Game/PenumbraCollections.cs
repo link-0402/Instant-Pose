@@ -8,7 +8,7 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// The Penumbra calls a spawn makes (API 5: <c>GetCollectionForObject</c>, <c>SetCollectionForObject</c>, <c>GetCutsceneParentIndex</c>),
-/// after Instant Edit's <c>Services/Actors/PartnerCollections.cs</c>. Nothing throws: without Penumbra each call answers as if nothing is
+/// and the collections a preset can pick (<c>GetCollections</c>), after Instant Edit's <c>Services/Actors/PartnerCollections.cs</c>. Nothing throws: without Penumbra each call answers as if nothing is
 /// there (NotLoaded for <see cref="Assign"/>, an unknown parent, no collection), and any other error is logged and reported as a failure.
 /// An assignment is saved by Penumbra, by the actor's name. Framework thread only.
 /// </summary>
@@ -20,6 +20,7 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     private readonly GetCollectionForObject getCollection = new(pi);
     private readonly SetCollectionForObject setCollection = new(pi);
     private readonly GetCutsceneParentIndex getParent = new(pi);
+    private readonly GetCollections getCollections = new(pi);
 
     public bool Available
     {
@@ -32,6 +33,20 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
                 log.Warning(e, "Could not check whether Penumbra is available.");
                 return false;
             }
+        }
+    }
+
+    /// <summary>The collections, by name; empty without Penumbra.</summary>
+    public IReadOnlyList<PartnerLink> List()
+    {
+        if (!Available)
+            return [];
+        try { return [.. getCollections.Invoke().Select(pair => new PartnerLink(pair.Key, pair.Value)).OrderBy(link => link.Name, StringComparer.OrdinalIgnoreCase)]; }
+        catch (IpcNotReadyError) { return []; }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not list Penumbra's collections.");
+            return [];
         }
     }
 

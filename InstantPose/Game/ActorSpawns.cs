@@ -39,6 +39,9 @@ internal interface ISpawnGame
     /// <summary>Why spawning is off, or null: the <c>HeightScaleUpdate</c> guard hook isn't installed.</summary>
     string? GuardProblem { get; }
 
+    /// <summary>Your character's name, or null when there is none.</summary>
+    string? PlayerName { get; }
+
     /// <summary>The tracked GPose actor at the index with its draw object, or null.</summary>
     SpawnSource? Source(int objectIndex);
 
@@ -97,6 +100,9 @@ internal enum LinkStatus
 
     /// <summary>Glamourer: the state is locked under another plugin's key.</summary>
     Locked,
+
+    /// <summary>A preset's design or profile no longer exists.</summary>
+    Missing,
     Failed,
 }
 
@@ -115,6 +121,9 @@ internal interface ISpawnLooks
     /// <summary>Applies a state to the object without locking it, so Glamourer's Actors tab can still edit it.</summary>
     LinkOutcome Apply(int objectIndex, string state);
 
+    /// <summary>Applies a saved design to the object without locking it; Missing when Glamourer has no such design.</summary>
+    LinkOutcome ApplyDesign(int objectIndex, Guid design);
+
     /// <summary>Drops Glamourer's state for a player name, so the next actor of the name starts from its game look.</summary>
     LinkOutcome Forget(string name);
 }
@@ -128,6 +137,9 @@ internal interface ISpawnProfiles
     /// <summary>The profile active on the object, as Customize+'s profile JSON. Customize+ never returns a temporary profile.</summary>
     (LinkOutcome Outcome, string? Profile) Read(int objectIndex);
 
+    /// <summary>A saved profile by its id, as Customize+'s profile JSON; Missing when Customize+ has no such profile.</summary>
+    (LinkOutcome Outcome, string? Profile) ReadProfile(Guid profile);
+
     /// <summary>Puts a profile on the object as a temporary profile, which Customize+ never saves: its id, to remove it by.</summary>
     (LinkOutcome Outcome, Guid? Temporary) Apply(int objectIndex, string profile);
 
@@ -139,10 +151,11 @@ internal interface ISpawnProfiles
 
 /// <summary>
 /// A spawn as the list shows it. Settled: Ready, its draw offset cleared once it is drawn and its companion drawn or given up. Glamourer and
-/// CustomizePlus: the source's Glamourer state, and its Customize+ profile as a temporary one, are on the spawn now.
+/// CustomizePlus: the source's Glamourer state (a preset's design), and its Customize+ profile (the preset's) as a temporary one, are on the
+/// spawn now. Preset: the preset it was spawned from, null for a new actor or clone.
 /// </summary>
 internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceIndex, SpawnStage Stage, bool Settled, string? Collection, IReadOnlyList<string> Notes,
-    bool Glamourer, bool CustomizePlus);
+    bool Glamourer, bool CustomizePlus, Guid? Preset = null);
 
 /// <summary>
 /// The actors Instant Pose spawned and their frame steps, after Instant Edit's <c>PartnerService</c>: a clone of any tracked GPose actor,
@@ -155,10 +168,13 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// Glamourer and Customize+ key what they hold by the player name, which outlives the actor, so every spawn first clears what they hold for
 /// its name, unless Penumbra ties it to another object, whose identity they would then use. The assignments made are kept in <see cref="SpawnAssignments"/>
 /// until they are undone, so one left behind is known as ours: the next spawn takes its name first, takes the assignment over (unless the
-/// user changed it since) and its delete clears it. No game access: the offline tests compile this file. Framework thread only.
+/// user changed it since) and its delete clears it. A preset spawn (Instant Edit's partner presets, <c>PartnerService.Spawn</c>) is a spawn
+/// of your GPose character named after the preset, given the preset's collection, Glamourer design and Customize+ profile in place of the
+/// source's, through the same steps and the same undo; it is refused, and its actor deleted with no other call, when Penumbra would give it
+/// another object's identity. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections, ISpawnLooks looks, ISpawnProfiles profiles, SpawnAssignments assignments,
-    Action<string>? warn = null)
+    Action<string>? warn = null, Func<string, bool>? presetNamed = null)
 {
     /// <summary>
     /// Frames a spawn whose collection was assigned waits before its draw (Instant Edit's <c>PartnerService.CollectionFrames</c>): drawn
@@ -182,6 +198,10 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
     public const string DefaultLook = "Penumbra isn't loaded: the actor uses the game's default look.";
     public const string NoGlamourer = "Glamourer isn't loaded, or its version isn't supported: the actor doesn't have the source's Glamourer look.";
     public const string NoCustomizePlus = "Customize+ isn't loaded, or its version isn't supported: the actor doesn't have the source's Customize+ profile.";
+    public const string NoDesign = "Glamourer isn't loaded, or its version isn't supported: the actor doesn't have the preset's design.";
+    public const string NoProfile = "Customize+ isn't loaded, or its version isn't supported: the actor doesn't have the preset's profile.";
+    public const string TreatedAsYou = "Penumbra would treat this actor as you, so it wasn't spawned.";
+    public const string AlreadySpawned = "This preset is spawned already.";
 
     // The spawn names, "Pose One" to "Pose Ninetynine": player-shaped, which Penumbra needs to tell the actor apart.
     private static readonly string[] Ones =
@@ -202,6 +222,8 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         public readonly List<string> Notes = [];
         public SpawnStage Stage = SpawnStage.Waiting;
         public bool CopyCompanion;
+        // The preset it was spawned from, as it was at the spawn; null for a new actor or clone.
+        public PartnerPreset? Preset;
         // An assignment of ours stands on the name (made now or taken over), put back at the delete.
         public bool Assigned;
         // The name's own assignment before ours, null for none.
@@ -211,8 +233,10 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         public string? Collection;
         // Penumbra ties the spawn to another object's identity (or couldn't say), which Glamourer and Customize+ follow too: no look call.
         public bool Parented;
-        // The source's Glamourer state and Customize+ profile, read at the spawn and applied once it is drawn.
+        // The source's Glamourer state (a preset's design) and Customize+ profile (a preset's, read by its id), read at the spawn and
+        // applied once it is drawn.
         public string? Look;
+        public PartnerLink? Design;
         public string? Profile;
         // The state was applied, so the delete drops it; the temporary profile on the spawn, removed at the delete.
         public bool Looked;
@@ -242,7 +266,7 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         if (!game.InGPose)
             return (null, NotInGPose);
         if (game.GuardProblem is { } guard)
-            return (null, $"Spawning is off: the HeightScaleUpdate guard hook isn't installed ({guard}), and a spawn in water could crash the game.");
+            return (null, GuardOff(guard));
         if (game.Source(sourceIndex) is not { } source)
             return (null, $"Object {sourceIndex} isn't a loaded GPose actor.");
         if (FreeName() is not { } name)
@@ -274,6 +298,66 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         }
         return (View(spawn), null);
     }
+
+    /// <summary>
+    /// Spawns the preset's actor (Instant Edit's <c>PartnerService.Spawn</c>): a copy of your GPose character named after the preset, with the
+    /// New actor's options, given the preset's collection; the next frames draw it and give it the preset's Glamourer design and Customize+
+    /// profile. Refused before any actor is made for a name that isn't a player's, is yours, is kept for new actors and clones, or is a spawn's
+    /// of ours or a tracked actor's, and for a preset spawned already. Made, it is deleted again with no other call when Penumbra would give it
+    /// another object's identity (or can't say), since its assignment would land on that object's. The spawn, or null with why not.
+    /// </summary>
+    public (SpawnView? Spawned, string? Problem) SpawnPreset(PartnerPreset preset, bool reserveCompanion = false, bool copyPosition = false)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        if (game.GuardProblem is { } guard)
+            return (null, GuardOff(guard));
+        if (spawns.Any(spawn => spawn.Preset?.Id == preset.Id))
+            return (null, AlreadySpawned);
+        if (PartnerNames.Problem(preset.Name, [], preset.Id, game.PlayerName) is { } refused)
+            return (null, refused);
+        // A preset renamed while spawned leaves its old name on its actor.
+        var name = preset.Name.Trim();
+        if (spawns.Any(spawn => string.Equals(spawn.Name, name, StringComparison.OrdinalIgnoreCase)) || game.NameTaken(name))
+            return (null, PartnerNames.Taken);
+        var sourceIndex = GPoseIndices.First;
+        if (game.Source(sourceIndex) is not { } source)
+            return (null, "Your GPose character isn't loaded yet.");
+        var copyCompanion = reserveCompanion && source.HasCompanion;
+        var (made, problem) = game.Spawn(sourceIndex, name, reserveCompanion, copyCompanion, copyPosition);
+        if (made is not { } actor)
+            return (null, problem ?? "Could not spawn the actor.");
+        if (collections.Available && collections.ParentOf(actor.ObjectIndex) is var parent && parent != actor.ObjectIndex && parent != -1)
+        {
+            game.Delete(actor);
+            return (null, TreatedAsYou);
+        }
+
+        // Kept at once, so a failure below still finds it to delete.
+        var spawn = new Spawn(actor, name, sourceIndex, steps) { CopyCompanion = copyCompanion, Preset = preset };
+        spawns.Add(spawn);
+        game.SpawnsLive(true);
+        try
+        {
+            AssignCollection(spawn);
+        }
+        catch (Exception e)
+        {
+            Note(spawn, $"The collection step failed: {e.GetType().Name}: {e.Message}");
+        }
+        try
+        {
+            ReadLook(spawn, true);
+        }
+        catch (Exception e)
+        {
+            Note(spawn, $"The look step failed: {e.GetType().Name}: {e.Message}");
+        }
+        return (View(spawn), null);
+    }
+
+    /// <summary>The live spawn of the preset, or null.</summary>
+    public SpawnView? PresetSpawn(Guid presetId) => spawns.FirstOrDefault(spawn => spawn.Preset?.Id == presetId) is { } spawn ? View(spawn) : null;
 
     /// <summary>Deletes our actor at the index: why not, or null. Another tool's actor is never touched.</summary>
     public string? Delete(int objectIndex)
@@ -405,10 +489,12 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
     /// copy, which Customize+ answers for only by the player's own index); a source of ours gives the profile copied onto it, which Customize+
     /// doesn't return. A plugin that isn't there, or a source with nothing, leaves nothing to apply. A spawn Penumbra ties to another object
     /// gets no call at all: Glamourer and Customize+ take the same parent, so a clear or an apply on its index would land on that object.
+    /// A preset spawn takes the preset's design (applied by its id once drawn) and its profile, read by its id now, in place of the source's.
     /// </summary>
     private void ReadLook(Spawn spawn, bool copy)
     {
         var source = spawn.Source;
+        var preset = spawn.Preset;
         if (spawn.Parented)
         {
             if (copy)
@@ -419,7 +505,9 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         {
             if (looks.Forget(spawn.Name) is { Status: not (LinkStatus.Done or LinkStatus.Nothing) } forgot)
                 warn?.Invoke($"Spawn {spawn.Name}: Glamourer couldn't drop the state left on its name ({Describe(forgot, "Glamourer")}).");
-            if (copy)
+            if (preset != null)
+                spawn.Design = preset.Design;
+            else if (copy)
             {
                 var (outcome, state) = looks.Read(source);
                 if (outcome.Status == LinkStatus.Done)
@@ -430,6 +518,11 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
                     Note(spawn, $"Glamourer couldn't read the source's look ({Describe(outcome, "Glamourer")}).");
             }
         }
+        else if (preset != null)
+        {
+            if (preset.Design != null)
+                Note(spawn, NoDesign);
+        }
         else if (copy)
             Note(spawn, NoGlamourer);
 
@@ -437,6 +530,20 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         {
             if (profiles.Clear(spawn.Actor.ObjectIndex) is { Status: not (LinkStatus.Done or LinkStatus.Nothing) } cleared)
                 warn?.Invoke($"Spawn {spawn.Name}: Customize+ couldn't remove the temporary profile left on its name ({Describe(cleared, "Customize+")}).");
+            if (preset != null)
+            {
+                if (preset.Profile is { } link)
+                {
+                    var (read, json) = profiles.ReadProfile(link.Id);
+                    if (read.Status == LinkStatus.Done)
+                        spawn.Profile = json;
+                    else
+                        Note(spawn, read.Status is LinkStatus.Missing or LinkStatus.Nothing
+                            ? $"Profile \"{link.Name}\" no longer exists."
+                            : $"Customize+ couldn't read the profile \"{link.Name}\" ({Describe(read, "Customize+")}).");
+                }
+                return;
+            }
             if (!copy)
                 return;
             if (Find(source) is { Temporary: not null, Profile: { } ours })
@@ -452,11 +559,19 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
             else if (outcome.Status != LinkStatus.Nothing)
                 Note(spawn, $"Customize+ couldn't read the source's profile ({Describe(outcome, "Customize+")}).");
         }
+        else if (preset != null)
+        {
+            if (preset.Profile != null)
+                Note(spawn, NoProfile);
+        }
         else if (copy)
             Note(spawn, NoCustomizePlus);
     }
 
-    /// <summary>Applies the state, then the profile, read at the spawn, each recorded the moment it applies so the delete undoes only that.</summary>
+    /// <summary>
+    /// Applies the state (a preset's design), then the profile, read at the spawn, each recorded the moment it applies so the delete undoes
+    /// only that. A design applied drops the same way as a state: Glamourer keeps it as the name's state.
+    /// </summary>
     private void ApplyLook(Spawn spawn)
     {
         var index = spawn.Actor.ObjectIndex;
@@ -472,12 +587,26 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
             else
                 Note(spawn, $"Glamourer couldn't apply the source's look ({Describe(outcome, "Glamourer")}).");
         }
+        else if (spawn.Design is { } design)
+        {
+            var drawObject = game.DrawObjectOf(spawn.Actor);
+            var outcome = looks.ApplyDesign(index, design.Id);
+            if (outcome.Status == LinkStatus.Done)
+            {
+                spawn.Looked = true;
+                spawn.Redraw = drawObject;
+            }
+            else
+                Note(spawn, outcome.Status == LinkStatus.Missing
+                    ? $"Design \"{design.Name}\" no longer exists."
+                    : $"Glamourer couldn't apply the design \"{design.Name}\" ({Describe(outcome, "Glamourer")}).");
+        }
         if (spawn.Profile is { } profile)
         {
             var (outcome, temporary) = profiles.Apply(index, profile);
             spawn.Temporary = temporary;
             if (temporary == null)
-                Note(spawn, $"Customize+ couldn't apply the source's profile ({Describe(outcome, "Customize+")}).");
+                Note(spawn, $"Customize+ couldn't apply the {(spawn.Preset != null ? "preset's" : "source's")} profile ({Describe(outcome, "Customize+")}).");
         }
     }
 
@@ -485,7 +614,8 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
     /// Gives the spawn its source's collection, as Instant Edit's partner presets do: not when Penumbra ties the spawn to another object
     /// (the assignment would land on that object's identity). An assignment on the name that we left behind, still the collection we set,
     /// is taken over with what was there before it; one the user changed since is theirs again and only forgotten. The assignment is made
-    /// unless the spawn has the source's collection already, and recorded as ours before anything else can go wrong.
+    /// unless the spawn has the source's collection already, and recorded as ours before anything else can go wrong. A preset spawn gets the
+    /// preset's collection in place of the source's; a preset with none makes no assignment, and puts one of ours left on its name back at once.
     /// </summary>
     private void AssignCollection(Spawn spawn)
     {
@@ -519,28 +649,60 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
                 assignments.Forget(spawn.Name);
         }
         spawn.Previous = previous;
-        if (collections.Current(spawn.Source) is not { } source)
+        (Guid Id, string Name) target;
+        if (spawn.Preset is { } preset)
+        {
+            if (preset.Collection is not { } link)
+            {
+                if (spawn.Assigned)
+                    PutBackNow(spawn);
+                spawn.Collection = spawn.Assigned ? current?.Name : collections.Current(index)?.Name;
+                return;
+            }
+            target = (link.Id, link.Name);
+        }
+        else if (collections.Current(spawn.Source) is { } source)
+            target = (source.Id, source.Name);
+        else
         {
             Note(spawn, "Penumbra couldn't read the source's collection; the actor keeps its own.");
             spawn.Collection = current?.Name;
             return;
         }
-        if (current?.Id == source.Id)
+        if (current?.Id == target.Id)
         {
-            spawn.Collection = source.Name;
+            spawn.Collection = target.Name;
             return;
         }
-        var outcome = collections.Assign(index, source.Id, true, true);
+        var outcome = collections.Assign(index, target.Id, true, true);
         if (outcome.Status != AssignStatus.Applied)
         {
-            Note(spawn, $"Penumbra couldn't set the collection \"{source.Name}\" ({Describe(outcome)}); the actor keeps its own.");
+            Note(spawn, $"Penumbra couldn't set the collection \"{target.Name}\" ({Describe(outcome)}); the actor keeps its own.");
             spawn.Collection = current?.Name;
             return;
         }
-        assignments.Own(spawn.Name, source.Id, previous);
+        assignments.Own(spawn.Name, target.Id, previous);
         spawn.Assigned = true;
         spawn.Changed = true;
-        spawn.Collection = source.Name;
+        spawn.Collection = target.Name;
+    }
+
+    /// <summary>
+    /// A preset with no collection whose name still has one of ours (taken over above): what the name had before it goes back now, so the
+    /// actor isn't drawn with a collection the preset doesn't name. Refused, it stays ours, put back at the delete.
+    /// </summary>
+    private void PutBackNow(Spawn spawn)
+    {
+        var index = spawn.Actor.ObjectIndex;
+        var restored = spawn.Previous is { } previous ? collections.Assign(index, previous, false, false) : collections.Assign(index, null, false, true);
+        if (restored.Status != AssignStatus.Applied)
+        {
+            Note(spawn, $"Penumbra couldn't take back the collection an earlier spawn of this name left behind ({Describe(restored)}).");
+            return;
+        }
+        assignments.Forget(spawn.Name);
+        spawn.Assigned = false;
+        spawn.Changed = true;
     }
 
     /// <summary>
@@ -647,12 +809,16 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
     }
 
     /// <summary>
-    /// The name for a new spawn: first a name whose assignment we left behind, so the spawn takes it over and its delete clears it, then
-    /// "Pose One" onwards. Never one a spawn of ours, the player or a tracked actor has; null past the last.
+    /// The name for a new spawn: first a "Pose" name whose assignment we left behind, so the spawn takes it over and its delete clears it,
+    /// then any other name left behind that no preset has (its preset deleted, so no preset spawn would ever clear it), then "Pose One"
+    /// onwards. A preset's name left behind waits for that preset's next spawn. Never one a spawn of ours, the player or a tracked actor has;
+    /// null past the last.
     /// </summary>
     private string? FreeName()
     {
-        foreach (var name in assignments.Names.Concat(Enumerable.Range(1, 99).Select(Name)))
+        var leftOver = assignments.Names.Where(PartnerNames.IsPoseName)
+            .Concat(assignments.Names.Where(name => !PartnerNames.IsPoseName(name) && presetNamed?.Invoke(name) != true));
+        foreach (var name in leftOver.Concat(Enumerable.Range(1, 99).Select(Name)))
             if (!spawns.Any(spawn => string.Equals(spawn.Name, name, StringComparison.OrdinalIgnoreCase)) && !game.NameTaken(name))
                 return name;
         return null;
@@ -681,10 +847,14 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
     {
         LinkStatus.NotLoaded => $"{plugin} isn't loaded",
         LinkStatus.Locked => "locked by another plugin",
+        LinkStatus.Missing => "it no longer exists",
         _ => $"error {outcome.Code}",
     };
 
+    private static string GuardOff(string guard) =>
+        $"Spawning is off: the HeightScaleUpdate guard hook isn't installed ({guard}), and a spawn in water could crash the game.";
+
     private static SpawnView View(Spawn spawn) =>
         new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false }, spawn.Collection, [.. spawn.Notes],
-            spawn.Looked, spawn.Temporary != null);
+            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id);
 }
