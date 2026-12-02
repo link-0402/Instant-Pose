@@ -90,7 +90,7 @@ internal sealed partial class BridgeTools
             case "actor":
                 if (editor.Editing)
                     throw new ArgumentException("A gesture is under way; end it first.");
-                editor.SelectActor(ActorIndex(arguments));
+                editor.PickActor(ActorIndex(arguments));
                 return $"Actor {editor.ActorIndex}.";
             case "click":
                 editor.Click(BoneNamed(arguments), Bool(arguments, "ctrl"), Bool(arguments, "shift"));

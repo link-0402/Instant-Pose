@@ -132,6 +132,17 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   the clone placed at the source's drawn spot, in `InstantPose/Game/ActorSpawner.cs`.
 - `Game/GPose/GPoseService.cs` (`HeightScaleUpdate`, lines 60 to 128): the guard hook's signature and its detour skipping the game's
   function in GPose, in `InstantPose/Game/ActorSpawner.cs`.
+- `Game/Core/TargetService.cs` (`OnFrameworkUpdate`, lines 61 to 79) and `Config/PosingConfiguration.cs` (`GPoseTargetChangesWithBrio` and
+  `BrioTargetChangesWithGPose`, lines 52 to 53): the GPose target and the posed actor kept together by comparing addresses each tick, with
+  its two settings (off and on by default), here following only a tracked actor and set only by the user's pick, in
+  `InstantPose/Game/ActorList.cs` (`TargetSync`), `InstantPose/Windows/ActorRoster.cs`, `InstantPose/Windows/PosingWindow.cs` and
+  `InstantPose/Configuration.cs`.
+- `Capabilities/Actor/ActorLifetimeCapability.cs` (`MoveToCamera`, lines 35 to 48): an actor moved to the GPose camera through its model
+  transform, here at the actor's own height, in `InstantPose/Game/ActorList.cs` (`ActorRules.UnderCamera`),
+  `InstantPose/Windows/ActorRoster.cs` and `InstantPose/Windows/PoseEditor.cs` (`ModelMove`).
+- `Entities/Actor/ActorEntity.cs` (`FriendlyName`, lines 35 to 51, and the rename on a double click, lines 76 to 79): a name shown in the
+  actor list only, the game's name when none is given, in `InstantPose/Game/ActorList.cs` (`ActorNames`) and
+  `InstantPose/Windows/PosingWindow.cs`.
 
 # Anamnesis
 
@@ -265,7 +276,9 @@ collection wait and the heels clear the step after Ready, the parent check, and 
 `Services/Actors/PartnerCollections.cs` (the Penumbra calls and what their answers mean), in `InstantPose/Game/ActorSpawns.cs` and
 `InstantPose/Game/PenumbraCollections.cs`; the owned assignments of `Services/Actors/PartnerPresetStore.cs` (`OwnsAssignment`), kept in
 their own file with the collection set and the one before it, in `InstantPose/Game/SpawnAssignments.cs`; and the fake rig of `Tests/AnimationRegression/PartnerFixture.cs`, in
-`InstantPose.Tests/ActorScenarios.cs`.
+`InstantPose.Tests/ActorScenarios.cs`. From the same revision, `Services/Actors/ActorSpawner.cs` (`SetVisible`, `ShowAll` and `MoveToYou`)
+with `Services/Actors/PartnerPlacement.cs` (`Grounded`): hiding an actor by its draw object's flag and only the weapons that were shown,
+showing them again on unload, and Move to you, on any tracked actor, in `InstantPose/Game/ActorActions.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

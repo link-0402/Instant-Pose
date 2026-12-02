@@ -124,6 +124,17 @@ internal sealed unsafe class ActorTracker : IDisposable
         return null;
     }
 
+    /// <summary>The tracked actor at <paramref name="address"/> when it still sits at its index, else null. Never follows the address otherwise.</summary>
+    public ActorPose? FindAddress(nint address)
+    {
+        if (address == 0)
+            return null;
+        foreach (var actor in actors)
+            if (actor.Address == address)
+                return Validate(actor) != null ? actor : null;
+        return null;
+    }
+
     /// <summary>Drops every actor, as when GPose ends.</summary>
     public void Clear(string reason)
     {

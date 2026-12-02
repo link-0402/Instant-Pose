@@ -111,6 +111,23 @@ internal sealed class ActorTransforms
         return true;
     }
 
+    /// <summary>
+    /// The game itself was given the actor's new place (the actor list's Move to you): the override goes there, its scale kept, and its
+    /// original with it, so a reset leaves the actor where the game has it now. False, changing nothing, without an override or for a place
+    /// that isn't valid.
+    /// </summary>
+    public bool Place(int objectIndex, Vector3 position, Quaternion rotation)
+    {
+        if (!poses.TryGetValue(objectIndex, out var pose))
+            return false;
+        var value = pose.Value with { Position = position, Rotation = rotation };
+        var original = pose.Original with { Position = position, Rotation = rotation };
+        if (!value.IsValid || !original.IsValid)
+            return false;
+        poses[objectIndex] = new ModelPose(original.Normalized(), value.Normalized());
+        return true;
+    }
+
     /// <summary>A redraw gave the actor a new draw object, placed by the game: that is its original from now on.</summary>
     public void Reoriginate(int objectIndex, ActorTransform original)
     {
@@ -128,15 +145,24 @@ internal sealed class ActorTransforms
     }
 
     /// <summary>
+    /// Where the game has an actor now, by object index (the model service's read of its draw object), or null when it can't be read. Set by
+    /// <c>ModelTransformService</c>; the offline tests set their own.
+    /// </summary>
+    public Func<int, ActorTransform?>? GamePlace { get; set; }
+
+    /// <summary>
     /// Puts the actor's model transform as it was in an undo step or when a preview began: <paramref name="pose"/>'s override value, or none
     /// (its original written back). Only the value is the step's: the original stays the one the actor has now (a redraw since gave it a
-    /// new one, <see cref="Reoriginate"/>), or the one waiting to be written back, and only without either is the step's taken.
+    /// new one, <see cref="Reoriginate"/>), or the one waiting to be written back; without either it is where the game has the actor now
+    /// (<see cref="GamePlace"/>: the game may have moved it since the step, as Move to you does), and only when that can't be read is the
+    /// step's taken.
     /// </summary>
     public void Restore(int objectIndex, ModelPose? pose)
     {
         if (pose is { } value)
         {
-            var original = poses.TryGetValue(objectIndex, out var now) ? now.Original : Waiting(objectIndex) ?? value.Original;
+            var original = poses.TryGetValue(objectIndex, out var now) ? now.Original
+                : Waiting(objectIndex) ?? (GamePlace?.Invoke(objectIndex) is { IsValid: true } game ? game.Normalized() : value.Original);
             poses[objectIndex] = value with { Original = original };
             restores.RemoveAll(restore => restore.ObjectIndex == objectIndex);
         }

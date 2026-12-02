@@ -5,6 +5,7 @@ using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Plugin.Services;
 using InstantPose.Camera;
+using InstantPose.Game;
 using InstantPose.Posing;
 using LinkUi;
 
@@ -18,12 +19,13 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale. A slot picker poses a weapon, the prop or the ornament instead of the body. The
-/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Settings tab holds the hotkeys and the dot
-/// offsets; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
+/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>).
+/// The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
-    private static readonly string[] Tabs = ["Pose", "Settings", "Debug"];
+    private static readonly string[] Tabs = ["Pose", "Actors", "Settings", "Debug"];
+    private const int PoseTab = 0, ActorsTab = 1, SettingsTab = 2, DebugTab = 3;
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
@@ -42,9 +44,17 @@ internal sealed class PosingWindow : ToolWindow
     private string search = string.Empty;
     private bool ballHovered;
 
-    // The actor picker's entries, made again when the tracked actors change.
+    // The actor picker's entries, made again when the tracked actors or the list's names change.
     private int[] actorIndices = [];
+    private nint[] actorAddresses = [];
     private string[] actorLabels = [];
+    private int actorNamesVersion = -1;
+
+    // The Actors tab: the row whose name is being typed and the text, Delete all spawned waiting for its Yes, and the last action's problem.
+    private int renaming = -1;
+    private string renameText = string.Empty;
+    private bool confirmDeleteAll;
+    private string? actorsProblem;
 
     // The shown tree, made again when the body's partials change.
     private Skeleton? treeModel;
@@ -133,6 +143,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The pose autosave, set in the Settings tab, once the posing core has started.</summary>
     public PoseAutoSaver? AutoSaver { get; set; }
 
+    /// <summary>The actor list's actions and the GPose target sync, once the posing core has started.</summary>
+    public ActorRoster? Roster { get; set; }
+
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
@@ -140,7 +153,7 @@ internal sealed class PosingWindow : ToolWindow
     public void ShowImport()
     {
         IsOpen = true;
-        tab = 0;
+        tab = PoseTab;
         importShown = true;
     }
 
@@ -215,27 +228,35 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
             return;
         }
-        // On the Pose tab, Escape closes the open popup, and runs the action bound to it (clearing the selection) when that fires: it
-        // mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did one of those.
-        // The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
+        // On the Pose and Actors tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
+        // when that fires: it mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did
+        // one of those. The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
         var escapeDown = ShortcutKeys.Down(VirtualKey.ESCAPE);
-        var guarded = tab == 0 && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
+        var popupTab = tab is PoseTab or ActorsTab;
+        var guarded = popupTab && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
                       (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
-                       !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
-        escapeHeld = tab == 0 && escapeDown && (escapeHeld || guarded);
+                       tab == PoseTab && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
+        escapeHeld = popupTab && escapeDown && (escapeHeld || guarded);
         RespectCloseHotkey = !(guarded || escapeHeld);
         if (!RespectCloseHotkey)
             keys.Withhold(VirtualKey.ESCAPE);
         Ui.TabStrip("tabs", Tabs, ref tab);
         ImGui.Spacing();
-        if (tab == 1)
+        if (tab == ActorsTab)
+        {
+            if (ImGui.BeginChild("actors", Vector2.Zero))
+                DrawActors(editor);
+            ImGui.EndChild();
+            return;
+        }
+        if (tab == SettingsTab)
         {
             if (ImGui.BeginChild("settings", Vector2.Zero))
                 DrawSettings(editor);
             ImGui.EndChild();
             return;
         }
-        if (tab == 2)
+        if (tab == DebugTab)
         {
             if (ImGui.BeginChild("debug", Vector2.Zero))
                 debug.Draw(editor.Session);
@@ -303,16 +324,19 @@ internal sealed class PosingWindow : ToolWindow
     private void DrawTop(PoseEditor editor, ActorPose actor)
     {
         var actors = editor.Session.Tracker.Actors;
-        if (!SameActors(actors))
+        var names = editor.Session.Names;
+        if (!SameActors(actors) || actorNamesVersion != names.Version)
         {
             actorIndices = actors.Select(a => a.ObjectIndex).ToArray();
-            actorLabels = actors.Select(a => $"{a.Name} ({a.IndexText})").ToArray();
+            actorAddresses = actors.Select(a => a.Address).ToArray();
+            actorLabels = actors.Select(a => $"{names.Shown(new ActorId(a.ObjectIndex, a.Address), a.Name)} ({a.IndexText})").ToArray();
+            actorNamesVersion = names.Version;
         }
         var index = Array.IndexOf(actorIndices, actor.ObjectIndex);
         ImGui.SetNextItemWidth(220 * Theme.Current.Metrics.Scale);
         using (Ui.Disabled(editor.Editing))
             if (Ui.Combo("##actor", ref index, actorLabels) && (uint)index < (uint)actorIndices.Length)
-                editor.SelectActor(actorIndices[index]);
+                editor.PickActor(actorIndices[index]);
         Ui.Tooltip("The GPose actor to pose.");
 
         ImGui.SameLine();
@@ -846,7 +870,7 @@ internal sealed class PosingWindow : ToolWindow
         if (actors.Count != actorIndices.Length)
             return false;
         for (var i = 0; i < actors.Count; i++)
-            if (actors[i].ObjectIndex != actorIndices[i])
+            if (actors[i].ObjectIndex != actorIndices[i] || actors[i].Address != actorAddresses[i])
                 return false;
         return true;
     }
@@ -1151,6 +1175,195 @@ internal sealed class PosingWindow : ToolWindow
             editor.ModelChange(new ActorTransform(actorPosition, BoneOffset.FromEuler(actorEuler), actorScale));
     }
 
+    // ---- Actors tab ----
+
+    /// <summary>
+    /// The actor list (p3-map section 3), a tab of its own because the Pose tab's panes are full (the actor picker there still switches
+    /// actors): New actor, a copy of your character, with its options; the picked rows cloned or deleted together; Delete all spawned after
+    /// a Yes; then a row per tracked actor, you first, our spawns with their companions, every other actor marked not ours. A click poses the
+    /// row's actor, Ctrl or Shift picks rows. Each row hides or shows, renames in this list, moves to you or under the camera, clones, and,
+    /// ours only, deletes.
+    /// </summary>
+    private void DrawActors(PoseEditor editor)
+    {
+        if (Roster is not { } roster)
+            return;
+        // The actor posed, moved on when its own went, as on the Pose tab.
+        editor.Refresh();
+        var session = editor.Session;
+        if (!session.GPose.IsGPosing)
+        {
+            Ui.EmptyState(FontAwesomeIcon.Camera, "Not in GPose", "Enter GPose to spawn and manage actors.");
+            return;
+        }
+        var rows = roster.Rows();
+        var you = rows.FirstOrDefault(row => row.Kind == ActorKind.Yours);
+        var newRefused = you == null ? "Your GPose character isn't tracked yet." : roster.Refusal(you, ActorAction.Clone);
+        if (Ui.PrimaryButton("New actor", FontAwesomeIcon.UserPlus, newRefused == null))
+            actorsProblem = roster.Clone(you!.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
+        Ui.Tooltip(newRefused ?? "Spawns a copy of your character. It isn't picked or targeted.");
+        ImGui.SameLine();
+        if (Ui.IconButton("spawn-options", FontAwesomeIcon.Cog, "Options for new actors and clones"))
+            ImGui.OpenPopup("spawn-options");
+        if (ImGui.BeginPopup("spawn-options"))
+        {
+            CloseOnEscape();
+            var reserve = roster.ReserveCompanion;
+            if (ImGui.Checkbox("Reserve a companion slot", ref reserve))
+                roster.ReserveCompanion = reserve;
+            Ui.Tooltip("Lets the copy take the source's companion, mount or ornament.");
+            var copyPosition = roster.CopyPosition;
+            if (ImGui.Checkbox("Spawn where the source is drawn", ref copyPosition))
+                roster.CopyPosition = copyPosition;
+            Ui.Tooltip("Uses the drawn spot, which includes heels and seat offsets. Off: the source's own spot.");
+            ImGui.EndPopup();
+        }
+        ImGui.SameLine();
+        var picked = session.Picks.Count;
+        if (Ui.IconTextButton(FontAwesomeIcon.Clone, $"Clone picked ({picked})", "Clones each picked actor, with the options beside New actor.", enabled: picked > 0))
+            actorsProblem = roster.ClonePicked().Problem;
+        ImGui.SameLine();
+        var pickedOurs = roster.PickedOurs;
+        if (Ui.IconTextButton(FontAwesomeIcon.Trash, $"Delete picked ({pickedOurs})", "Deletes the picked actors Instant Pose spawned. Other actors are left alone.",
+                enabled: pickedOurs > 0))
+        {
+            roster.DeletePicked();
+            actorsProblem = null;
+        }
+
+        var spawned = session.Spawns.Count;
+        confirmDeleteAll &= spawned > 0;
+        if (confirmDeleteAll)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Theme.Current.Palette.Warning, spawned == 1 ? "Delete the spawned actor?" : $"Delete all {spawned} spawned actors?");
+            ImGui.SameLine();
+            if (ImGui.Button("Yes##actors-delete-all"))
+            {
+                session.Spawns.DeleteAll();
+                confirmDeleteAll = false;
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("No##actors-keep-all"))
+                confirmDeleteAll = false;
+        }
+        else
+        {
+            if (Ui.DangerButton("Delete all spawned", spawned > 0))
+                confirmDeleteAll = true;
+            Ui.Tooltip("Deletes every actor Instant Pose spawned, after a Yes. Other actors are left alone.");
+        }
+        if (actorsProblem != null)
+            Ui.Banner("actors-problem", Severity.Warning, actorsProblem);
+        Ui.HintWrapped("Click an actor to pose it. Ctrl+click or Shift+click picks several to clone or delete.");
+
+        if (!ImGui.BeginTable("actor-list", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
+            return;
+        ImGui.TableSetupColumn("Actor", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Whose", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
+        var target = roster.TargetIndex;
+        foreach (var row in rows)
+        {
+            ImGui.PushID(row.Index);
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            DrawActorName(editor, roster, row, rows);
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            Ui.Hint(row.Spawn is { Settled: false } ? "Being drawn" : ActorRules.Label(row.Kind));
+            if (row.Index == target)
+            {
+                ImGui.SameLine();
+                Ui.Icon(FontAwesomeIcon.Crosshairs, Theme.Current.Palette.Muted);
+                Ui.Tooltip("The GPose target");
+            }
+            ImGui.TableNextColumn();
+            DrawActorButtons(editor, roster, row);
+            ImGui.PopID();
+        }
+        ImGui.EndTable();
+    }
+
+    /// <summary>A row's name: marked while it is the actor posed, a click poses it (Ctrl or Shift picks it), its tooltip the game's name and its spawn's notes.</summary>
+    private void DrawActorName(PoseEditor editor, ActorRoster roster, ActorRow row, List<ActorRow> rows)
+    {
+        var p = Theme.Current.Palette;
+        var posing = row.Index == editor.ActorIndex;
+        ImGui.AlignTextToFramePadding();
+        Ui.Icon(FontAwesomeIcon.Child, posing ? p.Accent : p.Disabled);
+        if (posing)
+            Ui.Tooltip("The actor you pose");
+        ImGui.SameLine();
+        if (ImGui.Selectable($"{row.Name}##actor-row", editor.Session.Picks.Contains(row.Id)))
+            actorsProblem = roster.Click(row, keys.Ctrl, keys.Shift, rows);
+        var tip = $"{row.GameName}, object {row.Index}";
+        if (row.Name != row.GameName)
+            tip += "\nRenamed in this list only; the game keeps its own name.";
+        if (row.Spawn is { } spawn)
+        {
+            if (spawn.Collection != null)
+                tip += $"\nPenumbra collection: {spawn.Collection}";
+            foreach (var note in spawn.Notes)
+                tip += "\n" + note;
+        }
+        Ui.Tooltip(tip + "\nClick to pose it. Ctrl+click or Shift+click picks it.");
+    }
+
+    /// <summary>A row's buttons: hide or show (the state the game draws now), rename, Move to you, Move to camera, clone, delete (ours only).</summary>
+    private void DrawActorButtons(PoseEditor editor, ActorRoster roster, ActorRow row)
+    {
+        var hidden = row.Visible == false;
+        var refused = roster.Refusal(row, ActorAction.Hide);
+        if (Ui.IconButton("visible", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye,
+                refused ?? (hidden ? "Hidden. Click to show it." : "Shown. Click to hide it; a redraw shows it again."), refused == null))
+            actorsProblem = roster.SetVisible(row.Index, hidden);
+        ImGui.SameLine();
+        if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename it in this list. The game keeps its own name."))
+        {
+            renaming = row.Index;
+            renameText = row.Name;
+            ImGui.OpenPopup("rename");
+        }
+        if (renaming == row.Index && ImGui.BeginPopup("rename"))
+        {
+            CloseOnEscape();
+            if (ImGui.IsWindowAppearing())
+                ImGui.SetKeyboardFocusHere();
+            ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
+            var enter = ImGui.InputTextWithHint("##rename-text", row.GameName, ref renameText, ActorNames.MaxLength, ImGuiInputTextFlags.EnterReturnsTrue);
+            if (ImGui.Button("Rename##rename-apply") || enter)
+            {
+                actorsProblem = roster.Rename(row.Index, renameText);
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("Game's name##rename-clear"))
+            {
+                actorsProblem = roster.Rename(row.Index, null);
+                ImGui.CloseCurrentPopup();
+            }
+            Ui.Tooltip($"Shows \"{row.GameName}\" again.");
+            ImGui.EndPopup();
+        }
+        ImGui.SameLine();
+        refused = roster.Refusal(row, ActorAction.MoveToYou);
+        if (Ui.IconButton("move-to-you", FontAwesomeIcon.Magnet, refused ?? "Move to you: puts it where your character is drawn, facing your way.", refused == null))
+            actorsProblem = roster.MoveToYou(row.Index);
+        ImGui.SameLine();
+        refused = roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked;
+        if (Ui.IconButton("move-to-camera", FontAwesomeIcon.Video, refused ?? "Move to camera: puts it under the camera, at its own height. One undo step.", refused == null))
+            actorsProblem = roster.MoveToCamera(row.Index);
+        ImGui.SameLine();
+        refused = roster.Refusal(row, ActorAction.Clone);
+        if (Ui.IconButton("clone", FontAwesomeIcon.Clone, refused ?? "Clone: spawns a copy of it, with the options beside New actor.", refused == null))
+            actorsProblem = roster.Clone(row.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
+        ImGui.SameLine();
+        refused = roster.Refusal(row, ActorAction.Delete);
+        if (Ui.IconButton("delete", FontAwesomeIcon.Trash, refused ?? "Delete it.", refused == null, danger: true))
+            actorsProblem = roster.Delete(row.Index);
+    }
+
     // ---- Pose files ----
 
     /// <summary>
@@ -1452,6 +1665,19 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.Spacing();
         Ui.SectionHeader("Dot offsets", "Where a bone's dot and gizmo show; the bone doesn't move");
         DrawDotOffsets(editor);
+        if (Roster is { } roster)
+        {
+            ImGui.Spacing();
+            Ui.SectionHeader("GPose target", "The game's GPose target and the actor you pose");
+            var pickSets = roster.PickSetsTarget;
+            if (ImGui.Checkbox("Picking an actor sets the GPose target", ref pickSets))
+                roster.PickSetsTarget = pickSets;
+            Ui.Tooltip("Picking the actor to pose, in the actor picker or on the Actors tab, makes it the GPose target too. A new actor never becomes the target by itself.");
+            var targetPicks = roster.TargetPicks;
+            if (ImGui.Checkbox("The GPose target picks the actor", ref targetPicks))
+                roster.TargetPicks = targetPicks;
+            Ui.Tooltip("Targeting an actor in GPose makes it the actor you pose.");
+        }
         if (AutoSaver is { } autoSaver)
         {
             ImGui.Spacing();

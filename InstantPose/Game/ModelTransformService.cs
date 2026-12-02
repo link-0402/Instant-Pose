@@ -36,6 +36,8 @@ internal sealed unsafe class ModelTransformService : IDisposable
         this.store = store;
         this.gposing = gposing;
         this.log = log;
+        // An undo of a step whose override is gone takes the actor's original from where the game has it now.
+        store.GamePlace = objectIndex => tracker.Find(objectIndex) is { } actor ? Read(actor) : null;
         setPositionHook = hooks.FromAddress<GameObject.Delegates.SetPosition>(SetPositionHook, (nint)GameObject.Addresses.SetPosition.Value, SetPositionDetour);
         hooks.Enable(SetPositionHook, setPositionHook);
     }
@@ -183,6 +185,7 @@ internal sealed unsafe class ModelTransformService : IDisposable
 
     public void Dispose()
     {
+        store.GamePlace = null;
         setPositionHook?.Dispose();
         SetPositionHook.MarkDisposed();
     }

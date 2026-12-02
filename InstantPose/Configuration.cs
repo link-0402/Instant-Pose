@@ -78,4 +78,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>How many autosave folders are kept, the newest (Brio's <c>MaxAutoSaves</c>).</summary>
     public int AutoSaveKeep { get; set; } = PoseAutoSaves.DefaultKeep;
+
+    /// <summary>Whether picking an actor to pose makes it the GPose target (Brio's <c>GPoseTargetChangesWithBrio</c>, off by default).</summary>
+    public bool PickSetsGPoseTarget { get; set; }
+
+    /// <summary>Whether a new GPose target becomes the actor to pose (Brio's <c>BrioTargetChangesWithGPose</c>, on by default).</summary>
+    public bool GPoseTargetPicks { get; set; } = true;
 }

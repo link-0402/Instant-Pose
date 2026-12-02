@@ -470,16 +470,35 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // ---- Selection ----
 
-    public void SelectActor(int objectIndex)
+    /// <summary>Raised when the user picks an actor (<see cref="PickActor"/>), with its object index: the GPose target sync follows it.</summary>
+    public event Action<int>? ActorPicked;
+
+    /// <summary>Makes the actor the one to pose; false while this editor's gesture is under way.</summary>
+    public bool SelectActor(int objectIndex)
     {
-        if (objectIndex == ActorIndex || Editing)
-            return;
+        if (objectIndex == ActorIndex)
+            return true;
+        if (Editing)
+            return false;
         ModelEnd();
         ActorIndex = objectIndex;
         Slot = SkeletonSlot.Body;
         Selection.Clear();
         refreshed = -1;
         Refresh();
+        return true;
+    }
+
+    /// <summary>
+    /// The user picked the actor (the actor picker, a row of the actor list, the Bridge tool): <see cref="SelectActor"/>, and
+    /// <see cref="ActorPicked"/> when it took. A spawn or the editor moving to another actor when its own went is never a pick.
+    /// </summary>
+    public bool PickActor(int objectIndex)
+    {
+        if (!SelectActor(objectIndex))
+            return false;
+        ActorPicked?.Invoke(objectIndex);
+        return true;
     }
 
     /// <summary>Picks the skeleton slot to pose (the slot picker); the selection empties. False under a gesture or for a slot the actor doesn't offer.</summary>
@@ -1066,6 +1085,67 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         session.History.PushModel(ActorIndex, before, null);
         LastGesture = "Actor reset: one undo step.";
         return true;
+    }
+
+    /// <summary>Why a whole-actor move from the actor list can't run now, or null: GPose, and no gesture, group or field change under way.</summary>
+    public string? ModelBlocked =>
+        !session.GPose.IsGPosing ? "Enter GPose first." :
+        ModelEditing || FieldEditing || session.Gestures.Active != null || session.Gestures.Group is not (null or { Yields: true }) ? "Finish the edit under way first." : null;
+
+    /// <summary>
+    /// Moves any tracked actor's model transform from where it shows now to <paramref name="move"/>'s result, as one undo step on that actor,
+    /// as the Actor section's fields do for the chosen one (the actor list's Move to camera, Brio's <c>ActorLifetimeCapability.MoveToCamera</c>).
+    /// Why not, or null.
+    /// </summary>
+    public string? ModelMove(int objectIndex, Func<ActorTransform, ActorTransform> move, string name)
+    {
+        if (ModelBlocked is { } blocked)
+            return blocked;
+        if (session.Tracker.Find(objectIndex) is not { } actor)
+            return $"Object {objectIndex} isn't a tracked actor.";
+        // An import's preview is cancelled first: the step mustn't land inside it.
+        if (!session.Gestures.Yield())
+            return "Finish the edit under way first.";
+        var before = session.Transforms.Get(objectIndex);
+        if ((before?.Value ?? session.Transforms.Waiting(objectIndex) ?? session.Models.Read(actor)) is not { } now)
+            return "The actor's place can't be read this frame.";
+        if (!session.Models.Set(actor, move(now)))
+            return "The place was refused: not finite, or the actor's draw object changed.";
+        Pushed(objectIndex, before, name);
+        return null;
+    }
+
+    /// <summary>
+    /// Gets ready for a whole-actor change made outside the model fields (Move to you): why it can't run now (<see cref="ModelBlocked"/>), or
+    /// null with an import's preview cancelled, so the preview's restore can't undo what comes next.
+    /// </summary>
+    public string? ModelYield() => ModelBlocked ?? (session.Gestures.Yield() ? null : "Finish the edit under way first.");
+
+    /// <summary>
+    /// The game was given the actor's new place (Move to you, after <see cref="ModelYield"/>): an override of Instant Pose's on it goes there
+    /// too, its scale kept, as one undo step (<see cref="ActorTransforms.Place"/>), so it doesn't put the actor back where it was. Nothing
+    /// without an override.
+    /// </summary>
+    public void ModelPlace(int objectIndex, Vector3 position, Quaternion rotation, string name)
+    {
+        if (ModelBlocked != null)
+            return;
+        var before = session.Transforms.Get(objectIndex);
+        if (before != null && session.Transforms.Place(objectIndex, position, rotation))
+            Pushed(objectIndex, before, name);
+    }
+
+    /// <summary>An undo step for a whole-actor move when it changed anything.</summary>
+    private void Pushed(int objectIndex, ModelPose? before, string name)
+    {
+        var after = session.Transforms.Get(objectIndex);
+        if (ActorTransforms.SameValue(after, before))
+        {
+            LastGesture = $"{name}: nothing changed.";
+            return;
+        }
+        session.History.PushModel(objectIndex, before, after);
+        LastGesture = $"{name}: one undo step.";
     }
 
     // ---- Hotkeys ----

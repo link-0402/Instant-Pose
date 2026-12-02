@@ -16,6 +16,7 @@
   <ItemGroup>
     <Compile Include="..\InstantPose\Game\GPoseIndices.cs" Link="Plugin\GPoseIndices.cs" />
     <Compile Include="..\InstantPose\Game\ActorSpawns.cs" Link="Plugin\ActorSpawns.cs" />
+    <Compile Include="..\InstantPose\Game\ActorList.cs" Link="Plugin\ActorList.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />
     <Compile Include="..\InstantPose\Posing\PartialIdentity.cs" Link="Plugin\PartialIdentity.cs" />

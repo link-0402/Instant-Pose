@@ -6,8 +6,8 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
-/// skeleton hooks, the physics freeze, the actors' model transforms and the actors Instant Pose spawned, driven by one framework-tick
-/// handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned and the actor list's names, picks and
+/// hidden actors, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; our spawns are deleted next, before the tracker lets go of the
 /// actors. Built and disposed on the framework thread.
@@ -40,6 +40,7 @@ internal sealed class PoseSession : IDisposable
             Collections = new PenumbraCollections(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Spawns = new ActorSpawns(Spawner, Collections, Assignments, message => log.Warning(message));
+            Actions = new ActorActions(Tracker, log);
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook];
 
@@ -97,6 +98,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The actors Instant Pose spawned, the only ones it ever deletes. Framework thread only.</summary>
     public ActorSpawns Spawns { get; } = null!;
 
+    /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
+    public ActorActions Actions { get; } = null!;
+
+    /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
+    public ActorNames Names { get; } = new();
+
+    /// <summary>The actor list's rows picked for the bulk clone and delete, pruned every tick. Framework thread only.</summary>
+    public ActorPicks Picks { get; } = new();
+
     /// <summary>
     /// Each actor's stash (Brio's pose stash, kept as edits): an <see cref="EditStore.Snapshot"/> whose part for the actor
     /// <see cref="PoseGestures.Replace"/> gives back. Dropped with the actor's edits. Framework thread only.
@@ -131,6 +141,7 @@ internal sealed class PoseSession : IDisposable
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
             Spawns.Step();
+            Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
             Models.Tick();
         }
         catch (Exception error)
@@ -164,6 +175,10 @@ internal sealed class PoseSession : IDisposable
     private void OnActorRemoved(int objectIndex)
     {
         Spawns.ActorGone(objectIndex);
+        // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.
+        Names.Forget(objectIndex);
+        Picks.Forget(objectIndex);
+        Actions.Forget(objectIndex);
         Models.Forget(objectIndex);
         var dropped = Edits.ClearActor(objectIndex);
         Gestures.Drop(objectIndex);
@@ -188,13 +203,17 @@ internal sealed class PoseSession : IDisposable
         Transforms.ClearAll();
         Stash.Clear();
         LastImports.Clear();
+        Names.Clear();
+        Picks.Clear();
     }
 
     public void Dispose()
     {
         framework.Update -= OnUpdate;
-        // The actors are still tracked: their model transforms go back first, then our spawns go (a hot reload leaves none behind).
+        // The actors are still tracked: their model transforms go back first and the hidden ones show again, then our spawns go (a hot
+        // reload leaves none behind).
         Models?.RestoreAll();
+        Actions?.ShowAll();
         if (Spawns != null)
             DeleteSpawns("the plugin unloads");
         Spawner?.Dispose();

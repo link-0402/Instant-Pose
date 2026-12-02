@@ -29,6 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IGameInteropProvider interop;
     private readonly IPluginLog log;
     private readonly IGameGui gameGui;
+    private readonly ITargetManager targets;
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
     private readonly Configuration configuration;
@@ -43,13 +44,16 @@ public sealed class Plugin : IDalamudPlugin
     private PoseEditor? editor;
     private ImportPreview? import;
     private PoseAutoSaver? autoSaver;
+    private ActorRoster? roster;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
-        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui)
+        IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui,
+        ITargetManager targets)
     {
         this.gameGui = gameGui;
+        this.targets = targets;
         this.pluginInterface = pluginInterface;
         this.commands = commands;
         this.framework = framework;
@@ -92,6 +96,9 @@ public sealed class Plugin : IDalamudPlugin
         stop.Cancel();
         bridgeTools?.Dispose();
         StopActorRemoved();
+        if (roster != null)
+            framework.Update -= roster.Tick;
+        roster?.Dispose();
         if (autoSaver != null)
             framework.Update -= autoSaver.Tick;
         autoSaver?.Dispose();
@@ -125,15 +132,19 @@ public sealed class Plugin : IDalamudPlugin
             autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log);
             framework.Update += autoSaver.Tick;
             session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
+            // After the session's handler, so the tracker has run this tick.
+            roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => posingWindow.IsOpen, log);
+            framework.Update += roster.Tick;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, settings);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, settings);
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
             detailsWindow.Import = import;
             browserWindow.Import = import;
             browserWindow.Editor = editor;
             posingWindow.AutoSaver = autoSaver;
+            posingWindow.Roster = roster;
             posingWindow.Editor = editor;
         }
         catch (Exception error)
@@ -146,7 +157,12 @@ public sealed class Plugin : IDalamudPlugin
             browserWindow.Import = null;
             browserWindow.Editor = null;
             posingWindow.AutoSaver = null;
+            posingWindow.Roster = null;
             StopActorRemoved();
+            if (roster != null)
+                framework.Update -= roster.Tick;
+            roster?.Dispose();
+            roster = null;
             if (autoSaver != null)
                 framework.Update -= autoSaver.Tick;
             autoSaver?.Dispose();
