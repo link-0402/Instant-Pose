@@ -7,7 +7,9 @@ namespace InstantPose.Game;
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
-/// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, and the name the GPose target window shows, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
+/// baseline and hooks, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera and the fields a camera
+/// feature changed are put back when GPose ends and on dispose, first. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -53,8 +55,10 @@ internal sealed class PoseSession : IDisposable
             PropSheets = new PropSheets(data, log);
             PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
             Props = new PropSpawns(PropGame, message => log.Warning(message));
+            CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
+            CameraHooks = new CameraHooks(hooks, log);
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
-                Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook];
+                Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -149,6 +153,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The props Instant Pose placed, the only ones it ever touches. Framework thread only.</summary>
     public PropSpawns Props { get; } = null!;
 
+    /// <summary>The game camera's fields, read and written. Framework thread only.</summary>
+    public CameraState CameraState { get; } = new();
+
+    /// <summary>The game camera as GPose found it, and the fields a camera feature changed since. Framework thread only.</summary>
+    public CameraBaseline CameraBaseline { get; } = null!;
+
+    /// <summary>The camera hooks, all off until a camera feature turns one on, and the signature scans for the report.</summary>
+    public CameraHooks CameraHooks { get; } = null!;
+
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
 
@@ -186,6 +199,12 @@ internal sealed class PoseSession : IDisposable
             foreach (var hook in Hooks)
                 hook.Roll();
             GPose.Tick();
+            // Here rather than at GPose start, which a plugin loaded in GPose never sees: the camera as found, and its update hook made (off).
+            if (GPose.IsGPosing)
+            {
+                CameraBaseline.Take();
+                CameraHooks.Prepare();
+            }
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
             Spawns.Step();
@@ -211,6 +230,7 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
+        RestoreCamera("GPose ended");
         Models.RestoreAll();
         // While the actors are still tracked: the statuses we added come off the ones still there.
         RemoveStatuses("GPose ended");
@@ -221,6 +241,12 @@ internal sealed class PoseSession : IDisposable
         DropAll();
         Writer.SetProbe(null);
         Physics.Disable("GPose ended");
+    }
+
+    private void RestoreCamera(string reason)
+    {
+        if (CameraBaseline.Restore(reason) is var fields and not CameraFields.None)
+            log.Information($"Put the camera's {fields} back: {reason}.");
     }
 
     private void DeleteSpawns(string reason)
@@ -287,6 +313,10 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
+        // The camera first, with its hooks: what a camera feature changed goes back while the camera is still the baseline's.
+        if (CameraBaseline != null)
+            RestoreCamera("the plugin unloads");
+        CameraHooks?.Dispose();
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
         // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
         Models?.RestoreAll();

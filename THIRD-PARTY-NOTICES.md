@@ -194,6 +194,11 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   `UI/Widgets/WorldObjects/WorldObjectWidget.cs` (a prop's model ids typed by hand and its two dyes): the Props tab's catalog with its
   favourites and recents kept in the configuration as model ids, and the prop's fields and stain pickers, in
   `InstantPose/Windows/PropPanel.cs` and `InstantPose/Configuration.cs`.
+- `Game/Camera/BrioCamera.cs`: the game camera's fields ClientStructs doesn't name (zoom at `+0x13C`, pan at `+0x160` and collide at
+  `+0x218` as two floats each, roll at `+0x170`), in `InstantPose/Game/CameraState.cs` (`CameraLayout`). Brio's file credits some of its offsets
+  to [Lights, Camera, Action](https://github.com/NeNeppie/LightsCameraAction) by NeNeppie; only the offsets are taken, no code.
+  `Game/Camera/CameraService.cs` (lines 47 to 63) and `Game/Input/GameInputService.cs` (line 47): the camera update, scene view, collision,
+  matrix load, projection and input signatures, scanned for the Bridge's report and not hooked, in `InstantPose/Game/CameraHooks.cs`.
 
 # Anamnesis
 
@@ -273,6 +278,10 @@ Paths are relative to its `Ktisis/` folder.
   are left out) with a visible draw object, our own spawns left out, listed nearest first, and each is copied through Instant Pose's native
   spawn rather than Ktisis's GPose event; in `InstantPose/Game/WorldSources.cs`, `InstantPose/Game/ActorSpawner.cs` and
   `InstantPose/Windows/PosingWindow.cs`.
+- `Editor/Camera/CameraModule.cs` (lines 120 to 208): the scene view calculation (`CalcViewMatrix`) and camera collision (`CameraCollide`)
+  hooks with their signatures and argument lists, here made and left off until a camera feature needs one, and the matrix load, camera
+  control and input signatures, scanned for the Bridge's report and not hooked, in `InstantPose/Game/CameraHooks.cs`.
+  `Structs/Camera/GameCameraEx.cs`: the same unnamed camera offsets as Brio's (above), in `InstantPose/Game/CameraState.cs`.
 
 # Instant Edit
 
@@ -361,7 +370,10 @@ the undo in reverse, profile, look, collection, then the delete), in `InstantPos
 `Services/Animations/Motion/MotionLook.cs` (`MotionLooks.Turn`, `Axes` and `Side`: the head's forward and up from the rest pose, the
 smallest turn of that forward toward a spot, shared over the neck and head bottom first with the last closing the angle, a spot straight
 behind turned toward the side the head faces, and the ease into a limit), in `InstantPose/Posing/GazeSolver.cs`, which the gaze runs each
-frame through the writer (`InstantPose/Posing/PoseWriter.Gaze.cs`).
+frame through the writer (`InstantPose/Posing/PoseWriter.Gaze.cs`). From the same revision, `Ui/Timeline/FreeCamera.cs` (`TurnOn` and
+`Detour`): the camera's update hooked at the active camera's `CameraBase` virtual table slot 3 with no signature, its detour telling the
+active camera from the others sharing the table, and the game camera's fields kept from the start and put back on the camera still there,
+in `InstantPose/Game/CameraHooks.cs` and `InstantPose/Game/CameraBaseline.cs`.
 
 From Instant Edit revision `a8efa893`, the partner presets: `Services/Actors/PartnerPreset.cs` (`PartnerLink`, `PartnerPreset` and
 `PartnerNames`, with the names kept for new actors and clones added) and `Services/Actors/PartnerPresetStore.cs` (the presets, their read

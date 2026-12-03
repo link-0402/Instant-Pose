@@ -8,6 +8,9 @@ internal enum HookState
     /// <summary>Not created yet.</summary>
     Pending,
 
+    /// <summary>Made at its address but not turned on: the game's function runs as ever.</summary>
+    Off,
+
     Installed,
 
     /// <summary>The address wasn't found or the hook couldn't be made; the feature is off.</summary>
@@ -80,6 +83,15 @@ internal sealed class HookStatus(string name, string source)
     /// <summary>One line for the debug view, remade only when what it shows changes.</summary>
     public string Summary { get; private set; } = "pending";
 
+    /// <summary>The hook is made at <paramref name="offset"/> and left off.</summary>
+    public void MarkMade(nint offset)
+    {
+        State = HookState.Off;
+        Offset = offset;
+        Reason = null;
+        UpdateSummary(true);
+    }
+
     public void MarkInstalled(nint offset)
     {
         State = HookState.Installed;
@@ -97,7 +109,7 @@ internal sealed class HookStatus(string name, string source)
 
     public void MarkDisposed()
     {
-        if (State == HookState.Installed)
+        if (State is HookState.Installed or HookState.Off)
             State = HookState.Disposed;
         UpdateSummary(true);
     }
@@ -156,6 +168,7 @@ internal sealed class HookStatus(string name, string source)
         Summary = State switch
         {
             HookState.Pending => "pending",
+            HookState.Off => $"made at +0x{Offset:X}, off",
             HookState.Unavailable => $"unavailable: {Reason}",
             HookState.Disposed => "disposed",
             _ when !called => "installed, no calls yet",

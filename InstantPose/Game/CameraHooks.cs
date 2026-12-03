@@ -1,0 +1,176 @@
+using System.Numerics;
+using Dalamud.Hooking;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using ClientCamera = FFXIVClientStructs.FFXIV.Client.Game.Camera;
+using SceneCamera = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Camera;
+
+namespace InstantPose.Game;
+
+/// <summary>A signature scanned only for the report: whose it is, where in their code, and the function the offline disassembly found it at.</summary>
+internal sealed record CameraScan(string Name, string Source, nint Expected, SignatureScan Scan);
+
+/// <summary>
+/// The camera hooks the camera features will turn on, all made through <see cref="HookFactory"/> and left off until a feature asks for one:
+/// <list type="bullet">
+/// <item>The camera's update, from the active camera's <c>CameraBase</c> virtual table, slot 3 (<c>Update</c>), with no signature, as Instant
+/// Edit's free camera hooks it (<c>Ui/Timeline/FreeCamera.cs</c>). It is made the first time a camera is there in GPose and kept for that
+/// address; its detour counts the calls for the active camera apart from the other cameras sharing the table (the vault: index 0 and 3).</item>
+/// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
+/// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.</item>
+/// </list>
+/// Brio's and Ktisis's update signatures, Brio's scene view and collision, both matrix loads, both input functions and Brio's projection are
+/// scanned only, never hooked, for the Bridge's report (p5-map open checks 1 and 14); those scans run on the first report and are kept.
+/// </summary>
+internal sealed unsafe class CameraHooks : IDisposable
+{
+    // Ktisis's CalcViewMatrix signature (CameraModule.cs:158). Offline disassembly of the current ffxiv_dx11.exe (2026-12-03): one match, at
+    // +0x421130. Brio's (BrioSceneViewSignature) matches twice, at +0x421130 and +0x4215B0, and TryScanText would take the first.
+    private const string SceneViewSignature = "48 89 5C 24 ?? 57 48 81 EC ?? ?? ?? ?? F6 81 ?? ?? ?? ?? ?? 48 8B D9 48 89 B4 24 ?? ?? ?? ??";
+
+    // Ktisis's CameraCollide signature (CameraModule.cs:196). Offline: +0x18A59E0, the function Brio's call signature reaches too.
+    private const string CollisionSignature =
+        "48 8B C4 48 89 58 ?? 48 89 70 ?? 48 89 78 ?? 55 41 56 41 57 48 8D 68 ?? 48 81 EC ?? ?? ?? ?? F3 0F 58 1D";
+
+    // Brio's camera update prologue (CameraService.cs:55). Offline: +0x18ADF40, a function two virtual tables in .rdata point to (at +0x22F1990
+    // and +0x22F1C20). Ktisis's camera control call (CameraModule.cs:126) reaches +0x18B9AC0, a different function that no table points to.
+    // Which of them, if either, is the GPose camera's vf 3 needs the game (open check 1).
+    private const string BrioUpdateSignature = "40 55 53 57 48 8D 6C 24 A0 48 81 EC ?? ?? ?? ?? 48 8B 1D";
+    private const string KtisisUpdateSignature = "E8 ?? ?? ?? ?? 48 83 3D ?? ?? ?? ?? ?? 74 0C";
+
+    private const string BrioSceneViewSignature = "48 ?? ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? F6 81 F0 ?? ?? ?? ?? 48 8B ??";
+    private const string BrioCollisionSignature = "E8 ?? ?? ?? ?? 4C 8D 44 24 40 89 83 14 ?? ?? ??";
+
+    // The matrix load (Brio CameraService.cs:63, Ktisis CameraModule.cs:120): offline both reach +0x2612B0.
+    private const string BrioMatrixLoadSignature = "E8 ?? ?? ?? ?? 48 8B 93 90 02 ?? ?? 48 8D 4C 24 40";
+    private const string KtisisMatrixLoadSignature = "E8 ?? ?? ?? ?? 48 8B 17 48 8D 4D E0";
+
+    // The input update (Brio Game/Input/GameInputService.cs:47, Ktisis CameraModule.cs:179): offline both reach +0x1FDDB0; Brio's matches three
+    // call sites, all to it.
+    private const string BrioInputSignature = "E8 ?? ?? ?? ?? ?? 8B ?? ?? ?? ?? 8B 87 ?? ?? ?? ?? 89 45";
+    private const string KtisisInputSignature = "E8 ?? ?? ?? ?? 83 7B 58 00";
+
+    // Brio's projection (CameraService.cs:47): offline unique, +0x33D200.
+    private const string BrioProjectionSignature = "E8 ?? ?? ?? ?? EB ?? F3 0F ?? ?? ?? ?? ?? ?? F3 0F ?? ?? ?? ?? E8 ?? ?? ?? ?? 0F ?? ?? ?? 48 ?? ?? ??";
+
+    private delegate void UpdateDelegate(CameraBase* camera);
+    private delegate nint SceneViewDelegate(SceneCamera* camera);
+    private delegate nint CollisionDelegate(ClientCamera* camera, Vector3* a2, Vector3* a3, float distance, nint a5, float a6);
+
+    private readonly HookFactory hooks;
+    private readonly IPluginLog log;
+    private readonly SignatureScan sceneViewScan;
+    private readonly SignatureScan collisionScan;
+    private readonly Hook<SceneViewDelegate>? sceneViewHook;
+    private readonly Hook<CollisionDelegate>? collisionHook;
+    private readonly Lazy<IReadOnlyList<CameraScan>> scans;
+    private Hook<UpdateDelegate>? updateHook;
+    private long activeUpdates;
+    private long otherUpdates;
+
+    public CameraHooks(HookFactory hooks, IPluginLog log)
+    {
+        this.hooks = hooks;
+        this.log = log;
+        sceneViewScan = hooks.Scan(SceneViewSignature);
+        sceneViewHook = hooks.FromScan<SceneViewDelegate>(SceneViewHook, sceneViewScan, SceneViewDetour);
+        collisionScan = hooks.Scan(CollisionSignature);
+        collisionHook = hooks.FromScan<CollisionDelegate>(CollisionHook, collisionScan, CollisionDetour);
+        scans = new Lazy<IReadOnlyList<CameraScan>>(ScanAll);
+    }
+
+    public HookStatus UpdateHook { get; } = new("Camera update", "ClientStructs CameraBase vtable (vf 3) of the active camera");
+
+    public HookStatus SceneViewHook { get; } = new("Camera scene view", "Ktisis signature");
+
+    public HookStatus CollisionHook { get; } = new("Camera collision", "Ktisis signature");
+
+    /// <summary>The address the update hook is made at: the active camera's vf 3 when it was made; 0 before.</summary>
+    public nint HookedUpdate { get; private set; }
+
+    /// <summary>The update hook's calls for the active camera and for any other camera sharing its table, while it is on.</summary>
+    public (long Active, long Other) UpdateCalls => (Interlocked.Read(ref activeUpdates), Interlocked.Read(ref otherUpdates));
+
+    /// <summary>The scans of the two hooked signatures, made at load.</summary>
+    public SignatureScan SceneViewScan => sceneViewScan;
+
+    public SignatureScan CollisionScan => collisionScan;
+
+    /// <summary>The report-only scans; the first call scans (a pass over the game's code each), on whatever thread asks.</summary>
+    public IReadOnlyList<CameraScan> Scans => scans.Value;
+
+    /// <summary>The address relative to the game module, or 0 for 0.</summary>
+    public nint Rva(nint address) => address == 0 ? 0 : address - hooks.ModuleBase;
+
+    /// <summary>
+    /// Makes the update hook, left off, from the active camera's vf 3 the first time there is one. Called every tick in GPose; one address
+    /// only: a later camera whose vf 3 differs is reported, not hooked. Framework thread.
+    /// </summary>
+    public void Prepare()
+    {
+        if (HookedUpdate != 0)
+            return;
+        var address = CameraState.ActiveUpdate();
+        if (address == 0)
+            return;
+        HookedUpdate = address;
+        updateHook = hooks.FromAddress<UpdateDelegate>(UpdateHook, address, UpdateDetour);
+    }
+
+    private IReadOnlyList<CameraScan> ScanAll() =>
+    [
+        new("update", "Brio CameraService.cs:55", 0x18ADF40, hooks.Scan(BrioUpdateSignature)),
+        new("update", "Ktisis CameraModule.cs:126 (camera control)", 0x18B9AC0, hooks.Scan(KtisisUpdateSignature)),
+        new("scene view", "Ktisis CameraModule.cs:158 (hooked)", 0x421130, sceneViewScan),
+        new("scene view", "Brio CameraService.cs:59", 0x421130, hooks.Scan(BrioSceneViewSignature)),
+        new("collision", "Ktisis CameraModule.cs:196 (hooked)", 0x18A59E0, collisionScan),
+        new("collision", "Brio CameraService.cs:51", 0x18A59E0, hooks.Scan(BrioCollisionSignature)),
+        new("matrix load", "Brio CameraService.cs:63", 0x2612B0, hooks.Scan(BrioMatrixLoadSignature)),
+        new("matrix load", "Ktisis CameraModule.cs:120", 0x2612B0, hooks.Scan(KtisisMatrixLoadSignature)),
+        new("input", "Brio GameInputService.cs:47", 0x1FDDB0, hooks.Scan(BrioInputSignature)),
+        new("input", "Ktisis CameraModule.cs:179", 0x1FDDB0, hooks.Scan(KtisisInputSignature)),
+        new("projection", "Brio CameraService.cs:47", 0x33D200, hooks.Scan(BrioProjectionSignature)),
+    ];
+
+    private void UpdateDetour(CameraBase* camera)
+    {
+        updateHook!.OriginalDisposeSafe(camera);
+        try
+        {
+            UpdateHook.Record();
+            // Only the active camera is ours to change; the table is shared with other cameras.
+            if ((nint)camera == CameraState.ActiveAddress())
+                Interlocked.Increment(ref activeUpdates);
+            else
+                Interlocked.Increment(ref otherUpdates);
+        }
+        catch (Exception error)
+        {
+            UpdateHook.Fail(error, log);
+        }
+    }
+
+    private nint SceneViewDetour(SceneCamera* camera)
+    {
+        var result = sceneViewHook!.OriginalDisposeSafe(camera);
+        SceneViewHook.Record();
+        return result;
+    }
+
+    private nint CollisionDetour(ClientCamera* camera, Vector3* a2, Vector3* a3, float distance, nint a5, float a6)
+    {
+        var result = collisionHook!.OriginalDisposeSafe(camera, a2, a3, distance, a5, a6);
+        CollisionHook.Record();
+        return result;
+    }
+
+    public void Dispose()
+    {
+        updateHook?.Dispose();
+        sceneViewHook?.Dispose();
+        collisionHook?.Dispose();
+        UpdateHook.MarkDisposed();
+        SceneViewHook.MarkDisposed();
+        CollisionHook.MarkDisposed();
+    }
+}
