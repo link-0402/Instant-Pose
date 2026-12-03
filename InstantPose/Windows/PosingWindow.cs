@@ -18,7 +18,7 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// The posing window, laid out after Instant Edit's Bones window (<c>Ui/BonesWindow.cs</c>, <c>Ui/Timeline/BonesPanel.cs</c>
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
-/// right, under the actor's own place, turn and scale and its gaze (<see cref="ActorGazes"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
+/// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
 /// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>).
 /// The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
@@ -107,6 +107,15 @@ internal sealed class PosingWindow : ToolWindow
     // The Gaze section: the actor it was last drawn for and why its last change was refused.
     private ActorId gazeFor;
     private string? gazeProblem;
+
+    // The Status effects section: the actor it was last drawn for, why its last change was refused, and the picker's search, its filter and
+    // the rows they find, found again when either changes.
+    private ActorId statusFor;
+    private string? statusProblem;
+    private string statusSearch = string.Empty;
+    private bool statusVfxOnly = true;
+    private (string Search, bool VfxOnly, int Rows)? statusFoundFor;
+    private StatusEntry[] statusFound = [];
 
     // Escape went down while it closed a popup or cleared the selection: the window ignores it until it is let go.
     private bool escapeHeld;
@@ -327,6 +336,7 @@ internal sealed class PosingWindow : ToolWindow
             {
                 DrawActorSection(editor);
                 DrawGazeSection(editor);
+                DrawStatusSection(editor);
                 DrawEditor(editor);
             }
         }
@@ -1336,6 +1346,139 @@ internal sealed class PosingWindow : ToolWindow
     }
 
     private void SetGaze(ActorGazes gazes, ActorId id, ActorGaze gaze) => gazeProblem = gazes.Set(id, gaze);
+
+    // ---- Status effects ----
+
+    /// <summary>
+    /// The posed actor's status effects, Brio's Status Effects widget (<c>UI/Widgets/Actor/StatusEffectsWidget.cs</c>, GPL-3.0): the statuses
+    /// it has now, the ones Instant Pose added marked, each with a remove button (any status, as Brio's; one of the game's isn't put back). Add
+    /// opens the Status sheet picker; Clear takes off the ones added here, which also come off when GPose ends and on unload. Off, with why,
+    /// outside GPose or on an actor that isn't a player character or battle NPC (Brio's rule). Local only, and not an edit: no undo step.
+    /// </summary>
+    private void DrawStatusSection(PoseEditor editor)
+    {
+        if (!ImGui.CollapsingHeader("Status effects##status-section"))
+            return;
+        if (editor.Actor is not { } actor)
+            return;
+        var session = editor.Session;
+        var statuses = session.Statuses;
+        var id = new ActorId(actor.ObjectIndex, actor.Address);
+        if (statusFor != id)
+        {
+            statusFor = id;
+            statusProblem = null;
+        }
+        if (statuses.Refusal(id) is { } refused)
+        {
+            if (session.StatusGame.Problem != null)
+                Ui.Banner("status-off", Severity.Warning, refused);
+            else
+                Ui.HintWrapped(refused);
+            ImGui.Separator();
+            return;
+        }
+
+        var list = statuses.List(id);
+        if (list == null)
+            Ui.Hint("The actor's statuses can't be read this frame.");
+        else if (list.Count == 0)
+            Ui.Hint("No status effects.");
+        else
+            foreach (var (status, added) in list)
+            {
+                var name = statuses.Name(status.Id);
+                if (Ui.IconButton($"status-remove-{status.Slot}", FontAwesomeIcon.Times,
+                        added ? $"Remove {name}." : $"Remove {name}. Instant Pose didn't add it, so it isn't put back."))
+                    statusProblem = statuses.Remove(id, status.Id, status.Slot);
+                ImGui.SameLine();
+                ImGui.TextUnformatted($"{name} ({status.Id})");
+                Ui.Tooltip(added ? "Added here: it comes off with Clear, when GPose ends and when the plugin unloads."
+                    : "The game's or another tool's: Instant Pose never takes it off by itself.");
+                if (added)
+                {
+                    ImGui.SameLine();
+                    Ui.Hint("added");
+                }
+            }
+
+        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add##status-add", "Pick a status effect to add. Local only: nobody else sees it."))
+        {
+            statusSearch = string.Empty;
+            statusFoundFor = null;
+            ImGui.OpenPopup("status-picker");
+        }
+        ImGui.SameLine();
+        var ours = statuses.Ours(id).Count;
+        if (Ui.IconButton("status-clear", FontAwesomeIcon.Eraser, "Clear: take off the status effects Instant Pose added to this actor.", ours > 0))
+        {
+            statuses.RemoveOurs(id);
+            statusProblem = null;
+        }
+        ImGui.SameLine();
+        Ui.Hint(ours > 0 ? $"{ours} added here" : "None added here");
+        DrawStatusPicker(session, id);
+        if (statusProblem != null)
+            Ui.Banner("status-problem", Severity.Warning, statusProblem);
+        ImGui.Separator();
+    }
+
+    /// <summary>
+    /// The status picker (Brio's <c>UI/Controls/Selectors/StatusEffectSelector.cs</c>, GPL-3.0): the Status sheet's rows with a status category,
+    /// by name and id, searched by either, with Brio's "a visual effect only" filter on at first. The sheet is read on first use.
+    /// </summary>
+    private void DrawStatusPicker(PoseSession session, ActorId id)
+    {
+        if (!ImGui.BeginPopup("status-picker"))
+            return;
+        CloseOnEscape();
+        var scale = Theme.Current.Metrics.Scale;
+        if (session.StatusSheet.Load() is not { } rows)
+        {
+            Ui.Hint("Reading the status list...");
+            ImGui.EndPopup();
+            return;
+        }
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        ImGui.SetNextItemWidth(260 * scale);
+        Ui.SearchBox("##status-search", ref statusSearch, "Search by name or id");
+        ImGui.Checkbox("A visual effect only##status-vfx", ref statusVfxOnly);
+        Ui.Tooltip("Brio's filter: only the status effects that show something on the actor.");
+        if (statusFoundFor != (statusSearch, statusVfxOnly, rows.Count))
+        {
+            statusFoundFor = (statusSearch, statusVfxOnly, rows.Count);
+            statusFound = [.. StatusCatalog.Search(rows, statusSearch, statusVfxOnly)];
+        }
+        if (session.StatusSheet.Problem is { } problem)
+            Ui.HintWrapped($"The Status sheet couldn't be read: {problem}");
+        if (ImGui.BeginChild("##status-list", new Vector2(260 * scale, 300 * scale)))
+        {
+            // The sheet has thousands of rows: only the ones in view are drawn.
+            var clipper = ImGui.ImGuiListClipper();
+            try
+            {
+                clipper.Begin(statusFound.Length, -1);
+                while (clipper.Step())
+                    for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                    {
+                        var entry = statusFound[i];
+                        if (ImGui.Selectable($"{entry.Name} ({entry.Id})##status-{entry.Id}"))
+                        {
+                            statusProblem = session.Statuses.Add(id, entry.Id);
+                            ImGui.CloseCurrentPopup();
+                        }
+                    }
+                clipper.End();
+            }
+            finally
+            {
+                clipper.Destroy();
+            }
+        }
+        ImGui.EndChild();
+        ImGui.EndPopup();
+    }
 
     // ---- Actors tab ----
 

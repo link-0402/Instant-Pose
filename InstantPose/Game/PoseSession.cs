@@ -7,10 +7,10 @@ namespace InstantPose.Game;
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
-/// hidden actors, and the gazes with their look-at hook, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// hidden actors, the gazes with their look-at hook, and the status effects Instant Pose added, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
-/// the actors are still tracked), and forgotten with an actor that went; our spawns are deleted next, before the tracker lets go of the
-/// actors. Built and disposed on the framework thread.
+/// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted,
+/// before the tracker lets go of the actors. Built and disposed on the framework thread.
 /// </summary>
 internal sealed class PoseSession : IDisposable
 {
@@ -19,7 +19,7 @@ internal sealed class PoseSession : IDisposable
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
 
     public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
-        IGameInteropProvider interop, IPluginLog log)
+        IGameInteropProvider interop, IDataManager data, IPluginLog log)
     {
         this.framework = framework;
         this.log = log;
@@ -46,6 +46,9 @@ internal sealed class PoseSession : IDisposable
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeHook(Tracker, Writer, () => GPose.IsGPosing, scanner, hooks, log);
             Gazes = new ActorGazes(Gaze);
+            StatusSheet = new StatusCatalog(data, log);
+            StatusGame = new StatusGame(Tracker, StatusSheet, () => GPose.IsGPosing);
+            Statuses = new ActorStatuses(StatusGame, message => log.Warning(message));
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, Gaze.Hook];
 
@@ -121,6 +124,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The look-at editor's gazes, one per actor, for this GPose session. Framework thread only.</summary>
     public ActorGazes Gazes { get; } = null!;
 
+    /// <summary>The Status sheet for the status picker and the names, read once on the framework thread.</summary>
+    public StatusCatalog StatusSheet { get; } = null!;
+
+    /// <summary>The status manager calls the statuses need.</summary>
+    public StatusGame StatusGame { get; } = null!;
+
+    /// <summary>The status effects Instant Pose added to GPose actors, the only ones it ever takes off by itself. Framework thread only.</summary>
+    public ActorStatuses Statuses { get; } = null!;
+
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
 
@@ -165,6 +177,8 @@ internal sealed class PoseSession : IDisposable
             // After the tracker: the aims for the frame's look-at loop, from this tick's actors and camera.
             Gaze.Roll();
             Gazes.Step();
+            Statuses.Step();
+            StatusSheet.Tick();
             Models.Tick();
         }
         catch (Exception error)
@@ -181,6 +195,8 @@ internal sealed class PoseSession : IDisposable
             return;
         }
         Models.RestoreAll();
+        // While the actors are still tracked: the statuses we added come off the ones still there.
+        RemoveStatuses("GPose ended");
         // The game keeps a spawned actor after GPose: ours go now, on the first frame without it.
         DeleteSpawns("GPose ended");
         Tracker.Clear("GPose ended");
@@ -195,6 +211,12 @@ internal sealed class PoseSession : IDisposable
             log.Information($"Deleted {count} spawned {(count == 1 ? "actor" : "actors")}: {reason}.");
     }
 
+    private void RemoveStatuses(string reason)
+    {
+        if (Statuses.RemoveOurs() is var count and > 0)
+            log.Information($"Removed {count} added status {(count == 1 ? "effect" : "effects")}: {reason}.");
+    }
+
     private void OnActorRemoved(int objectIndex)
     {
         Spawns.ActorGone(objectIndex);
@@ -204,6 +226,8 @@ internal sealed class PoseSession : IDisposable
         Actions.Forget(objectIndex);
         // Its gaze and every gaze at it.
         Gazes.ForgetActor(objectIndex);
+        // What we added to it is forgotten, with no game call.
+        Statuses.ForgetActor(objectIndex);
         Models.Forget(objectIndex);
         var dropped = Edits.ClearActor(objectIndex);
         Gestures.Drop(objectIndex);
@@ -232,15 +256,19 @@ internal sealed class PoseSession : IDisposable
         Picks.Clear();
         // The hook passes straight through from here on. Null when the constructor failed before it.
         Gazes?.Clear();
+        // No game call: the statuses were taken off while the actors were still tracked.
+        Statuses?.Forget();
     }
 
     public void Dispose()
     {
         framework.Update -= OnUpdate;
-        // The actors are still tracked: their model transforms go back first and the hidden ones show again, then our spawns go (a hot
-        // reload leaves none behind).
+        // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
+        // off, then our spawns go (a hot reload leaves none behind).
         Models?.RestoreAll();
         Actions?.ShowAll();
+        if (Statuses != null)
+            RemoveStatuses("the plugin unloads");
         if (Spawns != null)
             DeleteSpawns("the plugin unloads");
         Spawner?.Dispose();

@@ -126,7 +126,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
         try
         {
-            session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, log);
+            session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, data, log);
             editor = new PoseEditor(session, configuration, settings.Save);
             import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;

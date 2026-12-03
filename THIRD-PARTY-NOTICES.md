@@ -164,6 +164,15 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   `Capabilities/Actor/ActorDynamicPoseCapability.cs` and `UI/Widgets/Actor/ActorDynamicPoseWidget.cs` (gaze on battle characters only;
   the eyes, head and body with a camera or a fixed spot): an actor's gaze, here kept per actor for the GPose session and also aimed at
   another actor, in `InstantPose/Game/GazeHook.cs`, `InstantPose/Game/ActorGazes.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Capabilities/Actor/StatusEffectCapability.cs` (`CreateIfEligible`, `AddStatus` and `RemoveStatus`, lines 24 to 49),
+  `Game/Actor/Extensions/StatusManagerExtensions.cs` (`GetAllStatuses` and `GetStatusManager`, lines 11 to 27),
+  `UI/Widgets/Actor/StatusEffectsWidget.cs` and `UI/Controls/Selectors/StatusEffectSelector.cs` (its filter, lines 76 to 89): status
+  effects on battle characters only, through the character's status manager (`AddStatus(id)`, `RemoveStatus(slot)` of any listed status),
+  the active ones listed from its slots, and a picker of the Status sheet's rows with a status category, searched by name or id, with "a
+  visual effect only" on at first. Here the statuses added are kept per actor and taken off again when GPose ends, on unload and on Clear,
+  an add the actor has already is refused, and the slots are read from the array rather than through `GetStatusId`. In
+  `InstantPose/Game/ActorStatuses.cs`, `InstantPose/Game/StatusGame.cs`, `InstantPose/Game/StatusCatalog.cs` and
+  `InstantPose/Windows/PosingWindow.cs`.
 
 # Anamnesis
 

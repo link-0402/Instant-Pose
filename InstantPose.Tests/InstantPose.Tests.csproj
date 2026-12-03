@@ -18,6 +18,7 @@
     <Compile Include="..\InstantPose\Game\ActorSpawns.cs" Link="Plugin\ActorSpawns.cs" />
     <Compile Include="..\InstantPose\Game\ActorList.cs" Link="Plugin\ActorList.cs" />
     <Compile Include="..\InstantPose\Game\ActorGazes.cs" Link="Plugin\ActorGazes.cs" />
+    <Compile Include="..\InstantPose\Game\ActorStatuses.cs" Link="Plugin\ActorStatuses.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
     <Compile Include="..\InstantPose\Game\PartnerPresets.cs" Link="Plugin\PartnerPresets.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />

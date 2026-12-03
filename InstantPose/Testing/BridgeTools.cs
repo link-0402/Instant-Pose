@@ -71,6 +71,7 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_library"] = LibraryTool,
             ["instantpose_actors"] = ActorsTool,
             ["instantpose_gaze"] = GazeTool,
+            ["instantpose_status"] = StatusTool,
         };
 
         invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
@@ -226,7 +227,18 @@ internal sealed partial class BridgeTools : IDisposable
               "parts": { "type": ["string", "array"], "items": { "type": "string" }, "description": "set: body, head, eyes, all or none, or an array of them." },
               "mode": { "type": "string", "enum": ["none", "camera", "position", "actor"], "description": "set: what the parts look at." },
               "position": { "type": "array", "items": { "type": "number" }, "description": "set: the spot [x, y, z] in the world (mode position)." },
-              "target": { "type": "integer", "description": "set: the object index of the actor to look at (mode actor)." } } } }
+              "target": { "type": "integer", "description": "set: the object index of the actor to look at (mode actor)." } } } },
+          { "name": "instantpose_status",
+            "description": "Status effects on GPose actors, local only, through the same calls as the posing window's Status effects section: Brio's Character.GetStatusManager(), StatusManager.AddStatus(id) and StatusManager.RemoveStatus(slot); the 60 slots are read from ClientStructs' Status array. Player characters and battle NPCs only (Brio's rule), in GPose only, with an id from the Status sheet; without the game's AddStatus or RemoveStatus every change is refused (problem). get (read-only, default): whether in GPose, problem, sheet (loaded, rows, problem), added: every actor with statuses Instant Pose added (index, name, statuses: id, name, slot, shown: the game has shown it, false while an add waits up to 30 ticks, waited); with index, actor: tracked, refused (why its statuses can't be changed), statuses: the slots as the game holds them (slot, id, name, param, remaining, source, ours); with lists true, lists: the Status sheet's picker rows (those with a status category; vfx_only, default true, keeps those with a visual effect, Brio's filter) whose name or id holds search, up to limit (default 50): id, name, icon, vfx. add (index, id) adds a status: refused when the actor has it already (it never becomes ours), and counted as ours only once the game shows it. remove (index, id, optional slot) removes a status the actor has, ours or the game's, as Brio's remove button; one of the game's isn't put back. clear takes off the statuses Instant Pose added to the actor at index, or to every actor without index; nothing else. add, remove and clear wait two frames and reply as get with a message. The statuses we added also come off when GPose ends and on unload; one the game took off stops being ours, and an actor that stops being tracked is forgotten with no game call. Statuses aren't a setting: nothing is saved. A refused action replies with error.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["get", "add", "remove", "clear"], "description": "Default get." },
+              "index": { "type": "integer", "description": "The actor's object index. get: add that actor's statuses. add, remove: needed. clear: one actor, or every actor without it." },
+              "id": { "type": "integer", "description": "add, remove: the status's row in the Status sheet." },
+              "slot": { "type": "integer", "description": "remove: the slot (0 to 59) holding it, when the actor has it more than once." },
+              "lists": { "type": "boolean", "description": "get: add the Status sheet's picker rows. Default false." },
+              "search": { "type": "string", "description": "get with lists: only rows whose name or id holds this." },
+              "vfx_only": { "type": "boolean", "description": "get with lists: only rows with a visual effect. Default true." },
+              "limit": { "type": "integer", "description": "get with lists: rows to return, 1 to 500. Default 50." } } } }
         ]
         """;
 
@@ -280,7 +292,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_file:parse", "instantpose_file:state", "instantpose_file:presets", "instantpose_file:reset_options",
         "instantpose_library:roots", "instantpose_library:list", "instantpose_library:tags", "instantpose_library:autosave_list", "instantpose_library:reset",
         "instantpose_actors:list", "instantpose_actors:target_sync", "instantpose_actors:presets",
-        "instantpose_gaze:get",
+        "instantpose_gaze:get", "instantpose_status:get",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>
