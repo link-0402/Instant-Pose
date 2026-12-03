@@ -207,6 +207,16 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   and a reset per property. Here each field is put back from the camera as GPose found it (the limits too, never ones taken when they were
   lifted), the FoV offset's range follows the camera's own FoV, the update detour changes only the active camera, and the hooks are on only
   while needed. In `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs` and `InstantPose/Windows/CameraPanel.cs`.
+- `Game/Camera/VirtualCameraManager.cs` (`CreateCamera`, `CloneCamera`, `DestroyCamera`, `SelectCamera`, `DestroyAll` and
+  `OnGPoseStateChange`, lines 68 to 135, 152 to 285 and 455 to 471), `Game/Camera/VirtualCamera.cs` (`ActivateCamera`,
+  `DeactivateCamera`, `SaveCameraState` and `LoadCameraState`, lines 146 to 201), `Entities/Camera/CameraType.cs` and
+  `UI/Widgets/Camera/CameraLifetimeWidet.cs` (clone, select, delete, rename and lock, lines 17 to 59): the camera list, one game camera and
+  several saved cameras whose values a switch saves from the game camera and writes back, a default camera that can't be deleted and that a
+  deleted current camera hands over to, the cameras dropped when GPose ends, camera kinds, and the list's buttons. Here the default camera
+  holds nothing and switching to it puts the camera back as GPose began; a switch writes a camera whole after putting every touched field
+  back, so no delimit, collision, offset, fixed position or orbit of the camera before is left (Brio's delimit leak, `VirtualCamera.cs` line
+  108); a locked camera refuses edits and keeps its saved values; ids are never reused. In `InstantPose/Game/CameraList.cs`,
+  `InstantPose/Game/CameraControl.cs` and `InstantPose/Windows/CameraPanel.cs`.
 
 # Anamnesis
 
@@ -297,6 +307,16 @@ Paths are relative to its `Ktisis/` folder.
   hook holding the camera at the distance the game wants plus 0.001; angle and pan shown in degrees. Here delimit off writes the limits GPose
   began with rather than Ktisis's constants, and the pitch limits are held before each camera update, as Instant Edit's free camera holds its
   own (below). In `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs` and `InstantPose/Windows/CameraPanel.cs`.
+- `Editor/Camera/CameraModule.cs` (`InitVfHook` and `CameraTargetDetour`, lines 58 to 65 and 297 to 307), `Editor/Camera/Types/EditorCamera.cs`
+  (`OrbitTarget`, line 29) and `Interface/Windows/CameraWindow.cs` (`DrawOrbitTarget`, lines 142 to 212): the orbit target, the camera's
+  `GetCameraTargetObject` (virtual table slot 18) hooked to hand the game a chosen actor in place of its own target. Here the slot is taken
+  from the active camera's ClientStructs `Camera` table with no signature, the detour answers only the camera GPose began with while it is
+  the active one, only on the framework thread and only for an actor still tracked at its index and address, the hook is on only while a
+  camera has an orbit target, and an actor that goes takes the orbit off every camera; no tracking modes. `Editor/Camera/CameraManager.cs`
+  (`SetNext` and `SetPrevious`, lines 123 to 135), `Actions/Handlers/Camera/CameraNextAction.cs` and `CameraPreviousAction.cs` (the ] and [
+  default keys) and `Interface/Components/Workspace/CameraSelector.cs`: cycling the camera list round its ends, its two keys and the list's
+  add and delete. In `InstantPose/Game/CameraHooks.cs`, `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraList.cs`,
+  `InstantPose/Windows/Hotkeys.cs` and `InstantPose/Windows/CameraPanel.cs`.
 
 # Instant Edit
 

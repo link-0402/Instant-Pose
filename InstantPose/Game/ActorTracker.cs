@@ -135,6 +135,12 @@ internal sealed unsafe class ActorTracker : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// The address of the tracked actor <paramref name="id"/> names while it is still tracked at its index and address and still sits there,
+    /// else 0. Framework thread only.
+    /// </summary>
+    public nint Resolve(ActorId id) => Find(id.ObjectIndex) is { } actor && actor.Address == id.Address && Validate(actor) != null ? actor.Address : 0;
+
     /// <summary>Drops every actor, as when GPose ends.</summary>
     public void Clear(string reason)
     {

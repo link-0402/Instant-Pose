@@ -16,20 +16,32 @@ internal enum CameraProperty
     DelimitDistance,
     DelimitPitch,
     Collision,
+    Orbit,
 }
 
 /// <summary>
 /// What the user set on the game camera beyond its own fields: the position offset (Brio's) and fixed position (Ktisis's), the lifted
-/// distance and pitch limits, collision off, and portrait (a quarter turn on the roll). The default is nothing set.
+/// distance and pitch limits, collision off, portrait (a quarter turn on the roll) and the orbit target (Ktisis's: a tracked actor the camera
+/// turns about in place of the game's target). The default is nothing set.
 /// </summary>
-internal readonly record struct CameraSetup(Vector3 Offset, Vector3? Fixed, bool DelimitDistance, bool DelimitPitch, bool NoCollision, bool Portrait);
+internal readonly record struct CameraSetup(Vector3 Offset, Vector3? Fixed, bool DelimitDistance, bool DelimitPitch, bool NoCollision, bool Portrait,
+    ActorId? Orbit = null);
+
+/// <summary>
+/// A camera's view as a camera switch saves and writes it: the angles (<c>DirH</c>, <c>DirV</c>), pan, distance, the FoV offset (the
+/// camera's <c>Zoom</c>) and the user's roll, portrait's quarter turn taken off (the setup's <c>Portrait</c> puts it back on).
+/// </summary>
+internal readonly record struct CameraView(Vector2 Angle, Vector2 Pan, float Distance, float Zoom, float Roll)
+{
+    public bool Finite => CameraMaths.Finite(Angle) && CameraMaths.Finite(Pan) && CameraMaths.Finite(Distance) && CameraMaths.Finite(Zoom) && CameraMaths.Finite(Roll);
+}
 
 /// <summary>
 /// What the camera hooks' detours do, handed over whole so a detour reads one consistent plan: the camera they may change (the baseline's;
-/// 0 for none), where to put it, the pitch limits to hold before the game's update, and collision off. Each hook is on only while its plan
-/// needs it.
+/// 0 for none), where to put it, the pitch limits to hold before the game's update, collision off, and the actor to orbit. Each hook is on
+/// only while its plan needs it.
 /// </summary>
-internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision)
+internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision, ActorId? Orbit = null)
 {
     public static readonly CameraPlan None = new(0, Vector3.Zero, null, null, false);
 
@@ -39,8 +51,32 @@ internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, V
     /// <summary>The collision hook: collision off.</summary>
     public bool NeedsCollision => Camera != 0 && NoCollision;
 
+    /// <summary>The orbit hook: an orbit target.</summary>
+    public bool NeedsOrbit => Camera != 0 && Orbit != null;
+
     /// <summary>Whether the update detour moves the camera.</summary>
     public bool Moves => Offset != Vector3.Zero || Fixed != null;
+}
+
+/// <summary>
+/// The orbit hook's choice (the camera's <c>GetCameraTargetObject</c>, Ktisis's <c>CameraModule.CameraTargetDetour</c>, which answers every
+/// camera and follows the index alone): the plan's actor only for the plan's camera while it is the active one (the virtual table is shared
+/// with other cameras), and only while the actor is still tracked at its index and address. No game access: the offline tests compile this
+/// file.
+/// </summary>
+internal static class CameraOrbit
+{
+    /// <summary>
+    /// What the detour returns for <paramref name="caller"/>: the actor's address from <paramref name="resolve"/> (0 when it isn't tracked at
+    /// its index and address now), or 0 for the game's own target; <c>Lost</c> when it was our camera asking for an actor that is gone.
+    /// </summary>
+    public static (nint Target, bool Lost) Target(CameraPlan plan, nint caller, nint active, Func<ActorId, nint> resolve)
+    {
+        if (plan.Orbit is not { } actor || plan.Camera == 0 || caller != plan.Camera || caller != active)
+            return (0, false);
+        var target = resolve(actor);
+        return (target, target == 0);
+    }
 }
 
 /// <summary>The camera hooks as the camera control drives them (<c>CameraHooks</c>). Framework thread only.</summary>
@@ -115,9 +151,10 @@ internal static class CameraMaths
 /// (<c>UI/Controls/Editors/CameraEditor.cs</c>, <c>Game/Camera/VirtualCamera.cs</c>, GPL-3.0). The offset and the fixed position are written by
 /// the update hook after the game's update (Ktisis's <c>EditorCamera.WritePosition</c>, GPL-3.0); lifted pitch limits are held there too, before
 /// it. Lifting the limits widens the baseline's, and putting them back writes the baseline's, never limits taken when they were lifted (Brio's
-/// leak, <c>VirtualCamera.cs</c> line 108). Collision off is the collision hook (Ktisis's <c>CameraModule.CameraCollideDetour</c>). Every
-/// change hands the hooks a new <see cref="CameraPlan"/>, so each is on only while needed. No game access: the offline tests compile this file.
-/// Framework thread only.
+/// leak, <c>VirtualCamera.cs</c> line 108). Collision off is the collision hook (Ktisis's <c>CameraModule.CameraCollideDetour</c>), the orbit
+/// target the orbit hook (Ktisis's <c>CameraTargetDetour</c>). A camera switch of the camera list writes a whole camera at once
+/// (<see cref="Load"/>). Every change hands the hooks a new <see cref="CameraPlan"/>, so each is on only while needed. No game access: the
+/// offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, ICameraSwitches switches)
 {
@@ -151,8 +188,14 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         CameraProperty.DelimitDistance => Setup.DelimitDistance,
         CameraProperty.DelimitPitch => Setup.DelimitPitch,
         CameraProperty.Collision => Setup.NoCollision,
+        CameraProperty.Orbit => Setup.Orbit != null,
         _ => false,
     };
+
+    /// <summary>The camera's view now (its angles, pan, distance, FoV offset and the user's roll) when it can be set; null otherwise.</summary>
+    public CameraView? View => Live is { } now
+        ? new CameraView(new Vector2(now.DirH, now.DirV), now.Pan, now.Distance, now.Zoom, CameraMaths.UserRoll(now.Roll, Setup.Portrait))
+        : null;
 
     /// <summary>Turns the camera: <c>DirH</c> wrapped, <c>DirV</c> held inside the camera's pitch limits.</summary>
     public string? SetAngle(Vector2 angle) => CameraMaths.Finite(angle)
@@ -285,6 +328,21 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         return null;
     }
 
+    /// <summary>
+    /// The actor the camera orbits in place of the game's target (the orbit hook), or null for the game's own. The caller picks a tracked
+    /// actor; the hook checks it is still there on every call. Dropping it writes nothing, so it is taken even when nothing can be set.
+    /// </summary>
+    public string? SetOrbit(ActorId? actor)
+    {
+        if (actor != null && Problem is { } why)
+            return why;
+        if (actor == Setup.Orbit)
+            return null;
+        Setup = Setup with { Orbit = actor };
+        Sync();
+        return null;
+    }
+
     /// <summary>Puts one property back as GPose began with it: the baseline's field, or the setting off.</summary>
     public string? Reset(CameraProperty property) => property switch
     {
@@ -300,6 +358,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         CameraProperty.DelimitDistance => SetDelimitDistance(false),
         CameraProperty.DelimitPitch => SetDelimitPitch(false),
         CameraProperty.Collision => SetCollision(true),
+        CameraProperty.Orbit => Problem ?? SetOrbit(null),
         _ => throw new ArgumentOutOfRangeException(nameof(property)),
     };
 
@@ -313,6 +372,52 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         baseline.PutBack(CameraFields.All);
         ClampDistance();
         ClampPitch();
+        return null;
+    }
+
+    /// <summary>
+    /// A camera switch: the camera as <paramref name="setup"/> and <paramref name="view"/> have it, with nothing left of the camera before.
+    /// Every touched field goes back to the baseline's first (so a limit the target doesn't lift is the one GPose began with, never one taken
+    /// while lifted: Brio's leak); then the target's lifted limits, its view held inside the limits it now has (the roll with portrait's
+    /// quarter turn on it), its collide distances touched when its collision is off, and one plan for the hooks. One write after the put-back.
+    /// </summary>
+    public string? Load(CameraSetup setup, CameraView view)
+    {
+        if (!view.Finite || !CameraMaths.Finite(setup.Offset) || setup.Fixed is { } at && !CameraMaths.Finite(at))
+            return NotFinite;
+        if (Problem is { } why)
+            return why;
+        var camera = game.ActiveCamera;
+        if (game.Read(camera) is null)
+            return Unreadable;
+        baseline.PutBack(CameraFields.All);
+        if (game.Read(camera) is not { } now)
+            return Unreadable;
+        var fields = CameraFields.DirH | CameraFields.DirV | CameraFields.Pan | CameraFields.Distance | CameraFields.Zoom | CameraFields.Roll |
+                     (setup.DelimitDistance ? CameraFields.MinDistance | CameraFields.MaxDistance : CameraFields.None) |
+                     (setup.DelimitPitch ? CameraFields.DirVMin | CameraFields.DirVMax : CameraFields.None);
+        // The detour writes the collide distances while collision is off: touched here, so the restore covers them.
+        if (!baseline.Touch(fields | (setup.NoCollision ? CameraFields.Collide : CameraFields.None)))
+            return OtherCamera;
+        var limits = now with
+        {
+            MinDistance = setup.DelimitDistance ? CameraMaths.WideDistance.X : now.MinDistance,
+            MaxDistance = setup.DelimitDistance ? CameraMaths.WideDistance.Y : now.MaxDistance,
+            DirVMin = setup.DelimitPitch ? CameraMaths.WidePitch.X : now.DirVMin,
+            DirVMax = setup.DelimitPitch ? CameraMaths.WidePitch.Y : now.DirVMax,
+        };
+        var (zoomMin, zoomMax) = CameraMaths.ZoomRange(now.FoV);
+        game.Write(camera, limits with
+        {
+            DirH = CameraMaths.Wrap(view.Angle.X),
+            DirV = CameraMaths.Clamp(view.Angle.Y, limits.DirVMin, limits.DirVMax),
+            Pan = new Vector2(CameraMaths.Wrap(view.Pan.X), CameraMaths.Wrap(view.Pan.Y)),
+            Distance = CameraMaths.Clamp(view.Distance, limits.MinDistance, limits.MaxDistance),
+            Zoom = CameraMaths.Clamp(view.Zoom, zoomMin, zoomMax),
+            Roll = CameraMaths.GameRoll(view.Roll, setup.Portrait),
+        }, fields);
+        Setup = setup;
+        Sync();
         return null;
     }
 
@@ -370,10 +475,11 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     private static bool Outside(float value, float a, float b) => CameraMaths.Clamp(value, a, b) != value;
 
-    /// <summary>The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision.</summary>
+    /// <summary>The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision, the orbit.</summary>
     private void Sync()
     {
-        Plan = new CameraPlan(baseline.Taken ? baseline.Address : 0, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision);
+        Plan = new CameraPlan(baseline.Taken ? baseline.Address : 0, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
+            Setup.Orbit);
         switches.Apply(Plan);
     }
 }

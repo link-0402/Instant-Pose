@@ -20,6 +20,12 @@ public enum HotkeyAction
     CycleMirrorMode,
     ClearSelection,
     SelectParent,
+
+    /// <summary>The camera list's next camera, round the end (Ktisis's <c>Camera_SetNext</c>).</summary>
+    CameraNext,
+
+    /// <summary>The camera list's camera before, round the start (Ktisis's <c>Camera_SetPrevious</c>).</summary>
+    CameraPrevious,
 }
 
 /// <summary>
@@ -47,11 +53,16 @@ internal static class Hotkeys
     public const int Y = 0x59;
     public const int Z = 0x5A;
 
+    /// <summary>The [ and ] keys (VK_OEM_4, VK_OEM_6).</summary>
+    public const int OpenBracket = 0xDB;
+    public const int CloseBracket = 0xDD;
+
     public static readonly HotkeyAction[] Order = Enum.GetValues<HotkeyAction>();
 
     /// <summary>
     /// The defaults: undo and redo as before, Ctrl+M for the mirror mode (Brio's toggle-link key, here with Ctrl so a plain M stays the
-    /// game's), Ctrl+O for the overlay (Brio's) and Escape to clear the selection (Brio's <c>Posing_Esc</c>). The gizmo and the other
+    /// game's), Ctrl+O for the overlay (Brio's), Escape to clear the selection (Brio's <c>Posing_Esc</c>), and ] and [ for the next and the
+    /// camera before (Ktisis's <c>CameraNextAction</c> and <c>CameraPreviousAction</c>; Brio has no camera cycle key). The gizmo and the other
     /// toggles are unbound, as Brio leaves its tool keys: plain letters are the game's movement and camera keys.
     /// </summary>
     public static IReadOnlyDictionary<HotkeyAction, HotkeyBinding> Defaults { get; } = new Dictionary<HotkeyAction, HotkeyBinding>
@@ -62,6 +73,8 @@ internal static class Hotkeys
         [HotkeyAction.CycleMirrorMode] = new(M, Ctrl: true),
         [HotkeyAction.ToggleOverlay] = new(O, Ctrl: true),
         [HotkeyAction.ClearSelection] = new(Escape),
+        [HotkeyAction.CameraNext] = new(CloseBracket),
+        [HotkeyAction.CameraPrevious] = new(OpenBracket),
     };
 
     /// <summary>The action's binding in <paramref name="table"/>, else its default, else none.</summary>
@@ -152,6 +165,8 @@ internal static class Hotkeys
         HotkeyAction.CycleMirrorMode => "Mirror mode",
         HotkeyAction.ClearSelection => "Clear selection",
         HotkeyAction.SelectParent => "Select parent",
+        HotkeyAction.CameraNext => "Camera: next",
+        HotkeyAction.CameraPrevious => "Camera: previous",
         _ => action.ToString(),
     };
 

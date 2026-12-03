@@ -1218,6 +1218,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 return "Cleared.";
             case HotkeyAction.SelectParent:
                 return SelectParent() ? $"Selected {Selection.Primary}." : "The primary bone has no shown parent.";
+            case HotkeyAction.CameraNext:
+            case HotkeyAction.CameraPrevious:
+                return session.Cameras.Cycle(action == HotkeyAction.CameraNext ? 1 : -1) ?? $"Camera {session.Cameras.Current.Name}.";
             default:
                 return "Unknown action.";
         }

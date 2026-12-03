@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using ClientCamera = FFXIVClientStructs.FFXIV.Client.Game.Camera;
 using SceneCamera = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Camera;
 
@@ -24,6 +25,12 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
 /// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
 /// (Ktisis's <c>CameraCollideDetour</c>; Brio holds it at the maximum distance instead). The scene view hook stays off: nothing needs it yet.</item>
+/// <item>The camera's target, from the active camera's <c>Camera</c> virtual table, slot 18 (<c>GetCameraTargetObject</c>,
+/// <see cref="CameraState.ActiveTargetObject"/>), with no signature, made the first time a camera is there in GPose as the update hook is. It
+/// hands the game the plan's orbit target in place of its own, so the game orbits that actor (Ktisis's <c>CameraModule.CameraTargetDetour</c>,
+/// which answers every camera and follows the object index alone): only for the plan's camera while it is the active one (the table is
+/// shared), only on the framework thread, and only while the tracker still has the actor at its index and address, checked on every call
+/// (<see cref="CameraOrbit"/>); otherwise the game's own. A target found gone is handed to the tick once (<see cref="TakeLostOrbit"/>).</item>
 /// </list>
 /// Brio's and Ktisis's update signatures, Brio's scene view and collision, both matrix loads, both input functions and Brio's projection are
 /// scanned only, never hooked, for the Bridge's report (p5-map open checks 1 and 14); those scans run on the first report and are kept.
@@ -64,6 +71,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private delegate nint CollisionDelegate(ClientCamera* camera, Vector3* a2, Vector3* a3, float distance, nint a5, float a6);
 
     private readonly HookFactory hooks;
+    private readonly Func<ActorId, nint> resolve;
     private readonly IPluginLog log;
     private readonly SignatureScan sceneViewScan;
     private readonly SignatureScan collisionScan;
@@ -71,14 +79,21 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private readonly Hook<CollisionDelegate>? collisionHook;
     private readonly Lazy<IReadOnlyList<CameraScan>> scans;
     private Hook<UpdateDelegate>? updateHook;
+    private Hook<ClientCamera.Delegates.GetCameraTargetObject>? orbitHook;
     private long activeUpdates;
     private long otherUpdates;
+    private long orbitRedirects;
+    private long orbitOffThread;
+    // Set by the orbit detour on the framework thread, taken by the tick there.
+    private ActorId? lostOrbit;
     // Swapped whole by Apply; the detours read it once per call.
     private volatile CameraPlan plan = CameraPlan.None;
 
-    public CameraHooks(HookFactory hooks, IPluginLog log)
+    /// <param name="resolve">The tracked actor's address while it is still at its index and address, else 0 (<c>ActorTracker.Resolve</c>). Framework thread.</param>
+    public CameraHooks(HookFactory hooks, Func<ActorId, nint> resolve, IPluginLog log)
     {
         this.hooks = hooks;
+        this.resolve = resolve;
         this.log = log;
         sceneViewScan = hooks.Scan(SceneViewSignature);
         sceneViewHook = hooks.FromScan<SceneViewDelegate>(SceneViewHook, sceneViewScan, SceneViewDetour);
@@ -93,11 +108,19 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 
     public HookStatus CollisionHook { get; } = new("Camera collision", "Ktisis signature");
 
+    public HookStatus OrbitHook { get; } = new("Camera orbit target", "ClientStructs Camera vtable (vf 18, GetCameraTargetObject) of the active camera");
+
     /// <summary>The address the update hook is made at: the active camera's vf 3 when it was made; 0 before.</summary>
     public nint HookedUpdate { get; private set; }
 
+    /// <summary>The address the orbit hook is made at: the active camera's vf 18 when it was made; 0 before.</summary>
+    public nint HookedOrbit { get; private set; }
+
     /// <summary>The update hook's calls for the active camera and for any other camera sharing its table, while it is on.</summary>
     public (long Active, long Other) UpdateCalls => (Interlocked.Read(ref activeUpdates), Interlocked.Read(ref otherUpdates));
+
+    /// <summary>The orbit hook's calls answered with the orbit target, and its calls off the framework thread (left to the game), while it is on.</summary>
+    public (long Redirected, long OffThread) OrbitCalls => (Interlocked.Read(ref orbitRedirects), Interlocked.Read(ref orbitOffThread));
 
     /// <summary>The scans of the two hooked signatures, made at load.</summary>
     public SignatureScan SceneViewScan => sceneViewScan;
@@ -118,20 +141,38 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 
     public bool CollisionOn => collisionHook?.IsEnabled == true;
 
+    public bool OrbitOn => orbitHook?.IsEnabled == true;
+
     /// <summary>
-    /// Makes the update hook from the active camera's vf 3 the first time there is one, on at once if the plan already needs it. Called every
-    /// tick in GPose; one address only: a later camera whose vf 3 differs is reported, not hooked. Framework thread.
+    /// Makes the update hook from the active camera's vf 3 and the orbit hook from its vf 18 the first time there is one, each on at once if
+    /// the plan already needs it. Called every tick in GPose; one address each: a later camera whose slot differs is reported, not hooked.
+    /// Framework thread.
     /// </summary>
     public void Prepare()
     {
-        if (HookedUpdate != 0)
-            return;
-        var address = CameraState.ActiveUpdate();
-        if (address == 0)
-            return;
-        HookedUpdate = address;
-        updateHook = hooks.FromAddress<UpdateDelegate>(UpdateHook, address, UpdateDetour);
-        Switch();
+        var made = false;
+        if (HookedUpdate == 0 && CameraState.ActiveUpdate() is var update and not 0)
+        {
+            HookedUpdate = update;
+            updateHook = hooks.FromAddress<UpdateDelegate>(UpdateHook, update, UpdateDetour);
+            made = true;
+        }
+        if (HookedOrbit == 0 && CameraState.ActiveTargetObject() is var orbit and not 0)
+        {
+            HookedOrbit = orbit;
+            orbitHook = hooks.FromAddress<ClientCamera.Delegates.GetCameraTargetObject>(OrbitHook, orbit, OrbitDetour);
+            made = true;
+        }
+        if (made)
+            Switch();
+    }
+
+    /// <summary>The orbit target the orbit detour found gone since the last call, once, or null. Framework thread.</summary>
+    public ActorId? TakeLostOrbit()
+    {
+        var lost = lostOrbit;
+        lostOrbit = null;
+        return lost;
     }
 
     /// <summary>Hands the detours <paramref name="next"/> and turns each hook on while it needs it, off otherwise. Framework thread.</summary>
@@ -146,6 +187,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
         var current = plan;
         Set(UpdateHook, updateHook, current.NeedsUpdate);
         Set(CollisionHook, collisionHook, current.NeedsCollision);
+        Set(OrbitHook, orbitHook, current.NeedsOrbit);
     }
 
     private void Set<T>(HookStatus status, Hook<T>? hook, bool on) where T : Delegate
@@ -246,13 +288,43 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
         return collisionHook!.OriginalDisposeSafe(camera, a2, a3, distance, a5, a6);
     }
 
+    private GameObject* OrbitDetour(ClientCamera* camera)
+    {
+        var current = plan;
+        try
+        {
+            OrbitHook.Record();
+            // The tracker is the framework thread's; on any other thread the game answers alone.
+            if (HookStatus.FrameworkThreadId == 0 || Environment.CurrentManagedThreadId != HookStatus.FrameworkThreadId)
+                Interlocked.Increment(ref orbitOffThread);
+            else
+            {
+                var (target, lost) = CameraOrbit.Target(current, (nint)camera, CameraState.ActiveAddress(), resolve);
+                if (target != 0)
+                {
+                    Interlocked.Increment(ref orbitRedirects);
+                    return (GameObject*)target;
+                }
+                if (lost)
+                    lostOrbit = current.Orbit;
+            }
+        }
+        catch (Exception error)
+        {
+            OrbitHook.Fail(error, log);
+        }
+        return orbitHook!.OriginalDisposeSafe(camera);
+    }
+
     public void Dispose()
     {
         updateHook?.Dispose();
         sceneViewHook?.Dispose();
         collisionHook?.Dispose();
+        orbitHook?.Dispose();
         UpdateHook.MarkDisposed();
         SceneViewHook.MarkDisposed();
         CollisionHook.MarkDisposed();
+        OrbitHook.MarkDisposed();
     }
 }

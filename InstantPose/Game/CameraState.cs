@@ -143,6 +143,19 @@ internal sealed unsafe class CameraState : ICameraGame
         return table != null ? (nint)table->Update : 0;
     }
 
+    /// <summary>
+    /// The active camera's <c>GetCameraTargetObject</c>, or 0 without a camera: slot 18 (+0x90) of ClientStructs' <c>Camera.VirtualTable</c>
+    /// (<c>Client.Game.Camera.CameraVirtualTable</c>). It is the same table pointer as <c>CameraBase.VirtualTable</c> at the camera's start,
+    /// whose type stops at slot 9, so the game camera's own type is the one that reaches the slot. The slot Ktisis hooks
+    /// (<c>CameraModule.InitVfHook</c>, its table found by a signature) and LookAtMe hooks by index.
+    /// </summary>
+    public static nint ActiveTargetObject()
+    {
+        var camera = Active();
+        var table = camera != null ? camera->VirtualTable : null;
+        return table != null ? (nint)table->GetCameraTargetObject : 0;
+    }
+
     private static ClientCamera* Active()
     {
         var manager = CameraManager.Instance();
