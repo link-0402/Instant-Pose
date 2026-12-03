@@ -20,7 +20,7 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
 /// each on any row the rules allow (<see cref="ActorRules"/>); the partner presets spawned, saved and
 /// deleted (<see cref="PartnerPresetStore"/>, <see cref="ActorSpawns.SpawnPreset"/>); and the GPose target sync, Brio's
 /// <c>Game/Core/TargetService.cs</c> (GPL-3.0) with its two settings (<c>Config/PosingConfiguration.cs</c>), run once a tick
-/// (<see cref="TargetSync"/>). Framework thread only.
+/// (<see cref="TargetSync"/>); and the setting that hides player names in the GPose target window (<see cref="TargetNameHook"/>). Framework thread only.
 /// </summary>
 internal sealed class ActorRoster : IDisposable
 {
@@ -81,6 +81,19 @@ internal sealed class ActorRoster : IDisposable
             if (config.GPoseTargetPicks == value)
                 return;
             config.GPoseTargetPicks = value;
+            save();
+        }
+    }
+
+    /// <summary>Whether the GPose target window shows a player character as "Actor N" (<see cref="TargetNameHook"/>); saved.</summary>
+    public bool HidePlayerNames
+    {
+        get => config.HidePlayerNames;
+        set
+        {
+            if (config.HidePlayerNames == value)
+                return;
+            config.HidePlayerNames = value;
             save();
         }
     }

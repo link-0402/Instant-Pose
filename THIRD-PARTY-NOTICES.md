@@ -172,6 +172,9 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   an add the actor has already is refused, and the slots are read from the array rather than through `GetStatusId`. In
   `InstantPose/Game/ActorStatuses.cs`, `InstantPose/Game/StatusGame.cs`, `InstantPose/Game/StatusCatalog.cs` and
   `InstantPose/Windows/PosingWindow.cs`.
+- `Game/GPose/GPoseService.cs` (`TargetNameDelegate` and `TargetNameDetour`, lines 51 to 52, 87 to 88 and 95 to 106, the signature
+  credited to Ktisis): the GPose target window's name hooked at the same function with the same signature, in
+  `InstantPose/Game/TargetNameHook.cs` (Ktisis's design, below).
 
 # Anamnesis
 
@@ -233,6 +236,14 @@ Paths are relative to its `Ktisis/` folder.
   edit it, in `InstantPose/Game/GlamourerStates.cs` and `InstantPose/Game/ActorSpawns.cs`.
 - `Interface/Editor/Popup/ActorGazeTargetPopup.cs` (design only: another actor of the scene picked as the gaze target), in
   `InstantPose/Game/ActorGazes.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Scene/Modules/GroupPoseModule.cs` (`UpdateGposeTarNameHook` and `UpdateGposeTarNameDetour`, lines 71 to 88),
+  `Common/Extensions/GameObjectEx.cs` (`IsPcCharacter` and `GetNameOrFallback`, lines 29 to 49) and
+  `Data/Config/Sections/EditorConfig.cs` (`IncognitoPlayerNames`, line 28, off by default): the GPose target window's name hooked by
+  signature and replaced with the scene's name, a player character shown as "Actor N" while the setting is on. Here the text is the Actors
+  list's name of a tracked target, else "Actor N" counted from the player's copy (201 is Actor 1), written as UTF-8 after the game's
+  function and only while the game's cache holds the target, with the cache cleared once when it stops; in
+  `InstantPose/Game/TargetNames.cs`, `InstantPose/Game/TargetNameHook.cs`, `InstantPose/Configuration.cs`,
+  `InstantPose/Windows/ActorRoster.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Instant Edit
 

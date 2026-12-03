@@ -84,4 +84,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether a new GPose target becomes the actor to pose (Brio's <c>BrioTargetChangesWithGPose</c>, on by default).</summary>
     public bool GPoseTargetPicks { get; set; } = true;
+
+    /// <summary>
+    /// Whether the game's GPose target window shows a player character as "Actor N" (Ktisis's <c>IncognitoPlayerNames</c>, off by default);
+    /// an Actors-list name shows there either way.
+    /// </summary>
+    public bool HidePlayerNames { get; set; }
 }

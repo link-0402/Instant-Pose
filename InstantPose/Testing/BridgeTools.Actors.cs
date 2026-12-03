@@ -8,7 +8,7 @@ namespace InstantPose.Testing;
 /// The actors tool: the tracked GPose actors with which of them Instant Pose spawned, a clone of one spawned (waiting for it to be drawn),
 /// and our spawns deleted, one or all. Another tool's actor is never deleted. The actor list's row actions through the same
 /// <see cref="ActorRoster"/> the Actors tab uses: pick the actor to pose, rename, hide and show, Move to you, Move to camera; the GPose
-/// target sync's two settings; the partner presets: listed, made, changed and deleted only in the store's unsaved copy (dropped by
+/// target sync's two settings and the hide-player-names setting, and what the GPose target window's name hook shows; the partner presets: listed, made, changed and deleted only in the store's unsaved copy (dropped by
 /// release_settings), and spawned; and a minion, mount or ornament set on a spawn with a companion slot, waiting for it to be drawn.
 /// </summary>
 internal sealed partial class BridgeTools
@@ -171,23 +171,29 @@ internal sealed partial class BridgeTools
             {
                 var pickSets = arguments["pick_sets_target"] is JsonValue pickValue && pickValue.TryGetValue<bool>(out var pick) ? pick : (bool?)null;
                 var targetPicks = arguments["target_picks"] is JsonValue targetValue && targetValue.TryGetValue<bool>(out var follow) ? follow : (bool?)null;
+                var hideNames = arguments["hide_player_names"] is JsonValue hideValue && hideValue.TryGetValue<bool>(out var hide) ? hide : (bool?)null;
+                var changes = pickSets != null || targetPicks != null || hideNames != null;
                 return OnFramework(() =>
                 {
                     // Reading changes nothing; a change takes the settings hold first, as every other change does.
-                    if (pickSets != null || targetPicks != null)
+                    if (changes)
                         settings.Take();
                     if (pickSets is { } setPick)
                         roster.PickSetsTarget = setPick;
                     if (targetPicks is { } setFollow)
                         roster.TargetPicks = setFollow;
+                    if (hideNames is { } setHide)
+                        roster.HidePlayerNames = setHide;
                     return new JsonObject
                     {
-                        ["message"] = pickSets != null || targetPicks != null ? "Set." : null,
+                        ["message"] = changes ? "Set." : null,
                         ["targetSync"] = TargetSyncNode(),
                         ["settingsHeld"] = settings.Held,
                     };
                 });
             }
+            case "target_name":
+                return OnFramework(TargetNameNode);
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -340,7 +346,51 @@ internal sealed partial class BridgeTools
     {
         ["pickSetsTarget"] = roster.PickSetsTarget,
         ["targetPicks"] = roster.TargetPicks,
+        ["hidePlayerNames"] = roster.HidePlayerNames,
     };
+
+    /// <summary>
+    /// The GPose target window's name hook: its state, the text the last call decided (null for the game's), the buffer's text read in the
+    /// detour after that call, whether the buffer holds ours, the cache resets and layout misses, the setting and the target. Framework thread.
+    /// </summary>
+    private JsonObject TargetNameNode()
+    {
+        var name = session.TargetName;
+        var hook = name.NameHook;
+        var target = roster.TargetIndex;
+        var actor = target is { } index ? session.Tracker.Find(index) : null;
+        return new JsonObject
+        {
+            ["gposing"] = session.GPose.IsGPosing,
+            ["hook"] = new JsonObject
+            {
+                ["state"] = hook.State.ToString(),
+                ["reason"] = hook.Reason,
+                ["offset"] = hook.Offset == 0 ? null : $"0x{hook.Offset:X}",
+                ["totalCalls"] = hook.TotalCalls,
+                ["callsLastFrame"] = hook.CallsLastFrame,
+                ["lastCallOnFrameworkThread"] = hook.LastCallOnFrameworkThread,
+                ["offThreadCalls"] = hook.OffThreadCalls,
+                ["secondsSinceLastCall"] = hook.SecondsSinceLastCall,
+                ["errors"] = hook.ErrorCount,
+            },
+            ["shown"] = name.Shown,
+            ["buffer"] = name.BufferText,
+            ["overriding"] = name.Overriding,
+            ["cacheResets"] = name.CacheResets,
+            ["layoutMisses"] = name.LayoutMisses,
+            ["hidePlayerNames"] = roster.HidePlayerNames,
+            // The GPose target when it is a tracked actor: its game name, kind and the Actors list's name.
+            ["gposeTarget"] = actor == null ? null : new JsonObject
+            {
+                ["index"] = actor.ObjectIndex,
+                ["name"] = actor.Name,
+                ["kind"] = actor.Kind,
+                ["listName"] = session.Names.Get(new ActorId(actor.ObjectIndex, actor.Address)),
+            },
+            ["settingsHeld"] = settings.Held,
+        };
+    }
 
     /// <summary>The tracked actors (ours marked) and our spawns, with their Penumbra collections. Framework thread.</summary>
     private JsonObject ActorList()

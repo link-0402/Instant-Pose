@@ -7,7 +7,7 @@ namespace InstantPose.Game;
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
-/// hidden actors, the gazes the writer turns the bones for, and the status effects Instant Pose added, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, and the name the GPose target window shows, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -19,7 +19,7 @@ internal sealed class PoseSession : IDisposable
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
 
     public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
-        IGameInteropProvider interop, IDataManager data, IPluginLog log)
+        IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, IPluginLog log)
     {
         this.framework = framework;
         this.log = log;
@@ -49,8 +49,9 @@ internal sealed class PoseSession : IDisposable
             StatusSheet = new StatusCatalog(data, log);
             StatusGame = new StatusGame(Tracker, StatusSheet, () => GPose.IsGPosing);
             Statuses = new ActorStatuses(StatusGame, message => log.Warning(message));
+            TargetName = new TargetNameHook(Tracker, Names, () => GPose.IsGPosing, hidePlayerNames, hooks, log);
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
-                Models.SetPositionHook, Spawner.GuardHook];
+                Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -132,6 +133,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The status effects Instant Pose added to GPose actors, the only ones it ever takes off by itself. Framework thread only.</summary>
     public ActorStatuses Statuses { get; } = null!;
+
+    /// <summary>The name the game's GPose target window shows: the Actors list's, or "Actor N" for a player with the hide setting on.</summary>
+    public TargetNameHook TargetName { get; } = null!;
 
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
@@ -270,6 +274,7 @@ internal sealed class PoseSession : IDisposable
             RemoveStatuses("the plugin unloads");
         if (Spawns != null)
             DeleteSpawns("the plugin unloads");
+        TargetName?.Dispose();
         Spawner?.Dispose();
         Models?.Dispose();
         if (GPose != null)

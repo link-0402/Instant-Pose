@@ -2058,6 +2058,10 @@ internal sealed class PosingWindow : ToolWindow
             if (ImGui.Checkbox("The GPose target picks the actor", ref targetPicks))
                 roster.TargetPicks = targetPicks;
             Ui.Tooltip("Targeting an actor in GPose makes it the actor you pose.");
+            var hideNames = roster.HidePlayerNames;
+            if (ImGui.Checkbox("Hide player names in GPose's target window", ref hideNames))
+                roster.HidePlayerNames = hideNames;
+            Ui.Tooltip("Player characters show as Actor 1, Actor 2... in the game's GPose target window (your own copy is Actor 1). A name given on the Actors tab shows there too, with this on or off.");
         }
         if (AutoSaver is { } autoSaver)
         {
