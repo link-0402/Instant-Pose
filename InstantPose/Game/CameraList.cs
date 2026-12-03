@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace InstantPose.Game;
 
 /// <summary>A camera's kind (row 99 of the adoption plan). The cutscene camera (P5.6) comes later.</summary>
@@ -42,8 +44,13 @@ internal sealed class VirtualCamera(int id, CameraKind kind, string name)
 /// A free camera (Brio's <c>CameraType.Free</c>, the hybrid of p5-map section 4) is a camera of the list with its own saved pose: a switch to
 /// it flies the game camera (<see cref="CameraControl.Fly"/>), a switch away saves its pose and lands it, and <see cref="Leave"/> (Escape) goes
 /// back to the last camera that wasn't free. Create, clone, select, delete, rename, lock and cycle (Ktisis's <c>CameraManager.SetNext</c> and
-/// <c>SetPrevious</c>, wrapping round). Kept for one GPose session; P5.5's presets save them. No game access: the offline tests compile this
-/// file. Framework thread only.
+/// <c>SetPrevious</c>, wrapping round). Kept for one GPose session; a camera is saved as a <see cref="CameraRecord"/> (<see cref="RecordCurrent"/>)
+/// and a record loaded as a new camera (<see cref="Load"/>), for the presets and P8's scenes. Every edit through <see cref="Edit"/> is recorded
+/// in the camera's own undo history (<see cref="History"/>, apart from the pose's): a gesture opens on the first change with the camera's values
+/// then, takes its values again after each change, and is one step once <see cref="Commit"/> ends it (the Camera tab once no widget is held, the
+/// Bridge after each call, a switch or an undo before theirs). <see cref="Undo"/> and <see cref="Redo"/> set only the fields the step changed,
+/// through the control's setters, so the game's own turns and a free camera's flight since stay; a camera switch, create, delete, rename, lock,
+/// a preset load and the free camera's flight are not steps. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class CameraList
 {
@@ -53,19 +60,35 @@ internal sealed class CameraList
     public const string LockedRefused = "The camera is locked: unlock it to change it.";
     public const string NoCamera = "There is no such camera.";
     public const string FlyingRefused = "A free camera hides the game camera's view that Add camera copies: leave the free camera first, or add a free camera.";
+    public const string NoAnchor = "The preset is placed by the GPose target or your GPose character, and neither is there.";
 
     private readonly CameraControl control;
     private readonly List<VirtualCamera> cameras = [];
     private int nextId = 1;
     // The last current camera that wasn't free: where Leave goes.
     private int ground;
+    // The gesture open on a camera: its values before the first change and after the last.
+    private (int Camera, CameraSaved Before, CameraSaved After)? open;
 
-    public CameraList(CameraControl control)
+    /// <param name="control">The game camera's control every switch and edit goes through.</param>
+    /// <param name="undoLimit">The undo steps kept per camera (the setting); <see cref="CameraHistory.DefaultLimit"/> without it.</param>
+    public CameraList(CameraControl control, Func<int>? undoLimit = null)
     {
         this.control = control;
+        History = new CameraHistory(undoLimit ?? (() => CameraHistory.DefaultLimit));
         cameras.Add(new VirtualCamera(0, CameraKind.Default, DefaultName));
         Current = cameras[0];
     }
+
+    /// <summary>The cameras' undo steps, per camera.</summary>
+    public CameraHistory History { get; }
+
+    /// <summary>Whether the current camera has a step to undo now (a gesture still open that changed something counts).</summary>
+    public bool CanUndo => EditRefusal == null && (History.UndoCount(Current.Id) > 0 ||
+                                                   open is { } gesture && gesture.Camera == Current.Id && !CameraSaved.Same(Current.Kind, gesture.Before, gesture.After));
+
+    /// <summary>Whether the current camera has a step to redo now.</summary>
+    public bool CanRedo => EditRefusal == null && History.RedoCount(Current.Id) > 0;
 
     /// <summary>The cameras, the default first, then in the order made.</summary>
     public IReadOnlyList<VirtualCamera> Cameras => cameras;
@@ -95,25 +118,144 @@ internal sealed class CameraList
     /// An edit of the current camera through the control; refused on a locked one. On the default camera, which holds nothing, an edit first
     /// makes a camera from the view (<see cref="Create"/>) and makes it current, so the edit lands there (P5.2's flow: change a property, no Add
     /// first); an edit it refuses takes that camera back again, with no write. A <paramref name="reset"/> on the default camera does nothing:
-    /// it is as GPose began already. Why not, or null.
+    /// it is as GPose began already. The change is part of the gesture open on the camera (<see cref="Commit"/>); on the default camera the
+    /// gesture opens on the camera made, from the view it took. Why not, or null.
     /// </summary>
     public string? Edit(Func<CameraControl, string?> change, bool reset = false)
     {
         if (EditRefusal is { } refused)
             return refused;
         if (Current.Kind != CameraKind.Default)
-            return change(control);
+            return Change(change);
         if (reset)
             return null;
         if (Create() is { } why)
             return why;
         var made = Current;
-        if (change(control) is not { } failed)
+        if (Change(change) is not { } failed)
             return null;
         // The new camera holds the default's view and nothing set: dropping it leaves the game camera as it is.
+        open = null;
         cameras.Remove(made);
         Current = cameras[0];
         return failed;
+    }
+
+    /// <summary>
+    /// Ends the gesture open on a camera: one undo step from its values before the first change to its values after the last, when they differ
+    /// (the redo steps go). Nothing when no gesture is open.
+    /// </summary>
+    public void Commit()
+    {
+        if (open is not { } gesture)
+            return;
+        open = null;
+        if (Find(gesture.Camera) is { } camera && !CameraSaved.Same(camera.Kind, gesture.Before, gesture.After))
+            History.Push(gesture.Camera, new CameraStep(gesture.Before, gesture.After));
+    }
+
+    /// <summary>The current camera back as it was before its last step (the gesture open ended first). Refused on a locked camera. Why not, or null.</summary>
+    public string? Undo() => Step(true);
+
+    /// <summary>The current camera's last undone step made again. Why not, or null.</summary>
+    public string? Redo() => Step(false);
+
+    /// <summary>
+    /// The current camera's record (<see cref="CameraRecords.From"/>) named <paramref name="name"/>: its values as shown (a locked camera's saved
+    /// ones; the default camera's view as a game camera with nothing set), the orbit target as <paramref name="link"/> names it, positions
+    /// relative to <paramref name="spot"/> by <paramref name="anchor"/>. Null when the camera can't be read.
+    /// </summary>
+    public CameraRecord? RecordCurrent(string name, Func<ActorId, CameraOrbitLink?> link, CameraAnchor anchor, Vector3 spot) =>
+        Snap(Current) is { } now
+            ? CameraRecords.From(Current.Kind, name, now.Setup, now.View, now.Free, now.Setup.Orbit is { } orbit ? link(orbit) : null, anchor, spot)
+            : null;
+
+    /// <summary>
+    /// A new camera from <paramref name="record"/>, named after it, placed by <paramref name="spot"/> (the anchor's position now;
+    /// <see cref="CameraRecords.Place"/>), orbiting <paramref name="orbit"/> (a game camera), made current: a switch, the camera left saved first;
+    /// a free camera flies. Not an undo step. Why not, or null.
+    /// </summary>
+    public string? Load(CameraRecord record, Vector3? spot, ActorId? orbit)
+    {
+        if (CameraRecords.Place(record, spot, record.Kind == CameraKind.Free ? null : orbit) is not { } placed)
+            return NoAnchor;
+        if (control.Problem is { } why)
+            return why;
+        return record.Kind == CameraKind.Free
+            ? Add(CameraKind.Free, new CameraSetup { Portrait = placed.Setup.Portrait }, placed.View, placed.Free with { Speed = FreeCameraMotion.ClampSpeed(placed.Free.Speed) }, record.Name)
+            : Add(CameraKind.Game, placed.Setup, placed.View, default, record.Name);
+    }
+
+    /// <summary>
+    /// The change through the control, in the gesture open on the current camera (one opened from its values now when none is): the camera read
+    /// just before and after it, and only what it moved folded into the gesture (<see cref="CameraSaved.Fold"/>).
+    /// </summary>
+    private string? Change(Func<CameraControl, string?> change)
+    {
+        if (open is { } other && other.Camera != Current.Id)
+            Commit();
+        var before = Snap(Current);
+        if (open == null && before is { } start)
+            open = (Current.Id, start, start);
+        var why = change(control);
+        if (open is { } gesture && before is { } changeBefore && Snap(Current) is { } changeAfter)
+        {
+            var (from, to) = CameraSaved.Fold(gesture.Before, gesture.After, changeBefore, changeAfter);
+            open = (gesture.Camera, from, to);
+        }
+        return why;
+    }
+
+    /// <summary>A camera's values as a step holds them (<see cref="Saved"/> and <see cref="SavedFree"/>); null when the current one's can't be read.</summary>
+    private CameraSaved? Snap(VirtualCamera camera) => Saved(camera) is { } saved ? new CameraSaved(saved.Setup, saved.View, SavedFree(camera)) : null;
+
+    private string? Step(bool undo)
+    {
+        if (EditRefusal is { } refused)
+            return refused;
+        Commit();
+        if (Current.Kind != CameraKind.Default && control.Problem is { } why)
+            return why;
+        return undo ? History.Undo(Current.Id, step => Put(step.After, step.Before)) : History.Redo(Current.Id, step => Put(step.Before, step.After));
+    }
+
+    /// <summary>
+    /// The fields <paramref name="from"/> and <paramref name="to"/> differ in set to <paramref name="to"/>'s through the control's setters, the
+    /// limits and portrait first, as P5.2's setters take them; every other field stays as it is now. A free camera's free state, FoV offset, roll
+    /// and portrait only. Not a step itself. The first refusal, or null.
+    /// </summary>
+    private string? Put(CameraSaved from, CameraSaved to)
+    {
+        string? first = null;
+        void Set(bool differs, Func<string?> set)
+        {
+            if (differs && set() is { } why)
+                first ??= why;
+        }
+        if (Current.Kind == CameraKind.Free)
+        {
+            Set(from.Free.Pose != to.Free.Pose, () => control.SetFreePose(to.Free.Pose));
+            Set(from.Free.Speed != to.Free.Speed, () => control.SetFreeSpeed(to.Free.Speed));
+            Set(from.Free.Move2D != to.Free.Move2D, () => control.SetMove2D(to.Free.Move2D));
+            Set(from.Free.Moves != to.Free.Moves, () => control.SetFreeMoves(to.Free.Moves));
+            Set(from.Setup.Portrait != to.Setup.Portrait, () => control.SetPortrait(to.Setup.Portrait));
+            Set(from.View.Zoom != to.View.Zoom, () => control.SetZoom(to.View.Zoom));
+            Set(from.View.Roll != to.View.Roll, () => control.SetRoll(to.View.Roll));
+            return first;
+        }
+        Set(from.Setup.DelimitDistance != to.Setup.DelimitDistance, () => control.SetDelimitDistance(to.Setup.DelimitDistance));
+        Set(from.Setup.DelimitPitch != to.Setup.DelimitPitch, () => control.SetDelimitPitch(to.Setup.DelimitPitch));
+        Set(from.Setup.Portrait != to.Setup.Portrait, () => control.SetPortrait(to.Setup.Portrait));
+        Set(from.View.Angle != to.View.Angle, () => control.SetAngle(to.View.Angle));
+        Set(from.View.Pan != to.View.Pan, () => control.SetPan(to.View.Pan));
+        Set(from.View.Distance != to.View.Distance, () => control.SetDistance(to.View.Distance));
+        Set(from.View.Zoom != to.View.Zoom, () => control.SetZoom(to.View.Zoom));
+        Set(from.View.Roll != to.View.Roll, () => control.SetRoll(to.View.Roll));
+        Set(from.Setup.Offset != to.Setup.Offset, () => control.SetOffset(to.Setup.Offset));
+        Set(from.Setup.Fixed != to.Setup.Fixed, () => control.SetFixed(to.Setup.Fixed));
+        Set(from.Setup.NoCollision != to.Setup.NoCollision, () => control.SetCollision(!to.Setup.NoCollision));
+        Set(from.Setup.Orbit != to.Setup.Orbit, () => control.SetOrbit(to.Setup.Orbit));
+        return first;
     }
 
     /// <summary>A new camera from the view now (angles, pan, distance, FoV offset, roll and portrait), nothing else set, made current.</summary>
@@ -160,10 +302,12 @@ internal sealed class CameraList
 
     /// <summary>
     /// Makes a camera current: the camera left saved from the game camera (unless locked; the default saves nothing; a free camera its flight
-    /// too), then the next one written or flown, or everything put back for the default. Nothing changes when the switch is refused.
+    /// too), then the next one written or flown, or everything put back for the default. Nothing changes when the switch is refused. A gesture
+    /// open ends first.
     /// </summary>
     public string? Select(int id)
     {
+        Commit();
         if (Find(id) is not { } target)
             return NoCamera;
         if (target == Current)
@@ -206,7 +350,7 @@ internal sealed class CameraList
         return Select(cameras[next].Id);
     }
 
-    /// <summary>Deletes a camera; the current one hands over to the default camera first. The default camera stays.</summary>
+    /// <summary>Deletes a camera with its undo steps; the current one hands over to the default camera first. The default camera stays.</summary>
     public string? Delete(int id)
     {
         if (Find(id) is not { } camera)
@@ -215,7 +359,9 @@ internal sealed class CameraList
             return "The default camera can't be deleted.";
         if (camera == Current && Select(0) is { } why)
             return why;
+        Commit();
         cameras.Remove(camera);
+        History.Forget(camera.Id);
         return null;
     }
 
@@ -279,12 +425,21 @@ internal sealed class CameraList
         }
         if (names.Count > 0)
             Note = $"Actor {objectIndex} is gone: {string.Join(", ", names)} {(names.Count == 1 ? "orbits" : "orbit")} the game's target again.";
+        // Its slot is handed out again at the same address: no undo step, nor the gesture open, brings it back.
+        History.DropOrbit(Matches);
+        if (open is { } gesture)
+            open = gesture with { Before = CameraHistory.WithoutOrbit(gesture.Before, Matches), After = CameraHistory.WithoutOrbit(gesture.After, Matches) };
         return names.Count;
     }
 
-    /// <summary>GPose ends: every camera but the default forgotten, the default current, with no write (the control's clear and the baseline's restore follow).</summary>
+    /// <summary>
+    /// GPose ends: every camera but the default forgotten with every undo step, the default current, with no write (the control's clear and the
+    /// baseline's restore follow).
+    /// </summary>
     public void Clear()
     {
+        open = null;
+        History.Clear();
         cameras.RemoveAll(camera => camera.Kind != CameraKind.Default);
         Current = cameras[0];
         Note = null;

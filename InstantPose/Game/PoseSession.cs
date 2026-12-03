@@ -21,7 +21,7 @@ internal sealed class PoseSession : IDisposable
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
 
     public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
-        IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, IPluginLog log)
+        IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, Func<int> cameraUndoSize, IPluginLog log)
     {
         this.framework = framework;
         this.log = log;
@@ -58,7 +58,8 @@ internal sealed class PoseSession : IDisposable
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
             CameraHooks = new CameraHooks(hooks, CameraState, Tracker.Resolve, log);
             CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks);
-            Cameras = new CameraList(CameraControl);
+            Cameras = new CameraList(CameraControl, cameraUndoSize);
+            CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
                 CameraHooks.OrbitHook];
@@ -170,6 +171,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The camera list: the default camera and the saved ones, switched through the camera control, for this GPose session. Framework thread only.</summary>
     public CameraList Cameras { get; } = null!;
+
+    /// <summary>The camera presets, kept in their own file. Framework thread only.</summary>
+    public CameraPresetStore CameraPresets { get; } = null!;
 
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();

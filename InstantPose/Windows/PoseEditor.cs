@@ -1221,8 +1221,23 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             case HotkeyAction.CameraNext:
             case HotkeyAction.CameraPrevious:
                 return session.Cameras.Cycle(action == HotkeyAction.CameraNext ? 1 : -1) ?? $"Camera {session.Cameras.Current.Name}.";
+            case HotkeyAction.CameraUndo:
+                return session.Cameras.Undo() ?? $"Camera {session.Cameras.Current.Name}: undone.";
+            case HotkeyAction.CameraRedo:
+                return session.Cameras.Redo() ?? $"Camera {session.Cameras.Current.Name}: redone.";
             default:
                 return Hotkeys.IsFlight(action) ? "A free camera key is held while it flies, not pressed (instantpose_camera fly runs its step)." : "Unknown action.";
+        }
+    }
+
+    /// <summary>The camera undo steps kept per camera (0 to <see cref="CameraHistory.MaxLimit"/>), apart from the pose's; saved.</summary>
+    public int CameraUndoSize
+    {
+        get => Math.Clamp(config.CameraUndoSize, 0, CameraHistory.MaxLimit);
+        set
+        {
+            var size = Math.Clamp(value, 0, CameraHistory.MaxLimit);
+            Set(config.CameraUndoSize != size, () => config.CameraUndoSize = size);
         }
     }
 

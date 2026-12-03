@@ -105,4 +105,7 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether the free camera's keys and turn flip with its roll past 90 degrees (Brio's <c>FlipKeyBindsPastNinety</c>, off by default).</summary>
     public bool FreeCameraFlipKeys { get; set; }
+
+    /// <summary>The camera undo steps kept per camera, apart from the pose's history (Brio's <c>UndoStackSize</c>, 50 by default; 0 keeps none).</summary>
+    public int CameraUndoSize { get; set; } = Game.CameraHistory.DefaultLimit;
 }

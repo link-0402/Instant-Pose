@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using InstantPose.Camera;
 using InstantPose.Game;
+using InstantPose.Windows;
 
 namespace InstantPose.Testing;
 
@@ -12,6 +13,8 @@ namespace InstantPose.Testing;
 /// <see cref="CameraList.Edit"/> the Camera tab uses, in the game's units; camera runs the list's create, clone, select, delete, rename, lock
 /// and cycle; each replies two frames later. A free camera (P5.4) adds create_free, its own properties, fly (the keys' step with a set input on
 /// real frames), turn (the game's angles moved as its mouse moves them) and probe (the view written against the view rendered, open check 7).
+/// P5.5 adds the camera's own undo and redo (each set and reset is one step) and the presets, whose changes go only to the store's unsaved copy,
+/// never the file.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -61,7 +64,7 @@ internal sealed partial class BridgeTools
                 if (FreeProperties.Contains(name, StringComparer.OrdinalIgnoreCase))
                 {
                     var freeValue = arguments["value"];
-                    OnFramework(() => session.Cameras.Edit(control => FreeSet(control, name.ToLowerInvariant(), freeValue)) is { } refused ? throw new ArgumentException(refused) : true);
+                    OnFramework(() => CameraEdit(control => FreeSet(control, name.ToLowerInvariant(), freeValue)));
                     framework.DelayTicks(2).GetAwaiter().GetResult();
                     return OnFramework(() => CameraNode(scans, $"Set the free camera's {name}."));
                 }
@@ -69,7 +72,7 @@ internal sealed partial class BridgeTools
                 if (property == CameraProperty.Orbit && !arguments.ContainsKey("value"))
                     throw new ArgumentException("value: give the actor's object index, or null for the game's target.");
                 var value = arguments["value"];
-                OnFramework(() => session.Cameras.Edit(control => CameraSet(control, property, value)) is { } why ? throw new ArgumentException(why) : true);
+                OnFramework(() => CameraEdit(control => CameraSet(control, property, value)));
                 framework.DelayTicks(2).GetAwaiter().GetResult();
                 return OnFramework(() => CameraNode(scans, $"Set the camera's {name}."));
             }
@@ -77,7 +80,7 @@ internal sealed partial class BridgeTools
             {
                 var name = String(arguments, "property");
                 var property = name != null ? CameraPropertyOf(name) : (CameraProperty?)null;
-                OnFramework(() => session.Cameras.Edit(control => property is { } one ? control.Reset(one) : control.ResetAll(), reset: true) is { } why ? throw new ArgumentException(why) : true);
+                OnFramework(() => CameraEdit(control => property is { } one ? control.Reset(one) : control.ResetAll(), reset: true));
                 framework.DelayTicks(2).GetAwaiter().GetResult();
                 return OnFramework(() => CameraNode(scans, name != null ? $"Reset the camera's {name}." : "Reset the camera."));
             }
@@ -94,10 +97,112 @@ internal sealed partial class BridgeTools
                 return TurnAction(arguments, scans);
             case "probe":
                 return ProbeAction(arguments, scans);
+            case "undo":
+            case "redo":
+            {
+                var message = OnFramework(() => (action == "undo" ? session.Cameras.Undo() : session.Cameras.Redo()) is { } why
+                    ? throw new ArgumentException(why)
+                    : $"Camera {session.Cameras.Current.Name}: {(action == "undo" ? "undone" : "redone")}.");
+                framework.DelayTicks(2).GetAwaiter().GetResult();
+                return OnFramework(() => CameraNode(scans, message));
+            }
+            case "preset_list":
+                return OnFramework(() => CameraPresetsNode(null));
+            case "preset_save":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                return OnFramework(() =>
+                {
+                    var (record, why) = CameraPresetGlue.Save(name, persist: false);
+                    if (why != null)
+                        throw new ArgumentException(why);
+                    var node = CameraPresetsNode($"Saved the current camera as the preset {record!.Name} (not to the file).");
+                    node["preset"] = CameraRecords.Write(record);
+                    return node;
+                });
+            }
+            case "preset_load":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                var (note, anchor) = OnFramework(() =>
+                {
+                    var (why, loadNote, placedBy) = CameraPresetGlue.Load(name);
+                    return why != null ? throw new ArgumentException(why) : (loadNote, placedBy);
+                });
+                framework.DelayTicks(2).GetAwaiter().GetResult();
+                return OnFramework(() =>
+                {
+                    var node = CameraNode(scans, $"Loaded the preset as {session.Cameras.Current.Name} (id {session.Cameras.Current.Id}), current.");
+                    node["note"] = note;
+                    node["anchor"] = AnchorNode(anchor);
+                    return (JsonNode)node;
+                });
+            }
+            case "preset_rename":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                var to = String(arguments, "new_name") ?? throw new ArgumentException("Give new_name.");
+                return OnFramework(() => session.CameraPresets.Rename(name, to, persist: false) is { } why
+                    ? throw new ArgumentException(why)
+                    : CameraPresetsNode($"Renamed the preset {name} to {to.Trim()} (not in the file)."));
+            }
+            case "preset_delete":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the preset's name.");
+                return OnFramework(() => session.CameraPresets.Delete(name, persist: false) is { } why
+                    ? throw new ArgumentException(why)
+                    : CameraPresetsNode($"Deleted the preset {name} (not from the file)."));
+            }
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
     }
+
+    private CameraPresetActions? cameraPresetGlue;
+
+    /// <summary>The presets' game side, as the Camera tab uses it.</summary>
+    private CameraPresetActions CameraPresetGlue => cameraPresetGlue ??= new CameraPresetActions(session, roster);
+
+    /// <summary>
+    /// One edit of the current camera through <see cref="CameraList.Edit"/>, as the Camera tab makes it, and the gesture ended: one call is one
+    /// undo step. A refusal throws. Framework thread.
+    /// </summary>
+    private bool CameraEdit(Func<CameraControl, string?> change, bool reset = false)
+    {
+        var why = session.Cameras.Edit(change, reset);
+        session.Cameras.Commit();
+        return why is { } refused ? throw new ArgumentException(refused) : true;
+    }
+
+    /// <summary>The camera presets: the test's unsaved copy or the file's, the file's problem, the anchor a load would place by now, and each record. Framework thread.</summary>
+    private JsonObject CameraPresetsNode(string? message)
+    {
+        var store = session.CameraPresets;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["file"] = CameraPresetStore.FileName,
+            ["unsaved"] = store.Unsaved,
+            ["problem"] = store.Problem,
+            ["anchor"] = AnchorNode(CameraPresetGlue.Anchor()),
+            ["presets"] = new JsonArray([.. store.Presets.Select(record => (JsonNode)new JsonObject
+            {
+                ["name"] = record.Name,
+                ["kind"] = record.Kind.ToString(),
+                ["anchor"] = record.Anchor.ToString(),
+                ["orbit"] = record.Orbit is { } orbit ? new JsonObject { ["you"] = orbit.You, ["name"] = orbit.Name } : null,
+                ["record"] = CameraRecords.Write(record),
+            })]),
+        };
+    }
+
+    private JsonObject AnchorNode(CameraAnchorSpot anchor) => new()
+    {
+        ["kind"] = anchor.Anchor.ToString(),
+        ["index"] = anchor.Actor?.ObjectIndex,
+        ["name"] = anchor.Actor is { } actor ? CameraPresetGlue.Name(actor) : null,
+        ["position"] = anchor.Anchor == CameraAnchor.None ? null : Vector(anchor.Spot),
+    };
 
     /// <summary>One camera list action; what it did. A refusal throws. Framework thread.</summary>
     private string CameraListOp(string op, JsonObject arguments)
@@ -483,6 +588,10 @@ internal sealed partial class BridgeTools
             {
                 ["current"] = list.Current.Id,
                 ["editRefusal"] = list.EditRefusal,
+                // The current camera's own undo history (P5.5).
+                ["undo"] = list.History.UndoCount(list.Current.Id),
+                ["redo"] = list.History.RedoCount(list.Current.Id),
+                ["undoLimit"] = list.History.Limit,
                 ["note"] = list.Note,
                 ["cameras"] = new JsonArray([.. list.Cameras.Select(entry => (JsonNode)CameraEntryNode(list, entry))]),
             },

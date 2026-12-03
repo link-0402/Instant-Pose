@@ -16,9 +16,13 @@ namespace InstantPose.Windows;
 /// portrait; the position offset and the fixed position behind a lock, as Ktisis's; lifted distance and pitch limits and collision; the orbit
 /// target (Ktisis's <c>DrawOrbitTarget</c>, here a pick of the tracked actors). Each row has its reset, and Reset all puts the camera back as
 /// GPose began with it. The values are the game's, read every frame, so the game's own turns and zoom show; a drag writes each frame it changes.
-/// An edit on the default camera makes a new camera from the view and lands there; a locked camera shows its values and takes no edit. Not a pose edit: no undo step. Everything goes back when GPose ends,
-/// and the saved cameras go with it. A free camera (Brio's free camera editor, <c>CameraEditor.cs</c> lines 26 to 229: position, speed, Move2D,
-/// movement, FoV, roll, portrait) shows that it flies, its keys, and its own rows in place of the game camera's.
+/// An edit on the default camera makes a new camera from the view and lands there; a locked camera shows its values and takes no edit. Not a
+/// pose edit: the camera has its own undo and redo (Brio's camera editor's two buttons, <c>CameraEditor.cs</c> lines 54 to 66; <see cref="CameraList.Undo"/>),
+/// a drag one step, ended once no widget is held. Everything goes back when GPose ends, and the saved cameras and their steps go with it. The
+/// presets (Brio's camera presets, <c>Services/PresetSystem.cs</c> and <c>UI/Controls/Stateless/FileUIHelpers.cs</c>, here a list in the tab)
+/// save the current camera by name and load one as a new camera (<see cref="CameraPresetActions"/>). A free camera (Brio's free camera editor,
+/// <c>CameraEditor.cs</c> lines 26 to 229: position, speed, Move2D, movement, FoV, roll, portrait) shows that it flies, its keys, and its own
+/// rows in place of the game camera's.
 /// </summary>
 internal sealed class CameraPanel
 {
@@ -28,9 +32,19 @@ internal sealed class CameraPanel
     // The camera whose name is being typed and the text.
     private int renaming = -1;
     private string renameText = string.Empty;
+    // The presets: the name typed for Save, the one being renamed and its new name, the one asked about before a delete, the last load's note.
+    private string presetName = string.Empty;
+    private string? presetRenaming;
+    private string presetRenameText = string.Empty;
+    private string? presetDeleting;
+    private string? presetNote;
+    private CameraPresetActions? presets;
 
-    public void Draw(PoseSession session, FreeCameraKeys? freeKeys, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
+    public void Draw(PoseSession session, FreeCameraKeys? freeKeys, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster)
     {
+        // A gesture (a drag, a click) is one undo step: it ends on the first frame no widget is held.
+        if (!ImGui.IsAnyItemActive())
+            session.Cameras.Commit();
         if (!session.GPose.IsGPosing)
         {
             Ui.EmptyState(FontAwesomeIcon.Video, "Not in GPose", "Enter GPose to set the camera. It goes back as it was when GPose ends.");
@@ -44,6 +58,8 @@ internal sealed class CameraPanel
             Ui.Banner("camera-problem", Severity.Warning, problem);
         if (freeKeys?.Problem is { } leave)
             Ui.Banner("camera-leave", Severity.Warning, leave);
+        if (roster != null)
+            DrawPresets(session, presets ??= new CameraPresetActions(session, roster));
 
         var control = session.CameraControl;
         // Null while the camera can't be set (no baseline yet, another camera active): the problem says why. Read after the list's clicks.
@@ -68,7 +84,9 @@ internal sealed class CameraPanel
         using var disabled = Ui.Disabled(refusal != null);
         if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all", "Puts the camera back as GPose began with it and turns every setting here off."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
-        Ui.HintWrapped("The camera goes back as it was when GPose ends. Changing it isn't an undo step.");
+        ImGui.SameLine();
+        DrawUndo(list, hotkeys);
+        Ui.HintWrapped("The camera goes back as it was when GPose ends. Its changes have their own undo, apart from the pose's.");
 
         Ui.SectionHeader("View");
         var angle = new Vector2(live.DirH, live.DirV) * Degrees;
@@ -167,6 +185,8 @@ internal sealed class CameraPanel
         using var disabled = Ui.Disabled(refusal != null);
         if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all", "Puts the FoV, roll and portrait back; the free camera stays where it is."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
+        ImGui.SameLine();
+        DrawUndo(list, hotkeys);
 
         Ui.SectionHeader("Free camera");
         var pose = flight.Pose;
@@ -209,6 +229,119 @@ internal sealed class CameraPanel
         if (ImGui.Checkbox("Portrait##camera-portrait", ref portrait))
             Edit(list, camera => camera.SetPortrait(portrait));
         Ui.Tooltip("Turns the picture a quarter turn, for a tall shot; the keys and the turn follow it.");
+    }
+
+    /// <summary>The current camera's undo and redo buttons (Brio's), with their keys from Settings, unbound by default.</summary>
+    private void DrawUndo(CameraList list, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
+    {
+        string Key(HotkeyAction action) => Hotkeys.Of(hotkeys, action) is { IsBound: true } binding
+            ? $" ({Hotkeys.Describe(binding, key => ((VirtualKey)key).GetFancyName())})"
+            : " (no key by default: Ctrl+Z stays the pose's; bind one in Settings)";
+        var history = list.History;
+        if (Ui.IconButton("camera-undo", FontAwesomeIcon.Reply,
+                $"Undo this camera's last change{Key(HotkeyAction.CameraUndo)}. {history.UndoCount(list.Current.Id)} of at most {history.Limit} kept.", list.CanUndo))
+            problem = list.Undo();
+        ImGui.SameLine();
+        if (Ui.IconButton("camera-redo", FontAwesomeIcon.Share, $"Redo this camera's last undone change{Key(HotkeyAction.CameraRedo)}.", list.CanRedo))
+            problem = list.Redo();
+    }
+
+    /// <summary>
+    /// The presets: a name and Save (the current camera as shown, replacing a preset of that name), then a row per preset with Load (a new camera,
+    /// made current), Rename and Delete (after a Yes). The file's problem, and a test's unsaved changes, show above.
+    /// </summary>
+    private void DrawPresets(PoseSession session, CameraPresetActions actions)
+    {
+        var store = session.CameraPresets;
+        Ui.SectionHeader("Presets", "Saved cameras, kept between sessions");
+        if (store.Unsaved)
+            Ui.Hint("A test's changes, not saved.");
+        if (store.Problem is { } stored)
+            Ui.Banner("camera-preset-store", Severity.Warning, stored);
+        if (presetNote != null)
+            Ui.Banner("camera-preset-note", Severity.Info, presetNote);
+        var buttonWidth = 90 * Theme.Current.Metrics.Scale;
+        ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
+        var enter = ImGui.InputTextWithHint("##camera-preset-name", "Preset name", ref presetName, CameraList.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+        ImGui.SameLine();
+        var nameProblem = CameraPresetStore.NameProblem(presetName);
+        var replaces = nameProblem == null && store.Find(presetName) != null;
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace" : "Save",
+                nameProblem ?? $"Saves the current camera as {presetName.Trim()}{(replaces ? ", replacing the preset of that name" : "")}: its view and settings, positions relative to the GPose target (else your GPose character).",
+                enabled: nameProblem == null) || enter && nameProblem == null)
+        {
+            (_, problem) = actions.Save(presetName);
+            presetNote = null;
+        }
+        var records = store.Presets;
+        if (records.Count == 0)
+        {
+            Ui.Hint("No camera presets yet.");
+            return;
+        }
+        if (presetDeleting is { } doomed && store.Find(doomed) != null)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Theme.Current.Palette.Warning, $"Delete the camera preset {doomed}?");
+            ImGui.SameLine();
+            if (ImGui.Button("Yes##camera-preset-delete"))
+            {
+                problem = store.Delete(doomed);
+                presetDeleting = null;
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("No##camera-preset-keep"))
+                presetDeleting = null;
+        }
+        if (!ImGui.BeginTable("camera-presets", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
+            return;
+        ImGui.TableSetupColumn("Preset", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
+        // A copy: a click may rename or delete one.
+        foreach (var record in records.ToArray())
+        {
+            ImGui.PushID(record.Name);
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted($"{record.Name}{(record.Kind == CameraKind.Free ? " (free)" : string.Empty)}");
+            Ui.Tooltip(record.Anchor switch
+            {
+                CameraAnchor.Target => "Placed relative to the GPose target.",
+                CameraAnchor.You => "Placed relative to your GPose character.",
+                _ => "Placed in the world as it was saved.",
+            } + (record.Orbit is { } orbit ? $"\nOrbits {(orbit.You ? "your GPose character" : orbit.Name)}." : string.Empty));
+            ImGui.TableNextColumn();
+            if (Ui.IconButton("load", FontAwesomeIcon.FolderOpen, "Load it as a new camera, made current, placed relative to the GPose target (else your GPose character)."))
+            {
+                (problem, presetNote, _) = actions.Load(record.Name);
+            }
+            ImGui.SameLine();
+            if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename it."))
+            {
+                presetRenaming = record.Name;
+                presetRenameText = record.Name;
+                ImGui.OpenPopup("rename-preset");
+            }
+            if (presetRenaming == record.Name && ImGui.BeginPopup("rename-preset"))
+            {
+                if (ImGui.IsWindowAppearing())
+                    ImGui.SetKeyboardFocusHere();
+                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
+                var done = ImGui.InputTextWithHint("##rename-preset-text", record.Name, ref presetRenameText, CameraList.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+                if (ImGui.Button("Rename##rename-preset-apply") || done)
+                {
+                    problem = store.Rename(record.Name, presetRenameText);
+                    ImGui.CloseCurrentPopup();
+                }
+                ImGui.EndPopup();
+            }
+            ImGui.SameLine();
+            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete it, after a Yes.", danger: true))
+                presetDeleting = record.Name;
+            ImGui.PopID();
+        }
+        ImGui.EndTable();
     }
 
     /// <summary>

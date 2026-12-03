@@ -226,6 +226,21 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   roll is the up vector written with the view, its speed is in metres a second, and Escape leaves it. In `InstantPose/Game/FreeCamera.cs`,
   `InstantPose/Game/CameraList.cs`, `InstantPose/Game/CameraControl.cs`, `InstantPose/Windows/Hotkeys.cs` and
   `InstantPose/Windows/CameraPanel.cs`.
+- `Services/PresetSystem.cs` (`SaveCameraPreset`, `LoadCameraPreset` and `GetRelatievPosition`, lines 91 to 104 and 123 to 152) and
+  `UI/Controls/Stateless/FileUIHelpers.cs` (the camera preset popup, lines 227 to 231 and 293 to 320): camera presets, a camera saved by
+  name with its position relative to an actor and placed by that actor's position when loaded. Here a preset is a plain JSON record of the
+  camera's saved fields (not Brio's MessagePack of its whole camera object), relative to the GPose target (else your GPose character) where
+  it is drawn, the orbit target kept by actor, loaded as a new camera of the list, in its own file written atomically with a bad file backed
+  up first. In `InstantPose/Game/CameraRecord.cs`, `InstantPose/Game/CameraPresets.cs`, `InstantPose/Game/CameraList.cs`,
+  `InstantPose/Windows/CameraPresetActions.cs` and `InstantPose/Windows/CameraPanel.cs`.
+- `Capabilities/Camera/BrioCameraCapability.cs` (`TrackEdit`, `Snapshot`, `Undo`, `Redo` and `CameraSnapshot`, lines 21 to 142),
+  `Config/PosingConfiguration.cs` (`UndoStackSize`, line 61), `UI/Windows/SettingsWindow.cs` (lines 918 to 921) and
+  `UI/Controls/Editors/CameraEditor.cs` (the undo and redo buttons, lines 54 to 66): camera undo and redo, one snapshot per finished edit,
+  a history size of 50. Here the history is the camera's own, apart from the pose's and with its own setting and keys (unbound, where
+  Brio's camera editor reuses the pose undo key); every step holds the camera's real values before the edit, not Brio's defaults
+  (`CaptureBaseline`), and undo sets only the fields the step changed. In `InstantPose/Game/CameraHistory.cs`,
+  `InstantPose/Game/CameraList.cs`, `InstantPose/Configuration.cs`, `InstantPose/Windows/Hotkeys.cs`,
+  `InstantPose/Windows/CameraPanel.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Anamnesis
 
@@ -328,6 +343,10 @@ Paths are relative to its `Ktisis/` folder.
   `InstantPose/Windows/Hotkeys.cs` and `InstantPose/Windows/CameraPanel.cs`.
 - `Data/Config/Sections/EditorConfig.cs` (`WorkcamSlowMulti`, line 37) and `Editor/Camera/Types/WorkCamera.cs` (line 69): the free camera's
   slower key, Ctrl, at a quarter of the speed, in `InstantPose/Game/FreeCamera.cs` and `InstantPose/Windows/Hotkeys.cs`.
+- `Data/Files/SceneFile.cs` (`CameraInfo`, lines 96 to 109) and `Services/Data/SceneDataService.cs` (lines 230 to 243): a camera's
+  scene data as its orbit target by actor, its fixed position relative to an actor, its angle and distance, flags, name and active state
+  (design only). Here the record keeps the orbit target as you or by the name the Actors list shows rather than an object index, and the
+  setup, view and free camera of Instant Pose's cameras, in `InstantPose/Game/CameraRecord.cs`.
 
 # Instant Edit
 

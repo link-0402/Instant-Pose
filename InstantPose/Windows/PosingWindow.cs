@@ -136,6 +136,8 @@ internal sealed class PosingWindow : ToolWindow
     // The autosave sliders' values while dragged, set when let go.
     private int? heldSeconds;
     private int? heldKeep;
+    // The camera undo size while dragged, set when let go.
+    private int? heldUndoSize;
 
     // The settings: the dot offset's bone being typed.
     private string offsetBone = string.Empty;
@@ -292,7 +294,7 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == CameraTab)
         {
             if (ImGui.BeginChild("camera", Vector2.Zero))
-                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable);
+                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable, Roster);
             ImGui.EndChild();
             return;
         }
@@ -2150,6 +2152,20 @@ internal sealed class PosingWindow : ToolWindow
             DrawFreeCamera(freeKeys);
             ImGui.Spacing();
         }
+        // Brio's undo history size (UI/Windows/SettingsWindow.cs, lines 918 to 921), here the camera's own, apart from the pose's.
+        Ui.SectionHeader("Camera undo", "Each camera's own changes, apart from the pose's undo");
+        var undoSize = heldUndoSize ?? editor.CameraUndoSize;
+        Ui.Label("Steps kept", "The undo steps kept per camera; the oldest go first. 0 keeps none. The keys are Camera: undo and redo above, unbound by default.");
+        ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+        if (ImGui.SliderInt("##camera-undo-size", ref undoSize, 0, CameraHistory.MaxLimit))
+            heldUndoSize = undoSize;
+        if (ImGui.IsItemDeactivated())
+        {
+            if (heldUndoSize is { } let)
+                editor.CameraUndoSize = let;
+            heldUndoSize = null;
+        }
+        ImGui.Spacing();
         Ui.SectionHeader("Dot offsets", "Where a bone's dot and gizmo show; the bone doesn't move");
         DrawDotOffsets(editor);
         if (Roster is { } roster)

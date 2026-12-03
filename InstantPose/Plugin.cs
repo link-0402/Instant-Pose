@@ -130,7 +130,8 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             // The live setting, read on each call: a Bridge test's release puts it back in this same object.
-            session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, data, () => configuration.HidePlayerNames, log);
+            session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, data, () => configuration.HidePlayerNames,
+                () => configuration.CameraUndoSize, log);
             editor = new PoseEditor(session, configuration, settings.Save);
             import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;

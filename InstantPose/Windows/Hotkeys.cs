@@ -44,6 +44,12 @@ public enum HotkeyAction
     FreeDown,
     FreeFaster,
     FreeSlower,
+
+    /// <summary>The current camera's own undo, apart from the pose's (row 110): unbound by default, so Ctrl+Z stays the pose's.</summary>
+    CameraUndo,
+
+    /// <summary>The current camera's own redo: unbound by default.</summary>
+    CameraRedo,
 }
 
 /// <summary>
@@ -91,7 +97,8 @@ internal static class Hotkeys
     /// <summary>
     /// The defaults: undo and redo as before, Ctrl+M for the mirror mode (Brio's toggle-link key, here with Ctrl so a plain M stays the
     /// game's), Ctrl+O for the overlay (Brio's), Escape to clear the selection (Brio's <c>Posing_Esc</c>), and ] and [ for the next and the
-    /// camera before (Ktisis's <c>CameraNextAction</c> and <c>CameraPreviousAction</c>; Brio has no camera cycle key). The gizmo and the other
+    /// camera before (Ktisis's <c>CameraNextAction</c> and <c>CameraPreviousAction</c>; Brio has no camera cycle key). The camera's own undo and redo are unbound:
+    /// Brio's camera editor reuses its pose undo key, which here stays the pose's (Ctrl+Z, first in the order, wins a shared key). The gizmo and the other
     /// toggles are unbound, as Brio leaves its tool keys: plain letters are the game's movement and camera keys. The free camera flies on
     /// W A S D, E and Space up, Q down (Instant Edit's; Brio has Q up and E down), Shift faster (Instant Edit's) and Ctrl slower (Brio's Alt is
     /// left to the game's own shortcuts).
@@ -257,6 +264,8 @@ internal static class Hotkeys
         HotkeyAction.FreeDown => "Free camera: down",
         HotkeyAction.FreeFaster => "Free camera: faster",
         HotkeyAction.FreeSlower => "Free camera: slower",
+        HotkeyAction.CameraUndo => "Camera: undo",
+        HotkeyAction.CameraRedo => "Camera: redo",
         _ => action.ToString(),
     };
 
