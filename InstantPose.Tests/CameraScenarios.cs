@@ -25,13 +25,13 @@ internal static class CameraScenarios
         Scenarios.Run(WriteThrows);
     }
 
-    private const nint GPoseCamera = 0x5000;
-    private const nint OtherCamera = 0x6000;
+    internal const nint GPoseCamera = 0x5000;
+    internal const nint OtherCamera = 0x6000;
 
-    private static readonly CameraValues Found = new(6, 6, 1.5f, 20, 0.78f, 0.5f, -0.2f, -1.4835f, 0.7854f, 0, new Vector2(0, 0), 0, new Vector2(20, 20));
+    internal static readonly CameraValues Found = new(6, 6, 1.5f, 20, 0.78f, 0.5f, -0.2f, -1.4835f, 0.7854f, 0, new Vector2(0, 0), 0, new Vector2(20, 20));
 
     /// <summary>A game with cameras by address, the active one, and every write it was asked for.</summary>
-    private sealed class FakeGame : ICameraGame
+    internal sealed class FakeGame : ICameraGame
     {
         public readonly Dictionary<nint, CameraValues> Cameras = new() { [GPoseCamera] = Found, [OtherCamera] = Found with { Distance = 3 } };
         public readonly List<(nint Camera, CameraFields Fields)> Writes = [];

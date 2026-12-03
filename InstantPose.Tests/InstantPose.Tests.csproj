@@ -24,6 +24,7 @@
     <Compile Include="..\InstantPose\Game\Props.cs" Link="Plugin\Props.cs" />
     <Compile Include="..\InstantPose\Game\PropCatalog.cs" Link="Plugin\PropCatalog.cs" />
     <Compile Include="..\InstantPose\Game\CameraBaseline.cs" Link="Plugin\CameraBaseline.cs" />
+    <Compile Include="..\InstantPose\Game\CameraControl.cs" Link="Plugin\CameraControl.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
     <Compile Include="..\InstantPose\Game\PartnerPresets.cs" Link="Plugin\PartnerPresets.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />

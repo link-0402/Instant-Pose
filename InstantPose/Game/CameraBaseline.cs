@@ -51,7 +51,8 @@ internal interface ICameraGame
 /// change left on it outlives GPose (Brio's own camera writes do; p5-map section 6). Only the fields a camera feature changed are put back
 /// (<see cref="Touch"/> marks them before the write), and only into the camera the baseline came from while it is still the active one; the
 /// game's own changes (the user's turns and zoom) are never undone; Instant Edit's free camera puts its fields back the same way
-/// (<c>Ui/Timeline/FreeCamera.cs</c>, <c>Off</c>). A restore runs once, then the baseline is gone. No game access: the
+/// (<c>Ui/Timeline/FreeCamera.cs</c>, <c>Off</c>). A restore runs once, then the baseline is gone; <see cref="PutBack"/> puts some fields
+/// back and keeps it (a reset). No game access: the
 /// offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class CameraBaseline(ICameraGame game, Action<string>? warn = null)
@@ -94,6 +95,23 @@ internal sealed class CameraBaseline(ICameraGame game, Action<string>? warn = nu
             return false;
         Touched |= fields & CameraFields.All;
         return true;
+    }
+
+    /// <summary>
+    /// Puts back those of <paramref name="fields"/> a feature touched, as the baseline holds them, and marks them untouched again; the
+    /// baseline stays (a camera feature's reset). Nothing without a baseline or when the active camera isn't the baseline's. The fields put
+    /// back.
+    /// </summary>
+    public CameraFields PutBack(CameraFields fields)
+    {
+        if (Values is not { } values || game.ActiveCamera != Address)
+            return CameraFields.None;
+        var back = fields & Touched;
+        if (back == CameraFields.None)
+            return CameraFields.None;
+        game.Write(Address, values, back);
+        Touched &= ~back;
+        return back;
     }
 
     /// <summary>

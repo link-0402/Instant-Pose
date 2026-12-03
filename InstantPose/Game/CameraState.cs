@@ -8,7 +8,8 @@ namespace InstantPose.Game;
 /// <summary>
 /// The four game camera fields ClientStructs doesn't name, at their offsets from the start of the camera, kept here only. The offsets and types
 /// are Brio's (<c>Game/Camera/BrioCamera.cs</c>, GPL-3.0, which credits some of them to Lights, Camera, Action by NeNeppie) and Ktisis's
-/// (<c>Structs/Camera/GameCameraEx.cs</c>, GPL-3.0), which agree. Unmeasured on the current patch (p5-map open check 4): nothing writes them yet.
+/// (<c>Structs/Camera/GameCameraEx.cs</c>, GPL-3.0), which agree. The camera properties write them (<c>CameraControl</c>); unmeasured on the
+/// current patch (p5-map open check 4).
 /// </summary>
 [StructLayout(LayoutKind.Explicit)]
 internal struct CameraLayout
@@ -87,6 +88,18 @@ internal sealed unsafe class CameraState : ICameraGame
             layout->Roll = values.Roll;
         if ((fields & CameraFields.Collide) != 0)
             layout->Collide = values.Collide;
+    }
+
+    /// <summary>
+    /// The camera's scene position and look-at (<c>SceneCamera.Object.Position</c> and <c>LookAtVector</c>, which Brio's and Ktisis's update
+    /// detours move): with an offset or a fixed position, as the update hook left them. Null for no camera.
+    /// </summary>
+    public static (Vector3 Position, Vector3 LookAt)? Scene(nint camera)
+    {
+        if (camera == 0)
+            return null;
+        ref var scene = ref ((ClientCamera*)camera)->CameraBase.SceneCamera;
+        return (scene.Object.Position, scene.LookAtVector);
     }
 
     /// <summary>The active camera with the manager's indices, its render camera's FoV and its virtual table; null without one.</summary>

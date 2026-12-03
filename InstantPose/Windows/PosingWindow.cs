@@ -19,13 +19,13 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
-/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Props tab the props (<see cref="PropPanel"/>).
-/// The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
+/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Props tab the props (<see cref="PropPanel"/>),
+/// the Camera tab the GPose camera (<see cref="CameraPanel"/>). The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
-    private static readonly string[] Tabs = ["Pose", "Actors", "Props", "Settings", "Debug"];
-    private const int PoseTab = 0, ActorsTab = 1, PropsTab = 2, SettingsTab = 3, DebugTab = 4;
+    private static readonly string[] Tabs = ["Pose", "Actors", "Props", "Camera", "Settings", "Debug"];
+    private const int PoseTab = 0, ActorsTab = 1, PropsTab = 2, CameraTab = 3, SettingsTab = 4, DebugTab = 5;
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
@@ -41,6 +41,7 @@ internal sealed class PosingWindow : ToolWindow
     private readonly ShortcutKeys keys;
     private readonly ITextureProvider textures;
     private readonly DebugView debug = new();
+    private readonly CameraPanel camera = new();
     private int tab;
     private string search = string.Empty;
     private bool ballHovered;
@@ -279,6 +280,13 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (ImGui.BeginChild("props", Vector2.Zero))
                 Props?.Draw(editor.Session);
+            ImGui.EndChild();
+            return;
+        }
+        if (tab == CameraTab)
+        {
+            if (ImGui.BeginChild("camera", Vector2.Zero))
+                camera.Draw(editor.Session);
             ImGui.EndChild();
             return;
         }

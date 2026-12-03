@@ -11,18 +11,24 @@ namespace InstantPose.Game;
 internal sealed record CameraScan(string Name, string Source, nint Expected, SignatureScan Scan);
 
 /// <summary>
-/// The camera hooks the camera features will turn on, all made through <see cref="HookFactory"/> and left off until a feature asks for one:
+/// The camera hooks, all made through <see cref="HookFactory"/> and each on only while the camera control's <see cref="CameraPlan"/> needs it
+/// (<see cref="Apply"/>):
 /// <list type="bullet">
 /// <item>The camera's update, from the active camera's <c>CameraBase</c> virtual table, slot 3 (<c>Update</c>), with no signature, as Instant
 /// Edit's free camera hooks it (<c>Ui/Timeline/FreeCamera.cs</c>). It is made the first time a camera is there in GPose and kept for that
-/// address; its detour counts the calls for the active camera apart from the other cameras sharing the table (the vault: index 0 and 3).</item>
+/// address; its detour counts the calls for the active camera apart from the other cameras sharing the table (the vault: index 0 and 3). For
+/// the plan's camera while it is the active one, it holds the lifted pitch limits before the game's update (as Instant Edit's free camera sets
+/// its limits) and puts the camera at the offset or fixed position after it (Ktisis's <c>EditorCamera.WritePosition</c>, Brio's
+/// <c>CameraService.CameraUpdateDetour</c>, which never checks the camera it is given).</item>
 /// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
-/// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.</item>
+/// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
+/// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
+/// (Ktisis's <c>CameraCollideDetour</c>; Brio holds it at the maximum distance instead). The scene view hook stays off: nothing needs it yet.</item>
 /// </list>
 /// Brio's and Ktisis's update signatures, Brio's scene view and collision, both matrix loads, both input functions and Brio's projection are
 /// scanned only, never hooked, for the Bridge's report (p5-map open checks 1 and 14); those scans run on the first report and are kept.
 /// </summary>
-internal sealed unsafe class CameraHooks : IDisposable
+internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 {
     // Ktisis's CalcViewMatrix signature (CameraModule.cs:158). Offline disassembly of the current ffxiv_dx11.exe (2026-12-03): one match, at
     // +0x421130. Brio's (BrioSceneViewSignature) matches twice, at +0x421130 and +0x4215B0, and TryScanText would take the first.
@@ -67,6 +73,8 @@ internal sealed unsafe class CameraHooks : IDisposable
     private Hook<UpdateDelegate>? updateHook;
     private long activeUpdates;
     private long otherUpdates;
+    // Swapped whole by Apply; the detours read it once per call.
+    private volatile CameraPlan plan = CameraPlan.None;
 
     public CameraHooks(HookFactory hooks, IPluginLog log)
     {
@@ -102,9 +110,17 @@ internal sealed unsafe class CameraHooks : IDisposable
     /// <summary>The address relative to the game module, or 0 for 0.</summary>
     public nint Rva(nint address) => address == 0 ? 0 : address - hooks.ModuleBase;
 
+    /// <summary>The plan the detours follow now.</summary>
+    public CameraPlan Plan => plan;
+
+    /// <summary>Whether each hook is on now.</summary>
+    public bool UpdateOn => updateHook?.IsEnabled == true;
+
+    public bool CollisionOn => collisionHook?.IsEnabled == true;
+
     /// <summary>
-    /// Makes the update hook, left off, from the active camera's vf 3 the first time there is one. Called every tick in GPose; one address
-    /// only: a later camera whose vf 3 differs is reported, not hooked. Framework thread.
+    /// Makes the update hook from the active camera's vf 3 the first time there is one, on at once if the plan already needs it. Called every
+    /// tick in GPose; one address only: a later camera whose vf 3 differs is reported, not hooked. Framework thread.
     /// </summary>
     public void Prepare()
     {
@@ -115,7 +131,35 @@ internal sealed unsafe class CameraHooks : IDisposable
             return;
         HookedUpdate = address;
         updateHook = hooks.FromAddress<UpdateDelegate>(UpdateHook, address, UpdateDetour);
+        Switch();
     }
+
+    /// <summary>Hands the detours <paramref name="next"/> and turns each hook on while it needs it, off otherwise. Framework thread.</summary>
+    public void Apply(CameraPlan next)
+    {
+        plan = next;
+        Switch();
+    }
+
+    private void Switch()
+    {
+        var current = plan;
+        Set(UpdateHook, updateHook, current.NeedsUpdate);
+        Set(CollisionHook, collisionHook, current.NeedsCollision);
+    }
+
+    private void Set<T>(HookStatus status, Hook<T>? hook, bool on) where T : Delegate
+    {
+        if (hook == null || hook.IsDisposed || hook.IsEnabled == on)
+            return;
+        if (on)
+            hooks.Enable(status, hook);
+        else
+            hooks.Disable(status, hook);
+    }
+
+    /// <summary>Whether the plan's camera is <paramref name="camera"/> and is the active one: the only camera the detours change.</summary>
+    private static bool Ours(CameraPlan current, nint camera) => current.Camera != 0 && camera == current.Camera && camera == CameraState.ActiveAddress();
 
     private IReadOnlyList<CameraScan> ScanAll() =>
     [
@@ -134,15 +178,39 @@ internal sealed unsafe class CameraHooks : IDisposable
 
     private void UpdateDetour(CameraBase* camera)
     {
+        var current = plan;
+        var ours = false;
+        try
+        {
+            // Only the active camera is ours to change; the table is shared with other cameras.
+            ours = Ours(current, (nint)camera);
+            // Before the game's update, which keeps DirV inside them.
+            if (ours && current.Pitch is { } pitch)
+            {
+                ((ClientCamera*)camera)->DirVMin = pitch.X;
+                ((ClientCamera*)camera)->DirVMax = pitch.Y;
+            }
+        }
+        catch (Exception error)
+        {
+            ours = false;
+            UpdateHook.Fail(error, log);
+        }
         updateHook!.OriginalDisposeSafe(camera);
         try
         {
             UpdateHook.Record();
-            // Only the active camera is ours to change; the table is shared with other cameras.
             if ((nint)camera == CameraState.ActiveAddress())
                 Interlocked.Increment(ref activeUpdates);
             else
                 Interlocked.Increment(ref otherUpdates);
+            if (ours && current.Moves)
+            {
+                ref var scene = ref camera->SceneCamera;
+                var (position, lookAt) = CameraMaths.Place(scene.Object.Position, scene.LookAtVector, current.Offset, current.Fixed);
+                scene.Object.Position = position;
+                scene.LookAtVector = lookAt;
+            }
         }
         catch (Exception error)
         {
@@ -159,9 +227,23 @@ internal sealed unsafe class CameraHooks : IDisposable
 
     private nint CollisionDetour(ClientCamera* camera, Vector3* a2, Vector3* a3, float distance, nint a5, float a6)
     {
-        var result = collisionHook!.OriginalDisposeSafe(camera, a2, a3, distance, a5, a6);
-        CollisionHook.Record();
-        return result;
+        var current = plan;
+        try
+        {
+            CollisionHook.Record();
+            if (current.NoCollision && Ours(current, (nint)camera))
+            {
+                // Ktisis: the distance the game wants, and a little more, so nothing pulls the camera in.
+                var held = distance + 0.001f;
+                ((CameraLayout*)camera)->Collide = new Vector2(held, held);
+                return 0;
+            }
+        }
+        catch (Exception error)
+        {
+            CollisionHook.Fail(error, log);
+        }
+        return collisionHook!.OriginalDisposeSafe(camera, a2, a3, distance, a5, a6);
     }
 
     public void Dispose()

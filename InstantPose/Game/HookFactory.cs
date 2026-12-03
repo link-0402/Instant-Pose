@@ -17,7 +17,8 @@ internal sealed record SignatureScan(string Signature, int Matches, nint[] Targe
 /// <summary>
 /// Makes hooks that fail soft: a signature that isn't found or a hook that can't be made marks its
 /// <see cref="HookStatus"/> unavailable and gives null, never throws. Hooks come back disabled: the caller stores
-/// the hook in the field its detour calls through, then calls <see cref="Enable"/>, so the detour never runs first.
+/// the hook in the field its detour calls through, then calls <see cref="Enable"/>, so the detour never runs first; <see cref="Disable"/>
+/// turns one off again for a feature that needs it only for a while.
 /// </summary>
 internal sealed class HookFactory(ISigScanner scanner, IGameInteropProvider interop, IPluginLog log)
 {
@@ -122,6 +123,24 @@ internal sealed class HookFactory(ISigScanner scanner, IGameInteropProvider inte
         {
             status.MarkUnavailable(error.Message);
             log.Error(error, $"{status.Name}: the hook could not be turned on; it is off.");
+        }
+    }
+
+    /// <summary>Turns a stored hook off again, kept made at its address (state Off). A failure marks it unavailable rather than throwing.</summary>
+    public void Disable<T>(HookStatus status, Hook<T>? hook) where T : Delegate
+    {
+        if (hook == null)
+            return;
+        try
+        {
+            hook.Disable();
+            status.MarkMade(hook.Address - scanner.Module.BaseAddress);
+            log.Debug($"{status.Name}: off.");
+        }
+        catch (Exception error)
+        {
+            status.MarkUnavailable(error.Message);
+            log.Error(error, $"{status.Name}: the hook could not be turned off.");
         }
     }
 }

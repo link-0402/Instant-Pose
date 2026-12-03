@@ -8,8 +8,8 @@ namespace InstantPose.Game;
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
-/// baseline and hooks, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera and the fields a camera
-/// feature changed are put back when GPose ends and on dispose, first. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// baseline, hooks and properties, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
+/// ends and on dispose, first, the camera settings are dropped with their hooks let go, then the fields a camera feature changed are put back. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -57,7 +57,8 @@ internal sealed class PoseSession : IDisposable
             Props = new PropSpawns(PropGame, message => log.Warning(message));
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
             CameraHooks = new CameraHooks(hooks, log);
-            Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
+            CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks);
+            Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook];
 
             GPose.StateChanged += OnGPoseChanged;
@@ -159,8 +160,11 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The game camera as GPose found it, and the fields a camera feature changed since. Framework thread only.</summary>
     public CameraBaseline CameraBaseline { get; } = null!;
 
-    /// <summary>The camera hooks, all off until a camera feature turns one on, and the signature scans for the report.</summary>
+    /// <summary>The camera hooks, each on only while the camera control needs it, and the signature scans for the report.</summary>
     public CameraHooks CameraHooks { get; } = null!;
+
+    /// <summary>The game camera's properties, position, limits and collision, set by the Camera tab and the Bridge. Framework thread only.</summary>
+    public CameraControl CameraControl { get; } = null!;
 
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
@@ -230,6 +234,8 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
+        // The camera hooks let go first, then the camera's touched fields go back.
+        CameraControl.Clear();
         RestoreCamera("GPose ended");
         Models.RestoreAll();
         // While the actors are still tracked: the statuses we added come off the ones still there.
@@ -313,7 +319,8 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
-        // The camera first, with its hooks: what a camera feature changed goes back while the camera is still the baseline's.
+        // The camera first: its hooks let go, then what a camera feature changed goes back while the camera is still the baseline's.
+        CameraControl?.Clear();
         if (CameraBaseline != null)
             RestoreCamera("the plugin unloads");
         CameraHooks?.Dispose();

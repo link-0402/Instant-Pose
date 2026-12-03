@@ -199,6 +199,14 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   to [Lights, Camera, Action](https://github.com/NeNeppie/LightsCameraAction) by NeNeppie; only the offsets are taken, no code.
   `Game/Camera/CameraService.cs` (lines 47 to 63) and `Game/Input/GameInputService.cs` (line 47): the camera update, scene view, collision,
   matrix load, projection and input signatures, scanned for the Bridge's report and not hooked, in `InstantPose/Game/CameraHooks.cs`.
+- `Game/Camera/VirtualCamera.cs` (`Zoom`, `FoV`, `Pan`, `Angle`, `PivotRotation`, `TogglePortraitMode`, `DelimitCameraStart` and
+  `DelimitCameraStop`, lines 54 to 144 and 208 to 212), `Game/Camera/CameraService.cs` (`CameraUpdateDetour`, lines 67 to 85) and
+  `UI/Controls/Editors/CameraEditor.cs` (`DrawBrioCam`, lines 231 to 434): the game camera's properties (angle, pan, distance, the FoV offset
+  in the camera's `Zoom` field with its slider in degrees, roll), portrait as a quarter turn on the roll, the position offset added to the scene
+  camera's position and look-at after the camera's update, lifted distance limits of 0 to 500 with the distance brought back inside on off,
+  and a reset per property. Here each field is put back from the camera as GPose found it (the limits too, never ones taken when they were
+  lifted), the FoV offset's range follows the camera's own FoV, the update detour changes only the active camera, and the hooks are on only
+  while needed. In `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs` and `InstantPose/Windows/CameraPanel.cs`.
 
 # Anamnesis
 
@@ -282,6 +290,13 @@ Paths are relative to its `Ktisis/` folder.
   hooks with their signatures and argument lists, here made and left off until a camera feature needs one, and the matrix load, camera
   control and input signatures, scanned for the Bridge's report and not hooked, in `InstantPose/Game/CameraHooks.cs`.
   `Structs/Camera/GameCameraEx.cs`: the same unnamed camera offsets as Brio's (above), in `InstantPose/Game/CameraState.cs`.
+- `Editor/Camera/Types/EditorCamera.cs` (`FixedPosition`, `RelativeOffset`, `WritePosition` and `SetDelimited`, lines 30 to 31 and 60 to 97),
+  `Editor/Camera/CameraModule.cs` (`CameraCollideDetour`, lines 200 to 208) and `Interface/Windows/CameraWindow.cs` (`DrawFixedPosition`,
+  `DrawRelativeOffset` and `DrawAnglePan`, lines 216 to 277): a fixed position the camera stays at with the relative offset added and the
+  look-at moved as far, fixed by a lock at the place shown less the offset; lifted pitch limits of -1.5 to 1.5; collision off as the collision
+  hook holding the camera at the distance the game wants plus 0.001; angle and pan shown in degrees. Here delimit off writes the limits GPose
+  began with rather than Ktisis's constants, and the pitch limits are held before each camera update, as Instant Edit's free camera holds its
+  own (below). In `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs` and `InstantPose/Windows/CameraPanel.cs`.
 
 # Instant Edit
 
@@ -373,7 +388,9 @@ behind turned toward the side the head faces, and the ease into a limit), in `In
 frame through the writer (`InstantPose/Posing/PoseWriter.Gaze.cs`). From the same revision, `Ui/Timeline/FreeCamera.cs` (`TurnOn` and
 `Detour`): the camera's update hooked at the active camera's `CameraBase` virtual table slot 3 with no signature, its detour telling the
 active camera from the others sharing the table, and the game camera's fields kept from the start and put back on the camera still there,
-in `InstantPose/Game/CameraHooks.cs` and `InstantPose/Game/CameraBaseline.cs`.
+in `InstantPose/Game/CameraHooks.cs` and `InstantPose/Game/CameraBaseline.cs`. From the same revision, `Ui/Timeline/FreeCamera.cs`
+(`Detour`, lines 317 to 352): the pitch limits (`DirVMin`, `DirVMax`) written before the game's camera update and the scene camera moved
+after it, only for the active camera the hook was made for, in `InstantPose/Game/CameraHooks.cs`.
 
 From Instant Edit revision `a8efa893`, the partner presets: `Services/Actors/PartnerPreset.cs` (`PartnerLink`, `PartnerPreset` and
 `PartnerNames`, with the names kept for new actors and clones added) and `Services/Actors/PartnerPresetStore.cs` (the presets, their read
