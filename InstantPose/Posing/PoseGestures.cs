@@ -34,7 +34,7 @@ internal sealed class PoseGesture(PartialKey key, GestureMode mode, PartialSkele
     /// <summary>The bone data the gesture solves on; a rebuilt partial stops its updates.</summary>
     public PartialSkeleton Partial { get; } = partial;
 
-    /// <summary>The partial's final pose when the gesture began, in model space, copied.</summary>
+    /// <summary>The partial's final pose when the gesture began, in model space, copied; without the gaze's turn when the gaze turned it.</summary>
     public MotionTransform[] Start { get; } = start;
 
     /// <summary>The edit store's snapshot when the gesture began: what <see cref="PoseGestures.Cancel"/> puts back.</summary>
@@ -384,8 +384,8 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
 
     /// <summary>
     /// A gesture on the partial, its start taken from the latest capture: the final pose, or, when the edits changed since that
-    /// frame's writes, the base pose with the offsets <paramref name="edits"/> holds now. Null without a fresh capture or a
-    /// partial that fits.
+    /// frame's writes or the gaze turned the partial, the base pose with the offsets <paramref name="edits"/> holds now (without
+    /// the gaze, as every edit is converted). Null without a fresh capture or a partial that fits.
     /// </summary>
     private PoseGesture? Start(PartialKey key, GestureMode mode, BoneEdit[] edits)
     {
@@ -393,7 +393,9 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         if (capture == null || capture.Partial.Bones.Length == 0 || !OffsetConverter.Fits(capture.Partial))
             return null;
         var offsets = Offsets(edits, key, capture.Partial);
-        var start = restoredFrame == captures.Frame ? OffsetConverter.Placed(capture.Partial, capture.Base, offsets) : [.. capture.Final];
+        var start = restoredFrame == captures.Frame || capture.GazeTurned
+            ? OffsetConverter.Placed(capture.Partial, capture.Base, offsets)
+            : [.. capture.Final];
         return new PoseGesture(key, mode, capture.Partial, start, edits, offsets, captures.Watch(key));
     }
 

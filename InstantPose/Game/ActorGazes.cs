@@ -3,7 +3,7 @@ using InstantPose.Posing;
 
 namespace InstantPose.Game;
 
-/// <summary>The parts a gaze aims, Brio's <c>LookAtTargetType</c> (<c>Game/Actor/ActorLookAtService.cs</c>, GPL-3.0): the body (the back), the head and the eyes.</summary>
+/// <summary>The parts a gaze aims, as Brio's Face Control offers them (<c>UI/Widgets/Actor/ActorDynamicPoseWidget.cs</c>, GPL-3.0): the body (the back), the head and the eyes.</summary>
 [Flags]
 internal enum GazeParts
 {
@@ -14,7 +14,7 @@ internal enum GazeParts
     All = Body | Head | Eyes,
 }
 
-/// <summary>What a gaze looks at: nothing of ours (the game's own look-at), the camera, a fixed spot in the world, or another actor.</summary>
+/// <summary>What a gaze looks at: nothing (the pose as the game and the edits leave it), the camera, a fixed spot in the world, or another actor.</summary>
 internal enum GazeMode
 {
     None,
@@ -35,19 +35,19 @@ internal sealed record ActorGaze(GazeParts Parts, GazeMode Mode, Vector3 Positio
 /// <summary>A gaze worked out for this frame: the actor at the index aims these parts at this spot in the world.</summary>
 internal readonly record struct GazeAim(int ObjectIndex, GazeParts Parts, Vector3 Point);
 
-/// <summary>What the gazes need from the game (<c>GazeHook</c>). Framework thread only, but for what the hook's detour reads from <see cref="Publish"/>.</summary>
+/// <summary>What the gazes need from the game (<c>GazeGame</c>). Framework thread only.</summary>
 internal interface IGazeGame
 {
     bool InGPose { get; }
 
-    /// <summary>Why gaze is off, or null: the look-at hook or the look-at function wasn't found.</summary>
-    string? HookProblem { get; }
-
     /// <summary>Whether a tracked actor sits at the index with this address.</summary>
     bool Tracked(ActorId actor);
 
-    /// <summary>Why the actor's own gaze can't be set, or null (Brio offers it on player characters and battle NPCs only).</summary>
-    string? Refusal(ActorId actor);
+    /// <summary>
+    /// Why the actor's gaze on <paramref name="parts"/> can't be set, or null: its skeleton lacks the bones they turn (the back, neck and head
+    /// always, the eyes for <see cref="GazeParts.Eyes"/>; <see cref="Posing.GazeRig.Problem"/>, <see cref="Posing.GazeEyes.Problem"/>).
+    /// </summary>
+    string? Refusal(ActorId actor, GazeParts parts);
 
     /// <summary>The camera's place in the world now, or null without one.</summary>
     Vector3? CameraPosition { get; }
@@ -55,19 +55,19 @@ internal interface IGazeGame
     /// <summary>Where another actor is looked at (<see cref="GazeRules.AimPoint"/>), or null when it can't be read.</summary>
     Vector3? AimPoint(ActorId actor);
 
-    /// <summary>The aims the hook's detour uses from now on, by character address; never changed after this call.</summary>
+    /// <summary>The aims the writer's overlay turns toward from now on, by character address; never changed after this call.</summary>
     void Publish(IReadOnlyDictionary<nint, GazeAim> aims);
 }
 
 /// <summary>
-/// The look-at editor's state: a gaze per tracked GPose actor (yours, our spawns, another tool's; the game side allows player characters and battle NPCs), by object index and address,
-/// for one GPose session. Brio's design (<c>Game/Actor/ActorLookAtService.cs</c> and <c>UI/Widgets/Actor/ActorDynamicPoseWidget.cs</c>,
-/// GPL-3.0): body, head and eyes each on or off, aimed at the camera or a spot; the actor mode is Ktisis's
-/// (<c>Interface/Editor/Popup/ActorGazeTargetPopup.cs</c>, GPL-3.0: any other actor of the scene), aimed here at the other actor's eyes by
-/// position rather than through <c>SetTargetId</c>. Each tick (<see cref="Step"/>) every active gaze whose actor (and target) is still tracked
-/// is worked out to a spot and the lot published to the hook; with none, the hook gets an empty set and passes straight through. A gaze goes
-/// when its actor goes (<see cref="ForgetActor"/>), and so does one that looked at that actor; all go when GPose ends (<see cref="Clear()"/>).
-/// No game access: the offline tests compile this file.
+/// The look-at editor's state: a gaze per tracked GPose actor (yours, our spawns, another tool's; any whose skeleton has the bones), by object
+/// index and address, for one GPose session. Brio's design (<c>UI/Widgets/Actor/ActorDynamicPoseWidget.cs</c>, GPL-3.0): body, head and eyes
+/// each on or off, aimed at the camera or a spot; the actor mode is Ktisis's (<c>Interface/Editor/Popup/ActorGazeTargetPopup.cs</c>, GPL-3.0:
+/// any other actor of the scene), aimed at the other actor's eyes by position. Each tick (<see cref="Step"/>) every active gaze whose actor (and
+/// target) is still tracked is worked out to a spot and the lot published to the pose writer, whose overlay turns the bones toward it each frame
+/// before the edits (<see cref="Posing.GazeRig"/>); with none, the overlay writes nothing and the pose is the game's and the edits' alone. A
+/// gaze goes when its actor goes (<see cref="ForgetActor"/>), and so does one that looked at that actor; all go when GPose ends
+/// (<see cref="Clear()"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class ActorGazes(IGazeGame game)
 {
@@ -82,7 +82,7 @@ internal sealed class ActorGazes(IGazeGame game)
     /// <summary>The gazes kept, active or not.</summary>
     public int Count => gazes.Count;
 
-    /// <summary>The aims last published to the hook, by character address.</summary>
+    /// <summary>The aims last published to the writer, by character address.</summary>
     public IReadOnlyDictionary<nint, GazeAim> Aims => aims;
 
     /// <summary>Every gaze kept, by object index.</summary>
@@ -94,22 +94,20 @@ internal sealed class ActorGazes(IGazeGame game)
     /// <summary>Where the actor aimed as last published, or null when it aims nothing this frame.</summary>
     public GazeAim? AimOf(ActorId actor) => aims.TryGetValue(actor.Address, out var aim) && aim.ObjectIndex == actor.ObjectIndex ? aim : null;
 
-    /// <summary>Why the actor's gaze can't be set now, or null.</summary>
-    public string? Refusal(ActorId actor)
+    /// <summary>Why the actor's gaze can't be set now, or null; <paramref name="parts"/> adds the bones those parts turn to the check.</summary>
+    public string? Refusal(ActorId actor, GazeParts parts = GazeParts.None)
     {
-        if (game.HookProblem is { } problem)
-            return $"Gaze is off: the game's look-at couldn't be hooked ({problem}).";
         if (!game.InGPose)
             return "Gaze works in GPose only.";
         if (!game.Tracked(actor))
             return $"Object {actor.ObjectIndex} isn't a tracked actor.";
-        return game.Refusal(actor);
+        return game.Refusal(actor, parts);
     }
 
     /// <summary>Gives the actor this gaze, replacing its old one; why not, or null. A gaze with no part or no mode is kept but aims nothing.</summary>
     public string? Set(ActorId actor, ActorGaze gaze)
     {
-        if (Refusal(actor) is { } refused)
+        if (Refusal(actor, gaze.Parts) is { } refused)
             return refused;
         if ((gaze.Parts & ~GazeParts.All) != 0 || !Enum.IsDefined(gaze.Mode))
             return "That isn't a gaze Instant Pose knows.";
@@ -131,7 +129,7 @@ internal sealed class ActorGazes(IGazeGame game)
         return null;
     }
 
-    /// <summary>The actor's gaze goes: the game aims its parts again. Whether it had one.</summary>
+    /// <summary>The actor's gaze goes: from the next frame the overlay turns nothing, and the pose is the game's and the edits' again. Whether it had one.</summary>
     public bool Clear(ActorId actor)
     {
         if (Get(actor) == null)
@@ -157,7 +155,7 @@ internal sealed class ActorGazes(IGazeGame game)
         Republish();
     }
 
-    /// <summary>Every gaze goes, as when GPose ends or the plugin unloads; the hook passes through from now on.</summary>
+    /// <summary>Every gaze goes, as when GPose ends or the plugin unloads; the overlay writes nothing from now on.</summary>
     public void Clear()
     {
         if (gazes.Count > 0)
@@ -168,10 +166,10 @@ internal sealed class ActorGazes(IGazeGame game)
         Publish(NoAims);
     }
 
-    /// <summary>Once a tick, after the tracker: each active gaze worked out to a spot and the lot published. Nothing outside GPose or without the hook.</summary>
+    /// <summary>Once a tick, after the tracker: each active gaze worked out to a spot and the lot published. Nothing outside GPose.</summary>
     public void Step()
     {
-        if (gazes.Count == 0 || !game.InGPose || game.HookProblem != null)
+        if (gazes.Count == 0 || !game.InGPose)
         {
             Publish(NoAims);
             return;
@@ -211,8 +209,8 @@ internal sealed class ActorGazes(IGazeGame game)
     }
 
     /// <summary>
-    /// The hook's choice for one look-at container: the aim of its owner (the character at <paramref name="owner"/>, object
-    /// <paramref name="ownerIndex"/>), or null to let the game alone: nothing published, not in GPose, or the owner not one aimed this frame.
+    /// The writer's choice for one actor: the aim of the character at <paramref name="owner"/>, object <paramref name="ownerIndex"/>, or null to
+    /// turn nothing: nothing published, not in GPose, or the actor not one aimed this frame (the address handed out again at another index).
     /// </summary>
     public static GazeAim? For(IReadOnlyDictionary<nint, GazeAim> aims, bool gposing, nint owner, int ownerIndex)
     {
@@ -221,7 +219,7 @@ internal sealed class ActorGazes(IGazeGame game)
         return aims.TryGetValue(owner, out var aim) && aim.ObjectIndex == ownerIndex ? aim : null;
     }
 
-    // The aims without the gazes that went, published at once: the hook mustn't aim at an actor that went until the next tick.
+    // The aims without the gazes that went, published at once: the writer mustn't aim at an actor that went until the next tick.
     private void Republish()
     {
         if (aims.Count == 0)
@@ -247,20 +245,19 @@ internal static class GazeRules
     public const float EyeHeight = 1.5f;
 
     /// <summary>
-    /// The bones the game's look-at turns, part by part: the skeleton's <c>.skp</c> look-at groups, backbone (<c>j_sebo_c</c>), base
+    /// The bones a gaze turns, part by part: the game's own look-at groups in the skeleton's <c>.skp</c>, backbone (<c>j_sebo_c</c>), base
     /// (<c>j_kubi</c>, <c>j_kao</c>) and eyes (<c>j_f_eye_r</c>, <c>j_f_eye_l</c>), read on every race checked (vault, Spawning and Look-At).
-    /// Which part drives which group is taken from their order (body, head, eyes), not measured.
     /// </summary>
     public static readonly (GazeParts Part, string[] Bones)[] Turned =
     [
-        (GazeParts.Body, ["j_sebo_c"]),
-        (GazeParts.Head, ["j_kubi", "j_kao"]),
-        (GazeParts.Eyes, ["j_f_eye_l", "j_f_eye_r"]),
+        (GazeParts.Body, [GazeRig.Back]),
+        (GazeParts.Head, [GazeRig.Neck, GazeRig.Head]),
+        (GazeParts.Eyes, [GazeEyes.Left, GazeEyes.Right]),
     ];
 
     /// <summary>
-    /// The edited bones a gaze on <paramref name="parts"/> also turns, in <see cref="Turned"/>'s order. The game's look-at and Instant Pose's
-    /// writer both change them each frame; which comes last isn't measured yet (the posing window says so where they meet).
+    /// The edited bones a gaze on <paramref name="parts"/> also turns, in <see cref="Turned"/>'s order. The writer turns them for the gaze first
+    /// and the edits add on top (the posing window says so where they meet).
     /// </summary>
     public static string[] Overlap(GazeParts parts, IEnumerable<string> editedBones)
     {
@@ -281,9 +278,8 @@ internal static class GazeRules
     }
 
     /// <summary>
-    /// Where another actor is looked at: between its eyes when both are read, else its head bone, else <see cref="EyeHeight"/> above its feet.
-    /// Ktisis aims at the other actor through its target (<c>Scene/Entities/Game/ActorEntity.cs</c>, <c>SetActorGazeTarget</c>, GPL-3.0); here
-    /// the spot is worked out each tick, so the game's target is never changed.
+    /// Where another actor is looked at: between its eyes when both are read, else its head bone, else <see cref="EyeHeight"/> above its feet,
+    /// worked out each tick, so the game's target is never changed.
     /// </summary>
     public static Vector3 AimPoint(Vector3? leftEye, Vector3? rightEye, Vector3? head, Vector3 feet) =>
         leftEye is { } left && rightEye is { } right ? (left + right) / 2

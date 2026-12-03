@@ -57,6 +57,30 @@ internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector
     }
 
     /// <summary>
+    /// This change, made on a partial as shown with the gaze's turn (<paramref name="view"/>), as the pose the gestures build on sees it: the
+    /// base pose without the gaze. The turn is taken into the primary bone's frame there, so the bone as shown turns by it; the move stays as it
+    /// is, since the writer adds a move after the gaze, unless <paramref name="carried"/> (an IK reach, which moves the bone by turning those
+    /// above it, <see cref="Carried"/>): it is then taken into its parent's frame. Unchanged without a view (the gaze didn't turn the partial).
+    /// </summary>
+    public PoseChange OutOfGaze(GazeView? view, int primary, bool carried)
+    {
+        if (view == null || IsNone)
+            return this;
+        var (turn, _) = PoseGizmo.Into(view.Turn(primary), Turn, Vector3.Zero);
+        var move = Move;
+        if (carried && view.Partial.Bones[primary].ParentIndex is var parent and >= 0)
+            (_, move) = PoseGizmo.Into(view.Turn(parent), Quaternion.Identity, Move);
+        return this with { Turn = turn, Move = move };
+    }
+
+    /// <summary>
+    /// Whether an IK move of this kind moves its bone by turning bones that hang below the gaze's turned ones, so its move is taken into the
+    /// parent's frame (<see cref="OutOfGaze"/>): a reach (a limb, a strand) or a tongue. A head or hip drag leans the spine below the gaze's
+    /// bones, which the gaze then aims again from, so its move stays as it is.
+    /// </summary>
+    public static bool Carried(IkMove moves) => moves is IkMove.Reach or IkMove.Tongue;
+
+    /// <summary>
     /// <paramref name="pose"/> with the change made to <paramref name="bones"/> (indices in the partial, the primary among
     /// them), Brio's rule for several bones (<c>PosingOverlayWindow.cs</c>, multi-select): each bone turns in its own frame
     /// as the primary bone turns in its own, takes the same move in model space and is scaled by the same factor along its
@@ -96,16 +120,20 @@ internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector
     /// place (the pivot toggle; Brio's <c>Core/TransformHelper.cs</c>, <c>RotateAroundPivot</c>, with the primary in place of the
     /// centroid): every selected bone turns by the same model-space turn and its place orbits the pivot by it, then takes the same move.
     /// A selected bone below another selected one is carried by it, as every bone below is, so nothing turns twice. Each bone is scaled
-    /// by the same factor along its own axes. Without a turn, or with fewer than two bones, it is <see cref="Apply"/>.
+    /// by the same factor along its own axes. Without a turn, or with fewer than two bones, it is <see cref="Apply"/>. With
+    /// <paramref name="view"/> (a partial the gaze turned), <paramref name="change"/> is made on the pose as shown: each bone's orbit is
+    /// worked out there and its turn taken into its own frame without the gaze (<see cref="GazeView.Turn"/>), so every bone lands where the
+    /// shown turn puts it, its move added after the gaze as the writer adds it.
     /// </summary>
-    public static MotionTransform[] AboutPivot(PartialSkeleton partial, MotionTransform[] pose, int primary, IReadOnlyList<int> bones, PoseChange change)
+    public static MotionTransform[] AboutPivot(PartialSkeleton partial, MotionTransform[] pose, int primary, IReadOnlyList<int> bones, PoseChange change,
+        GazeView? view = null)
     {
         if (!change.Turns || bones.Count < 2)
-            return Apply(partial, pose, primary, bones, change);
+            return Apply(partial, pose, primary, bones, change.OutOfGaze(view, primary, false));
         var selected = new bool[pose.Length];
         foreach (var bone in bones)
             selected[bone] = true;
-        var pivot = pose[primary].Position;
+        var pivot = view?.Shown[primary].Position ?? pose[primary].Position;
         var turn = Quaternion.Normalize(change.Turn);
         var moves = change.Moves;
         var target = pose;
@@ -116,8 +144,9 @@ internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector
                 above = partial.Bones[above].ParentIndex;
             if (above >= 0)
                 continue;
-            var at = target[bone].Position;
-            target = PoseTargets.Turned(partial, target, bone, turn);
+            var at = view?.Shown[bone].Position ?? target[bone].Position;
+            var own = view == null ? turn : PoseGizmo.Into(view.Turn(bone), turn, Vector3.Zero).Turn;
+            target = PoseTargets.Turned(partial, target, bone, own);
             target = PoseTargets.Moved(partial, target, bone, pivot + Vector3.Transform(at - pivot, turn) - at + (moves ? change.Move : Vector3.Zero));
         }
         if (change.Scales)
@@ -130,4 +159,34 @@ internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector
         MathF.Abs(by.X) < 1e-6f ? 1 : value.X / by.X,
         MathF.Abs(by.Y) < 1e-6f ? 1 : value.Y / by.Y,
         MathF.Abs(by.Z) < 1e-6f ? 1 : value.Z / by.Z);
+}
+
+/// <summary>
+/// A partial the gaze turned (<see cref="PoseCapture.GazeTurned"/>), with one set of offsets (a gesture's start offsets), seen two ways: as
+/// shown (<see cref="Shown"/>, the offsets on the base with the gaze) and as the gestures build on it (<see cref="Built"/>, the offsets on the
+/// base without it). No game access: the offline tests compile this file.
+/// </summary>
+internal sealed class GazeView
+{
+    private GazeView(PartialSkeleton partial, MotionTransform[] shown, MotionTransform[] built)
+    {
+        Partial = partial;
+        Shown = shown;
+        Built = built;
+    }
+
+    public PartialSkeleton Partial { get; }
+
+    public MotionTransform[] Shown { get; }
+
+    public MotionTransform[] Built { get; }
+
+    /// <summary>The view of <paramref name="capture"/> with <paramref name="offsets"/>, or null when the gaze didn't turn it or it isn't <paramref name="partial"/>'s.</summary>
+    public static GazeView? Of(PartialSkeleton partial, PoseCapture capture, ReadOnlySpan<BoneOffset> offsets) =>
+        capture.GazeTurned && capture.Partial == partial
+            ? new GazeView(partial, OffsetConverter.Placed(partial, capture.Gazed, offsets), OffsetConverter.Placed(partial, capture.Base, offsets))
+            : null;
+
+    /// <summary>The gaze's turn at <paramref name="bone"/>: from the bone as built to the bone as shown, on the left.</summary>
+    public Quaternion Turn(int bone) => PoseGizmo.RootTurn(Shown[bone].Rotation, Built[bone].Rotation);
 }

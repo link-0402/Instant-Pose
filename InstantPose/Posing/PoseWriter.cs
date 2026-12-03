@@ -17,10 +17,11 @@ namespace InstantPose.Posing;
 /// For every partial with edits or watched in <see cref="PoseCaptures"/>, the model-space pose is copied out just
 /// before the partial's edits (the base pose) and again after the actor's writes (the final pose); nothing is read for
 /// the other partials. After every actor is written, the weapons, prop and ornament of each edited actor are moved to where their bone
-/// now is (Brio's <c>ReparentAttachments</c>), so a weapon follows an edited hand. Framework thread only (a call from any other thread is
+/// now is (Brio's <c>ReparentAttachments</c>), so a weapon follows an edited hand. An actor with a gaze gets the gaze's turn after its
+/// base pose is copied and before its edits are written (<c>PoseWriter.Gaze.cs</c>), so the edits add on top and none is converted against it. Framework thread only (a call from any other thread is
 /// counted and skipped); the session runs it in GPose only.
 /// </summary>
-internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, PoseCaptures captures)
+internal sealed unsafe partial class PoseWriter(ActorTracker tracker, EditStore store, PoseCaptures captures)
 {
     public const int ProbeSamples = 60;
 
@@ -100,6 +101,7 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
         LastFrameActors = 0;
         LastFrameBones = 0;
         LastFrameAttachRuns = 0;
+        GazeLastFrameActors = 0;
         followers.Clear();
 
         var probe = Probe;
@@ -124,23 +126,37 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
                 if (!Visiting(key.ObjectIndex))
                     visits.Add((key.ObjectIndex, 0, 0));
         }
+        // An actor with a gaze is written even with no edit.
+        if (gazeAims.Count > 0)
+        {
+            foreach (var aim in gazeAims.Values)
+                if (!Visiting(aim.ObjectIndex))
+                    visits.Add((aim.ObjectIndex, 0, 0));
+        }
 
         foreach (var (objectIndex, first, last) in visits)
         {
             var edited = last > first;
             var actor = tracker.Find(objectIndex);
             var character = actor != null ? tracker.Validate(actor) : null;
-            if (character == null || !WriteActor(actor!, character, edits, first, last))
+            var aim = actor != null ? ActorGazes.For(gazeAims, true, actor.Address, objectIndex) : null;
+            var gazed = false;
+            if (character == null || !WriteActor(actor!, character, edits, first, last, aim, out gazed))
             {
                 if (edited)
                     SkippedActors++;
+                if (aim != null)
+                    GazeSkips++;
+                continue;
             }
-            else if (edited)
+            if (edited)
             {
                 ActorsWritten++;
                 LastFrameActors++;
-                followers.Add((actor!, (nint)character));
             }
+            // A turned back carries the arms, so the weapons follow it as they follow an edited hand.
+            if (edited || gazed)
+                followers.Add((actor!, (nint)character));
         }
         foreach (var (actor, character) in followers)
             FollowBones(actor, (Character*)character);
@@ -150,24 +166,22 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
     }
 
     /// <summary>
-    /// Writes one actor's edits and copies out its captured partials, slot by slot. False when an edited slot changed
-    /// since the tick and the actor was skipped.
+    /// Writes one actor's gaze (<paramref name="aim"/>, on the body) and edits and copies out its captured partials, slot by slot. False when
+    /// an edited slot, or the body with a gaze, changed since the tick and the actor was skipped. <paramref name="gazed"/>: the gaze turned it.
     /// </summary>
-    private bool WriteActor(ActorPose actor, Character* character, BoneEdit[] edits, int start, int end)
+    private bool WriteActor(ActorPose actor, Character* character, BoneEdit[] edits, int start, int end, GazeAim? aim, out bool gazed)
     {
+        gazed = false;
         // Check every edited slot first, so an actor half-way through a redraw is left alone as a whole.
         for (var i = start; i < end; i++)
         {
             if (i > start && edits[i].Key.Slot == edits[i - 1].Key.Slot)
                 continue;
-            var slot = actor.Slots[(int)edits[i].Key.Slot];
-            var chara = ActorPose.ResolveSlot(character, slot.Slot);
-            // A slot that is empty now and was empty at the tick (no weapon drawn, no ornament) is skipped below.
-            if (chara == null && slot.DrawObject == 0)
-                continue;
-            if (chara == null || (nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null)
+            if (Changed(actor, character, edits[i].Key.Slot))
                 return false;
         }
+        if (aim != null && Changed(actor, character, SkeletonSlot.Body))
+            return false;
 
         // Edits are ordered by slot, as the slots are listed.
         var slotEnd = start;
@@ -177,7 +191,8 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
             while (slotEnd < end && edits[slotEnd].Key.Slot == slotKind)
                 slotEnd++;
             var edited = slotEnd > slotStart;
-            if (!edited && !captures.IsWatched(actor.ObjectIndex, slotKind))
+            var slotAim = slotKind == SkeletonSlot.Body ? aim : null;
+            if (!edited && slotAim == null && !captures.IsWatched(actor.ObjectIndex, slotKind))
                 continue;
             var slot = actor.Slots[(int)slotKind];
             var chara = ActorPose.ResolveSlot(character, slotKind);
@@ -187,21 +202,38 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
                 continue;
             }
             // A slot that is only watched wasn't checked above: one that changed since the tick is just not read.
-            if (!edited && ((nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null))
+            if (!edited && slotAim == null && ((nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null))
                 continue;
-            WriteSlot(actor.ObjectIndex, slot, chara->Skeleton, edits, slotStart, slotEnd);
+            if (WriteSlot(actor.ObjectIndex, slot, chara->Skeleton, edits, slotStart, slotEnd, slotAim))
+                gazed = true;
         }
         return true;
     }
 
     /// <summary>
-    /// Writes one slot's edits partial by partial, copying each edited or watched partial's base pose just before its
-    /// edits, then sets the partial roots on the body (when anything was written) and copies the final poses.
+    /// Whether the actor's slot changed since the tick read it; a slot that is empty now and was empty then (no weapon drawn, no ornament)
+    /// hasn't, and is skipped when written.
     /// </summary>
-    private void WriteSlot(int objectIndex, SlotSkeleton slot, RenderSkeleton* render, BoneEdit[] edits, int start, int end)
+    private static bool Changed(ActorPose actor, Character* character, SkeletonSlot slotKind)
+    {
+        var slot = actor.Slots[(int)slotKind];
+        var chara = ActorPose.ResolveSlot(character, slotKind);
+        if (chara == null && slot.DrawObject == 0)
+            return false;
+        return chara == null || (nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null;
+    }
+
+    /// <summary>
+    /// Writes one slot's gaze and edits partial by partial: each edited or watched partial's base pose is copied, then the gaze's turn written
+    /// (<paramref name="aim"/>, the body only) and the turned base copied, then the edits written. Then sets the partial roots on the body
+    /// (when anything was written) and copies the final poses. True when the gaze turned the slot.
+    /// </summary>
+    private bool WriteSlot(int objectIndex, SlotSkeleton slot, RenderSkeleton* render, BoneEdit[] edits, int start, int end, GazeAim? aim)
     {
         var partialCount = SkeletonReader.PartialCount(render);
         pending.Clear();
+        var gaze = aim is { } wanted ? GazeFor(objectIndex, slot, render, wanted) : null;
+        var gazed = false;
         var i = start;
         for (var p = 0; p < partialCount; p++)
         {
@@ -209,7 +241,8 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
             while (i < end && edits[i].Key.Partial == p)
                 i++;
             var key = new PartialKey(objectIndex, slot.Slot, p);
-            if (runStart == i && !captures.IsWatched(key))
+            var gazePartial = gaze != null && gaze.Covers(p);
+            if (runStart == i && !gazePartial && !captures.IsWatched(key))
                 continue;
             var known = slot.Model.Partial(p);
             var pose = LivePose(render, known);
@@ -219,8 +252,15 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
                     SkippedPartials++;
                 continue;
             }
-            var capture = captures.For(key, known!);
-            if (Copy(pose, capture.Base))
+            // The base pose the gestures convert against is copied before the gaze, so no edit holds its turn; the edits are written after it.
+            var capture = runStart == i && !captures.IsWatched(key) ? null : captures.For(key, known!);
+            var copied = capture != null && Copy(pose, capture.Base);
+            var turned = gazePartial && GazePartial(gaze!, slot, render, p, pose, known!, edits, runStart, i);
+            gazed |= turned;
+            if (capture == null)
+                continue;
+            capture.GazeTurned = turned && Copy(pose, capture.GazeBase);
+            if (copied)
                 pending.Add(capture);
             if (i > runStart)
                 WritePartial(pose, known!, edits, runStart, i);
@@ -233,14 +273,18 @@ internal sealed unsafe class PoseWriter(ActorTracker tracker, EditStore store, P
                 i++;
             SkippedPartials++;
         }
-        if (end > start)
+        // The face and hair follow a head the gaze turned, and the eyes were aimed for the face as it then stands.
+        if (end > start || gazed)
             Reparent(slot, render);
+        if (gaze != null)
+            GazeDone(objectIndex, gaze, gazed);
         foreach (var capture in pending)
         {
             var pose = LivePose(render, capture.Partial);
             if (pose != null && Copy(pose, capture.Final))
                 capture.Frame = Frames;
         }
+        return gazed;
     }
 
     private void WritePartial(hkaPose* pose, PartialSkeleton known, BoneEdit[] edits, int start, int end)

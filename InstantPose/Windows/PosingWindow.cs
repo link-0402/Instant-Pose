@@ -920,8 +920,7 @@ internal sealed class PosingWindow : ToolWindow
             ImGui.SameLine();
             Ui.Hint("Locked");
         }
-        // A body gaze sets the same look-at type the check reads, so while one aims the Gaze section speaks instead.
-        if (editor.FaceCameraTurnsHead && !GazeAimsBody(editor))
+        if (editor.FaceCameraTurnsHead)
             Ui.Banner("face-camera", Severity.Warning, "GPose's Face Camera is on: the game turns the head and neck after Instant Pose, so their edits don't show.");
         if (editor.SpansPartials)
             Ui.HintWrapped("The selection spans the body and the face or hair: an edit changes only the selected bones in the primary bone's part.");
@@ -1202,17 +1201,12 @@ internal sealed class PosingWindow : ToolWindow
 
     // ---- Gaze ----
 
-    /// <summary>Whether the posed actor's gaze aims its body this frame (the only part that sets the <c>Params[0]</c> type Face Camera's check reads).</summary>
-    private static bool GazeAimsBody(PoseEditor editor) =>
-        editor.Actor is { } actor && editor.Session.Gazes.AimOf(new ActorId(actor.ObjectIndex, actor.Address)) is { } aim &&
-        (aim.Parts & GazeParts.Body) != 0;
-
     /// <summary>
     /// The posed actor's gaze, Brio's Face Control (<c>UI/Widgets/Actor/ActorDynamicPoseWidget.cs</c>, GPL-3.0): which of the eyes, head and
-    /// body follow it, and what at: the game's own look-at, the camera, a spot in the world (typed, or taken from the camera or ahead of the
-    /// actor), or another tracked actor, Ktisis's pick (<c>Interface/Editor/Popup/ActorGazeTargetPopup.cs</c>, GPL-3.0). Clear gives the parts
-    /// back to the game. Off, with why, without the look-at hook, outside GPose,
-    /// or on an actor that isn't a player character or battle NPC (Brio's rule). Not an edit: no undo step.
+    /// body follow it, and what at: nothing (the game's pose), the camera, a spot in the world (typed, or taken from the camera or ahead of the
+    /// actor), or another tracked actor, Ktisis's pick (<c>Interface/Editor/Popup/ActorGazeTargetPopup.cs</c>, GPL-3.0). Instant Pose's writer
+    /// turns the bones each frame (<see cref="GazeRig"/>); Clear stops it. Off, with why, outside GPose or on an actor whose skeleton lacks
+    /// the bones. Not an edit: no undo step.
     /// </summary>
     private void DrawGazeSection(PoseEditor editor)
     {
@@ -1230,26 +1224,25 @@ internal sealed class PosingWindow : ToolWindow
         }
         if (gazes.Refusal(id) is { } refused)
         {
-            if (session.Gaze.HookProblem != null)
-                Ui.Banner("gaze-off", Severity.Warning, refused);
-            else
-                Ui.HintWrapped(refused);
+            Ui.HintWrapped(refused);
             ImGui.Separator();
             return;
         }
         var gaze = gazes.Get(id) ?? new ActorGaze(GazeParts.None, GazeMode.None);
 
-        Ui.Label("Follow", "Which parts follow the gaze. The others keep the game's own look-at.");
-        GazePart(gazes, id, gaze, GazeParts.Eyes, "Eyes", "The eyes turn toward the gaze.");
-        ImGui.SameLine();
-        GazePart(gazes, id, gaze, GazeParts.Head, "Head", "The head and neck turn toward the gaze.");
-        ImGui.SameLine();
-        GazePart(gazes, id, gaze, GazeParts.Body, "Body", "The upper back turns toward the gaze, sideways only; the shoulders and arms go with it.");
+        Ui.Label("Follow", "Which parts follow the gaze. The others keep the pose the game and your edits give them.");
+        // The boxes wrap under each other at the label's gutter when the pane is too narrow for the row.
+        var gutter = ImGui.GetCursorPosX();
+        GazePart(gazes, id, gaze, GazeParts.Eyes, "Eyes", "The eyes turn toward the gaze, up to 30° from where the head faces.");
+        GazeNextBox(gutter, "Head");
+        GazePart(gazes, id, gaze, GazeParts.Head, "Head", "The neck and head turn toward the gaze, within a neck's natural range.");
+        GazeNextBox(gutter, "Body");
+        GazePart(gazes, id, gaze, GazeParts.Body, "Body", "The upper back turns toward the gaze, sideways only and a little, as the game's own look-at does; the shoulders and arms go with it.");
 
         var mode = (int)gaze.Mode;
         if (Ui.TabStrip("gaze-mode", GazeModeNames, ref mode))
             SetGaze(gazes, id, WithMode(session, id, gaze, (GazeMode)mode));
-        Ui.Tooltip("Game's: the game's own look-at. Camera: follows the camera. Position: a spot in the world. Actor: another actor's eyes.");
+        Ui.Tooltip("Game's: no gaze, the pose as the game gives it. Camera: follows the camera. Position: a spot in the world. Actor: another actor's eyes.");
 
         switch (gaze.Mode)
         {
@@ -1283,24 +1276,35 @@ internal sealed class PosingWindow : ToolWindow
         if (gaze.Active && gazes.AimOf(id) == null)
             Ui.HintWrapped(gaze.Mode switch
             {
-                GazeMode.Camera => "The camera can't be read this frame; the game's look-at holds meanwhile.",
-                GazeMode.Actor => "The actor it looks at can't be read this frame; the game's look-at holds meanwhile.",
+                GazeMode.Camera => "The camera can't be read this frame; nothing is turned meanwhile.",
+                GazeMode.Actor => "The actor it looks at can't be read this frame; nothing is turned meanwhile.",
                 _ => "Waiting for the next frame.",
             });
         if (gaze.Active && GazeRules.Overlap(gaze.Parts, session.Edits.Snapshot, actor.ObjectIndex) is { Length: > 0 } overlap)
-            Ui.HintWrapped($"Edited bones the gaze also turns: {string.Join(", ", overlap.Select(BoneNames.Readable))}. Neither turns the other off: " +
-                           "the edit may add to the gaze, or the game may turn them after Instant Pose, as with Face Camera, and hide the edit (not measured in game yet).");
+            Ui.HintWrapped($"Edited bones the gaze also turns: {string.Join(", ", overlap.Select(BoneNames.Readable))}. The gaze turns them first and the edits add on top.");
 
-        if (Ui.IconButton("gaze-clear", FontAwesomeIcon.Eraser, "Clear: the game's own look-at aims the eyes, head and body again.", gazes.Get(id) != null))
+        if (Ui.IconButton("gaze-clear", FontAwesomeIcon.Eraser, "Clear: the eyes, head and body go back to the pose the game and your edits give them.", gazes.Get(id) != null))
         {
             gazes.Clear(id);
             gazeProblem = null;
         }
         ImGui.SameLine();
-        Ui.Hint(gaze.Active ? $"Following: {GazeRules.Describe(gaze.Parts)}" : "The game's own look-at");
+        Ui.Hint(gaze.Active ? $"Following: {GazeRules.Describe(gaze.Parts)}" : "No gaze");
         if (gazeProblem != null)
             Ui.Banner("gaze-problem", Severity.Warning, gazeProblem);
         ImGui.Separator();
+    }
+
+    /// <summary>The next part box on the same row when it fits in the pane, else on the next row at <paramref name="gutter"/>.</summary>
+    private static void GazeNextBox(float gutter, string label)
+    {
+        var style = ImGui.GetStyle();
+        var width = ImGui.GetFrameHeight() + style.ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
+        var right = ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + style.ItemSpacing.X + width;
+        if (right <= ImGui.GetContentRegionMax().X)
+            ImGui.SameLine();
+        else
+            ImGui.SetCursorPosX(gutter);
     }
 
     /// <summary>One part's box: ticking it adds the part to the gaze, unticking takes it off.</summary>

@@ -159,11 +159,10 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   `InstantPose/Windows/PosingWindow.cs`.
 - `IPC/CustomizePlusService.cs` (`GetActiveProfile`, lines 119 to 131): an actor's Customize+ profile read as its active profile's id,
   then that profile's data, in `InstantPose/Game/CustomizePlusProfiles.cs`.
-- `Game/Actor/ActorLookAtService.cs` (lines 50 to 98, the look-at function and loop signatures, the loop's detour calling the function
-  per part, body 0, head 1 and eyes 2, before the game's own, and the `LookAtTarget` layout with a spot at +0x10),
-  `Capabilities/Actor/ActorDynamicPoseCapability.cs` and `UI/Widgets/Actor/ActorDynamicPoseWidget.cs` (gaze on battle characters only;
-  the eyes, head and body with a camera or a fixed spot): an actor's gaze, here kept per actor for the GPose session and also aimed at
-  another actor, in `InstantPose/Game/GazeHook.cs`, `InstantPose/Game/ActorGazes.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `UI/Widgets/Actor/ActorDynamicPoseWidget.cs` (design only: the eyes, head and body each following or not, aimed at the camera or a
+  fixed spot): the gaze editor, here kept per actor for the GPose session and also aimed at another actor, in
+  `InstantPose/Game/ActorGazes.cs` and `InstantPose/Windows/PosingWindow.cs`. The bones are turned by Instant Pose's writer (Instant
+  Edit's look-at, below), not through the game's look-at as Brio does.
 - `Capabilities/Actor/StatusEffectCapability.cs` (`CreateIfEligible`, `AddStatus` and `RemoveStatus`, lines 24 to 49),
   `Game/Actor/Extensions/StatusManagerExtensions.cs` (`GetAllStatuses` and `GetStatusManager`, lines 11 to 27),
   `UI/Widgets/Actor/StatusEffectsWidget.cs` and `UI/Controls/Selectors/StatusEffectSelector.cs` (its filter, lines 76 to 89): status
@@ -232,11 +231,8 @@ Paths are relative to its `Ktisis/` folder.
 - `Interop/Ipc/GlamourerIpcProvider.cs` (`CopyState`, lines 82 to 86, called by `Interface/Editor/Context/SceneEntityMenuBuilder.cs` line
   206 on a duplicate): a copy's Glamourer state read from its source (`GetStateBase64`) and applied without a lock, so the user can still
   edit it, in `InstantPose/Game/GlamourerStates.cs` and `InstantPose/Game/ActorSpawns.cs`.
-- `Scene/Modules/Actors/ActorModule.cs` (`ControlGazeDetour`, its check that the container is its owner's own look-at container, and the
-  two look-at signatures, scanned here only to compare with Brio's), `Structs/Actors/ActorGaze.cs` (the look-at target layout),
-  `Interface/Editor/Popup/ActorGazeTargetPopup.cs` and `Scene/Entities/Game/ActorEntity.cs` (`SetActorGazeTarget`, design only: another
-  actor picked as the gaze target), in `InstantPose/Game/GazeHook.cs`, `InstantPose/Game/ActorGazes.cs` and
-  `InstantPose/Windows/PosingWindow.cs`.
+- `Interface/Editor/Popup/ActorGazeTargetPopup.cs` (design only: another actor of the scene picked as the gaze target), in
+  `InstantPose/Game/ActorGazes.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Instant Edit
 
@@ -321,7 +317,11 @@ showing them again on unload, and Move to you, on any tracked actor, in `Instant
 answers mean), `Services/CustomizePlusProfiles.cs` (the IPC version check, a profile put on as a temporary one and removed by its id) and
 `Services/Actors/PartnerService.cs` (`ApplyLinks`: the look, then the profile, once the actor is drawn, each recorded as it applies; and
 the undo in reverse, profile, look, collection, then the delete), in `InstantPose/Game/GlamourerStates.cs`,
-`InstantPose/Game/CustomizePlusProfiles.cs` and `InstantPose/Game/ActorSpawns.cs`.
+`InstantPose/Game/CustomizePlusProfiles.cs` and `InstantPose/Game/ActorSpawns.cs`. From the same revision,
+`Services/Animations/Motion/MotionLook.cs` (`MotionLooks.Turn`, `Axes` and `Side`: the head's forward and up from the rest pose, the
+smallest turn of that forward toward a spot, shared over the neck and head bottom first with the last closing the angle, a spot straight
+behind turned toward the side the head faces, and the ease into a limit), in `InstantPose/Posing/GazeSolver.cs`, which the gaze runs each
+frame through the writer (`InstantPose/Posing/PoseWriter.Gaze.cs`).
 
 From Instant Edit revision `a8efa893`, the partner presets: `Services/Actors/PartnerPreset.cs` (`PartnerLink`, `PartnerPreset` and
 `PartnerNames`, with the names kept for new actors and clones added) and `Services/Actors/PartnerPresetStore.cs` (the presets, their read

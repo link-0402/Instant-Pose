@@ -1,18 +1,31 @@
 namespace InstantPose.Posing;
 
 /// <summary>
-/// One partial's model-space pose as the writer saw it in one frame: <see cref="Base"/> just before the edits were
-/// written (the pose the game made), <see cref="Final"/> after the actor's writes, partial roots set on the body
-/// included. Indexed like <see cref="Partial"/>'s bones. The arrays are filled again every frame: copy them to keep them.
+/// One partial's model-space pose as the writer saw it in one frame: <see cref="Base"/> before the gaze's turn and the
+/// edits were written (the pose the game made), <see cref="Gazed"/> with the gaze's turn, the pose the edits were written
+/// on, and <see cref="Final"/> after the actor's writes, partial roots set on the body included. Edits are converted against
+/// <see cref="Base"/>, so none holds the gaze. Indexed like <see cref="Partial"/>'s bones. The arrays are filled again every
+/// frame: copy them to keep them.
 /// </summary>
 internal sealed class PoseCapture(PartialSkeleton partial)
 {
+    private MotionTransform[]? gazeBase;
+
     /// <summary>The bone data the pose was read under; a rebuilt partial gets a new capture.</summary>
     public PartialSkeleton Partial { get; } = partial;
 
     public MotionTransform[] Base { get; } = new MotionTransform[partial.Bones.Length];
 
     public MotionTransform[] Final { get; } = new MotionTransform[partial.Bones.Length];
+
+    /// <summary>Whether the gaze turned bones of the partial that frame, so <see cref="Gazed"/> differs from <see cref="Base"/>.</summary>
+    public bool GazeTurned { get; set; }
+
+    /// <summary>The array the writer copies the base pose into after the gaze's turn; <see cref="Gazed"/> while <see cref="GazeTurned"/>.</summary>
+    public MotionTransform[] GazeBase => gazeBase ??= new MotionTransform[Base.Length];
+
+    /// <summary>The base pose with the gaze's turn, the pose the edits were written on: <see cref="Base"/> when the gaze didn't turn the partial.</summary>
+    public MotionTransform[] Gazed => GazeTurned ? GazeBase : Base;
 
     /// <summary>The writer frame both arrays are from, -1 before the first.</summary>
     public long Frame { get; set; } = -1;

@@ -644,12 +644,15 @@ internal sealed partial class BridgeTools
                 ["twinAim"] = last.TwinAim is { } twinAim ? Vector(twinAim) : null,
                 ["twinMiss"] = last.TwinMiss is { } twinMiss ? Round(twinMiss) : null,
             };
-            // Where the writer put the end since: on the body only, as a face's or hair's final pose stands on the body's head.
+            // Where the writer put the end since: on the body only, as a face's or hair's final pose stands on the body's head. The aim is in
+            // the pose without the gaze, so on a body the gaze turned it isn't compared.
             if (last.Aim is { } aimed && session.Gestures.Last is { Key.Partial: 0 } gesture && session.Captures.Latest(gesture.Key) is { } capture &&
                 capture.Partial == gesture.Partial && last.End < capture.Final.Length)
-                solve["finalMiss"] = capture.Frame > gesture.UpdatedFrame
-                    ? Round(Vector3.Distance(capture.Final[last.End].Position, aimed))
-                    : "not yet: the writer hasn't run since the last update";
+                solve["finalMiss"] = capture.GazeTurned
+                    ? "none: the gaze turned the body, and the aim is in the pose without it"
+                    : capture.Frame > gesture.UpdatedFrame
+                        ? Round(Vector3.Distance(capture.Final[last.End].Position, aimed))
+                        : "not yet: the writer hasn't run since the last update";
             node["last"] = solve;
         }
         return node;

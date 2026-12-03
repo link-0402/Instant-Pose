@@ -804,6 +804,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             var framed = change;
             if (active.Key.Partial > 0 && session.Captures.Latest(active.Key) is { } latest)
                 framed = change.Into(PoseGizmo.RootTurn(latest.Final[root].Rotation, pose[root].Rotation));
+            // The pose handed over has no gaze (no edit holds it), while the bones show it: the change as that pose sees it. A pivot turn
+            // works on the pose as shown instead, each bone taken back on its own.
+            var view = session.Captures.Latest(active.Key) is { GazeTurned: true } gazed ? GazeView.Of(active.Partial, gazed, active.StartOffsets) : null;
+            var seen = framed;
+            framed = framed.OutOfGaze(view, primary, ik != null && PoseChange.Carried(ik.Moves));
             MotionTransform[] target;
             if (ik is { Turns: true } && framed.Turns)
                 target = ik.Turn(pose, framed.Turn);
@@ -822,7 +827,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 return both;
             }
             else if (pivot)
-                target = PoseChange.AboutPivot(active.Partial, pose, primary, bones, framed);
+                target = PoseChange.AboutPivot(active.Partial, pose, primary, bones, seen, view);
             else
                 target = PoseChange.Apply(active.Partial, pose, primary, bones, framed);
             // The bones with a mirror mode give their change to their twins.

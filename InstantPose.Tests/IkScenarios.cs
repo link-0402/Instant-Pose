@@ -54,7 +54,7 @@ internal static class IkScenarios
 
     static readonly PartialKey Key = new(201, SkeletonSlot.Body, 0);
 
-    static PartialSkeleton Partial(out MotionTransform[] rest)
+    internal static PartialSkeleton Partial(out MotionTransform[] rest)
     {
         var names = Body.Select(bone => bone.Name).ToArray();
         var parents = Body.Select(bone => (short)(bone.Parent == null ? -1 : Array.IndexOf(names, bone.Parent))).ToArray();

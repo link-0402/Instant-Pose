@@ -4,15 +4,15 @@ using InstantPose.Game;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The gaze tool: the look-at hook's status (with the offsets of Brio's and Ktisis's signatures side by side, p3-map open check 5), every
-/// actor's gaze with the spot it aims at this frame and the edited bones it also turns, and one actor's gaze set or cleared through the same
+/// The gaze tool: the writer's gaze overlay (actors turned), every actor's gaze with the spot it aims at this frame, what the overlay turned
+/// for it in the writer's last frame and the edited bones it also turns, and one actor's gaze set or cleared through the same
 /// <see cref="ActorGazes"/> the posing window's Gaze section uses. Gaze isn't a setting: nothing here touches the configuration.
 /// </summary>
 internal sealed partial class BridgeTools
 {
     private static readonly string[] GazePartNames = ["body", "head", "eyes"];
 
-    /// <summary>Runs on the bridge's worker thread: a set or clear waits two frames, so the reply shows the hook's work.</summary>
+    /// <summary>Runs on the bridge's worker thread: a set or clear waits two frames, so the reply shows the overlay's work.</summary>
     private JsonNode GazeTool(JsonObject arguments)
     {
         var action = String(arguments, "action") ?? "get";
@@ -93,30 +93,21 @@ internal sealed partial class BridgeTools
         return parts;
     }
 
-    /// <summary>The hook's status and every gaze; with <paramref name="index"/>, that actor's own state too. Framework thread.</summary>
+    /// <summary>The overlay's counts and every gaze; with <paramref name="index"/>, that actor's own state too. Framework thread.</summary>
     private JsonObject GazeNode(int? index, string? message)
     {
-        var gaze = session.Gaze;
-        var hook = gaze.Hook;
+        var writer = session.Writer;
         var node = new JsonObject
         {
             ["message"] = message,
             ["gposing"] = session.GPose.IsGPosing,
-            ["hook"] = new JsonObject
+            ["overlay"] = new JsonObject
             {
-                ["installed"] = gaze.HookProblem == null,
-                ["problem"] = gaze.HookProblem,
-                ["summary"] = hook.Summary,
-                ["callsLastFrame"] = hook.CallsLastFrame,
-                ["errors"] = hook.ErrorCount,
-                // Brio's loop call and look-at function, and where Ktisis's signatures land: the same offsets mean the same functions.
-                ["loopOffset"] = hook.State is HookState.Installed or HookState.Disposed ? Hex(hook.Offset) : null,
-                ["lookAtOffset"] = gaze.LookAtOffset is { } lookAt ? Hex(lookAt) : null,
-                ["ktisisLoopOffset"] = gaze.KtisisLoopOffset is { } ktisisLoop ? Hex(ktisisLoop) : null,
-                ["ktisisLookAtOffset"] = gaze.KtisisLookAtOffset is { } ktisisLookAt ? Hex(ktisisLookAt) : null,
-                // The look-at calls the detour made: per part and actor aimed, every frame the loop runs (motion frozen or not).
-                ["appliedLastFrame"] = gaze.AppliedLastFrame,
-                ["appliedTotal"] = gaze.AppliedTotal,
+                // The writer's frames, and the actors the gaze turned in the last one and since start (motion frozen or not).
+                ["writerFrame"] = writer.Frames,
+                ["actorsLastFrame"] = writer.GazeLastFrameActors,
+                ["actorsTotal"] = writer.GazeActorsWritten,
+                ["skips"] = writer.GazeSkips,
             },
             ["published"] = session.Gazes.Aims.Count,
             ["gazes"] = new JsonArray([.. session.Gazes.All.Select(pair => (JsonNode)GazeEntry(pair.Actor, pair.Gaze))]),
@@ -130,16 +121,8 @@ internal sealed partial class BridgeTools
                 ["index"] = wanted,
                 ["tracked"] = actor != null,
                 ["refused"] = actor != null ? session.Gazes.Refusal(id) : $"Object {wanted} isn't a tracked actor.",
+                ["eyesRefused"] = actor != null ? session.Gazes.Refusal(id, GazeParts.Eyes) : null,
                 ["gaze"] = actor != null && session.Gazes.Get(id) is { } own ? GazeEntry(id, own) : null,
-                // The game's look-at targets now: type (None, GameObjectId, Unk2, Unk3 = a spot) and the spot at +0x10, body, head, eyes.
-                ["liveParts"] = actor != null && gaze.PartsNow(id) is { } parts
-                    ? new JsonArray([.. parts.Select((part, i) => (JsonNode)new JsonObject
-                    {
-                        ["part"] = GazePartNames[i],
-                        ["type"] = part.Type.ToString(),
-                        ["position"] = Vector(part.Position),
-                    })])
-                    : null,
             };
         }
         return node;
@@ -154,11 +137,36 @@ internal sealed partial class BridgeTools
         ["position"] = gaze.Mode == GazeMode.Position ? Vector(gaze.Position) : null,
         ["target"] = gaze.Target?.ObjectIndex,
         ["active"] = gaze.Active,
-        // The spot published to the hook for this frame; null when it aims nothing now (inactive, its target unreadable, no camera).
+        // The spot published to the writer for this frame; null when it aims nothing now (inactive, its target unreadable, no camera).
         ["aim"] = session.Gazes.AimOf(actor) is { } aim ? Vector(aim.Point) : null,
-        // Edited body bones the gaze also turns: where the game's look-at and the writer meet.
+        ["applied"] = GazeApplied(actor.ObjectIndex),
+        // Edited body bones the gaze also turns: the gaze turns them first and the edits add on top.
         ["overlap"] = new JsonArray([.. GazeRules.Overlap(gaze.Parts, session.Edits.Snapshot, actor.ObjectIndex).Select(bone => (JsonNode)bone)]),
     };
 
-    private static string Hex(nint offset) => $"0x{offset:X}";
+    /// <summary>
+    /// What the overlay did for the actor in the writer's last frame: whether it ran then and turned a bone, the turns per part in degrees
+    /// (body: the back's signed yaw; head: how far the head's facing turned; eyes: the larger eye turn; null for a part not turned), and why it
+    /// couldn't. Null before its first frame.
+    /// </summary>
+    private JsonObject? GazeApplied(int objectIndex)
+    {
+        if (session.Writer.GazeWritten(objectIndex) is not { } write)
+            return null;
+        return new JsonObject
+        {
+            ["frame"] = write.Frame,
+            ["ranLastFrame"] = write.Frame == session.Writer.Frames,
+            ["wroteLastFrame"] = write.Wrote && write.Frame == session.Writer.Frames,
+            ["turns"] = new JsonObject
+            {
+                ["body"] = Degrees(write.Turns.Body),
+                ["head"] = Degrees(write.Turns.Head),
+                ["eyes"] = Degrees(write.Turns.Eyes),
+            },
+            ["problem"] = write.Problem,
+        };
+    }
+
+    private static JsonNode? Degrees(float? degrees) => degrees is { } value ? JsonValue.Create(MathF.Round(value, 2)) : null;
 }
