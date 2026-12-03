@@ -9,7 +9,8 @@ namespace InstantPose.Testing;
 /// and our spawns deleted, one or all. Another tool's actor is never deleted. The actor list's row actions through the same
 /// <see cref="ActorRoster"/> the Actors tab uses: pick the actor to pose, rename, hide and show, Move to you, Move to camera; the GPose
 /// target sync's two settings and the hide-player-names setting, and what the GPose target window's name hook shows; the partner presets: listed, made, changed and deleted only in the store's unsaved copy (dropped by
-/// release_settings), and spawned; and a minion, mount or ornament set on a spawn with a companion slot, waiting for it to be drawn.
+/// release_settings), and spawned; a minion, mount or ornament set on a spawn with a companion slot, waiting for it to be drawn; and the
+/// actors from the world listed and one copied into GPose, waiting for it to settle as a clone.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -67,6 +68,21 @@ internal sealed partial class BridgeTools
                 var copyLook = arguments["copy_look"] is not JsonValue lookValue || !lookValue.TryGetValue<bool>(out var lookFlag) || lookFlag;
                 var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
                 var (spawned, problem) = OnFramework(() => session.Spawns.Clone(source, reserve, copyPosition, copyLook));
+                return Settled(spawned ?? throw new ArgumentException(problem), wait);
+            }
+            case "world":
+            {
+                var search = String(arguments, "search");
+                return OnFramework(() => WorldNode(search));
+            }
+            case "add_world":
+            {
+                var index = Int(arguments, "index") ?? throw new ArgumentException("Give the object index of the actor from the world.");
+                var address = AddressArgument(arguments, "address");
+                var copyLook = arguments["copy_look"] is JsonValue lookValue && lookValue.TryGetValue<bool>(out var lookFlag) ? lookFlag : (bool?)null;
+                var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
+                // The object table is read in the same framework call as the spawn, so the address can't change in between.
+                var (spawned, problem) = OnFramework(() => roster.AddFromWorld(index, address, copyLook));
                 return Settled(spawned ?? throw new ArgumentException(problem), wait);
             }
             case "presets":
@@ -461,7 +477,53 @@ internal sealed partial class BridgeTools
             ? new JsonObject { ["kind"] = pending.Kind.ToString().ToLowerInvariant(), ["id"] = pending.Id }
             : null,
         ["notes"] = new JsonArray([.. view.Notes.Select(note => (JsonNode)note)]),
+        // The actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor (source is then a tracked index).
+        ["world"] = view.World is { } world ? WorldActorNode(world) : null,
     };
+
+    /// <summary>The actors from the world a spawn can copy now (our spawns left out), whose name or kind holds <paramref name="search"/>, nearest first. Framework thread.</summary>
+    private JsonObject WorldNode(string? search)
+    {
+        var actors = roster.WorldActors(search);
+        return new JsonObject
+        {
+            ["gposing"] = session.GPose.IsGPosing,
+            ["count"] = actors.Count,
+            ["actors"] = new JsonArray([.. actors.Select(actor => (JsonNode)WorldActorNode(actor))]),
+        };
+    }
+
+    private static JsonObject WorldActorNode(WorldActor actor) => new()
+    {
+        ["index"] = actor.ObjectIndex,
+        ["address"] = $"0x{actor.Address:X}",
+        ["name"] = actor.Name,
+        ["kind"] = actor.Kind.ToString(),
+        ["distance"] = actor.Distance is { } distance ? Math.Round(distance, 2) : null,
+        ["copiesLook"] = WorldSources.CopiesLook(actor.Kind),
+    };
+
+    /// <summary>An address argument: a number, or a string in hex ("0x1A2B") or decimal; 0 when it is missing.</summary>
+    private static nint AddressArgument(JsonObject arguments, string name)
+    {
+        switch (arguments[name])
+        {
+            case null:
+                return 0;
+            case JsonValue value when value.TryGetValue<long>(out var number):
+                return (nint)number;
+            case JsonValue value when value.TryGetValue<string>(out var text) && text.Length > 0:
+            {
+                var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+                if (long.TryParse(hex ? text[2..] : text, hex ? System.Globalization.NumberStyles.HexNumber : System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                    return (nint)parsed;
+                throw new ArgumentException($"{name}: '{text}' isn't an address.");
+            }
+            default:
+                throw new ArgumentException($"{name}: give a number or a hex string such as 0x1A2B.");
+        }
+    }
 
     private JsonObject? CollectionNode(int objectIndex) => session.Collections.Current(objectIndex) is { } collection
         ? new JsonObject { ["name"] = collection.Name, ["id"] = collection.Id.ToString(), ["individual"] = collection.Individual }

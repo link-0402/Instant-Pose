@@ -244,6 +244,12 @@ Paths are relative to its `Ktisis/` folder.
   function and only while the game's cache holds the target, with the cache cleared once when it stops; in
   `InstantPose/Game/TargetNames.cs`, `InstantPose/Game/TargetNameHook.cs`, `InstantPose/Configuration.cs`,
   `InstantPose/Windows/ActorRoster.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Services/Game/ActorService.cs` (`GetOverworldActors`, lines 51 to 60) and `Common/Extensions/GameObjectEx.cs` (`IsDrawing` and
+  `IsEnabled`, lines 96 to 107): the actors from the world a spawn can add to GPose, objects outside the GPose range that are enabled and
+  drawing (their render flags all clear). Here they must also be characters of kind Pc, BattleNpc or EventNpc (Ktisis's minions and mounts
+  are left out) with a visible draw object, our own spawns left out, listed nearest first, and each is copied through Instant Pose's native
+  spawn rather than Ktisis's GPose event; in `InstantPose/Game/WorldSources.cs`, `InstantPose/Game/ActorSpawner.cs` and
+  `InstantPose/Windows/PosingWindow.cs`.
 
 # Instant Edit
 

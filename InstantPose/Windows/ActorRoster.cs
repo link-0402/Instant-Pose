@@ -17,7 +17,7 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
 /// The actor list's actions, shared by the posing window's Actors tab and the Bridge tool: the rows (the player's copy, our spawns with their
 /// companions, every other tracked actor marked not ours), rename (the list's name only, Brio's design), hide and show, Move to you, Move to
 /// camera, clone and delete (ours only), a minion, mount or ornament (ours with a companion slot only, from <see cref="CompanionCatalog"/>),
-/// each on any row the rules allow (<see cref="ActorRules"/>); the partner presets spawned, saved and
+/// each on any row the rules allow (<see cref="ActorRules"/>); the actors from the world listed and copied in (<see cref="WorldSources"/>); the partner presets spawned, saved and
 /// deleted (<see cref="PartnerPresetStore"/>, <see cref="ActorSpawns.SpawnPreset"/>); and the GPose target sync, Brio's
 /// <c>Game/Core/TargetService.cs</c> (GPL-3.0) with its two settings (<c>Config/PosingConfiguration.cs</c>), run once a tick
 /// (<see cref="TargetSync"/>); and the setting that hides player names in the GPose target window (<see cref="TargetNameHook"/>). Framework thread only.
@@ -206,6 +206,18 @@ internal sealed class ActorRoster : IDisposable
             return (null, problem);
         return session.Spawns.Clone(objectIndex, reserveCompanion, copyPosition);
     }
+
+    /// <summary>The actors from the world a spawn can copy now, our own spawns left out, whose name or kind holds <paramref name="search"/>, nearest first; none outside GPose.</summary>
+    public List<WorldActor> WorldActors(string? search = null) => session.GPose.IsGPosing
+        ? WorldSources.Shown(session.Spawner.WorldActors().Where(actor => !session.Spawns.Owns(actor.ObjectIndex)), search)
+        : [];
+
+    /// <summary>
+    /// Copies the actor from the world at the index into GPose (<see cref="ActorSpawns.AddWorld"/>), while the index still holds
+    /// <paramref name="address"/> (0: whatever it holds now). The spawn isn't picked and doesn't become the GPose target.
+    /// </summary>
+    public (SpawnView? Spawned, string? Problem) AddFromWorld(int objectIndex, nint address, bool? copyLook = null) =>
+        session.Spawns.AddWorld(objectIndex, address, copyLook);
 
     /// <summary>Deletes one of our spawns; any other actor is refused. Why not, or null.</summary>
     public string? Delete(int objectIndex) => Find(objectIndex, ActorAction.Delete, out _) ?? session.Spawns.Delete(objectIndex);

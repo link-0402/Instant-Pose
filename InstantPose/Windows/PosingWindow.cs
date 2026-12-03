@@ -61,6 +61,7 @@ internal sealed class PosingWindow : ToolWindow
     private string companionSearch = string.Empty;
     private string? companionFoundFor;
     private CompanionEntry[] companionFound = [];
+    private string worldSearch = string.Empty;
     // The Actors tab's presets under the list.
     private readonly PresetPanel presets;
 
@@ -1488,7 +1489,8 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The actor list (p3-map section 3), a tab of its own because the Pose tab's panes are full (the actor picker there still switches
-    /// actors): New actor, a copy of your character, with its options; the picked rows cloned or deleted together; Delete all spawned after
+    /// actors): New actor, a copy of your character, with its options; Add from the world, a copy of another player or an NPC
+    /// (<see cref="DrawWorldPicker"/>); the picked rows cloned or deleted together; Delete all spawned after
     /// a Yes; then a row per tracked actor, you first, our spawns with their companions, every other actor marked not ours. A click poses the
     /// row's actor, Ctrl or Shift picks rows. Each row hides or shows, renames in this list, moves to you or under the camera, clones, and,
     /// ours only, deletes. The presets come under the list (<see cref="PresetPanel"/>), and outside GPose too.
@@ -1529,6 +1531,14 @@ internal sealed class PosingWindow : ToolWindow
             Ui.Tooltip("Uses the drawn spot, which includes heels and seat offsets. Off: the source's own spot.");
             ImGui.EndPopup();
         }
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Globe, "Add from the world",
+                "Spawns a copy of another player or an NPC drawn around you, where it stands, without a companion slot. The original is left as it is."))
+        {
+            worldSearch = string.Empty;
+            ImGui.OpenPopup("world-actors");
+        }
+        DrawWorldPicker(roster);
         ImGui.SameLine();
         var picked = session.Picks.Count;
         if (Ui.IconTextButton(FontAwesomeIcon.Clone, $"Clone picked ({picked})", "Clones each picked actor, with the options beside New actor.", enabled: picked > 0))
@@ -1571,6 +1581,42 @@ internal sealed class PosingWindow : ToolWindow
         DrawActorTable(editor, roster, rows);
         ImGui.Spacing();
         presets.Draw(session, roster);
+    }
+
+    /// <summary>
+    /// The Add from the world picker: a search and the actors from the world a spawn can copy (another player, a battle NPC or an event NPC,
+    /// drawn; <see cref="WorldSources"/>), nearest first, read again every frame it is open; a click spawns its copy. Ktisis's overworld list
+    /// (<c>Services/Game/ActorService.cs</c>, GPL-3.0), without its hover highlight.
+    /// </summary>
+    private void DrawWorldPicker(ActorRoster roster)
+    {
+        if (!ImGui.BeginPopup("world-actors"))
+            return;
+        CloseOnEscape();
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextItemWidth(320 * scale);
+        Ui.SearchBox("##world-search", ref worldSearch, "Search by name or kind");
+        var actors = roster.WorldActors(worldSearch);
+        if (ImGui.BeginChild("##world-list", new Vector2(320 * scale, 300 * scale)))
+        {
+            if (actors.Count == 0)
+                Ui.Hint(worldSearch.Trim().Length == 0 ? "No other player or NPC is drawn around you." : "None matches the search.");
+            foreach (var actor in actors)
+            {
+                var name = actor.Name.Length > 0 ? actor.Name : "(no name)";
+                var distance = actor.Distance is { } metres ? $"{metres:0.0} m" : "distance unknown";
+                if (ImGui.Selectable($"{name} ({WorldSources.Label(actor.Kind)}, {distance})##world-{actor.ObjectIndex}"))
+                {
+                    actorsProblem = roster.AddFromWorld(actor.ObjectIndex, actor.Address).Problem;
+                    ImGui.CloseCurrentPopup();
+                }
+                Ui.Tooltip($"Object {actor.ObjectIndex}. Click to spawn a copy where it stands.");
+            }
+        }
+        ImGui.EndChild();
+        ImGui.EndPopup();
     }
 
     /// <summary>A row per tracked actor: its name, whose it is (and whether it is the GPose target), its buttons.</summary>
@@ -1623,6 +1669,8 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (spawn.Preset != null)
                 tip += editor.Session.Presets.Find(spawn.Preset.Value) is { } preset ? $"\nFrom the preset {preset.Name}" : "\nFrom a preset since deleted";
+            if (spawn.World is { } world)
+                tip += $"\nCopied from {world.Name} ({WorldSources.Label(world.Kind)}, object {world.ObjectIndex}) in the world";
             if (spawn.Collection != null)
                 tip += $"\nPenumbra collection: {spawn.Collection}";
             if (spawn.CompanionSlot)

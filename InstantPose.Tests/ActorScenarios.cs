@@ -13,7 +13,9 @@ namespace InstantPose.Tests;
 /// nothing to copy, a redraw during the apply or a frame after it, an actor gone with no Penumbra or game call, a clone of a clone, the copy
 /// off, refusals, a spawn tied to another object with no look call, and failed clears and undos reported. And a minion, mount or ornament
 /// on a spawn with a companion slot: who may have one, set up then drawn once ready, destroyed before the delete on every path, a setup
-/// that fails leaving nothing out, one replaced by another, and a spawn gone by itself getting no call.
+/// that fails leaving nothing out, one replaced by another, and a spawn gone by itself getting no call. And a copy of an actor from the
+/// world: the address read now passed to the spawn, its collection, its look only from a player by default, its record kept as at the spawn,
+/// the refusals before any spawn call, and one gone between the read and the spawn.
 /// </summary>
 internal static class ActorScenarios
 {
@@ -66,6 +68,9 @@ internal static class ActorScenarios
         Scenarios.Run(CompanionSharedSlot);
         Scenarios.Run(CompanionStepThrows);
         Scenarios.Run(CompanionLost);
+        Scenarios.Run(WorldAdded);
+        Scenarios.Run(WorldLook);
+        Scenarios.Run(WorldRefused);
     }
 
     private static readonly Guid Users = Guid.NewGuid();
@@ -97,11 +102,28 @@ internal static class ActorScenarios
 
         public SpawnSource? Source(int objectIndex) => Sources.GetValueOrDefault(objectIndex);
 
+        // The actors from the world the object table holds now, by index; runs at the start of a spawn, as the table may change before it.
+        public readonly Dictionary<int, WorldActor> World = [];
+        public Action? Spawning;
+
+        public (WorldActor? Actor, string? Problem) WorldSource(int objectIndex, nint address)
+        {
+            if (!World.TryGetValue(objectIndex, out var actor))
+                return (null, WorldSources.Empty(objectIndex));
+            return address != 0 && address != actor.Address ? (null, WorldSources.Replaced(objectIndex)) : (actor, null);
+        }
+
         public bool NameTaken(string name) => Taken.Contains(name);
 
-        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition)
+        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition,
+            nint worldAddress = 0)
         {
-            Add($"spawn {sourceIndex} {name} reserve={reserveCompanion} companion={copyCompanion} position={copyPosition}");
+            Spawning?.Invoke();
+            Add($"spawn {sourceIndex} {name} reserve={reserveCompanion} companion={copyCompanion} position={copyPosition}" +
+                (worldAddress != 0 ? $" world=0x{worldAddress:X}" : ""));
+            // As the spawner, the source from the world is read again at the spawn.
+            if (worldAddress != 0 && WorldSource(sourceIndex, worldAddress) is { Actor: null } gone)
+                return (null, gone.Problem);
             uint slot = 2;
             while (Slots.ContainsKey(slot))
                 slot++;
@@ -1340,6 +1362,94 @@ internal static class ActorScenarios
         tracked.ActorGone(202);
         Assertions.Check(tracked.Count == 0 && Setups(order.Skip(before)).Length == 0 && trackedWarnings.Last().Contains("ornament 2"),
             "lost: one the tracker dropped gets none either, as its index may hold another actor" + Detail(trackedWarnings));
+    }
+
+    private static readonly WorldActor Npc = new(12, 0x7000, "Some Merchant", WorldKind.EventNpc, 3.5f);
+    private static readonly WorldActor Stranger = new(14, 0x7100, "Other Player", WorldKind.Pc, 6f);
+
+    /// <summary>A looked rig with an event NPC at 12 and another player at 14 in the world, each with a look and a collection of its own.</summary>
+    private static (ActorSpawns Spawns, FakeGame Game, FakeCollections Collections, List<string> Warnings) MakeWorld()
+    {
+        var made = MakeLooked();
+        made.Game.World[Npc.ObjectIndex] = Npc;
+        made.Game.World[Stranger.ObjectIndex] = Stranger;
+        made.Collections.Assigned[Npc.ObjectIndex] = new CollectionInfo(true, Old, "Old");
+        made.Collections.Assigned[Stranger.ObjectIndex] = new CollectionInfo(false, Default, "Default");
+        looks.States[Npc.ObjectIndex] = "G12";
+        looks.States[Stranger.ObjectIndex] = "G14";
+        profiles.Active[Npc.ObjectIndex] = "P12";
+        profiles.Active[Stranger.ObjectIndex] = "P14";
+        return made;
+    }
+
+    static void WorldAdded()
+    {
+        var (spawns, game, collections, warnings) = MakeWorld();
+        var (spawned, problem) = spawns.AddWorld(Npc.ObjectIndex);
+        Assertions.Check(problem == null && spawned is { Name: "Pose One", SourceIndex: 12, CompanionSlot: false, Collection: "Old", Actor.ObjectIndex: 202 } &&
+                         spawned.World == Npc,
+            "world: an NPC from the world is copied to 202 as Pose One, with its collection and its record");
+        Assertions.Check(order.SequenceEqual(["spawn 12 Pose One reserve=False companion=False position=True world=0x7000", "assign 202 Old create=True delete=True",
+                "glamourer forget Pose One", "profile clear 202"]),
+            "world: the native spawn takes the address read now, at its drawn spot, no companion slot; the NPC's look isn't read by default" + Detail(order));
+        // The table changes after the spawn: the record stays as it was.
+        game.World[Npc.ObjectIndex] = Npc with { Name = "Someone Else", Address = 0x7800 };
+        Settle(spawns);
+        Assertions.Check(spawns.Views[0] is { Settled: true, Glamourer: false, CustomizePlus: false } view && view.World == Npc && warnings.Count == 0,
+            "world: it settles as a clone, its record the actor as it was at the spawn");
+        var before = order.Count;
+        spawns.Delete(202);
+        Assertions.Check(order.Skip(before).SequenceEqual(["assign 202 none create=False delete=True", "delete 202"]) &&
+                         !collections.Calls.Any(call => call.StartsWith("assign 12")) && !order.Any(call => call.Contains(" 12") && !call.StartsWith("spawn 12")),
+            "world: its delete undoes the spawn's own changes only; no call ever names the NPC's index but the spawn" + Detail(order));
+    }
+
+    static void WorldLook()
+    {
+        var (spawns, _, _, _) = MakeWorld();
+        spawns.AddWorld(Stranger.ObjectIndex, Stranger.Address);
+        Settle(spawns);
+        Assertions.Check(order.Contains("glamourer read 14") && order.Contains("profile read 14") && order.Contains("glamourer apply 202 G14") &&
+                         order.Contains("profile apply 202 P14") && spawns.Views[0] is { Glamourer: true, CustomizePlus: true, Collection: "Default" },
+            "world look: another player's Glamourer state and Customize+ profile are read from its own index and put on the copy" + Detail(order));
+
+        var (off, _, _, _) = MakeWorld();
+        off.AddWorld(Stranger.ObjectIndex, copyLook: false);
+        Settle(off);
+        Assertions.Check(!order.Any(call => call.StartsWith("glamourer read") || call.StartsWith("profile read")) && off.Views[0] is { Glamourer: false, CustomizePlus: false },
+            "world look: copy_look off reads nothing from the player" + Detail(order));
+
+        var (on, _, _, _) = MakeWorld();
+        on.AddWorld(Npc.ObjectIndex, copyLook: true);
+        Settle(on);
+        Assertions.Check(order.Contains("glamourer apply 202 G12") && order.Contains("profile apply 202 P12"),
+            "world look: copy_look on takes the NPC's look too" + Detail(order));
+    }
+
+    static void WorldRefused()
+    {
+        var (spawns, game, _, _) = MakeWorld();
+        game.InGPose = false;
+        Assertions.Check(spawns.AddWorld(Npc.ObjectIndex).Problem == ActorSpawns.NotInGPose && order.Count == 0, "world refused: not outside GPose");
+        game.InGPose = true;
+        game.GuardProblem = "signature not found";
+        Assertions.Check(spawns.AddWorld(Npc.ObjectIndex).Problem!.Contains("HeightScaleUpdate") && order.Count == 0, "world refused: not without the guard hook");
+        game.GuardProblem = null;
+        Assertions.Check(spawns.AddWorld(Npc.ObjectIndex, 0x7008).Problem == WorldSources.Replaced(12) && order.Count == 0 && spawns.Count == 0,
+            "world refused: an index that holds another object than the address given makes no spawn");
+        Assertions.Check(spawns.AddWorld(13).Problem == WorldSources.Empty(13) && order.Count == 0, "world refused: an index that holds nothing");
+
+        spawns.Clone(201, false, true);
+        game.World[202] = new WorldActor(202, FakeGame.AddressOf(2), "Pose One", WorldKind.Pc, 0f);
+        var calls = order.Count;
+        Assertions.Check(spawns.AddWorld(202).Problem == WorldSources.Ours && order.Count == calls && spawns.Count == 1,
+            "world refused: one of our own spawns is cloned from its row, not copied from the world");
+
+        // The object goes between the read and the spawn: the spawn's own read refuses it, and nothing is kept.
+        game.Spawning = () => game.World.Remove(Npc.ObjectIndex);
+        var (spawned, problem) = spawns.AddWorld(Npc.ObjectIndex);
+        Assertions.Check(spawned == null && problem == WorldSources.Empty(12) && spawns.Count == 1 && !order.Contains("draw 203"),
+            "world refused: the spawn reads the object again, and one gone by then makes no spawn" + Detail(order));
     }
 
     private static string Detail(IEnumerable<string> calls) => $" ({string.Join(" | ", calls)})";

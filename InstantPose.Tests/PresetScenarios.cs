@@ -657,7 +657,11 @@ internal static class PresetScenarios
 
         public bool NameTaken(string name) => name is "Player One" or "Brio One";
 
-        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition)
+        // Actors from the world: ActorScenarios.
+        public (WorldActor? Actor, string? Problem) WorldSource(int objectIndex, nint address) => (null, WorldSources.Empty(objectIndex));
+
+        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition,
+            nint worldAddress = 0)
         {
             calls.Add($"spawn {sourceIndex} {name}");
             if (SpawnProblem != null)

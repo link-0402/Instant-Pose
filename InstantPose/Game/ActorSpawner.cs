@@ -1,3 +1,4 @@
+using System.Numerics;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
@@ -16,7 +17,10 @@ namespace InstantPose.Game;
 /// after GPose began in water, and also while a spawn of ours outlives GPose until its delete; spawning is refused without it. Brio's
 /// companion calls (<c>Game/Actor/ActorSpawnService.cs</c> <c>CreateCompanion</c> and <c>publicSetCompanion</c>,
 /// <c>Game/Actor/Extensions/CharacterExtensions.cs</c> <c>HasCompanionSlot</c> and <c>GetCompanionInfo</c>): a minion, mount or ornament set
-/// up in a reserved companion slot, read back, and its object drawn once ready. Addresses are identity keys only: every call looks the slot up again and
+/// up in a reserved companion slot, read back, and its object drawn once ready. Ktisis's overworld list (<c>Services/Game/ActorService.cs</c>,
+/// <c>GetOverworldActors</c>, and <c>Common/Extensions/GameObjectEx.cs</c>, <c>IsEnabled</c> and <c>IsDrawing</c>, GPL-3.0, rules in
+/// <see cref="WorldSources"/>): the actors from the world a spawn can copy, read from the whole object table, each the source of the same
+/// native spawn rather than Ktisis's own GPose event. Addresses are identity keys only: every call looks the slot up again and
 /// touches the actor only while the slot still holds that address. Framework thread only, but for the guard's detour.
 /// </summary>
 internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
@@ -59,15 +63,46 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
 
     public string? PlayerName => objects.LocalPlayer?.Name.TextValue;
 
+    /// <summary>Every actor from the world a spawn can copy now (<see cref="WorldSources"/>), in object order.</summary>
+    public List<WorldActor> WorldActors()
+    {
+        var found = new List<WorldActor>();
+        var from = YourSpot();
+        for (var index = 1; index < objects.Length; index++)
+        {
+            if (!WorldSources.InWorld(index))
+                continue;
+            var gameObject = (GameObject*)objects.GetObjectAddress(index);
+            // One that isn't there or doesn't qualify is skipped; the rest of the table is still read.
+            if (gameObject != null && Candidate(index, gameObject, from).Actor is { } actor)
+                found.Add(actor);
+        }
+        return found;
+    }
+
+    public (WorldActor? Actor, string? Problem) WorldSource(int objectIndex, nint address)
+    {
+        if (objectIndex < 0 || objectIndex >= objects.Length)
+            return (null, WorldSources.Empty(objectIndex));
+        var gameObject = (GameObject*)objects.GetObjectAddress(objectIndex);
+        if (gameObject == null)
+            return (null, WorldSources.Empty(objectIndex));
+        if (address != 0 && (nint)gameObject != address)
+            return (null, WorldSources.Replaced(objectIndex));
+        return Candidate(objectIndex, gameObject, YourSpot());
+    }
+
     public bool NameTaken(string name) =>
         string.Equals(objects.LocalPlayer?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase) ||
         tracker.Actors.Any(actor => string.Equals(actor.Name, name, StringComparison.OrdinalIgnoreCase));
 
-    public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition)
+    public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition,
+        nint worldAddress = 0)
     {
-        var source = SourceAt(sourceIndex);
+        string? refused = null;
+        var source = worldAddress == 0 ? SourceAt(sourceIndex) : WorldAt(sourceIndex, worldAddress, out refused);
         if (source == null)
-            return (null, $"Object {sourceIndex} isn't a loaded GPose actor.");
+            return (null, refused ?? $"Object {sourceIndex} isn't a loaded GPose actor.");
 
         SpawnedActor actor;
         try
@@ -294,6 +329,46 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
             return null;
         var character = tracker.Validate(actor);
         return character != null && character->GameObject.DrawObject != null ? character : null;
+    }
+
+    /// <summary>The actor from the world at the index while it still holds <paramref name="address"/> and may be copied, else null with why.</summary>
+    private Character* WorldAt(int objectIndex, nint address, out string? problem)
+    {
+        var (found, refused) = WorldSource(objectIndex, address);
+        problem = refused;
+        return found is { } actor ? (Character*)actor.Address : null;
+    }
+
+    /// <summary>
+    /// The object at the index as a copy's source, or why not: a character of a kind the rules allow, enabled and drawing (Ktisis's
+    /// <c>RenderFlags</c> all clear) with a visible draw object, its distance from your GPose character's spot.
+    /// </summary>
+    private (WorldActor? Actor, string? Problem) Candidate(int objectIndex, GameObject* gameObject, Vector3? from)
+    {
+        var character = gameObject->IsCharacter();
+        var kind = gameObject->ObjectKind switch
+        {
+            ObjectKind.Pc => WorldKind.Pc,
+            ObjectKind.BattleNpc => WorldKind.BattleNpc,
+            ObjectKind.EventNpc => WorldKind.EventNpc,
+            ObjectKind.Companion => WorldKind.Companion,
+            ObjectKind.Mount => WorldKind.Mount,
+            _ => WorldKind.Other,
+        };
+        var drawn = gameObject->RenderFlags == 0 && gameObject->DrawObject != null && gameObject->DrawObject->IsVisible;
+        if (WorldSources.Refusal(objectIndex, character, kind, drawn) is { } refused)
+            return (null, refused);
+        var reference = objects[objectIndex];
+        var name = reference != null && reference.Address == (nint)gameObject ? reference.Name.TextValue : string.Empty;
+        var distance = from is { } spot ? Vector3.Distance(spot, gameObject->Position) : (float?)null;
+        return (new WorldActor(objectIndex, (nint)gameObject, name, kind, distance), null);
+    }
+
+    /// <summary>Your GPose character's spot, or null when it isn't there.</summary>
+    private Vector3? YourSpot()
+    {
+        var you = (GameObject*)objects.GetObjectAddress(GPoseIndices.First);
+        return you == null ? null : you->Position;
     }
 
     /// <summary>Brio's <c>HasSpawnedCompanion</c>: a child object that is its companion, mount or ornament.</summary>
