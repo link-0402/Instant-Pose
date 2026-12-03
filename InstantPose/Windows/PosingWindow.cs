@@ -18,7 +18,7 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// The posing window, laid out after Instant Edit's Bones window (<c>Ui/BonesWindow.cs</c>, <c>Ui/Timeline/BonesPanel.cs</c>
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
-/// right, under the actor's own place, turn and scale. A slot picker poses a weapon, the prop or the ornament instead of the body. The
+/// right, under the actor's own place, turn and scale and its gaze (<see cref="ActorGazes"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
 /// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>).
 /// The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
@@ -36,6 +36,7 @@ internal sealed class PosingWindow : ToolWindow
     private static readonly string[] HandShapeNames = [.. HandShapes.Order.Select(id => HandShapes.BuiltIn[id].Name)];
     private static readonly string[] ImportModeNames = ["All", "Body", "Face"];
     private static readonly string[] ImportBoneNames = ["Whole pose", "Selected bones"];
+    private static readonly string[] GazeModeNames = ["Game's", "Camera", "Position", "Actor"];
 
     private readonly ShortcutKeys keys;
     private readonly ITextureProvider textures;
@@ -102,6 +103,10 @@ internal sealed class PosingWindow : ToolWindow
     private Vector3 actorScale = Vector3.One;
     // An actor field was taken this frame.
     private bool actorFieldTaken;
+
+    // The Gaze section: the actor it was last drawn for and why its last change was refused.
+    private ActorId gazeFor;
+    private string? gazeProblem;
 
     // Escape went down while it closed a popup or cleared the selection: the window ignores it until it is let go.
     private bool escapeHeld;
@@ -321,6 +326,7 @@ internal sealed class PosingWindow : ToolWindow
             else
             {
                 DrawActorSection(editor);
+                DrawGazeSection(editor);
                 DrawEditor(editor);
             }
         }
@@ -904,7 +910,8 @@ internal sealed class PosingWindow : ToolWindow
             ImGui.SameLine();
             Ui.Hint("Locked");
         }
-        if (editor.FaceCameraTurnsHead)
+        // A body gaze sets the same look-at type the check reads, so while one aims the Gaze section speaks instead.
+        if (editor.FaceCameraTurnsHead && !GazeAimsBody(editor))
             Ui.Banner("face-camera", Severity.Warning, "GPose's Face Camera is on: the game turns the head and neck after Instant Pose, so their edits don't show.");
         if (editor.SpansPartials)
             Ui.HintWrapped("The selection spans the body and the face or hair: an edit changes only the selected bones in the primary bone's part.");
@@ -1182,6 +1189,153 @@ internal sealed class PosingWindow : ToolWindow
         if (changed && editor.ModelEditing)
             editor.ModelChange(new ActorTransform(actorPosition, BoneOffset.FromEuler(actorEuler), actorScale));
     }
+
+    // ---- Gaze ----
+
+    /// <summary>Whether the posed actor's gaze aims its body this frame (the only part that sets the <c>Params[0]</c> type Face Camera's check reads).</summary>
+    private static bool GazeAimsBody(PoseEditor editor) =>
+        editor.Actor is { } actor && editor.Session.Gazes.AimOf(new ActorId(actor.ObjectIndex, actor.Address)) is { } aim &&
+        (aim.Parts & GazeParts.Body) != 0;
+
+    /// <summary>
+    /// The posed actor's gaze, Brio's Face Control (<c>UI/Widgets/Actor/ActorDynamicPoseWidget.cs</c>, GPL-3.0): which of the eyes, head and
+    /// body follow it, and what at: the game's own look-at, the camera, a spot in the world (typed, or taken from the camera or ahead of the
+    /// actor), or another tracked actor, Ktisis's pick (<c>Interface/Editor/Popup/ActorGazeTargetPopup.cs</c>, GPL-3.0). Clear gives the parts
+    /// back to the game. Off, with why, without the look-at hook, outside GPose,
+    /// or on an actor that isn't a player character or battle NPC (Brio's rule). Not an edit: no undo step.
+    /// </summary>
+    private void DrawGazeSection(PoseEditor editor)
+    {
+        if (!ImGui.CollapsingHeader("Gaze##gaze-section"))
+            return;
+        if (editor.Actor is not { } actor)
+            return;
+        var session = editor.Session;
+        var gazes = session.Gazes;
+        var id = new ActorId(actor.ObjectIndex, actor.Address);
+        if (gazeFor != id)
+        {
+            gazeFor = id;
+            gazeProblem = null;
+        }
+        if (gazes.Refusal(id) is { } refused)
+        {
+            if (session.Gaze.HookProblem != null)
+                Ui.Banner("gaze-off", Severity.Warning, refused);
+            else
+                Ui.HintWrapped(refused);
+            ImGui.Separator();
+            return;
+        }
+        var gaze = gazes.Get(id) ?? new ActorGaze(GazeParts.None, GazeMode.None);
+
+        Ui.Label("Follow", "Which parts follow the gaze. The others keep the game's own look-at.");
+        GazePart(gazes, id, gaze, GazeParts.Eyes, "Eyes", "The eyes turn toward the gaze.");
+        ImGui.SameLine();
+        GazePart(gazes, id, gaze, GazeParts.Head, "Head", "The head and neck turn toward the gaze.");
+        ImGui.SameLine();
+        GazePart(gazes, id, gaze, GazeParts.Body, "Body", "The upper back turns toward the gaze, sideways only; the shoulders and arms go with it.");
+
+        var mode = (int)gaze.Mode;
+        if (Ui.TabStrip("gaze-mode", GazeModeNames, ref mode))
+            SetGaze(gazes, id, WithMode(session, id, gaze, (GazeMode)mode));
+        Ui.Tooltip("Game's: the game's own look-at. Camera: follows the camera. Position: a spot in the world. Actor: another actor's eyes.");
+
+        switch (gaze.Mode)
+        {
+            case GazeMode.Camera:
+                Ui.HintWrapped("Follows the camera as it moves.");
+                break;
+            case GazeMode.Position:
+            {
+                var position = gaze.Position;
+                ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
+                if (ImGui.DragFloat3("##gaze-position", ref position, .01f, 0, 0, "%.2f"))
+                    SetGaze(gazes, id, gaze with { Position = position });
+                Ui.Tooltip("The spot to look at, in the world.");
+                if (Ui.IconButton("gaze-at-camera", FontAwesomeIcon.Video, "Put the spot where the camera is now.", session.Gaze.CameraPosition != null))
+                    SetGaze(gazes, id, gaze with { Position = session.Gaze.CameraPosition ?? gaze.Position });
+                ImGui.SameLine();
+                if (Ui.IconButton("gaze-ahead", FontAwesomeIcon.LocationArrow, "Put the spot a metre ahead of the actor's eyes, where it faces."))
+                {
+                    if (session.Gaze.Ahead(id) is { } ahead)
+                        SetGaze(gazes, id, gaze with { Position = ahead });
+                    else
+                        gazeProblem = "The actor's eyes can't be read this frame.";
+                }
+                break;
+            }
+            case GazeMode.Actor:
+                DrawGazeTarget(session, gazes, id, gaze);
+                break;
+        }
+
+        if (gaze.Active && gazes.AimOf(id) == null)
+            Ui.HintWrapped(gaze.Mode switch
+            {
+                GazeMode.Camera => "The camera can't be read this frame; the game's look-at holds meanwhile.",
+                GazeMode.Actor => "The actor it looks at can't be read this frame; the game's look-at holds meanwhile.",
+                _ => "Waiting for the next frame.",
+            });
+        if (gaze.Active && GazeRules.Overlap(gaze.Parts, session.Edits.Snapshot, actor.ObjectIndex) is { Length: > 0 } overlap)
+            Ui.HintWrapped($"Edited bones the gaze also turns: {string.Join(", ", overlap.Select(BoneNames.Readable))}. Neither turns the other off: " +
+                           "the edit may add to the gaze, or the game may turn them after Instant Pose, as with Face Camera, and hide the edit (not measured in game yet).");
+
+        if (Ui.IconButton("gaze-clear", FontAwesomeIcon.Eraser, "Clear: the game's own look-at aims the eyes, head and body again.", gazes.Get(id) != null))
+        {
+            gazes.Clear(id);
+            gazeProblem = null;
+        }
+        ImGui.SameLine();
+        Ui.Hint(gaze.Active ? $"Following: {GazeRules.Describe(gaze.Parts)}" : "The game's own look-at");
+        if (gazeProblem != null)
+            Ui.Banner("gaze-problem", Severity.Warning, gazeProblem);
+        ImGui.Separator();
+    }
+
+    /// <summary>One part's box: ticking it adds the part to the gaze, unticking takes it off.</summary>
+    private void GazePart(ActorGazes gazes, ActorId id, ActorGaze gaze, GazeParts part, string label, string tip)
+    {
+        var on = (gaze.Parts & part) != 0;
+        if (ImGui.Checkbox($"{label}##gaze-{label}", ref on))
+            SetGaze(gazes, id, gaze with { Parts = on ? gaze.Parts | part : gaze.Parts & ~part });
+        Ui.Tooltip(tip);
+    }
+
+    /// <summary>
+    /// The gaze in another mode: with no part ticked yet, the eyes and head (a body turn moves the arms too, so it is left to a tick); a spot
+    /// starts ahead of the actor, then at the camera; an actor starts as your character, else the first other one.
+    /// </summary>
+    private static ActorGaze WithMode(PoseSession session, ActorId id, ActorGaze gaze, GazeMode mode)
+    {
+        var parts = gaze.Parts == GazeParts.None && mode != GazeMode.None ? GazeParts.Eyes | GazeParts.Head : gaze.Parts;
+        var position = mode == GazeMode.Position && gaze.Mode != GazeMode.Position
+            ? session.Gaze.Ahead(id) ?? session.Gaze.CameraPosition ?? gaze.Position
+            : gaze.Position;
+        var target = gaze.Target;
+        if (mode == GazeMode.Actor && target == null)
+        {
+            var others = session.Tracker.Actors.Where(other => other.ObjectIndex != id.ObjectIndex).ToList();
+            var first = others.FirstOrDefault(other => other.ObjectIndex == GPoseIndices.First) ?? others.FirstOrDefault();
+            target = first != null ? new ActorId(first.ObjectIndex, first.Address) : null;
+        }
+        return gaze with { Parts = parts, Mode = mode, Position = position, Target = target };
+    }
+
+    /// <summary>The actor looked at: a pick from every other tracked actor, by the name the list shows.</summary>
+    private void DrawGazeTarget(PoseSession session, ActorGazes gazes, ActorId id, ActorGaze gaze)
+    {
+        var others = session.Tracker.Actors.Where(other => other.ObjectIndex != id.ObjectIndex).ToList();
+        var labels = others.Select(other => $"{session.Names.Shown(new ActorId(other.ObjectIndex, other.Address), other.Name)} ({other.IndexText})").ToArray();
+        var index = gaze.Target is { } target ? others.FindIndex(other => other.ObjectIndex == target.ObjectIndex && other.Address == target.Address) : -1;
+        ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
+        using (Ui.Disabled(others.Count == 0))
+            if (Ui.Combo("##gaze-target", ref index, labels) && (uint)index < (uint)others.Count)
+                SetGaze(gazes, id, gaze with { Target = new ActorId(others[index].ObjectIndex, others[index].Address) });
+        Ui.Tooltip(others.Count == 0 ? "No other actor is tracked." : "The actor to look at: between its eyes, or its head, or its eye height when neither can be read.");
+    }
+
+    private void SetGaze(ActorGazes gazes, ActorId id, ActorGaze gaze) => gazeProblem = gazes.Set(id, gaze);
 
     // ---- Actors tab ----
 

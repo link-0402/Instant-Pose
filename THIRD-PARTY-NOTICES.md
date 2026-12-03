@@ -159,6 +159,11 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   `InstantPose/Windows/PosingWindow.cs`.
 - `IPC/CustomizePlusService.cs` (`GetActiveProfile`, lines 119 to 131): an actor's Customize+ profile read as its active profile's id,
   then that profile's data, in `InstantPose/Game/CustomizePlusProfiles.cs`.
+- `Game/Actor/ActorLookAtService.cs` (lines 50 to 98, the look-at function and loop signatures, the loop's detour calling the function
+  per part, body 0, head 1 and eyes 2, before the game's own, and the `LookAtTarget` layout with a spot at +0x10),
+  `Capabilities/Actor/ActorDynamicPoseCapability.cs` and `UI/Widgets/Actor/ActorDynamicPoseWidget.cs` (gaze on battle characters only;
+  the eyes, head and body with a camera or a fixed spot): an actor's gaze, here kept per actor for the GPose session and also aimed at
+  another actor, in `InstantPose/Game/GazeHook.cs`, `InstantPose/Game/ActorGazes.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Anamnesis
 
@@ -218,6 +223,11 @@ Paths are relative to its `Ktisis/` folder.
 - `Interop/Ipc/GlamourerIpcProvider.cs` (`CopyState`, lines 82 to 86, called by `Interface/Editor/Context/SceneEntityMenuBuilder.cs` line
   206 on a duplicate): a copy's Glamourer state read from its source (`GetStateBase64`) and applied without a lock, so the user can still
   edit it, in `InstantPose/Game/GlamourerStates.cs` and `InstantPose/Game/ActorSpawns.cs`.
+- `Scene/Modules/Actors/ActorModule.cs` (`ControlGazeDetour`, its check that the container is its owner's own look-at container, and the
+  two look-at signatures, scanned here only to compare with Brio's), `Structs/Actors/ActorGaze.cs` (the look-at target layout),
+  `Interface/Editor/Popup/ActorGazeTargetPopup.cs` and `Scene/Entities/Game/ActorEntity.cs` (`SetActorGazeTarget`, design only: another
+  actor picked as the gaze target), in `InstantPose/Game/GazeHook.cs`, `InstantPose/Game/ActorGazes.cs` and
+  `InstantPose/Windows/PosingWindow.cs`.
 
 # Instant Edit
 
