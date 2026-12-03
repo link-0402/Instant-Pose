@@ -19,13 +19,13 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
-/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>).
+/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Props tab the props (<see cref="PropPanel"/>).
 /// The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
-    private static readonly string[] Tabs = ["Pose", "Actors", "Settings", "Debug"];
-    private const int PoseTab = 0, ActorsTab = 1, SettingsTab = 2, DebugTab = 3;
+    private static readonly string[] Tabs = ["Pose", "Actors", "Props", "Settings", "Debug"];
+    private const int PoseTab = 0, ActorsTab = 1, PropsTab = 2, SettingsTab = 3, DebugTab = 4;
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
@@ -166,6 +166,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The pose autosave, set in the Settings tab, once the posing core has started.</summary>
     public PoseAutoSaver? AutoSaver { get; set; }
 
+    /// <summary>The Props tab, once the posing core has started.</summary>
+    public PropPanel? Props { get; set; }
+
     /// <summary>The actor list's actions and the GPose target sync, once the posing core has started.</summary>
     public ActorRoster? Roster { get; set; }
 
@@ -251,11 +254,11 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
             return;
         }
-        // On the Pose and Actors tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
+        // On the Pose, Actors and Props tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
         // when that fires: it mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did
         // one of those. The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
         var escapeDown = ShortcutKeys.Down(VirtualKey.ESCAPE);
-        var popupTab = tab is PoseTab or ActorsTab;
+        var popupTab = tab is PoseTab or ActorsTab or PropsTab;
         var guarded = popupTab && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
                       (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
                        tab == PoseTab && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
@@ -269,6 +272,13 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (ImGui.BeginChild("actors", Vector2.Zero))
                 DrawActors(editor);
+            ImGui.EndChild();
+            return;
+        }
+        if (tab == PropsTab)
+        {
+            if (ImGui.BeginChild("props", Vector2.Zero))
+                Props?.Draw(editor.Session);
             ImGui.EndChild();
             return;
         }
@@ -1141,7 +1151,7 @@ internal sealed class PosingWindow : ToolWindow
     public void HotkeysChanged() => keys.Forget();
 
     /// <summary>Escape closes the popup being drawn (ImGui leaves it open without keyboard navigation).</summary>
-    private void CloseOnEscape()
+    internal void CloseOnEscape()
     {
         if (keys.Pressed(ImGuiKey.Escape, VirtualKey.ESCAPE, Hotkeys.Modifiers(false, false, false)))
             ImGui.CloseCurrentPopup();

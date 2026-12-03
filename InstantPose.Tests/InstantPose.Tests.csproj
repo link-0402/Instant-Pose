@@ -21,6 +21,8 @@
     <Compile Include="..\InstantPose\Game\ActorStatuses.cs" Link="Plugin\ActorStatuses.cs" />
     <Compile Include="..\InstantPose\Game\TargetNames.cs" Link="Plugin\TargetNames.cs" />
     <Compile Include="..\InstantPose\Game\WorldSources.cs" Link="Plugin\WorldSources.cs" />
+    <Compile Include="..\InstantPose\Game\Props.cs" Link="Plugin\Props.cs" />
+    <Compile Include="..\InstantPose\Game\PropCatalog.cs" Link="Plugin\PropCatalog.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
     <Compile Include="..\InstantPose\Game\PartnerPresets.cs" Link="Plugin\PartnerPresets.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />
@@ -87,11 +89,12 @@
     <Compile Include="..\InstantPose\SettingsHold.cs" Link="Plugin\SettingsHold.cs" />
   </ItemGroup>
 
-  <!-- Brio's categories and its A-pose and T-pose, under the names the plugin embeds them by: BoneCategories.Load and BuiltInPoses.Load read the compiling assembly's. -->
+  <!-- Brio's categories, its A-pose and T-pose and the prop list, under the names the plugin embeds them by: BoneCategories.Load and BuiltInPoses.Load read the compiling assembly's. -->
   <ItemGroup>
     <EmbeddedResource Include="..\InstantPose\Resources\Data\BoneCategories.json" LogicalName="InstantPose.Data.BoneCategories.json" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\BrioAPose.pose" LogicalName="InstantPose.Data.BrioAPose.pose" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\BrioTPose.pose" LogicalName="InstantPose.Data.BrioTPose.pose" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\Props.json" LogicalName="InstantPose.Data.Props.json" />
   </ItemGroup>
 
 </Project>

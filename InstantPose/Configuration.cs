@@ -90,4 +90,10 @@ public sealed class Configuration : IPluginConfiguration
     /// an Actors-list name shows there either way.
     /// </summary>
     public bool HidePlayerNames { get; set; }
+
+    /// <summary>The prop catalog's favourites, as packed model ids (<see cref="Game.PropModel.Value"/>), at most <see cref="Game.PropCatalog.MaxFavourites"/> (Brio's catalog favourites).</summary>
+    public List<ulong> PropFavourites { get; set; } = [];
+
+    /// <summary>The props placed last, newest first, as packed model ids, at most <see cref="Game.PropCatalog.MaxRecents"/> (Brio's recently spawned).</summary>
+    public List<ulong> PropRecents { get; set; } = [];
 }

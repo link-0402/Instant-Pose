@@ -141,6 +141,7 @@ public sealed class Plugin : IDalamudPlugin
             roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => posingWindow.IsOpen,
                 new CompanionCatalog(data, strings, log), log);
             framework.Update += roster.Tick;
+            posingWindow.Props = new PropPanel(configuration, settings.Save, posingWindow.CloseOnEscape);
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, settings);
@@ -164,6 +165,7 @@ public sealed class Plugin : IDalamudPlugin
             browserWindow.Editor = null;
             posingWindow.AutoSaver = null;
             posingWindow.Roster = null;
+            posingWindow.Props = null;
             StopActorRemoved();
             if (roster != null)
                 framework.Update -= roster.Tick;

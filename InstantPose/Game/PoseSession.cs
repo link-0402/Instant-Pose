@@ -7,9 +7,9 @@ namespace InstantPose.Game;
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
-/// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, and the name the GPose target window shows, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, and the name the GPose target window shows, driven by one framework-tick handler so their order is fixed. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
-/// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted,
+/// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
 /// </summary>
 internal sealed class PoseSession : IDisposable
@@ -50,6 +50,9 @@ internal sealed class PoseSession : IDisposable
             StatusGame = new StatusGame(Tracker, StatusSheet, () => GPose.IsGPosing);
             Statuses = new ActorStatuses(StatusGame, message => log.Warning(message));
             TargetName = new TargetNameHook(Tracker, Names, () => GPose.IsGPosing, hidePlayerNames, hooks, log);
+            PropSheets = new PropSheets(data, log);
+            PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
+            Props = new PropSpawns(PropGame, message => log.Warning(message));
             Hooks = [GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook];
 
@@ -137,6 +140,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The name the game's GPose target window shows: the Actors list's, or "Actor N" for a player with the hide setting on.</summary>
     public TargetNameHook TargetName { get; } = null!;
 
+    /// <summary>The prop catalog (weapon and tool models) and the stains, read once on the framework thread.</summary>
+    public PropSheets PropSheets { get; } = null!;
+
+    /// <summary>The game calls that make, move, restain, hide and destroy props.</summary>
+    public PropGame PropGame { get; } = null!;
+
+    /// <summary>The props Instant Pose placed, the only ones it ever touches. Framework thread only.</summary>
+    public PropSpawns Props { get; } = null!;
+
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
 
@@ -177,11 +189,13 @@ internal sealed class PoseSession : IDisposable
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
             Spawns.Step();
+            Props.Step();
             Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
             // After the tracker: the aims for this frame's writer, from this tick's actors and camera.
             Gazes.Step();
             Statuses.Step();
             StatusSheet.Tick();
+            PropSheets.Tick();
             Models.Tick();
         }
         catch (Exception error)
@@ -202,6 +216,7 @@ internal sealed class PoseSession : IDisposable
         RemoveStatuses("GPose ended");
         // The game keeps a spawned actor after GPose: ours go now, on the first frame without it.
         DeleteSpawns("GPose ended");
+        DestroyProps("GPose ended");
         Tracker.Clear("GPose ended");
         DropAll();
         Writer.SetProbe(null);
@@ -212,6 +227,12 @@ internal sealed class PoseSession : IDisposable
     {
         if (Spawns.DeleteAll() is var count and > 0)
             log.Information($"Deleted {count} spawned {(count == 1 ? "actor" : "actors")}: {reason}.");
+    }
+
+    private void DestroyProps(string reason)
+    {
+        if (Props.DeleteAll() is var count and > 0)
+            log.Information($"Destroyed {count} {(count == 1 ? "prop" : "props")}: {reason}.");
     }
 
     private void RemoveStatuses(string reason)
@@ -267,13 +288,15 @@ internal sealed class PoseSession : IDisposable
     {
         framework.Update -= OnUpdate;
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
-        // off, then our spawns go (a hot reload leaves none behind).
+        // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
         Models?.RestoreAll();
         Actions?.ShowAll();
         if (Statuses != null)
             RemoveStatuses("the plugin unloads");
         if (Spawns != null)
             DeleteSpawns("the plugin unloads");
+        if (Props != null)
+            DestroyProps("the plugin unloads");
         TargetName?.Dispose();
         Spawner?.Dispose();
         Models?.Dispose();

@@ -175,6 +175,25 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
 - `Game/GPose/GPoseService.cs` (`TargetNameDelegate` and `TargetNameDetour`, lines 51 to 52, 87 to 88 and 95 to 106, the signature
   credited to Ktisis): the GPose target window's name hooked at the same function with the same signature, in
   `InstantPose/Game/TargetNameHook.cs` (Ktisis's design, below).
+- `Game/WorldObjects/Objects/BrioPropObject.cs` (`Create`, `Reload`, `SetTransform`, `IsVisible`, `Destroy`) and
+  `Game/WorldObjects/WorldObjectService.cs` (`SpawnPropInternal`, `Clone`, `MoveToCamera`, `DestroyAll`, and the prop case of
+  `OnFrameworkUpdate`): a prop as a weapon model with no game object (`Weapon.Create` from the model ids and stains, placed, then
+  `World.AddChild` and `OnAddedToWorld`), placed at your character with no turn and scale 1, moved by writing its position, rotation and
+  scale with `IsTransformChanged`, `NotifyTransformChanged` and `UpdateTransforms(false)`, restained by building it again on the next frame
+  (`CleanupRender`, `Initialize`, placed and added again), hidden by its transparency, duplicated with its model, stains and transform,
+  destroyed by `CleanupRender` then `Dtor(1)`, every prop destroyed when GPose ends and on unload but not while the game shuts down. Here
+  the props are capped at 50, an address is touched only while the world's child list holds it with its virtual table unchanged, a hidden
+  prop stays hidden through a restain, and Move to camera keeps the prop's own height (as an actor's). In `InstantPose/Game/Props.cs` and
+  `InstantPose/Game/PropGame.cs`.
+- `Resources/Extra/ModelDatabase.cs` (the Item sheet's equippable items, their `ModelMain` and `ModelSub`, and the prop list's
+  "set, secondary, variant" ids): the prop catalog, here only the main and off hand items and the prop list's weapon ids, repeats of a name
+  and model dropped, in `InstantPose/Game/PropCatalog.cs` and `InstantPose/Game/PropSheets.cs`. `Resources/Embedded/Data/Props.json` ships
+  unmodified as `InstantPose/Resources/Data/Props.json`; its data is Anamnesis's (Brio's commit `be26807`, "Props handling": "JSON Data
+  taken from Anamnesis with" its maintainer's approval), MIT (below).
+- `UI/Windows/CatalogWindow.cs` (the favourites and recently spawned strips, a list clipper over the catalog) and
+  `UI/Widgets/WorldObjects/WorldObjectWidget.cs` (a prop's model ids typed by hand and its two dyes): the Props tab's catalog with its
+  favourites and recents kept in the configuration as model ids, and the prop's fields and stain pickers, in
+  `InstantPose/Windows/PropPanel.cs` and `InstantPose/Configuration.cs`.
 
 # Anamnesis
 
@@ -182,7 +201,8 @@ The physics freeze signature (`0F 11 48 10 41 0F 10 44 24 ?? 0F 11 40 20 48 8B 4
 [Anamnesis](https://github.com/imchillin/Anamnesis) by imchillin and contributors, `AddressService.cs`
 ("SkeletonFreezePhysics"), as Brio's `PhysicsService.cs` credits it. Instant Pose uses it through Brio's code (above).
 The .cmp reader in `InstantPose/Posing/CmpFiles.cs` adapts Brio's `Files/CMToolPoseFile.cs`, which carries the MIT notice of
-Anamnesis's `Files/CmToolPoseFile.cs` ("Copyright(c) © Anamnesis"); no other Anamnesis source is included. Anamnesis is under the
+Anamnesis's `Files/CmToolPoseFile.cs` ("Copyright(c) © Anamnesis"). The prop list `InstantPose/Resources/Data/Props.json` is Anamnesis's
+data as Brio ships it (above). No other Anamnesis source is included. Anamnesis is under the
 MIT License (its `LICENSE.md`, read 2026-12-01):
 
 ```text
@@ -244,6 +264,9 @@ Paths are relative to its `Ktisis/` folder.
   function and only while the game's cache holds the target, with the cache cleared once when it stops; in
   `InstantPose/Game/TargetNames.cs`, `InstantPose/Game/TargetNameHook.cs`, `InstantPose/Configuration.cs`,
   `InstantPose/Windows/ActorRoster.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Scene/Entities/World/WorldEntity.cs` (lines 37 to 45): the world's children walked as a ring from its first child through
+  `NextSiblingObject` until it comes back round, here capped and read once a frame to check that a prop is still in the world, in
+  `InstantPose/Game/PropGame.cs`.
 - `Services/Game/ActorService.cs` (`GetOverworldActors`, lines 51 to 60) and `Common/Extensions/GameObjectEx.cs` (`IsDrawing` and
   `IsEnabled`, lines 96 to 107): the actors from the world a spawn can add to GPose, objects outside the GPose range that are enabled and
   drawing (their render flags all clear). Here they must also be characters of kind Pc, BattleNpc or EventNpc (Ktisis's minions and mounts
