@@ -217,6 +217,15 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   back, so no delimit, collision, offset, fixed position or orbit of the camera before is left (Brio's delimit leak, `VirtualCamera.cs` line
   108); a locked camera refuses edits and keeps its saved values; ids are never reused. In `InstantPose/Game/CameraList.cs`,
   `InstantPose/Game/CameraControl.cs` and `InstantPose/Windows/CameraPanel.cs`.
+- `Game/Camera/VirtualCameraManager.cs` (the free camera, lines 308 to 453), `Config/InputManagerConfiguration.cs` (the free camera's
+  keys, lines 35 to 44, and `FlipKeyBindsPastNinety`, line 97), `Config/PosingConfiguration.cs` (the movement switch's default, line 65),
+  `Config/InterfaceConfiguration.cs` (the default speed, line 18) and `UI/Controls/Editors/CameraEditor.cs` (lines 26 to 229): the free
+  camera as a camera of the list with its own position, rotation, speed and Move2D (forward kept level), the movement switch and the speed
+  as settings for new free cameras, portrait turning the keys with the picture and the keys flipped past 90 degrees of roll, and its panel's
+  rows. Here it is flown by the game's own turn and Instant Edit's keys without an input hook (below), its
+  roll is the up vector written with the view, its speed is in metres a second, and Escape leaves it. In `InstantPose/Game/FreeCamera.cs`,
+  `InstantPose/Game/CameraList.cs`, `InstantPose/Game/CameraControl.cs`, `InstantPose/Windows/Hotkeys.cs` and
+  `InstantPose/Windows/CameraPanel.cs`.
 
 # Anamnesis
 
@@ -317,6 +326,8 @@ Paths are relative to its `Ktisis/` folder.
   default keys) and `Interface/Components/Workspace/CameraSelector.cs`: cycling the camera list round its ends, its two keys and the list's
   add and delete. In `InstantPose/Game/CameraHooks.cs`, `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraList.cs`,
   `InstantPose/Windows/Hotkeys.cs` and `InstantPose/Windows/CameraPanel.cs`.
+- `Data/Config/Sections/EditorConfig.cs` (`WorkcamSlowMulti`, line 37) and `Editor/Camera/Types/WorkCamera.cs` (line 69): the free camera's
+  slower key, Ctrl, at a quarter of the speed, in `InstantPose/Game/FreeCamera.cs` and `InstantPose/Windows/Hotkeys.cs`.
 
 # Instant Edit
 
@@ -410,7 +421,14 @@ frame through the writer (`InstantPose/Posing/PoseWriter.Gaze.cs`). From the sam
 active camera from the others sharing the table, and the game camera's fields kept from the start and put back on the camera still there,
 in `InstantPose/Game/CameraHooks.cs` and `InstantPose/Game/CameraBaseline.cs`. From the same revision, `Ui/Timeline/FreeCamera.cs`
 (`Detour`, lines 317 to 352): the pitch limits (`DirVMin`, `DirVMax`) written before the game's camera update and the scene camera moved
-after it, only for the active camera the hook was made for, in `InstantPose/Game/CameraHooks.cs`.
+after it, only for the active camera the hook was made for, in `InstantPose/Game/CameraHooks.cs`. From the same revision, the free camera:
+`Ui/Timeline/FreeCamera.cs` (`TurnOn`, `Off`, `Detour`, `Tick`, `Input`, `Take` and `GameInFront`: the pose taken from the view matrix's eye
+and the scene's look, the game's own view put back before each update and its turn followed after it, the zoom held clear of first
+person, the pitch limits that reach the free camera's with it, position, look-at and up written into the scene camera, the keys read from
+the desktop only with the game window in front and nothing typing, taken from the game while held, Ctrl and Alt left to the game, Escape
+held from the game until let go) and `Ui/Timeline/FreeCameraMotion.cs` (the step in metres a second by the frame's time, the turn, the
+game's pitch limits, Shift faster), in `InstantPose/Game/FreeCamera.cs` and `InstantPose/Windows/FreeCameraKeys.cs`; here without its
+input hooks (the keys go through Instant Pose's own), with Brio's model on top (above).
 
 From Instant Edit revision `a8efa893`, the partner presets: `Services/Actors/PartnerPreset.cs` (`PartnerLink`, `PartnerPreset` and
 `PartnerNames`, with the names kept for new actors and clones added) and `Services/Actors/PartnerPresetStore.cs` (the presets, their read

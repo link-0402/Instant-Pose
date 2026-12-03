@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using InstantPose.Camera;
 using InstantPose.Game;
 
 namespace InstantPose.Testing;
@@ -9,7 +10,8 @@ namespace InstantPose.Testing;
 /// since, the camera control's settings and the plan its hooks follow, the camera list, the camera manager's cameras, and each camera hook and
 /// signature scan with where it lands (p5-map open checks 1, 2 and 14). set and reset change the current camera through the same
 /// <see cref="CameraList.Edit"/> the Camera tab uses, in the game's units; camera runs the list's create, clone, select, delete, rename, lock
-/// and cycle; each replies two frames later.
+/// and cycle; each replies two frames later. A free camera (P5.4) adds create_free, its own properties, fly (the keys' step with a set input on
+/// real frames), turn (the game's angles moved as its mouse moves them) and probe (the view written against the view rendered, open check 7).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -29,6 +31,20 @@ internal sealed partial class BridgeTools
         ["orbit"] = CameraProperty.Orbit,
     };
 
+    /// <summary>A free camera's own properties, which set takes on a free camera only.</summary>
+    private static readonly string[] FreeProperties = ["speed", "move2d", "moves", "position", "look"];
+
+    /// <summary>fly's named directions as [forward, right, up].</summary>
+    private static readonly Dictionary<string, Vector3> FlyDirections = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["forward"] = new(1, 0, 0),
+        ["back"] = new(-1, 0, 0),
+        ["right"] = new(0, 1, 0),
+        ["left"] = new(0, -1, 0),
+        ["up"] = new(0, 0, 1),
+        ["down"] = new(0, 0, -1),
+    };
+
     /// <summary>Runs on the bridge's worker thread: the report-only scans run here the first time (a pass over the game's code each), then the reads hop to the framework thread.</summary>
     private JsonNode CameraTool(JsonObject arguments)
     {
@@ -41,7 +57,14 @@ internal sealed partial class BridgeTools
                 return OnFramework(() => CameraNode(scans, null));
             case "set":
             {
-                var name = String(arguments, "property") ?? throw new ArgumentException($"Give the property: {string.Join(", ", CameraProperties.Keys)}.");
+                var name = String(arguments, "property") ?? throw new ArgumentException($"Give the property: {string.Join(", ", CameraProperties.Keys.Concat(FreeProperties))}.");
+                if (FreeProperties.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    var freeValue = arguments["value"];
+                    OnFramework(() => session.Cameras.Edit(control => FreeSet(control, name.ToLowerInvariant(), freeValue)) is { } refused ? throw new ArgumentException(refused) : true);
+                    framework.DelayTicks(2).GetAwaiter().GetResult();
+                    return OnFramework(() => CameraNode(scans, $"Set the free camera's {name}."));
+                }
                 var property = CameraPropertyOf(name);
                 if (property == CameraProperty.Orbit && !arguments.ContainsKey("value"))
                     throw new ArgumentException("value: give the actor's object index, or null for the game's target.");
@@ -60,11 +83,17 @@ internal sealed partial class BridgeTools
             }
             case "camera":
             {
-                var op = String(arguments, "op") ?? throw new ArgumentException("Give the op: create, clone, select, delete, rename, lock or cycle.");
+                var op = String(arguments, "op") ?? throw new ArgumentException("Give the op: create, create_free, clone, select, delete, rename, lock or cycle.");
                 var message = OnFramework(() => CameraListOp(op, arguments));
                 framework.DelayTicks(2).GetAwaiter().GetResult();
                 return OnFramework(() => CameraNode(scans, message));
             }
+            case "fly":
+                return FlyAction(arguments, scans);
+            case "turn":
+                return TurnAction(arguments, scans);
+            case "probe":
+                return ProbeAction(arguments, scans);
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -79,6 +108,7 @@ internal sealed partial class BridgeTools
         var why = op switch
         {
             "create" => list.Create(),
+            "create_free" => list.CreateFree(freeKeys.Speed, freeKeys.Moves),
             "clone" => list.Clone(camera.Id),
             "select" => list.Select(camera.Id),
             "delete" => list.Delete(camera.Id),
@@ -90,13 +120,13 @@ internal sealed partial class BridgeTools
                 "previous" => -1,
                 var other => throw new ArgumentException($"direction: next or previous, not '{other}'."),
             }),
-            _ => throw new ArgumentException($"Unknown op '{op}': create, clone, select, delete, rename, lock or cycle."),
+            _ => throw new ArgumentException($"Unknown op '{op}': create, create_free, clone, select, delete, rename, lock or cycle."),
         };
         if (why != null)
             throw new ArgumentException(why);
         return op switch
         {
-            "create" or "clone" or "select" or "cycle" => $"Camera {op}: {list.Current.Name} (id {list.Current.Id}) is current.",
+            "create" or "create_free" or "clone" or "select" or "cycle" => $"Camera {op}: {list.Current.Name} (id {list.Current.Id}) is current.",
             "delete" => $"Deleted camera {camera.Id}; {list.Current.Name} is current.",
             "rename" => $"Camera {camera.Id} is {camera.Name}.",
             _ => $"Camera {camera.Id} is {(camera.Locked ? "locked" : "unlocked")}.",
@@ -134,6 +164,220 @@ internal sealed partial class BridgeTools
             _ => throw new ArgumentException($"Unknown property {property}."),
         };
     }
+
+    /// <summary>One free camera property set through the camera control. Why not, or null. Framework thread.</summary>
+    private static string? FreeSet(CameraControl control, string name, JsonNode? value)
+    {
+        if (control.Flight is not { } flight)
+            return CameraControl.NotFlying;
+        return name switch
+        {
+            "speed" => control.SetFreeSpeed(CameraNumberOf(value)),
+            "move2d" => control.SetMove2D(CameraFlagOf(value)),
+            "moves" => control.SetFreeMoves(CameraFlagOf(value)),
+            "position" => control.SetFreePose(flight.Pose with { Position = CameraVectorOf(value) }),
+            "look" => CameraPairOf(value) is var look ? control.SetFreePose(flight.Pose with { Yaw = look.X, Pitch = look.Y }) : null,
+            _ => throw new ArgumentException($"Unknown property '{name}'."),
+        };
+    }
+
+    /// <summary>
+    /// fly: the keys' step with a set input for a set time, on real frames (<see cref="FreeCameraKeys.Fly"/>); the pose before and after, how far
+    /// it went and how far the speed says it should have.
+    /// </summary>
+    private JsonNode FlyAction(JsonObject arguments, IReadOnlyList<CameraScan> scans)
+    {
+        var direction = arguments["direction"] switch
+        {
+            JsonValue word when word.TryGetValue<string>(out var text) => FlyDirections.TryGetValue(text, out var named)
+                ? named
+                : throw new ArgumentException($"direction: {string.Join(", ", FlyDirections.Keys)} or [forward, right, up]."),
+            JsonArray array => CameraVectorOf(array),
+            null => throw new ArgumentException($"Give the direction: {string.Join(", ", FlyDirections.Keys)} or [forward, right, up]."),
+            _ => throw new ArgumentException("direction: a name or [forward, right, up]."),
+        };
+        var seconds = Math.Clamp(CameraFloat(arguments, "seconds") ?? 1, 0, 10);
+        var speed = CameraFloat(arguments, "speed");
+        var input = new FreeInput(direction.X, direction.Y, direction.Z, Bool(arguments, "fast"), Bool(arguments, "slow"));
+        var start = OnFramework(() =>
+        {
+            if (session.CameraControl.Flight is not { } flight)
+                throw new ArgumentException("No free camera flies: camera op create_free or select one first.");
+            if (!freeKeys.Flying)
+                throw new ArgumentException("The free camera can't move now (outside GPose, the update hook off, or the camera not settable).");
+            freeKeys.TakeFinished();
+            freeKeys.Fly(input, speed, seconds);
+            return (flight.Pose, Speed: speed is { } given ? FreeCameraMotion.ClampSpeed(given) : flight.Speed);
+        });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        (double Done, int Frames)? done = null;
+        while (done == null && clock.Elapsed.TotalSeconds < seconds + 10)
+        {
+            framework.DelayTicks(1).GetAwaiter().GetResult();
+            done = OnFramework(freeKeys.TakeFinished);
+        }
+        return OnFramework(() =>
+        {
+            var flight = session.CameraControl.Flight;
+            var after = flight?.Pose;
+            // The same step from the pose before, so a diagonal held by the length limit or a locked camera expects what the step does.
+            float? expected = done is { } finished && flight != null
+                ? flight.Locked || !flight.Moves ? 0
+                : Vector3.Distance(FreeCameraMotion.Step(start.Pose, input, start.Speed, (float)finished.Done, flight.Move2D, flight.Quarters).Position, start.Pose.Position)
+                : null;
+            var node = CameraNode(scans, done == null ? "The fly didn't end in time." : "Flew.");
+            node["fly"] = new JsonObject
+            {
+                ["before"] = PoseNode(start.Pose),
+                ["after"] = after is { } pose ? PoseNode(pose) : null,
+                ["moved"] = after is { } moved ? Round(Vector3.Distance(start.Pose.Position, moved.Position)) : null,
+                ["expected"] = expected is { } far ? Round(far) : null,
+                ["locked"] = flight?.Locked,
+                ["moves"] = flight?.Moves,
+                ["speed"] = Round(start.Speed),
+                ["seconds"] = done is { } timed ? Math.Round(timed.Done, 5) : null,
+                ["frames"] = done?.Frames,
+            };
+            return (JsonNode)node;
+        });
+    }
+
+    /// <summary>turn: the game's angles moved before its next update (<see cref="FreeFlight.Nudge"/>); the pose before and after two frames.</summary>
+    private JsonNode TurnAction(JsonObject arguments, IReadOnlyList<CameraScan> scans)
+    {
+        var yaw = CameraFloat(arguments, "yaw") ?? 0;
+        var pitch = CameraFloat(arguments, "pitch") ?? 0;
+        if (!float.IsFinite(yaw) || !float.IsFinite(pitch))
+            throw new ArgumentException(CameraControl.NotFinite);
+        var before = OnFramework(() =>
+        {
+            if (session.CameraControl.Flight is not { } flight)
+                throw new ArgumentException("No free camera flies: camera op create_free or select one first.");
+            flight.Nudge(yaw, pitch);
+            return (flight.Pose, Game: session.CameraControl.Live);
+        });
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+        return OnFramework(() =>
+        {
+            var flight = session.CameraControl.Flight;
+            var now = session.CameraControl.Live;
+            var node = CameraNode(scans, $"Turned the game camera by ({Round(yaw)}, {Round(pitch)}).");
+            node["turn"] = new JsonObject
+            {
+                ["before"] = PoseNode(before.Pose),
+                ["after"] = flight != null ? PoseNode(flight.Pose) : null,
+                ["yawChange"] = flight != null ? Round(CameraMaths.Wrap(flight.Pose.Yaw - before.Pose.Yaw)) : null,
+                ["pitchChange"] = flight != null ? Round(flight.Pose.Pitch - before.Pose.Pitch) : null,
+                ["quarters"] = flight?.Quarters,
+                ["gameBefore"] = before.Game is { } was ? Pair(new Vector2(was.DirH, was.DirV)) : null,
+                ["gameAfter"] = now is { } game ? Pair(new Vector2(game.DirH, game.DirV)) : null,
+            };
+            return (JsonNode)node;
+        });
+    }
+
+    /// <summary>
+    /// probe: for some frames, the view the free camera wrote against the view matrix the game rendered (open check 7: does the up vector roll
+    /// the picture, and which way). Reads only.
+    /// </summary>
+    private JsonNode ProbeAction(JsonObject arguments, IReadOnlyList<CameraScan> scans)
+    {
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 10, 1, 300);
+        double eyeMax = 0, forwardMax = 0, upMax = 0, rollMax = 0;
+        var written = 0;
+        JsonObject? last = null;
+        for (var frame = 0; frame < frames; frame++)
+        {
+            if (frame > 0)
+                framework.DelayTicks(1).GetAwaiter().GetResult();
+            if (OnFramework(ProbeFrame) is not { } sample)
+                continue;
+            written++;
+            eyeMax = Math.Max(eyeMax, sample.Eye);
+            forwardMax = Math.Max(forwardMax, sample.Forward);
+            upMax = Math.Max(upMax, sample.Up);
+            rollMax = Math.Max(rollMax, Math.Abs(CameraMaths.Wrap(sample.Rendered - sample.Requested)));
+            last = sample.Node;
+        }
+        return OnFramework(() =>
+        {
+            var node = CameraNode(scans, written == 0 ? "No free camera view was written while probing." : $"Probed {written} of {frames} frames.");
+            node["probe"] = new JsonObject
+            {
+                ["frames"] = frames,
+                ["written"] = written,
+                ["eyeErrorMax"] = Math.Round(eyeMax, 5),
+                ["forwardErrorMax"] = Math.Round(forwardMax, 5),
+                ["upErrorMax"] = Math.Round(upMax, 5),
+                ["rollErrorMax"] = Math.Round(rollMax, 5),
+                ["last"] = last,
+            };
+            return (JsonNode)node;
+        });
+    }
+
+    /// <summary>One frame of probe: the free camera's last written view against the view matrix now; null without a flight, a write or a matrix.</summary>
+    private (double Eye, double Forward, double Up, float Requested, float Rendered, JsonObject Node)? ProbeFrame()
+    {
+        if (session.CameraControl.Flight is not { Written: { } scene } flight || GameCamera.Read() is not { } camera)
+            return null;
+        var view = camera.View;
+        if (GameCamera.Position(view) is not { } eye)
+            return null;
+        // System.Numerics' right-handed look-at: the view's third column is the eye's back, its second its up.
+        var forward = Vector3.Normalize(-new Vector3(view.M13, view.M23, view.M33));
+        var up = Vector3.Normalize(new Vector3(view.M12, view.M22, view.M32));
+        var wantForward = Vector3.Normalize(scene.LookAt - scene.Position);
+        var wantUp = Vector3.Normalize(scene.Up);
+        // Each roll against the pose's own unrolled up and right: up cos r - right sin r.
+        var pose = flight.Pose;
+        float RollOf(Vector3 vector) => MathF.Atan2(-Vector3.Dot(vector, FreeCameraMotion.Right(pose)), Vector3.Dot(vector, FreeCameraMotion.Up(pose)));
+        var requested = RollOf(wantUp);
+        var rendered = RollOf(up);
+        var eyeError = Vector3.Distance(eye, scene.Position);
+        var forwardError = MathF.Acos(Math.Clamp(Vector3.Dot(forward, wantForward), -1, 1));
+        var upError = MathF.Acos(Math.Clamp(Vector3.Dot(up, wantUp), -1, 1));
+        var node = new JsonObject
+        {
+            ["written"] = SceneNode(scene),
+            ["eye"] = Vector(eye),
+            ["forward"] = Vector(forward),
+            ["up"] = Vector(up),
+            ["eyeError"] = Round(eyeError),
+            ["forwardError"] = Round(forwardError),
+            ["upError"] = Round(upError),
+            ["requestedRoll"] = Round(requested),
+            ["renderedRoll"] = Round(rendered),
+            ["userRoll"] = Round(flight.Roll),
+            ["portrait"] = flight.Portrait,
+        };
+        return (eyeError, forwardError, upError, requested, rendered, node);
+    }
+
+    private static JsonObject PoseNode(FreePose pose) => new()
+    {
+        ["position"] = Vector(pose.Position),
+        ["yaw"] = Round(pose.Yaw),
+        ["pitch"] = Round(pose.Pitch),
+    };
+
+    private static JsonObject SceneNode(CameraScene scene) => new()
+    {
+        ["position"] = Vector(scene.Position),
+        ["lookAt"] = Vector(scene.LookAt),
+        ["up"] = Vector(scene.Up),
+    };
+
+    private static JsonObject FreeStateNode(FreeState state) => new()
+    {
+        ["pose"] = PoseNode(state.Pose),
+        ["speed"] = Round(state.Speed),
+        ["move2d"] = state.Move2D,
+        ["moves"] = state.Moves,
+    };
+
+    private static float? CameraFloat(JsonObject arguments, string name) =>
+        arguments[name] is JsonValue number && number.TryGetValue<float>(out var result) ? result : null;
 
     private static float CameraNumberOf(JsonNode? value) =>
         value is JsonValue number && number.TryGetValue<float>(out var result) ? result : throw new ArgumentException("value: give a number.");
@@ -211,8 +455,30 @@ internal sealed partial class BridgeTools
                     ["updateOn"] = hooks.UpdateOn,
                     ["collisionOn"] = hooks.CollisionOn,
                     ["orbitOn"] = hooks.OrbitOn,
+                    ["flight"] = plan.Flight != null,
                 },
             },
+            // The free camera flying the game camera (P5.4), null unless one flies.
+            ["free"] = control.Flight is { } flight ? new JsonObject
+            {
+                ["pose"] = PoseNode(flight.Pose),
+                ["speed"] = Round(flight.Speed),
+                ["move2d"] = flight.Move2D,
+                ["moves"] = flight.Moves,
+                ["roll"] = Round(flight.Roll),
+                ["portrait"] = flight.Portrait,
+                ["locked"] = flight.Locked,
+                ["flip"] = flight.Flip,
+                ["quarters"] = flight.Quarters,
+                ["held"] = Round(flight.Held),
+                ["writes"] = flight.Writes,
+                ["written"] = flight.Written is { } written ? SceneNode(written) : null,
+                ["keysRunning"] = freeKeys.Running is { } running
+                    ? new JsonObject { ["done"] = Math.Round(running.Done, 5), ["left"] = Math.Round(running.Left, 5), ["frames"] = running.Frames }
+                    : null,
+                ["keysProblem"] = freeKeys.Problem,
+                ["flightProblem"] = hooks.FlightProblem,
+            } : null,
             ["list"] = new JsonObject
             {
                 ["current"] = list.Current.Id,
@@ -314,6 +580,7 @@ internal sealed partial class BridgeTools
             ["kind"] = camera.Kind.ToString(),
             ["current"] = camera == list.Current,
             ["locked"] = camera.Locked,
+            ["free"] = camera.Kind == CameraKind.Free ? FreeStateNode(list.SavedFree(camera)) : null,
             ["setup"] = saved is { Setup: var setup } ? new JsonObject
             {
                 ["offset"] = Vector(setup.Offset),

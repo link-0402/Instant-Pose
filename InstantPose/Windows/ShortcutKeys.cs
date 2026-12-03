@@ -57,6 +57,16 @@ internal sealed partial class ShortcutKeys : IDisposable
     /// </summary>
     public void Withhold(VirtualKey key) => withheld.Add(key);
 
+    /// <summary>
+    /// Takes a key held down from the game's key state now, so the game doesn't act on it this frame (Instant Edit's <c>FreeCamera.Take</c>):
+    /// the free camera's keys, on the framework tick before the game's update reads them.
+    /// </summary>
+    public void TakeFromGame(VirtualKey key)
+    {
+        if (keys.IsVirtualKeyValid(key) && keys[key])
+            keys[key] = false;
+    }
+
     /// <summary>Whether <paramref name="binding"/> went down this frame, with exactly its modifiers held (Instant Edit's <c>Pressed(KeyBinding)</c>).</summary>
     public bool Pressed(HotkeyBinding binding) =>
         Hotkeys.Matches(binding, Ctrl, Shift, Alt) &&

@@ -173,6 +173,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The actor list's actions and the GPose target sync, once the posing core has started.</summary>
     public ActorRoster? Roster { get; set; }
 
+    /// <summary>The free camera's keys and settings, once the posing core has started.</summary>
+    public FreeCameraKeys? FreeKeys { get; set; }
+
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
@@ -267,6 +270,9 @@ internal sealed class PosingWindow : ToolWindow
         RespectCloseHotkey = !(guarded || escapeHeld);
         if (!RespectCloseHotkey)
             keys.Withhold(VirtualKey.ESCAPE);
+        // With the window in front and nothing taking text, a flying free camera's keys still move it.
+        if (ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive())
+            FreeKeys?.WindowHasKeyboard();
         Ui.TabStrip("tabs", Tabs, ref tab);
         ImGui.Spacing();
         if (tab == ActorsTab)
@@ -286,7 +292,7 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == CameraTab)
         {
             if (ImGui.BeginChild("camera", Vector2.Zero))
-                camera.Draw(editor.Session);
+                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable);
             ImGui.EndChild();
             return;
         }
@@ -2103,6 +2109,34 @@ internal sealed class PosingWindow : ToolWindow
 
     private static readonly string[] BindableNames = ["None", .. BindableKeys.Select(key => key.GetFancyName())];
 
+    /// <summary>The free camera's keys may also be Shift, Ctrl or Alt alone (its faster and slower keys), being held rather than pressed.</summary>
+    private static readonly VirtualKey[] FlightBindableKeys = [.. BindableKeys, VirtualKey.SHIFT, VirtualKey.CONTROL, VirtualKey.MENU];
+
+    private static readonly string[] FlightBindableNames = ["None", .. FlightBindableKeys.Select(key => key.GetFancyName())];
+
+    /// <summary>
+    /// The free camera's settings (p5-map section 9a): a new free camera's speed in metres a second (Brio's default speed), whether its keys move
+    /// it (Brio's movement default) and Brio's flip of the keys past 90 degrees of roll. Its keys are in the hotkey table above.
+    /// </summary>
+    private static void DrawFreeCamera(FreeCameraKeys freeKeys)
+    {
+        var speed = freeKeys.Speed;
+        Ui.Label("Speed", "A new free camera's speed, metres a second. Shift goes faster, Ctrl slower, the wheel over the game changes it while flying.");
+        ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+        // Saved once when let go.
+        ImGui.SliderFloat("##free-speed", ref speed, FreeCameraMotion.MinSpeed, FreeCameraMotion.MaxSpeed, "%.2f m/s", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp);
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            freeKeys.Speed = speed;
+        var moves = freeKeys.Moves;
+        if (ImGui.Checkbox("A new free camera moves with its keys", ref moves))
+            freeKeys.Moves = moves;
+        Ui.Tooltip("Off, its keys stay the game's until you turn movement on in the Camera tab; the mouse still turns it.");
+        var flip = freeKeys.Flip;
+        if (ImGui.Checkbox("Flip the keys past 90 degrees of roll", ref flip))
+            freeKeys.Flip = flip;
+        Ui.Tooltip("With the picture rolled more than a quarter turn either way, left and right, up and down, and the mouse's turn swap, so they move the picture as it shows (Brio's setting).");
+    }
+
     private void DrawSettings(PoseEditor editor)
     {
         if (SettingsHeld?.Invoke() == true)
@@ -2110,6 +2144,12 @@ internal sealed class PosingWindow : ToolWindow
         Ui.SectionHeader("Hotkeys", "While the posing window has the keyboard");
         DrawHotkeys(editor);
         ImGui.Spacing();
+        if (FreeKeys is { } freeKeys)
+        {
+            Ui.SectionHeader("Free camera", "Its keys are held while it flies, with the game or this window in front");
+            DrawFreeCamera(freeKeys);
+            ImGui.Spacing();
+        }
         Ui.SectionHeader("Dot offsets", "Where a bone's dot and gizmo show; the bone doesn't move");
         DrawDotOffsets(editor);
         if (Roster is { } roster)
@@ -2188,6 +2228,7 @@ internal sealed class PosingWindow : ToolWindow
                 string.Join("; ", conflicts.Select(pair => $"{Hotkeys.Name(pair.First)} and {Hotkeys.Name(pair.Second)}")));
         if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
             Ui.HintWrapped("Escape also closes popups; with bones selected it clears them and the window stays open.");
+        Ui.HintWrapped("The free camera's keys count while held with at least their boxes ticked, while it flies with the game or this window in front; Escape with the game in front leaves it.");
         if (!ImGui.BeginTable("hotkeys", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
             return;
         var scale = Theme.Current.Metrics.Scale;
@@ -2214,10 +2255,11 @@ internal sealed class PosingWindow : ToolWindow
                 next = next with { Alt = alt };
             Ui.Tooltip("Alt");
             ImGui.TableNextColumn();
-            var index = binding.IsBound ? Array.IndexOf(BindableKeys, (VirtualKey)binding.Key) + 1 : 0;
+            var (bindable, names) = Hotkeys.IsFlight(action) ? (FlightBindableKeys, FlightBindableNames) : (BindableKeys, BindableNames);
+            var index = binding.IsBound ? Array.IndexOf(bindable, (VirtualKey)binding.Key) + 1 : 0;
             ImGui.SetNextItemWidth(110 * scale);
-            if (Ui.Combo("##key", ref index, BindableNames))
-                next = index <= 0 ? HotkeyBinding.None : next with { Key = (int)BindableKeys[index - 1] };
+            if (Ui.Combo("##key", ref index, names))
+                next = index <= 0 ? HotkeyBinding.None : next with { Key = (int)bindable[index - 1] };
             ImGui.TableNextColumn();
             if (Ui.IconButton("default", FontAwesomeIcon.Undo, $"Back to the default ({Hotkeys.Describe(Hotkeys.Defaults.GetValueOrDefault(action) ?? HotkeyBinding.None, KeyName)})"))
                 next = Hotkeys.Defaults.GetValueOrDefault(action) ?? HotkeyBinding.None;

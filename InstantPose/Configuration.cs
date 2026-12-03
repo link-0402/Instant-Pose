@@ -96,4 +96,13 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The props placed last, newest first, as packed model ids, at most <see cref="Game.PropCatalog.MaxRecents"/> (Brio's recently spawned).</summary>
     public List<ulong> PropRecents { get; set; } = [];
+
+    /// <summary>A new free camera's speed, metres a second (Brio's <c>DefaultFreeCameraMovementSpeed</c>, here in Instant Edit's units and default).</summary>
+    public float FreeCameraSpeed { get; set; } = Game.FreeCameraMotion.DefaultSpeed;
+
+    /// <summary>Whether a new free camera's keys move it (Brio's <c>FreeCameraHasMovementEnabledByDefault</c>, on by default).</summary>
+    public bool FreeCameraMoves { get; set; } = true;
+
+    /// <summary>Whether the free camera's keys and turn flip with its roll past 90 degrees (Brio's <c>FlipKeyBindsPastNinety</c>, off by default).</summary>
+    public bool FreeCameraFlipKeys { get; set; }
 }

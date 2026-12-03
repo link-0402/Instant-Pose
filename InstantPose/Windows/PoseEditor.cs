@@ -1222,7 +1222,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             case HotkeyAction.CameraPrevious:
                 return session.Cameras.Cycle(action == HotkeyAction.CameraNext ? 1 : -1) ?? $"Camera {session.Cameras.Current.Name}.";
             default:
-                return "Unknown action.";
+                return Hotkeys.IsFlight(action) ? "A free camera key is held while it flies, not pressed (instantpose_camera fly runs its step)." : "Unknown action.";
         }
     }
 

@@ -20,7 +20,9 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// address; its detour counts the calls for the active camera apart from the other cameras sharing the table (the vault: index 0 and 3). For
 /// the plan's camera while it is the active one, it holds the lifted pitch limits before the game's update (as Instant Edit's free camera sets
 /// its limits) and puts the camera at the offset or fixed position after it (Ktisis's <c>EditorCamera.WritePosition</c>, Brio's
-/// <c>CameraService.CameraUpdateDetour</c>, which never checks the camera it is given).</item>
+/// <c>CameraService.CameraUpdateDetour</c>, which never checks the camera it is given). With a free camera in the plan, its
+/// <see cref="FreeFlight.Before"/> and <see cref="FreeFlight.After"/> run around the game's update instead (Instant Edit's
+/// <c>FreeCamera.Detour</c>), each checking the camera again.</item>
 /// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
 /// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
 /// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
@@ -71,6 +73,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private delegate nint CollisionDelegate(ClientCamera* camera, Vector3* a2, Vector3* a3, float distance, nint a5, float a6);
 
     private readonly HookFactory hooks;
+    private readonly ICameraGame game;
     private readonly Func<ActorId, nint> resolve;
     private readonly IPluginLog log;
     private readonly SignatureScan sceneViewScan;
@@ -89,10 +92,12 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     // Swapped whole by Apply; the detours read it once per call.
     private volatile CameraPlan plan = CameraPlan.None;
 
+    /// <param name="game">The game camera's fields and scene view, which a free camera reads and writes in the update detour.</param>
     /// <param name="resolve">The tracked actor's address while it is still at its index and address, else 0 (<c>ActorTracker.Resolve</c>). Framework thread.</param>
-    public CameraHooks(HookFactory hooks, Func<ActorId, nint> resolve, IPluginLog log)
+    public CameraHooks(HookFactory hooks, ICameraGame game, Func<ActorId, nint> resolve, IPluginLog log)
     {
         this.hooks = hooks;
+        this.game = game;
         this.resolve = resolve;
         this.log = log;
         sceneViewScan = hooks.Scan(SceneViewSignature);
@@ -142,6 +147,13 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     public bool CollisionOn => collisionHook?.IsEnabled == true;
 
     public bool OrbitOn => orbitHook?.IsEnabled == true;
+
+    /// <summary>Why a free camera can't fly: the update hook unavailable, not made yet, or made at another update than the active camera's.</summary>
+    public string? FlightProblem =>
+        UpdateHook.State == HookState.Unavailable ? $"The camera's update hook is unavailable ({UpdateHook.Reason}): a free camera can't fly."
+        : updateHook == null || updateHook.IsDisposed ? "The camera's update hook isn't made yet: a free camera can't fly."
+        : CameraState.ActiveUpdate() != HookedUpdate ? "The active camera's update isn't the one hooked: a free camera can't fly."
+        : null;
 
     /// <summary>
     /// Makes the update hook from the active camera's vf 3 and the orbit hook from its vf 18 the first time there is one, each on at once if
@@ -232,6 +244,8 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
                 ((ClientCamera*)camera)->DirVMin = pitch.X;
                 ((ClientCamera*)camera)->DirVMax = pitch.Y;
             }
+            if (ours)
+                current.Flight?.Before(game, (nint)camera);
         }
         catch (Exception error)
         {
@@ -253,6 +267,8 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
                 scene.Object.Position = position;
                 scene.LookAtVector = lookAt;
             }
+            if (ours)
+                current.Flight?.After(game, (nint)camera);
         }
         catch (Exception error)
         {

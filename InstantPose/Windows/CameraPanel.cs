@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using InstantPose.Game;
 using LinkUi;
@@ -16,7 +17,8 @@ namespace InstantPose.Windows;
 /// target (Ktisis's <c>DrawOrbitTarget</c>, here a pick of the tracked actors). Each row has its reset, and Reset all puts the camera back as
 /// GPose began with it. The values are the game's, read every frame, so the game's own turns and zoom show; a drag writes each frame it changes.
 /// An edit on the default camera makes a new camera from the view and lands there; a locked camera shows its values and takes no edit. Not a pose edit: no undo step. Everything goes back when GPose ends,
-/// and the saved cameras go with it.
+/// and the saved cameras go with it. A free camera (Brio's free camera editor, <c>CameraEditor.cs</c> lines 26 to 229: position, speed, Move2D,
+/// movement, FoV, roll, portrait) shows that it flies, its keys, and its own rows in place of the game camera's.
 /// </summary>
 internal sealed class CameraPanel
 {
@@ -27,7 +29,7 @@ internal sealed class CameraPanel
     private int renaming = -1;
     private string renameText = string.Empty;
 
-    public void Draw(PoseSession session)
+    public void Draw(PoseSession session, FreeCameraKeys? freeKeys, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -35,17 +37,24 @@ internal sealed class CameraPanel
             return;
         }
         var list = session.Cameras;
-        DrawList(list);
+        DrawList(list, freeKeys);
         if (list.Note is { } note)
             Ui.Banner("camera-note", Severity.Info, note);
         if (problem != null)
             Ui.Banner("camera-problem", Severity.Warning, problem);
+        if (freeKeys?.Problem is { } leave)
+            Ui.Banner("camera-leave", Severity.Warning, leave);
 
         var control = session.CameraControl;
         // Null while the camera can't be set (no baseline yet, another camera active): the problem says why. Read after the list's clicks.
         if (control.Live is not { } live)
         {
             Ui.Banner("camera-blocked", Severity.Warning, control.Problem ?? CameraControl.Unreadable);
+            return;
+        }
+        if (control.Flight is { } flight)
+        {
+            DrawFree(session, list, control, flight, live, freeKeys, hotkeys);
             return;
         }
         var setup = control.Setup;
@@ -131,15 +140,91 @@ internal sealed class CameraPanel
     }
 
     /// <summary>
-    /// The camera list: Add (from the view now), previous and next, then a row per camera, the default first; a click switches to it. Each
-    /// saved camera locks, clones, renames and deletes.
+    /// A free camera's rows: that it flies and on which keys, then its position and look, speed, Move2D and movement, and its FoV offset, roll and
+    /// portrait; Reset all puts those three back.
     /// </summary>
-    private void DrawList(CameraList list)
+    private void DrawFree(PoseSession session, CameraList list, CameraControl control, FreeFlight flight, CameraValues live, FreeCameraKeys? freeKeys,
+        IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
+    {
+        var refusal = list.EditRefusal;
+        Ui.SectionHeader(list.Current.Name, list.Current.Locked ? "Free camera, locked" : "Free camera");
+        if (refusal != null)
+            Ui.HintWrapped(refusal);
+        string Key(HotkeyAction action) => Hotkeys.Describe(Hotkeys.Of(hotkeys, action), key => ((VirtualKey)key).GetFancyName());
+        if (session.CameraHooks.FlightProblem is { } blocked)
+            Ui.Banner("camera-free-hook", Severity.Warning, blocked);
+        else if (freeKeys?.Flying == true)
+            Ui.Banner("camera-flying", Severity.Info,
+                $"Flying. {(flight.Moves && !flight.Locked ? $"{Key(HotkeyAction.FreeForward)} {Key(HotkeyAction.FreeLeft)} {Key(HotkeyAction.FreeBack)} {Key(HotkeyAction.FreeRight)} move, " +
+                    $"{Key(HotkeyAction.FreeUp)} or {Key(HotkeyAction.FreeUpAlternate)} up, {Key(HotkeyAction.FreeDown)} down, {Key(HotkeyAction.FreeFaster)} faster, " +
+                    $"{Key(HotkeyAction.FreeSlower)} slower, the wheel sets the speed. " : "The keys don't move it. ")}" +
+                $"{(flight.Locked ? "Locked, it doesn't turn either. " : "Turn it with the game's camera (drag over the game). ")}Escape with the game in front leaves it.");
+        else
+            Ui.Banner("camera-free-off", Severity.Warning, "The camera's update hook is off: the free camera doesn't fly.");
+        if (Ui.IconTextButton(FontAwesomeIcon.SignOutAlt, "Leave", "Back to the camera before (Escape with the game in front does the same)."))
+            problem = list.Leave();
+        ImGui.SameLine();
+        using var disabled = Ui.Disabled(refusal != null);
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all", "Puts the FoV, roll and portrait back; the free camera stays where it is."))
+            problem = list.Edit(camera => camera.ResetAll(), reset: true);
+
+        Ui.SectionHeader("Free camera");
+        var pose = flight.Pose;
+        var position = pose.Position;
+        Ui.Label("Position", "Where it is in the world, metres along X, Y and Z.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.DragFloat3("##free-position", ref position, .01f, 0, 0, "%.3f"))
+            Edit(list, camera => camera.SetFreePose(pose with { Position = position }));
+        var look = new Vector2(pose.Yaw, pose.Pitch) * Degrees;
+        Ui.Label("Look", "Which way it looks, in degrees: turn about up (yaw) and up or down (pitch, short of straight up or down).");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.DragFloat2("##free-look", ref look, .25f, 0, 0, "%.1f°"))
+            Edit(list, camera => camera.SetFreePose(pose with { Yaw = look.X / Degrees, Pitch = look.Y / Degrees }));
+        var speed = flight.Speed;
+        Ui.Label("Speed", $"Metres a second; {Key(HotkeyAction.FreeFaster)} goes {FreeCameraMotion.FastFactor:0.#} times faster, {Key(HotkeyAction.FreeSlower)} {1 / FreeCameraMotion.SlowFactor:0.#} times slower.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##free-speed", ref speed, FreeCameraMotion.MinSpeed, FreeCameraMotion.MaxSpeed, "%.2f m/s", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
+            Edit(list, camera => camera.SetFreeSpeed(speed));
+        var move2D = flight.Move2D;
+        if (ImGui.Checkbox("Move2D##free-move2d", ref move2D))
+            Edit(list, camera => camera.SetMove2D(move2D));
+        Ui.Tooltip("Forward and back keep level, whatever way it looks up or down.");
+        ImGui.SameLine();
+        var moves = flight.Moves;
+        if (ImGui.Checkbox("Keys move it##free-moves", ref moves))
+            Edit(list, camera => camera.SetFreeMoves(moves));
+        Ui.Tooltip("Off, its keys stay the game's; the game's camera still turns it.");
+
+        Ui.SectionHeader("View");
+        var (zoomMin, zoomMax) = CameraMaths.ZoomRange(live.FoV);
+        var zoom = live.Zoom * Degrees;
+        if (Row("FoV", $"Degrees added to the camera's field of view ({live.FoV * Degrees:0.#}° by the game).", CameraProperty.Zoom, list, control,
+                () => ImGui.SliderFloat("##camera-zoom", ref zoom, zoomMin * Degrees, zoomMax * Degrees, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
+            Edit(list, camera => camera.SetZoom(zoom / Degrees));
+        var roll = flight.Roll * Degrees;
+        if (Row("Roll", "Tilts the picture about the view, in degrees.", CameraProperty.Roll, list, control,
+                () => ImGui.SliderFloat("##camera-roll", ref roll, -180, 180, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
+            Edit(list, camera => camera.SetRoll(roll / Degrees));
+        var portrait = control.Setup.Portrait;
+        if (ImGui.Checkbox("Portrait##camera-portrait", ref portrait))
+            Edit(list, camera => camera.SetPortrait(portrait));
+        Ui.Tooltip("Turns the picture a quarter turn, for a tall shot; the keys and the turn follow it.");
+    }
+
+    /// <summary>
+    /// The camera list: Add (from the view now), Add free camera, previous and next, then a row per camera, the default first; a click switches
+    /// to it. Each saved camera locks, clones, renames and deletes.
+    /// </summary>
+    private void DrawList(CameraList list, FreeCameraKeys? freeKeys)
     {
         Ui.SectionHeader("Cameras", "The default camera is the game's own");
-        if (Ui.PrimaryButton("Add camera", FontAwesomeIcon.Plus))
+        var flying = list.Current.Kind == CameraKind.Free;
+        if (Ui.PrimaryButton("Add camera", FontAwesomeIcon.Plus, enabled: !flying))
             problem = list.Create();
-        Ui.Tooltip("A new camera from the view now: angle, pan, distance, FoV, roll and portrait. It becomes the current one.");
+        Ui.Tooltip(flying ? CameraList.FlyingRefused : "A new camera from the view now: angle, pan, distance, FoV, roll and portrait. It becomes the current one.");
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Plane, "Add free camera", "A free camera where the view is now, with its FoV, roll and portrait. It becomes the current one and flies."))
+            problem = list.CreateFree(freeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, freeKeys?.Moves ?? true);
         ImGui.SameLine();
         if (Ui.IconButton("camera-previous", FontAwesomeIcon.ChevronLeft, "The camera before (a key in Settings, [ by default).", list.Cameras.Count > 1))
             problem = list.Cycle(-1);
@@ -159,7 +244,7 @@ internal sealed class CameraPanel
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             var saved = camera.Kind != CameraKind.Default;
-            if (ImGui.Selectable($"{camera.Name}{(camera.Locked ? " (locked)" : string.Empty)}##camera-row", camera == list.Current))
+            if (ImGui.Selectable($"{camera.Name}{(camera.Kind == CameraKind.Free ? " (free)" : string.Empty)}{(camera.Locked ? " (locked)" : string.Empty)}##camera-row", camera == list.Current))
                 problem = list.Select(camera.Id);
             Ui.Tooltip(saved ? "Click to switch to it." : "The game's own camera, as GPose began with it. Click to switch to it.");
             ImGui.TableNextColumn();

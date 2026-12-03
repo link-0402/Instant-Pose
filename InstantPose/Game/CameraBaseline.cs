@@ -33,7 +33,10 @@ internal readonly record struct CameraValues(
     float DirH, float DirV, float DirVMin, float DirVMax,
     float Zoom, Vector2 Pan, float Roll, Vector2 Collide);
 
-/// <summary>The game's camera as the baseline needs it (<c>CameraState</c>). Framework thread only.</summary>
+/// <summary>The scene camera's view as the game's update leaves it: position, look-at and up (<c>SceneCamera</c>'s <c>Vector_1</c>).</summary>
+internal readonly record struct CameraScene(Vector3 Position, Vector3 LookAt, Vector3 Up);
+
+/// <summary>The game's camera as the baseline, the camera control and the free camera need it (<c>CameraState</c>). Framework thread only.</summary>
 internal interface ICameraGame
 {
     /// <summary>The active camera's address, or 0 without one.</summary>
@@ -44,6 +47,18 @@ internal interface ICameraGame
 
     /// <summary>Writes only <paramref name="fields"/> of <paramref name="values"/> into the camera.</summary>
     void Write(nint camera, CameraValues values, CameraFields fields);
+
+    /// <summary>The camera's scene view, or null for no camera.</summary>
+    CameraScene? ReadScene(nint camera);
+
+    /// <summary>Writes the camera's scene position, look-at and up.</summary>
+    void WriteScene(nint camera, CameraScene scene);
+
+    /// <summary>The camera's zoom mode (first or third person) as a number; 0 for no camera.</summary>
+    int ZoomMode(nint camera);
+
+    /// <summary>Where the camera's view matrix puts the eye (the view's inverse), or null.</summary>
+    Vector3? Eye(nint camera);
 }
 
 /// <summary>

@@ -90,6 +90,37 @@ internal sealed unsafe class CameraState : ICameraGame
             layout->Collide = values.Collide;
     }
 
+    public CameraScene? ReadScene(nint camera)
+    {
+        if (camera == 0)
+            return null;
+        ref var scene = ref ((ClientCamera*)camera)->CameraBase.SceneCamera;
+        return new CameraScene(scene.Object.Position, scene.LookAtVector, scene.Vector_1);
+    }
+
+    /// <summary>The free camera's write (Instant Edit's <c>FreeCamera.SetView</c>): position, look-at and up, after the game's update.</summary>
+    public void WriteScene(nint camera, CameraScene view)
+    {
+        if (camera == 0)
+            return;
+        ref var scene = ref ((ClientCamera*)camera)->CameraBase.SceneCamera;
+        scene.Object.Position = view.Position;
+        scene.LookAtVector = view.LookAt;
+        scene.Vector_1 = view.Up;
+    }
+
+    public int ZoomMode(nint camera) => camera == 0 ? 0 : (int)((ClientCamera*)camera)->ZoomMode;
+
+    public Vector3? Eye(nint camera)
+    {
+        if (camera == 0)
+            return null;
+        Matrix4x4 view = ((ClientCamera*)camera)->CameraBase.SceneCamera.ViewMatrix;
+        // The game keeps something else in the last element (GameCamera.Read).
+        view.M44 = 1;
+        return Matrix4x4.Invert(view, out var inverse) ? inverse.Translation : null;
+    }
+
     /// <summary>
     /// The camera's scene position and look-at (<c>SceneCamera.Object.Position</c> and <c>LookAtVector</c>, which Brio's and Ktisis's update
     /// detours move): with an offset or a fixed position, as the update hook left them. Null for no camera.

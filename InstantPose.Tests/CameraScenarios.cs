@@ -66,6 +66,30 @@ internal static class CameraScenarios
 
         /// <summary>A camera feature, or the game, changes the camera.</summary>
         public void Change(nint camera, Func<CameraValues, CameraValues> change) => Cameras[camera] = change(Cameras[camera]);
+
+        /// <summary>Each camera's scene view (the game's own unless written), the scene writes, the zoom modes and the view matrices' eyes.</summary>
+        public readonly Dictionary<nint, CameraScene> Scenes = new()
+        {
+            [GPoseCamera] = new CameraScene(new Vector3(0, 1.6f, -6), new Vector3(0, 1.6f, 0), Vector3.UnitY),
+            [OtherCamera] = new CameraScene(new Vector3(5, 2, 5), new Vector3(0, 2, 0), Vector3.UnitY),
+        };
+
+        public readonly List<(nint Camera, CameraScene Scene)> SceneWrites = [];
+        public readonly Dictionary<nint, int> ZoomModes = [];
+        public readonly Dictionary<nint, Vector3> Eyes = [];
+
+        public CameraScene? ReadScene(nint camera) => Scenes.TryGetValue(camera, out var scene) ? scene : null;
+
+        public void WriteScene(nint camera, CameraScene scene)
+        {
+            SceneWrites.Add((camera, scene));
+            Scenes[camera] = scene;
+        }
+
+        public int ZoomMode(nint camera) => ZoomModes.GetValueOrDefault(camera);
+
+        /// <summary>The eye set for the camera, else its scene position (no roll, no offset: the matrix's eye is where the scene puts it).</summary>
+        public Vector3? Eye(nint camera) => Eyes.TryGetValue(camera, out var eye) ? eye : Scenes.TryGetValue(camera, out var scene) ? scene.Position : null;
     }
 
     private static (FakeGame Game, CameraBaseline Baseline, List<string> Warnings) Fixture()

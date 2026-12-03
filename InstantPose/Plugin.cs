@@ -47,6 +47,7 @@ public sealed class Plugin : IDalamudPlugin
     private ImportPreview? import;
     private PoseAutoSaver? autoSaver;
     private ActorRoster? roster;
+    private FreeCameraKeys? freeKeys;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
@@ -100,6 +101,8 @@ public sealed class Plugin : IDalamudPlugin
         stop.Cancel();
         bridgeTools?.Dispose();
         StopActorRemoved();
+        if (freeKeys != null)
+            framework.Update -= freeKeys.Tick;
         if (roster != null)
             framework.Update -= roster.Tick;
         roster?.Dispose();
@@ -141,10 +144,13 @@ public sealed class Plugin : IDalamudPlugin
             roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => posingWindow.IsOpen,
                 new CompanionCatalog(data, strings, log), log);
             framework.Update += roster.Tick;
+            freeKeys = new FreeCameraKeys(session, editor, configuration, settings.Save, keys);
+            framework.Update += freeKeys.Tick;
+            posingWindow.FreeKeys = freeKeys;
             posingWindow.Props = new PropPanel(configuration, settings.Save, posingWindow.CloseOnEscape);
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, settings);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, settings);
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
             detailsWindow.Import = import;
@@ -166,7 +172,11 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.AutoSaver = null;
             posingWindow.Roster = null;
             posingWindow.Props = null;
+            posingWindow.FreeKeys = null;
             StopActorRemoved();
+            if (freeKeys != null)
+                framework.Update -= freeKeys.Tick;
+            freeKeys = null;
             if (roster != null)
                 framework.Update -= roster.Tick;
             roster?.Dispose();

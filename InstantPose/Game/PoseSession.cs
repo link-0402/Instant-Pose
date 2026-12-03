@@ -9,7 +9,7 @@ namespace InstantPose.Game;
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
 /// baseline, hooks, properties and camera list, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
-/// ends and on dispose, first, the saved cameras are forgotten and the camera settings dropped with their hooks let go, then the fields a camera feature changed are put back. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// ends and on dispose, first, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -56,7 +56,7 @@ internal sealed class PoseSession : IDisposable
             PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
             Props = new PropSpawns(PropGame, message => log.Warning(message));
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
-            CameraHooks = new CameraHooks(hooks, Tracker.Resolve, log);
+            CameraHooks = new CameraHooks(hooks, CameraState, Tracker.Resolve, log);
             CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks);
             Cameras = new CameraList(CameraControl);
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
