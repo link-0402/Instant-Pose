@@ -14,7 +14,7 @@ namespace InstantPose.Testing;
 /// and cycle; each replies two frames later. A free camera (P5.4) adds create_free, its own properties, fly (the keys' step with a set input on
 /// real frames), turn (the game's angles moved as its mouse moves them) and probe (the view written against the view rendered, open check 7).
 /// P5.5 adds the camera's own undo and redo (each set and reset is one step) and the presets, whose changes go only to the store's unsaved copy,
-/// never the file.
+/// never the file. P5.6 adds xcp, the .xcp cutscene camera: load, play, pause, stop, seek, and sample (the keyframes at a time, no playback).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -153,6 +153,8 @@ internal sealed partial class BridgeTools
                     ? throw new ArgumentException(why)
                     : CameraPresetsNode($"Deleted the preset {name} (not from the file)."));
             }
+            case "xcp":
+                return XcpAction(arguments, scans);
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -459,6 +461,150 @@ internal sealed partial class BridgeTools
         return (eyeError, forwardError, upError, requested, rendered, node);
     }
 
+    /// <summary>
+    /// xcp: the cutscene camera's load, play, pause, stop and seek through the same calls the Camera tab uses (replying as get two frames later),
+    /// and sample, the keyframes at a time with no playback. loop, scale, offset, fov and base are applied first.
+    /// </summary>
+    private JsonNode XcpAction(JsonObject arguments, IReadOnlyList<CameraScan> scans)
+    {
+        var op = String(arguments, "op") ?? throw new ArgumentException("Give the op: load, play, pause, stop, seek or sample.");
+        var path = op == "load" ? String(arguments, "path") ?? throw new ArgumentException("load: give the path of an .xcp file.") : null;
+        var message = OnFramework(() =>
+        {
+            XcpOptions(arguments);
+            var player = session.Cutscene;
+            switch (op)
+            {
+                case "load":
+                    // The same load as the tab's; the folder isn't remembered.
+                    return cutscene.Load(path!, remember: false) is { } refused ? throw new ArgumentException(refused)
+                        : $"Loaded {player.FileName}: {player.Path!.Keys.Count} keyframes, {Math.Round(player.Path.Duration, 5)} s.";
+                case "play":
+                    return cutscene.Play() is { } notPlayed ? throw new ArgumentException(notPlayed) : "Playing.";
+                case "pause":
+                    return cutscene.Pause() is { } notPaused ? throw new ArgumentException(notPaused) : "Paused.";
+                case "stop":
+                    cutscene.Stop();
+                    return "Stopped.";
+                case "seek":
+                    var time = CameraFloat(arguments, "time") ?? throw new ArgumentException("seek: give the time in seconds.");
+                    return cutscene.Seek(time) is { } notSought ? throw new ArgumentException(notSought) : $"At {Round((float)player.Time)} s.";
+                case "sample":
+                    return null;
+                default:
+                    throw new ArgumentException($"Unknown op '{op}': load, play, pause, stop, seek or sample.");
+            }
+        });
+        if (op == "sample")
+            return OnFramework(() => XcpSample(arguments));
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+        return OnFramework(() => (JsonNode)CameraNode(scans, message));
+    }
+
+    /// <summary>xcp's loop, scale, offset, fov and base, each only when given. A refusal throws. Framework thread.</summary>
+    private void XcpOptions(JsonObject arguments)
+    {
+        var settings = session.Cutscene.Settings;
+        if (arguments["loop"] is JsonValue loop && loop.TryGetValue<bool>(out var looped))
+            settings = settings with { Loop = looped };
+        if (arguments["fov"] is JsonValue fov && fov.TryGetValue<bool>(out var withFoV))
+            settings = settings with { FoV = withFoV };
+        if (arguments.ContainsKey("scale"))
+            settings = settings with { Scale = arguments["scale"] is JsonValue one ? new Vector3(CameraNumberOf(one)) : CameraVectorOf(arguments["scale"]) };
+        if (arguments.ContainsKey("offset"))
+            settings = settings with { Offset = CameraVectorOf(arguments["offset"]) };
+        if (session.Cutscene.SetSettings(settings) is { } why)
+            throw new ArgumentException(why);
+        if (arguments.ContainsKey("base"))
+            cutscene.BaseActor = arguments["base"] is null ? null
+                : session.Tracker.Find((int)CameraNumberOf(arguments["base"])) is { } actor ? new ActorId(actor.ObjectIndex, actor.Address)
+                : throw new ArgumentException($"No tracked actor at index {arguments["base"]}.");
+    }
+
+    /// <summary>sample: the keyframes at a time with no playback, placed on the playback's base (else the base actor's now). Framework thread.</summary>
+    private JsonObject XcpSample(JsonObject arguments)
+    {
+        var player = session.Cutscene;
+        if (player.Path is not { } path)
+            throw new ArgumentException(CutscenePlayer.NoFile);
+        var asked = CameraFloat(arguments, "time") ?? 0;
+        var time = CutsceneMaths.Wrap(asked, path.Duration, player.Settings.Loop);
+        var (index, blend) = CutsceneMaths.Frame(path, time);
+        var key = CutsceneMaths.Sample(path, time);
+        var origin = player.Base ?? cutscene.Base().Base;
+        var node = new JsonObject
+        {
+            ["time"] = Math.Round(time, 5),
+            ["index"] = index,
+            ["blend"] = Round(blend),
+            ["raw"] = new JsonObject { ["position"] = Vector(key.Position), ["rotation"] = QuaternionNode(key.Rotation), ["fov"] = Round(key.FoV) },
+            ["settings"] = XcpSettingsNode(player.Settings),
+            ["base"] = origin is { } placed ? XcpBaseNode(placed) : null,
+        };
+        if (origin is { } at)
+        {
+            var (position, rotation) = CutsceneMaths.Place(key, player.Settings, at);
+            node["placed"] = new JsonObject { ["position"] = Vector(position), ["rotation"] = QuaternionNode(rotation) };
+            node["view"] = MatrixNode(CutsceneMaths.View(position, rotation));
+        }
+        if (session.CameraControl.Live is { } live)
+        {
+            var (min, max) = CameraMaths.ZoomRange(live.FoV);
+            node["zoom"] = player.Settings.FoV ? Round(CameraMaths.Clamp(CutsceneMaths.Zoom(key.FoV, live.FoV), min, max)) : null;
+        }
+        return node;
+    }
+
+    /// <summary>get's cutscene: the file, the playback, its settings and base, and the view handed over against the view shown. Framework thread.</summary>
+    private JsonObject CutsceneNode()
+    {
+        var player = session.Cutscene;
+        var hooks = session.CameraHooks;
+        var view = player.View;
+        return new JsonObject
+        {
+            ["file"] = player.FileName,
+            ["path"] = cutscene.FilePath,
+            ["keyframes"] = player.Path?.Keys.Count,
+            ["duration"] = player.Path is { } path ? Math.Round(path.Duration, 5) : null,
+            ["state"] = player.State.ToString(),
+            ["time"] = Math.Round(player.Time, 5),
+            ["frame"] = player.Frame?.Index,
+            ["blend"] = player.Frame is { } frame ? Round(frame.Blend) : null,
+            ["settings"] = XcpSettingsNode(player.Settings),
+            ["base"] = player.Base is { } origin ? XcpBaseNode(origin) : null,
+            ["baseActor"] = cutscene.BaseActor?.ObjectIndex,
+            ["note"] = player.Note,
+            ["problem"] = cutscene.Problem,
+            ["cutsceneProblem"] = hooks.CutsceneProblem,
+            ["hideWindows"] = cutscene.HideWindows,
+            ["hiding"] = cutscene.Hiding,
+            ["sceneViewOn"] = hooks.SceneViewOn,
+            ["matrixLoad"] = hooks.MatrixLoadScan.Offset is { } load ? Hex(load) : null,
+            ["matrixLoadProblem"] = hooks.MatrixLoadProblem,
+            ["writes"] = view?.Writes,
+            ["published"] = view?.Frame is { } published ? MatrixNode(published.View) : null,
+            ["publishedTime"] = view?.Frame is { } at ? Math.Round(at.Time, 5) : null,
+            ["rendered"] = GameCamera.Read() is { } camera ? MatrixNode(camera.View) : null,
+        };
+    }
+
+    private static JsonObject XcpSettingsNode(CutsceneSettings settings) => new()
+    {
+        ["scale"] = Vector(settings.Scale),
+        ["offset"] = Vector(settings.Offset),
+        ["loop"] = settings.Loop,
+        ["fov"] = settings.FoV,
+    };
+
+    private static JsonObject XcpBaseNode(CutsceneBase origin) => new()
+    {
+        ["position"] = Vector(origin.Position),
+        ["rotation"] = QuaternionNode(origin.Rotation),
+    };
+
+    private static JsonArray QuaternionNode(Quaternion value) => new(Round(value.X), Round(value.Y), Round(value.Z), Round(value.W));
+
     private static JsonObject PoseNode(FreePose pose) => new()
     {
         ["position"] = Vector(pose.Position),
@@ -561,6 +707,8 @@ internal sealed partial class BridgeTools
                     ["collisionOn"] = hooks.CollisionOn,
                     ["orbitOn"] = hooks.OrbitOn,
                     ["flight"] = plan.Flight != null,
+                    ["needsSceneView"] = plan.NeedsSceneView,
+                    ["sceneViewOn"] = hooks.SceneViewOn,
                 },
             },
             // The free camera flying the game camera (P5.4), null unless one flies.
@@ -584,6 +732,8 @@ internal sealed partial class BridgeTools
                 ["keysProblem"] = freeKeys.Problem,
                 ["flightProblem"] = hooks.FlightProblem,
             } : null,
+            // The .xcp cutscene camera (P5.6).
+            ["cutscene"] = CutsceneNode(),
             ["list"] = new JsonObject
             {
                 ["current"] = list.Current.Id,

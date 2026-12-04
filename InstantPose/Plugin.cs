@@ -48,6 +48,7 @@ public sealed class Plugin : IDalamudPlugin
     private PoseAutoSaver? autoSaver;
     private ActorRoster? roster;
     private FreeCameraKeys? freeKeys;
+    private CutsceneKeys? cutsceneKeys;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
@@ -84,7 +85,7 @@ public sealed class Plugin : IDalamudPlugin
         browserWindow = new PoseBrowserWindow(configuration, settings.Save, library, textures, posingWindow, detailsWindow);
         windowSystem.AddWindow(browserWindow);
         posingWindow.Library = browserWindow;
-        host.Draw += windowSystem.Draw;
+        host.Draw += DrawWindows;
         togglePosing = posingWindow.Toggle;
         pluginInterface.UiBuilder.OpenMainUi += togglePosing;
         // Posing happens in GPose, where Dalamud hides plugin windows unless told not to.
@@ -101,6 +102,8 @@ public sealed class Plugin : IDalamudPlugin
         stop.Cancel();
         bridgeTools?.Dispose();
         StopActorRemoved();
+        if (cutsceneKeys != null)
+            framework.Update -= cutsceneKeys.Tick;
         if (freeKeys != null)
             framework.Update -= freeKeys.Tick;
         if (roster != null)
@@ -118,7 +121,7 @@ public sealed class Plugin : IDalamudPlugin
         keys.Dispose();
         commands.RemoveHandler(Command);
         pluginInterface.UiBuilder.OpenMainUi -= togglePosing;
-        host.Draw -= windowSystem.Draw;
+        host.Draw -= DrawWindows;
         windowSystem.RemoveAllWindows();
         host.Dispose();
     }
@@ -148,10 +151,14 @@ public sealed class Plugin : IDalamudPlugin
             freeKeys = new FreeCameraKeys(session, editor, configuration, settings.Save, keys);
             framework.Update += freeKeys.Tick;
             posingWindow.FreeKeys = freeKeys;
+            cutsceneKeys = new CutsceneKeys(session, editor, roster, configuration, settings.Save, keys);
+            framework.Update += cutsceneKeys.Tick;
+            posingWindow.Cutscene = cutsceneKeys;
+            editor.Cutscene = cutsceneKeys;
             posingWindow.Props = new PropPanel(configuration, settings.Save, posingWindow.CloseOnEscape);
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, settings);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings);
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
             detailsWindow.Import = import;
@@ -174,7 +181,11 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Roster = null;
             posingWindow.Props = null;
             posingWindow.FreeKeys = null;
+            posingWindow.Cutscene = null;
             StopActorRemoved();
+            if (cutsceneKeys != null)
+                framework.Update -= cutsceneKeys.Tick;
+            cutsceneKeys = null;
             if (freeKeys != null)
                 framework.Update -= freeKeys.Tick;
             freeKeys = null;
@@ -207,6 +218,13 @@ public sealed class Plugin : IDalamudPlugin
             session.Tracker.ActorRemoved -= import.ActorRemoved;
         if (autoSaver != null)
             session.Tracker.ActorRemoved -= autoSaver.ActorRemoved;
+    }
+
+    /// <summary>The windows, not drawn while a cutscene plays with its hide setting on, so every way it ends shows them again.</summary>
+    private void DrawWindows()
+    {
+        if (cutsceneKeys?.Hiding != true)
+            windowSystem.Draw();
     }
 
     private void OnCommand(string command, string args) => posingWindow.Toggle();

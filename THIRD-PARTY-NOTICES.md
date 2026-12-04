@@ -198,7 +198,8 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   `+0x218` as two floats each, roll at `+0x170`), in `InstantPose/Game/CameraState.cs` (`CameraLayout`). Brio's file credits some of its offsets
   to [Lights, Camera, Action](https://github.com/NeNeppie/LightsCameraAction) by NeNeppie; only the offsets are taken, no code.
   `Game/Camera/CameraService.cs` (lines 47 to 63) and `Game/Input/GameInputService.cs` (line 47): the camera update, scene view, collision,
-  matrix load, projection and input signatures, scanned for the Bridge's report and not hooked, in `InstantPose/Game/CameraHooks.cs`.
+  matrix load, projection and input signatures, scanned for the Bridge's report and not hooked (the matrix load called is Ktisis's, below),
+  in `InstantPose/Game/CameraHooks.cs`.
 - `Game/Camera/VirtualCamera.cs` (`Zoom`, `FoV`, `Pan`, `Angle`, `PivotRotation`, `TogglePortraitMode`, `DelimitCameraStart` and
   `DelimitCameraStop`, lines 54 to 144 and 208 to 212), `Game/Camera/CameraService.cs` (`CameraUpdateDetour`, lines 67 to 85) and
   `UI/Controls/Editors/CameraEditor.cs` (`DrawBrioCam`, lines 231 to 434): the game camera's properties (angle, pan, distance, the FoV offset
@@ -241,6 +242,22 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   (`CaptureBaseline`), and undo sets only the fields the step changed. In `InstantPose/Game/CameraHistory.cs`,
   `InstantPose/Game/CameraList.cs`, `InstantPose/Configuration.cs`, `InstantPose/Windows/Hotkeys.cs`,
   `InstantPose/Windows/CameraPanel.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Files/XATCameraFile.cs`, `Game/Cutscene/CutsceneManager.cs` (`StartPlayback`, `StopPlayback`, `UpdateCamera` and `OnGPoseStateChange`,
+  lines 19, 62 to 66, 101 to 150 and 152 to 250), `Game/Cutscene/CutsceneCameraSettings.cs`, `Game/Camera/CameraService.cs`
+  (`CameraSceneUpdateDetour`, lines 95 to 130, and the stop key polled there, line 104), `Config/InputManagerConfiguration.cs`
+  (`Interface_StopCutscene`, Shift+B, line 15), `Config/Configuration.cs` (`LastXATPath`, line 46) and `UI/Controls/Editors/CameraEditor.cs`
+  (`DrawBrioCutscene`, lines 507 to 631): XAT cutscene camera playback (.xcp): the file's layout (the magic `XCP1`, a keyframe count, records
+  of position, rotation and FoV) and its 30 keyframes a second; the camera placed by the GPose target's draw position and turn taken when
+  playback starts, the keyframes' positions scaled and offset in its axes; the view matrix written after the scene view calculation and
+  loaded into the render camera; scale, offset, loop and FoV settings; hiding the windows while it plays; Shift+B to stop; the last folder
+  remembered. Here the reader reads every keyframe (Brio's drops the last), refuses a file whose length isn't its header's and closes it;
+  rotations blend by slerp the short way (Brio blends them straight); a loop wraps on the same frame and the end shows the last keyframe; the
+  FoV is the camera's FoV offset set from the keyframe's FoV and put back on stop, with no projection hook; the view is written only into the
+  active camera's own scene camera; the windows are simply not drawn while it plays, so every way it ends shows them; the stop key is read
+  on the framework tick rather than inside the hook; a base actor can be picked. Brio's animation options (start all actors' animations, the
+  N and M keys, the delays) are not adopted. In `InstantPose/Game/CutsceneFile.cs`, `InstantPose/Game/CutscenePlayer.cs`,
+  `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs`, `InstantPose/Windows/CutsceneKeys.cs`,
+  `InstantPose/Windows/Hotkeys.cs`, `InstantPose/Windows/CameraPanel.cs`, `InstantPose/Configuration.cs` and `InstantPose/Plugin.cs`.
 
 # Anamnesis
 
@@ -321,8 +338,10 @@ Paths are relative to its `Ktisis/` folder.
   spawn rather than Ktisis's GPose event; in `InstantPose/Game/WorldSources.cs`, `InstantPose/Game/ActorSpawner.cs` and
   `InstantPose/Windows/PosingWindow.cs`.
 - `Editor/Camera/CameraModule.cs` (lines 120 to 208): the scene view calculation (`CalcViewMatrix`) and camera collision (`CameraCollide`)
-  hooks with their signatures and argument lists, here made and left off until a camera feature needs one, and the matrix load, camera
-  control and input signatures, scanned for the Bridge's report and not hooked, in `InstantPose/Game/CameraHooks.cs`.
+  hooks with their signatures and argument lists, here made and left off until a camera feature needs one (the scene view while a cutscene
+  plays); the matrix load's signature and argument list (`LoadMatrixDelegate`), called after the scene view detour writes a cutscene's view
+  (`CalcViewMatrixDetour`, lines 162 to 177); and the camera control and input signatures, scanned for the Bridge's report and not hooked;
+  in `InstantPose/Game/CameraHooks.cs`.
   `Structs/Camera/GameCameraEx.cs`: the same unnamed camera offsets as Brio's (above), in `InstantPose/Game/CameraState.cs`.
 - `Editor/Camera/Types/EditorCamera.cs` (`FixedPosition`, `RelativeOffset`, `WritePosition` and `SetDelimited`, lines 30 to 31 and 60 to 97),
   `Editor/Camera/CameraModule.cs` (`CameraCollideDetour`, lines 200 to 208) and `Interface/Windows/CameraWindow.cs` (`DrawFixedPosition`,

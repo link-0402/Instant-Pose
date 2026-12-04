@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
@@ -26,7 +27,11 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
 /// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
 /// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
-/// (Ktisis's <c>CameraCollideDetour</c>; Brio holds it at the maximum distance instead). The scene view hook stays off: nothing needs it yet.</item>
+/// (Ktisis's <c>CameraCollideDetour</c>; Brio holds it at the maximum distance instead). While a cutscene plays, the scene view detour, after
+/// the game's calculation, writes the cutscene's view matrix into the plan's camera's own scene camera (only while that camera is the active
+/// one; Brio's <c>CameraSceneUpdateDetour</c> and Ktisis's <c>CalcViewMatrixDetour</c> write whichever scene camera they are handed) and loads
+/// it into its render camera with the game's matrix load (Ktisis's signature, the function Brio's reaches too; called, not hooked). A
+/// signature that reaches no function or several leaves the cutscene refused (<see cref="CutsceneProblem"/>).</item>
 /// <item>The camera's target, from the active camera's <c>Camera</c> virtual table, slot 18 (<c>GetCameraTargetObject</c>,
 /// <see cref="CameraState.ActiveTargetObject"/>), with no signature, made the first time a camera is there in GPose as the update hook is. It
 /// hands the game the plan's orbit target in place of its own, so the game orbits that actor (Ktisis's <c>CameraModule.CameraTargetDetour</c>,
@@ -34,8 +39,9 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// shared), only on the framework thread, and only while the tracker still has the actor at its index and address, checked on every call
 /// (<see cref="CameraOrbit"/>); otherwise the game's own. A target found gone is handed to the tick once (<see cref="TakeLostOrbit"/>).</item>
 /// </list>
-/// Brio's and Ktisis's update signatures, Brio's scene view and collision, both matrix loads, both input functions and Brio's projection are
+/// Brio's and Ktisis's update signatures, Brio's scene view, collision and matrix load, both input functions and Brio's projection are
 /// scanned only, never hooked, for the Bridge's report (p5-map open checks 1 and 14); those scans run on the first report and are kept.
+/// Brio's projection hook, which sets a cutscene's FoV, is never made: its signature has wildcards inside instruction operands.
 /// </summary>
 internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 {
@@ -71,6 +77,8 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private delegate void UpdateDelegate(CameraBase* camera);
     private delegate nint SceneViewDelegate(SceneCamera* camera);
     private delegate nint CollisionDelegate(ClientCamera* camera, Vector3* a2, Vector3* a3, float distance, nint a5, float a6);
+    // Ktisis's LoadMatrixDelegate: Matrix4x4*(RenderCamera*, Matrix4x4*); Brio's has the same arguments and no result.
+    private delegate nint MatrixLoadDelegate(nint renderCamera, nint matrix);
 
     private readonly HookFactory hooks;
     private readonly ICameraGame game;
@@ -78,6 +86,8 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private readonly IPluginLog log;
     private readonly SignatureScan sceneViewScan;
     private readonly SignatureScan collisionScan;
+    private readonly SignatureScan matrixLoadScan;
+    private readonly MatrixLoadDelegate? matrixLoad;
     private readonly Hook<SceneViewDelegate>? sceneViewHook;
     private readonly Hook<CollisionDelegate>? collisionHook;
     private readonly Lazy<IReadOnlyList<CameraScan>> scans;
@@ -104,6 +114,11 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
         sceneViewHook = hooks.FromScan<SceneViewDelegate>(SceneViewHook, sceneViewScan, SceneViewDetour);
         collisionScan = hooks.Scan(CollisionSignature);
         collisionHook = hooks.FromScan<CollisionDelegate>(CollisionHook, collisionScan, CollisionDetour);
+        matrixLoadScan = hooks.Scan(KtisisMatrixLoadSignature);
+        if (matrixLoadScan.Offset is { } load)
+            matrixLoad = Marshal.GetDelegateForFunctionPointer<MatrixLoadDelegate>(hooks.ModuleBase + load);
+        else
+            log.Warning($"Camera matrix load: {MatrixLoadReason}; a cutscene can't play.");
         scans = new Lazy<IReadOnlyList<CameraScan>>(ScanAll);
     }
 
@@ -131,6 +146,24 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     public SignatureScan SceneViewScan => sceneViewScan;
 
     public SignatureScan CollisionScan => collisionScan;
+
+    /// <summary>The matrix load's scan (Ktisis's signature), made at load: the cutscene calls the one function it reaches.</summary>
+    public SignatureScan MatrixLoadScan => matrixLoadScan;
+
+    /// <summary>Why the matrix load isn't there, or null when it is.</summary>
+    public string? MatrixLoadProblem => matrixLoad == null ? MatrixLoadReason : null;
+
+    private string MatrixLoadReason => matrixLoadScan.Problem ??
+                                       (matrixLoadScan.Matches == 0 ? "signature not found" : $"signature matches {matrixLoadScan.Matches} places reaching {matrixLoadScan.Targets.Length} functions");
+
+    public bool SceneViewOn => sceneViewHook?.IsEnabled == true;
+
+    /// <summary>Why a cutscene can't play: the scene view hook unavailable or the matrix load not found.</summary>
+    public string? CutsceneProblem =>
+        SceneViewHook.State == HookState.Unavailable ? $"The camera's scene view hook is unavailable ({SceneViewHook.Reason}): a cutscene can't play."
+        : sceneViewHook == null || sceneViewHook.IsDisposed ? "The camera's scene view hook isn't made: a cutscene can't play."
+        : MatrixLoadProblem is { } why ? $"The camera's matrix load wasn't found ({why}): a cutscene can't play."
+        : null;
 
     /// <summary>The report-only scans; the first call scans (a pass over the game's code each), on whatever thread asks.</summary>
     public IReadOnlyList<CameraScan> Scans => scans.Value;
@@ -200,6 +233,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
         Set(UpdateHook, updateHook, current.NeedsUpdate);
         Set(CollisionHook, collisionHook, current.NeedsCollision);
         Set(OrbitHook, orbitHook, current.NeedsOrbit);
+        Set(SceneViewHook, sceneViewHook, current.NeedsSceneView);
     }
 
     private void Set<T>(HookStatus status, Hook<T>? hook, bool on) where T : Delegate
@@ -224,7 +258,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
         new("collision", "Ktisis CameraModule.cs:196 (hooked)", 0x18A59E0, collisionScan),
         new("collision", "Brio CameraService.cs:51", 0x18A59E0, hooks.Scan(BrioCollisionSignature)),
         new("matrix load", "Brio CameraService.cs:63", 0x2612B0, hooks.Scan(BrioMatrixLoadSignature)),
-        new("matrix load", "Ktisis CameraModule.cs:120", 0x2612B0, hooks.Scan(KtisisMatrixLoadSignature)),
+        new("matrix load", "Ktisis CameraModule.cs:120 (called)", 0x2612B0, matrixLoadScan),
         new("input", "Brio GameInputService.cs:47", 0x1FDDB0, hooks.Scan(BrioInputSignature)),
         new("input", "Ktisis CameraModule.cs:179", 0x1FDDB0, hooks.Scan(KtisisInputSignature)),
         new("projection", "Brio CameraService.cs:47", 0x33D200, hooks.Scan(BrioProjectionSignature)),
@@ -279,7 +313,23 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private nint SceneViewDetour(SceneCamera* camera)
     {
         var result = sceneViewHook!.OriginalDisposeSafe(camera);
-        SceneViewHook.Record();
+        var current = plan;
+        try
+        {
+            SceneViewHook.Record();
+            // After the game's calculation, only into the plan's camera's own scene camera while it is the active one.
+            if (current.Cutscene is { Frame: { } frame } cutscene && matrixLoad != null && current.Camera != 0 && current.Camera == CameraState.ActiveAddress() &&
+                camera == &((ClientCamera*)current.Camera)->CameraBase.SceneCamera && camera->RenderCamera != null)
+            {
+                camera->ViewMatrix = frame.View;
+                matrixLoad((nint)camera->RenderCamera, (nint)(&camera->ViewMatrix));
+                cutscene.Wrote();
+            }
+        }
+        catch (Exception error)
+        {
+            SceneViewHook.Fail(error, log);
+        }
         return result;
     }
 

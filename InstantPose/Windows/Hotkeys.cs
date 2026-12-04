@@ -50,6 +50,12 @@ public enum HotkeyAction
 
     /// <summary>The current camera's own redo: unbound by default.</summary>
     CameraRedo,
+
+    /// <summary>Plays the loaded .xcp cutscene, or stops it while it plays (row 112): unbound by default.</summary>
+    CutscenePlayStop,
+
+    /// <summary>Stops the cutscene playing (Brio's <c>Interface_StopCutscene</c>, Shift+B).</summary>
+    CutsceneStop,
 }
 
 /// <summary>
@@ -68,10 +74,13 @@ public sealed record HotkeyBinding(int Key, bool Ctrl = false, bool Shift = fals
 /// The hotkey table: Instant Pose's defaults, the exact-modifier match Instant Edit's <c>ShortcutKeys.Pressed(KeyBinding)</c> uses (a
 /// binding fires only with exactly its Ctrl, Shift and Alt held, so Ctrl+Z and Ctrl+Shift+Z are two keys), the keys to poll and the
 /// bindings two actions share. The free camera's keys are apart: held, not pressed, each counting while its key and at least its modifiers
-/// are down (<see cref="FlightInput"/>), and never polled or matched as the pressed ones are. Pure; the offline tests compile this file.
+/// are down (<see cref="FlightInput"/>), and never polled or matched as the pressed ones are. The cutscene's keys are apart too: pressed, but
+/// read on the framework tick with the game or the posing window in front (<c>CutsceneKeys</c>), so they work with the windows hidden,
+/// and never by the window's own key handling. Pure; the offline tests compile this file.
 /// </summary>
 internal static class Hotkeys
 {
+    public const int B = 0x42;
     public const int Escape = 0x1B;
     public const int M = 0x4D;
     public const int O = 0x4F;
@@ -88,11 +97,14 @@ internal static class Hotkeys
 
     public static readonly HotkeyAction[] Order = Enum.GetValues<HotkeyAction>();
 
-    /// <summary>The actions a key press runs, in <see cref="Order"/>.</summary>
-    public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action))];
+    /// <summary>The actions a key press in the posing window runs, in <see cref="Order"/>.</summary>
+    public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action) && !IsCutscene(action))];
 
     /// <summary>The free camera's keys, held while it flies.</summary>
     public static readonly HotkeyAction[] Flight = [.. Order.Where(IsFlight)];
+
+    /// <summary>The cutscene's keys, pressed, read on the framework tick.</summary>
+    public static readonly HotkeyAction[] Cutscene = [.. Order.Where(IsCutscene)];
 
     /// <summary>
     /// The defaults: undo and redo as before, Ctrl+M for the mirror mode (Brio's toggle-link key, here with Ctrl so a plain M stays the
@@ -101,7 +113,8 @@ internal static class Hotkeys
     /// Brio's camera editor reuses its pose undo key, which here stays the pose's (Ctrl+Z, first in the order, wins a shared key). The gizmo and the other
     /// toggles are unbound, as Brio leaves its tool keys: plain letters are the game's movement and camera keys. The free camera flies on
     /// W A S D, E and Space up, Q down (Instant Edit's; Brio has Q up and E down), Shift faster (Instant Edit's) and Ctrl slower (Brio's Alt is
-    /// left to the game's own shortcuts).
+    /// left to the game's own shortcuts). The cutscene stops on Shift+B (Brio's <c>Interface_StopCutscene</c>); its play key is unbound, as
+    /// Brio has none.
     /// </summary>
     public static IReadOnlyDictionary<HotkeyAction, HotkeyBinding> Defaults { get; } = new Dictionary<HotkeyAction, HotkeyBinding>
     {
@@ -122,10 +135,21 @@ internal static class Hotkeys
         [HotkeyAction.FreeDown] = new(Q),
         [HotkeyAction.FreeFaster] = new(ShiftKey),
         [HotkeyAction.FreeSlower] = new(ControlKey),
+        [HotkeyAction.CutsceneStop] = new(B, Shift: true),
     };
 
     /// <summary>Whether the action is one of the free camera's held keys.</summary>
     public static bool IsFlight(HotkeyAction action) => action is >= HotkeyAction.FreeForward and <= HotkeyAction.FreeSlower;
+
+    /// <summary>Whether the action is one of the cutscene's keys.</summary>
+    public static bool IsCutscene(HotkeyAction action) => action is HotkeyAction.CutscenePlayStop or HotkeyAction.CutsceneStop;
+
+    /// <summary>
+    /// Whether a cutscene key went down this tick: bound, its key down now and not on the tick before (<paramref name="wasDown"/>), with exactly
+    /// its modifiers held.
+    /// </summary>
+    public static bool Pressed(HotkeyBinding binding, bool wasDown, Func<int, bool> down) =>
+        binding.IsBound && !wasDown && down(binding.Key) && Matches(binding, down(ControlKey), down(ShiftKey), down(AltKey));
 
     /// <summary>Whether the key is Shift, Ctrl or Alt, which only the free camera's keys may be bound to.</summary>
     public static bool IsModifier(int key) => key is ShiftKey or ControlKey or AltKey;
@@ -186,13 +210,14 @@ internal static class Hotkeys
         [.. Pressing.Select(action => Of(table, action)).Where(binding => binding.IsBound).Select(binding => binding.Key).Distinct()];
 
     /// <summary>
-    /// The pairs of pressed actions, or of free camera keys, bound to the same key with the same modifiers: only the first of each pair fires.
-    /// A free camera key and a pressed action never meet: one is read while the camera flies with the game in front, the other in the window.
+    /// The pairs of pressed actions (the cutscene's among them), or of free camera keys, bound to the same key with the same modifiers: only the
+    /// first of each pair fires. A free camera key and a pressed action never meet: one is read while the camera flies with the game in front,
+    /// the other in the window.
     /// </summary>
     public static List<(HotkeyAction First, HotkeyAction Second)> Conflicts(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table)
     {
         var conflicts = new List<(HotkeyAction, HotkeyAction)>();
-        foreach (var group in new[] { Pressing, Flight })
+        foreach (var group in new HotkeyAction[][] { [.. Pressing, .. Cutscene], Flight })
             for (var i = 0; i < group.Length; i++)
             for (var j = i + 1; j < group.Length; j++)
             {
@@ -266,6 +291,8 @@ internal static class Hotkeys
         HotkeyAction.FreeSlower => "Free camera: slower",
         HotkeyAction.CameraUndo => "Camera: undo",
         HotkeyAction.CameraRedo => "Camera: redo",
+        HotkeyAction.CutscenePlayStop => "Cutscene: play or stop",
+        HotkeyAction.CutsceneStop => "Cutscene: stop",
         _ => action.ToString(),
     };
 

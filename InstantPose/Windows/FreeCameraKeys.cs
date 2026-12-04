@@ -173,7 +173,7 @@ internal sealed unsafe partial class FreeCameraKeys(PoseSession session, PoseEdi
     }
 
     // The key state is the whole desktop's: only keys pressed into the game's window count.
-    private static bool GameInFront()
+    internal static bool GameInFront()
     {
         var window = GetForegroundWindow();
         return window != 0 && GetWindowThreadProcessId(window, out var process) != 0 && process == (uint)Environment.ProcessId;

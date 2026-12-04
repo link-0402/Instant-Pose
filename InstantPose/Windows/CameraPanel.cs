@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
+using Dalamud.Interface.ImGuiFileDialog;
 using InstantPose.Game;
 using LinkUi;
 
@@ -22,7 +23,7 @@ namespace InstantPose.Windows;
 /// presets (Brio's camera presets, <c>Services/PresetSystem.cs</c> and <c>UI/Controls/Stateless/FileUIHelpers.cs</c>, here a list in the tab)
 /// save the current camera by name and load one as a new camera (<see cref="CameraPresetActions"/>). A free camera (Brio's free camera editor,
 /// <c>CameraEditor.cs</c> lines 26 to 229: position, speed, Move2D, movement, FoV, roll, portrait) shows that it flies, its keys, and its own
-/// rows in place of the game camera's.
+/// rows in place of the game camera's. The cutscene section (<see cref="DrawCutscene"/>) plays an .xcp over the camera.
 /// </summary>
 internal sealed class CameraPanel
 {
@@ -40,7 +41,8 @@ internal sealed class CameraPanel
     private string? presetNote;
     private CameraPresetActions? presets;
 
-    public void Draw(PoseSession session, FreeCameraKeys? freeKeys, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster)
+    public void Draw(PoseSession session, FreeCameraKeys? freeKeys, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster,
+        CutsceneKeys? cutscene, FileDialogManager dialogs)
     {
         // A gesture (a drag, a click) is one undo step: it ends on the first frame no widget is held.
         if (!ImGui.IsAnyItemActive())
@@ -60,6 +62,8 @@ internal sealed class CameraPanel
             Ui.Banner("camera-leave", Severity.Warning, leave);
         if (roster != null)
             DrawPresets(session, presets ??= new CameraPresetActions(session, roster));
+        if (cutscene != null)
+            DrawCutscene(session, cutscene, dialogs, hotkeys);
 
         var control = session.CameraControl;
         // Null while the camera can't be set (no baseline yet, another camera active): the problem says why. Read after the list's clicks.
@@ -342,6 +346,91 @@ internal sealed class CameraPanel
             ImGui.PopID();
         }
         ImGui.EndTable();
+    }
+
+    /// <summary>
+    /// The cutscene camera (Brio's <c>CameraEditor.DrawBrioCutscene</c>, lines 507 to 631, GPL-3.0, without its animation and delay options): open
+    /// an .xcp (its folder remembered), the base actor, scale, offset, loop and the FoV from the file, hiding the windows while it plays, play,
+    /// pause and stop with their keys, and the time. While it plays or holds still, the cameras and properties below are refused.
+    /// </summary>
+    private void DrawCutscene(PoseSession session, CutsceneKeys cutscene, FileDialogManager dialogs, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
+    {
+        var player = session.Cutscene;
+        string Key(HotkeyAction action) => Hotkeys.Describe(Hotkeys.Of(hotkeys, action), key => ((VirtualKey)key).GetFancyName());
+        Ui.SectionHeader("Cutscene", "An XAT camera file (.xcp) played on the camera");
+        if (session.CameraHooks.CutsceneProblem is { } blocked)
+            Ui.Banner("cutscene-hook", Severity.Warning, blocked);
+        if (cutscene.Problem is { } why)
+            Ui.Banner("cutscene-problem", Severity.Warning, why);
+        else if (player.State == CutsceneState.Stopped && player.Note is { } note)
+            Ui.Hint(note);
+        if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open .xcp", "Pick an XAT camera file; a cutscene playing stops first."))
+            dialogs.OpenFileDialog("Open an XAT camera file", "XAT camera files{.xcp}", (ok, paths) =>
+            {
+                if (ok && paths.Count > 0)
+                    cutscene.Load(paths[0]);
+            }, 1, cutscene.Folder, false);
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        if (player.Path is not { } path)
+        {
+            ImGui.TextUnformatted("No file loaded.");
+            return;
+        }
+        ImGui.TextUnformatted($"{player.FileName}: {path.Keys.Count} keyframes, {path.Duration:0.00} s");
+        if (cutscene.FilePath is { } file)
+            Ui.Tooltip(file);
+
+        var actors = session.Tracker.Actors.ToList();
+        string[] labels = ["The GPose target", .. actors.Select(actor => $"{session.Names.Shown(new ActorId(actor.ObjectIndex, actor.Address), actor.Name)} ({actor.IndexText})")];
+        var index = cutscene.BaseActor is { } picked ? actors.FindIndex(actor => actor.ObjectIndex == picked.ObjectIndex && actor.Address == picked.Address) + 1 : 0;
+        Ui.Label("Base", "The actor the file's positions and turns are relative to, read when it starts: the GPose target (else your GPose character), or the one picked.");
+        ImGui.SetNextItemWidth(-1);
+        if (Ui.Combo("##cutscene-base", ref index, labels))
+            cutscene.BaseActor = index > 0 && index <= actors.Count ? new ActorId(actors[index - 1].ObjectIndex, actors[index - 1].Address) : null;
+
+        var settings = player.Settings;
+        var scale = settings.Scale;
+        Ui.Label("Scale", "Multiplies the file's positions along the base actor's X, Y and Z, to fit a taller or shorter actor.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.DragFloat3("##cutscene-scale", ref scale, .01f, 0, 0, "%.3f"))
+            problem = player.SetSettings(settings with { Scale = scale });
+        var offset = settings.Offset;
+        Ui.Label("Offset", "Metres added to the file's positions after the scale, along the base actor's X, Y and Z.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.DragFloat3("##cutscene-offset", ref offset, .01f, 0, 0, "%.3f"))
+            problem = player.SetSettings(settings with { Offset = offset });
+        var loop = settings.Loop;
+        if (ImGui.Checkbox("Loop##cutscene-loop", ref loop))
+            problem = player.SetSettings(settings with { Loop = loop });
+        Ui.Tooltip("Starts again from the first keyframe after the last.");
+        ImGui.SameLine();
+        var fov = settings.FoV;
+        if (ImGui.Checkbox("FoV from the file##cutscene-fov", ref fov))
+            problem = player.SetSettings(settings with { FoV = fov });
+        Ui.Tooltip("On, the camera's field of view follows the file's. Off, it keeps its own: less like the file, but it may fit another actor's size without a scale.");
+        var hide = cutscene.HideWindows;
+        if (ImGui.Checkbox("Hide Instant Pose while it plays##cutscene-hide", ref hide))
+            cutscene.HideWindows = hide;
+        Ui.Tooltip($"Its windows come back when the cutscene stops or ends. {Key(HotkeyAction.CutsceneStop)} stops it (Settings, Hotkeys).");
+
+        var playing = player.State == CutsceneState.Playing;
+        if (Ui.PrimaryButton(player.State == CutsceneState.Paused ? "Resume" : "Play", FontAwesomeIcon.Play, enabled: !playing))
+            cutscene.Play();
+        Ui.Tooltip($"Plays the file on the camera from the start, or on from a pause. Play or stop key: {Key(HotkeyAction.CutscenePlayStop)}.");
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Pause, "Pause", "Holds the cutscene where it is; the camera stays on it.", enabled: playing))
+            cutscene.Pause();
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Stop, "Stop", $"Stops it ({Key(HotkeyAction.CutsceneStop)}): the camera and its FoV as they were.", enabled: player.State != CutsceneState.Stopped))
+            cutscene.Stop();
+        var time = (float)player.Time;
+        Ui.Label("Time", "Seconds into the file. Moving it while stopped holds the cutscene still there.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##cutscene-time", ref time, 0, (float)path.Duration, "%.2f s", ImGuiSliderFlags.AlwaysClamp))
+            cutscene.Seek(time);
+        if (player.Frame is { } frame)
+            Ui.Hint($"Keyframe {frame.Index + 1} of {path.Keys.Count}{(frame.Blend > 0 ? $", {frame.Blend:P0} toward the next" : string.Empty)}.");
     }
 
     /// <summary>

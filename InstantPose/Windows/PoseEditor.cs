@@ -1163,6 +1163,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     public HotkeyBinding HotkeyOf(HotkeyAction action) => Hotkeys.Of(config.Hotkeys, action);
 
+    /// <summary>The cutscene's game side, which its keys run through (<see cref="Run"/> for the Bridge's press), once the posing core has started.</summary>
+    public CutsceneKeys? Cutscene { get; set; }
+
     /// <summary>Binds an action (<see cref="HotkeyBinding.None"/> unbinds it), saved.</summary>
     public void SetHotkey(HotkeyAction action, HotkeyBinding binding)
     {
@@ -1225,6 +1228,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 return session.Cameras.Undo() ?? $"Camera {session.Cameras.Current.Name}: undone.";
             case HotkeyAction.CameraRedo:
                 return session.Cameras.Redo() ?? $"Camera {session.Cameras.Current.Name}: redone.";
+            case HotkeyAction.CutscenePlayStop:
+            case HotkeyAction.CutsceneStop:
+                return Cutscene?.Run(action) ?? "The cutscene keys aren't there yet.";
             default:
                 return Hotkeys.IsFlight(action) ? "A free camera key is held while it flies, not pressed (instantpose_camera fly runs its step)." : "Unknown action.";
         }

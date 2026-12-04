@@ -108,4 +108,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The camera undo steps kept per camera, apart from the pose's history (Brio's <c>UndoStackSize</c>, 50 by default; 0 keeps none).</summary>
     public int CameraUndoSize { get; set; } = Game.CameraHistory.DefaultLimit;
+
+    /// <summary>The folder an .xcp cutscene file was last opened from (Brio's <c>LastXATPath</c>); null before the first.</summary>
+    public string? CutsceneFolder { get; set; }
+
+    /// <summary>Whether Instant Pose's windows hide while a cutscene plays (Brio's "Hide Brio On Play", off by default).</summary>
+    public bool CutsceneHideWindows { get; set; }
 }

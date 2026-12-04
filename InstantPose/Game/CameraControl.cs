@@ -38,10 +38,11 @@ internal readonly record struct CameraView(Vector2 Angle, Vector2 Pan, float Dis
 
 /// <summary>
 /// What the camera hooks' detours do, handed over whole so a detour reads one consistent plan: the camera they may change (the baseline's;
-/// 0 for none), where to put it, the pitch limits to hold before the game's update, collision off, the actor to orbit, and the free camera
-/// flying it. Each hook is on only while its plan needs it.
+/// 0 for none), where to put it, the pitch limits to hold before the game's update, collision off, the actor to orbit, the free camera
+/// flying it, and the cutscene whose view the scene view hook writes. Each hook is on only while its plan needs it.
 /// </summary>
-internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision, ActorId? Orbit = null, FreeFlight? Flight = null)
+internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision, ActorId? Orbit = null, FreeFlight? Flight = null,
+    CutsceneView? Cutscene = null)
 {
     public static readonly CameraPlan None = new(0, Vector3.Zero, null, null, false);
 
@@ -53,6 +54,9 @@ internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, V
 
     /// <summary>The orbit hook: an orbit target.</summary>
     public bool NeedsOrbit => Camera != 0 && Orbit != null;
+
+    /// <summary>The scene view hook: a cutscene plays.</summary>
+    public bool NeedsSceneView => Camera != 0 && Cutscene != null;
 
     /// <summary>Whether the update detour moves the camera.</summary>
     public bool Moves => Offset != Vector3.Zero || Fixed != null;
@@ -87,6 +91,9 @@ internal interface ICameraSwitches
 
     /// <summary>Why a free camera can't fly now (the update hook unavailable, not made, or made for another camera's update), or null.</summary>
     string? FlightProblem => null;
+
+    /// <summary>Why a cutscene can't play now (the scene view hook unavailable, the matrix load not found), or null.</summary>
+    string? CutsceneProblem => null;
 }
 
 /// <summary>The camera control's pure maths. No game access: the offline tests compile this file.</summary>
@@ -157,7 +164,9 @@ internal static class CameraMaths
 /// leak, <c>VirtualCamera.cs</c> line 108). Collision off is the collision hook (Ktisis's <c>CameraModule.CameraCollideDetour</c>), the orbit
 /// target the orbit hook (Ktisis's <c>CameraTargetDetour</c>). A camera switch of the camera list writes a whole camera at once
 /// (<see cref="Load"/>), and a free camera flies it (<see cref="Fly"/>, a <see cref="FreeFlight"/> in the plan). While one flies, only the FoV
-/// offset, roll, portrait and the free camera's own values apply; the rest are refused. Every change hands the hooks a new
+/// offset, roll, portrait and the free camera's own values apply; the rest are refused. A cutscene (<see cref="CutscenePlayer"/>) plays over
+/// the camera through <see cref="StartCutscene"/>, <see cref="CutsceneFrame"/> and <see cref="EndCutscene"/>; meanwhile everything else is
+/// refused (<see cref="Problem"/>), so no camera, preset or step takes the cutscene's FoV as its own. Every change hands the hooks a new
 /// <see cref="CameraPlan"/>, so each is on only while needed. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, ICameraSwitches switches)
@@ -168,17 +177,29 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     public const string NotFinite = "Give finite numbers.";
     public const string NotForFree = "A free camera flies from its own position: this doesn't apply to it.";
     public const string NotFlying = "Only a free camera has this.";
+    public const string CutscenePlaying = "A cutscene plays on the camera: stop it first.";
+    public const string CutsceneForFree = "A free camera flies: leave it before playing a cutscene.";
+
+    private CutsceneView? cutscene;
+    // The camera's FoV offset before the cutscene first wrote one, and whether a camera feature had touched it then; null until that write.
+    private (float Zoom, bool Touched)? zoomBefore;
 
     public CameraSetup Setup { get; private set; }
 
     /// <summary>The free camera flying the game camera now, or null.</summary>
     public FreeFlight? Flight { get; private set; }
 
+    /// <summary>The cutscene playing on the camera now, or null.</summary>
+    public CutsceneView? Cutscene => cutscene;
+
     /// <summary>The plan last handed to the hooks.</summary>
     public CameraPlan Plan { get; private set; } = CameraPlan.None;
 
-    /// <summary>Why nothing can be set now, or null.</summary>
-    public string? Problem => !baseline.Taken ? NoBaseline : game.ActiveCamera != baseline.Address ? OtherCamera : null;
+    /// <summary>Why nothing can be set now, or null: no baseline, another camera, or a cutscene playing.</summary>
+    public string? Problem => BaseProblem ?? (cutscene != null ? CutscenePlaying : null);
+
+    /// <summary>Why the camera can't be written now (no baseline, another camera), whatever plays, or null.</summary>
+    private string? BaseProblem => !baseline.Taken ? NoBaseline : game.ActiveCamera != baseline.Address ? OtherCamera : null;
 
     /// <summary>The camera's values when it can be set; null otherwise.</summary>
     public CameraValues? Live => Problem == null ? game.Read(game.ActiveCamera) : null;
@@ -569,11 +590,99 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     }
 
     /// <summary>
-    /// GPose ends or the plugin unloads: the settings dropped, a free camera landed and the hooks let go, with no write to the fields; a
-    /// distance or <c>DirV</c> left outside the baseline's limits while they were lifted is touched, so the restore that follows puts it back too.
+    /// A cutscene starts playing over the camera: <paramref name="view"/> handed to the scene view hook through the plan. Refused while one
+    /// plays, while a free camera flies, while the hooks can't play one (<see cref="ICameraSwitches.CutsceneProblem"/>) and while the camera
+    /// can't be written. Nothing is written yet.
+    /// </summary>
+    public string? StartCutscene(CutsceneView view)
+    {
+        if (cutscene != null)
+            return CutscenePlaying;
+        if (BaseProblem is { } why)
+            return why;
+        if (Flight != null)
+            return CutsceneForFree;
+        if (switches.CutsceneProblem is { } blocked)
+            return blocked;
+        if (game.Read(game.ActiveCamera) is null)
+            return Unreadable;
+        cutscene = view;
+        zoomBefore = null;
+        Sync();
+        return null;
+    }
+
+    /// <summary>
+    /// One frame of the cutscene: its view handed to the scene view hook and, with <paramref name="fov"/>, the camera's FoV offset set so the
+    /// camera's FoV plus it is the keyframe's (<see cref="CutsceneMaths.Zoom"/>, held inside <see cref="CameraMaths.ZoomRange"/>), touched in the
+    /// baseline first; without, an offset the cutscene wrote is put back. Why not (nothing plays, the camera changed), or null.
+    /// </summary>
+    public string? CutsceneFrame(CutsceneFrame frame, float? fov)
+    {
+        if (cutscene is not { } view)
+            return CutscenePlayer.NotPlaying;
+        if (BaseProblem is { } why)
+            return why;
+        var camera = game.ActiveCamera;
+        if (game.Read(camera) is not { } now)
+            return Unreadable;
+        if (fov is { } wanted && float.IsFinite(wanted))
+        {
+            var touched = (baseline.Touched & CameraFields.Zoom) != 0;
+            if (!baseline.Touch(CameraFields.Zoom))
+                return OtherCamera;
+            zoomBefore ??= (now.Zoom, touched);
+            var (min, max) = CameraMaths.ZoomRange(now.FoV);
+            var zoom = CameraMaths.Clamp(CutsceneMaths.Zoom(wanted, now.FoV), min, max);
+            if (zoom != now.Zoom)
+                game.Write(camera, now with { Zoom = zoom }, CameraFields.Zoom);
+        }
+        else
+            ZoomBack();
+        view.Publish(frame);
+        return null;
+    }
+
+    /// <summary>
+    /// The cutscene ends: the hook let go first, so the game's own view shows from the next frame; with <paramref name="restore"/> (a stop) the
+    /// FoV offset back as the cutscene found it (the baseline's own put back when nothing else had touched it). Without (GPose end, unload, a
+    /// camera that changed), nothing is written: the baseline's restore covers the touched offset.
+    /// </summary>
+    public void EndCutscene(bool restore)
+    {
+        if (cutscene == null)
+            return;
+        cutscene = null;
+        Sync();
+        if (restore)
+            ZoomBack();
+        zoomBefore = null;
+    }
+
+    /// <summary>
+    /// The FoV offset as the cutscene found it, while the camera can be written; nothing when the cutscene wrote none. Untouched again when it
+    /// was untouched then and is the baseline's.
+    /// </summary>
+    private void ZoomBack()
+    {
+        if (zoomBefore is not { } before || BaseProblem != null)
+            return;
+        zoomBefore = null;
+        if (!before.Touched && baseline.Values?.Zoom == before.Zoom)
+            baseline.PutBack(CameraFields.Zoom);
+        else if (game.Read(game.ActiveCamera) is { } now && baseline.Touch(CameraFields.Zoom))
+            game.Write(game.ActiveCamera, now with { Zoom = before.Zoom }, CameraFields.Zoom);
+    }
+
+    /// <summary>
+    /// GPose ends or the plugin unloads: a cutscene and the settings dropped, a free camera landed and the hooks let go, with no write to the
+    /// fields; a distance or <c>DirV</c> left outside the baseline's limits while they were lifted is touched, so the restore that follows puts it
+    /// back too.
     /// </summary>
     public void Clear()
     {
+        cutscene = null;
+        zoomBefore = null;
         Setup = default;
         Flight = null;
         Sync();
@@ -625,13 +734,13 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     /// <summary>
     /// The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision, the
-    /// orbit, the free camera. A free camera the plan no longer has lands once the hooks have let it go.
+    /// orbit, the free camera, the cutscene. A free camera the plan no longer has lands once the hooks have let it go.
     /// </summary>
     private void Sync()
     {
         var landed = Plan.Flight;
         Plan = new CameraPlan(baseline.Taken ? baseline.Address : 0, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
-            Setup.Orbit, Flight);
+            Setup.Orbit, Flight, cutscene);
         switches.Apply(Plan);
         if (landed != null && landed != Flight)
             landed.Land(game);

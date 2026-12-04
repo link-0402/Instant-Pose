@@ -8,8 +8,8 @@ namespace InstantPose.Game;
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
-/// baseline, hooks, properties and camera list, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
-/// ends and on dispose, first, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// baseline, hooks, properties, camera list and cutscene player, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
+/// ends and on dispose, first, a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -59,6 +59,7 @@ internal sealed class PoseSession : IDisposable
             CameraHooks = new CameraHooks(hooks, CameraState, Tracker.Resolve, log);
             CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks);
             Cameras = new CameraList(CameraControl, cameraUndoSize);
+            Cutscene = new CutscenePlayer(CameraControl);
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
@@ -175,6 +176,9 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The camera presets, kept in their own file. Framework thread only.</summary>
     public CameraPresetStore CameraPresets { get; } = null!;
 
+    /// <summary>The .xcp cutscene camera's player, stepped every tick in GPose and stopped when GPose ends. Framework thread only.</summary>
+    public CutscenePlayer Cutscene { get; } = null!;
+
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
 
@@ -217,6 +221,8 @@ internal sealed class PoseSession : IDisposable
             {
                 CameraBaseline.Take();
                 CameraHooks.Prepare();
+                // Before the game's update: this frame's cutscene view, for the scene view hook.
+                Cutscene.Tick(framework.UpdateDelta.TotalSeconds);
             }
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
@@ -246,7 +252,8 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
-        // The cameras are forgotten and the camera hooks let go first, then the camera's touched fields go back.
+        // A cutscene stops, the cameras are forgotten and the camera hooks let go first, then the camera's touched fields go back.
+        Cutscene.Abort("GPose ended");
         Cameras.Clear();
         CameraControl.Clear();
         RestoreCamera("GPose ended");
@@ -334,7 +341,9 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
-        // The camera first: its hooks let go (the orbit hook too), then what a camera feature changed goes back while the camera is still the baseline's.
+        // The camera first: a cutscene stopped and its hooks let go (the orbit hook too), then what a camera feature changed goes back while the
+        // camera is still the baseline's.
+        Cutscene?.Abort("the plugin unloads");
         Cameras?.Clear();
         CameraControl?.Clear();
         if (CameraBaseline != null)

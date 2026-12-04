@@ -2,7 +2,10 @@ using System.Numerics;
 
 namespace InstantPose.Game;
 
-/// <summary>A camera's kind (row 99 of the adoption plan). The cutscene camera (P5.6) comes later.</summary>
+/// <summary>
+/// A camera's kind (row 99 of the adoption plan). Brio's fourth kind, the cutscene camera, isn't one here: an .xcp plays over the current camera
+/// (<see cref="CutscenePlayer"/>, P5.6), and the list is refused while it plays.
+/// </summary>
 internal enum CameraKind
 {
     /// <summary>The game's own camera, nothing set: always first, never deleted, renamed or locked; an edit on it makes a new camera.</summary>

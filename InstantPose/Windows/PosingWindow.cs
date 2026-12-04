@@ -178,6 +178,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The free camera's keys and settings, once the posing core has started.</summary>
     public FreeCameraKeys? FreeKeys { get; set; }
 
+    /// <summary>The cutscene camera's file, base, play and stop, and its keys, once the posing core has started.</summary>
+    public CutsceneKeys? Cutscene { get; set; }
+
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
@@ -272,9 +275,12 @@ internal sealed class PosingWindow : ToolWindow
         RespectCloseHotkey = !(guarded || escapeHeld);
         if (!RespectCloseHotkey)
             keys.Withhold(VirtualKey.ESCAPE);
-        // With the window in front and nothing taking text, a flying free camera's keys still move it.
+        // With the window in front and nothing taking text, a flying free camera's keys still move it, and the cutscene's keys still run.
         if (ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive())
+        {
             FreeKeys?.WindowHasKeyboard();
+            Cutscene?.WindowHasKeyboard();
+        }
         Ui.TabStrip("tabs", Tabs, ref tab);
         ImGui.Spacing();
         if (tab == ActorsTab)
@@ -294,7 +300,7 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == CameraTab)
         {
             if (ImGui.BeginChild("camera", Vector2.Zero))
-                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable, Roster);
+                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable, Roster, Cutscene, dialogs);
             ImGui.EndChild();
             return;
         }
@@ -2245,6 +2251,7 @@ internal sealed class PosingWindow : ToolWindow
         if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
             Ui.HintWrapped("Escape also closes popups; with bones selected it clears them and the window stays open.");
         Ui.HintWrapped("The free camera's keys count while held with at least their boxes ticked, while it flies with the game or this window in front; Escape with the game in front leaves it.");
+        Ui.HintWrapped("The cutscene's keys work with the game or this window in front, also while the windows are hidden for a cutscene.");
         if (!ImGui.BeginTable("hotkeys", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
             return;
         var scale = Theme.Current.Metrics.Scale;
