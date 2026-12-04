@@ -197,6 +197,12 @@ internal static class LookFiles
 
     public static string HairPath(int dataId, int hair) => $"chara/human/c{dataId:D4}/obj/hair/h{hair:D4}/model/c{dataId:D4}h{hair:D4}_hir.mdl";
 
+    /// <summary>Whether a face counts as there: its model, or below 100 the model 100 above it.</summary>
+    public static bool FaceExists(int dataId, int face, Func<string, bool> exists) =>
+        exists(FacePath(dataId, face)) || face < 100 && exists(FacePath(dataId, face + 100));
+
+    public static bool HairExists(int dataId, int hair, Func<string, bool> exists) => exists(HairPath(dataId, hair));
+
     /// <summary>
     /// Why <paramref name="customize"/>'s face or hair has no model file, for a change that asked for <paramref name="asked"/>, or null. Only a
     /// player race's look (model id 0, race 1 to 8, tribe 1 to 16, sex 0 or 1) is checked; the face only when the change asks for race, sex,
@@ -213,10 +219,10 @@ internal static class LookFiles
             return null;
         var id = DataId(tribe, sex);
         var faceId = customize[ActorLook.Face];
-        if (face && !exists(FacePath(id, faceId)) && !(faceId < 100 && exists(FacePath(id, faceId + 100))))
+        if (face && !FaceExists(id, faceId, exists))
             return $"Face {faceId} has no model for tribe {tribe}, sex {sex} (c{id:D4}): not written.";
         var hairId = customize[Hairstyle];
-        if (hair && !exists(HairPath(id, hairId)))
+        if (hair && !HairExists(id, hairId, exists))
             return $"Hairstyle {hairId} has no model for tribe {tribe}, sex {sex} (c{id:D4}): not written.";
         return null;
     }

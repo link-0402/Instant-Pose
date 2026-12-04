@@ -63,6 +63,7 @@ internal sealed class PoseSession : IDisposable
             Statuses = new ActorStatuses(StatusGame, message => log.Warning(message));
             TargetName = new TargetNameHook(Tracker, Names, () => GPose.IsGPosing, hidePlayerNames, hooks, log);
             PropSheets = new PropSheets(data, log);
+            CustomizeSheet = new CustomizeSheets(data, log);
             PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
             Props = new PropSpawns(PropGame, message => log.Warning(message));
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
@@ -193,6 +194,9 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The prop catalog (weapon and tool models) and the stains, read once on the framework thread.</summary>
     public PropSheets PropSheets { get; } = null!;
 
+    /// <summary>The Appearance tab's menus (CharaMakeType) and colours (<c>human.cmp</c>), read once on the framework thread.</summary>
+    public CustomizeSheets CustomizeSheet { get; } = null!;
+
     /// <summary>The game calls that make, move, restain, hide and destroy props.</summary>
     public PropGame PropGame { get; } = null!;
 
@@ -320,6 +324,7 @@ internal sealed class PoseSession : IDisposable
             Statuses.Step();
             StatusSheet.Tick();
             PropSheets.Tick();
+            CustomizeSheet.Tick();
             WeatherSheet.Tick();
             // In and out of GPose: a festival set waits here for the layout, the put back after GPose's end too.
             WorldBaseline.FestivalQueue.Step();

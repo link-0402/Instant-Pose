@@ -335,6 +335,10 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   that asks for race, sex, tribe, body type or tail shape and refuses a value asked for that doesn't fit, and the toggles are set again after a
   redraw only where they read otherwise. In `InstantPose/Game/ActorLook.cs`, `InstantPose/Game/ActorAppearances.cs` and
   `InstantPose/Game/AppearanceGame.cs`.
+- `Game/Actor/Appearance/HumanData.cs` (`GetLipColors`, `GetFacepaintColors`) and `Game/Actor/Appearance/ActorCustomize.cs`: a light colour
+  list as 96 dark colours, then the light ones from 128 that the byte's 0x80 bit picks, and the customize bytes' 0x80 switches. Here the
+  colours are read from the file's interface blocks as Ktisis reads them (below). In `InstantPose/Game/HumanCmp.cs` and
+  `InstantPose/Game/CustomizeMenus.cs`.
 
 # Anamnesis
 
@@ -526,6 +530,20 @@ Paths are relative to its `Ktisis/` folder.
   rather than being blanked for a hidden hat; no animation mode is changed; and a face or hair with no model is refused before it reaches
   the game rather than moved to the next one in the hook. In `InstantPose/Game/LookOverrides.cs`, `InstantPose/Game/AppearanceHooks.cs`
   and `InstantPose/Game/ActorAppearances.cs`.
+- `Interface/Components/Chara/CustomizeEditorTab.cs`, `Interface/Components/Chara/Popup/FeatureSelectPopup.cs`,
+  `Interface/Components/Chara/Popup/ParamColorSelectPopup.cs`, `Editor/Characters/Make/MakeTypeData.cs` (whose facial feature icons credit
+  karou), `Editor/Characters/Handlers/CustomizeEditor.cs` (`SetHeterochromia`, `GetHeterochromia`, `SetEyeColor`, lines 96 to 126) and
+  `GameData/Chara/CharaCmpReader.cs` (whose tribe offsets credit ergo's [Anamnesis](https://github.com/imchillin/Anamnesis) commit
+  `af766e2`): the customize editor's layout (sex, tribe and sliders, the numbered eye, mouth, eyebrow, nose and jaw menus on the left; skin,
+  hair, highlight and face paint colours, the icon grids and the facial feature toggles with the legacy tattoo on the right), the menus from
+  the CharaMakeType rows (each byte's kind from its `SubMenuType`, a large icon menu as a run of CharaMakeCustomize rows, face paint from its
+  second param) with the faces and hairs probed from the game's files, the 0x80 switches (highlights, small iris, lip colour, face paint
+  flip, a light colour), the eye link, and the `human.cmp` colour lists by block and by tribe and sex. Here the CharaMakeCustomize run is
+  read back and on to the first empty row rather than from two rows before for 99 or 49 rows, face paint gets a "none", the sheet's Iris
+  Size row isn't read as byte 15, the face and hair lists keep only what has a model, a tribe or sex change fits the face, hair and other
+  listed bytes to the new tribe, highlights are 192 colours rather than 208, every byte can also be typed, each change goes through Instant
+  Pose's setter (one set for the bytes it changes) and no state of Ktisis's own is kept. In `InstantPose/Game/CustomizeMenus.cs`,
+  `InstantPose/Game/HumanCmp.cs`, `InstantPose/Game/CustomizeSheets.cs` and `InstantPose/Windows/AppearancePanel.cs`.
 
 # Instant Edit
 

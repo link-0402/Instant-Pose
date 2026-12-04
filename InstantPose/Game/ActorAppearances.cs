@@ -241,6 +241,64 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     }
 
     /// <summary>
+    /// The Appearance tab's revert (p7-map section 5): the actor back to its first-touch look, in GPose, only while the baseline's actor (the
+    /// same index and address) is the tracked one there. Its override goes first, so a redraw rebuilds from <c>DrawData</c> as first read rather
+    /// than replaying our values; then the put back's aims (<see cref="LookBaseline.Targets"/>) in place where the plan allows, else
+    /// <c>DrawData</c> as first read and a redraw stepped like a set's. No sanitizer or file check: the look was the game's. The baseline is
+    /// forgotten, so the next change takes a new first touch. The outcome, or why nothing was written.
+    /// </summary>
+    public (LookOutcome? Outcome, string? Problem) Revert(int objectIndex)
+    {
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return (null, problem);
+        if (redraws.ContainsKey(objectIndex))
+            return (null, $"A redraw of actor {objectIndex} is under way; try again once it is drawn.");
+        if (Baseline.Find(objectIndex) is not { } baseline || baseline.Actor != actor)
+            return (null, $"Actor {objectIndex} has no change of Instant Pose's to revert.");
+        if (game.Read(actor) is not { } now)
+            return (null, $"The look of actor {objectIndex} can't be read (isn't it drawn yet?).");
+        Overrides.Remove(objectIndex);
+        Baseline.Forget(objectIndex);
+        var (drawn, data) = baseline.Targets(now);
+        var changed = now.Drawn.Diff(drawn);
+        var dataChanged = now.Data.Diff(data) & LookPlanner.Rebuilt;
+        var plan = LookPlanner.Plan(changed, now.Human);
+        var redraw = plan.Redraw;
+        var path = redraw ? "revert by redraw" : "revert in place";
+        bool? updated = null;
+        if (!redraw && (changed & LookFields.Customize) != 0)
+        {
+            updated = game.UpdateCustomize(actor, drawn.Customize);
+            if (updated == false)
+            {
+                redraw = true;
+                path = "revert by redraw (UpdateDrawData refused the change)";
+            }
+        }
+        var gear = new List<(int, bool)>();
+        if (redraw)
+        {
+            Apply(actor, drawn, changed & LookFields.Alpha);
+            game.WriteData(actor, data);
+            game.DisableDraw(actor);
+            redraws[objectIndex] = new LookRedraw(actor, drawn);
+        }
+        else
+        {
+            for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+                if ((changed & LookBits.GearSlot(slot)) != 0)
+                    gear.Add((slot, game.SetGear(actor, slot, drawn.Gear[slot])));
+            Apply(actor, drawn, changed & Direct);
+            if (dataChanged != LookFields.None)
+                game.WriteData(actor, data);
+        }
+        if (changed == LookFields.None && dataChanged == LookFields.None)
+            path = "nothing to revert";
+        return (Last = new LookOutcome(actor, changed, LookFields.None, plan.RedrawCause, path, updated, gear, redraw), null);
+    }
+
+    /// <summary>
     /// Called every framework tick: steps each redraw. A disabled actor is enabled once <c>IsReadyToDraw</c> says so (not before
     /// <see cref="MinDisabledFrames"/>; anyway after <see cref="MaxWaitFrames"/>); an enabled one, once its draw object is there, gets the toggles
     /// it reads otherwise than the redraw's look. An actor no longer at its index is dropped with no call; outside GPose a redraw is finished at once.

@@ -24,6 +24,8 @@ internal sealed partial class BridgeTools
             }
             case "set":
                 return LookSet(arguments);
+            case "revert":
+                return LookRevert(arguments);
             case "probe":
                 return LookProbe(arguments);
             case "restore_check":
@@ -35,7 +37,7 @@ internal sealed partial class BridgeTools
                     ["hooks"] = LookHooksNode(),
                 });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, set, probe, restore_check or override.");
+                throw new ArgumentException($"Unknown action '{action}': get, set, revert, probe, restore_check or override.");
         }
     }
 
@@ -69,6 +71,26 @@ internal sealed partial class BridgeTools
             var (done, why) = session.Appearances.Set(index, target, asked, force);
             return (done ?? throw new ArgumentException(why), now.DrawObject);
         });
+        return LookWaited(index, outcome, before, frames);
+    }
+
+    /// <summary>revert: the Appearance tab's Revert on the actor, then up to frames frames waited for its redraw; replies as set.</summary>
+    private JsonNode LookRevert(JsonObject arguments)
+    {
+        var index = LookIndex(arguments, true);
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var (outcome, before) = OnFramework(() =>
+        {
+            var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
+            var (done, why) = session.Appearances.Revert(index);
+            return (done ?? throw new ArgumentException(why), now.DrawObject);
+        });
+        return LookWaited(index, outcome, before, frames);
+    }
+
+    /// <summary>A set's or revert's reply: up to <paramref name="frames"/> frames waited for its redraw, then the outcome, the draw objects and the look.</summary>
+    private JsonNode LookWaited(int index, LookOutcome outcome, nint before, int frames)
+    {
         var waited = 0;
         while (waited < frames && OnFramework(() => session.Appearances.Redrawing(index) != null))
         {
