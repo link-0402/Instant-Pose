@@ -21,10 +21,11 @@ namespace InstantPose.Game;
 /// when shown, Ktisis's); visor by <c>SetVisor</c>; weapons hidden by <c>HideWeapons</c>; alpha by the field. A redraw by <c>DisableDraw</c>,
 /// <c>IsReadyToDraw</c> and <c>EnableDraw</c> (Brio's <c>Game/Actor/ActorRedrawService.cs</c>), or on unload Penumbra's <c>RedrawObject</c>,
 /// the only plugin call here. Every call first checks the object index is a GPose actor's (201 to 439) and refuses anything else; an object
-/// no longer at its index is left alone. <c>HandleGearsetDrawDataPacket</c> is never called. Framework thread only.
+/// no longer at its index is left alone. <c>HandleGearsetDrawDataPacket</c> is never called. The face and hair files are looked up in the
+/// game's data (<c>IDataManager.FileExists</c>). Framework thread only.
 /// </summary>
-internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, IDalamudPluginInterface pi, IPluginLog log)
-    : IAppearanceGame
+internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, IDalamudPluginInterface pi, IDataManager data,
+    IPluginLog log) : IAppearanceGame
 {
     private readonly RedrawObject redrawObject = new(pi);
 
@@ -187,6 +188,8 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
             return false;
         }
     }
+
+    public bool FileExists(string path) => data.FileExists(path);
 
     /// <summary>The character at the actor's index while it still sits there at its address, else null; never follows the address otherwise.</summary>
     private Character* CharacterAt(LookActor actor)

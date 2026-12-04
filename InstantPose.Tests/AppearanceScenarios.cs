@@ -68,7 +68,7 @@ internal static class AppearanceScenarios
         return bytes;
     }
 
-    private static ActorLook Look() => new()
+    internal static ActorLook Look() => new()
     {
         Customize = Customize(),
         Gear = [.. Enumerable.Range(0, ActorLook.GearSlots).Select(slot => new LookGear((ushort)(100 + slot), 1, 0, 0))],
@@ -236,6 +236,11 @@ internal static class AppearanceScenarios
             At(actor).Rebuild();
             return true;
         }
+
+        // The game's files; null: every file is there.
+        public HashSet<string>? Files;
+
+        public bool FileExists(string path) => Files == null || Files.Contains(path);
 
         public int Count(string call) => Calls.Count(made => made == call);
 

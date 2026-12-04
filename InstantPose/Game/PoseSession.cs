@@ -51,8 +51,10 @@ internal sealed class PoseSession : IDisposable
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Presets = new PartnerPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses);
-            AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, log);
-            Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message));
+            AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, data, log);
+            // Made off; the override table turns them on while it holds an entry.
+            AppearanceHooks = new AppearanceHooks(hooks, log);
+            Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply);
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
@@ -90,7 +92,8 @@ internal sealed class PoseSession : IDisposable
                 () => objects.LocalPlayer is { } player ? new Vector2(player.Position.X, player.Position.Z) : null);
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
-                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook];
+                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook, AppearanceHooks.CreateHook,
+                AppearanceHooks.EnableDrawHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -160,7 +163,10 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The game calls behind the appearance setter.</summary>
     public AppearanceGame AppearanceGame { get; } = null!;
 
-    /// <summary>The looks Instant Pose changed on GPose actors (201 on), with their redraws and first-touch baselines. Framework thread only.</summary>
+    /// <summary>The character create and enable draw hooks that replay the override table at each redraw, on only while it holds an entry.</summary>
+    public AppearanceHooks AppearanceHooks { get; } = null!;
+
+    /// <summary>The looks Instant Pose changed on GPose actors (201 on), with their redraws, first-touch baselines and override table. Framework thread only.</summary>
     public ActorAppearances Appearances { get; } = null!;
 
     /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
@@ -538,6 +544,8 @@ internal sealed class PoseSession : IDisposable
         // before our spawns go; not while the game shuts down.
         if (Appearances != null && !framework.IsFrameworkUnloading)
             RestoreLooks(LookExit.Unload, "the plugin unloads");
+        // The exit emptied the override table and turned its hooks off before any put back; while the game shuts down they are only let go.
+        AppearanceHooks?.Dispose();
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
         // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
         Models?.RestoreAll();

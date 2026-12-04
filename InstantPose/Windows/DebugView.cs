@@ -23,6 +23,8 @@ internal sealed class DebugView
     private string writerText = string.Empty;
     private int shownActorCount = -1;
     private string actorCountText = string.Empty;
+    private (int Count, long Matched, long Replays, long Changing, long ExtraCreates, long OffThread, LookReplayed? Last) shownOverrides = (-1, 0, 0, 0, 0, 0, null);
+    private string overridesText = string.Empty;
 
     public void Draw(PoseSession session)
     {
@@ -52,7 +54,7 @@ internal sealed class DebugView
         Ui.LabeledValue("Indices seen", session.Tracker.SeenIndicesText, "Every index that has held a tracked actor since the plugin loaded.");
     }
 
-    private static void DrawHooks(PoseSession session)
+    private void DrawHooks(PoseSession session)
     {
         var p = Theme.Current.Palette;
         Ui.SectionHeader("Hooks");
@@ -66,6 +68,16 @@ internal sealed class DebugView
             };
             Ui.StatusDot(hook.Name, colour, hook.Summary, hook.Source);
         }
+        var counts = session.AppearanceHooks.Counts;
+        var key = (session.Appearances.Overrides.Count, counts.Matched, counts.Replays, counts.Changing, counts.ExtraCreates, counts.OffThread, counts.Last);
+        if (key != shownOverrides)
+        {
+            shownOverrides = key;
+            overridesText = $"{key.Count} {(key.Count == 1 ? "actor" : "actors")}, {counts.Replays} replays ({counts.Changing} changed the game's) in {counts.Matched} enable draws"
+                + $", {counts.ExtraCreates} further creates, {counts.OffThread} off-thread calls"
+                + (counts.Last is { } last ? $"; last: actor {last.ObjectIndex}, {ActorLook.Describe(last.Written)}{(last.HeadYielded ? ", head yielded" : string.Empty)}" : string.Empty);
+        }
+        Ui.LabeledValue("Redraw overrides", overridesText, "The override table's actors and what the create hook replayed into their redraws (P7.2).");
     }
 
     /// <summary>The physics freeze and the edit store with what the writer did last frame.</summary>

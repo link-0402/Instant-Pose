@@ -6,8 +6,8 @@ namespace InstantPose.Testing;
 /// <summary>
 /// The look tool (P7.1, p7-map section 9): an actor's look read from its draw object and from <c>DrawData</c>, its first-touch baseline and the
 /// redraw under way (get, read only); a look set by field names through the same <see cref="ActorAppearances"/> the Appearance tab will use,
-/// waiting for its redraw; the look read once a frame (probe, read only); and the exit path run with the reads before and after
-/// (restore_check). Every write is refused for an object index below 201.
+/// waiting for its redraw; the look read once a frame (probe, read only); the exit path run with the reads before and after
+/// (restore_check); and the redraw override table with its hooks (override, read only; P7.2). Every write is refused for an object index below 201.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -28,8 +28,14 @@ internal sealed partial class BridgeTools
                 return LookProbe(arguments);
             case "restore_check":
                 return LookRestoreCheck(arguments);
+            case "override":
+                return OnFramework(() => (JsonNode)new JsonObject
+                {
+                    ["entries"] = new JsonArray([.. session.Appearances.Overrides.Snapshot.Select(entry => (JsonNode)LookOverrideNode(entry))]),
+                    ["hooks"] = LookHooksNode(),
+                });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, set, probe or restore_check.");
+                throw new ArgumentException($"Unknown action '{action}': get, set, probe, restore_check or override.");
         }
     }
 
@@ -326,8 +332,85 @@ internal sealed partial class BridgeTools
             ["last"] = appearances.Last is { } last && last.Actor.ObjectIndex == index ? LookOutcomeNode(last) : null,
             ["redrawsDone"] = appearances.RedrawsDone,
             ["redrawsTimedOut"] = appearances.RedrawsTimedOut,
+            ["override"] = appearances.Overrides.Find(index) is { } entry ? LookOverrideNode(entry) : null,
+            ["overrideHooks"] = LookHooksNode(),
         };
         return node;
+    }
+
+    /// <summary>One override entry: the actor, the parts it holds, those the create hook replays, and their values.</summary>
+    private static JsonObject LookOverrideNode(LookOverride entry)
+    {
+        var values = entry.Values;
+        var customize = new JsonObject();
+        for (var i = 0; i < ActorLook.CustomizeSize; i++)
+            if ((entry.Fields & LookBits.CustomizeByte(i)) != 0)
+                customize[ActorLook.CustomizeNames[i]] = values.Customize[i];
+        var gear = new JsonObject();
+        for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+            if ((entry.Fields & LookBits.GearSlot(slot)) != 0)
+                gear[ActorLook.GearNames[slot]] = new JsonArray(values.Gear[slot].Id, values.Gear[slot].Variant, values.Gear[slot].Stain0, values.Gear[slot].Stain1);
+        var weapons = new JsonObject();
+        for (var slot = 0; slot < ActorLook.WeaponSlots; slot++)
+        {
+            if ((entry.Fields & LookBits.WeaponSlot(slot)) == 0)
+                continue;
+            var weapon = values.Weapons[slot];
+            weapons[ActorLook.WeaponNames[slot]] = new JsonArray(weapon.Id, weapon.Type, weapon.Variant, weapon.Stain0, weapon.Stain1);
+        }
+        return new JsonObject
+        {
+            ["index"] = entry.Actor.ObjectIndex,
+            ["address"] = Hex(entry.Actor.Address),
+            ["fields"] = NamesNode(entry.Fields),
+            ["replayed"] = NamesNode(entry.Replayed),
+            ["customize"] = customize,
+            ["gear"] = gear,
+            ["weapons"] = weapons,
+            ["modelId"] = (entry.Fields & LookFields.ModelId) != 0 ? values.ModelId : null,
+        };
+    }
+
+    /// <summary>The override hooks' states and calls, and what their detours did.</summary>
+    private JsonObject LookHooksNode()
+    {
+        var hooks = session.AppearanceHooks;
+        var counts = hooks.Counts;
+        JsonObject Status(HookStatus hook) => new()
+        {
+            ["name"] = hook.Name,
+            ["source"] = hook.Source,
+            ["state"] = hook.State.ToString(),
+            ["reason"] = hook.Reason,
+            ["offset"] = hook.Offset == 0 ? null : $"0x{hook.Offset:X}",
+            ["totalCalls"] = hook.TotalCalls,
+            ["callsLastFrame"] = hook.CallsLastFrame,
+            ["maxCallsPerFrame"] = hook.MaxCallsPerFrame,
+            ["lastThreadId"] = hook.LastThreadId,
+            ["lastCallOnFrameworkThread"] = hook.LastCallOnFrameworkThread,
+            ["offThreadCalls"] = hook.OffThreadCalls,
+            ["errors"] = hook.ErrorCount,
+        };
+        return new JsonObject
+        {
+            ["on"] = hooks.On,
+            ["problem"] = hooks.Problem,
+            ["create"] = Status(hooks.CreateHook),
+            ["enableDraw"] = Status(hooks.EnableDrawHook),
+            ["enableDrawsMatched"] = counts.Matched,
+            ["replays"] = counts.Replays,
+            ["replaysChangingTheGame"] = counts.Changing,
+            ["furtherCreates"] = counts.ExtraCreates,
+            ["missingArguments"] = counts.MissingArguments,
+            ["offThread"] = counts.OffThread,
+            ["last"] = counts.Last is { } last ? new JsonObject
+            {
+                ["index"] = last.ObjectIndex,
+                ["written"] = NamesNode(last.Written),
+                ["differed"] = NamesNode(last.Differed),
+                ["headYielded"] = last.HeadYielded,
+            } : null,
+        };
     }
 
     /// <summary>One read: the draw object, render flags, whether a human, the drawn look and the parts <c>DrawData</c> holds otherwise.</summary>

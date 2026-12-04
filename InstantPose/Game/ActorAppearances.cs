@@ -49,6 +49,9 @@ internal interface IAppearanceGame
 
     /// <summary>Asks Penumbra to redraw the actor (it runs the redraw itself, over the next frames); false when Penumbra isn't there.</summary>
     bool PenumbraRedraw(LookActor actor);
+
+    /// <summary>Whether the game's files hold the path (<see cref="LookFiles"/>'s face and hair models).</summary>
+    bool FileExists(string path);
 }
 
 /// <summary>Why the appearance put back runs, which decides how it redraws (p7-map section 5).</summary>
@@ -104,12 +107,16 @@ internal sealed record LookRestore(LookActor Actor, string Path, LookFields Draw
 /// then the toggles set again once its new draw object is there; an <c>UpdateDrawData</c> the game refuses falls back to the redraw
 /// (Ktisis's <c>CustomizeEditor.UpdateCustomizeData</c>). Every write passes the guard first: an object index in the GPose range
 /// (<see cref="GPoseIndices"/>, so never your real character 0 or the world below 201), a tracked GPose actor still at its address, and GPose
-/// on for a set. The first touch of an actor takes its baseline (<see cref="AppearanceBaseline"/>); <see cref="Exit"/> puts the touched parts
-/// back. An actor this code disabled is never left undrawn: an actor going, GPose's end and an unload enable it at once, and a wait past
+/// on for a set. A customize whose face or hair has no model file is refused (<see cref="LookFiles"/>). The first touch of an actor takes its
+/// baseline (<see cref="AppearanceBaseline"/>); <see cref="Exit"/> puts the touched parts back. A redrawing set registers the parts it changed
+/// in the override table (<see cref="Overrides"/>, P7.2), which the create hook replays at every redraw of that actor; a later set changes
+/// the parts the table holds too; the table drops an actor that goes and is emptied first thing on every exit, so no put back is replayed over.
+/// An actor this code disabled is never left undrawn: an actor going, GPose's end and an unload enable it at once, and a wait past
 /// <see cref="MaxWaitFrames"/> enables it anyway. No plugin's state is read or written; the only plugin call is Penumbra's redraw on unload.
 /// No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
-internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null)
+/// <param name="overridesChanged">Hands the hooks each new snapshot of the override table (on while it holds an entry).</param>
+internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null, Action<LookOverride[]>? overridesChanged = null)
 {
     /// <summary>Frames a disabled actor waits before <c>IsReadyToDraw</c> is asked (Brio's <c>dontStartFor: 2</c>).</summary>
     public const int MinDisabledFrames = 2;
@@ -126,6 +133,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
 
     /// <summary>The first-touch reads and touched parts of each actor changed. Framework thread only.</summary>
     public AppearanceBaseline Baseline { get; } = new();
+
+    /// <summary>The values the create hook replays at each redraw, per actor. Framework thread only.</summary>
+    public LookOverrides Overrides { get; } = new(overridesChanged);
 
     /// <summary>The redraws under way, by object index.</summary>
     public IReadOnlyCollection<LookRedraw> Redraws => redraws.Values;
@@ -184,6 +194,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         var customize = (byte[])target.Customize.Clone();
         if (LookSanitizer.Sanitize(customize, asked) is { } unfit)
             return (null, unfit);
+        if (LookFiles.Problem(customize, asked, target.ModelId, game.FileExists) is { } missing)
+            return (null, missing);
         var fitted = target with { Customize = customize };
         var changed = now.Drawn.Diff(fitted);
         var plan = LookPlanner.Plan(changed, now.Human, forceRedraw);
@@ -205,6 +217,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         }
         if (redraw)
         {
+            // Only the parts this set changed are ours to replay; the rest of what goes into DrawData is the drawn look as found.
+            Overrides.Register(actor, fitted, changed);
             // The whole drawn look with the change goes into DrawData, so a redraw of an actor Glamourer drew, or one changed in place
             // before, keeps what is drawn now.
             var data = now.Data.Merge(fitted, LookPlanner.Rebuilt);
@@ -216,6 +230,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         }
         else
         {
+            // A part the table holds would otherwise be replayed at the next redraw with its older value.
+            Overrides.Update(actor, fitted, changed);
             for (var slot = 0; slot < ActorLook.GearSlots; slot++)
                 if ((changed & LookBits.GearSlot(slot)) != 0)
                     gear.Add((slot, game.SetGear(actor, slot, fitted.Gear[slot])));
@@ -283,18 +299,21 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     }
 
     /// <summary>
-    /// The tracker dropped the actor at the index: its baseline is forgotten unwritten, and a redraw that disabled it enables it now if it is still
-    /// there (GPose's end drops every actor while they still sit at their indices), then is dropped.
+    /// The tracker dropped the actor at the index: its override goes first (so the enable below replays nothing), its baseline is forgotten
+    /// unwritten, and a redraw that disabled it enables it now if it is still there (GPose's end drops every actor while they still sit at their
+    /// indices), then is dropped.
     /// </summary>
     public void ActorGone(int objectIndex)
     {
+        Overrides.Remove(objectIndex);
         Baseline.Forget(objectIndex);
         if (redraws.Remove(objectIndex, out var redraw))
             Finish(redraw);
     }
 
     /// <summary>
-    /// The exit path (p7-map section 5). A zone change, logout and GPose's end forget every baseline and redraw with no game call: the exit runs
+    /// The exit path (p7-map section 5). Every exit first empties the override table, which turns the hooks off, so a put back's redraw
+    /// below is the game's own. A zone change, logout and GPose's end forget every baseline and redraw with no game call: the exit runs
     /// a tick after the game's own, which takes the GPose actors (201 and up, the only ones ever edited) down with GPose, so nothing of theirs is
     /// left to put back and a freed actor must not be drawn. An unload in GPose first enables every actor a redraw left disabled, then put back each baseline's touched parts on the actor it came from, while it is
     /// still a tracked GPose actor at its address: in place where the plan allows, else <c>DrawData</c> as first read and a redraw that can't
@@ -304,6 +323,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     public List<LookRestore> Exit(LookExit exit, Func<int, bool>? deletedNext = null)
     {
         var results = new List<LookRestore>();
+        Overrides.Clear();
         if (exit is LookExit.ZoneChanged or LookExit.Logout or LookExit.GPoseEnded)
         {
             redraws.Clear();

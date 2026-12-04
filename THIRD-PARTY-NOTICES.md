@@ -514,6 +514,18 @@ Paths are relative to its `Ktisis/` folder.
   for (GPose's end and an unload without Penumbra). Here the new customize bytes are handed to `UpdateDrawData` rather than written into
   `Human.Customize` first, the draw object's equipment and glasses are handed in as drawn, and no state of Ktisis's own (its override table)
   is kept. In `InstantPose/Game/ActorLook.cs`, `InstantPose/Game/ActorAppearances.cs` and `InstantPose/Game/AppearanceGame.cs`.
+- `Editor/Characters/CharacterModule.cs` (`EnableDrawDetour`, `CreateCharacterDetour` and `PreHandleCreate`, lines 72 to 178) and
+  `Services/Data/CustomizeService.cs` (`CalcDataIdFor`, `IsFaceIdValidFor`, `IsHairIdValidFor`, `FindBestFaceTypeFor` and the face and hair
+  path resolvers, lines 26 to 97, which credit Xande): an override layer replayed inside the character create call, the enable draw hook
+  noting which actor is drawn and the create hook writing the layer's model id, customize bytes and equipment over the call's arguments
+  before the game's function, and the face and hair model paths by tribe and sex with a face also found 100 above. Here both hooks are
+  ClientStructs' (`CharacterBase.Create` by its address, `EnableDraw` from the `Character` virtual table) rather than signatures, made off
+  and on only while the table holds an entry rather than for the whole GPose session; an actor is matched by object index (201 to 439 only)
+  and address on the framework thread; the table holds only the parts a redrawing edit changed, is updated by later edits, drops an actor
+  that goes and is emptied on every exit; it replays once per enable draw, the head yielding where the game passed other than `DrawData`'s
+  rather than being blanked for a hidden hat; no animation mode is changed; and a face or hair with no model is refused before it reaches
+  the game rather than moved to the next one in the hook. In `InstantPose/Game/LookOverrides.cs`, `InstantPose/Game/AppearanceHooks.cs`
+  and `InstantPose/Game/ActorAppearances.cs`.
 
 # Instant Edit
 

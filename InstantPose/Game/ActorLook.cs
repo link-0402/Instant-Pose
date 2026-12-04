@@ -292,7 +292,7 @@ internal readonly record struct LookPlan(LookFields Changed, LookFields RedrawCa
 /// 1 and Ktisis's range (<c>Editor/Characters/Handlers/CustomizeEditor.cs</c> 57-60). It runs only when the change asks for race, sex, tribe,
 /// body type or tail shape, so a gear change on an actor shaped otherwise (an NPC's customize) leaves its customize alone. A part the change
 /// didn't ask for is made to fit (a race change takes the race's first tribe, a tribe change its race); a part it asked for that doesn't fit
-/// is refused. The face and hair file checks are P7.2's (Ktisis's create hook). No game access: the offline tests compile this file.
+/// is refused. The face and hair file checks are P7.2's (<see cref="LookFiles"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal static class LookSanitizer
 {
