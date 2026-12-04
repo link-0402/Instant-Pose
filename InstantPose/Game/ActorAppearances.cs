@@ -34,6 +34,8 @@ internal interface IAppearanceGame
 
     void SetWeaponHidden(LookActor actor, bool hidden);
 
+    void SetVieraEarsHidden(LookActor actor, bool hidden);
+
     void SetAlpha(LookActor actor, float alpha);
 
     /// <summary>Writes the parts a redraw rebuilds (<see cref="LookPlanner.Rebuilt"/>) into the actor's <c>DrawData</c> and model container; no draw call.</summary>
@@ -455,7 +457,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         return new LookRestore(actor, "redraw (disable and enable back to back)", changed, dataChanged);
     }
 
-    /// <summary>Sets <paramref name="fields"/> of the parts with a game call of their own (weapons, glasses, toggles, alpha) to <paramref name="look"/>'s.</summary>
+    /// <summary>Sets <paramref name="fields"/> of the parts with a game call of their own (weapons, glasses, toggles with the Viera ears, alpha) to <paramref name="look"/>'s.</summary>
     private void Apply(LookActor actor, ActorLook look, LookFields fields)
     {
         for (var slot = 0; slot < ActorLook.WeaponSlots; slot++)
@@ -470,6 +472,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             game.SetVisor(actor, look.VisorToggled);
         if ((fields & LookFields.WeaponHidden) != 0)
             game.SetWeaponHidden(actor, look.WeaponHidden);
+        if ((fields & LookFields.VieraEarsHidden) != 0)
+            game.SetVieraEarsHidden(actor, look.VieraEarsHidden);
         if ((fields & LookFields.Alpha) != 0)
             game.SetAlpha(actor, look.Alpha);
     }

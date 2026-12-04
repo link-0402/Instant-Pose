@@ -19,7 +19,7 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
-/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Appearance tab the picked actor's customize editor (<see cref="AppearancePanel"/>), the Props tab the props (<see cref="PropPanel"/>), the Lights tab the lights (<see cref="LightPanel"/>),
+/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Appearance tab the picked actor's customize and gear editors (<see cref="AppearancePanel"/>), the Props tab the props (<see cref="PropPanel"/>), the Lights tab the lights (<see cref="LightPanel"/>),
 /// the Camera tab the GPose camera (<see cref="CameraPanel"/>), the World tab the time, the weather and the environment sections (<see cref="WorldPanel"/>). The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
@@ -516,7 +516,7 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Tooltip(tooltip);
     }
 
-    /// <summary>The Appearance tab: the shared actor picker (an actor whose customize can't be edited greyed, with why), then its editor.</summary>
+    /// <summary>The Appearance tab: the shared actor picker (an actor the section shown can't edit greyed, with why), then its editor.</summary>
     private void DrawAppearance(PoseEditor editor)
     {
         editor.Refresh();
@@ -531,7 +531,7 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.User, "No actors", "No GPose actor is tracked yet.");
             return;
         }
-        DrawActorPicker(editor, actor, "The GPose actor whose look to change (also the Pose tab's).", index => AppearancePanel.Refused(session, index));
+        DrawActorPicker(editor, actor, "The GPose actor whose look to change (also the Pose tab's).", index => appearance.PickRefused(session, index));
         appearance.Draw(session, actor);
     }
 

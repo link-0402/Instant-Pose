@@ -18,7 +18,8 @@ namespace InstantPose.Game;
 /// <c>Human.UpdateDrawData</c> with equipment skipped, here with the new bytes handed in rather than written into <c>Human.Customize</c> first;
 /// gear by <c>SetEquipmentSlotModel</c>; weapons by <c>LoadWeapon</c> with their <c>DrawData</c> id written too (Brio's
 /// <c>Game/Actor/ActorAppearanceService.cs</c>, GPL-3.0); glasses by <c>SetGlasses</c>; hat by <c>HideHeadgear</c> (the head slot drawn again
-/// when shown, Ktisis's); visor by <c>SetVisor</c>; weapons hidden by <c>HideWeapons</c>; alpha by the field. A redraw by <c>DisableDraw</c>,
+/// when shown, Ktisis's); visor by <c>SetVisor</c>; weapons hidden by <c>HideWeapons</c>; Viera ears hidden by <c>HideVieraEars</c> (Brio's
+/// toggle); alpha by the field. A redraw by <c>DisableDraw</c>,
 /// <c>IsReadyToDraw</c> and <c>EnableDraw</c> (Brio's <c>Game/Actor/ActorRedrawService.cs</c>), or on unload Penumbra's <c>RedrawObject</c>,
 /// the only plugin call here. Every call first checks the object index is a GPose actor's (201 to 439) and refuses anything else; an object
 /// no longer at its index is left alone. <c>HandleGearsetDrawDataPacket</c> is never called. The face and hair files are looked up in the
@@ -119,6 +120,13 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
         var character = Writable(actor);
         if (character != null)
             character->DrawData.HideWeapons(hidden);
+    }
+
+    public void SetVieraEarsHidden(LookActor actor, bool hidden)
+    {
+        var character = Writable(actor);
+        if (character != null)
+            character->DrawData.HideVieraEars(hidden);
     }
 
     public void SetAlpha(LookActor actor, float alpha)
@@ -236,6 +244,7 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
             HatHidden = data.IsHatHidden,
             VisorToggled = data.IsVisorToggled,
             WeaponHidden = data.IsWeaponHidden,
+            VieraEarsHidden = data.VieraEarsHidden,
             ModelId = character->ModelContainer.ModelCharaId,
             Alpha = character->Alpha,
         };

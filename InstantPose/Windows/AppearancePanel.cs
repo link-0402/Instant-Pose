@@ -19,13 +19,19 @@ namespace InstantPose.Windows;
 /// <see cref="ActorAppearances.Set"/> asking for the bytes it changed (a body change also fits the face, hair and other lists to the new tribe,
 /// <see cref="CustomizeMenus.Body"/>); a slider sets each new whole value while dragged, as the World tab's sliders do. While a redraw is under
 /// way the controls wait, showing the look as last read. A refusal (the sanitizer, a face or hair without a model, the 201 guard) is the tab's
-/// warning. Revert puts the actor back as it was before Instant Pose's first change (<see cref="ActorAppearances.Revert"/>). Nothing is saved.
+/// warning. Revert puts the actor back as it was before Instant Pose's first change (<see cref="ActorAppearances.Revert"/>), its gear too.
+/// Nothing is saved. The tab's second section is the gear editor (<c>AppearancePanel.Gear.cs</c>).
 /// </summary>
-internal sealed class AppearancePanel(ITextureProvider textures, Action closeOnEscape)
+internal sealed partial class AppearancePanel(ITextureProvider textures, Action closeOnEscape)
 {
     private const string GridPopup = "appearance-grid", ColourPopup = "appearance-colour";
     private const string LegacyTattooTexture = "chara/common/texture/decal_equip/_stigma.tex";
     private const int GridColumns = 6, PaletteColumns = 8;
+
+    // The tab's sections, and the one shown.
+    private static readonly string[] Sections = ["Customize", "Gear"];
+    private const int GearSection = 1;
+    private int section;
 
     private static readonly string[] RaceNames = ["Hyur", "Elezen", "Lalafell", "Miqo'te", "Roegadyn", "Au Ra", "Hrothgar", "Viera"];
 
@@ -65,6 +71,10 @@ internal sealed class AppearancePanel(ITextureProvider textures, Action closeOnE
         return read.Human ? null : "Its draw object isn't a human: it has no customize to edit.";
     }
 
+    /// <summary>Why the actor picker greys an actor for the section shown: the customize editor's reasons (<see cref="Refused"/>) or the gear editor's (<see cref="GearRefused"/>).</summary>
+    public string? PickRefused(PoseSession session, int objectIndex) =>
+        section == GearSection ? GearRefused(session, objectIndex) : Refused(session, objectIndex);
+
     /// <summary>The editor for <paramref name="actor"/>, after the actor picker on its line.</summary>
     public void Draw(PoseSession session, ActorPose actor)
     {
@@ -74,6 +84,7 @@ internal sealed class AppearancePanel(ITextureProvider textures, Action closeOnE
         {
             shownFor = (index, actor.Address);
             shown = null;
+            shownLook = null;
             unlinked = false;
             problem = null;
         }
@@ -89,10 +100,16 @@ internal sealed class AppearancePanel(ITextureProvider textures, Action closeOnE
             Ui.Hint("Redrawing...");
         }
         Ui.HintWrapped("Only this GPose actor changes, on your screen only; nothing is saved. An unload in GPose puts the look back; GPose's end takes the actor away.");
-        if (session.CustomizeSheet.Problem is { } sheets)
-            Ui.Banner("appearance-sheets", Severity.Warning, $"Part of the character creation data couldn't be read: {sheets}");
         if (problem != null)
             Ui.Banner("appearance-problem", Severity.Warning, problem);
+        Ui.TabStrip("appearance-section", Sections, ref section);
+        if (section == GearSection)
+        {
+            DrawGear(session, index, redrawing);
+            return;
+        }
+        if (session.CustomizeSheet.Problem is { } sheets)
+            Ui.Banner("appearance-sheets", Severity.Warning, $"Part of the character creation data couldn't be read: {sheets}");
 
         LookRead? read = null;
         if (!redrawing)

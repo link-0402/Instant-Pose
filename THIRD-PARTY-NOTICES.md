@@ -194,6 +194,17 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   `UI/Widgets/WorldObjects/WorldObjectWidget.cs` (a prop's model ids typed by hand and its two dyes): the Props tab's catalog with its
   favourites and recents kept in the configuration as model ids, and the prop's fields and stain pickers, in
   `InstantPose/Windows/PropPanel.cs` and `InstantPose/Configuration.cs`.
+- `Resources/Extra/ModelDatabase.cs` (the gear part: every equippable item by its EquipSlotCategory's slots, a main hand item's `ModelSub`
+  for the off hand, "None" and "Smallclothes"), `Game/Actor/Appearance/AppearanceExtensions.cs` (`GetEquipSlots`, lines 68 to 109),
+  `Game/Actor/Appearance/SpecialAppearances.cs` (the Emperor's weapons 301 and 351 type 31, smallclothes 9903, the Emperor's 279 and 53, the
+  invisible 6121 variant 12), `Game/Actor/Appearance/ActorEquipment.cs` (`Smallclothes`, `Invisible`, `Emperors`),
+  `Capabilities/Actor/ActorAppearanceCapability.cs` (`RemoveAllEquipment`, `ApplySmallclothes`, `ApplyInvisibleClothes`, `ApplyEmperors`,
+  lines 382 to 450) and `UI/Controls/Editors/GearEditor.cs` (the four quick state buttons, the hat, visor and Viera ears toggles on the head's
+  row, the weapons' on the main hand's, the slot's dyes and ids): the Appearance tab's gear list and quick states. Here a ring goes on either
+  hand whichever finger column says so, the waist nowhere, smallclothes only on the armour slots, the prop list's weapon ids for both hands
+  (its two-part ids not read); each quick state is one set of exactly its parts, both glasses slots cleared, and the weapons hidden together
+  (`HideWeapons`) rather than per hand. In `InstantPose/Game/GearCatalog.cs`, `InstantPose/Game/PropSheets.cs`,
+  `InstantPose/Windows/AppearancePanel.Gear.cs` and `InstantPose/Game/AppearanceGame.cs` (`HideVieraEars`).
 - `Game/Camera/BrioCamera.cs`: the game camera's fields ClientStructs doesn't name (zoom at `+0x13C`, pan at `+0x160` and collide at
   `+0x218` as two floats each, roll at `+0x170`), in `InstantPose/Game/CameraState.cs` (`CameraLayout`). Brio's file credits some of its offsets
   to [Lights, Camera, Action](https://github.com/NeNeppie/LightsCameraAction) by NeNeppie; only the offsets are taken, no code.
@@ -544,6 +555,13 @@ Paths are relative to its `Ktisis/` folder.
   listed bytes to the new tribe, highlights are 192 colours rather than 208, every byte can also be typed, each change goes through Instant
   Pose's setter (one set for the bytes it changes) and no state of Ktisis's own is kept. In `InstantPose/Game/CustomizeMenus.cs`,
   `InstantPose/Game/HumanCmp.cs`, `InstantPose/Game/CustomizeSheets.cs` and `InstantPose/Windows/AppearancePanel.cs`.
+- `Interface/Components/Chara/EquipmentEditorTab.cs` (the two columns, main hand and head to feet, off hand and the accessories, each slot's
+  icon with a right click to unequip, its ids, its two dye buttons with a right click to clear, the glasses row, the fallback icons),
+  `Interface/Components/Chara/Types/EquipInfo.cs` and `Types/WeaponInfo.cs` (unequip to 0, an item's dyes kept) and `GameData/Excel/ItemSheet.cs`
+  (`ItemModel`: a gear piece's set and variant, a weapon's set, base and variant from the packed id): the Appearance tab's gear editor. Here
+  the item list is read once with Brio's specials and the prop list, filtered per slot by a column of 1 (not any non-zero one), searched by
+  name or ids under a list clipper; ids typed by hand are set on Enter; both glasses slots are shown; each change goes through Instant Pose's
+  setter asking for exactly its slot. In `InstantPose/Game/GearCatalog.cs` and `InstantPose/Windows/AppearancePanel.Gear.cs`.
 
 # Instant Edit
 

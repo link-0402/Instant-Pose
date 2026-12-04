@@ -8,8 +8,8 @@ internal readonly record struct LookWeapon(ushort Id, ushort Type, ushort Varian
 
 /// <summary>
 /// The parts of an actor's look P7 writes, one bit each, for the changed and touched sets: the 26 customize bytes (by ClientStructs'
-/// <c>CustomizeData</c> index), the ten gear slots, main and off hand, the two glasses, the hat, visor and weapon toggles, the model id and the
-/// alpha.
+/// <c>CustomizeData</c> index), the ten gear slots, main and off hand, the two glasses, the hat, visor, weapon and Viera ears toggles, the model
+/// id and the alpha.
 /// </summary>
 [Flags]
 internal enum LookFields : ulong
@@ -22,9 +22,10 @@ internal enum LookFields : ulong
     HatHidden = 1UL << LookBits.HatHidden,
     VisorToggled = 1UL << LookBits.VisorToggled,
     WeaponHidden = 1UL << LookBits.WeaponHidden,
+    VieraEarsHidden = 1UL << LookBits.VieraEarsHidden,
     ModelId = 1UL << LookBits.ModelId,
     Alpha = 1UL << LookBits.Alpha,
-    Toggles = HatHidden | VisorToggled | WeaponHidden,
+    Toggles = HatHidden | VisorToggled | WeaponHidden | VieraEarsHidden,
     All = Customize | Gear | Weapons | Glasses | Toggles | ModelId | Alpha,
 }
 
@@ -37,7 +38,8 @@ internal static class LookBits
     public const int HatHidden = Glasses + ActorLook.GlassesSlots;
     public const int VisorToggled = HatHidden + 1;
     public const int WeaponHidden = VisorToggled + 1;
-    public const int ModelId = WeaponHidden + 1;
+    public const int VieraEarsHidden = WeaponHidden + 1;
+    public const int ModelId = VieraEarsHidden + 1;
     public const int Alpha = ModelId + 1;
 
     public static LookFields CustomizeByte(int index) => (LookFields)(1UL << index);
@@ -52,7 +54,8 @@ internal static class LookBits
 /// <summary>
 /// An actor's look as P7 reads and writes it, from ClientStructs' fields (p7-map section 3): the 26 customize bytes, the ten gear slots, the main
 /// and off hand weapons, the two glasses (Glasses sheet rows, as <c>DrawDataContainer.GlassesIds</c> keeps them), the hat, visor and weapon
-/// toggles (<c>IsHatHidden</c>, <c>IsVisorToggled</c>, <c>IsWeaponHidden</c>), the model id (<c>ModelContainer.ModelCharaId</c>) and the alpha
+/// toggles (<c>IsHatHidden</c>, <c>IsVisorToggled</c>, <c>IsWeaponHidden</c>), the Viera ears toggle (<c>VieraEarsHidden</c>), the model id
+/// (<c>ModelContainer.ModelCharaId</c>) and the alpha
 /// (<c>Character.Alpha</c>). The arrays are never changed once a look is made: every change makes a new look. Equal when every part is.
 /// No game access: the offline tests compile this file.
 /// </summary>
@@ -94,6 +97,8 @@ internal sealed record ActorLook
 
     public bool WeaponHidden { get; init; }
 
+    public bool VieraEarsHidden { get; init; }
+
     public int ModelId { get; init; }
 
     public float Alpha { get; init; }
@@ -128,6 +133,8 @@ internal sealed record ActorLook
             fields |= LookFields.VisorToggled;
         if (WeaponHidden != other.WeaponHidden)
             fields |= LookFields.WeaponHidden;
+        if (VieraEarsHidden != other.VieraEarsHidden)
+            fields |= LookFields.VieraEarsHidden;
         if (ModelId != other.ModelId)
             fields |= LookFields.ModelId;
         // The bits: a NaN read twice is the same alpha.
@@ -166,6 +173,7 @@ internal sealed record ActorLook
             HatHidden = (fields & LookFields.HatHidden) != 0 ? from.HatHidden : HatHidden,
             VisorToggled = (fields & LookFields.VisorToggled) != 0 ? from.VisorToggled : VisorToggled,
             WeaponHidden = (fields & LookFields.WeaponHidden) != 0 ? from.WeaponHidden : WeaponHidden,
+            VieraEarsHidden = (fields & LookFields.VieraEarsHidden) != 0 ? from.VieraEarsHidden : VieraEarsHidden,
             ModelId = (fields & LookFields.ModelId) != 0 ? from.ModelId : ModelId,
             Alpha = (fields & LookFields.Alpha) != 0 ? from.Alpha : Alpha,
         };
@@ -187,6 +195,7 @@ internal sealed record ActorLook
         hash.Add(HatHidden);
         hash.Add(VisorToggled);
         hash.Add(WeaponHidden);
+        hash.Add(VieraEarsHidden);
         hash.Add(ModelId);
         hash.Add(BitConverter.SingleToInt32Bits(Alpha));
         return hash.ToHashCode();
@@ -213,6 +222,8 @@ internal sealed record ActorLook
             yield return "VisorToggled";
         if ((fields & LookFields.WeaponHidden) != 0)
             yield return "WeaponHidden";
+        if ((fields & LookFields.VieraEarsHidden) != 0)
+            yield return "VieraEarsHidden";
         if ((fields & LookFields.ModelId) != 0)
             yield return "ModelId";
         if ((fields & LookFields.Alpha) != 0)

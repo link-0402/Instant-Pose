@@ -196,6 +196,12 @@ internal static class AppearanceScenarios
             At(actor).Data = At(actor).Data with { WeaponHidden = hidden };
         }
 
+        public void SetVieraEarsHidden(LookActor actor, bool hidden)
+        {
+            Calls.Add($"SetVieraEarsHidden {actor.ObjectIndex} {hidden}");
+            At(actor).Data = At(actor).Data with { VieraEarsHidden = hidden };
+        }
+
         public void SetAlpha(LookActor actor, float alpha)
         {
             Calls.Add($"SetAlpha {actor.ObjectIndex}");

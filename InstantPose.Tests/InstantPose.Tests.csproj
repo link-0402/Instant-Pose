@@ -23,6 +23,7 @@
     <Compile Include="..\InstantPose\Game\WorldSources.cs" Link="Plugin\WorldSources.cs" />
     <Compile Include="..\InstantPose\Game\Props.cs" Link="Plugin\Props.cs" />
     <Compile Include="..\InstantPose\Game\PropCatalog.cs" Link="Plugin\PropCatalog.cs" />
+    <Compile Include="..\InstantPose\Game\GearCatalog.cs" Link="Plugin\GearCatalog.cs" />
     <Compile Include="..\InstantPose\Game\Lights.cs" Link="Plugin\Lights.cs" />
     <Compile Include="..\InstantPose\Game\CameraBaseline.cs" Link="Plugin\CameraBaseline.cs" />
     <Compile Include="..\InstantPose\Game\CameraControl.cs" Link="Plugin\CameraControl.cs" />

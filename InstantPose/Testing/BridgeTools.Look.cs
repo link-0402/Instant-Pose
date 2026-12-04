@@ -6,8 +6,9 @@ namespace InstantPose.Testing;
 /// <summary>
 /// The look tool (P7.1, p7-map section 9): an actor's look read from its draw object and from <c>DrawData</c>, its first-touch baseline and the
 /// redraw under way (get, read only); a look set by field names through the same <see cref="ActorAppearances"/> the Appearance tab will use,
-/// waiting for its redraw; the look read once a frame (probe, read only); the exit path run with the reads before and after
-/// (restore_check); and the redraw override table with its hooks (override, read only; P7.2). Every write is refused for an object index below 201.
+/// waiting for its redraw; the Appearance tab's quick gear states (quick, P7.4); the look read once a frame (probe, read only); the exit path
+/// run with the reads before and after (restore_check); and the redraw override table with its hooks (override, read only; P7.2). Every write
+/// is refused for an object index below 201.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -26,6 +27,8 @@ internal sealed partial class BridgeTools
                 return LookSet(arguments);
             case "revert":
                 return LookRevert(arguments);
+            case "quick":
+                return LookQuick(arguments);
             case "probe":
                 return LookProbe(arguments);
             case "restore_check":
@@ -37,7 +40,7 @@ internal sealed partial class BridgeTools
                     ["hooks"] = LookHooksNode(),
                 });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, set, revert, probe, restore_check or override.");
+                throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check or override.");
         }
     }
 
@@ -67,7 +70,7 @@ internal sealed partial class BridgeTools
             var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
             var (target, asked) = LookTarget(arguments, now.Drawn);
             if (asked == LookFields.None && !force)
-                throw new ArgumentException("Give customize, gear, weapons, glasses, hatHidden, visorToggled, weaponHidden, modelId or alpha (or redraw true).");
+                throw new ArgumentException("Give customize, gear, weapons, glasses, hatHidden, visorToggled, weaponHidden, vieraEarsHidden, modelId or alpha (or redraw true).");
             var (done, why) = session.Appearances.Set(index, target, asked, force);
             return (done ?? throw new ArgumentException(why), now.DrawObject);
         });
@@ -83,6 +86,33 @@ internal sealed partial class BridgeTools
         {
             var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
             var (done, why) = session.Appearances.Revert(index);
+            return (done ?? throw new ArgumentException(why), now.DrawObject);
+        });
+        return LookWaited(index, outcome, before, frames);
+    }
+
+    /// <summary>
+    /// quick: the Appearance tab's quick gear state (state: none, smallclothes, invisible or emperors; <see cref="GearStates"/>) on the actor, one
+    /// set of exactly the state's parts, then up to frames frames waited for its redraw; replies as set.
+    /// </summary>
+    private JsonNode LookQuick(JsonObject arguments)
+    {
+        var index = LookIndex(arguments, true);
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var state = (String(arguments, "state") ?? throw new ArgumentException("Give state: none, smallclothes, invisible or emperors.")) switch
+        {
+            "none" => GearState.NoGear,
+            "smallclothes" => GearState.Smallclothes,
+            "invisible" => GearState.Invisible,
+            "emperors" => GearState.Emperors,
+            var other => throw new ArgumentException($"state: unknown '{other}': none, smallclothes, invisible or emperors."),
+        };
+        var (outcome, before) = OnFramework(() =>
+        {
+            if (ActorAppearances.OutOfRange(index) is { } refused)
+                throw new ArgumentException(refused);
+            var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
+            var (done, why) = session.Appearances.Set(index, GearStates.Apply(now.Drawn, state), GearStates.Mask(state));
             return (done ?? throw new ArgumentException(why), now.DrawObject);
         });
         return LookWaited(index, outcome, before, frames);
@@ -121,7 +151,7 @@ internal sealed partial class BridgeTools
     /// <summary>
     /// The look <paramref name="now"/> with the fields the arguments give, and those fields. customize: {name: byte} or the 26 bytes; gear:
     /// {slot: [id, variant] or [id, variant, stain0, stain1]}; weapons: {MainHand or OffHand: [id, type, variant] or [id, type, variant, stain0,
-    /// stain1]}; glasses: [first, second]; hatHidden, visorToggled, weaponHidden: true or false; modelId; alpha.
+    /// stain1]}; glasses: [first, second]; hatHidden, visorToggled, weaponHidden, vieraEarsHidden: true or false; modelId; alpha.
     /// </summary>
     private static (ActorLook Target, LookFields Asked) LookTarget(JsonObject arguments, ActorLook now)
     {
@@ -199,6 +229,7 @@ internal sealed partial class BridgeTools
         var hat = Flag("hatHidden", LookFields.HatHidden) ?? now.HatHidden;
         var visor = Flag("visorToggled", LookFields.VisorToggled) ?? now.VisorToggled;
         var weaponHidden = Flag("weaponHidden", LookFields.WeaponHidden) ?? now.WeaponHidden;
+        var earsHidden = Flag("vieraEarsHidden", LookFields.VieraEarsHidden) ?? now.VieraEarsHidden;
         var modelId = now.ModelId;
         if (arguments["modelId"] is not null)
         {
@@ -220,6 +251,7 @@ internal sealed partial class BridgeTools
             HatHidden = hat,
             VisorToggled = visor,
             WeaponHidden = weaponHidden,
+            VieraEarsHidden = earsHidden,
             ModelId = modelId,
             Alpha = alpha,
         }, asked);
@@ -468,6 +500,7 @@ internal sealed partial class BridgeTools
             ["hatHidden"] = look.HatHidden,
             ["visorToggled"] = look.VisorToggled,
             ["weaponHidden"] = look.WeaponHidden,
+            ["vieraEarsHidden"] = look.VieraEarsHidden,
             ["modelId"] = look.ModelId,
             ["alpha"] = float.IsFinite(look.Alpha) ? Round(look.Alpha) : look.Alpha.ToString(),
         };
