@@ -11,7 +11,7 @@ namespace InstantPose.Game;
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the lights it made and GPose's camera lights it changed, the name the GPose target window shows, and the game camera's
 /// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water, house, festivals) baseline, hooks, time and weather locks, section switches, water freeze, house edits and festivals, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
 /// ends, first, the camera lights' baselines are dropped (on dispose in GPose their changed fields go back) and the lights we made are destroyed (on dispose next to the world's put-back), then a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
-/// then the world's hooks are let go and the parts a world feature changed put back, then the looks Instant Pose changed on GPose actors; a zone change and logout put the world back too and forget the lights and looks untouched. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// then the world's hooks are let go and the parts a world feature changed put back, then the values Instant Pose holds and the looks it changed on GPose actors; a zone change and logout put the world back too and forget the lights, held values and looks untouched. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -55,6 +55,7 @@ internal sealed class PoseSession : IDisposable
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply);
+            Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
@@ -169,6 +170,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The looks Instant Pose changed on GPose actors (201 on), with their redraws, first-touch baselines and override table. Framework thread only.</summary>
     public ActorAppearances Appearances { get; } = null!;
+
+    /// <summary>The tints, wetness and shader colours Instant Pose holds on GPose actors (201 on), written again every tick while set. Framework thread only.</summary>
+    public LookHolds Holds { get; } = null!;
 
     /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
     public ActorActions Actions { get; } = null!;
@@ -316,6 +320,9 @@ internal sealed class PoseSession : IDisposable
             Spawns.Step();
             // After the tracker: each redraw steps on the actors as this tick has them, before the model transforms see a new draw object.
             Appearances.Step();
+            // After the redraws: the held tints, wetness and shader colours written again on this tick's draw objects, before the game's
+            // update and draw of this frame (Ktisis's per-frame write; p7-map open checks 4 and 5).
+            Holds.Step();
             Props.Step();
             Lights.Step();
             Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
@@ -398,11 +405,22 @@ internal sealed class PoseSession : IDisposable
     }
 
     /// <summary>
-    /// The looks' exit path (<see cref="ActorAppearances.Exit"/>), our spawns' baselines left unwritten when GPose ends or the plugin unloads (their
-    /// delete comes next). Framework thread.
+    /// The looks' exit path: the held values first (<see cref="LookHolds.Exit"/>, on the draw objects as they are before a put back redraws),
+    /// then the looks (<see cref="ActorAppearances.Exit"/>), our spawns' left unwritten when GPose ends or the plugin unloads (their delete comes
+    /// next). Framework thread.
     /// </summary>
     private void RestoreLooks(LookExit exit, string reason)
     {
+        try
+        {
+            var held = Holds.Exit(exit, Spawns.Owns);
+            if (held.Count > 0)
+                log.Information($"Put back the held values of {held.Count(result => result.Written != HeldFields.None)} of {held.Count} {(held.Count == 1 ? "actor" : "actors")}: {reason}.");
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"The held values' exit failed: {reason}.");
+        }
         try
         {
             var results = Appearances.Exit(exit, Spawns.Owns);
@@ -433,6 +451,9 @@ internal sealed class PoseSession : IDisposable
             // The actors are gone with the zone: the looks changed and redraws under way are forgotten with no game call.
             if (Appearances.Baseline.Count + Appearances.Redraws.Count is var looks and > 0)
                 log.Information($"Forgot {looks} changed looks and redraws without touching them: {reason}.");
+            if (Holds.Count > 0)
+                log.Information($"Forgot the held values of {Holds.Count} {(Holds.Count == 1 ? "actor" : "actors")} without touching them: {reason}.");
+            Holds.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             Appearances.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             RestoreWorld(exit, reason);
         }
@@ -481,6 +502,7 @@ internal sealed class PoseSession : IDisposable
         Spawns.ActorGone(objectIndex);
         // Its look's baseline is forgotten; a redraw that disabled it enables it now if it is still there (GPose's end drops every actor).
         Appearances.ActorGone(objectIndex);
+        Holds.ActorGone(objectIndex);
         // A camera orbiting it orbits the game's target again: the slot is handed out again at the same address.
         Cameras.OrbitGone(objectIndex);
         // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.

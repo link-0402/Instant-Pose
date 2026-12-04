@@ -20,7 +20,8 @@ namespace InstantPose.Windows;
 /// <see cref="CustomizeMenus.Body"/>); a slider sets each new whole value while dragged, as the World tab's sliders do. While a redraw is under
 /// way the controls wait, showing the look as last read. A refusal (the sanitizer, a face or hair without a model, the 201 guard) is the tab's
 /// warning. Revert puts the actor back as it was before Instant Pose's first change (<see cref="ActorAppearances.Revert"/>), its gear too.
-/// Nothing is saved. The tab's second section is the gear editor (<c>AppearancePanel.Gear.cs</c>).
+/// Nothing is saved. The tab's second section is the gear editor (<c>AppearancePanel.Gear.cs</c>), the third and fourth the extended and shader
+/// editors (<c>AppearancePanel.Extended.cs</c>); Revert also lets go of what those hold.
 /// </summary>
 internal sealed partial class AppearancePanel(ITextureProvider textures, Action closeOnEscape)
 {
@@ -29,8 +30,8 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
     private const int GridColumns = 6, PaletteColumns = 8;
 
     // The tab's sections, and the one shown.
-    private static readonly string[] Sections = ["Customize", "Gear"];
-    private const int GearSection = 1;
+    private static readonly string[] Sections = ["Customize", "Gear", "Extended", "Shader"];
+    private const int GearSection = 1, ExtendedSection = 2, ShaderSection = 3;
     private int section;
 
     private static readonly string[] RaceNames = ["Hyur", "Elezen", "Lalafell", "Miqo'te", "Roegadyn", "Au Ra", "Hrothgar", "Viera"];
@@ -71,9 +72,16 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         return read.Human ? null : "Its draw object isn't a human: it has no customize to edit.";
     }
 
-    /// <summary>Why the actor picker greys an actor for the section shown: the customize editor's reasons (<see cref="Refused"/>) or the gear editor's (<see cref="GearRefused"/>).</summary>
-    public string? PickRefused(PoseSession session, int objectIndex) =>
-        section == GearSection ? GearRefused(session, objectIndex) : Refused(session, objectIndex);
+    /// <summary>
+    /// Why the actor picker greys an actor for the section shown: the customize editor's reasons (<see cref="Refused"/>), the gear and extended
+    /// editors' (<see cref="GearRefused"/>) or the shader editor's (<see cref="ShaderRefused"/>).
+    /// </summary>
+    public string? PickRefused(PoseSession session, int objectIndex) => section switch
+    {
+        GearSection or ExtendedSection => GearRefused(session, objectIndex),
+        ShaderSection => ShaderRefused(session, objectIndex),
+        _ => Refused(session, objectIndex),
+    };
 
     /// <summary>The editor for <paramref name="actor"/>, after the actor picker on its line.</summary>
     public void Draw(PoseSession session, ActorPose actor)
@@ -89,10 +97,18 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
             problem = null;
         }
         var baseline = appearances.Baseline.Find(index);
+        var changed = baseline != null && baseline.Actor == new LookActor(index, actor.Address);
+        var held = session.Holds.HeldOn(index, actor.Address);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Revert", "Puts this actor's look back as it was before Instant Pose's first change to it in this GPose session.",
-                enabled: baseline != null && baseline.Actor == new LookActor(index, actor.Address) && appearances.Redrawing(index) == null))
-            problem = appearances.Revert(index).Problem;
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Revert",
+                "Puts this actor's look back as it was before Instant Pose's first change to it in this GPose session, and lets go of the tints, wetness and colours held on it.",
+                enabled: (changed || held != HeldFields.None) && appearances.Redrawing(index) == null))
+        {
+            // The held values first, on the draw objects as they are before a revert redraws.
+            problem = held != HeldFields.None ? session.Holds.Release(index, HeldFields.All) : null;
+            if (changed)
+                problem = appearances.Revert(index).Problem ?? problem;
+        }
         var redrawing = appearances.Redrawing(index) != null;
         if (redrawing)
         {
@@ -106,6 +122,16 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         if (section == GearSection)
         {
             DrawGear(session, index, redrawing);
+            return;
+        }
+        if (section == ExtendedSection)
+        {
+            DrawExtended(session, index, redrawing);
+            return;
+        }
+        if (section == ShaderSection)
+        {
+            DrawShader(session, index, redrawing);
             return;
         }
         if (session.CustomizeSheet.Problem is { } sheets)

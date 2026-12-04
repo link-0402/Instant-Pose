@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json.Nodes;
 using InstantPose.Game;
 
@@ -7,7 +8,8 @@ namespace InstantPose.Testing;
 /// The look tool (P7.1, p7-map section 9): an actor's look read from its draw object and from <c>DrawData</c>, its first-touch baseline and the
 /// redraw under way (get, read only); a look set by field names through the same <see cref="ActorAppearances"/> the Appearance tab will use,
 /// waiting for its redraw; the Appearance tab's quick gear states (quick, P7.4); the look read once a frame (probe, read only); the exit path
-/// run with the reads before and after (restore_check); and the redraw override table with its hooks (override, read only; P7.2). Every write
+/// run with the reads before and after (restore_check); the redraw override table with its hooks (override, read only; P7.2); and the held
+/// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5). Every write
 /// is refused for an object index below 201.
 /// </summary>
 internal sealed partial class BridgeTools
@@ -39,10 +41,188 @@ internal sealed partial class BridgeTools
                     ["entries"] = new JsonArray([.. session.Appearances.Overrides.Snapshot.Select(entry => (JsonNode)LookOverrideNode(entry))]),
                     ["hooks"] = LookHooksNode(),
                 });
+            case "extended_get":
+            case "shader_get":
+            {
+                var index = LookIndex(arguments, false);
+                return OnFramework(() => (JsonNode)HeldNode(index, action == "extended_get" ? HeldFields.Extended : HeldFields.Shader));
+            }
+            case "extended_set":
+                return LookHeldSet(arguments, HeldFields.Extended);
+            case "shader_set":
+                return LookHeldSet(arguments, HeldFields.Shader);
+            case "extended_release":
+                return LookHeldRelease(arguments, HeldFields.Extended);
+            case "shader_release":
+                return LookHeldRelease(arguments, HeldFields.Shader);
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check or override.");
+                throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check, override, extended_get, extended_set, "
+                    + "extended_release, shader_get, shader_set or shader_release.");
         }
     }
+
+    /// <summary>
+    /// extended_set and shader_set: the held values given (values: {field: number or [components]}, the group's fields only; shader colours as
+    /// stored, or as the editor shows them with display true) set and held, then for extended_set the alpha and model id through the setter;
+    /// two frames waited, or the model id's redraw. Replies with the group's read.
+    /// </summary>
+    private JsonNode LookHeldSet(JsonObject arguments, HeldFields group)
+    {
+        var index = LookIndex(arguments, true);
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var extended = group == HeldFields.Extended;
+        var outcome = OnFramework<LookOutcome?>(() =>
+        {
+            if (ActorAppearances.OutOfRange(index) is { } refused)
+                throw new ArgumentException(refused);
+            var values = HeldArguments(arguments, group, Bool(arguments, "display"));
+            var asked = LookFields.None;
+            ActorLook? target = null;
+            if (extended && (arguments["alpha"] is not null || arguments["modelId"] is not null))
+            {
+                var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
+                (target, asked) = LookTarget(new JsonObject { ["alpha"] = arguments["alpha"]?.DeepClone(), ["modelId"] = arguments["modelId"]?.DeepClone() }, now.Drawn);
+            }
+            if (values.Count == 0 && asked == LookFields.None)
+                throw new ArgumentException(extended ? "Give values ({field: value}), alpha or modelId." : "Give values ({field: value}).");
+            // The held values first, on the draw objects as they are before a model id redraws them (the per-tick write puts them on the new ones).
+            if (values.Count > 0 && session.Holds.Set(index, values) is { } why)
+                throw new ArgumentException(why);
+            if (target == null)
+                return null;
+            var (done, problem) = session.Appearances.Set(index, target, asked);
+            return done ?? throw new ArgumentException(values.Count > 0 ? $"The held values were set; {problem}" : problem);
+        });
+        var waited = 0;
+        while (outcome is { Redrawing: true } && waited < frames && OnFramework(() => session.Appearances.Redrawing(index) != null))
+        {
+            framework.DelayTicks(1).GetAwaiter().GetResult();
+            waited++;
+        }
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+        return OnFramework(() =>
+        {
+            var node = HeldNode(index, group);
+            node["outcome"] = outcome != null ? LookOutcomeNode(outcome) : null;
+            node["redrawFrames"] = outcome is { Redrawing: true } ? waited : null;
+            return (JsonNode)node;
+        });
+    }
+
+    /// <summary>extended_release and shader_release: the fields named (fields: [names], default the whole group) let go, each put back as found; two frames waited.</summary>
+    private JsonNode LookHeldRelease(JsonObject arguments, HeldFields group)
+    {
+        var index = LookIndex(arguments, true);
+        OnFramework(() =>
+        {
+            var fields = group;
+            if (arguments["fields"] is { } named)
+            {
+                fields = HeldFields.None;
+                foreach (var name in named as JsonArray ?? throw new ArgumentException("fields: give [names]."))
+                    fields |= HeldLayout.Bit(HeldFieldOf(name?.GetValue<string>() ?? string.Empty, group));
+            }
+            if (session.Holds.Release(index, fields) is { } why)
+                throw new ArgumentException(why);
+            return 0;
+        });
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+        return OnFramework(() => (JsonNode)HeldNode(index, group));
+    }
+
+    /// <summary>The values argument for the group: each field's components (a number for one, an array for more), finite or refused later by the set.</summary>
+    private static Dictionary<HeldField, Vector4> HeldArguments(JsonObject arguments, HeldFields group, bool display)
+    {
+        var values = new Dictionary<HeldField, Vector4>();
+        if (arguments["values"] is not { } node)
+            return values;
+        foreach (var (name, value) in node as JsonObject ?? throw new ArgumentException("values: give {field: value}."))
+        {
+            var field = HeldFieldOf(name, group);
+            var count = HeldLayout.Components(field);
+            var parts = new float[4];
+            if (count == 1 && value is JsonValue single && single.TryGetValue<float>(out var number))
+                parts[0] = number;
+            else if (value is JsonArray array && array.Count == count)
+                for (var i = 0; i < count; i++)
+                    parts[i] = array[i] is JsonValue part && part.TryGetValue<float>(out var component) ? component : throw new ArgumentException($"values {name}[{i}]: a number.");
+            else
+                throw new ArgumentException($"values {name}: give {(count == 1 ? "a number" : $"{count} numbers")}.");
+            var vector = new Vector4(parts[0], parts[1], parts[2], parts[3]);
+            values[field] = display && HeldLayout.Coloured(field) ? ShaderColour.ToStored(vector) : vector;
+        }
+        return values;
+    }
+
+    private static HeldField HeldFieldOf(string name, HeldFields group) =>
+        HeldLayout.Find(name) is { } field && (HeldLayout.Bit(field) & group) != 0 ? field
+            : throw new ArgumentException($"Unknown field '{name}': {string.Join(", ", HeldLayout.In(group))}.");
+
+    /// <summary>
+    /// The group's held fields on the actor: the draw objects, each field's source, whether it can be read, its value read now (and as the
+    /// editor shows a shader colour), and while held our value, the first found, the draw object it was found on and the ticks that wrote it
+    /// again; extended adds the alpha and model id. Framework thread.
+    /// </summary>
+    private JsonObject HeldNode(int index, HeldFields group)
+    {
+        var read = session.Holds.Read(index);
+        var entry = session.Holds.Find(index);
+        var fields = new JsonObject();
+        foreach (var field in HeldLayout.In(group))
+        {
+            var readable = read != null && (read.Readable & HeldLayout.Bit(field)) != 0;
+            var held = entry?.Fields.GetValueOrDefault(field);
+            fields[field.ToString()] = new JsonObject
+            {
+                ["source"] = HeldLayout.Source(field),
+                ["readable"] = readable,
+                ["value"] = readable ? HeldValueNode(field, read![field]) : null,
+                ["display"] = readable && HeldLayout.Coloured(field) ? HeldValueNode(field, ShaderColour.ToDisplay(read![field])) : null,
+                ["held"] = held == null ? null : new JsonObject
+                {
+                    ["value"] = HeldValueNode(field, held.Value),
+                    ["first"] = HeldValueNode(field, held.First),
+                    ["firstObject"] = Hex(held.FirstObject),
+                    ["rewrites"] = held.Rewrites,
+                },
+            };
+        }
+        var node = new JsonObject
+        {
+            ["index"] = index,
+            ["writable"] = session.Holds.Resolve(index).Problem == null,
+            ["refused"] = session.Holds.Resolve(index).Problem,
+            ["entryAddress"] = entry != null ? Hex(entry.Actor.Address) : null,
+            ["drawObjects"] = read == null ? null : new JsonObject
+            {
+                ["body"] = Hex(read.Body),
+                ["mainHand"] = Hex(read.MainHand),
+                ["offHand"] = Hex(read.OffHand),
+            },
+            ["fields"] = fields,
+            ["actorsHeld"] = session.Holds.Count,
+            ["rewritesTotal"] = session.Holds.Rewrites,
+        };
+        if (group == HeldFields.Extended && session.Appearances.Read(index) is { } look)
+        {
+            node["alpha"] = float.IsFinite(look.Drawn.Alpha) ? Round(look.Drawn.Alpha) : look.Drawn.Alpha.ToString();
+            node["modelId"] = look.Drawn.ModelId;
+        }
+        return node;
+    }
+
+    private static JsonNode HeldValueNode(HeldField field, Vector4 value)
+    {
+        var count = HeldLayout.Components(field);
+        if (count == 1)
+            return HeldNumber(value.X);
+        var array = new JsonArray();
+        for (var i = 0; i < count; i++)
+            array.Add(HeldNumber(value[i]));
+        return array;
+    }
+
+    private static JsonNode HeldNumber(float value) => float.IsFinite(value) ? JsonValue.Create(Round(value)) : JsonValue.Create(value.ToString())!;
 
     /// <summary>The index argument; without one the first tracked actor, unless <paramref name="required"/>. Framework thread for the default.</summary>
     private int LookIndex(JsonObject arguments, bool required)
@@ -309,11 +489,13 @@ internal sealed partial class BridgeTools
             var other => throw new ArgumentException($"exit: unknown '{other}': gpose, unload or unload_no_penumbra."),
         };
         var frames = Math.Clamp(Int(arguments, "frames") ?? 30, 0, 300);
-        var (baselines, before, results) = OnFramework(() =>
+        var (baselines, before, results, held) = OnFramework(() =>
         {
             var taken = session.Appearances.Baseline.Entries.OrderBy(entry => entry.Actor.ObjectIndex).ToList();
             var reads = taken.ToDictionary(entry => entry.Actor.ObjectIndex, entry => session.Appearances.Read(entry.Actor.ObjectIndex));
-            return (taken, reads, session.Appearances.Exit(exit));
+            // The held values first, as the session's exit runs them.
+            var heldResults = session.Holds.Exit(exit);
+            return (taken, reads, session.Appearances.Exit(exit), heldResults);
         });
         if (frames > 0)
             framework.DelayTicks(frames).GetAwaiter().GetResult();
@@ -352,6 +534,14 @@ internal sealed partial class BridgeTools
                 ["message"] = $"Ran the looks' exit path ({exit}) on {baselines.Count} {(baselines.Count == 1 ? "actor" : "actors")}, then waited {frames} frames.",
                 ["exit"] = exit.ToString(),
                 ["actors"] = actors,
+                ["held"] = new JsonArray([.. held.Select(result => (JsonNode)new JsonObject
+                {
+                    ["index"] = result.Actor.ObjectIndex,
+                    ["address"] = Hex(result.Actor.Address),
+                    ["path"] = result.Path,
+                    ["written"] = new JsonArray([.. HeldLayout.In(result.Written).Select(field => (JsonNode)field.ToString())]),
+                })]),
+                ["heldLeft"] = session.Holds.Count,
                 ["baselinesLeft"] = session.Appearances.Baseline.Count,
                 ["redrawsLeft"] = session.Appearances.Redraws.Count,
             };

@@ -205,6 +205,16 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   (its two-part ids not read); each quick state is one set of exactly its parts, both glasses slots cleared, and the weapons hidden together
   (`HideWeapons`) rather than per hand. In `InstantPose/Game/GearCatalog.cs`, `InstantPose/Game/PropSheets.cs`,
   `InstantPose/Windows/AppearancePanel.Gear.cs` and `InstantPose/Game/AppearanceGame.cs` (`HideVieraEars`).
+- `UI/Controls/Editors/ExtendedAppearanceEditor.cs` (alpha, wetness 0 to 1 and depth 0 to 3, the character and both weapons' tints),
+  `Game/Actor/ActorAppearanceService.cs` (the wetness and tint writes, lines 292 to 323, on the body's and each weapon's draw object),
+  `UI/Controls/Editors/ModelShaderEditor.cs` (muscle tone 0 to 2, the skin, mouth, hair, highlight, eye and feature colours) and
+  `UI/Controls/Editors/AppearanceEditorCommon.cs` (the colour transform, lines 18 to 27 and 296 to 352, which credits Glamourer's
+  `MaterialValueManager` by Ny: the colour shown as the square root of what is stored, stored squared): the Appearance tab's extended and
+  shader editors. Here the values are held (written again every tick while set) rather than written once and hooked; the fields are
+  ClientStructs' (`CharacterBase.Tint`, `WeatherWetness`, `SwimmingWetness`, `WetnessDepth`, `ForcedWetness`; `CustomizeParameter` through
+  `Human.CustomizeParameterTypedCBuffer`) rather than Brio's hand-laid `BrioCharacterBase` and `BrioHuman`, so the eyes follow ClientStructs'
+  `LeftColor` and `RightColor` where Brio has them swapped; the square root keeps the sign as the square does; each tint's fourth value has
+  its own slider. In `InstantPose/Game/LookHolds.cs`, `InstantPose/Game/AppearanceGame.cs` and `InstantPose/Windows/AppearancePanel.Extended.cs`.
 - `Game/Camera/BrioCamera.cs`: the game camera's fields ClientStructs doesn't name (zoom at `+0x13C`, pan at `+0x160` and collide at
   `+0x218` as two floats each, roll at `+0x170`), in `InstantPose/Game/CameraState.cs` (`CameraLayout`). Brio's file credits some of its offsets
   to [Lights, Camera, Action](https://github.com/NeNeppie/LightsCameraAction) by NeNeppie; only the offsets are taken, no code.
@@ -562,6 +572,11 @@ Paths are relative to its `Ktisis/` folder.
   the item list is read once with Brio's specials and the prop list, filtered per slot by a column of 1 (not any non-zero one), searched by
   name or ids under a list clipper; ids typed by hand are set on Enter; both glasses slots are shown; each change goes through Instant Pose's
   setter asking for exactly its slot. In `InstantPose/Game/GearCatalog.cs` and `InstantPose/Windows/AppearancePanel.Gear.cs`.
+- `Scene/Entities/Game/ActorEntity.cs` (`UpdateChara`, lines 106 to 115: the wetness written every frame while set) and
+  `Interface/Windows/Editors/ActorWindow.cs` (lines 117 to 176: opacity, the actor tint with its reset, the wetness switch and its weather,
+  swimming and depth sliders): the held values and the Appearance tab's extended editor. Here every held field (tints, wetness, shader
+  colours) is written again each tick only where the game changed it, a release puts back the value first found on the same draw object,
+  and the tint is held rather than written once. In `InstantPose/Game/LookHolds.cs` and `InstantPose/Windows/AppearancePanel.Extended.cs`.
 
 # Instant Edit
 

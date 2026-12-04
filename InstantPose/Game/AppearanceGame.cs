@@ -1,9 +1,12 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
+using FFXIVClientStructs.FFXIV.Shader;
 using InstantPose.Posing;
 using Penumbra.Api.Enums;
 using Penumbra.Api.IpcSubscribers;
@@ -23,10 +26,13 @@ namespace InstantPose.Game;
 /// <c>IsReadyToDraw</c> and <c>EnableDraw</c> (Brio's <c>Game/Actor/ActorRedrawService.cs</c>), or on unload Penumbra's <c>RedrawObject</c>,
 /// the only plugin call here. Every call first checks the object index is a GPose actor's (201 to 439) and refuses anything else; an object
 /// no longer at its index is left alone. <c>HandleGearsetDrawDataPacket</c> is never called. The face and hair files are looked up in the
-/// game's data (<c>IDataManager.FileExists</c>). Framework thread only.
+/// game's data (<c>IDataManager.FileExists</c>). The held values (P7.5, <see cref="LookHolds"/>): the tints and wetness by ClientStructs'
+/// <c>CharacterBase</c> fields on the body and on each weapon's draw object (Brio's <c>Game/Actor/ActorAppearanceService.cs</c> lines 292 to
+/// 323), the shader colours through <c>Human.CustomizeParameterTypedCBuffer</c>'s buffer (<c>TryGetBuffer</c>, no upload asked for) by
+/// <c>CustomizeParameter</c>'s fields, each field writing only its own components. Framework thread only.
 /// </summary>
 internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, IDalamudPluginInterface pi, IDataManager data,
-    IPluginLog log) : IAppearanceGame
+    IPluginLog log) : IAppearanceGame, IHeldGame
 {
     private readonly RedrawObject redrawObject = new(pi);
 
@@ -198,6 +204,132 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
     }
 
     public bool FileExists(string path) => data.FileExists(path);
+
+    public HeldRead? ReadHeld(LookActor actor)
+    {
+        var character = CharacterAt(actor);
+        if (character == null)
+            return null;
+        var values = new Vector4[HeldLayout.Count];
+        var readable = HeldFields.None;
+        var body = ActorPose.ResolveSlot(character, SkeletonSlot.Body);
+        var mainHand = ActorPose.ResolveSlot(character, SkeletonSlot.MainHand);
+        var offHand = ActorPose.ResolveSlot(character, SkeletonSlot.OffHand);
+        if (body != null)
+        {
+            values[(int)HeldField.CharacterTint] = body->Tint;
+            values[(int)HeldField.WeatherWetness] = new Vector4(body->WeatherWetness, 0, 0, 0);
+            values[(int)HeldField.SwimmingWetness] = new Vector4(body->SwimmingWetness, 0, 0, 0);
+            values[(int)HeldField.WetnessDepth] = new Vector4(body->WetnessDepth, 0, 0, 0);
+            values[(int)HeldField.ForcedWetness] = new Vector4(body->ForcedWetness, 0, 0, 0);
+            readable |= HeldFields.CharacterTint | HeldFields.Wetness;
+        }
+        if (mainHand != null)
+        {
+            values[(int)HeldField.MainHandTint] = mainHand->Tint;
+            readable |= HeldFields.MainHandTint;
+        }
+        if (offHand != null)
+        {
+            values[(int)HeldField.OffHandTint] = offHand->Tint;
+            readable |= HeldFields.OffHandTint;
+        }
+        var shader = Parameters(character);
+        if (shader != null)
+        {
+            Vector4 skin = shader->SkinColor;
+            values[(int)HeldField.SkinColor] = skin;
+            values[(int)HeldField.MuscleTone] = new Vector4(skin.W, 0, 0, 0);
+            values[(int)HeldField.LipColor] = shader->LipColor;
+            values[(int)HeldField.HairColor] = new Vector4(shader->MainColor, 0);
+            values[(int)HeldField.HighlightsColor] = new Vector4(shader->MeshColor, 0);
+            values[(int)HeldField.LeftEyeColor] = shader->LeftColor;
+            values[(int)HeldField.RightEyeColor] = shader->RightColor;
+            values[(int)HeldField.FeatureColor] = new Vector4(shader->OptionColor, 0);
+            readable |= HeldFields.Shader;
+        }
+        return new HeldRead(values, readable, (nint)body, (nint)mainHand, (nint)offHand);
+    }
+
+    public void WriteHeld(LookActor actor, HeldField field, Vector4 value)
+    {
+        var character = Writable(actor);
+        if (character == null)
+            return;
+        var slot = HeldLayout.Object(field) switch
+        {
+            HeldObject.MainHand => SkeletonSlot.MainHand,
+            HeldObject.OffHand => SkeletonSlot.OffHand,
+            _ => SkeletonSlot.Body,
+        };
+        if ((HeldLayout.Bit(field) & HeldFields.Shader) == 0)
+        {
+            var target = ActorPose.ResolveSlot(character, slot);
+            if (target == null)
+                return;
+            switch (field)
+            {
+                case HeldField.WeatherWetness:
+                    target->WeatherWetness = value.X;
+                    break;
+                case HeldField.SwimmingWetness:
+                    target->SwimmingWetness = value.X;
+                    break;
+                case HeldField.WetnessDepth:
+                    target->WetnessDepth = value.X;
+                    break;
+                case HeldField.ForcedWetness:
+                    target->ForcedWetness = value.X;
+                    break;
+                default:
+                    target->Tint = value;
+                    break;
+            }
+            return;
+        }
+        var shader = Parameters(character);
+        if (shader == null)
+            return;
+        // Each field its own components: the skin's W is the muscle tone, the eyes' W is left as found.
+        switch (field)
+        {
+            case HeldField.SkinColor:
+                shader->SkinColor = new Vector4(value.X, value.Y, value.Z, ((Vector4)shader->SkinColor).W);
+                break;
+            case HeldField.MuscleTone:
+                Vector4 skin = shader->SkinColor;
+                shader->SkinColor = skin with { W = value.X };
+                break;
+            case HeldField.LipColor:
+                shader->LipColor = value;
+                break;
+            case HeldField.HairColor:
+                shader->MainColor = new Vector3(value.X, value.Y, value.Z);
+                break;
+            case HeldField.HighlightsColor:
+                shader->MeshColor = new Vector3(value.X, value.Y, value.Z);
+                break;
+            case HeldField.LeftEyeColor:
+                shader->LeftColor = new Vector4(value.X, value.Y, value.Z, ((Vector4)shader->LeftColor).W);
+                break;
+            case HeldField.RightEyeColor:
+                shader->RightColor = new Vector4(value.X, value.Y, value.Z, ((Vector4)shader->RightColor).W);
+                break;
+            case HeldField.FeatureColor:
+                shader->OptionColor = new Vector3(value.X, value.Y, value.Z);
+                break;
+        }
+    }
+
+    /// <summary>The human's <c>CustomizeParameter</c> constant buffer contents through ClientStructs' typed pointer, or null when there is none.</summary>
+    private static CustomizeParameter* Parameters(Character* character)
+    {
+        var human = HumanOf(character);
+        if (human == null || human->CustomizeParameterCBuffer == null)
+            return null;
+        var buffer = human->CustomizeParameterTypedCBuffer.TryGetBuffer();
+        return buffer.Length > 0 ? (CustomizeParameter*)Unsafe.AsPointer(ref buffer[0]) : null;
+    }
 
     /// <summary>The character at the actor's index while it still sits there at its address, else null; never follows the address otherwise.</summary>
     private Character* CharacterAt(LookActor actor)
