@@ -307,6 +307,13 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   camera light pointer is followed only when its first word is the light virtual table, a camera light is turned off by ClientStructs'
   `DisableCameraLight` unless the toggle is asked for, and the camera lights' changed fields go back when GPose ends and on unload. In
   `InstantPose/Game/Lights.cs`, `InstantPose/Game/LightGame.cs` and `InstantPose/Testing/BridgeTools.Lights.cs`.
+- `UI/Controls/Editors/LightEditor.cs` (`DrawLightProperties` and `DrawAdvancedShadows`), `Game/World/LightingService.cs` (`Clone`, lines
+  323 to 371) and `Capabilities/World/Lights/LightLifetimeCapability.cs` (`MoveToCamera`): the light editor's fields and their ranges (spot
+  angle and angular falloff 0 to 180 degrees, the flat light's skew as two angle sliders of -90 to 90 degrees, falloff power, range,
+  intensity, character shadow range and shadow planes), a clone at its source's place and turn, and a light moved to the camera's place
+  and turn. Here the colour is plain HDR rather than `sqrt(colour / 6)`, the flags are checkboxes by ClientStructs' names, a clone takes
+  every field (the flags, falloff type and skew too), and a light is turned off by its visibility rather than an intensity of 0. In
+  `InstantPose/Game/Lights.cs` and `InstantPose/Windows/LightPanel.cs`.
 
 # Anamnesis
 
@@ -452,6 +459,12 @@ Paths are relative to its `Ktisis/` folder.
   `Light.Create` rather than Ktisis's allocation, constructor, init and setup, `ObjectFlags |= 2` is not set (a named switch, off), a light
   is destroyed with `Dtor(1)`, the slots are polled once a frame rather than through a hook on the toggle, and a slot's pointer is followed
   only when its first word is the light virtual table. In `InstantPose/Game/Lights.cs` and `InstantPose/Game/LightGame.cs`.
+- `Interface/Windows/Editors/LightWindow.cs` (`DrawLightTab`, `DrawShadowsTab` and `DrawLightFlag`) and `Scene/Entities/World/LightEntity.cs`
+  (`IsHidden`): the light editor grouped Light and Shadows, the shape and falloff type as combos, the flags as checkboxes, the colour as
+  an HDR colour edit, and a light hidden by its draw object's `IsVisible`. Here the visibility is set to the value asked rather than
+  flipped, Line and Specular are not offered (p6-map open check 12), each field has a reset, and the editor sits under the list in the
+  Lights tab rather than in its own window. In `InstantPose/Game/Lights.cs`, `InstantPose/Game/LightGame.cs` and
+  `InstantPose/Windows/LightPanel.cs`.
 
 # Instant Edit
 

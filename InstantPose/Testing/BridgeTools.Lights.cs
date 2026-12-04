@@ -10,10 +10,11 @@ using SceneWorld = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.World;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The lights tool (P6.5a): the lights Instant Pose made and GPose's three camera lights, each with every <c>Render.Light</c> field by
+/// The lights tool (P6.5a, P6.5b): the lights Instant Pose made and GPose's three camera lights, each with every <c>Render.Light</c> field by
 /// ClientStructs' names, its virtual table check, <c>ObjectFlags</c>, visibility and parent (p6-map open check 9), and <c>GroupPoseModule</c>'s
-/// two flags, read only (open check 10); a light made, set, deleted, a camera light set or turned off through the same <see cref="LightList"/>
-/// the Lights tab will use; probe reads a light's render values and visibility over some frames (open check 12).
+/// two flags, read only (open check 10); a light made, set, cloned, moved to the camera, turned off or on, deleted, a camera light set or turned
+/// off through the same <see cref="LightList"/> the Lights tab uses; probe reads a light's render values and visibility over some frames (open
+/// check 12).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -50,6 +51,40 @@ internal sealed partial class BridgeTools
                 });
                 return LightsChange(arguments, message, id, camera);
             }
+            case "clone":
+            {
+                var (id, camera) = LightTarget(arguments);
+                var made = OnFramework(() =>
+                {
+                    var (light, why) = camera is { } index ? session.Lights.CloneCamera(index) : session.Lights.Clone(id!.Value);
+                    return light ?? throw new ArgumentException(why);
+                });
+                var source = camera is { } slot ? LightList.CameraLabel(slot) : $"light {id}";
+                return LightsChange(arguments, $"Made light {made.Id} ({made.Label}), a clone of {source}.", made.Id, null);
+            }
+            case "move_to_camera":
+            {
+                var id = Int(arguments, "id") ?? throw new ArgumentException("move_to_camera: give the light's id.");
+                var message = OnFramework(() =>
+                {
+                    Refuse(session.Lights.MoveToCamera(id));
+                    return $"Light {id}: moved to the camera.";
+                });
+                return LightsChange(arguments, message, id, null);
+            }
+            case "visible":
+            {
+                var id = Int(arguments, "id") ?? throw new ArgumentException("visible: give the light's id (a camera light has no on and off here).");
+                var visible = arguments["visible"] is JsonValue value && value.TryGetValue<bool>(out var flag)
+                    ? flag
+                    : throw new ArgumentException("visible: give visible, true (on) or false (off).");
+                var message = OnFramework(() =>
+                {
+                    Refuse(session.Lights.SetVisible(id, visible));
+                    return $"Light {id}: turned {(visible ? "on" : "off")}.";
+                });
+                return LightsChange(arguments, message, id, null);
+            }
             case "delete":
             {
                 var id = Int(arguments, "id") ?? throw new ArgumentException("delete: give the light's id (a camera light is turned off with camera_light).");
@@ -84,7 +119,7 @@ internal sealed partial class BridgeTools
             case "probe":
                 return LightProbe(arguments);
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, delete, camera_light or probe.");
+                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light or probe.");
         }
     }
 
@@ -145,6 +180,7 @@ internal sealed partial class BridgeTools
             ["id"] = view.Id,
             ["label"] = view.Label,
             ["address"] = Hex(view.Address),
+            ["hidden"] = view.Hidden,
             ["made"] = game.Made(view.Address),
             ["alive"] = game.Alive(view.Address),
         };

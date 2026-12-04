@@ -152,6 +152,25 @@ internal static class LightDefaults
     /// <summary>The fields a new light of the shape gets: all, but a world light's range.</summary>
     public static LightFields FieldsFor(uint shape) => shape == (uint)LightShapeId.WorldLight ? LightFields.All & ~LightFields.Range : LightFields.All;
 
+    /// <summary>The fields a reset puts back to the shape's new values: those a new light gets, but its shape, place and turn.</summary>
+    public static LightFields Resettable(uint shape) => FieldsFor(shape) & ~(LightFields.LightShape | LightFields.Position | LightFields.Rotation);
+
+    /// <summary>
+    /// The fields the Lights tab shows for a light of the shape: a world light has no range, only a spot light its spot angle and angular
+    /// falloff, only a flat light its skew.
+    /// </summary>
+    public static LightFields Shown(uint shape)
+    {
+        var fields = LightFields.All;
+        if (shape == (uint)LightShapeId.WorldLight)
+            fields &= ~LightFields.Range;
+        if (shape != (uint)LightShapeId.SpotLight)
+            fields &= ~(LightFields.SpotLightAngleDegrees | LightFields.AngularFalloffDegrees);
+        if (shape != (uint)LightShapeId.FlatLight)
+            fields &= ~LightFields.FlatLightSkewAngleDegrees;
+        return fields;
+    }
+
     private static float Range(uint shape) => shape switch
     {
         (uint)LightShapeId.SpotLight => 15f,
@@ -201,6 +220,12 @@ internal interface ILightGame
     /// <summary>Writes the fields to the light and has the game take them; false when the address doesn't hold a light.</summary>
     bool Write(nint address, LightValues values, LightFields fields);
 
+    /// <summary>
+    /// Shows or hides a light this game made by its draw object's visibility (<c>DrawObject.IsVisible</c>, as Ktisis hides a world light);
+    /// false when it isn't alive.
+    /// </summary>
+    bool SetVisible(nint address, bool visible);
+
     /// <summary>Frees a light this game made; nothing when it isn't alive (only forgotten).</summary>
     void Destroy(nint address);
 
@@ -214,19 +239,24 @@ internal interface ILightGame
     string? CameraLightOff(int index, CameraLightMethod method);
 }
 
-/// <summary>A light Instant Pose made, as the list shows it: its id (never used again in the session), its label and its game address (an identity key only).</summary>
-internal sealed record LightView(int Id, string Label, nint Address);
+/// <summary>
+/// A light Instant Pose made, as the list shows it: its id (never used again in the session), its label, its game address (an identity key
+/// only) and whether it was turned off.
+/// </summary>
+internal sealed record LightView(int Id, string Label, nint Address, bool Hidden);
 
 /// <summary>A GPose camera light slot: its index (0 to 2), label, the light it holds now (0 for none or unseen), and the fields Instant Pose changed on it.</summary>
 internal sealed record CameraLightView(int Index, string Label, nint Address, nint BaselineAddress, LightFields Touched);
 
 /// <summary>
 /// The lights in the GPose scene: those Instant Pose made (Brio's spawned lights, <c>Game/World/LightingService.cs</c>, and Ktisis's named
-/// light list, <c>Scene/Modules/Lights/LightModule.cs</c>, GPL-3.0), each "Light N", made at the camera with Brio's values for its shape, edited
-/// and destroyed; and GPose's three camera lights ("Camera light 1" to 3), looked at once a tick, edited the same way and turned off. Only
+/// light list, <c>Scene/Modules/Lights/LightModule.cs</c>, GPL-3.0), each "Light N", made at the camera with Brio's values for its shape, edited,
+/// reset to those values, turned off and on by its visibility (remembered; the intensity stays as set), moved to the camera, cloned (every field,
+/// from one of ours or a camera light, as Brio's <c>LightingService.Clone</c> but with the flags, falloff type and skew too) and destroyed; and
+/// GPose's three camera lights ("Camera light 1" to 3), looked at once a tick, edited the same way and turned off. Only
 /// lights in this list are ever made or destroyed, each touched only while the game still holds it (<see cref="ILightGame.Alive"/>); one gone
 /// by itself is forgotten with no call. A camera light keeps a baseline per slot: its values as found and the fields changed since, written
-/// back only while the slot still holds that same light, and dropped unwritten once the slot holds another or none (the game rebuilt it from
+/// back (all, or some from the tab) only while the slot still holds that same light, and dropped unwritten once the slot holds another or none (the game rebuilt it from
 /// its own settings). On unload in GPose the camera lights' baselines go back first (when GPose has ended they are dropped unwritten, the
 /// game having taken its camera lights down), then every light made is destroyed, newest first; a zone change and logout forget both with no game call. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
@@ -242,7 +272,11 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
     private readonly Baseline?[] baselines = new Baseline?[CameraSlots];
     private int nextId = 1;
 
-    private sealed record Light(int Id, string Label, nint Address);
+    private sealed record Light(int Id, string Label, nint Address)
+    {
+        /// <summary>Turned off by <see cref="SetVisible"/>.</summary>
+        public bool Hidden { get; set; }
+    }
 
     /// <summary>A camera light's values when Instant Pose first changed it, and the fields changed since.</summary>
     private sealed class Baseline(nint address, LightValues found)
@@ -280,24 +314,39 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
             return (null, LightDefaults.ShapeRefused(shape));
         if (game.CameraPose is not { } pose || !FreeCameraMotion.Finite(pose))
             return (null, NoCamera);
-        values = values with { Position = pose.Position, Rotation = LightAim.From(pose) };
-        nint address;
-        string? problem;
-        try
-        {
-            (address, problem) = game.Create(values, LightDefaults.FieldsFor(shape));
-        }
-        catch (Exception e)
-        {
-            (address, problem) = (0, $"The game's create failed: {e.GetType().Name}: {e.Message}");
-        }
-        if (address == 0)
-            return (null, problem ?? "The game couldn't make the light.");
-        var id = nextId++;
-        var light = new Light(id, $"Light {id}", address);
-        lights.Add(light);
-        return (View(light), null);
+        return Make(values with { Position = pose.Position, Rotation = LightAim.From(pose) }, LightDefaults.FieldsFor(shape));
     }
+
+    /// <summary>
+    /// Makes a new light with every field of the light (flags, falloff type and skew included), at its place and turn, switched on whatever
+    /// the source's state. The light, or null with why not.
+    /// </summary>
+    public (LightView? Light, string? Problem) Clone(int id)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        if (Get(id) is not { } light)
+            return (null, Unknown(id));
+        if (!game.Alive(light.Address) || game.Read(light.Address) is not { } read)
+            return (null, Gone(light));
+        return Make(read.Values, LightFields.All);
+    }
+
+    /// <summary>Makes a new light with every field of the camera light in the slot (0 to 2), at its place and turn. The light, or null with why not.</summary>
+    public (LightView? Light, string? Problem) CloneCamera(int index)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        if ((uint)index >= CameraSlots)
+            return (null, UnknownSlot(index));
+        if (ReadCamera(index) is not { } read)
+            return (null, NotOn(index));
+        return Make(read.Values, LightFields.All);
+    }
+
+    /// <summary>The camera light in the slot as the game holds it now; null outside GPose or when the slot holds no light.</summary>
+    public LightRead? ReadCamera(int index) =>
+        game.InGPose && (uint)index < CameraSlots && game.CameraSlot(index) is var address and not 0 ? game.Read(address) : null;
 
     /// <summary>Writes the fields to the light. Why not, or null.</summary>
     public string? Set(int id, LightValues values, LightFields fields)
@@ -313,8 +362,67 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
             return null;
         if (problem != null)
             return problem;
-        Lose(light, "the game no longer holds it");
-        return $"Light {id} is gone: the game no longer holds it.";
+        return Gone(light);
+    }
+
+    /// <summary>
+    /// Puts the fields of the light back to its shape's new values (<see cref="LightDefaults"/>); its shape, place and turn have none, nor a
+    /// world light its range, so those are left. Why not, or null.
+    /// </summary>
+    public string? Reset(int id, LightFields fields)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (Get(id) is not { } light)
+            return Unknown(id);
+        if (!game.Alive(light.Address) || game.Read(light.Address) is not { } read)
+            return Gone(light);
+        var shape = read.Values.LightShape;
+        if (LightDefaults.For(shape) is not { } defaults)
+            return LightDefaults.ShapeRefused(shape);
+        var reset = fields & LightDefaults.Resettable(shape);
+        if (reset == LightFields.None)
+            return "Nothing to reset: a light's shape, place and turn have no new value, nor a world light's range.";
+        return Set(id, defaults, reset);
+    }
+
+    /// <summary>Puts the light under the camera, looking where it looks (<see cref="LightAim"/>), as a new light is made. Why not, or null.</summary>
+    public string? MoveToCamera(int id)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (game.CameraPose is not { } pose || !FreeCameraMotion.Finite(pose))
+            return NoCamera;
+        return Set(id, default(LightValues) with { Position = pose.Position, Rotation = LightAim.From(pose) }, LightFields.Position | LightFields.Rotation);
+    }
+
+    /// <summary>
+    /// Turns the light on or off by its draw object's visibility, not its intensity (which stays as set); remembered, so the tab shows it, a
+    /// set keeps it and a delete or the exit destroys the light all the same. Why not, or null.
+    /// </summary>
+    public string? SetVisible(int id, bool visible)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (Get(id) is not { } light)
+            return Unknown(id);
+        if (!game.Alive(light.Address))
+            return Gone(light);
+        bool done;
+        try
+        {
+            done = game.SetVisible(light.Address, visible);
+        }
+        catch (Exception e)
+        {
+            var problem = $"Light {id} ({light.Label}): turning it {(visible ? "on" : "off")} failed: {e.GetType().Name}: {e.Message}";
+            warn?.Invoke(problem);
+            return problem;
+        }
+        if (!done)
+            return Gone(light);
+        light.Hidden = !visible;
+        return null;
     }
 
     /// <summary>Destroys the light. Why not, or null.</summary>
@@ -394,6 +502,33 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
     }
 
     /// <summary>
+    /// Puts the fields of the camera light in the slot (those of them changed) back as Instant Pose found them, in GPose only and only while the
+    /// slot still holds that same light (checked by its virtual table); they leave the baseline, which is dropped once none is left. A slot
+    /// that holds another light or none drops its baseline unwritten. Why not, or null.
+    /// </summary>
+    public string? RestoreCamera(int index, LightFields fields)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if ((uint)index >= CameraSlots)
+            return UnknownSlot(index);
+        if (baselines[index] is not { } baseline || (baseline.Touched & fields) == LightFields.None)
+            return $"{CameraLabel(index)}: Instant Pose changed nothing there to put back.";
+        if (game.CameraSlot(index) != baseline.Address)
+        {
+            baselines[index] = null;
+            return $"{CameraLabel(index)}: the slot no longer holds the light Instant Pose changed; nothing put back.";
+        }
+        var back = baseline.Touched & fields;
+        if (!Write(baseline.Address, baseline.Found, back, CameraLabel(index), out var problem))
+            return problem ?? NotOn(index);
+        baseline.Touched &= ~back;
+        if (baseline.Touched == LightFields.None)
+            baselines[index] = null;
+        return null;
+    }
+
+    /// <summary>
     /// Puts each camera light's changed fields back as found, but only while its slot still holds that same light (checked by its virtual
     /// table); a light the slot no longer holds is skipped. Every baseline is dropped after. Nothing is written while the game shuts down, nor
     /// once GPose has ended: the exit runs a tick after the game's own, which takes its camera lights down, and a freed light's memory may
@@ -457,6 +592,36 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
                 baselines[index] = null;
     }
 
+    /// <summary>Makes a light with the fields of the values (checked first) and lists it as the next "Light N". The light, or null with why not.</summary>
+    private (LightView? Light, string? Problem) Make(LightValues values, LightFields fields)
+    {
+        if (values.Problem(fields) is { } refused)
+            return (null, refused);
+        nint address;
+        string? problem;
+        try
+        {
+            (address, problem) = game.Create(values, fields);
+        }
+        catch (Exception e)
+        {
+            (address, problem) = (0, $"The game's create failed: {e.GetType().Name}: {e.Message}");
+        }
+        if (address == 0)
+            return (null, problem ?? "The game couldn't make the light.");
+        var id = nextId++;
+        var light = new Light(id, $"Light {id}", address);
+        lights.Add(light);
+        return (View(light), null);
+    }
+
+    /// <summary>A light the game no longer holds: forgotten, and why.</summary>
+    private string Gone(Light light)
+    {
+        Lose(light, "the game no longer holds it");
+        return $"Light {light.Id} is gone: the game no longer holds it.";
+    }
+
     /// <summary>Runs the game's write: false with no problem when the address no longer holds a light, false with why when it threw (reported).</summary>
     private bool Write(nint address, LightValues values, LightFields fields, string what, out string? problem)
     {
@@ -503,5 +668,5 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
     private static string NotOn(int index) =>
         $"{CameraLabel(index)} isn't on, or Instant Pose can't see it yet (it knows the light virtual table only once it has made a light).";
 
-    private static LightView View(Light light) => new(light.Id, light.Label, light.Address);
+    private static LightView View(Light light) => new(light.Id, light.Label, light.Address, light.Hidden);
 }

@@ -10,7 +10,10 @@ namespace InstantPose.Tests;
 /// checked before anything is written, a light gone by itself forgotten with no call, every light destroyed newest first over a copy of the
 /// list, only forgotten while the game shuts down; GPose's camera lights: the baseline taken once per light, the changed fields put back only
 /// while the slot holds the same light in GPose (never after GPose has ended) and skipped otherwise, dropped by the frame step when the slot changes and
-/// before a turn off; the exit puts the camera lights back before it destroys; a zone change forgets everything with no game call.
+/// before a turn off; the exit puts the camera lights back before it destroys; a zone change forgets everything with no game call. The Lights
+/// tab's list logic (P6.5b): the fields each shape shows and resets, a clone with every field of a light or camera light at its place, move to
+/// camera, on and off by visibility kept through a set and no bar to a delete, a reset to the shape's new values, and a camera light's fields
+/// put back as found only in GPose and only to the same light.
 /// </summary>
 internal static class LightScenarios
 {
@@ -37,6 +40,15 @@ internal static class LightScenarios
         Scenarios.Run(CameraRefusals);
         Scenarios.Run(ExitOrder);
         Scenarios.Run(ZoneChangeForgets);
+        Scenarios.Run(ShownPerShape);
+        Scenarios.Run(CloneCopiesEveryField);
+        Scenarios.Run(CloneCamera);
+        Scenarios.Run(CloneRefusals);
+        Scenarios.Run(MoveToCamera);
+        Scenarios.Run(OnAndOff);
+        Scenarios.Run(ResetToShape);
+        Scenarios.Run(CameraPutBackFields);
+        Scenarios.Run(CameraPutBackRefusals);
     }
 
     private static readonly FreePose Pose = new(new Vector3(1, 2, 3), 0.7f, -0.3f);
@@ -53,6 +65,7 @@ internal static class LightScenarios
     {
         public readonly Dictionary<nint, LightValues> Live = [];
         public readonly HashSet<nint> Ours = [];
+        public readonly HashSet<nint> Hidden = [];
         public readonly nint[] Slots = new nint[LightList.CameraSlots];
         public readonly List<string> Calls = [];
         public readonly List<string> Violations = [];
@@ -79,7 +92,22 @@ internal static class LightScenarios
 
         public bool Alive(nint address) => Ours.Contains(address) && Live.ContainsKey(address);
 
-        public LightRead? Read(nint address) => Live.TryGetValue(address, out var values) ? new LightRead(values, 0, true) : null;
+        public LightRead? Read(nint address) => Live.TryGetValue(address, out var values) ? new LightRead(values, 0, !Hidden.Contains(address)) : null;
+
+        public bool SetVisible(nint address, bool visible)
+        {
+            if (!Alive(address))
+            {
+                Violations.Add($"visible 0x{address:X}: not a light of ours");
+                return false;
+            }
+            Calls.Add($"visible 0x{address:X} {visible}");
+            if (!visible)
+                Hidden.Add(address);
+            else
+                Hidden.Remove(address);
+            return true;
+        }
 
         public bool Write(nint address, LightValues values, LightFields fields)
         {
@@ -516,5 +544,242 @@ internal static class LightScenarios
         f.Game.InGPose = false;
         f.Lights.Step();
         Assertions.Check(f.Game.Calls.Count == calls, "the step after touches nothing either");
+    }
+
+    // P6.5b, the Lights tab's list logic.
+
+    // A spot light whose every field differs from a new light's (Edit's flags are a new light's, so they are changed too).
+    private static readonly LightValues Source = Edit with { LightFlags = 6 };
+
+    private static IEnumerable<LightFields> SingleFields => Enum.GetValues<LightFields>().Where(one => one is not LightFields.None and not LightFields.All);
+
+    private static int Creates(FakeGame game) => game.Calls.Count(call => call.StartsWith("create", StringComparison.Ordinal));
+
+    static void ShownPerShape()
+    {
+        const LightFields spot = LightFields.SpotLightAngleDegrees | LightFields.AngularFalloffDegrees;
+        const LightFields skew = LightFields.FlatLightSkewAngleDegrees;
+        Assertions.Check(LightDefaults.Shown(1) == (LightFields.All & ~LightFields.Range & ~spot & ~skew), "world: no range, no spot fields, no skew");
+        Assertions.Check(LightDefaults.Shown(2) == (LightFields.All & ~spot & ~skew), "point: no spot fields, no skew");
+        Assertions.Check(LightDefaults.Shown(3) == (LightFields.All & ~skew), "spot: its angle and angular falloff, no skew");
+        Assertions.Check(LightDefaults.Shown(4) == (LightFields.All & ~spot), "flat: its skew, no spot fields");
+        const LightFields common = LightFields.LightFlags | LightFields.LightShape | LightFields.Color | LightFields.Intensity | LightFields.FalloffType
+            | LightFields.FalloffFactor | LightFields.ShadowPlaneNear | LightFields.ShadowPlaneFar | LightFields.CharacterShadowRange
+            | LightFields.Position | LightFields.Rotation;
+        foreach (var shape in new uint[] { 1, 2, 3, 4 })
+            Assertions.Check((LightDefaults.Shown(shape) & common) == common, $"shape {shape}: the fields every light has");
+        const LightFields placed = LightFields.LightShape | LightFields.Position | LightFields.Rotation;
+        foreach (var shape in new uint[] { 2, 3, 4 })
+            Assertions.Check(LightDefaults.Resettable(shape) == (LightFields.All & ~placed), $"shape {shape}: every field resets but its shape, place and turn");
+        Assertions.Check(LightDefaults.Resettable(1) == (LightFields.All & ~placed & ~LightFields.Range), "world: its range has no new value either");
+    }
+
+    static void CloneCopiesEveryField()
+    {
+        var f = new Fixture();
+        var source = f.Add();
+        Assertions.Check(f.Lights.Set(source.Id, Source, LightFields.All) == null, "the source set");
+        foreach (var field in SingleFields)
+            Assertions.Check(Source.With(default, field) != Source, $"{field}: the source's isn't zero (the fake's create starts from zeros)");
+        var (clone, problem) = f.Lights.Clone(source.Id);
+        Assertions.Check(clone != null && problem == null, "cloned");
+        Assertions.Check(clone is { Id: 2, Label: "Light 2", Hidden: false }, "a new light, Light 2, on");
+        Assertions.Check(f.Game.Live[clone!.Address] == Source, "every field the source's: flags, falloff type, skew, place and turn included");
+        Assertions.Check(f.Game.CreatedFields == LightFields.All, "every field given to the create");
+        Assertions.Check(f.Game.Live[source.Address] == Source && clone.Address != source.Address, "the source unchanged, a light of its own");
+        Assertions.Check(f.Lights.Views.Select(view => view.Id).SequenceEqual([1, 2]), "both listed");
+
+        Assertions.Check(f.Lights.SetVisible(source.Id, false) == null, "the source turned off");
+        var (second, _) = f.Lights.Clone(source.Id);
+        Assertions.Check(second is { Hidden: false } && !f.Game.Hidden.Contains(second.Address), "a clone of a light that is off is on");
+        Assertions.Check(second != null && f.Game.Live[second.Address] == Source, "with the same values");
+        Assertions.Check(f.Game.Violations.Count == 0, "nothing but a light touched");
+    }
+
+    static void CloneCamera()
+    {
+        var f = new Fixture();
+        var world = GPoseLight with { LightShape = (uint)LightShapeId.WorldLight, Range = 50f };
+        var camera = f.Game.CameraOn(0, world);
+        Assertions.Check(f.Lights.ReadCamera(0)?.Values == world, "the camera light read through the list");
+        var (clone, problem) = f.Lights.CloneCamera(0);
+        Assertions.Check(clone != null && problem == null, "a camera light cloned");
+        Assertions.Check(clone is { Id: 1, Label: "Light 1" }, "as Light 1");
+        Assertions.Check(f.Game.Live[clone!.Address] == world, "every field, a world light's range too");
+        Assertions.Check(f.Game.CreatedFields == LightFields.All, "every field given to the create");
+        Assertions.Check(f.Lights.CameraViews[0].BaselineAddress == 0 && !f.Game.Touched(camera), "the camera light neither written nor given a baseline");
+        Assertions.Check(f.Game.Live[camera] == world, "and unchanged");
+    }
+
+    static void CloneRefusals()
+    {
+        var f = new Fixture();
+        Assertions.Check(f.Lights.Clone(1).Problem == "There is no light 1.", "an unknown id");
+        Assertions.Check(f.Lights.CloneCamera(0).Problem is { } empty && empty.Contains("isn't on", StringComparison.Ordinal), "an empty slot");
+        Assertions.Check(f.Lights.CloneCamera(3).Problem is { } high && high.Contains("1 to 3", StringComparison.Ordinal), "slot 4");
+        Assertions.Check(f.Lights.CloneCamera(-1).Problem is { } low && low.Contains("1 to 3", StringComparison.Ordinal), "slot 0");
+        f.Game.CameraOn(1, GPoseLight with { LightShape = 6 });
+        Assertions.Check(f.Lights.CloneCamera(1).Problem == LightDefaults.ShapeRefused(6), "a camera light of shape 6");
+        f.Game.CameraOn(2, GPoseLight with { LightFlags = 64 });
+        Assertions.Check(f.Lights.CloneCamera(2).Problem is { } flags && flags.Contains("LightFlags", StringComparison.Ordinal), "a camera light with an unnamed flag");
+        Assertions.Check(Creates(f.Game) == 0, "nothing made by a refusal");
+        var light = f.Add();
+        f.Game.Vanish(light.Address);
+        Assertions.Check(f.Lights.Clone(light.Id).Problem == "Light 1 is gone: the game no longer holds it.", "a source gone by itself");
+        Assertions.Check(f.Lights.Find(light.Id) == null, "is forgotten");
+        f.Game.CameraOn(0, GPoseLight);
+        f.Game.InGPose = false;
+        Assertions.Check(f.Lights.CloneCamera(0).Problem == LightList.NotInGPose, "outside GPose: a camera light");
+        Assertions.Check(f.Lights.Clone(1).Problem == LightList.NotInGPose, "outside GPose: a light");
+        Assertions.Check(f.Lights.ReadCamera(0) == null, "outside GPose no camera light is read");
+        f.Game.InGPose = true;
+        f.Game.ThrowCreate = true;
+        Assertions.Check(f.Lights.CloneCamera(0).Problem is { } thrown && thrown.Contains("no light", StringComparison.Ordinal), "a create that throws: its reason");
+        Assertions.Check(Creates(f.Game) == 2 && f.Lights.Count == 0, "only the light added and the throw tried; nothing listed");
+        Assertions.Check(f.Game.Violations.Count == 0, "nothing but a light touched");
+    }
+
+    static void MoveToCamera()
+    {
+        var f = new Fixture();
+        var light = f.Add();
+        f.Lights.Set(light.Id, Source, LightFields.All);
+        var pose = new FreePose(new Vector3(7, 8, 9), -1.1f, 0.4f);
+        f.Game.CameraPose = pose;
+        Assertions.Check(f.Lights.MoveToCamera(light.Id) == null, "moved");
+        Assertions.Check(f.Game.Calls[^1] == $"write 0x{light.Address:X} {LightFields.Position | LightFields.Rotation}", "only the place and turn written");
+        var moved = f.Game.Live[light.Address];
+        Assertions.Check(moved.Position == pose.Position && moved.Rotation == LightAim.From(pose), "at the camera, looking where it looks");
+        Assertions.Check(moved with { Position = Source.Position, Rotation = Source.Rotation } == Source, "the rest kept");
+        var calls = f.Game.Calls.Count;
+        f.Game.CameraPose = null;
+        Assertions.Check(f.Lights.MoveToCamera(light.Id) == LightList.NoCamera, "no camera: refused");
+        f.Game.CameraPose = new FreePose(new Vector3(float.NaN), 0, 0);
+        Assertions.Check(f.Lights.MoveToCamera(light.Id) == LightList.NoCamera, "a camera pose that isn't finite: refused");
+        f.Game.CameraPose = pose;
+        Assertions.Check(f.Lights.MoveToCamera(9) == "There is no light 9.", "an unknown id");
+        f.Game.InGPose = false;
+        Assertions.Check(f.Lights.MoveToCamera(light.Id) == LightList.NotInGPose, "outside GPose: refused");
+        Assertions.Check(f.Game.Calls.Count == calls, "no write for a refusal");
+    }
+
+    static void OnAndOff()
+    {
+        var f = new Fixture();
+        var light = f.Add();
+        var other = f.Add();
+        Assertions.Check(f.Lights.Find(light.Id) is { Hidden: false } && f.Lights.Read(light.Id)?.Visible == true, "a new light is on");
+        Assertions.Check(f.Lights.SetVisible(light.Id, false) == null, "turned off");
+        Assertions.Check(f.Game.Calls[^1] == $"visible 0x{light.Address:X} False", "by its visibility");
+        Assertions.Check(f.Lights.Find(light.Id) is { Hidden: true } && f.Lights.Read(light.Id)?.Visible == false, "remembered and not drawn");
+        Assertions.Check(f.Lights.Find(other.Id) is { Hidden: false } && f.Lights.Read(other.Id)?.Visible == true, "only that light");
+        Assertions.Check(f.Lights.Set(light.Id, Edit, LightFields.Intensity) == null, "a set while off");
+        Assertions.Check(f.Lights.Find(light.Id) is { Hidden: true } && f.Lights.Read(light.Id)?.Visible == false, "kept off through a set");
+        Assertions.Check(f.Lights.Read(light.Id)?.Values.Intensity == Edit.Intensity, "the set written");
+        Assertions.Check(f.Lights.SetVisible(light.Id, true) == null, "turned on");
+        Assertions.Check(f.Lights.Find(light.Id) is { Hidden: false } && f.Lights.Read(light.Id)?.Visible == true, "on again");
+        Assertions.Check(f.Lights.Read(light.Id)?.Values.Intensity == Edit.Intensity, "the intensity left as set");
+        f.Lights.SetVisible(light.Id, false);
+        Assertions.Check(f.Lights.Delete(light.Id) == null && f.Game.Calls[^1] == $"destroy 0x{light.Address:X}", "a light that is off is deleted all the same");
+        f.Lights.SetVisible(other.Id, false);
+        Assertions.Check(f.Lights.Exit() == (0, 1) && f.Game.Calls[^1] == $"destroy 0x{other.Address:X}", "and the exit destroys one that is off");
+
+        var g = new Fixture();
+        var gone = g.Add();
+        g.Game.InGPose = false;
+        Assertions.Check(g.Lights.SetVisible(gone.Id, false) == LightList.NotInGPose, "outside GPose: refused");
+        g.Game.InGPose = true;
+        Assertions.Check(g.Lights.SetVisible(9, false) == "There is no light 9.", "an unknown id");
+        g.Game.Vanish(gone.Address);
+        Assertions.Check(g.Lights.SetVisible(gone.Id, false) == "Light 1 is gone: the game no longer holds it.", "a light gone by itself");
+        Assertions.Check(g.Lights.Count == 0, "is forgotten");
+        Assertions.Check(!g.Game.Calls.Any(call => call.StartsWith("visible", StringComparison.Ordinal)), "no visibility written for a refusal");
+        Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count == 0, "nothing but our lights touched");
+    }
+
+    static void ResetToShape()
+    {
+        var f = new Fixture();
+        var spot = f.Add((uint)LightShapeId.SpotLight);
+        f.Lights.Set(spot.Id, Source, LightFields.All);
+        var fresh = LightDefaults.For(3)!.Value;
+        Assertions.Check(f.Lights.Reset(spot.Id, LightFields.Intensity) == null, "the intensity reset");
+        Assertions.Check(f.Game.Calls[^1] == $"write 0x{spot.Address:X} {LightFields.Intensity}", "that field alone written");
+        Assertions.Check(f.Game.Live[spot.Address] == Source with { Intensity = fresh.Intensity }, "to a new spot light's; the rest kept");
+        Assertions.Check(f.Lights.Reset(spot.Id, LightFields.All) == null, "every field reset");
+        Assertions.Check(f.Game.Live[spot.Address] == fresh with { Position = Source.Position, Rotation = Source.Rotation }, "all a new spot light's but its place and turn");
+
+        var world = f.Add((uint)LightShapeId.WorldLight);
+        f.Lights.Set(world.Id, Source with { LightShape = 1 }, LightFields.All);
+        var calls = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.Reset(world.Id, LightFields.Range) is { } range && range.Contains("Nothing to reset", StringComparison.Ordinal), "a world light's range has no new value");
+        Assertions.Check(f.Lights.Reset(world.Id, LightFields.LightShape | LightFields.Position | LightFields.Rotation) is { } placed
+            && placed.Contains("Nothing to reset", StringComparison.Ordinal), "nor a shape, place or turn");
+        Assertions.Check(f.Game.Calls.Count == calls, "nothing written for those");
+        Assertions.Check(f.Lights.Reset(world.Id, LightFields.All) == null, "a world light reset");
+        Assertions.Check(f.Game.Live[world.Address] is { LightShape: 1, Range: var kept } && kept == Source.Range, "its shape and range kept");
+
+        var point = f.Add((uint)LightShapeId.PointLight);
+        f.Lights.Set(point.Id, Source, LightFields.LightShape | LightFields.Range);
+        Assertions.Check(f.Lights.Reset(point.Id, LightFields.Range) == null && f.Game.Live[point.Address].Range == 15f, "the range of the shape it has now (spot, 15)");
+
+        Assertions.Check(f.Lights.Reset(9, LightFields.Range) == "There is no light 9.", "an unknown id");
+        f.Game.Vanish(point.Address);
+        Assertions.Check(f.Lights.Reset(point.Id, LightFields.Range) == $"Light {point.Id} is gone: the game no longer holds it.", "a light gone by itself");
+        f.Game.InGPose = false;
+        Assertions.Check(f.Lights.Reset(spot.Id, LightFields.Range) == LightList.NotInGPose, "outside GPose: refused");
+        Assertions.Check(f.Game.Violations.Count == 0, "nothing but a light touched");
+    }
+
+    static void CameraPutBackFields()
+    {
+        var f = new Fixture();
+        var camera = f.Game.CameraOn(0, GPoseLight);
+        f.Lights.SetCamera(0, Edit, LightFields.Intensity | LightFields.Range | LightFields.Color);
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.Range) == null, "the range put back");
+        Assertions.Check(f.Game.Calls[^1] == $"write 0x{camera:X} {LightFields.Range}", "that field alone written");
+        Assertions.Check(f.Game.Live[camera] == Edit.With(GPoseLight, ~(LightFields.Intensity | LightFields.Color) & LightFields.All), "as found; the other changes stay");
+        Assertions.Check(f.Lights.CameraViews[0] is { Touched: var left, BaselineAddress: var kept } && left == (LightFields.Intensity | LightFields.Color) && kept == camera,
+            "the baseline keeps the rest");
+        var calls = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.Range) is { } again && again.Contains("changed nothing", StringComparison.Ordinal), "the range again: nothing to put back");
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.Position) is not null, "a field never changed: nothing to put back");
+        Assertions.Check(f.Game.Calls.Count == calls, "nothing written for those");
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) == null, "the rest put back");
+        Assertions.Check(f.Game.Calls[^1] == $"write 0x{camera:X} {LightFields.Intensity | LightFields.Color}", "only the fields still changed written");
+        Assertions.Check(f.Game.Live[camera] == GPoseLight, "the light as GPose had it");
+        Assertions.Check(f.Lights.CameraViews[0].BaselineAddress == 0, "the baseline dropped once nothing is left");
+        calls = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.RestoreCameraLights() == 0 && f.Game.Calls.Count == calls, "nothing left for the exit");
+        f.Game.Live[camera] = GPoseLight with { Intensity = 3 };
+        f.Lights.SetCamera(0, Edit, LightFields.Range);
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) == null && f.Game.Live[camera] == GPoseLight with { Intensity = 3 }, "a later change takes a new baseline");
+    }
+
+    static void CameraPutBackRefusals()
+    {
+        var f = new Fixture();
+        var old = f.Game.CameraOn(0, GPoseLight);
+        f.Lights.SetCamera(0, Edit, LightFields.Range);
+        var calls = f.Game.Calls.Count;
+        f.Game.InGPose = false;
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) == LightList.NotInGPose, "outside GPose: refused");
+        Assertions.Check(f.Game.Calls.Count == calls && f.Lights.CameraViews[0].BaselineAddress == old, "nothing written, the baseline left for the exit");
+        f.Game.InGPose = true;
+        Assertions.Check(f.Lights.RestoreCamera(3, LightFields.All) is { } high && high.Contains("1 to 3", StringComparison.Ordinal), "slot 4");
+        Assertions.Check(f.Lights.RestoreCamera(2, LightFields.All) is { } never && never.Contains("changed nothing", StringComparison.Ordinal), "a slot never changed");
+        f.Game.Vanish(old);
+        var rebuilt = f.Game.CameraOn(0, GPoseLight with { Range = 7 });
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) is { } other && other.Contains("no longer holds", StringComparison.Ordinal), "another light in the slot: refused");
+        Assertions.Check(f.Game.Calls.Count == calls && f.Game.Live[rebuilt].Range == 7, "neither light written");
+        Assertions.Check(f.Lights.CameraViews[0].BaselineAddress == 0, "the old light's baseline dropped");
+
+        var g = new Fixture();
+        var freed = g.Game.CameraOn(1, GPoseLight);
+        g.Lights.SetCamera(1, Edit, LightFields.Range);
+        g.Game.Vanish(freed);
+        calls = g.Game.Calls.Count;
+        Assertions.Check(g.Lights.RestoreCamera(1, LightFields.All) is not null && g.Game.Calls.Count == calls, "the same address without the light table: nothing written");
+        Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count == 0, "no write to an address that isn't a light");
     }
 }

@@ -17,7 +17,8 @@ namespace InstantPose.Game;
 /// Brio's <c>Game/World/LightingService.cs</c> calls, GPL-3.0; no signature of ours), its render light pointed at the scene light's transform
 /// and given its values (Brio's <c>SpawnGameLight</c>), edited by writing ClientStructs' <c>Render.Light</c> fields and then the light's own
 /// <c>UpdateCulling</c> and <c>UpdateMaterials</c> (vtable slots 6 and 11, the two functions Ktisis's <c>Scene/Modules/Lights/LightModule.cs</c>
-/// calls by signature), destroyed by <c>CleanupRender</c> then <c>Dtor(1)</c> (Brio's <c>Interop/BrioLight.cs</c>). GPose's camera lights are
+/// calls by signature), turned off and on by the draw object's <c>IsVisible</c> (Ktisis's <c>Scene/Entities/World/LightEntity.cs</c>), destroyed
+/// by <c>CleanupRender</c> then <c>Dtor(1)</c> (Brio's <c>Interop/BrioLight.cs</c>). GPose's camera lights are
 /// the three pointers at <c>EventGPoseController</c>+0xE0 (Brio's <c>Interop/BrioEventGPoseController.cs</c>, Ktisis's
 /// <c>Structs/GPose/GPoseState.cs</c>; not in ClientStructs), read once a tick, never hooked; one is turned off by ClientStructs'
 /// <c>DisableCameraLight</c> or the toggle Brio calls (its signature, scanned on first use and called, never hooked). ClientStructs has no
@@ -185,6 +186,15 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     {
         light->UpdateCulling();
         light->UpdateMaterials();
+    }
+
+    /// <summary>Ktisis's hide (<c>Scene/Entities/World/LightEntity.cs</c>, <c>IsHidden</c>): the scene light's <c>DrawObject.IsVisible</c>, written once; no update called.</summary>
+    public bool SetVisible(nint address, bool visible)
+    {
+        if (!Alive(address))
+            return false;
+        ((SceneLight*)address)->IsVisible = visible;
+        return true;
     }
 
     public void Destroy(nint address)
