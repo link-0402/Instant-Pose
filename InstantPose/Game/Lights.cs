@@ -1,0 +1,507 @@
+using System.Numerics;
+
+namespace InstantPose.Game;
+
+/// <summary>
+/// A render light's shape, by ClientStructs' <c>Render.LightShape</c> names (1 to 4). Line (5) and Specular (6) are the layout's names, which
+/// Ktisis also offers (<c>Data/Files/LightFile.cs</c>); whether a render light draws them is p6-map open check 12, so nothing makes or sets them.
+/// </summary>
+internal enum LightShapeId : uint
+{
+    WorldLight = 1,
+    PointLight = 2,
+    SpotLight = 3,
+    FlatLight = 4,
+    Line = 5,
+    Specular = 6,
+}
+
+/// <summary>The render light fields and the light's place and turn, each a bit, for a write that sets only some and a baseline that puts back only those.</summary>
+[Flags]
+internal enum LightFields
+{
+    None = 0,
+    LightFlags = 1 << 0,
+    LightShape = 1 << 1,
+    Color = 1 << 2,
+    Intensity = 1 << 3,
+    ShadowPlaneNear = 1 << 4,
+    ShadowPlaneFar = 1 << 5,
+    FalloffType = 1 << 6,
+    FlatLightSkewAngleDegrees = 1 << 7,
+    FalloffFactor = 1 << 8,
+    SpotLightAngleDegrees = 1 << 9,
+    AngularFalloffDegrees = 1 << 10,
+    Range = 1 << 11,
+    CharacterShadowRange = 1 << 12,
+    Position = 1 << 13,
+    Rotation = 1 << 14,
+    All = (1 << 15) - 1,
+}
+
+/// <summary>How a camera light is turned off: ClientStructs' <c>EventGPoseController.DisableCameraLight</c>, or the toggle Brio and Ktisis call.</summary>
+internal enum CameraLightMethod
+{
+    Disable,
+    Toggle,
+}
+
+/// <summary>
+/// The render light's fields Instant Pose writes, by ClientStructs' <c>Render.Light</c> names (<c>LightFlags</c> +0x18, <c>LightShape</c> +0x1C,
+/// <c>ColorIntensity</c> +0x28 as colour and intensity, the shadow planes +0x60, <c>FalloffType</c> +0x68, the flat light's skew +0x70, the
+/// falloff, spot angle, angular falloff, range and character shadow range +0x80 to +0x90), with the scene light's position and turn.
+/// </summary>
+internal readonly record struct LightValues(uint LightFlags, uint LightShape, Vector3 Color, float Intensity, float ShadowPlaneNear, float ShadowPlaneFar,
+    uint FalloffType, Vector2 FlatLightSkewAngleDegrees, float FalloffFactor, float SpotLightAngleDegrees, float AngularFalloffDegrees, float Range,
+    float CharacterShadowRange, Vector3 Position, Quaternion Rotation)
+{
+    /// <summary>The highest <c>Render.LightFlags</c> bit ClientStructs names: SpecularHighlights 1 to SSAO_Omnishadows 32.</summary>
+    public const uint KnownFlags = 63;
+
+    /// <summary>These values with <paramref name="fields"/> taken from <paramref name="other"/>.</summary>
+    public LightValues With(LightValues other, LightFields fields) => new(
+        Take(fields, LightFields.LightFlags) ? other.LightFlags : LightFlags,
+        Take(fields, LightFields.LightShape) ? other.LightShape : LightShape,
+        Take(fields, LightFields.Color) ? other.Color : Color,
+        Take(fields, LightFields.Intensity) ? other.Intensity : Intensity,
+        Take(fields, LightFields.ShadowPlaneNear) ? other.ShadowPlaneNear : ShadowPlaneNear,
+        Take(fields, LightFields.ShadowPlaneFar) ? other.ShadowPlaneFar : ShadowPlaneFar,
+        Take(fields, LightFields.FalloffType) ? other.FalloffType : FalloffType,
+        Take(fields, LightFields.FlatLightSkewAngleDegrees) ? other.FlatLightSkewAngleDegrees : FlatLightSkewAngleDegrees,
+        Take(fields, LightFields.FalloffFactor) ? other.FalloffFactor : FalloffFactor,
+        Take(fields, LightFields.SpotLightAngleDegrees) ? other.SpotLightAngleDegrees : SpotLightAngleDegrees,
+        Take(fields, LightFields.AngularFalloffDegrees) ? other.AngularFalloffDegrees : AngularFalloffDegrees,
+        Take(fields, LightFields.Range) ? other.Range : Range,
+        Take(fields, LightFields.CharacterShadowRange) ? other.CharacterShadowRange : CharacterShadowRange,
+        Take(fields, LightFields.Position) ? other.Position : Position,
+        Take(fields, LightFields.Rotation) ? other.Rotation : Rotation);
+
+    /// <summary>
+    /// Why <paramref name="fields"/> of these values can't be written, or null: a number that isn't finite, a shape outside 1 to 4, a flag
+    /// ClientStructs doesn't name, a falloff type outside linear, quadratic and cubic, or a zero turn.
+    /// </summary>
+    public string? Problem(LightFields fields)
+    {
+        if (Take(fields, LightFields.LightShape) && !LightDefaults.Spawnable(LightShape))
+            return LightDefaults.ShapeRefused(LightShape);
+        if (Take(fields, LightFields.LightFlags) && (LightFlags & ~KnownFlags) != 0)
+            return $"LightFlags {LightFlags} has a bit ClientStructs doesn't name (1 to 32).";
+        if (Take(fields, LightFields.FalloffType) && FalloffType > 2)
+            return $"FalloffType {FalloffType} isn't linear (0), quadratic (1) or cubic (2).";
+        if (Take(fields, LightFields.Color) && !Finite(Color.X, Color.Y, Color.Z)
+            || Take(fields, LightFields.Intensity) && !float.IsFinite(Intensity)
+            || Take(fields, LightFields.ShadowPlaneNear) && !float.IsFinite(ShadowPlaneNear)
+            || Take(fields, LightFields.ShadowPlaneFar) && !float.IsFinite(ShadowPlaneFar)
+            || Take(fields, LightFields.FlatLightSkewAngleDegrees) && !Finite(FlatLightSkewAngleDegrees.X, FlatLightSkewAngleDegrees.Y)
+            || Take(fields, LightFields.FalloffFactor) && !float.IsFinite(FalloffFactor)
+            || Take(fields, LightFields.SpotLightAngleDegrees) && !float.IsFinite(SpotLightAngleDegrees)
+            || Take(fields, LightFields.AngularFalloffDegrees) && !float.IsFinite(AngularFalloffDegrees)
+            || Take(fields, LightFields.Range) && !float.IsFinite(Range)
+            || Take(fields, LightFields.CharacterShadowRange) && !float.IsFinite(CharacterShadowRange)
+            || Take(fields, LightFields.Position) && !Finite(Position.X, Position.Y, Position.Z))
+            return "Give finite numbers.";
+        if (Take(fields, LightFields.Rotation) && !(Finite(Rotation.X, Rotation.Y, Rotation.Z, Rotation.W) && Rotation.LengthSquared() > 1e-12f))
+            return "The turn isn't usable: a value isn't a number or it is zero.";
+        return null;
+    }
+
+    private static bool Take(LightFields fields, LightFields field) => (fields & field) != 0;
+
+    private static bool Finite(params ReadOnlySpan<float> values)
+    {
+        foreach (var value in values)
+            if (!float.IsFinite(value))
+                return false;
+        return true;
+    }
+}
+
+/// <summary>
+/// A light as the game holds it now: its values, the scene object's <c>ObjectFlags</c> (+0x38; Ktisis ORs in 2 on its lights, p6-map open
+/// check 9) and whether its draw object is visible.
+/// </summary>
+internal readonly record struct LightRead(LightValues Values, ulong ObjectFlags, bool Visible);
+
+/// <summary>
+/// A new light's values per shape, Brio's (<c>Game/World/LightingService.cs</c>, <c>SpawnGameLight</c>, lines 292 to 318, GPL-3.0): specular
+/// highlights (Brio's <c>Reflection</c>), colour 20, intensity 1, quadratic falloff 1, spot angle 45 degrees, angular falloff 0.5 degrees, no flat
+/// skew, character shadow range 110 and shadow planes 0.01 to 17; range 15 for a spot light, 10 for a flat light and 8 for a point light; a world
+/// light's range is left as the game made it. Only shapes 1 to 4 are made (p6-map open check 12).
+/// </summary>
+internal static class LightDefaults
+{
+    /// <summary><c>Render.LightFlags.SpecularHighlights</c>, Brio's <c>Reflection</c>.</summary>
+    public const uint SpecularHighlights = 1;
+
+    /// <summary><c>Render.LightFalloffType.Quadratic</c>.</summary>
+    public const uint Quadratic = 1;
+
+    /// <summary>Whether a light of the shape may be made or given: world, point, spot and flat only, until open check 12 shows Line and Specular draw.</summary>
+    public static bool Spawnable(uint shape) => shape is >= (uint)LightShapeId.WorldLight and <= (uint)LightShapeId.FlatLight;
+
+    public static string ShapeRefused(uint shape) => shape is (uint)LightShapeId.Line or (uint)LightShapeId.Specular
+        ? $"Shape {shape} ({(LightShapeId)shape}) waits for p6-map open check 12: only world (1), point (2), spot (3) and flat (4) lights for now."
+        : $"Shape {shape} isn't a light shape: world (1), point (2), spot (3) or flat (4).";
+
+    /// <summary>The shape's new values at the origin, unturned; null for a shape that isn't made.</summary>
+    public static LightValues? For(uint shape) => Spawnable(shape)
+        ? new LightValues(SpecularHighlights, shape, new Vector3(20f), 1f, 0.01f, 17f, Quadratic, Vector2.Zero, 1f, 45f, 0.5f, Range(shape), 110f,
+            Vector3.Zero, Quaternion.Identity)
+        : null;
+
+    /// <summary>The fields a new light of the shape gets: all, but a world light's range.</summary>
+    public static LightFields FieldsFor(uint shape) => shape == (uint)LightShapeId.WorldLight ? LightFields.All & ~LightFields.Range : LightFields.All;
+
+    private static float Range(uint shape) => shape switch
+    {
+        (uint)LightShapeId.SpotLight => 15f,
+        (uint)LightShapeId.FlatLight => 10f,
+        (uint)LightShapeId.PointLight => 8f,
+        _ => 0f,
+    };
+}
+
+/// <summary>
+/// A light's turn for a camera pose, Brio's free camera's (<c>Game/Camera/VirtualCamera.cs</c>, <c>FreeCameraRotationAsQuaternion</c>, GPL-3.0):
+/// yaw turned half round, then the pitch, so the light's -Z looks where the camera looks (+Z behind it). Which local axis a spot light shines
+/// along is p6-map open check 9.
+/// </summary>
+internal static class LightAim
+{
+    /// <summary>The light's local axis that looks where the camera looks.</summary>
+    public static readonly Vector3 Forward = -Vector3.UnitZ;
+
+    public static Quaternion From(FreePose pose) => Quaternion.Normalize(Quaternion.CreateFromYawPitchRoll(pose.Yaw + MathF.PI, pose.Pitch, 0));
+}
+
+/// <summary>
+/// The game calls lights make (<c>LightGame</c>). Every call but <see cref="Create"/> and <see cref="CameraSlot"/> first checks that the
+/// address holds a scene light (its first word is the light virtual table), and does nothing, returning false or null, when it doesn't.
+/// Framework thread only.
+/// </summary>
+internal interface ILightGame
+{
+    bool InGPose { get; }
+
+    /// <summary>The game is shutting down (Dalamud's <c>IsFrameworkUnloading</c>): its scene goes with it, so no light is touched.</summary>
+    bool Unloading { get; }
+
+    /// <summary>Where the camera is and which way it looks: the free camera's pose while one flies, else the view's eye and direction; null when it can't be read.</summary>
+    FreePose? CameraPose { get; }
+
+    /// <summary>Makes a light with <paramref name="fields"/> of <paramref name="values"/> (shape 1 to 4); its address, or 0 with why not. A failure part way leaves nothing.</summary>
+    (nint Address, string? Problem) Create(LightValues values, LightFields fields);
+
+    /// <summary>Whether the address is a light this game made that still holds the light virtual table.</summary>
+    bool Alive(nint address);
+
+    /// <summary>The light as the game holds it now, or null when the address doesn't hold a light.</summary>
+    LightRead? Read(nint address);
+
+    /// <summary>Writes the fields to the light and has the game take them; false when the address doesn't hold a light.</summary>
+    bool Write(nint address, LightValues values, LightFields fields);
+
+    /// <summary>Frees a light this game made; nothing when it isn't alive (only forgotten).</summary>
+    void Destroy(nint address);
+
+    /// <summary>
+    /// The GPose camera light in the slot (0 to 2) when the slot holds a light with the light virtual table; 0 otherwise. Not gated on GPose:
+    /// the exit's put-back runs a tick after the game's own GPose exit, and writes only while the slot still holds the same light.
+    /// </summary>
+    nint CameraSlot(int index);
+
+    /// <summary>Turns the camera light in the slot off by the method; why not, or null.</summary>
+    string? CameraLightOff(int index, CameraLightMethod method);
+}
+
+/// <summary>A light Instant Pose made, as the list shows it: its id (never used again in the session), its label and its game address (an identity key only).</summary>
+internal sealed record LightView(int Id, string Label, nint Address);
+
+/// <summary>A GPose camera light slot: its index (0 to 2), label, the light it holds now (0 for none or unseen), and the fields Instant Pose changed on it.</summary>
+internal sealed record CameraLightView(int Index, string Label, nint Address, nint BaselineAddress, LightFields Touched);
+
+/// <summary>
+/// The lights in the GPose scene: those Instant Pose made (Brio's spawned lights, <c>Game/World/LightingService.cs</c>, and Ktisis's named
+/// light list, <c>Scene/Modules/Lights/LightModule.cs</c>, GPL-3.0), each "Light N", made at the camera with Brio's values for its shape, edited
+/// and destroyed; and GPose's three camera lights ("Camera light 1" to 3), looked at once a tick, edited the same way and turned off. Only
+/// lights in this list are ever made or destroyed, each touched only while the game still holds it (<see cref="ILightGame.Alive"/>); one gone
+/// by itself is forgotten with no call. A camera light keeps a baseline per slot: its values as found and the fields changed since, written
+/// back only while the slot still holds that same light, and dropped unwritten once the slot holds another or none (the game rebuilt it from
+/// its own settings). On unload in GPose the camera lights' baselines go back first (when GPose has ended they are dropped unwritten, the
+/// game having taken its camera lights down), then every light made is destroyed, newest first; a zone change and logout forget both with no game call. No game access: the offline tests compile this file. Framework thread only.
+/// </summary>
+internal sealed class LightList(ILightGame game, Action<string>? warn = null)
+{
+    /// <summary>GPose's camera light slots.</summary>
+    public const int CameraSlots = 3;
+
+    public const string NotInGPose = "Enter GPose to change lights.";
+    public const string NoCamera = "The camera can't be read: no GPose camera yet, or a cutscene plays.";
+
+    private readonly List<Light> lights = [];
+    private readonly Baseline?[] baselines = new Baseline?[CameraSlots];
+    private int nextId = 1;
+
+    private sealed record Light(int Id, string Label, nint Address);
+
+    /// <summary>A camera light's values when Instant Pose first changed it, and the fields changed since.</summary>
+    private sealed class Baseline(nint address, LightValues found)
+    {
+        public readonly nint Address = address;
+        public readonly LightValues Found = found;
+        public LightFields Touched;
+    }
+
+    public int Count => lights.Count;
+
+    public IReadOnlyList<LightView> Views => [.. lights.Select(View)];
+
+    public LightView? Find(int id) => Get(id) is { } light ? View(light) : null;
+
+    /// <summary>The light as the game holds it now, or null when it is gone or unknown.</summary>
+    public LightRead? Read(int id) => Get(id) is { } light ? game.Read(light.Address) : null;
+
+    public static string CameraLabel(int index) => $"Camera light {index + 1}";
+
+    /// <summary>The camera light slots as the game holds them now (none outside GPose), with their baselines.</summary>
+    public IReadOnlyList<CameraLightView> CameraViews => [.. Enumerable.Range(0, CameraSlots).Select(index =>
+        new CameraLightView(index, CameraLabel(index), game.InGPose ? game.CameraSlot(index) : 0, baselines[index]?.Address ?? 0,
+            baselines[index]?.Touched ?? LightFields.None))];
+
+    /// <summary>
+    /// Makes a light of the shape at the camera, looking where it looks, with Brio's values for the shape (<see cref="LightDefaults"/>). The
+    /// light, or null with why not.
+    /// </summary>
+    public (LightView? Light, string? Problem) Add(uint shape)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        if (LightDefaults.For(shape) is not { } values)
+            return (null, LightDefaults.ShapeRefused(shape));
+        if (game.CameraPose is not { } pose || !FreeCameraMotion.Finite(pose))
+            return (null, NoCamera);
+        values = values with { Position = pose.Position, Rotation = LightAim.From(pose) };
+        nint address;
+        string? problem;
+        try
+        {
+            (address, problem) = game.Create(values, LightDefaults.FieldsFor(shape));
+        }
+        catch (Exception e)
+        {
+            (address, problem) = (0, $"The game's create failed: {e.GetType().Name}: {e.Message}");
+        }
+        if (address == 0)
+            return (null, problem ?? "The game couldn't make the light.");
+        var id = nextId++;
+        var light = new Light(id, $"Light {id}", address);
+        lights.Add(light);
+        return (View(light), null);
+    }
+
+    /// <summary>Writes the fields to the light. Why not, or null.</summary>
+    public string? Set(int id, LightValues values, LightFields fields)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (values.Problem(fields) is { } refused)
+            return refused;
+        if (Get(id) is not { } light)
+            return Unknown(id);
+        string? problem = null;
+        if (game.Alive(light.Address) && Write(light.Address, values, fields, $"Light {id} ({light.Label})", out problem))
+            return null;
+        if (problem != null)
+            return problem;
+        Lose(light, "the game no longer holds it");
+        return $"Light {id} is gone: the game no longer holds it.";
+    }
+
+    /// <summary>Destroys the light. Why not, or null.</summary>
+    public string? Delete(int id)
+    {
+        if (Get(id) is not { } light)
+            return Unknown(id);
+        Destroy(light);
+        return null;
+    }
+
+    /// <summary>
+    /// Destroys every light made, newest first, the list emptied one at a time (never while walking it). While the game shuts down they are
+    /// only forgotten (its scene goes with them). How many.
+    /// </summary>
+    public int DeleteAll()
+    {
+        var count = lights.Count;
+        if (count > 0 && game.Unloading)
+        {
+            lights.Clear();
+            warn?.Invoke($"The game is shutting down: {count} {(count == 1 ? "light was" : "lights were")} left to it.");
+            return count;
+        }
+        var copy = lights.ToArray();
+        for (var i = copy.Length - 1; i >= 0; i--)
+            Destroy(copy[i]);
+        return count;
+    }
+
+    /// <summary>
+    /// Writes the fields to the camera light in the slot (0 to 2), taking its values as found first when Instant Pose hasn't changed this light
+    /// yet. Why not, or null.
+    /// </summary>
+    public string? SetCamera(int index, LightValues values, LightFields fields)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if ((uint)index >= CameraSlots)
+            return UnknownSlot(index);
+        if (values.Problem(fields) is { } refused)
+            return refused;
+        var address = game.CameraSlot(index);
+        if (address == 0)
+            return NotOn(index);
+        var baseline = baselines[index];
+        if (baseline?.Address != address)
+        {
+            if (game.Read(address) is not { } found)
+                return NotOn(index);
+            baselines[index] = baseline = new Baseline(address, found.Values);
+        }
+        baseline.Touched |= fields;
+        if (!Write(address, values, fields, CameraLabel(index), out var problem))
+            return problem ?? NotOn(index);
+        return null;
+    }
+
+    /// <summary>Turns the camera light in the slot off by the method; its baseline is dropped unwritten, as the game frees the light. Why not, or null.</summary>
+    public string? CameraLightOff(int index, CameraLightMethod method)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if ((uint)index >= CameraSlots)
+            return UnknownSlot(index);
+        if (game.CameraSlot(index) == 0)
+            return NotOn(index);
+        baselines[index] = null;
+        try
+        {
+            return game.CameraLightOff(index, method);
+        }
+        catch (Exception e)
+        {
+            return $"Turning {CameraLabel(index)} off failed: {e.GetType().Name}: {e.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Puts each camera light's changed fields back as found, but only while its slot still holds that same light (checked by its virtual
+    /// table); a light the slot no longer holds is skipped. Every baseline is dropped after. Nothing is written while the game shuts down, nor
+    /// once GPose has ended: the exit runs a tick after the game's own, which takes its camera lights down, and a freed light's memory may
+    /// still hold the table. How many lights were written.
+    /// </summary>
+    public int RestoreCameraLights()
+    {
+        var written = 0;
+        for (var index = 0; index < CameraSlots; index++)
+        {
+            if (baselines[index] is not { } baseline)
+                continue;
+            baselines[index] = null;
+            if (baseline.Touched == LightFields.None || game.Unloading)
+                continue;
+            if (!game.InGPose)
+            {
+                warn?.Invoke($"{CameraLabel(index)}: GPose has ended, so the game's camera light is left to it; nothing put back.");
+                continue;
+            }
+            if (game.CameraSlot(index) != baseline.Address)
+            {
+                warn?.Invoke($"{CameraLabel(index)}: the slot no longer holds the light Instant Pose changed; nothing put back.");
+                continue;
+            }
+            if (Write(baseline.Address, baseline.Found, baseline.Touched, CameraLabel(index), out _))
+                written++;
+        }
+        return written;
+    }
+
+    /// <summary>GPose ended or the plugin unloads: the camera lights' baselines back first (before anything can free a light), then every light made destroyed. How many of each.</summary>
+    public (int Restored, int Destroyed) Exit() => (RestoreCameraLights(), DeleteAll());
+
+    /// <summary>A zone change or logout: every light made and every camera light baseline forgotten with no game call. How many lights.</summary>
+    public int Forget()
+    {
+        var count = lights.Count;
+        lights.Clear();
+        Array.Clear(baselines);
+        return count;
+    }
+
+    /// <summary>
+    /// Each frame. Out of GPose, runs <see cref="Exit"/> for anything left (the GPose-end exit may not have run). In GPose, forgets lights gone by
+    /// themselves and drops the baseline of a slot that no longer holds its light.
+    /// </summary>
+    public void Step()
+    {
+        if (!game.InGPose)
+        {
+            if (lights.Count > 0 || baselines.Any(baseline => baseline != null))
+                Exit();
+            return;
+        }
+        for (var i = lights.Count - 1; i >= 0; i--)
+            if (!game.Alive(lights[i].Address))
+                Lose(lights[i], "the game no longer holds it");
+        for (var index = 0; index < CameraSlots; index++)
+            if (baselines[index] is { } baseline && game.CameraSlot(index) != baseline.Address)
+                baselines[index] = null;
+    }
+
+    /// <summary>Runs the game's write: false with no problem when the address no longer holds a light, false with why when it threw (reported).</summary>
+    private bool Write(nint address, LightValues values, LightFields fields, string what, out string? problem)
+    {
+        problem = null;
+        try
+        {
+            return game.Write(address, values, fields);
+        }
+        catch (Exception e)
+        {
+            problem = $"{what}: the write failed: {e.GetType().Name}: {e.Message}";
+            warn?.Invoke(problem);
+            return false;
+        }
+    }
+
+    /// <summary>Stops keeping the light first, then destroys it; a throw is reported and the rest goes on.</summary>
+    private void Destroy(Light light)
+    {
+        lights.Remove(light);
+        try
+        {
+            game.Destroy(light.Address);
+        }
+        catch (Exception e)
+        {
+            warn?.Invoke($"Light {light.Id} ({light.Label}): the destroy failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    /// <summary>A light gone by itself: forgotten with no game call, as its address may hold something else now.</summary>
+    private void Lose(Light light, string why)
+    {
+        lights.Remove(light);
+        warn?.Invoke($"Light {light.Id} ({light.Label}) went by itself ({why}).");
+    }
+
+    private Light? Get(int id) => lights.FirstOrDefault(light => light.Id == id);
+
+    private static string Unknown(int id) => $"There is no light {id}.";
+
+    private static string UnknownSlot(int index) => $"There is no camera light {index + 1}: they are 1 to {CameraSlots}.";
+
+    private static string NotOn(int index) =>
+        $"{CameraLabel(index)} isn't on, or Instant Pose can't see it yet (it knows the light virtual table only once it has made a light).";
+
+    private static LightView View(Light light) => new(light.Id, light.Label, light.Address);
+}

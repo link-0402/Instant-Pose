@@ -294,6 +294,19 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   kept up since; neither the file, its commits nor Brio's README name another source). In `InstantPose/Game/FestivalCatalog.cs`,
   `InstantPose/Game/WorldFestivalEdits.cs`, `InstantPose/Game/WorldBaseline.cs`, `InstantPose/Game/WorldState.cs` and
   `InstantPose/Windows/WorldPanel.cs`.
+- `Game/World/LightingService.cs` (`SpawnLight`, `SpawnGameLight`, `Destroy`, `DestroyAll`, the toggle's signature and the camera light
+  slots read in `LightCtor`; its header credits Dynamis by Exter-N and LightsCameraAction by NeNeppie for help with Brio's lights),
+  `Game/World/Interop/BrioLight.cs` (`Destroy`, `UpdateCulling`, `UpdateMaterials`, the render light's fields) and
+  `Game/World/Interop/BrioEventGPoseController.cs` (the three camera light pointers at +0xE0), with `Game/Camera/VirtualCamera.cs`
+  (`FreeCameraRotationAsQuaternion`): a light made with `Light.Create(shape, null, null)` at the camera, looking where it looks, its render
+  light pointed at the scene light's transform and given Brio's values per shape (specular highlights, colour 20, intensity 1, quadratic
+  falloff 1, spot 45 degrees, angular falloff 0.5 degrees, range 15, 10 or 8, no skew, character shadow range 110, shadow planes 0.01 to 17),
+  destroyed by `CleanupRender` then `Dtor(1)` when GPose ends and on unload but not while the game shuts down, and a camera light turned off
+  through the game's toggle. Here the function is ClientStructs' `Light.Create`, no constructor or destructor hook is made, an edit calls the
+  light's culling and materials update once rather than `UpdateRender` every frame, the lights are destroyed over a copy of the list, a
+  camera light pointer is followed only when its first word is the light virtual table, a camera light is turned off by ClientStructs'
+  `DisableCameraLight` unless the toggle is asked for, and the camera lights' changed fields go back when GPose ends and on unload. In
+  `InstantPose/Game/Lights.cs`, `InstantPose/Game/LightGame.cs` and `InstantPose/Testing/BridgeTools.Lights.cs`.
 
 # Anamnesis
 
@@ -432,6 +445,13 @@ Paths are relative to its `Ktisis/` folder.
   the texture button with its six-wide popup grid and the staggered loading, here five more each frame over only the textures that exist.
   In `InstantPose/Game/EnvFields.cs`, `InstantPose/Game/WorldSectionEdits.cs`, `InstantPose/Windows/EnvTexturePicker.cs` and
   `InstantPose/Windows/WorldPanel.cs`.
+- `Scene/Modules/Lights/LightModule.cs` (`BuildLightEntities`, `RefreshLightEntities`, `AddLight`, `UpdateLightObject`, the toggle's
+  signature), `Scene/Modules/Lights/LightSpawner.cs` and `Structs/GPose/GPoseState.cs`: the lights as a named list ("Light", "Camera
+  Light N"), the three camera lights read from the GPose controller's slots at +0xE0, and a light's culling and materials update after each
+  change. Here the updates are the light's own virtual functions (slots 6 and 11) rather than signatures, a light is made by ClientStructs'
+  `Light.Create` rather than Ktisis's allocation, constructor, init and setup, `ObjectFlags |= 2` is not set (a named switch, off), a light
+  is destroyed with `Dtor(1)`, the slots are polled once a frame rather than through a hook on the toggle, and a slot's pointer is followed
+  only when its first word is the light virtual table. In `InstantPose/Game/Lights.cs` and `InstantPose/Game/LightGame.cs`.
 
 # Instant Edit
 

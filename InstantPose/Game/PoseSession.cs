@@ -8,10 +8,10 @@ namespace InstantPose.Game;
 /// <summary>
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
-/// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
+/// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the lights it made and GPose's camera lights it changed, the name the GPose target window shows, and the game camera's
 /// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water, house, festivals) baseline, hooks, time and weather locks, section switches, water freeze, house edits and festivals, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
-/// ends and on dispose, first, a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
-/// then the world's hooks are let go and the parts a world feature changed put back; a zone change and logout put the world back too. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// ends, first, the camera lights' baselines are dropped (on dispose in GPose their changed fields go back) and the lights we made are destroyed (on dispose next to the world's put-back), then a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
+/// then the world's hooks are let go and the parts a world feature changed put back; a zone change and logout put the world back too and forget the lights untouched. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -66,6 +66,9 @@ internal sealed class PoseSession : IDisposable
             CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks);
             Cameras = new CameraList(CameraControl, cameraUndoSize);
             Cutscene = new CutscenePlayer(CameraControl);
+            // A light is made where the camera is: the free camera's pose while one flies, else the view's eye and direction.
+            LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, hooks, log);
+            Lights = new LightList(LightGame, message => log.Warning(message));
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
             WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), () => GPose.IsGPosing, message => log.Warning(message));
@@ -181,6 +184,12 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The props Instant Pose placed, the only ones it ever touches. Framework thread only.</summary>
     public PropSpawns Props { get; } = null!;
 
+    /// <summary>The game calls that make, edit and destroy lights, and read and turn off GPose's camera lights.</summary>
+    public LightGame LightGame { get; } = null!;
+
+    /// <summary>The lights Instant Pose made, the only ones it ever destroys, and the camera lights it changed. Framework thread only.</summary>
+    public LightList Lights { get; } = null!;
+
     /// <summary>The game camera's fields, read and written. Framework thread only.</summary>
     public CameraState CameraState { get; } = new();
 
@@ -284,6 +293,7 @@ internal sealed class PoseSession : IDisposable
                 Cameras.OrbitGone(lost.ObjectIndex, lost.Address);
             Spawns.Step();
             Props.Step();
+            Lights.Step();
             Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
             // After the tracker: the aims for this frame's writer, from this tick's actors and camera.
             Gazes.Step();
@@ -308,6 +318,8 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
+        // The game has taken its camera lights down by now: their baselines are dropped unwritten. Then the lights we made are destroyed.
+        ExitLights("GPose ended");
         // A cutscene stops, the cameras are forgotten and the camera hooks let go first, then the camera's touched fields go back.
         Cutscene.Abort("GPose ended");
         Cameras.Clear();
@@ -364,15 +376,33 @@ internal sealed class PoseSession : IDisposable
 
     private void OnLogout(int type, int code) => framework.RunOnFrameworkThread(() => RestoreWorldSafe(WorldExit.Logout, "logout"));
 
+    /// <summary>The lights forgotten with no game call (their addresses may hold something else by now), then the world put back as the exit says.</summary>
     private void RestoreWorldSafe(WorldExit exit, string reason)
     {
         try
         {
+            if (Lights.Forget() is var count and > 0)
+                log.Information($"Forgot {count} {(count == 1 ? "light" : "lights")} without touching them: {reason}.");
             RestoreWorld(exit, reason);
         }
         catch (Exception error)
         {
             tickErrors.Fail(error, log);
+        }
+    }
+
+    /// <summary>The lights' exit; it runs first when GPose ends, so a failure is logged and the rest of the exit still runs.</summary>
+    private void ExitLights(string reason)
+    {
+        try
+        {
+            var (restored, destroyed) = Lights.Exit();
+            if (restored > 0 || destroyed > 0)
+                log.Information($"Put back {restored} camera {(restored == 1 ? "light" : "lights")} and destroyed {destroyed} {(destroyed == 1 ? "light" : "lights")}: {reason}.");
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"The lights' exit failed: {reason}.");
         }
     }
 
@@ -457,6 +487,9 @@ internal sealed class PoseSession : IDisposable
         if (WorldBaseline != null && !framework.IsFrameworkUnloading)
             RestoreWorld(WorldExit.Unload, "the plugin unloads");
         WorldHooks?.Dispose();
+        // The lights the same way: the camera lights' changed fields back, then ours destroyed (a hot reload leaves none behind).
+        if (Lights != null && !framework.IsFrameworkUnloading)
+            ExitLights("the plugin unloads");
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
         // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
         Models?.RestoreAll();

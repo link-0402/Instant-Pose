@@ -1,0 +1,279 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
+using InteropGenerator.Runtime;
+using CsLightFalloffType = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFalloffType;
+using CsLightFlags = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFlags;
+using CsLightShape = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightShape;
+using CsTransform = FFXIVClientStructs.FFXIV.Client.Graphics.Transform;
+using SceneLight = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Light;
+
+namespace InstantPose.Game;
+
+/// <summary>
+/// The game calls behind <see cref="LightList"/>: a light made with ClientStructs' <c>Scene.Light.Create(shape, null, null)</c> (the function
+/// Brio's <c>Game/World/LightingService.cs</c> calls, GPL-3.0; no signature of ours), its render light pointed at the scene light's transform
+/// and given its values (Brio's <c>SpawnGameLight</c>), edited by writing ClientStructs' <c>Render.Light</c> fields and then the light's own
+/// <c>UpdateCulling</c> and <c>UpdateMaterials</c> (vtable slots 6 and 11, the two functions Ktisis's <c>Scene/Modules/Lights/LightModule.cs</c>
+/// calls by signature), destroyed by <c>CleanupRender</c> then <c>Dtor(1)</c> (Brio's <c>Interop/BrioLight.cs</c>). GPose's camera lights are
+/// the three pointers at <c>EventGPoseController</c>+0xE0 (Brio's <c>Interop/BrioEventGPoseController.cs</c>, Ktisis's
+/// <c>Structs/GPose/GPoseState.cs</c>; not in ClientStructs), read once a tick, never hooked; one is turned off by ClientStructs'
+/// <c>DisableCameraLight</c> or the toggle Brio calls (its signature, scanned on first use and called, never hooked). ClientStructs has no
+/// static virtual table for a light, so the light virtual table is learned from the first light this game makes (offline 0x2179808, for the
+/// report only); until then no camera light pointer is followed. Every address, ours or a slot's, is touched only while its first word is that
+/// table, read through <c>ReadProcessMemory</c> so an address that no longer maps reads as nothing (the vault's Safe Memory Reads); one that
+/// fails is stale. No world walk: whether a made light is one of the world's children is p6-map open check 9. Ktisis's <c>ObjectFlags |= 2</c>
+/// on a new light (<c>LightSpawner.cs</c>:78) is behind <see cref="SetKtisisObjectFlag"/>, off. Never writes <c>GroupPoseModule</c>, GPose's
+/// own saved light settings; it only reads <c>HasChanges</c> and <c>IsSavePending</c> for the report. Framework thread only.
+/// </summary>
+internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> unloading, Func<FreePose?> cameraPose, HookFactory hooks, IPluginLog log)
+    : ILightGame
+{
+    /// <summary>The camera light pointers' place in <c>EventGPoseController</c>: three, eight bytes apart.</summary>
+    public const int CameraSlotsOffset = 0xE0;
+
+    /// <summary>The light virtual table the offline disassembly of 2026-12-04 found (the constructor 0x422C40 writes it), as a module offset; report only.</summary>
+    public const long OfflineVirtualTable = 0x2179808;
+
+    /// <summary>The bit Ktisis ORs into a new light's <c>ObjectFlags</c>.</summary>
+    public const ulong KtisisObjectFlag = 2;
+
+    /// <summary>Whether a new light gets <see cref="KtisisObjectFlag"/>. Off until p6-map open check 9 says what it does.</summary>
+    public static readonly bool SetKtisisObjectFlag = false;
+
+    // Brio's toggle (LightingService.cs:89), Ktisis's hook signature with two more bytes (LightModule.cs:199). Offline: unique, +0xB0D180. It
+    // tears a light down inline when the slot holds one, else tail-calls EnableCameraLight.
+    private const string ToggleSignature = "48 83 EC 28 4C 8B C1 83 FA 03 ?? ?? 8B C2";
+
+    // Each light this game made and hasn't destroyed.
+    private readonly HashSet<nint> made = [];
+    private readonly Lazy<SignatureScan> toggleScan = new(() => hooks.Scan(ToggleSignature));
+
+    public bool InGPose => gposing();
+
+    public bool Unloading => unloading();
+
+    public FreePose? CameraPose => cameraPose();
+
+    /// <summary>The light virtual table, learned from the first light this game made; 0 until then.</summary>
+    public nint VirtualTable { get; private set; }
+
+    /// <summary>The game module's base, for offsets in the report.</summary>
+    public nint ModuleBase => hooks.ModuleBase;
+
+    /// <summary>The toggle's scan; the first call scans (a pass over the game's code), on whatever thread asks.</summary>
+    public SignatureScan ToggleScan => toggleScan.Value;
+
+    /// <summary>Whether this game made the address and hasn't destroyed it.</summary>
+    public bool Made(nint address) => made.Contains(address);
+
+    /// <summary>Whether the address holds a scene light: its first word, read safely, is the learned light virtual table.</summary>
+    public bool IsLight(nint address) => VirtualTable != 0 && address != 0 && FirstWord(address) == VirtualTable;
+
+    public (nint Address, string? Problem) Create(LightValues values, LightFields fields)
+    {
+        if (!LightDefaults.Spawnable(values.LightShape))
+            return (0, LightDefaults.ShapeRefused(values.LightShape));
+        if (SceneLight.Addresses.Create.Value == 0)
+            return (0, "ClientStructs didn't find the game's light create.");
+        var light = SceneLight.Create((CsLightShape)values.LightShape, default(CStringPointer), null);
+        if (light == null)
+            return (0, "The game couldn't make the light.");
+        var address = (nint)light;
+        // A light the game just handed over: its typed pointer is read directly.
+        var table = *(nint*)light;
+        if (VirtualTable == 0)
+        {
+            VirtualTable = table;
+            log.Information($"Learned the light virtual table from the first light made: +0x{table - hooks.ModuleBase:X} (offline +0x{OfflineVirtualTable:X}).");
+        }
+        else if (table != VirtualTable)
+        {
+            log.Warning($"A new light's virtual table +0x{table - hooks.ModuleBase:X} isn't the one learned, +0x{VirtualTable - hooks.ModuleBase:X}; freed.");
+            Free(light);
+            return (0, "The game made a light Instant Pose doesn't recognise; it was freed.");
+        }
+        made.Add(address);
+        try
+        {
+            if (light->RenderLight == null)
+                throw new InvalidOperationException("the light has no render light");
+            // Brio's: the render light reads the scene light's position, rotation and scale (+0x50, laid out as a Transform).
+            light->RenderLight->Transform = (CsTransform*)&light->Position;
+            if (SetKtisisObjectFlag)
+                light->ObjectFlags |= KtisisObjectFlag;
+            if (!Write(address, values, fields))
+                throw new InvalidOperationException("the new light couldn't be written");
+            return (address, null);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Light create failed: shape {values.LightShape}");
+            made.Remove(address);
+            Free(light);
+            return (0, "The game couldn't set the new light up.");
+        }
+    }
+
+    public bool Alive(nint address) => made.Contains(address) && IsLight(address);
+
+    public LightRead? Read(nint address)
+    {
+        if (!IsLight(address))
+            return null;
+        var light = (SceneLight*)address;
+        var render = light->RenderLight;
+        if (render == null)
+            return null;
+        return new LightRead(new LightValues((uint)render->LightFlags, (uint)render->LightShape, render->Color, render->Intensity,
+            render->ShadowPlaneNear, render->ShadowPlaneFar, (uint)render->FalloffType, render->FlatLightSkewAngleDegrees, render->FalloffFactor,
+            render->SpotLightAngleDegrees, render->AngularFalloffDegrees, render->Range, render->CharacterShadowRange, light->Position, light->Rotation),
+            light->ObjectFlags, light->IsVisible);
+    }
+
+    public bool Write(nint address, LightValues values, LightFields fields)
+    {
+        if (!IsLight(address))
+            return false;
+        var light = (SceneLight*)address;
+        var render = light->RenderLight;
+        if (render == null)
+            return false;
+        bool Has(LightFields field) => (fields & field) != 0;
+        if (Has(LightFields.LightFlags))
+            render->LightFlags = (CsLightFlags)values.LightFlags;
+        if (Has(LightFields.LightShape))
+            render->LightShape = (CsLightShape)values.LightShape;
+        if (Has(LightFields.Color))
+            render->Color = values.Color;
+        if (Has(LightFields.Intensity))
+            render->Intensity = values.Intensity;
+        if (Has(LightFields.ShadowPlaneNear))
+            render->ShadowPlaneNear = values.ShadowPlaneNear;
+        if (Has(LightFields.ShadowPlaneFar))
+            render->ShadowPlaneFar = values.ShadowPlaneFar;
+        if (Has(LightFields.FalloffType))
+            render->FalloffType = (CsLightFalloffType)values.FalloffType;
+        if (Has(LightFields.FlatLightSkewAngleDegrees))
+            render->FlatLightSkewAngleDegrees = values.FlatLightSkewAngleDegrees;
+        if (Has(LightFields.FalloffFactor))
+            render->FalloffFactor = values.FalloffFactor;
+        if (Has(LightFields.SpotLightAngleDegrees))
+            render->SpotLightAngleDegrees = values.SpotLightAngleDegrees;
+        if (Has(LightFields.AngularFalloffDegrees))
+            render->AngularFalloffDegrees = values.AngularFalloffDegrees;
+        if (Has(LightFields.Range))
+            render->Range = values.Range;
+        if (Has(LightFields.CharacterShadowRange))
+            render->CharacterShadowRange = values.CharacterShadowRange;
+        if (Has(LightFields.Position))
+            light->Position = values.Position;
+        if (Has(LightFields.Rotation))
+            light->Rotation = Quaternion.Normalize(values.Rotation);
+        Refresh(light);
+        return true;
+    }
+
+    /// <summary>
+    /// The one place the game is told about an edit, so p6-map open check 12 changes it here alone: the light's own <c>UpdateCulling</c> (vtable
+    /// slot 6) and <c>UpdateMaterials</c> (slot 11), as Ktisis calls them after a change. No <c>UpdateRender</c>, which Brio calls on every
+    /// spawned light every frame.
+    /// </summary>
+    private static void Refresh(SceneLight* light)
+    {
+        light->UpdateCulling();
+        light->UpdateMaterials();
+    }
+
+    public void Destroy(nint address)
+    {
+        if (!made.Remove(address))
+            return;
+        // Gone already (its table changed or it no longer maps): only forgotten.
+        if (!IsLight(address))
+            return;
+        Free((SceneLight*)address);
+    }
+
+    private void Free(SceneLight* light)
+    {
+        try
+        {
+            light->CleanupRender();
+            light->Dtor(1);
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Light destroy failed");
+        }
+    }
+
+    public nint CameraSlot(int index)
+    {
+        if (VirtualTable == 0)
+            return 0;
+        var light = RawCameraSlot(index);
+        return IsLight(light) ? light : 0;
+    }
+
+    /// <summary>The pointer the camera light slot (0 to 2) holds, not followed; 0 without the GPose controller.</summary>
+    public static nint RawCameraSlot(int index)
+    {
+        var controller = Controller();
+        if (controller == null || (uint)index >= LightList.CameraSlots)
+            return 0;
+        return ((nint*)((byte*)controller + CameraSlotsOffset))[index];
+    }
+
+    public string? CameraLightOff(int index, CameraLightMethod method)
+    {
+        var controller = Controller();
+        if (controller == null)
+            return "The GPose controller isn't there.";
+        switch (method)
+        {
+            case CameraLightMethod.Disable:
+                if (EventGPoseController.Addresses.DisableCameraLight.Value == 0)
+                    return "ClientStructs didn't find DisableCameraLight.";
+                controller->DisableCameraLight((uint)index);
+                return null;
+            case CameraLightMethod.Toggle:
+                var scan = ToggleScan;
+                if (scan.Offset is not { } offset)
+                    return $"The camera light toggle wasn't found ({scan.Problem ?? $"its signature matches {scan.Matches} places"}).";
+                ((delegate* unmanaged<EventGPoseController*, uint, byte>)(hooks.ModuleBase + offset))(controller, (uint)index);
+                return null;
+            default:
+                return $"Unknown method {method}.";
+        }
+    }
+
+    /// <summary><c>GroupPoseModule</c>'s <c>HasChanges</c> and <c>IsSavePending</c>, read only; null without the module.</summary>
+    public static (bool HasChanges, bool IsSavePending)? GroupPoseFlags()
+    {
+        var module = GroupPoseModule.Instance();
+        return module == null ? null : (module->HasChanges, module->IsSavePending);
+    }
+
+    private static EventGPoseController* Controller()
+    {
+        var events = EventFramework.Instance();
+        return events == null ? null : &events->EventSceneModule.EventGPoseController;
+    }
+
+    /// <summary>The first word at the address, or 0 when it can't be read: an address that no longer maps reads as nothing rather than crashing the game.</summary>
+    private static nint FirstWord(nint address)
+    {
+        nint word = 0;
+        return ReadProcessMemory(GetCurrentProcess(), address, &word, (nuint)sizeof(nint), out var read) && read == (nuint)sizeof(nint) ? word : 0;
+    }
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ReadProcessMemory(nint process, nint address, void* buffer, nuint size, out nuint read);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetCurrentProcess();
+}
