@@ -55,6 +55,7 @@
     <Compile Include="..\InstantPose\Game\LookHolds.cs" Link="Plugin\LookHolds.cs" />
     <Compile Include="..\InstantPose\Game\HumanCmp.cs" Link="Plugin\HumanCmp.cs" />
     <Compile Include="..\InstantPose\Game\CustomizeMenus.cs" Link="Plugin\CustomizeMenus.cs" />
+    <Compile Include="..\InstantPose\Game\NpcCatalog.cs" Link="Plugin\NpcCatalog.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />
     <Compile Include="..\InstantPose\Posing\PartialIdentity.cs" Link="Plugin\PartialIdentity.cs" />
     <Compile Include="..\InstantPose\Posing\Bone.cs" Link="Plugin\Bone.cs" />

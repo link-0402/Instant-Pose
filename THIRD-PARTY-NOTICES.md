@@ -2,6 +2,7 @@
 
 Instant Pose is licensed under GPL-3.0; see [LICENSE](LICENSE). It adapts code from the projects below (Brio,
 Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
+It also ships the LuminaSupplemental.Excel package's binary and those of its dependencies, unmodified; see [Packages](#packages) at the end.
 
 # Brio
 
@@ -360,6 +361,14 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   list as 96 dark colours, then the light ones from 128 that the byte's 0x80 bit picks, and the customize bytes' 0x80 switches. Here the
   colours are read from the file's interface blocks as Ktisis reads them (below). In `InstantPose/Game/HumanCmp.cs` and
   `InstantPose/Game/CustomizeMenus.cs`.
+- `Game/Actor/Appearance/ActorAppearance.cs` (`FromBNpc`, `FromENpc`, `FromNpcEquip`, lines 79 to 336), `Game/Types/ActorAppearanceTypes.cs`
+  (a mount's, minion's or ornament's model as a look), `Resources/GameDataProvider.cs` (the BNpcBase, Mount, Companion and Ornament rows with a
+  model, and the BNpcLink list from LuminaSupplemental) and `UI/Controls/Selectors/NpcSelector.cs` (the kinds shown, the search by name, row
+  and model id, the icons): the NPC library's looks (a battle NPC's BNpcCustomize bytes and NpcEquip row; an event NPC's customize columns
+  and NpcEquip row with its own equipment columns over it, a set model replacing the slot with dyes 0, a set first dye replacing both dyes) and
+  its picker. Here the customize and gear an NPC doesn't have are left as the actor has them, the glasses aren't touched, the event NPCs are
+  Ktisis's resident ones (below), names come from the sheets' text, and the apply goes through Instant Pose's setter asking for exactly the
+  parts taken. In `InstantPose/Game/NpcCatalog.cs`, `InstantPose/Game/NpcSheets.cs` and `InstantPose/Windows/AppearancePanel.Npc.cs`.
 
 # Anamnesis
 
@@ -577,6 +586,14 @@ Paths are relative to its `Ktisis/` folder.
   swimming and depth sliders): the held values and the Appearance tab's extended editor. Here every held field (tints, wetness, shader
   colours) is written again each tick only where the game changed it, a release puts back the value first found on the same draw object,
   and the tint is held rather than written once. In `InstantPose/Game/LookHolds.cs` and `InstantPose/Windows/AppearancePanel.Extended.cs`.
+- `Services/Data/NpcService.cs` (the battle and resident NPCs, only resident NPCs with a map, one entry per name, model, customize and
+  equipment), `GameData/Excel/BattleNpc.cs`, `ResidentNpc.cs` and `EventNpc.cs` (customize bytes all 0 and equipment all 0 as none, the "B:"
+  and "E:" labels), `Common/Extensions/StringEx.cs` (`FormatName`), `Editor/Characters/EntityCharaConverter.cs` (`SaveModes` and the parts each
+  takes, lines 17 to 30 and 115 to 194) and `Interface/Components/Chara/CharaImportUI.cs` (the part switches, no apply on a pick): the NPC
+  library's list, names and import modes. Here the weapons count in the look an entry is told apart by, unnamed rows of one look merge,
+  both eye colours go with the face (Ktisis's NPC path puts the right one with the body), the event NPC's own equipment columns go over its
+  NpcEquip row (Brio's order; Ktisis's is the other way round), and the model id comes with the body. In `InstantPose/Game/NpcCatalog.cs`,
+  `InstantPose/Game/NpcSheets.cs` and `InstantPose/Windows/AppearancePanel.Npc.cs`.
 
 # Instant Edit
 
@@ -709,3 +726,17 @@ Brio revision `fd01093cae9f7145025d854c1bdd51a68c4d9f0f`: the head pictures (`Br
 `PoseHeadMiqote.png`, `PoseHeadHroth.png` and `PoseHeadVieraFloppy.png`), unmodified in `InstantPose/Resources/Pose`, and their bone
 positions (`human_head`, `miqote_head`, `hrothgar_head`, `viera_head_base` and the Viera ear variants) from that revision's
 `GraphicalBonePosePositions.json`.
+
+# Packages
+
+Instant Pose references these NuGet packages and ships their binaries unmodified. Licences as each package declares it (read from the
+packages, 2026-12-05).
+
+- [LuminaSupplemental.Excel](https://github.com/Critical-Impact/LuminaSupplemental) 7.0.1 by Critical-Impact, GPL-3.0 (the package's
+  `LICENSE`, the GNU GPL version 3 text). Its BNpcLink list names the NPC library's battle NPCs (`InstantPose/Game/NpcSheets.cs`).
+- Its dependencies:
+  - [CSVFile](https://github.com/tspence/csharp-csv-reader) 3.2.1 by Ted Spence, Apache-2.0 (the package's `docs/LICENSE`).
+  - [CsvHelper](https://joshclose.github.io/CsvHelper/) 30.0.1 by Josh Close, "MS-PL OR Apache-2.0" (the package's licence expression);
+    used under Apache-2.0.
+  - [Sylvan.Data.Csv](https://github.com/MarkPflug/Sylvan) 1.4.3 by Mark Pflug, MIT (the package's `license.txt`, "Copyright (c) 2025
+    Mark Pflug").

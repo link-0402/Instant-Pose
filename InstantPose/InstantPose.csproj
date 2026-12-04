@@ -17,6 +17,8 @@
     <ItemGroup>
         <!-- A spawn's Penumbra collection (Game/PenumbraCollections.cs), the version Instant Edit references. -->
         <PackageReference Include="Penumbra.Api" Version="5.15.1" />
+        <!-- The NPC library's battle NPC names (Game/NpcSheets.cs): the BNpcLink list, GPL-3.0, the version Ktisis uses; see THIRD-PARTY-NOTICES.md. -->
+        <PackageReference Include="LuminaSupplemental.Excel" Version="7.0.1" />
     </ItemGroup>
     <ItemGroup>
         <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories, its A-pose and T-pose, Anamnesis's prop list as Brio ships it, and Brio's festival list. -->

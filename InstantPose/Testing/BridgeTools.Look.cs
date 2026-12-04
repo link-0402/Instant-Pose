@@ -9,8 +9,8 @@ namespace InstantPose.Testing;
 /// redraw under way (get, read only); a look set by field names through the same <see cref="ActorAppearances"/> the Appearance tab will use,
 /// waiting for its redraw; the Appearance tab's quick gear states (quick, P7.4); the look read once a frame (probe, read only); the exit path
 /// run with the reads before and after (restore_check); the redraw override table with its hooks (override, read only; P7.2); and the held
-/// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5). Every write
-/// is refused for an object index below 201.
+/// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5); and the NPC
+/// library (npc_list read only, npc_apply; P7.6). Every write is refused for an object index below 201.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -55,11 +55,96 @@ internal sealed partial class BridgeTools
                 return LookHeldRelease(arguments, HeldFields.Extended);
             case "shader_release":
                 return LookHeldRelease(arguments, HeldFields.Shader);
+            case "npc_list":
+                return OnFramework(() => NpcList(arguments));
+            case "npc_apply":
+                return NpcApplyTool(arguments);
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check, override, extended_get, extended_set, "
-                    + "extended_release, shader_get, shader_set or shader_release.");
+                    + "extended_release, shader_get, shader_set, shader_release, npc_list or npc_apply.");
         }
     }
+
+    /// <summary>npc_list (read only): the NPC library searched (search, kind, limit), as the Appearance tab's NPC section lists it. Framework thread.</summary>
+    private JsonNode NpcList(JsonObject arguments)
+    {
+        var kinds = NpcKindsOf(String(arguments, "kind"));
+        var limit = Math.Clamp(Int(arguments, "limit") ?? 50, 1, 500);
+        var sheets = session.NpcSheet;
+        var all = sheets.Load() ?? throw new ArgumentException("The NPC library isn't read yet; try again.");
+        var found = NpcCatalog.Search(all, String(arguments, "search") ?? string.Empty, kinds).ToList();
+        return new JsonObject
+        {
+            ["rows"] = sheets.Rows,
+            ["listed"] = all.Count,
+            ["battleNamed"] = sheets.BattleNamed,
+            ["problem"] = sheets.Problem,
+            ["matched"] = found.Count,
+            ["entries"] = new JsonArray([.. found.Take(limit).Select(entry => (JsonNode)new JsonObject
+            {
+                ["kind"] = NpcKindName(entry.Kind),
+                ["id"] = entry.Id,
+                ["name"] = entry.Label,
+                ["named"] = entry.Name.Length > 0,
+                ["modelId"] = entry.Look.ModelId,
+                ["icon"] = entry.Icon,
+                ["customize"] = entry.Look.Customize != null,
+                ["gear"] = entry.Look.Gear != null,
+                ["weapons"] = entry.Look.Weapons != null,
+            })]),
+        };
+    }
+
+    /// <summary>
+    /// npc_apply: the NPC row (kind and id, looked up among every row, de-duplicated away or not) applied to the actor with the parts mode
+    /// names, one set of exactly the parts it has, then up to frames frames waited for its redraw; replies as set, with the NPC and the parts asked.
+    /// </summary>
+    private JsonNode NpcApplyTool(JsonObject arguments)
+    {
+        var index = LookIndex(arguments, true);
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var kind = String(arguments, "kind") is { } named ? NpcKindOf(named) : throw new ArgumentException("Give kind: battle, event, mount, minion or ornament.");
+        var id = Int(arguments, "id") is { } row and >= 0 ? (uint)row : throw new ArgumentException("Give id, the NPC's row id (0 or more).");
+        var parts = NpcApply.Parse(String(arguments, "mode") ?? "all")
+                    ?? throw new ArgumentException("mode: all, customize, equipment, or part names (gear, accessories, weapons, hair, face, body) joined by commas.");
+        var (outcome, before, entry, asked) = OnFramework(() =>
+        {
+            if (ActorAppearances.OutOfRange(index) is { } refused)
+                throw new ArgumentException(refused);
+            if (session.NpcSheet.Load() == null)
+                throw new ArgumentException("The NPC library isn't read yet; try again.");
+            var npc = session.NpcSheet.Find(kind, id) ?? throw new ArgumentException($"The library has no {NpcKindName(kind)} row {id}.");
+            var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
+            var (target, fields) = NpcApply.Target(now.Drawn, npc.Look, parts);
+            if (fields == LookFields.None)
+                throw new ArgumentException($"{npc.Label} has none of {NpcApply.Describe(parts)}.");
+            var (done, why) = session.Appearances.Set(index, target, fields);
+            return (done ?? throw new ArgumentException(why), now.DrawObject, npc, fields);
+        });
+        var node = (JsonObject)LookWaited(index, outcome, before, frames);
+        node["npc"] = new JsonObject
+        {
+            ["kind"] = NpcKindName(entry.Kind),
+            ["id"] = entry.Id,
+            ["name"] = entry.Label,
+            ["modelId"] = entry.Look.ModelId,
+        };
+        node["parts"] = NpcApply.Describe(parts);
+        node["asked"] = NamesNode(asked);
+        return node;
+    }
+
+    private static string NpcKindName(NpcKind kind) => kind.ToString().ToLowerInvariant();
+
+    private static NpcKind NpcKindOf(string name)
+    {
+        foreach (var kind in NpcCatalog.Kinds)
+            if (NpcKindName(kind) == name.Trim().ToLowerInvariant())
+                return kind;
+        throw new ArgumentException($"kind: unknown '{name}': battle, event, mount, minion, ornament or all.");
+    }
+
+    private static NpcKinds NpcKindsOf(string? name) => name == null || name.Trim().Equals("all", StringComparison.OrdinalIgnoreCase) ? NpcKinds.All : NpcCatalog.Bit(NpcKindOf(name));
 
     /// <summary>
     /// extended_set and shader_set: the held values given (values: {field: number or [components]}, the group's fields only; shader colours as
