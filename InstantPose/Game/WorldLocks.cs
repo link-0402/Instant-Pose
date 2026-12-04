@@ -28,8 +28,9 @@ internal static class ZoneWeathers
 /// pair found is normally the game's GPose clock, flag set; once GPose has ended the game has cleared it and the time is left to the game
 /// (<see cref="WorldBaseline"/>'s table). The fallback, should check 2 show the flag isn't enough, is the time hook
 /// (<see cref="TimeByHook"/>, off), which writes the same pair before the game's time function.</item>
-/// <item>Weather: the held id in the world plan, which the environment update hook writes before each update (<see cref="Route"/>); any id of
-/// the Weather sheet but 0. The release takes it out of the plan (the hook goes off) before the baseline lets it go.</item>
+/// <item>Weather: the held id in the world plan, which the environment update hook writes before each update (<see cref="Route"/>); an id of
+/// the Weather sheet in the zone's list (one outside it turned the screen black in game, 2026-12-04). The release takes it out of the plan
+/// (the hook goes off) before the baseline writes the zone's own weather back (<see cref="WorldBaseline"/>'s table).</item>
 /// </list>
 /// A lock is on while the baseline holds its part, and its value is the plan's, which every restore (GPose end, unload, zone change, logout)
 /// lets go with the hooks, so a restore turns both locks off and leaves no second copy behind. Nothing here
@@ -105,7 +106,7 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
         return game.ReadWeather() is { } weather ? SetWeather(weather.Active) : "The weather can't be read.";
     }
 
-    /// <summary>Holds <paramref name="id"/>, a row of the Weather sheet; null, or why not.</summary>
+    /// <summary>Holds <paramref name="id"/>, a row of the Weather sheet in the zone's list; null, or why not.</summary>
     public string? SetWeather(byte id)
     {
         if (!gposing())
@@ -114,13 +115,18 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
             return "Weather 0 is no weather.";
         if (!knownWeather(id))
             return $"Weather {id} isn't in the Weather sheet.";
+        // Measured in game 2026-12-04 (Empyreum): a weather outside the zone's list went to 0 after a few seconds and the screen went black.
+        if (game.ReadZoneWeathers() is var zone && !zone.Contains(id))
+            return zone.Length == 0
+                ? $"This zone lists no weathers, so weather {id} can't be held: one outside a zone's list can turn the screen black."
+                : $"Weather {id} isn't one of this zone's weathers ({string.Join(", ", zone)}): one outside the list can turn the screen black.";
         if (!WeatherLocked && !baseline.Touch(WorldParts.Weather))
             return "The weather can't be read.";
         apply(plan() with { Weather = id });
         return null;
     }
 
-    /// <summary>Lets the weather go: out of the plan (its hook off), then the baseline lets it go and the game picks the zone's weather again.</summary>
+    /// <summary>Lets the weather go: out of the plan (its hook off), then the baseline writes the zone's weather back into the weather shown.</summary>
     public WorldRestore ReleaseWeather(string reason)
     {
         if (plan().Weather != null)

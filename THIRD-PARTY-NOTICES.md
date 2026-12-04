@@ -276,6 +276,11 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   taken as signed, and the highest id listed per kind. Here a section is switched on explicitly (Ktisis's design, below) rather than by any
   edit, the sun's visibility belongs to the fog rather than the sky, and the wind keeps Ktisis's ranges. In `InstantPose/Game/EnvFields.cs`,
   `InstantPose/Windows/EnvTexturePicker.cs` and `InstantPose/Windows/WorldPanel.cs`.
+- `Capabilities/World/Environment/SkyEditorCapability.cs` (`IndoorLight`, lines 21 to 41) and `UI/Widgets/World/SkyEditorWidget.cs`
+  (lines 280 to 294): the interior brightness setter (target, speed from the current brightness, transition flag) and its 0 to 1 slider,
+  usable only inside a house. `Game/World/WorldRenderingService.cs` (lines 15 to 66): the water frozen by skipping its update while frozen.
+  Here the brightness goes back when GPose ends (Brio never puts it back) and the water hook is on only while frozen. In
+  `InstantPose/Game/WorldWaterHousing.cs`, `InstantPose/Game/WorldState.cs` and `InstantPose/Windows/WorldPanel.cs`.
 
 # Anamnesis
 
@@ -390,9 +395,15 @@ Paths are relative to its `Ktisis/` folder.
   update hooks with their signatures and argument lists, here made off and turned on only while a feature needs one, the copy's override
   applied only to the environment manager's own state on the framework thread with the game's fresh values kept for the restore, and the
   weather written only into that manager; its Eorzea time signature and argument list (lines 101 and 129 to 139), here a hook made and left
-  off as a fallback that would write the override with its flag rather than the clock and the override without it; and
-  `Services/Data/HousingDataService.cs`'s SSAO signature (line 113), scanned for the Bridge's report only. In `InstantPose/Game/WorldSections.cs`
-  and `InstantPose/Game/WorldHooks.cs`.
+  off as a fallback that would write the override with its flag rather than the clock and the override without it. In
+  `InstantPose/Game/WorldSections.cs` and `InstantPose/Game/WorldHooks.cs`.
+- `Services/Data/HousingDataService.cs` (`IndoorLight`, `SSAOEnabled`, `SSAOHook` with its signature and argument list, `ResetLighting`,
+  `ResetSSAO`, lines 20 to 125), `Interface/Components/Environment/Editors/HousingEditor.cs` and
+  `Interface/Components/Environment/Editors/WaterEditor.cs`: the house's brightness written as its runtime target with a transition, the SSAO
+  set by calling the game's function, both put back when GPose ends, and the water frozen by skipping its update, dropped when GPose ends.
+  Here the brightness and SSAO go back to the values found before the first change rather than the saved ones, only when changed and only
+  while the interior is still the one they were found in; the water's unnamed floats are not shown. In `InstantPose/Game/WorldWaterHousing.cs`,
+  `InstantPose/Game/WorldBaseline.cs`, `InstantPose/Game/WorldState.cs`, `InstantPose/Game/WorldHooks.cs` and `InstantPose/Windows/WorldPanel.cs`.
 - `Interface/Windows/Editors/EnvWindow.cs` (`DrawWeatherTimeControls`, lines 119 to 152), `Interface/Components/Environment/WeatherSelect.cs`,
   `Services/Environment/WeatherService.cs` and `WeatherInfo.cs`: a lock that takes the current time and weather when turned on, and the weather
   picker, a combo of the zone's weathers (the environment scene's `WeatherIds`) with the Weather sheet's names and icons, an unnamed row by

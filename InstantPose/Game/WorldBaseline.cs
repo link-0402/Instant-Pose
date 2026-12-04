@@ -27,7 +27,20 @@ internal enum WeatherRoute
     IndividualWeather,
 }
 
-/// <summary>Why the world is put back: each decides what a place-bound part (the sections) gets.</summary>
+/// <summary>
+/// The house's runtime brightness and SSAO and the saved values (<c>IndoorTerritory</c>; <see cref="Interior"/> is its address, an identity
+/// key only). P6.4a writes the runtime brightness and, through the game's function, the runtime SSAO; never the saved fields (p6-map section 5).
+/// </summary>
+internal readonly record struct WorldHousing(nint Interior, byte InvertedBrightness, float BrightnessCurrent, float BrightnessTarget,
+    float BrightnessTransitionSpeed, bool IsBrightnessTransitioning, bool SSAOEnable, byte SavedInvertedBrightness, bool SavedSSAOEnable);
+
+/// <summary>
+/// The house's brightness target and SSAO as found, each at its own first touch, with the interior and zone they belong to: they go back only
+/// while the game's interior is still that one.
+/// </summary>
+internal readonly record struct WorldHousingFound(nint Interior, uint Territory, float BrightnessTarget, bool SSAOEnable);
+
+/// <summary>Why the world is put back: each decides what a place-bound part (the sections, the house) gets.</summary>
 internal enum WorldExit
 {
     GPoseEnded,
@@ -57,6 +70,15 @@ internal interface IWorldGame
     /// <summary>The weather shown, or null without an environment manager.</summary>
     WorldWeather? ReadWeather();
 
+    /// <summary>The zone's weather now (<c>WeatherManager.GetCurrentWeather()</c>), or null without a weather manager.</summary>
+    byte? ReadCurrentWeather();
+
+    /// <summary>Writes <c>EnvManager.ActiveWeather</c>, the weather shown.</summary>
+    void WriteActiveWeather(byte id);
+
+    /// <summary>The zone's weathers (<see cref="ZoneWeathers.Parse"/> of the environment scene's <c>WeatherIds</c>); empty without a scene.</summary>
+    byte[] ReadZoneWeathers();
+
     /// <summary>The weather manager's pick, or null without one.</summary>
     WorldWeatherPick? ReadWeatherPick();
 
@@ -67,6 +89,18 @@ internal interface IWorldGame
 
     /// <summary>Writes only the <paramref name="sections"/> of <paramref name="values"/> into the environment state.</summary>
     void WriteSections(in EnvLayout values, WorldParts sections);
+
+    /// <summary>The house's brightness and SSAO, or null outside a housing interior.</summary>
+    WorldHousing? ReadHousing();
+
+    /// <summary>
+    /// Moves the house's runtime brightness to <paramref name="target"/>: <c>BrightnessTarget</c>, <c>BrightnessTransitionSpeed</c>
+    /// (<see cref="WorldWaterHousing.Speed"/>) and <c>IsBrightnessTransitioning</c>, as both plugins' setters do. Throws outside an interior.
+    /// </summary>
+    void WriteBrightness(float target);
+
+    /// <summary>Sets the house's runtime SSAO through the game's function (called, not hooked). Throws outside an interior or without the function.</summary>
+    void WriteSsao(bool on);
 }
 
 /// <summary>
@@ -79,14 +113,20 @@ internal interface IWorldGame
 /// in GPose). In GPose the game owns the pair: it sets the flag with its own value on entry and clears it when GPose ends (measured in game
 /// 2026-12-04, 7.58), so after GPose has ended (its end, a zone change, logout, whatever GPose's state says then) the time is left to the
 /// game: writing the found pair back then would set the flag again and stop the clock outside GPose.</item>
-/// <item>Weather: hook off, nothing written; the game picks the zone's weather again (written into <c>ActiveWeather</c> only if open check 3
-/// shows it doesn't). On the individual weather route, the weather manager's pick goes back as found.</item>
+/// <item>Weather: hook off, then, on GPose end, unload and a release, the zone's weather now (<c>WeatherManager.GetCurrentWeather()</c>, or
+/// the weather shown at the touch when that is 0) written into <c>ActiveWeather</c>: the game doesn't pick it again by itself until GPose is
+/// entered again (measured in game 2026-12-04, Empyreum: a held weather stayed after the release and after GPose). A zone change and logout
+/// only let it go: the new zone picks its own. On the individual weather route, the weather manager's pick goes back as found instead.</item>
 /// <item>Sections: the game's fresh values, which the state copy detour hands over every frame (<see cref="Fresh"/>; read at the touch in case
 /// it doesn't run), written back on GPose end and unload while the zone is the touch's; dropped on a zone change, on logout and in another
 /// zone, which bring their own.</item>
 /// <item>Water: hook off, nothing written.</item>
+/// <item>House: the brightness target and the SSAO found at their touch (not the saved values, which normally agree: the found ones are what
+/// Instant Pose changed), the brightness by a transition, the SSAO through the game's function, on GPose end, unload and a release while the
+/// game's interior and zone are still the touch's; dropped unwritten on a zone change, on logout or in another interior (it is gone). Never a
+/// saved field.</item>
 /// </list>
-/// P6.4a adds housing after the water, P6.4b festivals, P6.5a and P6.6 the lights (their own game layer). A restore runs once, then the
+/// P6.4b adds festivals, P6.5a and P6.6 the lights (their own game layer). A restore runs once, then the
 /// baseline is empty until the next touch. <see cref="Release"/> puts back some parts the same way while the rest stay held (a lock's
 /// release). No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
@@ -114,6 +154,9 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
     /// <summary>The touched sections' values as they go back: read at the touch, then the game's fresh copy each frame.</summary>
     public EnvLayout Sections => sections;
 
+    /// <summary>The house's brightness and SSAO as found, with its interior and zone; null while neither is touched.</summary>
+    public WorldHousingFound? Housing { get; private set; }
+
     /// <summary>
     /// Marks <paramref name="parts"/> as changed by a feature, before it writes them, reading each part not touched yet. False, marking
     /// nothing, when one of them can't be read: the feature must not write then. A part touched already keeps the values of its first touch.
@@ -125,6 +168,7 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         WorldWeather? weather = null;
         WorldWeatherPick? pick = null;
         EnvLayout? read = null;
+        WorldHousing? house = null;
         if ((fresh & WorldParts.Time) != 0 && (time = game.ReadTime()) == null)
             return false;
         if ((fresh & WorldParts.Weather) != 0 && (weather = game.ReadWeather()) == null)
@@ -132,6 +176,9 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         if ((fresh & WorldParts.Weather) != 0 && route == WeatherRoute.IndividualWeather && (pick = game.ReadWeatherPick()) == null)
             return false;
         if ((fresh & WorldParts.Sections) != 0 && (read = game.ReadSections()) == null)
+            return false;
+        // Outside a housing interior there is no house to touch.
+        if ((fresh & WorldParts.Housing) != 0 && (house = game.ReadHousing()) == null)
             return false;
         if (time != null)
             Time = time;
@@ -144,6 +191,16 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             if ((Touched & WorldParts.Sections) == 0)
                 SectionTerritory = game.Territory;
             EnvSections.Copy(ref sections, values, fresh);
+        }
+        if (house is { } h)
+        {
+            // The interior and zone of the first housing touch; each part's value read at its own touch.
+            var found = Housing ?? new WorldHousingFound(h.Interior, game.Territory, h.BrightnessTarget, h.SSAOEnable);
+            if ((fresh & WorldParts.Brightness) != 0)
+                found = found with { BrightnessTarget = h.BrightnessTarget };
+            if ((fresh & WorldParts.Ssao) != 0)
+                found = found with { SSAOEnable = h.SSAOEnable };
+            Housing = found;
         }
         Touched |= fresh;
         return true;
@@ -160,17 +217,20 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
     {
         var touched = Touched;
         var time = Time;
+        var weather = Weather;
         var pick = WeatherPick;
         var kept = sections;
         var territory = SectionTerritory;
+        var housing = Housing;
         Touched = WorldParts.None;
         Time = null;
         Weather = null;
         WeatherPick = null;
         SectionTerritory = 0;
         sections = default;
+        Housing = null;
         letGo();
-        return PutBack(touched, time, pick, kept, territory, exit, reason);
+        return PutBack(touched, time, weather, pick, kept, territory, housing, exit, reason);
     }
 
     /// <summary>
@@ -184,9 +244,11 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         if (released == WorldParts.None)
             return default;
         var time = (released & WorldParts.Time) != 0 ? Time : null;
+        var weather = (released & WorldParts.Weather) != 0 ? Weather : null;
         var pick = (released & WorldParts.Weather) != 0 ? WeatherPick : null;
         var kept = sections;
         var territory = SectionTerritory;
+        var housing = Housing;
         Touched &= ~released;
         if ((released & WorldParts.Time) != 0)
             Time = null;
@@ -197,21 +259,25 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         }
         if ((Touched & WorldParts.Sections) == 0)
             SectionTerritory = 0;
-        return PutBack(released, time, pick, kept, territory, WorldExit.GPoseEnded, reason);
+        if ((Touched & WorldParts.Housing) == 0)
+            Housing = null;
+        return PutBack(released, time, weather, pick, kept, territory, housing, WorldExit.GPoseEnded, reason);
     }
 
-    private WorldRestore PutBack(WorldParts touched, WorldTime? time, WorldWeatherPick? pick, in EnvLayout kept, uint territory, WorldExit exit, string reason)
+    private WorldRestore PutBack(WorldParts touched, WorldTime? time, WorldWeather? weather, WorldWeatherPick? pick, in EnvLayout kept, uint territory,
+        WorldHousingFound? housing, WorldExit exit, string reason)
     {
         if (touched == WorldParts.None)
             return default;
         var written = WorldParts.None;
         var dropped = WorldParts.None;
         var letGoParts = touched & (WorldParts.Weather | WorldParts.Water);
+        var placeGone = exit is WorldExit.ZoneChanged or WorldExit.Logout;
         if ((touched & WorldParts.Time) != 0 && time is { } found)
         {
             // Out of GPose the game has cleared its own GPose override already: the time is the game's. A zone change and logout leave GPose
             // too, even when GPoseService hasn't seen it end yet.
-            if (exit is WorldExit.ZoneChanged or WorldExit.Logout || !gposing())
+            if (placeGone || !gposing())
                 dropped |= WorldParts.Time;
             else if (Try(() => game.WriteTime(found), "the time", reason))
                 written |= WorldParts.Time;
@@ -226,11 +292,20 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             else
                 dropped |= WorldParts.Weather;
         }
+        else if ((touched & WorldParts.Weather) != 0 && route == WeatherRoute.ActiveWeather && !placeGone && ZoneWeather(weather) is var zone and not 0)
+        {
+            // The game keeps the held id until GPose is entered again (measured 2026-12-04): the zone's weather goes back in by hand.
+            letGoParts &= ~WorldParts.Weather;
+            if (Try(() => game.WriteActiveWeather(zone), "the zone's weather", reason))
+                written |= WorldParts.Weather;
+            else
+                dropped |= WorldParts.Weather;
+        }
         var values = kept;
         var touchedSections = touched & WorldParts.Sections;
         if (touchedSections != WorldParts.None)
         {
-            if (exit is WorldExit.ZoneChanged or WorldExit.Logout)
+            if (placeGone)
                 dropped |= touchedSections;
             else if (game.Territory != territory)
             {
@@ -242,7 +317,50 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             else
                 dropped |= touchedSections;
         }
+        var touchedHousing = touched & WorldParts.Housing;
+        if (touchedHousing != WorldParts.None && housing is { } foundHouse)
+        {
+            if (placeGone)
+                dropped |= touchedHousing;
+            // GPose's end can come before the zone change's event: an interior that isn't the touch's (or none) is gone too.
+            else if (game.ReadHousing() is not { } now || now.Interior != foundHouse.Interior || game.Territory != foundHouse.Territory)
+            {
+                warn?.Invoke($"The house changed ({reason}): its {touchedHousing} were left to the game.");
+                dropped |= touchedHousing;
+            }
+            else
+            {
+                if ((touchedHousing & WorldParts.Brightness) != 0)
+                {
+                    if (Try(() => game.WriteBrightness(foundHouse.BrightnessTarget), "the house's brightness", reason))
+                        written |= WorldParts.Brightness;
+                    else
+                        dropped |= WorldParts.Brightness;
+                }
+                if ((touchedHousing & WorldParts.Ssao) != 0)
+                {
+                    if (Try(() => game.WriteSsao(foundHouse.SSAOEnable), "the house's SSAO", reason))
+                        written |= WorldParts.Ssao;
+                    else
+                        dropped |= WorldParts.Ssao;
+                }
+            }
+        }
         return new WorldRestore(written, letGoParts, dropped);
+    }
+
+    /// <summary>The zone's weather to put back: the weather manager's current one, else the one shown at the touch; 0 for none.</summary>
+    private byte ZoneWeather(WorldWeather? found)
+    {
+        try
+        {
+            return game.ReadCurrentWeather() is { } current and not 0 ? current : found?.Active ?? 0;
+        }
+        catch (Exception e)
+        {
+            warn?.Invoke($"Reading the zone's weather failed: {e.GetType().Name}: {e.Message}");
+            return found?.Active ?? 0;
+        }
     }
 
     private bool Try(Action write, string what, string reason)

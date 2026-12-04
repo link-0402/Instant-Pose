@@ -30,8 +30,9 @@ internal sealed record WorldScan(string Name, string Source, nint[] Expected, Si
 /// <c>IsEorzeaTimeOverridden</c> set (Ktisis's <c>UpdateTimeDetour</c> writes the clock and the override without the flag, which the game
 /// adds to the clock as an offset). Not part of the probe.</item>
 /// </list>
-/// Brio's state copy, territory weather, Eorzea time, water and "environment part" signatures and Ktisis's housing SSAO signature are scanned
-/// only, never hooked, for the Bridge's report; those scans run on the first report and are kept.
+/// Ktisis's housing SSAO signature (<c>Services/Data/HousingDataService.cs</c>) is scanned at load and never hooked: its one function is
+/// called by <c>WorldState.WriteSsao</c> (<see cref="SsaoAddress"/>). Brio's state copy, territory weather, Eorzea time, water and
+/// "environment part" signatures are scanned only, never hooked, for the Bridge's report; those scans run on the first report and are kept.
 /// </summary>
 internal sealed unsafe class WorldHooks : IDisposable
 {
@@ -55,7 +56,8 @@ internal sealed unsafe class WorldHooks : IDisposable
     private const string BrioWaterSignature = "48 8B C4 48 89 58 ?? 57 48 81 EC ?? ?? ?? ?? 0F B6 B9";
     // Brio's own comment says the override inside it crashed the game (EnvironmentService.cs:246-278).
     private const string BrioEnvironmentPartSignature = "48 89 5C 24 10 57 48 83 EC 30 80 B9 ?? ?? ?? ?? ?? 49 8B F8 0F ?? ?? ?? ?? 48 ?? ?? 0F 28";
-    private const string KtisisSsaoSignature = "48 89 5C 24 ?? 57 48 83 EC ?? 48 8B 79 ?? 0F B6 DA";
+    // Ktisis HousingDataService.cs:113. Offline: unique, +0xE20E50; called, not hooked.
+    private const string SsaoSignature = "48 89 5C 24 ?? 57 48 83 EC ?? 48 8B 79 ?? 0F B6 DA";
 
     private delegate nint CopyDelegate(nint dest, nint source);
     private delegate nint UpdateDelegate(EnvManager* env, float a2, float a3);
@@ -69,6 +71,7 @@ internal sealed unsafe class WorldHooks : IDisposable
     private readonly SignatureScan updateScan;
     private readonly SignatureScan waterScan;
     private readonly SignatureScan timeScan;
+    private readonly SignatureScan ssaoScan;
     private readonly Hook<CopyDelegate>? copyHook;
     private readonly Hook<UpdateDelegate>? updateHook;
     private readonly Hook<WaterDelegate>? waterHook;
@@ -99,6 +102,9 @@ internal sealed unsafe class WorldHooks : IDisposable
         waterHook = hooks.FromScan<WaterDelegate>(WaterHook, waterScan, WaterDetour);
         timeScan = hooks.Scan(TimeSignature);
         timeHook = hooks.FromScan<TimeDelegate>(TimeHook, timeScan, TimeDetour);
+        ssaoScan = hooks.Scan(SsaoSignature);
+        if (SsaoProblem is { } problem)
+            log.Warning(problem);
         scans = new Lazy<IReadOnlyList<WorldScan>>(ScanAll);
     }
 
@@ -118,6 +124,16 @@ internal sealed unsafe class WorldHooks : IDisposable
     public SignatureScan WaterScan => waterScan;
 
     public SignatureScan TimeScan => timeScan;
+
+    /// <summary>The housing SSAO function's scan, made at load.</summary>
+    public SignatureScan SsaoScan => ssaoScan;
+
+    /// <summary>The housing SSAO function's address when the signature reaches one function, else 0.</summary>
+    public nint SsaoAddress => ssaoScan.Offset is { } offset ? hooks.ModuleBase + offset : 0;
+
+    /// <summary>Why the housing SSAO can't be set (the signature reaches no function or several), or null.</summary>
+    public string? SsaoProblem => ssaoScan.Offset != null ? null
+        : $"The game's housing SSAO function wasn't found ({ssaoScan.Problem ?? (ssaoScan.Matches == 0 ? "signature not found" : $"signature matches {ssaoScan.Matches} places reaching {ssaoScan.Targets.Length} functions")}), so the SSAO can't be set.";
 
     /// <summary>The report-only scans; the first call scans (a pass over the game's code each), on whatever thread asks.</summary>
     public IReadOnlyList<WorldScan> Scans => scans.Value;
@@ -183,7 +199,7 @@ internal sealed unsafe class WorldHooks : IDisposable
         new("water", "Ktisis EnvModule.cs:141 (hooked)", [0x299120], waterScan),
         new("water", "Brio WorldRenderingService.cs:42", [0x299120], hooks.Scan(BrioWaterSignature)),
         new("environment part", "Brio EnvironmentService.cs:122", [0x6ED00], hooks.Scan(BrioEnvironmentPartSignature)),
-        new("housing SSAO", "Ktisis HousingDataService.cs:113", [0xE20E50], hooks.Scan(KtisisSsaoSignature)),
+        new("housing SSAO", "Ktisis HousingDataService.cs:113 (called)", [0xE20E50], ssaoScan),
     ];
 
     private nint CopyDetour(nint dest, nint source)

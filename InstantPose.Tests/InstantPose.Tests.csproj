@@ -38,6 +38,7 @@
     <Compile Include="..\InstantPose\Game\WorldLocks.cs" Link="Plugin\WorldLocks.cs" />
     <Compile Include="..\InstantPose\Game\EnvFields.cs" Link="Plugin\EnvFields.cs" />
     <Compile Include="..\InstantPose\Game\WorldSectionEdits.cs" Link="Plugin\WorldSectionEdits.cs" />
+    <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
     <Compile Include="..\InstantPose\Game\PartnerPresets.cs" Link="Plugin\PartnerPresets.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />

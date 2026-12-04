@@ -21,13 +21,6 @@ internal readonly record struct WorldClock(long EorzeaTime, float Milliseconds, 
 internal readonly record struct WorldWeatherState(WorldWeather Shown, float ActiveTransitionTime, float CurrentTransitionTime, float TransitionProgress,
     byte ManagerWeatherId, byte WeatherOverride, byte IndividualWeatherId, byte IndividualFlag, byte Current, byte[] Zone);
 
-/// <summary>
-/// The house's runtime brightness and SSAO and the saved values (<c>IndoorTerritory</c>), read only: P6.4a writes the runtime fields, never the
-/// saved ones (p6-map section 5).
-/// </summary>
-internal readonly record struct WorldHousing(nint Territory, byte InvertedBrightness, float BrightnessCurrent, float BrightnessTarget,
-    float BrightnessTransitionSpeed, bool IsBrightnessTransitioning, bool SSAOEnable, byte SavedInvertedBrightness, bool SavedSSAOEnable);
-
 /// <summary>One festival slot (<c>GameMain.Festival</c>): its id and phase.</summary>
 internal readonly record struct WorldFestival(ushort Id, ushort Phase);
 
@@ -38,8 +31,9 @@ internal readonly record struct WorldFestivals(WorldFestival[] Active, WorldFest
 /// Reads and writes the world's state through ClientStructs' <c>EnvManager</c>, <c>ClientTime</c>, <c>WeatherManager</c>,
 /// <c>HousingManager</c>/<c>IndoorTerritory</c>, <c>GameMain</c> and <c>LayoutWorld</c>, and the environment sections through
 /// <see cref="EnvLayout"/>. Nothing here reaches the server: every field is the client's rendering or layout input. It writes only what the
-/// baseline puts back (the time override pair, the weather manager's pick and the sections) and, on the individual weather route, the held
-/// weather; the housing and festival reads are for the report. Framework thread only.
+/// baseline puts back (the time override pair, the weather shown, the weather manager's pick, the sections, the house's runtime brightness
+/// and SSAO) and, on the individual weather route, the held weather; never a saved housing field or <c>GroupPoseModule</c>. The festival reads
+/// are for the report. Framework thread only.
 /// </summary>
 internal sealed unsafe class WorldState : IWorldGame
 {
@@ -48,6 +42,13 @@ internal sealed unsafe class WorldState : IWorldGame
     private const int IndividualFlagOffset = 0x68;
 
     public uint Territory => GameMain.Instance()->CurrentTerritoryTypeId;
+
+    /// <summary>
+    /// The housing SSAO function (Ktisis's signature, offline 0xE20E50; <c>WorldHooks.SsaoAddress</c>), 0 when the scan found none or several.
+    /// It takes the housing manager and the flag, reads the indoor territory at +0x10, stores the flag at +0x65 of a global object and writes
+    /// <c>IndoorTerritory.SSAOEnable</c>; no saved field (p6-map section 3).
+    /// </summary>
+    public nint SsaoFunction { get; set; }
 
     /// <summary>The environment manager's address, or 0 without one.</summary>
     public static nint EnvManagerAddress() => (nint)EnvManager.Instance();
@@ -91,6 +92,25 @@ internal sealed unsafe class WorldState : IWorldGame
     {
         var env = EnvManager.Instance();
         return env == null ? null : new WorldWeather(env->ActiveWeather, env->TransitionTime);
+    }
+
+    public byte? ReadCurrentWeather()
+    {
+        var manager = WeatherManager.Instance();
+        return manager == null ? null : manager->GetCurrentWeather();
+    }
+
+    public void WriteActiveWeather(byte id)
+    {
+        var env = EnvManager.Instance();
+        if (env != null)
+            env->ActiveWeather = id;
+    }
+
+    public byte[] ReadZoneWeathers()
+    {
+        var env = EnvManager.Instance();
+        return env != null && env->EnvScene != null ? ZoneWeathers.Parse(env->EnvScene->WeatherIds) : [];
     }
 
     public WorldWeatherPick? ReadWeatherPick()
@@ -162,14 +182,41 @@ internal sealed unsafe class WorldState : IWorldGame
     }
 
     /// <summary>The house's brightness and SSAO; null outside a house (no housing manager, not inside, or no indoor territory).</summary>
-    public WorldHousing? Housing()
+    public WorldHousing? ReadHousing()
     {
-        var manager = HousingManager.Instance();
-        if (manager == null || !manager->IsInside() || manager->IndoorTerritory == null)
-            return null;
-        var house = manager->IndoorTerritory;
-        return new WorldHousing((nint)house, house->InvertedBrightness, house->BrightnessCurrent, house->BrightnessTarget,
+        var house = Interior(out _);
+        return house == null ? null : new WorldHousing((nint)house, house->InvertedBrightness, house->BrightnessCurrent, house->BrightnessTarget,
             house->BrightnessTransitionSpeed, house->IsBrightnessTransitioning, house->SSAOEnable, house->SavedInvertedBrightness, house->SavedSSAOEnable);
+    }
+
+    /// <summary>Both plugins' setter: the runtime target, the speed from the current brightness and the transition flag; nothing saved.</summary>
+    public void WriteBrightness(float target)
+    {
+        var house = Interior(out _);
+        if (house == null)
+            throw new InvalidOperationException("not in a housing interior");
+        house->BrightnessTransitionSpeed = WorldWaterHousing.Speed(house->BrightnessCurrent, target);
+        house->BrightnessTarget = target;
+        house->IsBrightnessTransitioning = true;
+    }
+
+    /// <summary>Ktisis's call: the game's function with the housing manager and the flag.</summary>
+    public void WriteSsao(bool on)
+    {
+        if (SsaoFunction == 0)
+            throw new InvalidOperationException("the housing SSAO function wasn't found");
+        if (Interior(out var manager) == null)
+            throw new InvalidOperationException("not in a housing interior");
+        ((delegate* unmanaged<HousingManager*, byte, nint>)SsaoFunction)(manager, on ? (byte)1 : (byte)0);
+    }
+
+    /// <summary>The indoor territory while inside one, with its housing manager; null otherwise.</summary>
+    private static IndoorTerritory* Interior(out HousingManager* manager)
+    {
+        manager = HousingManager.Instance();
+        if (manager == null || !manager->IsInside())
+            return null;
+        return manager->IndoorTerritory;
     }
 
     public WorldFestivals Festivals()

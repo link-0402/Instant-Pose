@@ -30,10 +30,64 @@ internal static class WorldLockScenarios
         Scenarios.Run(IndividualRoute);
         Scenarios.Run(Refusals);
         Scenarios.Run(RestoreEndsLocks);
+        Scenarios.Run(ReleaseWritesZoneWeather);
+        Scenarios.Run(OutsideZoneRefused);
+    }
+
+    /// <summary>
+    /// P6.2 fix (measured in game 2026-12-04, Empyreum): the game keeps a held weather in <c>ActiveWeather</c> after the hook goes off, until GPose
+    /// is entered again, so the release, GPose's end and an unload write the zone's current weather back; a zone change and logout don't.
+    /// </summary>
+    static void ReleaseWritesZoneWeather()
+    {
+        foreach (var exit in new[] { WorldExit.GPoseEnded, WorldExit.Unload })
+        {
+            var f = new Fixture();
+            f.Locks.SetWeather(4);
+            f.Game.Weather = f.Game.Weather!.Value with { Active = 4 };
+            var result = f.Baseline.Restore(exit, exit.ToString());
+            Assertions.Check(f.Writes.SequenceEqual(["weather 3"]) && f.Game.Weather!.Value.Active == 3 && result.Written == WorldParts.Weather && result.LetGo == WorldParts.None,
+                $"zone weather: on {exit} the zone's current weather (3) goes back into the weather shown, not the held 4");
+        }
+        var g = new Fixture();
+        g.Locks.SetWeather(4);
+        g.Game.Current = 0;
+        g.Locks.ReleaseWeather("test");
+        Assertions.Check(g.Writes.SequenceEqual(["weather 2"]), "zone weather: with no current weather, the weather shown at the lock goes back");
+        var h = new Fixture();
+        h.Game.Weather = h.Game.Weather!.Value with { Active = 4 };
+        h.Locks.LockWeather();
+        h.Game.Current = null;
+        h.Locks.ReleaseWeather("test");
+        Assertions.Check(h.Writes.SequenceEqual(["weather 4"]), "zone weather: without a weather manager, the weather found");
+        foreach (var exit in new[] { WorldExit.ZoneChanged, WorldExit.Logout })
+        {
+            var z = new Fixture();
+            z.Locks.SetWeather(4);
+            var result = z.Baseline.Restore(exit, exit.ToString());
+            Assertions.Check(z.Writes.Length == 0 && result.LetGo == WorldParts.Weather && result.Written == WorldParts.None,
+                $"zone weather: on {exit} nothing written, the new zone picks its own");
+        }
+    }
+
+    /// <summary>P6.2 fix: weather 8, in the sheet but not in the zone's list, went to 0 and turned the screen black in game; it is refused.</summary>
+    static void OutsideZoneRefused()
+    {
+        var f = new Fixture();
+        Assertions.Check(f.Locks.SetWeather(8) is { } why && why.Contains("isn't one of this zone's weathers") && why.Contains("2, 3, 4, 7, 50"),
+            "zone list: a weather of the sheet outside the zone's list refused, the list named");
+        Assertions.Check(!f.Locks.WeatherLocked && f.Plan == WorldPlan.None && f.Log.Count == 0, "zone list: nothing touched, planned or written");
+        f.Game.Weather = f.Game.Weather!.Value with { Active = 8 };
+        Assertions.Check(f.Locks.LockWeather() != null && !f.Locks.WeatherLocked, "zone list: locking a shown weather outside the list is refused too");
+        f.Game.Zone = [];
+        Assertions.Check(f.Locks.SetWeather(2) is { } none && none.Contains("lists no weathers") && !f.Locks.WeatherLocked, "zone list: a zone with no list takes none");
+        f.Game.Zone = [2, 8];
+        Assertions.Check(f.Locks.SetWeather(8) == null && f.Plan.Weather == 8, "zone list: in the list, held");
     }
 
     private const long Clock = 1234 * EorzeaClock.Year + 4 * EorzeaClock.Month + 9 * EorzeaClock.Day + 613 * EorzeaClock.Minute + 17;
-    private static readonly HashSet<byte> Sheet = [2, 3, 4, 7, 50];
+    // 8 is in the sheet but not in the zone's list (the in-game black screen of 2026-12-04).
+    private static readonly HashSet<byte> Sheet = [2, 3, 4, 7, 8, 50];
 
     /// <summary>A game with a running clock, the override pair, a weather and the weather manager's pick; every write in order.</summary>
     private sealed class FakeGame : IWorldGame
@@ -59,6 +113,27 @@ internal static class WorldLockScenarios
         public long? ReadShownTime() => Clock is { } clock && Time is { } time ? EorzeaClock.Shown(clock, 0, false, time) : null;
 
         public WorldWeather? ReadWeather() => Weather;
+
+        /// <summary>The zone's weather now (<c>GetCurrentWeather()</c>), unlike the one shown at the lock.</summary>
+        public byte? Current = 3;
+
+        public byte[] Zone = [2, 3, 4, 7, 50];
+
+        public byte? ReadCurrentWeather() => Current;
+
+        public void WriteActiveWeather(byte id)
+        {
+            Log.Add($"weather {id}");
+            Weather = Weather is { } shown ? shown with { Active = id } : null;
+        }
+
+        public byte[] ReadZoneWeathers() => Zone;
+
+        public WorldHousing? ReadHousing() => null;
+
+        public void WriteBrightness(float target) => Log.Add($"brightness {target}");
+
+        public void WriteSsao(bool on) => Log.Add($"ssao {on}");
 
         public WorldWeatherPick? ReadWeatherPick() => Pick;
 
@@ -265,8 +340,9 @@ internal static class WorldLockScenarios
         f.Locks.LockTime();
         var result = f.Locks.ReleaseWeather("test");
         Assertions.Check(f.Plan.Weather == null && !f.Locks.WeatherLocked && f.Locks.HeldWeather == null, "weather: released, out of the plan");
-        Assertions.Check(result == new WorldRestore(WorldParts.None, WorldParts.Weather, WorldParts.None), "weather: let go, nothing written");
-        Assertions.Check(f.Writes.SequenceEqual([$"time {Clock} True"]), "weather: no weather write ever reaches the game");
+        Assertions.Check(result == new WorldRestore(WorldParts.Weather, WorldParts.None, WorldParts.None), "weather: the zone's weather written back");
+        Assertions.Check(f.Writes.SequenceEqual([$"time {Clock} True", "weather 3"]) && f.Game.Weather!.Value.Active == 3,
+            "weather: only the release writes a weather, the zone's current one, into the weather shown");
         Assertions.Check(f.Plan.WaterFrozen && f.Locks.TimeLocked && f.Plan.Time == Clock, "weather: the rest of the plan and the time lock stay");
     }
 
@@ -280,7 +356,7 @@ internal static class WorldLockScenarios
         Assertions.Check(f.Log.SequenceEqual(["plan weather=3 time=none", "time 0 False"]), "order: the time out of the plan, then the found pair written");
         f.Log.Clear();
         f.Locks.ReleaseWeather("test");
-        Assertions.Check(f.Log.SequenceEqual(["plan weather=none time=none"]), "order: the weather out of the plan, nothing written");
+        Assertions.Check(f.Log.SequenceEqual(["plan weather=none time=none", "weather 3"]), "order: the weather out of the plan, then the zone's written back");
     }
 
     static void IndividualRoute()
@@ -349,10 +425,13 @@ internal static class WorldLockScenarios
             var result = f.Baseline.Restore(exit, exit.ToString());
             Assertions.Check(!f.Locks.TimeLocked && !f.Locks.WeatherLocked && f.Locks.HeldTime == null && f.Locks.HeldWeather == null && f.Plan == WorldPlan.None,
                 $"restore on {exit}: both locks off, the plan let go");
-            Assertions.Check(f.Game.Time == new WorldTime(36_953_440_950, stillIn) && result.LetGo == WorldParts.Weather
-                && result.Written == (stillIn ? WorldParts.Time : WorldParts.None) && result.Dropped == (stillIn ? WorldParts.None : WorldParts.Time),
-                stillIn ? $"restore on {exit} in GPose: the game's GPose override back with its flag, the weather let go"
-                    : $"restore on {exit} after GPose: the time left to the game (flag stays clear), the weather let go");
+            // A zone change and logout only let the weather go (the new zone picks its own); GPose's end and an unload write the zone's back.
+            var placeGone = exit is WorldExit.ZoneChanged or WorldExit.Logout;
+            Assertions.Check(f.Game.Time == new WorldTime(36_953_440_950, stillIn) && result.LetGo == (placeGone ? WorldParts.Weather : WorldParts.None)
+                && result.Written == ((stillIn ? WorldParts.Time : WorldParts.None) | (placeGone ? WorldParts.None : WorldParts.Weather))
+                && result.Dropped == (stillIn ? WorldParts.None : WorldParts.Time) && f.Writes.Contains("weather 3") != placeGone,
+                stillIn ? $"restore on {exit} in GPose: the game's GPose override back with its flag, the zone's weather written back"
+                    : $"restore on {exit} after GPose: the time left to the game (flag stays clear), the weather {(placeGone ? "let go" : "the zone's again")}");
         }
         var r = new Fixture();
         r.Game.Time = new WorldTime(36_953_440_950, true);

@@ -9,12 +9,13 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab (P6.2, P6.3): Release all world on top, then the time and the weather, each with its lock,
+/// The World tab (P6.2 to P6.4a): Release all world on top, then the time and the weather, each with its lock,
 /// its value and its release (<see cref="WorldLocks"/>). The time is Brio's time widget (<c>UI/Widgets/World/TimeWeatherWidget.cs</c>,
 /// GPL-3.0): the Eorzea time of day to the minute and the day of the month, here keeping the month and year (<see cref="EorzeaClock"/>), and a
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
-/// weathers with their icons, and Brio's id field for any other row of the Weather sheet; a pick locks the weather. The values are the game's,
-/// read every frame, so the game's own time and the zone's weather show while unlocked. Below them the environment sections
+/// weathers with their icons, and Brio's id field (only the zone's are taken); a pick locks the weather. The values are the game's, read every
+/// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, inside a housing interior, the house's
+/// brightness and SSAO (<see cref="WorldWaterHousing"/>). Below them the environment sections
 /// (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with its switch
 /// (the editing is off until it is on, and on takes the section's values as they are), its fields from <see cref="EnvFields"/> (colours as
 /// colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>) and its release. While a section is off its fields
@@ -38,7 +39,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         var locks = session.WorldLocks;
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release all world", "Puts back everything set here: the game's own time comes back, the zone picks its own weather and every environment section is switched off.",
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release all world", "Puts back everything set here: the game's own time comes back, the zone's weather comes back, the water moves again, the house's brightness and SSAO go back and every environment section is switched off.",
                 enabled: session.WorldBaseline.Touched != WorldParts.None))
         {
             locks.ReleaseAll(ReleasedHere);
@@ -49,7 +50,55 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             Ui.Banner("world-problem", Severity.Warning, problem);
         DrawTime(session, locks);
         DrawWeather(session, locks);
+        DrawWater(session, session.WorldWaterHousing);
+        DrawHouse(session, session.WorldWaterHousing);
         DrawSections(session);
+    }
+
+    /// <summary>Ktisis's water switch: frozen, the game's water update is skipped; nothing else (its unnamed floats wait for names, p6-map decision 3).</summary>
+    private void DrawWater(PoseSession session, WorldWaterHousing water)
+    {
+        var frozen = water.WaterFrozen;
+        Ui.SectionHeader("Water", frozen ? "Frozen" : "Moving");
+        if (ImGui.Checkbox("Freeze the water##world-water", ref frozen))
+            problem = frozen ? water.Freeze() : Released(water.Unfreeze(ReleasedHere));
+        Ui.Tooltip("Stops the water's waves and flow where they are. Off, the water moves again.");
+        if (session.WorldHooks.WaterHook.State == HookState.Unavailable)
+            Ui.Banner("world-water-hook", Severity.Warning, $"The water update hook is unavailable ({session.WorldHooks.WaterHook.Reason}): the water can't be frozen.");
+    }
+
+    /// <summary>
+    /// The house's brightness (both plugins' slider, 0 to 1) and SSAO (Ktisis's checkbox), only inside a housing interior; the values shown are
+    /// the game's, read every frame. The saved settings are never changed.
+    /// </summary>
+    private void DrawHouse(PoseSession session, WorldWaterHousing water)
+    {
+        var touched = water.HousingTouched;
+        var house = session.WorldState.ReadHousing();
+        Ui.SectionHeader("House", house == null ? "Not inside" : touched != WorldParts.None ? "Changed" : "The house's");
+        if (house is not { } h)
+        {
+            Ui.HintWrapped(WorldWaterHousing.NotInside);
+            return;
+        }
+        var brightness = h.BrightnessTarget;
+        Ui.Label("Brightness", "The house's lighting, 0 (darkest) to 1 (brightest); the game's own levels are steps of 0.2. Goes back when GPose ends.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##world-brightness", ref brightness, WorldWaterHousing.MinBrightness, WorldWaterHousing.MaxBrightness, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            problem = water.SetBrightness(brightness);
+        var ssao = h.SSAOEnable;
+        var ssaoMissing = session.WorldHooks.SsaoProblem;
+        using (Ui.Disabled(ssaoMissing != null))
+        {
+            if (ImGui.Checkbox("Ambient occlusion (SSAO)##world-ssao", ref ssao))
+                problem = water.SetSsao(ssao);
+        }
+        Ui.Tooltip("The soft shadows in corners and under furniture, through the game's own switch. Goes back when GPose ends.");
+        if (ssaoMissing != null)
+            Ui.Banner("world-ssao-function", Severity.Warning, ssaoMissing);
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Put the house back", "The brightness and SSAO as they were before you changed them here.", enabled: touched != WorldParts.None))
+            problem = Released(water.ReleaseHousing(ReleasedHere));
+        Ui.HintWrapped("Only the house as you see it now changes: its saved settings stay as they are.");
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)
@@ -74,7 +123,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         if (ImGui.SliderInt("##world-minute", ref minute, 0, EorzeaClock.MinutesPerDay - 1, EorzeaClock.Text(minute), ImGuiSliderFlags.AlwaysClamp))
             problem = locks.SetMinute(minute);
         var day = EorzeaClock.DayOfMonth(time);
-        Ui.Label("Day", $"The day of the month, 1 to {EorzeaClock.DaysPerMonth}: the moon goes through its phases over the month. A change locks the time; the month and year stay.");
+        Ui.Label("Day", $"The day of the month, 1 to {EorzeaClock.DaysPerMonth}. A change locks the time; the month and year stay.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderInt("##world-day", ref day, 1, EorzeaClock.DaysPerMonth, $"Day %d of {EorzeaClock.DaysPerMonth}", ImGuiSliderFlags.AlwaysClamp))
             problem = locks.SetDay(day);
@@ -101,14 +150,14 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.SameLine();
         DrawPicker(session, locks, weather.Zone, shown);
 
-        Ui.Label("Id", "Any weather of the Weather sheet by its number, this zone's or not; Enter holds it.");
+        Ui.Label("Id", "One of this zone's weathers by its number; Enter holds it. A weather from outside the zone's list is refused: it can turn the screen black.");
         if (!weatherIdTyping)
             weatherId = shown;
         ImGui.SetNextItemWidth(120 * Theme.Current.Metrics.Scale);
         if (ImGui.InputInt("##world-weather-id", ref weatherId, 0, 0, flags: ImGuiInputTextFlags.EnterReturnsTrue))
             problem = weatherId is > 0 and <= byte.MaxValue ? locks.SetWeather((byte)weatherId) : $"Weather {weatherId} isn't a weather id (1 to 255).";
         weatherIdTyping = ImGui.IsItemActive();
-        if (Ui.IconTextButton(FontAwesomeIcon.Play, "Let the zone pick", "Lets the weather go: the zone picks its own weather again.", enabled: locked))
+        if (Ui.IconTextButton(FontAwesomeIcon.Play, "Let the zone pick", "Lets the weather go: the zone's own weather comes back.", enabled: locked))
             problem = Released(locks.ReleaseWeather(ReleasedHere));
         if (weather.Zone.Length == 0)
             Ui.HintWrapped("This zone lists no weathers of its own.");

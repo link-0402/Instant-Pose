@@ -5,10 +5,11 @@ using InstantPose.Game;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The world tool (P6.1 to P6.3): the environment's time, weather, sections, housing and festivals as the game holds them, the time and weather
-/// locks, the section switches, the world plan the hooks follow, the baseline (touched parts and their values as found), each world hook and
-/// signature scan with where it lands (p6-map open check 1); time and weather set, lock and release through <see cref="WorldLocks"/> and the
-/// sections switched, set and released through <see cref="WorldSectionEdits"/>, as the World tab does; a compact reply for long runs; probe
+/// The world tool (P6.1 to P6.4a): the environment's time, weather, sections, housing and festivals as the game holds them, the time and weather
+/// locks, the section switches, the water freeze and the house's edits, the world plan the hooks follow, the baseline (touched parts and their
+/// values as found), each world hook and signature scan with where it lands (p6-map open check 1); time and weather set, lock and release
+/// through <see cref="WorldLocks"/>, the sections switched, set and released through <see cref="WorldSectionEdits"/> and the water and the
+/// house through <see cref="WorldWaterHousing"/>, as the World tab does; a compact reply for long runs (the default of section, water and housing); probe
 /// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
 /// exit path GPose end runs, and reads again.
 /// </summary>
@@ -31,6 +32,10 @@ internal sealed partial class BridgeTools
                 return OnFramework(() => WorldReply(arguments, scans, WeatherAction(arguments), false));
             case "section":
                 return OnFramework(() => WorldReply(arguments, scans, SectionAction(arguments), true));
+            case "water":
+                return OnFramework(() => WorldReply(arguments, scans, WaterAction(arguments), true));
+            case "housing":
+                return OnFramework(() => WorldReply(arguments, scans, HousingAction(arguments), true));
             case "release_all":
                 return OnFramework(() =>
                 {
@@ -57,11 +62,97 @@ internal sealed partial class BridgeTools
                     return (JsonNode)node;
                 });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, release_all, probe or restore_check.");
+                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, release_all, probe or restore_check.");
         }
     }
 
-    /// <summary>The reply: the whole world (<see cref="WorldNode"/>), or with compact the short one (<see cref="WorldCompactNode"/>), the default of section. Framework thread.</summary>
+    /// <summary>water: freeze or unfreeze. Framework thread.</summary>
+    private string WaterAction(JsonObject arguments)
+    {
+        var water = session.WorldWaterHousing;
+        var op = String(arguments, "op") ?? throw new ArgumentException("water: give op, freeze or unfreeze.");
+        switch (op)
+        {
+            case "freeze":
+                Refuse(water.Freeze());
+                return "Water frozen.";
+            case "unfreeze":
+                var result = water.Unfreeze("instantpose_world water unfreeze");
+                return result == default ? "The water wasn't frozen." : $"Water unfrozen: let go {result.LetGo}.";
+            default:
+                throw new ArgumentException($"water: unknown op '{op}': freeze or unfreeze.");
+        }
+    }
+
+    /// <summary>housing: brightness (value 0 to 1), ssao (value true or false) or release. Framework thread.</summary>
+    private string HousingAction(JsonObject arguments)
+    {
+        var water = session.WorldWaterHousing;
+        var op = String(arguments, "op") ?? throw new ArgumentException("housing: give op, brightness, ssao or release.");
+        switch (op)
+        {
+            case "brightness":
+                var brightness = arguments["value"] is JsonValue number && number.TryGetValue<double>(out var b) ? (float)b
+                    : throw new ArgumentException("housing brightness: give value, a number from 0 to 1.");
+                Refuse(water.SetBrightness(brightness));
+                return $"Brightness set to {brightness}.";
+            case "ssao":
+                var on = arguments["value"] is JsonValue flag && flag.TryGetValue<bool>(out var s) ? s
+                    : throw new ArgumentException("housing ssao: give value, true or false.");
+                Refuse(water.SetSsao(on));
+                return $"SSAO {(on ? "on" : "off")}.";
+            case "release":
+                var result = water.ReleaseHousing("instantpose_world housing release");
+                return result == default ? "The house wasn't changed." : $"House released: put back {result.Written}, left {result.Dropped}.";
+            default:
+                throw new ArgumentException($"housing: unknown op '{op}': brightness, ssao or release.");
+        }
+    }
+
+    /// <summary>The water: frozen, the plan's flag, the hook's state and whether it is on, the updates skipped. Framework thread.</summary>
+    private JsonObject WaterNode()
+    {
+        var hooks = session.WorldHooks;
+        return new JsonObject
+        {
+            ["frozen"] = session.WorldWaterHousing.WaterFrozen,
+            ["planFrozen"] = hooks.Plan.WaterFrozen,
+            ["hook"] = hooks.WaterHook.State.ToString(),
+            ["hookReason"] = hooks.WaterHook.Reason,
+            ["hookOn"] = hooks.WaterOn,
+            ["skips"] = hooks.OtherCalls.WaterSkips,
+        };
+    }
+
+    /// <summary>
+    /// The house's edits: inside, problem (why it can't be changed now), game (the fields now, null outside), touched, found (the values that go
+    /// back, with the interior and zone), ssaoFunction (offset or null) and ssaoProblem. Framework thread.
+    /// </summary>
+    private JsonObject HousingEditsNode()
+    {
+        var water = session.WorldWaterHousing;
+        var hooks = session.WorldHooks;
+        var house = session.WorldState.ReadHousing();
+        var found = session.WorldBaseline.Housing;
+        return new JsonObject
+        {
+            ["inside"] = house != null,
+            ["problem"] = water.HousingProblem(),
+            ["game"] = house is { } h ? HousingNode(h) : null,
+            ["touched"] = PartsNode(water.HousingTouched),
+            ["found"] = found is { } f && water.HousingTouched != WorldParts.None ? new JsonObject
+            {
+                ["interior"] = Hex(f.Interior),
+                ["territory"] = f.Territory,
+                ["brightnessTarget"] = (water.HousingTouched & WorldParts.Brightness) != 0 ? Finite(f.BrightnessTarget) : null,
+                ["ssaoEnable"] = (water.HousingTouched & WorldParts.Ssao) != 0 ? f.SSAOEnable : null,
+            } : null,
+            ["ssaoFunction"] = hooks.SsaoScan.Offset is { } offset ? Hex(offset) : null,
+            ["ssaoProblem"] = hooks.SsaoProblem,
+        };
+    }
+
+    /// <summary>The reply: the whole world (<see cref="WorldNode"/>), or with compact the short one (<see cref="WorldCompactNode"/>), the default of section, water and housing. Framework thread.</summary>
     private JsonObject WorldReply(JsonObject arguments, IReadOnlyList<WorldScan> scans, string? message, bool compactByDefault)
     {
         var compact = arguments["compact"] is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : compactByDefault;
@@ -73,6 +164,8 @@ internal sealed partial class BridgeTools
             return WorldCompactNode(message, named);
         var node = WorldNode(scans, message);
         node["sectionEdits"] = SectionEditsNode(named);
+        node["water"] = WaterNode();
+        node["housingEdits"] = HousingEditsNode();
         return node;
     }
 
@@ -139,7 +232,7 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// The short reply: the message, GPose, the zone, the locks, the plan's sections with the state copy hook's state and its writes, the
-    /// baseline's touched parts, and <see cref="SectionEditsNode"/>. Framework thread.
+    /// baseline's touched parts, <see cref="SectionEditsNode"/>, <see cref="WaterNode"/> and <see cref="HousingEditsNode"/>. Framework thread.
     /// </summary>
     private JsonObject WorldCompactNode(string? message, WorldParts named)
     {
@@ -159,6 +252,8 @@ internal sealed partial class BridgeTools
             ["copyOn"] = hooks.CopyOn,
             ["copyWrites"] = hooks.CopyCalls.Writes,
             ["sectionEdits"] = SectionEditsNode(named),
+            ["water"] = WaterNode(),
+            ["housingEdits"] = HousingEditsNode(),
         };
     }
 
@@ -250,7 +345,7 @@ internal sealed partial class BridgeTools
                 return $"Weather {id} held.";
             case "release":
                 var result = locks.ReleaseWeather("instantpose_world weather release");
-                return result == default ? "The weather wasn't locked." : $"Weather released: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}.";
+                return result == default ? "The weather wasn't locked." : $"Weather released: put back {result.Written} (the zone's weather), let go {result.LetGo}, left {result.Dropped}.";
             default:
                 throw new ArgumentException($"weather: unknown op '{op}': list, set or release.");
         }
@@ -365,7 +460,7 @@ internal sealed partial class BridgeTools
         var time = state.ReadTime();
         var weather = state.ReadWeather();
         var pick = state.ReadWeatherPick();
-        var housing = state.Housing();
+        var housing = state.ReadHousing();
         return new JsonObject
         {
             ["timeOverride"] = time?.Override,
@@ -437,7 +532,7 @@ internal sealed partial class BridgeTools
                 ["timeByHook"] = WorldLocks.TimeByHook,
             },
             ["sections"] = state.ReadSections() is { } sections ? SectionsNode(sections) : null,
-            ["housing"] = state.Housing() is { } house ? HousingNode(house) : null,
+            ["housing"] = state.ReadHousing() is { } house ? HousingNode(house) : null,
             ["festivals"] = new JsonObject
             {
                 ["active"] = FestivalSlotsNode(festivals.Active),
@@ -521,7 +616,7 @@ internal sealed partial class BridgeTools
     }
 
     private static JsonArray PartsNode(WorldParts parts) => new([.. Enum.GetValues<WorldParts>()
-        .Where(part => part is not (WorldParts.None or WorldParts.Sections or WorldParts.All) && (parts & part) != 0)
+        .Where(part => part is not (WorldParts.None or WorldParts.Sections or WorldParts.Housing or WorldParts.All) && (parts & part) != 0)
         .Select(part => (JsonNode)part.ToString())]);
 
     private static JsonArray FestivalSlotsNode(WorldFestival[] slots) =>
@@ -529,7 +624,7 @@ internal sealed partial class BridgeTools
 
     private static JsonObject HousingNode(WorldHousing house) => new()
     {
-        ["territory"] = Hex(house.Territory),
+        ["territory"] = Hex(house.Interior),
         ["invertedBrightness"] = house.InvertedBrightness,
         ["brightnessCurrent"] = Finite(house.BrightnessCurrent),
         ["brightnessTarget"] = Finite(house.BrightnessTarget),

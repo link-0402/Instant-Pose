@@ -57,6 +57,18 @@ internal static class WorldSectionScenarios
 
         public WorldWeather? ReadWeather() => new WorldWeather(2, 0.5f);
 
+        public byte? ReadCurrentWeather() => 2;
+
+        public void WriteActiveWeather(byte id) => Log.Add($"weather {id}");
+
+        public byte[] ReadZoneWeathers() => [2, 3];
+
+        public WorldHousing? ReadHousing() => null;
+
+        public void WriteBrightness(float target) => Log.Add($"brightness {target}");
+
+        public void WriteSsao(bool on) => Log.Add($"ssao {on}");
+
         public WorldWeatherPick? ReadWeatherPick() => null;
 
         public void WriteWeatherPick(WorldWeatherPick pick) => Log.Add("pick");
@@ -387,8 +399,8 @@ internal static class WorldSectionScenarios
         g.Locks.SetWeather(3);
         g.Edits.SwitchOn(WorldParts.Sky | WorldParts.Fog);
         var all = g.Locks.ReleaseAll("test");
-        Assertions.Check(all.Written == (WorldParts.Sky | WorldParts.Fog) && all.LetGo == WorldParts.Weather && g.Edits.On == WorldParts.None && g.Plan == WorldPlan.None,
-            "release all world: the sections written back and off, the weather let go");
+        Assertions.Check(all.Written == (WorldParts.Sky | WorldParts.Fog | WorldParts.Weather) && all.LetGo == WorldParts.None && g.Edits.On == WorldParts.None
+            && g.Plan == WorldPlan.None && g.Writes.Contains("weather 2"), "release all world: the sections written back and off, the zone's weather written back");
     }
 
     static void Refusals()

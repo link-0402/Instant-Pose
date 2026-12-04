@@ -6,8 +6,8 @@ namespace InstantPose.Game;
 /// <summary>
 /// The parts of the world a P6 feature may change, one bit each, for the touched set (<see cref="WorldBaseline"/>) and the override mask
 /// (<see cref="WorldPlan"/>). The environment state's sections are Ktisis's (<c>Scene/Modules/EnvModule.cs</c>, <c>EnvOverride</c>): the sky id
-/// alone is <see cref="Sky"/> (Brio's Sky flag also holds the fog's sun visibility). P6.4a adds housing and P6.4b festivals, each with its
-/// restore (p6-map section 5).
+/// alone is <see cref="Sky"/> (Brio's Sky flag also holds the fog's sun visibility). P6.4a adds the house's brightness and SSAO, P6.4b
+/// festivals, each with its restore (p6-map section 5).
 /// </summary>
 [Flags]
 internal enum WorldParts
@@ -27,8 +27,13 @@ internal enum WorldParts
     Wind = 1 << 9,
     /// <summary>The water update, skipped by its hook; nothing is written.</summary>
     Water = 1 << 10,
+    /// <summary>The house's runtime brightness (<c>IndoorTerritory.BrightnessTarget</c>, with its transition speed and flag), never the saved one.</summary>
+    Brightness = 1 << 11,
+    /// <summary>The house's runtime SSAO (<c>IndoorTerritory.SSAOEnable</c>), set through the game's function, never the saved one.</summary>
+    Ssao = 1 << 12,
     Sections = Sky | Lighting | Stars | Fog | Clouds | Rain | Dust | Wind,
-    All = (1 << 11) - 1,
+    Housing = Brightness | Ssao,
+    All = (1 << 13) - 1,
 }
 
 /// <summary>The environment state's lighting section (+0x20). Brio and Ktisis agree on every offset; the unnamed floats stay unnamed (p6-map decision 3).</summary>
@@ -195,7 +200,8 @@ internal static class EnvSections
 /// <summary>
 /// What the world hooks' detours follow, swapped whole (<c>WorldHooks.Apply</c>): the sections overridden with their values, the weather held,
 /// the water frozen, the Bridge's probe, which turns the state copy, update and water hooks on with nothing changed (p6-map open check 1), and
-/// the time held (<see cref="WorldLocks"/>, P6.2), the sections and their values (<see cref="WorldSectionEdits"/>, P6.3). P6.4a fills the rest.
+/// the time held (<see cref="WorldLocks"/>, P6.2), the sections and their values (<see cref="WorldSectionEdits"/>, P6.3) and the water frozen
+/// (<see cref="WorldWaterHousing"/>, P6.4a). The house's brightness and SSAO need no hook, so they aren't in the plan.
 /// </summary>
 internal sealed record WorldPlan(WorldParts Sections, EnvLayout Values, byte? Weather, bool WaterFrozen, bool Probe)
 {

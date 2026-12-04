@@ -64,6 +64,21 @@ internal static class WorldRestoreScenarios
 
         public WorldWeather? ReadWeather() => Weather;
 
+        /// <summary>The zone's weather now, which differs from the one shown at the touch.</summary>
+        public byte? CurrentWeather = 3;
+
+        public byte? ReadCurrentWeather() => CurrentWeather;
+
+        public void WriteActiveWeather(byte id) => Log.Add($"weather {id}");
+
+        public byte[] ReadZoneWeathers() => [2, 3];
+
+        public WorldHousing? ReadHousing() => null;
+
+        public void WriteBrightness(float target) => Log.Add($"brightness {target}");
+
+        public void WriteSsao(bool on) => Log.Add($"ssao {on}");
+
         public WorldWeatherPick? ReadWeatherPick() => null;
 
         public void WriteWeatherPick(WorldWeatherPick pick) => Log.Add($"pick {pick}");
@@ -267,11 +282,11 @@ internal static class WorldRestoreScenarios
         game.State = Layout(40);
         // Still in GPose, as the Bridge's restore_check runs the exit path.
         var result = baseline.Restore(WorldExit.GPoseEnded, "restore_check");
-        Assertions.Check(game.Log.SequenceEqual(["let go", "time 900 False", $"sections {WorldParts.Fog}"]),
-            "order: the hooks let go, then the time, then the sections, one write each");
+        Assertions.Check(game.Log.SequenceEqual(["let go", "time 900 False", "weather 3", $"sections {WorldParts.Fog}"]),
+            "order: the hooks let go, then the time, then the zone's weather, then the sections, one write each");
         Assertions.Check(game.Time == new WorldTime(900, false), "order: the override and its flag back as found");
         Assertions.Check(Sections(game.State!.Value, WorldParts.Fog, Layout(1), Layout(40)), "order: the fog back, the untouched sections as they are");
-        Assertions.Check(result == new WorldRestore(WorldParts.Time | WorldParts.Fog, WorldParts.Weather | WorldParts.Water, WorldParts.None),
+        Assertions.Check(result == new WorldRestore(WorldParts.Time | WorldParts.Weather | WorldParts.Fog, WorldParts.Water, WorldParts.None),
             "order: written, let go and dropped named");
         Assertions.Check(baseline.Touched == WorldParts.None && baseline.Time == null && baseline.Weather == null && baseline.SectionTerritory == 0,
             "order: the baseline is empty after");
