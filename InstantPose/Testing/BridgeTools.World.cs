@@ -5,9 +5,10 @@ using InstantPose.Game;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The world tool (P6.1, P6.2): the environment's time, weather, sections, housing and festivals as the game holds them, the time and weather
-/// locks, the world plan the hooks follow, the baseline (touched parts and their values as found), each world hook and signature scan with
-/// where it lands (p6-map open check 1); time and weather set, lock and release through <see cref="WorldLocks"/>, as the World tab does; probe
+/// The world tool (P6.1 to P6.3): the environment's time, weather, sections, housing and festivals as the game holds them, the time and weather
+/// locks, the section switches, the world plan the hooks follow, the baseline (touched parts and their values as found), each world hook and
+/// signature scan with where it lands (p6-map open check 1); time and weather set, lock and release through <see cref="WorldLocks"/> and the
+/// sections switched, set and released through <see cref="WorldSectionEdits"/>, as the World tab does; a compact reply for long runs; probe
 /// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
 /// exit path GPose end runs, and reads again.
 /// </summary>
@@ -21,18 +22,20 @@ internal sealed partial class BridgeTools
         switch (action)
         {
             case "get":
-                return OnFramework(() => WorldNode(scans, null));
+                return OnFramework(() => WorldReply(arguments, scans, null, false));
             case "probe":
                 return WorldProbe(arguments, scans);
             case "time":
-                return OnFramework(() => WorldNode(scans, TimeAction(arguments)));
+                return OnFramework(() => WorldReply(arguments, scans, TimeAction(arguments), false));
             case "weather":
-                return OnFramework(() => WorldNode(scans, WeatherAction(arguments)));
+                return OnFramework(() => WorldReply(arguments, scans, WeatherAction(arguments), false));
+            case "section":
+                return OnFramework(() => WorldReply(arguments, scans, SectionAction(arguments), true));
             case "release_all":
                 return OnFramework(() =>
                 {
                     var result = session.WorldLocks.ReleaseAll("instantpose_world release_all");
-                    return WorldNode(scans, $"Released all world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}.");
+                    return WorldReply(arguments, scans, $"Released all world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}.", false);
                 });
             case "restore_check":
                 return OnFramework(() =>
@@ -40,7 +43,7 @@ internal sealed partial class BridgeTools
                     var before = WorldRestorable();
                     var result = session.RestoreWorld(WorldExit.GPoseEnded, "restore_check");
                     var after = WorldRestorable();
-                    var node = WorldNode(scans, "Ran the world's exit path.");
+                    var node = WorldReply(arguments, scans, "Ran the world's exit path.", false);
                     node["restoreCheck"] = new JsonObject
                     {
                         ["written"] = PartsNode(result.Written),
@@ -54,8 +57,147 @@ internal sealed partial class BridgeTools
                     return (JsonNode)node;
                 });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, time, weather, release_all, probe or restore_check.");
+                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, release_all, probe or restore_check.");
         }
+    }
+
+    /// <summary>The reply: the whole world (<see cref="WorldNode"/>), or with compact the short one (<see cref="WorldCompactNode"/>), the default of section. Framework thread.</summary>
+    private JsonObject WorldReply(JsonObject arguments, IReadOnlyList<WorldScan> scans, string? message, bool compactByDefault)
+    {
+        var compact = arguments["compact"] is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : compactByDefault;
+        // A section named for get (or by the section action) has its game values in the reply even while it is off.
+        var named = String(arguments, "section") is { } name ? EnvFields.Parse(name) ?? WorldParts.None : WorldParts.None;
+        if (string.Equals(String(arguments, "section"), "all", StringComparison.OrdinalIgnoreCase))
+            named = WorldParts.Sections;
+        if (compact)
+            return WorldCompactNode(message, named);
+        var node = WorldNode(scans, message);
+        node["sectionEdits"] = SectionEditsNode(named);
+        return node;
+    }
+
+    /// <summary>
+    /// section: on (switch the section, or all, on with its values as found; values then set as by set), set (values: {field: number or
+    /// [numbers]} into a section that is on; every value checked before any is set), off or release (out of the plan, then the game's latest
+    /// values written back). Framework thread.
+    /// </summary>
+    private string SectionAction(JsonObject arguments)
+    {
+        var edits = session.WorldSections;
+        var name = String(arguments, "section") ?? throw new ArgumentException("section: give section, one of sky, lighting, stars, fog, clouds, rain, dust, wind, or all.");
+        var all = string.Equals(name, "all", StringComparison.OrdinalIgnoreCase);
+        var sections = all ? WorldParts.Sections : EnvFields.Parse(name) ?? throw new ArgumentException($"section: '{name}' isn't a section: sky, lighting, stars, fog, clouds, rain, dust, wind or all.");
+        var op = String(arguments, "op") ?? throw new ArgumentException("section: give op, on, set, off or release.");
+        switch (op)
+        {
+            case "on":
+            case "set":
+                var values = SectionValues(arguments, sections, all);
+                if (op == "set" && values.Count == 0)
+                    throw new ArgumentException("section set: give values, {field: number or [numbers]}.");
+                if (op == "on")
+                    Refuse(edits.SwitchOn(sections));
+                foreach (var (field, value) in values)
+                    Refuse(edits.Set(sections, field.Name, value));
+                return op == "on"
+                    ? $"{PartsText(sections)} on{(values.Count > 0 ? $", {values.Count} fields set" : string.Empty)}."
+                    : $"Set {values.Count} fields of {EnvFields.Name(sections)}.";
+            case "off":
+            case "release":
+                var result = edits.Release(sections, $"instantpose_world section {op}");
+                return result == default ? $"{PartsText(sections)} wasn't on." : $"{PartsText(sections)} released: put back {result.Written}, left {result.Dropped}.";
+            default:
+                throw new ArgumentException($"section: unknown op '{op}': on, set, off or release.");
+        }
+    }
+
+    /// <summary>The values argument, each field found and its numbers checked; a refusal names the first that fails.</summary>
+    private static List<(EnvField Field, float[] Value)> SectionValues(JsonObject arguments, WorldParts section, bool all)
+    {
+        var list = new List<(EnvField, float[])>();
+        if (arguments["values"] is not JsonObject values || values.Count == 0)
+            return list;
+        if (all)
+            throw new ArgumentException("section: values go to one section at a time.");
+        foreach (var (key, node) in values)
+        {
+            var field = EnvFields.Find(section, key)
+                ?? throw new ArgumentException($"{EnvFields.Name(section)} has no field '{key}': {string.Join(", ", EnvFields.Of(section).Select(f => f.Name))}.");
+            float[] value = node switch
+            {
+                JsonValue one when one.TryGetValue<double>(out var number) => [(float)number],
+                JsonArray many when many.All(item => item is JsonValue v && v.TryGetValue<double>(out _)) => [.. many.Select(item => (float)item!.GetValue<double>())],
+                _ => throw new ArgumentException($"{key}: give a number or an array of numbers."),
+            };
+            Refuse(field.Refusal(value));
+            list.Add((field, value));
+        }
+        return list;
+    }
+
+    private static string PartsText(WorldParts sections) => sections == WorldParts.Sections ? "every section" : string.Join(", ", EnvFields.Sections.Where(s => (sections & s) != 0).Select(EnvFields.Name));
+
+    /// <summary>
+    /// The short reply: the message, GPose, the zone, the locks, the plan's sections with the state copy hook's state and its writes, the
+    /// baseline's touched parts, and <see cref="SectionEditsNode"/>. Framework thread.
+    /// </summary>
+    private JsonObject WorldCompactNode(string? message, WorldParts named)
+    {
+        var hooks = session.WorldHooks;
+        var locks = session.WorldLocks;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["gposing"] = session.GPose.IsGPosing,
+            ["territory"] = session.WorldState.Territory,
+            ["timeLocked"] = locks.TimeLocked,
+            ["heldTime"] = locks.HeldTime,
+            ["weatherLocked"] = locks.WeatherLocked,
+            ["heldWeather"] = locks.HeldWeather,
+            ["touched"] = PartsNode(session.WorldBaseline.Touched),
+            ["copyHook"] = hooks.CopyHook.State.ToString(),
+            ["copyOn"] = hooks.CopyOn,
+            ["copyWrites"] = hooks.CopyCalls.Writes,
+            ["sectionEdits"] = SectionEditsNode(named),
+        };
+    }
+
+    /// <summary>
+    /// The section switches: on (the sections switched on), and per section that is on or named: on, plan (the values it holds, null while
+    /// off), found (the values that go back on release: the baseline's, the game's latest copy; null while untouched) and game (the state's
+    /// now: after a frame, the plan's while on), named fields only. Framework thread.
+    /// </summary>
+    private JsonObject SectionEditsNode(WorldParts named)
+    {
+        var edits = session.WorldSections;
+        var baseline = session.WorldBaseline;
+        var on = edits.On;
+        var game = session.WorldState.ReadSections();
+        var node = new JsonObject { ["on"] = new JsonArray([.. EnvFields.Sections.Where(s => (on & s) != 0).Select(s => (JsonNode)EnvFields.Name(s))]) };
+        foreach (var section in EnvFields.Sections.Where(s => ((on | named) & s) != 0))
+        {
+            node[EnvFields.Name(section)] = new JsonObject
+            {
+                ["on"] = (on & section) != 0,
+                ["plan"] = (on & section) != 0 ? SectionFieldsNode(edits.Values, section) : null,
+                ["found"] = (baseline.Touched & section) != 0 ? SectionFieldsNode(baseline.Sections, section) : null,
+                ["game"] = game is { } state ? SectionFieldsNode(state, section) : null,
+            };
+        }
+        return node;
+    }
+
+    /// <summary>A section's named fields (<see cref="EnvFields"/>): a number each, or an array for a colour; a texture id as a whole number.</summary>
+    private static JsonObject SectionFieldsNode(in EnvLayout state, WorldParts section)
+    {
+        var node = new JsonObject();
+        foreach (var field in EnvFields.Of(section))
+        {
+            var value = field.Read(state);
+            node[field.Name] = field.Kind == EnvFieldKind.Texture ? (uint)value[0]
+                : value.Length == 1 ? Finite(value[0]) : new JsonArray([.. value.Select(Finite)]);
+        }
+        return node;
     }
 
     /// <summary>time: lock (at the time shown), set (eorzeaTime, or minute and day, each keeping the rest) or release. Framework thread.</summary>
@@ -185,7 +327,7 @@ internal sealed partial class BridgeTools
             var now = WorldHookCounts();
             var copy = hooks.CopyCalls;
             var other = hooks.OtherCalls;
-            var node = WorldNode(scans, $"Probed the world hooks for {frames} frames.");
+            var node = WorldReply(arguments, scans, $"Probed the world hooks for {frames} frames.", false);
             node["probe"] = new JsonObject
             {
                 ["frames"] = frames,
@@ -323,7 +465,11 @@ internal sealed partial class BridgeTools
                     ? new JsonObject { ["weatherOverride"] = pick.WeatherOverride, ["individualWeatherId"] = pick.IndividualWeatherId, ["individualFlag"] = pick.IndividualFlag }
                     : null,
                 ["sectionTerritory"] = baseline.SectionTerritory == 0 ? null : baseline.SectionTerritory,
-                ["sections"] = (baseline.Touched & WorldParts.Sections) != 0 ? SectionsNode(baseline.Sections) : null,
+                // Only the touched sections, by their named fields: an untouched one holds nothing.
+                ["sections"] = (baseline.Touched & WorldParts.Sections) != 0
+                    ? new JsonObject(EnvFields.Sections.Where(s => (baseline.Touched & s) != 0)
+                        .Select(s => new KeyValuePair<string, JsonNode?>(EnvFields.Name(s), SectionFieldsNode(baseline.Sections, s))))
+                    : null,
             },
             // The state copy's calls by destination (open check 1: two callers), counted only while the hook is on.
             ["copy"] = new JsonObject

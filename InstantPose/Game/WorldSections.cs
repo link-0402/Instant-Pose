@@ -195,7 +195,7 @@ internal static class EnvSections
 /// <summary>
 /// What the world hooks' detours follow, swapped whole (<c>WorldHooks.Apply</c>): the sections overridden with their values, the weather held,
 /// the water frozen, the Bridge's probe, which turns the state copy, update and water hooks on with nothing changed (p6-map open check 1), and
-/// the time held (<see cref="WorldLocks"/>, P6.2). P6.3 to P6.4a fill the rest.
+/// the time held (<see cref="WorldLocks"/>, P6.2), the sections and their values (<see cref="WorldSectionEdits"/>, P6.3). P6.4a fills the rest.
 /// </summary>
 internal sealed record WorldPlan(WorldParts Sections, EnvLayout Values, byte? Weather, bool WaterFrozen, bool Probe)
 {

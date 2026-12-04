@@ -20,7 +20,7 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
 /// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Props tab the props (<see cref="PropPanel"/>),
-/// the Camera tab the GPose camera (<see cref="CameraPanel"/>), the World tab the time and weather (<see cref="WorldPanel"/>). The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
+/// the Camera tab the GPose camera (<see cref="CameraPanel"/>), the World tab the time, the weather and the environment sections (<see cref="WorldPanel"/>). The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {

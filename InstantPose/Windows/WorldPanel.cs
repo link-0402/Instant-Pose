@@ -9,18 +9,22 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab (P6.2; the environment sections come in P6.3): Release all world on top, then the time and the weather, each with its lock,
+/// The World tab (P6.2, P6.3): Release all world on top, then the time and the weather, each with its lock,
 /// its value and its release (<see cref="WorldLocks"/>). The time is Brio's time widget (<c>UI/Widgets/World/TimeWeatherWidget.cs</c>,
 /// GPL-3.0): the Eorzea time of day to the minute and the day of the month, here keeping the month and year (<see cref="EorzeaClock"/>), and a
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
 /// weathers with their icons, and Brio's id field for any other row of the Weather sheet; a pick locks the weather. The values are the game's,
-/// read every frame, so the game's own time and the zone's weather show while unlocked. Everything goes back when GPose ends, on a zone change
-/// and on logout.
+/// read every frame, so the game's own time and the zone's weather show while unlocked. Below them the environment sections
+/// (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with its switch
+/// (the editing is off until it is on, and on takes the section's values as they are), its fields from <see cref="EnvFields"/> (colours as
+/// colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>) and its release. While a section is off its fields
+/// show the game's values; on, the values it holds. Everything goes back when GPose ends, on a zone change and on logout.
 /// </summary>
 internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape)
 {
     private const string ReleasedHere = "released in the World tab";
 
+    private readonly EnvTexturePicker picker = new(textures, closeOnEscape);
     private string? problem;
     // The id field's value while typed; set on Enter.
     private int weatherId;
@@ -30,11 +34,11 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     {
         if (!session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.CloudSun, "Not in GPose", "Enter GPose to set the time and weather. They go back as they were when GPose ends.");
+            Ui.EmptyState(FontAwesomeIcon.CloudSun, "Not in GPose", "Enter GPose to set the time, the weather and the environment. They go back as they were when GPose ends.");
             return;
         }
         var locks = session.WorldLocks;
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release all world", "Puts back everything set here: the game's own time comes back and the zone picks its own weather.",
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release all world", "Puts back everything set here: the game's own time comes back, the zone picks its own weather and every environment section is switched off.",
                 enabled: session.WorldBaseline.Touched != WorldParts.None))
         {
             locks.ReleaseAll(ReleasedHere);
@@ -45,6 +49,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             Ui.Banner("world-problem", Severity.Warning, problem);
         DrawTime(session, locks);
         DrawWeather(session, locks);
+        DrawSections(session);
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)
@@ -145,6 +150,93 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
 
     private static string Name(PoseSession session, byte id) =>
         id == 0 ? "No weather" : session.WeatherSheet.Find(id) is { } entry ? $"{entry.Name} ({id})" : $"Weather {id}";
+
+    /// <summary>The environment sections, each folded under its own header.</summary>
+    private void DrawSections(PoseSession session)
+    {
+        var edits = session.WorldSections;
+        var on = edits.On;
+        Ui.SectionHeader("Environment", on == WorldParts.None ? "The game's" : $"{EnvFields.Sections.Count(section => (on & section) != 0)} on");
+        Ui.HintWrapped("Switch a section on to hold its values as they are now and change them; off gives the game's own back.");
+        if (session.WorldState.ReadSections() is not { } live)
+        {
+            Ui.Hint("The environment state can't be read.");
+            return;
+        }
+        if (session.WorldHooks.CopyHook.State == HookState.Unavailable)
+            Ui.Banner("world-copy-hook", Severity.Warning, $"The environment state copy hook is unavailable ({session.WorldHooks.CopyHook.Reason}): a section switched on doesn't hold.");
+        var held = edits.Values;
+        foreach (var section in EnvFields.Sections)
+            DrawSection(session, edits, section, live, held);
+    }
+
+    /// <summary>Ktisis's editor for one section: its switch and release, then its fields, off until the switch is on.</summary>
+    private void DrawSection(PoseSession session, WorldSectionEdits edits, WorldParts section, EnvLayout live, EnvLayout held)
+    {
+        var name = EnvFields.Name(section);
+        var on = edits.IsOn(section);
+        if (!ImGui.CollapsingHeader($"{EnvFields.Title(section)}{(on ? " (on)" : string.Empty)}###world-section-{name}"))
+            return;
+        ImGui.PushID($"world-section-{name}");
+        var enabled = on;
+        if (ImGui.Checkbox("Override", ref enabled))
+            problem = enabled ? edits.SwitchOn(section) : Released(edits.Release(section, ReleasedHere));
+        Ui.Tooltip(on ? "On: the values below hold. Click to give the game's own back." : "Click to hold this section's values as they are now and change them.");
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release", "Switches the section off: the game's own values come back.", enabled: on))
+            problem = Released(edits.Release(section, ReleasedHere));
+        var shown = on ? held : live;
+        using (Ui.Disabled(!on))
+        {
+            foreach (var field in EnvFields.Of(section))
+                DrawField(session, edits, field, shown, on);
+        }
+        ImGui.PopID();
+    }
+
+    /// <summary>One field: a colour picker, a slider (Ctrl+click types a value past its range) or a texture; a change goes to the section's held values.</summary>
+    private void DrawField(PoseSession session, WorldSectionEdits edits, EnvField field, in EnvLayout shown, bool on)
+    {
+        var value = field.Read(shown);
+        Ui.Label(field.Label, field.Help);
+        ImGui.SetNextItemWidth(-1);
+        var id = $"##{field.Name}";
+        var changed = false;
+        switch (field.Kind)
+        {
+            case EnvFieldKind.Color3:
+                var rgb = new Vector3(value[0], value[1], value[2]);
+                if (ImGui.ColorEdit3(id, ref rgb, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr))
+                {
+                    value = [rgb.X, rgb.Y, rgb.Z];
+                    changed = true;
+                }
+                break;
+            case EnvFieldKind.Color4:
+                var rgba = new Vector4(value[0], value[1], value[2], value[3]);
+                if (ImGui.ColorEdit4(id, ref rgba, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr | ImGuiColorEditFlags.AlphaBar))
+                {
+                    value = [rgba.X, rgba.Y, rgba.Z, rgba.W];
+                    changed = true;
+                }
+                break;
+            case EnvFieldKind.Texture:
+                if (picker.Draw(field.Name, field.Textures!.Value, (uint)value[0], on, session.GameFileExists) is { } picked)
+                {
+                    value = [picked];
+                    changed = true;
+                }
+                break;
+            case EnvFieldKind.Angle:
+                changed = ImGui.SliderFloat(id, ref value[0], field.Min, field.Max, "%.1f°");
+                break;
+            default:
+                changed = ImGui.SliderFloat(id, ref value[0], field.Min, field.Max, "%.3f");
+                break;
+        }
+        if (changed && on)
+            problem = edits.Set(field.Section, field.Name, value);
+    }
 
     /// <summary>A release's problem: one part that couldn't be written back, else none.</summary>
     private static string? Released(WorldRestore result) =>

@@ -270,6 +270,12 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   minute or day change keeps the month and year (Brio's rebuild drops them). `Game/World/EnvironmentService.cs` (`UpdateWeathersForCurrentTerritory`,
   lines 163 to 194): the zone's weathers with zeros skipped and each once, here read at ClientStructs' `WeatherIds` (+0x30) rather than +0x2C
   and kept in the scene's order. In `InstantPose/Game/EorzeaClock.cs`, `InstantPose/Game/WorldLocks.cs` and `InstantPose/Windows/WorldPanel.cs`.
+- `UI/Widgets/World/SkyEditorWidget.cs` and `UI/Widgets/World/EnvironmentEditorWidget.cs`: the environment sections' slider ranges where
+  they differ from Ktisis's (fog thickness and opacity, mapped by offset since Brio names the fog's fields differently), and a reset per
+  section; `UI/Controls/Selectors/TextureSelector.cs`: the sky, cloud, cloud side and particle texture paths by id with the particle id
+  taken as signed, and the highest id listed per kind. Here a section is switched on explicitly (Ktisis's design, below) rather than by any
+  edit, the sun's visibility belongs to the fog rather than the sky, and the wind keeps Ktisis's ranges. In `InstantPose/Game/EnvFields.cs`,
+  `InstantPose/Windows/EnvTexturePicker.cs` and `InstantPose/Windows/WorldPanel.cs`.
 
 # Anamnesis
 
@@ -393,6 +399,15 @@ Paths are relative to its `Ktisis/` folder.
   its number. Here time and weather have a lock each, the time lock is the game's own override rather than a per-frame write, and Ktisis's day
   formula (`Interface/Widgets/Environment/DayTimeControls.cs`) is not used. In `InstantPose/Game/WorldLocks.cs`,
   `InstantPose/Game/WeatherCatalog.cs` and `InstantPose/Windows/WorldPanel.cs`.
+- `Interface/Components/Environment/Editors/EditorBase.cs`, `SkyEditor.cs`, `LightingEditor.cs`, `StarsEditor.cs`, `FogEditor.cs`,
+  `RainEditor.cs`, `WindEditor.cs` and `ParticlesEditor.cs`, with `Scene/Modules/EnvModule.cs` (`EnvOverride`, `ApplyState`): an enable switch per
+  section whose editor stays off until it is on, the fields of each section in its order, their slider ranges (the wind's direction and
+  angle in degrees and its speed from 0 to 1.5) and the snow texture for particle id 1. Here switching a section on takes its values as
+  found into Instant Pose's plan, which the state copy hook writes over the game's copy only for the environment manager's own state; the
+  game's fresh values are kept and written back when the section is switched off; the unnamed fields are not shown. `Interface/Components/Environment/SetTextureSelect.cs`:
+  the texture button with its six-wide popup grid and the staggered loading, here five more each frame over only the textures that exist.
+  In `InstantPose/Game/EnvFields.cs`, `InstantPose/Game/WorldSectionEdits.cs`, `InstantPose/Windows/EnvTexturePicker.cs` and
+  `InstantPose/Windows/WorldPanel.cs`.
 
 # Instant Edit
 
