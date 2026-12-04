@@ -258,6 +258,12 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   N and M keys, the delays) are not adopted. In `InstantPose/Game/CutsceneFile.cs`, `InstantPose/Game/CutscenePlayer.cs`,
   `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs`, `InstantPose/Windows/CutsceneKeys.cs`,
   `InstantPose/Windows/Hotkeys.cs`, `InstantPose/Windows/CameraPanel.cs`, `InstantPose/Configuration.cs` and `InstantPose/Plugin.cs`.
+- `Game/World/BrioEnvManager.cs` (`EnvState` and its section structs, lines 23 to 122): the environment state's sections at the offsets it
+  shares with Ktisis's (below), in `InstantPose/Game/WorldSections.cs`. `Game/World/EnvironmentService.cs` (lines 111, 114 and 122),
+  `Game/World/TimeService.cs` (line 97) and `Game/World/WorldRenderingService.cs` (line 42): the state copy, territory weather, Eorzea time,
+  water and "environment part" signatures, scanned for the Bridge's report and not hooked; `EnvironmentService.cs` (`OnTerritoryChanged`) and
+  `TimeService.cs` (`OnLogout`, `OnTerritoryChanged`): dropping the world's changes on a zone change and on logout, here putting them back.
+  In `InstantPose/Game/WorldHooks.cs` and `InstantPose/Game/PoseSession.cs`.
 
 # Anamnesis
 
@@ -366,6 +372,13 @@ Paths are relative to its `Ktisis/` folder.
   scene data as its orbit target by actor, its fixed position relative to an actor, its angle and distance, flags, name and active state
   (design only). Here the record keeps the orbit target as you or by the name the Actors list shows rather than an object index, and the
   setup, view and free camera of Instant Pose's cameras, in `InstantPose/Game/CameraRecord.cs`.
+- `Structs/Env/EnvState.cs` and `Structs/Env/Weather/*.cs`: the environment state's sections (sky id, lighting, stars, fog, clouds, rain,
+  dust, wind) with their offsets and names, in `InstantPose/Game/WorldSections.cs`. `Scene/Modules/EnvModule.cs` (`EnvOverride` and the
+  hooks, lines 16 to 29 and 99 to 147): an override flag per section, and the environment state copy, environment manager update and water
+  update hooks with their signatures and argument lists, here made off and turned on only while a feature needs one, the copy's override
+  applied only to the environment manager's own state on the framework thread with the game's fresh values kept for the restore, and the
+  weather written only into that manager; its Eorzea time signature and `Services/Data/HousingDataService.cs`'s SSAO signature (line 113)
+  are scanned for the Bridge's report only. In `InstantPose/Game/WorldSections.cs` and `InstantPose/Game/WorldHooks.cs`.
 
 # Instant Edit
 

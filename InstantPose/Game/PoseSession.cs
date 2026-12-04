@@ -8,8 +8,9 @@ namespace InstantPose.Game;
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
-/// baseline, hooks, properties, camera list and cutscene player, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
-/// ends and on dispose, first, a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water) baseline and hooks, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
+/// ends and on dispose, first, a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
+/// then the world's hooks are let go and the parts a world feature changed put back; a zone change and logout put the world back too. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -17,6 +18,7 @@ namespace InstantPose.Game;
 internal sealed class PoseSession : IDisposable
 {
     private readonly IFramework framework;
+    private readonly IClientState clientState;
     private readonly IPluginLog log;
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
 
@@ -24,6 +26,7 @@ internal sealed class PoseSession : IDisposable
         IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, Func<int> cameraUndoSize, IPluginLog log)
     {
         this.framework = framework;
+        this.clientState = clientState;
         this.log = log;
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
         History = new PoseHistory(Transforms);
@@ -61,12 +64,17 @@ internal sealed class PoseSession : IDisposable
             Cameras = new CameraList(CameraControl, cameraUndoSize);
             Cutscene = new CutscenePlayer(CameraControl);
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
+            WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), message => log.Warning(message));
+            WorldHooks = new WorldHooks(hooks, WorldBaseline, log);
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
-                CameraHooks.OrbitHook];
+                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
+            clientState.TerritoryChanged += OnTerritoryChanged;
+            clientState.Logout += OnLogout;
             log.Information($"Pose session started; {(GPose.IsGPosing ? "in GPose" : "not in GPose")}.");
             if (GPose.IsGPosing)
                 Tracker.Walk("walk at plugin start");
@@ -179,6 +187,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The .xcp cutscene camera's player, stepped every tick in GPose and stopped when GPose ends. Framework thread only.</summary>
     public CutscenePlayer Cutscene { get; } = null!;
 
+    /// <summary>The world's environment, time, weather, housing and festival fields, read and written. Framework thread only.</summary>
+    public WorldState WorldState { get; } = new();
+
+    /// <summary>The world parts a feature changed and their values as found, put back on GPose end, unload, zone change and logout. Framework thread only.</summary>
+    public WorldBaseline WorldBaseline { get; } = null!;
+
+    /// <summary>The world hooks (state copy, environment update, water), each on only while the world plan needs it, and the signature scans for the report.</summary>
+    public WorldHooks WorldHooks { get; } = null!;
+
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
 
@@ -257,6 +274,7 @@ internal sealed class PoseSession : IDisposable
         Cameras.Clear();
         CameraControl.Clear();
         RestoreCamera("GPose ended");
+        RestoreWorld(WorldExit.GPoseEnded, "GPose ended");
         Models.RestoreAll();
         // While the actors are still tracked: the statuses we added come off the ones still there.
         RemoveStatuses("GPose ended");
@@ -273,6 +291,37 @@ internal sealed class PoseSession : IDisposable
     {
         if (CameraBaseline.Restore(reason) is var fields and not CameraFields.None)
             log.Information($"Put the camera's {fields} back: {reason}.");
+    }
+
+    /// <summary>
+    /// The world's exit path: the world hooks let go, then the parts a world feature changed put back as the restore table says for
+    /// <paramref name="exit"/> (<see cref="WorldBaseline.Restore"/>). The Bridge's restore_check runs it too. Framework thread.
+    /// </summary>
+    public WorldRestore RestoreWorld(WorldExit exit, string reason)
+    {
+        var result = WorldBaseline.Restore(exit, reason);
+        if (result != default)
+            log.Information($"The world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}: {reason}.");
+        return result;
+    }
+
+    // Brio drops its time and weather locks on both (TimeService.cs:100-113, EnvironmentService.cs:129, 146-150). P6 changes the world only in
+    // GPose, so GPose end, which GPoseService sees first, normally covers them; these are the fallback. RunOnFrameworkThread runs inline when
+    // the event already comes on the framework thread.
+    private void OnTerritoryChanged(uint territory) => framework.RunOnFrameworkThread(() => RestoreWorldSafe(WorldExit.ZoneChanged, $"the zone changed to {territory}"));
+
+    private void OnLogout(int type, int code) => framework.RunOnFrameworkThread(() => RestoreWorldSafe(WorldExit.Logout, "logout"));
+
+    private void RestoreWorldSafe(WorldExit exit, string reason)
+    {
+        try
+        {
+            RestoreWorld(exit, reason);
+        }
+        catch (Exception error)
+        {
+            tickErrors.Fail(error, log);
+        }
     }
 
     private void DeleteSpawns(string reason)
@@ -349,6 +398,12 @@ internal sealed class PoseSession : IDisposable
         if (CameraBaseline != null)
             RestoreCamera("the plugin unloads");
         CameraHooks?.Dispose();
+        // Then the world: its hooks let go and what a world feature changed put back, before the hooks are disposed.
+        clientState.TerritoryChanged -= OnTerritoryChanged;
+        clientState.Logout -= OnLogout;
+        if (WorldBaseline != null)
+            RestoreWorld(WorldExit.Unload, "the plugin unloads");
+        WorldHooks?.Dispose();
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
         // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
         Models?.RestoreAll();

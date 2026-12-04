@@ -1,0 +1,154 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Environment;
+using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
+using CsFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
+
+namespace InstantPose.Game;
+
+/// <summary>
+/// The Eorzea clock as the game holds it (<c>ClientTime</c> at <c>Framework</c>+0x1770): the clock, the override pair, the unnamed pair at
+/// +0x20 and +0x28 that the time function reads the same way just before it (p6-map section 3), and <c>EnvManager.DayTimeSeconds</c>.
+/// </summary>
+internal readonly record struct WorldClock(long EorzeaTime, float Milliseconds, WorldTime Override, long UnnamedOverride, byte UnnamedFlag, float? DayTimeSeconds);
+
+/// <summary>
+/// The weather as the environment manager and the weather manager hold it: the weather shown with its transition, the weather manager's
+/// fields and <c>GetCurrentWeather()</c>, and the zone's weathers (<c>EnvScene.WeatherIds</c>, +0x30; Brio reads +0x2C), zeros left out.
+/// </summary>
+internal readonly record struct WorldWeatherState(WorldWeather Shown, float ActiveTransitionTime, float CurrentTransitionTime, float TransitionProgress,
+    byte ManagerWeatherId, byte WeatherOverride, byte IndividualWeatherId, byte Current, byte[] Zone);
+
+/// <summary>
+/// The house's runtime brightness and SSAO and the saved values (<c>IndoorTerritory</c>), read only: P6.4a writes the runtime fields, never the
+/// saved ones (p6-map section 5).
+/// </summary>
+internal readonly record struct WorldHousing(nint Territory, byte InvertedBrightness, float BrightnessCurrent, float BrightnessTarget,
+    float BrightnessTransitionSpeed, bool IsBrightnessTransitioning, bool SSAOEnable, byte SavedInvertedBrightness, bool SavedSSAOEnable);
+
+/// <summary>One festival slot (<c>GameMain.Festival</c>): its id and phase.</summary>
+internal readonly record struct WorldFestival(ushort Id, ushort Phase);
+
+/// <summary>The festivals: <c>GameMain</c>'s active and queued sets and the active layout's <c>FestivalStatus</c> (null without a layout).</summary>
+internal readonly record struct WorldFestivals(WorldFestival[] Active, WorldFestival[] Queued, uint? LayoutStatus);
+
+/// <summary>
+/// Reads and writes the world's state through ClientStructs' <c>EnvManager</c>, <c>ClientTime</c>, <c>WeatherManager</c>,
+/// <c>HousingManager</c>/<c>IndoorTerritory</c>, <c>GameMain</c> and <c>LayoutWorld</c>, and the environment sections through
+/// <see cref="EnvLayout"/>. Nothing here reaches the server: every field is the client's rendering or layout input. P6.1 writes only what the
+/// baseline puts back (the time override pair and the sections); the housing and festival reads are for the report. Framework thread only.
+/// </summary>
+internal sealed unsafe class WorldState : IWorldGame
+{
+    public uint Territory => GameMain.Instance()->CurrentTerritoryTypeId;
+
+    /// <summary>The environment manager's address, or 0 without one.</summary>
+    public static nint EnvManagerAddress() => (nint)EnvManager.Instance();
+
+    /// <summary><c>&amp;EnvManager.Instance()-&gt;EnvState</c>, the state copy's one destination the plan means; 0 without a manager.</summary>
+    public static nint EnvStateAddress()
+    {
+        var env = EnvManager.Instance();
+        return env == null ? 0 : (nint)(&env->EnvState);
+    }
+
+    /// <summary>The environment scene's address, or 0.</summary>
+    public static nint EnvSceneAddress()
+    {
+        var env = EnvManager.Instance();
+        return env == null ? 0 : (nint)env->EnvScene;
+    }
+
+    public WorldTime? ReadTime()
+    {
+        var framework = CsFramework.Instance();
+        if (framework == null)
+            return null;
+        ref var time = ref framework->ClientTime;
+        return new WorldTime(time.EorzeaTimeOverride, time.IsEorzeaTimeOverridden);
+    }
+
+    public void WriteTime(WorldTime value)
+    {
+        var framework = CsFramework.Instance();
+        if (framework == null)
+            return;
+        ref var time = ref framework->ClientTime;
+        time.EorzeaTimeOverride = value.Override;
+        time.IsEorzeaTimeOverridden = value.Overridden;
+    }
+
+    public WorldWeather? ReadWeather()
+    {
+        var env = EnvManager.Instance();
+        return env == null ? null : new WorldWeather(env->ActiveWeather, env->TransitionTime);
+    }
+
+    public EnvLayout? ReadSections()
+    {
+        var env = EnvManager.Instance();
+        return env == null ? null : *(EnvLayout*)&env->EnvState;
+    }
+
+    public void WriteSections(in EnvLayout values, WorldParts sections)
+    {
+        var env = EnvManager.Instance();
+        if (env == null)
+            return;
+        EnvSections.Copy(ref *(EnvLayout*)&env->EnvState, values, sections);
+    }
+
+    /// <summary>The clock; null without <c>Framework</c>.</summary>
+    public WorldClock? Clock()
+    {
+        var framework = CsFramework.Instance();
+        if (framework == null)
+            return null;
+        var time = &framework->ClientTime;
+        var env = EnvManager.Instance();
+        return new WorldClock(time->EorzeaTime, time->EorzeaTimeMilliseconds, new WorldTime(time->EorzeaTimeOverride, time->IsEorzeaTimeOverridden),
+            *(long*)((byte*)time + 0x20), *((byte*)time + 0x28), env == null ? null : env->DayTimeSeconds);
+    }
+
+    /// <summary>The weather; null without an environment manager.</summary>
+    public WorldWeatherState? Weather()
+    {
+        var env = EnvManager.Instance();
+        if (env == null)
+            return null;
+        var manager = WeatherManager.Instance();
+        var zone = new List<byte>();
+        if (env->EnvScene != null)
+            foreach (var id in env->EnvScene->WeatherIds)
+                if (id != 0)
+                    zone.Add(id);
+        return new WorldWeatherState(new WorldWeather(env->ActiveWeather, env->TransitionTime), env->ActiveTransitionTime, env->CurrentTransitionTime,
+            env->TransitionProgress, manager->WeatherId, manager->WeatherOverride, manager->IndividualWeatherId, manager->GetCurrentWeather(), [.. zone]);
+    }
+
+    /// <summary>The house's brightness and SSAO; null outside a house (no housing manager, not inside, or no indoor territory).</summary>
+    public WorldHousing? Housing()
+    {
+        var manager = HousingManager.Instance();
+        if (manager == null || !manager->IsInside() || manager->IndoorTerritory == null)
+            return null;
+        var house = manager->IndoorTerritory;
+        return new WorldHousing((nint)house, house->InvertedBrightness, house->BrightnessCurrent, house->BrightnessTarget,
+            house->BrightnessTransitionSpeed, house->IsBrightnessTransitioning, house->SSAOEnable, house->SavedInvertedBrightness, house->SavedSSAOEnable);
+    }
+
+    public WorldFestivals Festivals()
+    {
+        var main = GameMain.Instance();
+        var layout = LayoutWorld.Instance();
+        var active = layout != null ? layout->ActiveLayout : null;
+        return new WorldFestivals(Slots(main->ActiveFestivals), Slots(main->QueuedFestivals), active != null ? active->FestivalStatus : null);
+    }
+
+    private static WorldFestival[] Slots(Span<GameMain.Festival> festivals)
+    {
+        var slots = new WorldFestival[festivals.Length];
+        for (var i = 0; i < festivals.Length; i++)
+            slots[i] = new WorldFestival(festivals[i].Id, festivals[i].Phase);
+        return slots;
+    }
+}
