@@ -318,7 +318,8 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
-        // The game has taken its camera lights down by now: their baselines are dropped unwritten. Then the lights we made are destroyed.
+        // The game has taken its camera lights down by now: their baselines are dropped unwritten. The imported world lights are shown again
+        // (after a fresh walk), then the lights we made are destroyed.
         ExitLights("GPose ended");
         // A cutscene stops, the cameras are forgotten and the camera hooks let go first, then the camera's touched fields go back.
         Cutscene.Abort("GPose ended");
@@ -396,9 +397,10 @@ internal sealed class PoseSession : IDisposable
     {
         try
         {
-            var (restored, destroyed) = Lights.Exit();
-            if (restored > 0 || destroyed > 0)
-                log.Information($"Put back {restored} camera {(restored == 1 ? "light" : "lights")} and destroyed {destroyed} {(destroyed == 1 ? "light" : "lights")}: {reason}.");
+            var (restored, shown, destroyed) = Lights.Exit();
+            if (restored > 0 || shown > 0 || destroyed > 0)
+                log.Information($"Put back {restored} camera {(restored == 1 ? "light" : "lights")}, showed {shown} imported world {(shown == 1 ? "light" : "lights")} again "
+                    + $"and destroyed {destroyed} {(destroyed == 1 ? "light" : "lights")}: {reason}.");
         }
         catch (Exception error)
         {
@@ -487,7 +489,8 @@ internal sealed class PoseSession : IDisposable
         if (WorldBaseline != null && !framework.IsFrameworkUnloading)
             RestoreWorld(WorldExit.Unload, "the plugin unloads");
         WorldHooks?.Dispose();
-        // The lights the same way: the camera lights' changed fields back, then ours destroyed (a hot reload leaves none behind).
+        // The lights the same way: the camera lights' changed fields back, the imported world lights shown again, then ours destroyed (a hot
+        // reload leaves none behind).
         if (Lights != null && !framework.IsFrameworkUnloading)
             ExitLights("the plugin unloads");
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come

@@ -14,7 +14,8 @@ namespace InstantPose.Testing;
 /// ClientStructs' names, its virtual table check, <c>ObjectFlags</c>, visibility and parent (p6-map open check 9), and <c>GroupPoseModule</c>'s
 /// two flags, read only (open check 10); a light made, set, cloned, moved to the camera, turned off or on, deleted, a camera light set or turned
 /// off through the same <see cref="LightList"/> the Lights tab uses; probe reads a light's render values and visibility over some frames (open
-/// check 12).
+/// check 12). World lights (P6.6a): world walks the world (read only, open check 11), import copies one and hides it, and get reports each
+/// import with its original's state.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -118,8 +119,22 @@ internal sealed partial class BridgeTools
             }
             case "probe":
                 return LightProbe(arguments);
+            case "world":
+                return OnFramework(() => WorldLightsNode(arguments));
+            case "import":
+            {
+                var address = AddressArgument(arguments, "address");
+                if (address == 0)
+                    throw new ArgumentException("import: give address, a world light's as world gives it.");
+                var made = OnFramework(() =>
+                {
+                    var (light, why) = session.Lights.Import(address);
+                    return light ?? throw new ArgumentException(why);
+                });
+                return LightsChange(arguments, $"Made light {made.Id} ({made.Label}), a copy of the world light at {Hex(address)}, which is hidden.", made.Id, null);
+            }
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light or probe.");
+                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light, probe, world or import.");
         }
     }
 
@@ -151,6 +166,7 @@ internal sealed partial class BridgeTools
             ["message"] = message,
             ["gposing"] = session.GPose.IsGPosing,
             ["virtualTable"] = game.VirtualTable == 0 ? null : Hex(game.VirtualTable - game.ModuleBase),
+            ["virtualTableFromWalk"] = game.VirtualTableFromWalk,
             ["groupPose"] = GroupPoseNode(),
             ["lights"] = new JsonArray([.. session.Lights.Views.Select(view => (JsonNode)LightNode(view, full))]),
             ["cameraLights"] = new JsonArray([.. session.Lights.CameraViews.Select(view => (JsonNode)CameraLightNode(view, full))]),
@@ -183,9 +199,61 @@ internal sealed partial class BridgeTools
             ["hidden"] = view.Hidden,
             ["made"] = game.Made(view.Address),
             ["alive"] = game.Alive(view.Address),
+            ["imported"] = view.Imported,
+            ["import"] = view.Import is { } import ? ImportNode(import) : null,
         };
         Summarise(node, view.Address, full);
         return node;
+    }
+
+    /// <summary>An import: the original's address, its position recorded at import, whether it was visible then, the tick's re-hides, and the original as the game holds it now (null when the address fails the virtual table check).</summary>
+    private JsonObject ImportNode(LightImport import)
+    {
+        var now = session.LightGame.Read(import.Original);
+        return new JsonObject
+        {
+            ["original"] = Hex(import.Original),
+            ["position"] = Vector(import.Position),
+            ["wasVisible"] = import.WasVisible,
+            ["rehides"] = import.Rehides,
+            ["originalVisible"] = now?.Visible,
+            ["originalAtPosition"] = now is { } read ? read.Values.Position == import.Position : null,
+        };
+    }
+
+    /// <summary>
+    /// world: a fresh walk (GPose only; reads, though it may learn the light virtual table): the walk's counts and the lights found, nearest
+    /// the camera first, at most limit (default 50).
+    /// </summary>
+    private JsonObject WorldLightsNode(JsonObject arguments)
+    {
+        var limit = Math.Clamp(Int(arguments, "limit") ?? LightList.WorldListCap, 1, 5000);
+        var (lights, problem) = session.Lights.WalkWorld();
+        if (problem != null)
+            throw new ArgumentException(problem);
+        var walk = session.Lights.LastWalk ?? WorldWalk.Empty;
+        var game = session.LightGame;
+        return new JsonObject
+        {
+            ["virtualTable"] = game.VirtualTable == 0 ? null : Hex(game.VirtualTable - game.ModuleBase),
+            ["virtualTableFromWalk"] = game.VirtualTableFromWalk,
+            ["visited"] = walk.Visited,
+            ["lightsByVirtualTable"] = walk.Lights.Count,
+            ["skippedByType"] = walk.Skipped,
+            ["truncated"] = walk.Truncated,
+            ["bounds"] = new JsonObject { ["objects"] = LightGame.MaxWalkObjects, ["depth"] = LightGame.MaxWalkDepth },
+            ["count"] = lights.Count,
+            ["lights"] = new JsonArray([.. lights.Take(limit).Select(view => (JsonNode)new JsonObject
+            {
+                ["address"] = Hex(view.Address),
+                ["shape"] = ShapeName(view.Values.LightShape),
+                ["position"] = Vector(view.Values.Position),
+                ["distance"] = view.Distance is { } distance ? Finite(distance) : null,
+                ["range"] = Finite(view.Values.Range),
+                ["visible"] = view.Visible,
+                ["importedBy"] = session.Lights.ImportedBy(view.Address)?.Id,
+            })]),
+        };
     }
 
     private JsonObject CameraLightNode(CameraLightView view, bool full)

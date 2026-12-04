@@ -25,6 +25,9 @@ internal sealed class HookFactory(ISigScanner scanner, IGameInteropProvider inte
     /// <summary>The game module's base address, which hook and scan offsets are relative to.</summary>
     public nint ModuleBase => scanner.Module.BaseAddress;
 
+    /// <summary>The game module's size in memory: an address from <see cref="ModuleBase"/> up to this lies in the game's own image.</summary>
+    public int ModuleSize => scanner.Module.ModuleMemorySize;
+
     public Hook<T>? FromSignature<T>(HookStatus status, string signature, T detour) where T : Delegate
     {
         if (!scanner.TryScanText(signature, out var address))

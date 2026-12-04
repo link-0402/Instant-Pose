@@ -20,6 +20,9 @@ namespace InstantPose.Windows;
 /// <c>LightLifetimeCapability.MoveToCamera</c>). Every value is the game's, read each frame; a change writes that one field through
 /// <see cref="LightList"/>, once per frame it changes, as the World tab's sections do. Each row's reset puts the field back to a new light's
 /// value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the camera lights go back as found.
+/// Import world light (P6.6a, Ktisis's copy and hide, <c>Scene/Modules/Lights/LightModule.cs</c> <c>AddFromOverworld</c>, GPL-3.0, here from a
+/// list rather than its overlay markers): the zone's lights as a walk found them, on the button only, nearest the camera first, at most
+/// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes.
 /// </summary>
 internal sealed class LightPanel(Action closeOnEscape)
 {
@@ -97,7 +100,8 @@ internal sealed class LightPanel(Action closeOnEscape)
         if (problem != null)
             Ui.Banner("lights-problem", Severity.Warning, problem);
         if (session.LightGame.VirtualTable == 0)
-            Ui.HintWrapped("The camera lights show here once a light has been made: Instant Pose learns what a light looks like from the first it makes.");
+            Ui.HintWrapped("The camera lights show here once a light has been made or the world lights found: Instant Pose learns what a light looks like from those.");
+        DrawImport(lights);
 
         if (views.Count == 0 && cameras.Length == 0)
         {
@@ -124,9 +128,12 @@ internal sealed class LightPanel(Action closeOnEscape)
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
-            if (ImGui.Selectable($"{view.Label}{(view.Hidden ? " (off)" : string.Empty)}##light-row", picked == new Pick(view.Id, null)))
+            var imported = view.Imported ? view.Import != null ? " (imported)" : " (imported, original let go)" : string.Empty;
+            if (ImGui.Selectable($"{view.Label}{imported}{(view.Hidden ? " (off)" : string.Empty)}##light-row", picked == new Pick(view.Id, null)))
                 picked = new Pick(view.Id, null);
-            Ui.Tooltip("Click to edit it.");
+            Ui.Tooltip(!view.Imported ? "Click to edit it."
+                : view.Import != null ? "A copy of a world light, which stays hidden while this copy lives; deleting it shows the original again. Click to edit it."
+                : "A copy of a world light Instant Pose no longer follows (that light went or moved), so nothing here shows it again. Click to edit it.");
             ImGui.TableNextColumn();
             if (Ui.IconButton("visible", view.Hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, view.Hidden ? "Off. Click to turn it on." : "On. Click to turn it off; its values stay."))
                 problem = lights.SetVisible(view.Id, view.Hidden);
@@ -134,7 +141,7 @@ internal sealed class LightPanel(Action closeOnEscape)
             if (Ui.IconButton("clone", FontAwesomeIcon.Clone, "Clone: a new light with every value of this one, at its place and turn, turned on."))
                 Cloned(lights.Clone(view.Id));
             ImGui.SameLine();
-            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete it.", danger: true))
+            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, view.Import != null ? "Delete it; the world light it copies shows again." : "Delete it.", danger: true))
                 problem = lights.Delete(view.Id);
             ImGui.PopID();
         }
@@ -160,6 +167,59 @@ internal sealed class LightPanel(Action closeOnEscape)
         problem = result.Problem;
         if (result.Light != null)
             picked = new Pick(result.Light.Id, null);
+    }
+
+    /// <summary>The world lights the last walk found (the button walks), nearest first, each with its distance, state and an Import button.</summary>
+    private void DrawImport(LightList lights)
+    {
+        if (!ImGui.CollapsingHeader("Import world light##light-import"))
+            return;
+        // The last walk is the list's: the exit and a zone change drop it, so the list shows only after a walk in this GPose session.
+        var walked = lights.LastWalk != null;
+        if (Ui.IconTextButton(FontAwesomeIcon.Sync, walked ? "Refresh##light-walk" : "Find world lights##light-walk",
+                "Looks through the zone's objects for its lights, nearest the camera first."))
+        {
+            problem = lights.WalkWorld().Problem;
+            walked = lights.LastWalk != null;
+        }
+        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again.");
+        if (!walked)
+            return;
+        var found = lights.WorldLights;
+        if (found.Count == 0)
+        {
+            Ui.Hint("No world lights found.");
+            return;
+        }
+        Ui.Hint(found.Count > LightList.WorldListCap ? $"{found.Count} found; the nearest {LightList.WorldListCap} shown." : $"{found.Count} found.");
+        if (!ImGui.BeginTable("world-light-list", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY,
+                new Vector2(0, MathF.Min(found.Count, 8) * ImGui.GetFrameHeightWithSpacing() + ImGui.GetFrameHeight())))
+            return;
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("Light", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Distance", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("State", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("##import", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableHeadersRow();
+        foreach (var view in found.Take(LightList.WorldListCap))
+        {
+            ImGui.PushID($"world-{view.Address:X}");
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted($"{ShapeName(view.Values.LightShape)} light");
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(view.Distance is { } distance ? $"{distance:0.0} m" : "?");
+            ImGui.TableNextColumn();
+            var copy = lights.ImportedBy(view.Address);
+            ImGui.TextUnformatted(copy != null ? $"hidden, as {copy.Label}" : view.Visible ? "on" : "off");
+            ImGui.TableNextColumn();
+            if (Ui.IconButton("import", FontAwesomeIcon.FileImport, copy != null ? $"Imported already, as {copy.Label}." : "Import: a new light with every value of this one, which is hidden while the copy lives.",
+                    copy == null))
+                Cloned(lights.Import(view.Address));
+            ImGui.PopID();
+        }
+        ImGui.EndTable();
     }
 
     /// <summary>The picked light's fields: Light, Shadows, then its place and turn.</summary>

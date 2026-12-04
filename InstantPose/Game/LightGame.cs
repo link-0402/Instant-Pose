@@ -9,6 +9,9 @@ using CsLightFlags = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFlags;
 using CsLightShape = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightShape;
 using CsTransform = FFXIVClientStructs.FFXIV.Client.Graphics.Transform;
 using SceneLight = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Light;
+using SceneObject = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Object;
+using SceneObjectType = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.ObjectType;
+using SceneWorld = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.World;
 
 namespace InstantPose.Game;
 
@@ -23,9 +26,14 @@ namespace InstantPose.Game;
 /// <c>Structs/GPose/GPoseState.cs</c>; not in ClientStructs), read once a tick, never hooked; one is turned off by ClientStructs'
 /// <c>DisableCameraLight</c> or the toggle Brio calls (its signature, scanned on first use and called, never hooked). ClientStructs has no
 /// static virtual table for a light, so the light virtual table is learned from the first light this game makes (offline 0x2179808, for the
-/// report only); until then no camera light pointer is followed. Every address, ours or a slot's, is touched only while its first word is that
+/// report only), or from the world walk when no light has been made yet; until then no camera light pointer is followed. Every address, ours
+/// or a slot's or a world light's, is touched only while its first word is that
 /// table, read through <c>ReadProcessMemory</c> so an address that no longer maps reads as nothing (the vault's Safe Memory Reads); one that
-/// fails is stale. No world walk: whether a made light is one of the world's children is p6-map open check 9. Ktisis's <c>ObjectFlags |= 2</c>
+/// fails is stale. The world walk (P6.6a) is Ktisis's (<c>Services/Game/WorldService.cs</c> and <c>Structs/Objects/WorldObject.cs</c>,
+/// GPL-3.0, after ffxiv-pathfinder): <c>World</c>'s child ring and each child's, recursively, keeping objects whose
+/// <c>GetObjectType()</c> is a light; here it runs only on demand, never each frame, without <c>World</c>'s own siblings, bounded by count and
+/// depth, each object's first word read safely before anything else of it, and a world light is shown or hidden only by its visibility
+/// (<see cref="SetWorldVisible"/>), never edited in place. Ktisis's <c>ObjectFlags |= 2</c>
 /// on a new light (<c>LightSpawner.cs</c>:78) is behind <see cref="SetKtisisObjectFlag"/>, off. Never writes <c>GroupPoseModule</c>, GPose's
 /// own saved light settings; it only reads <c>HasChanges</c> and <c>IsSavePending</c> for the report. Framework thread only.
 /// </summary>
@@ -44,6 +52,10 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     /// <summary>Whether a new light gets <see cref="KtisisObjectFlag"/>. Off until p6-map open check 9 says what it does.</summary>
     public static readonly bool SetKtisisObjectFlag = false;
 
+    /// <summary>The world walk's bounds: objects looked at, and levels below <c>World</c> (its children are level 1).</summary>
+    public const int MaxWalkObjects = 1 << 16;
+    public const int MaxWalkDepth = 8;
+
     // Brio's toggle (LightingService.cs:89), Ktisis's hook signature with two more bytes (LightModule.cs:199). Offline: unique, +0xB0D180. It
     // tears a light down inline when the slot holds one, else tail-calls EnableCameraLight.
     private const string ToggleSignature = "48 83 EC 28 4C 8B C1 83 FA 03 ?? ?? 8B C2";
@@ -58,8 +70,14 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
 
     public FreePose? CameraPose => cameraPose();
 
-    /// <summary>The light virtual table, learned from the first light this game made; 0 until then.</summary>
+    /// <summary>The light virtual table, learned from the first light this game made or a world walk; 0 until then.</summary>
     public nint VirtualTable { get; private set; }
+
+    /// <summary>
+    /// Whether <see cref="VirtualTable"/> came from a world walk rather than a light this game made. A light made later is the authority: if
+    /// its table differs, it replaces the walk's.
+    /// </summary>
+    public bool VirtualTableFromWalk { get; private set; }
 
     /// <summary>The game module's base, for offsets in the report.</summary>
     public nint ModuleBase => hooks.ModuleBase;
@@ -89,6 +107,13 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
         {
             VirtualTable = table;
             log.Information($"Learned the light virtual table from the first light made: +0x{table - hooks.ModuleBase:X} (offline +0x{OfflineVirtualTable:X}).");
+        }
+        else if (table != VirtualTable && VirtualTableFromWalk)
+        {
+            log.Warning($"A light made has the virtual table +0x{table - hooks.ModuleBase:X}, not the world walk's +0x{VirtualTable - hooks.ModuleBase:X}: "
+                + "the made light's is taken, so world lights with the walk's are no longer followed.");
+            VirtualTable = table;
+            VirtualTableFromWalk = false;
         }
         else if (table != VirtualTable)
         {
@@ -258,6 +283,95 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
             default:
                 return $"Unknown method {method}.";
         }
+    }
+
+    /// <summary>
+    /// Ktisis's world walk (<c>WorldService.RecurseWorld</c>), on demand: an explicit stack over <c>World</c>'s child ring and each object's,
+    /// at most <see cref="MaxWalkObjects"/> objects and <see cref="MaxWalkDepth"/> levels, each object entered only once its first word reads
+    /// (a ring that comes round to an object already seen, or reaches one that doesn't read, ends there). An object whose first word is the
+    /// light table is a light without asking; any other is asked <c>GetObjectType()</c> (a virtual call, as Ktisis's walk makes on every
+    /// object). With no table yet, the walk teaches it: the lights by type that have a render light and whose first word lies in the game
+    /// module must all agree on one table, or none is learned. Lights by type that aren't kept (another table, no render light) are counted.
+    /// </summary>
+    public WorldWalk WalkWorld()
+    {
+        var world = SceneWorld.Instance();
+        if (world == null)
+            return WorldWalk.Empty;
+        var visited = new HashSet<nint>();
+        var pending = new Stack<(nint Address, nint Word, int Depth)>();
+        var candidates = new List<(nint Address, nint Word, bool Rendered)>();
+        var truncated = PushChildren((SceneObject*)world, 1, visited, pending);
+        while (pending.Count > 0)
+        {
+            var (address, word, depth) = pending.Pop();
+            var node = (SceneObject*)address;
+            if (VirtualTable != 0 && word == VirtualTable || node->GetObjectType() == SceneObjectType.Light)
+                candidates.Add((address, word, ((SceneLight*)address)->RenderLight != null));
+            truncated |= PushChildren(node, depth + 1, visited, pending);
+        }
+        if (VirtualTable == 0)
+            LearnFromWalk(candidates.Where(candidate => candidate.Rendered).Select(candidate => candidate.Word));
+        var found = new List<WorldLightSeen>();
+        foreach (var (address, word, _) in candidates)
+            if (VirtualTable != 0 && word == VirtualTable && Read(address) is { } read)
+                found.Add(new WorldLightSeen(address, read));
+        return new WorldWalk(found, visited.Count, candidates.Count - found.Count, truncated);
+    }
+
+    /// <summary>Pushes the parent's child ring at the depth; true when a bound stopped it.</summary>
+    private static bool PushChildren(SceneObject* parent, int depth, HashSet<nint> visited, Stack<(nint Address, nint Word, int Depth)> pending)
+    {
+        var first = parent->ChildObject;
+        if (first == null)
+            return false;
+        if (depth > MaxWalkDepth)
+            return true;
+        for (var cursor = first; cursor != null && cursor != parent;)
+        {
+            if (visited.Count >= MaxWalkObjects)
+                return true;
+            var word = FirstWord((nint)cursor);
+            if (word == 0 || !visited.Add((nint)cursor))
+                break;
+            pending.Push(((nint)cursor, word, depth));
+            cursor = cursor->NextSiblingObject;
+            if (cursor == first)
+                break;
+        }
+        return false;
+    }
+
+    /// <summary>Learns the light table from the walk's lights by type when they all agree on one inside the game module.</summary>
+    private void LearnFromWalk(IEnumerable<nint> words)
+    {
+        var end = hooks.ModuleBase + hooks.ModuleSize;
+        var tables = words.Distinct().ToArray();
+        if (tables.Length == 0)
+            return;
+        if (tables.Length > 1 || tables[0] < hooks.ModuleBase || tables[0] >= end)
+        {
+            log.Warning($"The world walk's lights don't agree on one virtual table in the game ({string.Join(", ", tables.Select(table => $"0x{table:X}"))}): none learned.");
+            return;
+        }
+        VirtualTable = tables[0];
+        VirtualTableFromWalk = true;
+        log.Information($"Learned the light virtual table from the world walk: +0x{VirtualTable - hooks.ModuleBase:X} (offline +0x{OfflineVirtualTable:X}).");
+    }
+
+    /// <summary>
+    /// Ktisis's hide of a world light (<c>LightEntity.UpdateWorldLight</c> and <c>ResetWorldLight</c>): the draw object's <c>IsVisible</c>,
+    /// set to the value asked (not flipped), no update called; only for a light this game didn't make and that no camera light slot holds.
+    /// </summary>
+    public bool SetWorldVisible(nint address, bool visible)
+    {
+        if (made.Contains(address) || !IsLight(address))
+            return false;
+        for (var index = 0; index < LightList.CameraSlots; index++)
+            if (RawCameraSlot(index) == address)
+                return false;
+        ((SceneLight*)address)->IsVisible = visible;
+        return true;
     }
 
     /// <summary><c>GroupPoseModule</c>'s <c>HasChanges</c> and <c>IsSavePending</c>, read only; null without the module.</summary>

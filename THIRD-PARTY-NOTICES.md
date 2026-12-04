@@ -465,6 +465,18 @@ Paths are relative to its `Ktisis/` folder.
   flipped, Line and Specular are not offered (p6-map open check 12), each field has a reset, and the editor sits under the list in the
   Lights tab rather than in its own window. In `InstantPose/Game/Lights.cs`, `InstantPose/Game/LightGame.cs` and
   `InstantPose/Windows/LightPanel.cs`.
+- `Services/Game/WorldService.cs` (`RecurseWorld`, `RecurseChildren`) and `Structs/Objects/WorldObject.cs` (`GetChildren`, `ObjectType`;
+  its header credits [ffxiv-pathfinder](https://github.com/ktisis-tools/ffxiv-pathfinder) by the Ktisis contributors), with
+  `Scene/Modules/Lights/LightModule.cs` (`AddFromOverworld`) and `Scene/Entities/World/LightEntity.cs` (`UpdateWorldLight`,
+  `ResetWorldLight`, `Delete`): the world's lights found by walking `World`'s children recursively and keeping objects whose type is a light,
+  and a world light imported by copying its values into a new light and hiding the original by its visibility until the copy is deleted.
+  Here the walk runs only on demand rather than at every GPose start, leaves out `World`'s siblings, is bounded by count and depth, reads each
+  object's first word safely first and keeps only lights with the light virtual table; no list of world lights outlives the GPose session
+  (Ktisis's `Clean` never empties its `Lights`); the copy takes every field through Instant Pose's light values (flags, falloff type, skew,
+  place and turn); the original is re-hidden each frame only when it reads visible again and only while its address still holds a light at
+  the position recorded at import, and it is shown again only when a fresh walk still finds it there and it was visible when copied. In
+  `InstantPose/Game/Lights.cs`, `InstantPose/Game/LightGame.cs`, `InstantPose/Windows/LightPanel.cs` and
+  `InstantPose/Testing/BridgeTools.Lights.cs`.
 
 # Instant Edit
 

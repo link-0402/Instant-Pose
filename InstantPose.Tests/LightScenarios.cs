@@ -13,7 +13,10 @@ namespace InstantPose.Tests;
 /// before a turn off; the exit puts the camera lights back before it destroys; a zone change forgets everything with no game call. The Lights
 /// tab's list logic (P6.5b): the fields each shape shows and resets, a clone with every field of a light or camera light at its place, move to
 /// camera, on and off by visibility kept through a set and no bar to a delete, a reset to the shape's new values, and a camera light's fields
-/// put back as found only in GPose and only to the same light.
+/// put back as found only in GPose and only to the same light. World lights (P6.6a): the walk leaves out our lights and the camera lights and
+/// lists the rest nearest first; an import copies every field and hides the original, once per world light; the tick re-hides only the same
+/// light (address, table and place) and lets any other go unwritten; the original comes back after a fresh walk only when found and visible at
+/// import, on delete, a copy gone by itself and the exit (also after GPose, before the copies go); a shutdown and a zone change write nothing.
 /// </summary>
 internal static class LightScenarios
 {
@@ -49,6 +52,18 @@ internal static class LightScenarios
         Scenarios.Run(ResetToShape);
         Scenarios.Run(CameraPutBackFields);
         Scenarios.Run(CameraPutBackRefusals);
+        Scenarios.Run(WalkFiltersAndSorts);
+        Scenarios.Run(NearestIsPure);
+        Scenarios.Run(ImportCopiesAndHides);
+        Scenarios.Run(ImportRefusals);
+        Scenarios.Run(ImportHideFails);
+        Scenarios.Run(KeepHiddenSameLightOnly);
+        Scenarios.Run(DeleteShowsBackAfterFreshWalk);
+        Scenarios.Run(ShowBackOnlyWhenFoundAndVisible);
+        Scenarios.Run(ExitShowsBackAfterGPose);
+        Scenarios.Run(ShuttingDownLeavesOriginals);
+        Scenarios.Run(ZoneChangeForgetsImports);
+        Scenarios.Run(CopyGoneByItselfShowsBack);
     }
 
     private static readonly FreePose Pose = new(new Vector3(1, 2, 3), 0.7f, -0.3f);
@@ -72,7 +87,9 @@ internal static class LightScenarios
         public bool InGPose { get; set; } = true;
         public bool Unloading { get; set; }
         public FreePose? CameraPose { get; set; } = Pose;
-        public bool FailCreate, ThrowCreate, ThrowDestroy, ThrowWrite;
+        public bool FailCreate, ThrowCreate, ThrowDestroy, ThrowWrite, ThrowWalk, FailWorldVisible;
+        public readonly List<nint> WorldTree = [];
+        public int Walks;
         public LightFields CreatedFields;
         private nint next = 0x1000;
 
@@ -155,6 +172,44 @@ internal static class LightScenarios
 
         /// <summary>The game frees the light by itself (its first word no longer the light table).</summary>
         public void Vanish(nint address) => Live.Remove(address);
+
+        public WorldWalk WalkWorld()
+        {
+            Walks++;
+            Calls.Add("walk");
+            if (ThrowWalk)
+                throw new InvalidOperationException("walk failed");
+            var found = WorldTree.Where(Live.ContainsKey).Select(address => new WorldLightSeen(address, Read(address)!.Value)).ToArray();
+            return new WorldWalk(found, WorldTree.Count, 0, false);
+        }
+
+        public bool SetWorldVisible(nint address, bool visible)
+        {
+            if (Ours.Contains(address) || !Live.ContainsKey(address) || Slots.Contains(address))
+            {
+                Violations.Add($"world visible 0x{address:X}: not a world light");
+                return false;
+            }
+            if (FailWorldVisible)
+                return false;
+            Calls.Add($"world-visible 0x{address:X} {visible}");
+            if (!visible)
+                Hidden.Add(address);
+            else
+                Hidden.Remove(address);
+            return true;
+        }
+
+        /// <summary>A light of the zone the walk finds, drawn or not.</summary>
+        public nint WorldOn(LightValues values, bool visible = true)
+        {
+            next += 0x100;
+            Live[next] = values;
+            WorldTree.Add(next);
+            if (!visible)
+                Hidden.Add(next);
+            return next;
+        }
 
         /// <summary>Whether any call named the address.</summary>
         public bool Touched(nint address) => Calls.Any(call => call.Contains($"0x{address:X}", StringComparison.Ordinal));
@@ -456,7 +511,7 @@ internal static class LightScenarios
         f.Game.InGPose = false;
         var calls = f.Game.Calls.Count;
         Assertions.Check(f.Lights.CameraViews[0].Address == 0, "outside GPose no camera light is shown");
-        Assertions.Check(f.Lights.Exit() == (0, 0), "the exit puts nothing back after GPose");
+        Assertions.Check(f.Lights.Exit() == (0, 0, 0), "the exit puts nothing back after GPose");
         Assertions.Check(f.Game.Calls.Count == calls && f.Game.Live[camera].Range == Edit.Range, "the light not written");
         Assertions.Check(f.Lights.CameraViews[0].BaselineAddress == 0, "the baseline dropped");
         Assertions.Check(f.Warnings.Any(warning => warning.Contains("GPose has ended", StringComparison.Ordinal)), "and said");
@@ -525,7 +580,7 @@ internal static class LightScenarios
         var light = f.Add();
         f.Lights.SetCamera(0, Edit, LightFields.Range);
         var start = f.Game.Calls.Count;
-        Assertions.Check(f.Lights.Exit() == (1, 1), "one camera light put back, one light destroyed");
+        Assertions.Check(f.Lights.Exit() == (1, 0, 1), "one camera light put back, one light destroyed");
         Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual([$"write 0x{camera:X} {LightFields.Range}", $"destroy 0x{light.Address:X}"]), "the put-back before the destroy");
         Assertions.Check(f.Lights.Count == 0 && f.Lights.CameraViews[0].BaselineAddress == 0, "nothing kept after");
     }
@@ -682,7 +737,7 @@ internal static class LightScenarios
         f.Lights.SetVisible(light.Id, false);
         Assertions.Check(f.Lights.Delete(light.Id) == null && f.Game.Calls[^1] == $"destroy 0x{light.Address:X}", "a light that is off is deleted all the same");
         f.Lights.SetVisible(other.Id, false);
-        Assertions.Check(f.Lights.Exit() == (0, 1) && f.Game.Calls[^1] == $"destroy 0x{other.Address:X}", "and the exit destroys one that is off");
+        Assertions.Check(f.Lights.Exit() == (0, 0, 1) && f.Game.Calls[^1] == $"destroy 0x{other.Address:X}", "and the exit destroys one that is off");
 
         var g = new Fixture();
         var gone = g.Add();
@@ -781,5 +836,323 @@ internal static class LightScenarios
         calls = g.Game.Calls.Count;
         Assertions.Check(g.Lights.RestoreCamera(1, LightFields.All) is not null && g.Game.Calls.Count == calls, "the same address without the light table: nothing written");
         Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count == 0, "no write to an address that isn't a light");
+    }
+
+    // P6.6a, world lights: copy and hide.
+
+    // A world light whose every field differs from a fresh create's zeros, away from the camera (Pose is at 1, 2, 3).
+    private static readonly LightValues WorldValues = new(6, 3, new Vector3(2, 3, 4), 5f, 0.2f, 20f, 2, new Vector2(0.1f, 0.2f), 1.5f, 40f, 3f, 25f, 90f,
+        new Vector3(10, 2, 3), Quaternion.CreateFromYawPitchRoll(0.5f, 0.2f, 0));
+
+    private static int Count(FakeGame game, string call) => game.Calls.Count(each => each == call);
+
+    private static string Shown(nint address, bool visible) => $"world-visible 0x{address:X} {visible}";
+
+    static void WalkFiltersAndSorts()
+    {
+        var f = new Fixture();
+        var far = f.Game.WorldOn(WorldValues with { Position = new Vector3(1, 2, 53) });
+        var near = f.Game.WorldOn(WorldValues with { Position = new Vector3(4, 2, 3) }, visible: false);
+        var lost = f.Game.WorldOn(WorldValues with { Position = new Vector3(float.NaN, 0, 0) });
+        var ours = f.Add();
+        var camera = f.Game.CameraOn(0, GPoseLight);
+        f.Game.WorldTree.AddRange([ours.Address, camera, near]);
+        var (found, problem) = f.Lights.WalkWorld();
+        Assertions.Check(problem == null && f.Game.Walks == 1, "one walk");
+        Assertions.Check(found.Select(view => view.Address).SequenceEqual([near, far, lost]), "our light and the camera light left out, each once, nearest first, an unknown distance last");
+        Assertions.Check(found[0] is { Distance: 3f, Visible: false } && found[1].Distance == 50f && found[2].Distance == null, "the distances from the camera, and the state as read");
+        Assertions.Check(found[0].Values == WorldValues with { Position = new Vector3(4, 2, 3) }, "the values as read");
+        Assertions.Check(f.Lights.WorldLights.SequenceEqual(found) && f.Lights.LastWalk?.Visited == f.Game.WorldTree.Count, "kept for the tab and the report");
+        Assertions.Check(f.Game.Calls.Count(call => call.StartsWith("world-visible", StringComparison.Ordinal)) == 0, "a walk writes nothing");
+
+        f.Game.CameraPose = null;
+        Assertions.Check(f.Lights.WalkWorld().Lights.All(view => view.Distance == null), "no camera: no distances");
+        Assertions.Check(f.Lights.WorldLights.Select(view => view.Address).SequenceEqual(new[] { near, far, lost }.Order()), "then by address");
+        f.Game.CameraPose = Pose;
+
+        f.Game.ThrowWalk = true;
+        Assertions.Check(f.Lights.WalkWorld() is { Lights.Count: 0, Problem: null } && f.Lights.WorldLights.Count == 0, "a walk that throws finds nothing");
+        Assertions.Check(f.Warnings.Any(warning => warning.Contains("walk failed", StringComparison.Ordinal)), "and says so");
+        f.Game.ThrowWalk = false;
+        f.Game.InGPose = false;
+        var walks = f.Game.Walks;
+        Assertions.Check(f.Lights.WalkWorld().Problem == LightList.NotInGPose && f.Game.Walks == walks, "outside GPose: refused, no walk");
+        Assertions.Check(f.Game.Violations.Count == 0, "nothing but a light touched");
+    }
+
+    static void NearestIsPure()
+    {
+        LightRead At(Vector3 position) => new(WorldValues with { Position = position }, 0, true);
+        var seen = new[]
+        {
+            new WorldLightSeen(0x30, At(new Vector3(0, 0, 2))),
+            new WorldLightSeen(0x10, At(new Vector3(0, 0, 2))),
+            new WorldLightSeen(0x20, At(new Vector3(0, 0, 1))),
+            new WorldLightSeen(0x20, At(new Vector3(0, 0, 9))),
+            new WorldLightSeen(0x40, At(new Vector3(0, 0, 0.5f))),
+            new WorldLightSeen(0, At(Vector3.Zero)),
+            new WorldLightSeen(0x50, At(new Vector3(float.PositiveInfinity, 0, 0))),
+        };
+        var views = LightList.Nearest(seen, new HashSet<nint> { 0x40 }, Vector3.Zero);
+        Assertions.Check(views.Select(view => view.Address).SequenceEqual([0x20, 0x10, 0x30, 0x50]), "excluded and null left out, the first of a repeat kept, nearest then by address, unknown last");
+        Assertions.Check(views[0].Distance == 1f && views[^1].Distance == null, "an infinite distance is unknown");
+        Assertions.Check(LightList.Nearest(seen, new HashSet<nint>(), null).Select(view => view.Address).SequenceEqual([0x10, 0x20, 0x30, 0x40, 0x50]), "no camera: by address");
+    }
+
+    static void ImportCopiesAndHides()
+    {
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        f.Add();
+        foreach (var field in SingleFields)
+            Assertions.Check(WorldValues.With(default, field) != WorldValues, $"{field}: the world light's isn't zero (the fake's create starts from zeros)");
+        var walks = f.Game.Walks;
+        var (copy, problem) = f.Lights.Import(original);
+        Assertions.Check(copy != null && problem == null, "imported");
+        Assertions.Check(f.Game.Walks == walks + 1, "after a fresh walk");
+        Assertions.Check(copy is { Id: 2, Label: "World light 2", Imported: true, Hidden: false }, "a new light, World light 2, on");
+        Assertions.Check(f.Game.Live[copy!.Address] == WorldValues && f.Game.CreatedFields == LightFields.All, "every field the world light's: flags, falloff type, skew, place and turn included");
+        Assertions.Check(f.Game.Hidden.Contains(original) && f.Game.Calls[^1] == Shown(original, false), "the original hidden by its visibility");
+        Assertions.Check(f.Game.Live[original] == WorldValues, "and not otherwise written");
+        Assertions.Check(copy.Import == new LightImport(original, WorldValues.Position, true, 0), "the import kept: the original, its place and that it was visible");
+        Assertions.Check(f.Lights.ImportedBy(original)?.Id == copy.Id && f.Lights.ImportedBy(copy.Address) == null, "the original marked as imported by the copy");
+        Assertions.Check(f.Lights.Views.Count(view => view.Imported) == 1, "only the copy is an import");
+        var calls = f.Game.Calls.Count;
+        f.Lights.Step();
+        Assertions.Check(f.Game.Calls.Count == calls, "the next tick writes nothing while it stays hidden");
+
+        var g = new Fixture();
+        var dark = g.Game.WorldOn(WorldValues, visible: false);
+        var (unlit, _) = g.Lights.Import(dark);
+        Assertions.Check(unlit is { Import.WasVisible: false } && !g.Game.Calls.Any(call => call.StartsWith("world-visible", StringComparison.Ordinal)),
+            "a world light already off is copied with no write, and remembered as off");
+        Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count == 0, "nothing but a light touched");
+    }
+
+    static void ImportRefusals()
+    {
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        var (copy, _) = f.Lights.Import(original);
+        var creates = Creates(f.Game);
+        Assertions.Check(f.Lights.Import(original).Problem is { } twice && twice.Contains(copy!.Label, StringComparison.Ordinal), "the same world light again: refused, naming the copy");
+        var ours = f.Add();
+        creates++;
+        var camera = f.Game.CameraOn(1, GPoseLight);
+        f.Game.WorldTree.AddRange([ours.Address, camera]);
+        Assertions.Check(f.Lights.Import(ours.Address).Problem == LightList.NotFound, "one of our lights: not a world light");
+        Assertions.Check(f.Lights.Import(copy!.Address).Problem == LightList.NotFound, "an import's copy: not a world light");
+        Assertions.Check(f.Lights.Import(camera).Problem == LightList.NotFound, "a camera light: not a world light");
+        var gone = f.Game.WorldOn(WorldValues);
+        f.Game.WorldTree.Remove(gone);
+        Assertions.Check(f.Lights.Import(gone).Problem == LightList.NotFound, "an address the walk doesn't find: refused");
+        Assertions.Check(f.Lights.Import(0x7777).Problem == LightList.NotFound, "an address that isn't a light: refused");
+        var line = f.Game.WorldOn(WorldValues with { LightShape = 6 });
+        Assertions.Check(f.Lights.Import(line).Problem == LightDefaults.ShapeRefused(6), "a world light of shape 6: refused as a clone is");
+        var flagged = f.Game.WorldOn(WorldValues with { LightFlags = 64 });
+        Assertions.Check(f.Lights.Import(flagged).Problem is { } flags && flags.Contains("LightFlags", StringComparison.Ordinal), "an unnamed flag: refused");
+        Assertions.Check(Creates(f.Game) == creates, "nothing made by a refusal");
+        Assertions.Check(!f.Game.Hidden.Contains(line) && !f.Game.Hidden.Contains(flagged) && !f.Game.Touched(line) && !f.Game.Touched(flagged), "and nothing hidden");
+        f.Game.InGPose = false;
+        var walks = f.Game.Walks;
+        Assertions.Check(f.Lights.Import(f.Game.WorldOn(WorldValues)).Problem == LightList.NotInGPose && f.Game.Walks == walks, "outside GPose: refused, no walk");
+        Assertions.Check(f.Game.Violations.Count == 0, "nothing but a world light hidden");
+    }
+
+    static void ImportHideFails()
+    {
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        f.Game.FailWorldVisible = true;
+        var (copy, problem) = f.Lights.Import(original);
+        Assertions.Check(copy == null && problem is { } why && why.Contains("couldn't be hidden", StringComparison.Ordinal), "a hide the game refuses: refused");
+        Assertions.Check(f.Lights.Count == 0 && f.Game.Ours.Count == 0 && f.Game.Calls[^1].StartsWith("destroy", StringComparison.Ordinal), "and the copy destroyed");
+        Assertions.Check(f.Warnings.Count == 1, "said once");
+    }
+
+    static void KeepHiddenSameLightOnly()
+    {
+        // The game shows it again: hidden again on the tick, and counted.
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        var (copy, _) = f.Lights.Import(original);
+        f.Game.Hidden.Remove(original);
+        f.Lights.Step();
+        Assertions.Check(f.Game.Hidden.Contains(original) && f.Game.Calls[^1] == Shown(original, false), "shown by the game: hidden again on the tick");
+        Assertions.Check(f.Lights.Find(copy!.Id)?.Import?.Rehides == 1, "counted");
+        var calls = f.Game.Calls.Count;
+        f.Lights.Step();
+        f.Lights.Step();
+        Assertions.Check(f.Game.Calls.Count == calls, "no write while it stays hidden");
+
+        // Another light at the address (its place differs): let go, never written.
+        f.Game.Live[original] = WorldValues with { Position = new Vector3(0, 0, 0) };
+        f.Game.Hidden.Remove(original);
+        f.Lights.Step();
+        Assertions.Check(f.Game.Calls.Count == calls && !f.Game.Hidden.Contains(original), "another light at the address: not hidden");
+        Assertions.Check(f.Lights.Find(copy.Id) is { Imported: true, Import: null }, "the original let go; the copy stays, still marked as imported");
+        Assertions.Check(f.Warnings.Any(warning => warning.Contains(copy.Label, StringComparison.Ordinal)), "and said");
+        Assertions.Check(f.Lights.ImportedBy(original) == null, "the address can be imported again");
+        f.Lights.Delete(copy.Id);
+        Assertions.Check(f.Game.Walks == 1 && f.Game.Calls[^1] == $"destroy 0x{copy.Address:X}" && f.Game.Calls.Count == calls + 1, "deleting the copy walks for nothing and writes no original");
+
+        // The address no longer holds a light (its table changed): let go, never written.
+        var g = new Fixture();
+        var freed = g.Game.WorldOn(WorldValues);
+        g.Lights.Import(freed);
+        g.Game.Vanish(freed);
+        calls = g.Game.Calls.Count;
+        g.Lights.Step();
+        Assertions.Check(g.Game.Calls.Count == calls && g.Lights.Views[0].Import == null, "no light at the address: let go unwritten");
+        g.Lights.Exit();
+        Assertions.Check(!g.Game.Calls.Skip(calls).Any(call => call.Contains($"0x{freed:X}", StringComparison.Ordinal)), "and the exit never touches it");
+
+        // The tick re-hides only in GPose; out of it the exit runs.
+        var h = new Fixture();
+        var other = h.Game.WorldOn(WorldValues);
+        h.Lights.Import(other);
+        h.Game.Hidden.Remove(other);
+        h.Lights.KeepOriginalsHidden();
+        Assertions.Check(h.Game.Calls[^1] == Shown(other, false), "the re-hide is its own method");
+        h.Game.FailWorldVisible = true;
+        h.Game.Hidden.Remove(other);
+        h.Lights.KeepOriginalsHidden();
+        Assertions.Check(h.Lights.Views[0] is { Imported: true, Import: null }, "a re-hide the game refuses: the original let go");
+        Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count + h.Game.Violations.Count == 0, "nothing but a world light written");
+    }
+
+    static void DeleteShowsBackAfterFreshWalk()
+    {
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        var (copy, _) = f.Lights.Import(original);
+        var start = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.Delete(copy!.Id) == null, "the copy deleted");
+        Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(original, true), $"destroy 0x{copy.Address:X}"]),
+            "a fresh walk, the original shown again, then the copy destroyed");
+        Assertions.Check(!f.Game.Hidden.Contains(original) && f.Lights.ImportedBy(original) == null, "the original on and free");
+        var (again, problem) = f.Lights.Import(original);
+        Assertions.Check(again != null && problem == null, "and it can be imported again");
+
+        // Delete all: one walk for every import, the originals shown before any copy goes.
+        var g = new Fixture();
+        var first = g.Game.WorldOn(WorldValues);
+        var second = g.Game.WorldOn(WorldValues with { Position = new Vector3(20, 2, 3) });
+        var made = g.Add();
+        var (one, _) = g.Lights.Import(first);
+        var (two, _) = g.Lights.Import(second);
+        start = g.Game.Calls.Count;
+        Assertions.Check(g.Lights.DeleteAll() == 3, "three destroyed");
+        Assertions.Check(g.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(first, true), Shown(second, true),
+            $"destroy 0x{two!.Address:X}", $"destroy 0x{one!.Address:X}", $"destroy 0x{made.Address:X}"]), "one walk, both shown, then every light destroyed newest first");
+        Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count == 0, "nothing but a world light written");
+    }
+
+    static void ShowBackOnlyWhenFoundAndVisible()
+    {
+        // Off when copied: not shown.
+        var f = new Fixture();
+        var dark = f.Game.WorldOn(WorldValues, visible: false);
+        var (copy, _) = f.Lights.Import(dark);
+        f.Lights.Delete(copy!.Id);
+        Assertions.Check(f.Game.Walks == 2 && f.Game.Hidden.Contains(dark) && !f.Game.Calls.Any(call => call.StartsWith("world-visible", StringComparison.Ordinal)), "off when copied: left off");
+
+        // The walk no longer finds it (streamed out), though the address still reads as a light: not shown.
+        var g = new Fixture();
+        var streamed = g.Game.WorldOn(WorldValues);
+        var (gone, _) = g.Lights.Import(streamed);
+        g.Game.WorldTree.Remove(streamed);
+        var start = g.Game.Calls.Count;
+        g.Lights.Delete(gone!.Id);
+        Assertions.Check(g.Game.Calls.Skip(start).SequenceEqual(["walk", $"destroy 0x{gone.Address:X}"]), "not found by the fresh walk: not written");
+        Assertions.Check(g.Warnings.Any(warning => warning.Contains("fresh walk", StringComparison.Ordinal)), "and said");
+
+        // Found at the address but at another place: another light, not shown.
+        var h = new Fixture();
+        var moved = h.Game.WorldOn(WorldValues);
+        var (copied, _) = h.Lights.Import(moved);
+        h.Game.Live[moved] = WorldValues with { Position = Vector3.Zero };
+        start = h.Game.Calls.Count;
+        h.Lights.Delete(copied!.Id);
+        Assertions.Check(h.Game.Calls.Skip(start).SequenceEqual(["walk", $"destroy 0x{copied.Address:X}"]), "another light at the address: not written");
+        Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count + h.Game.Violations.Count == 0, "nothing but a world light written");
+    }
+
+    static void ExitShowsBackAfterGPose()
+    {
+        // GPose has ended (the exit runs a tick later): the world light is the zone's, so it is shown again all the same.
+        var f = new Fixture();
+        var camera = f.Game.CameraOn(0, GPoseLight);
+        var original = f.Game.WorldOn(WorldValues);
+        var (copy, _) = f.Lights.Import(original);
+        f.Lights.SetCamera(0, Edit, LightFields.Range);
+        f.Game.InGPose = false;
+        var start = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.Exit() == (0, 1, 1), "after GPose: the camera light left, the original shown, the copy destroyed");
+        Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(original, true), $"destroy 0x{copy!.Address:X}"]), "the original shown before the copy goes");
+        Assertions.Check(f.Game.Live[camera].Range == Edit.Range, "the camera light not written after GPose");
+        Assertions.Check(f.Lights.WorldLights.Count == 0 && f.Lights.LastWalk == null, "the last walk dropped");
+
+        // In GPose (unload): the camera light back first, then the original, then the copy.
+        var g = new Fixture();
+        var slot = g.Game.CameraOn(0, GPoseLight);
+        var world = g.Game.WorldOn(WorldValues);
+        var (imported, _) = g.Lights.Import(world);
+        g.Lights.SetCamera(0, Edit, LightFields.Range);
+        start = g.Game.Calls.Count;
+        Assertions.Check(g.Lights.Exit() == (1, 1, 1), "one of each");
+        Assertions.Check(g.Game.Calls.Skip(start).SequenceEqual([$"write 0x{slot:X} {LightFields.Range}", "walk", Shown(world, true), $"destroy 0x{imported!.Address:X}"]),
+            "camera light, fresh walk, original, copy");
+
+        // The frame step out of GPose runs the same exit.
+        var h = new Fixture();
+        var lamp = h.Game.WorldOn(WorldValues);
+        h.Lights.Import(lamp);
+        h.Game.InGPose = false;
+        h.Lights.Step();
+        Assertions.Check(!h.Game.Hidden.Contains(lamp) && h.Lights.Count == 0, "the step out of GPose shows it again and destroys the copy");
+        Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count + h.Game.Violations.Count == 0, "nothing but a world light written");
+    }
+
+    static void ShuttingDownLeavesOriginals()
+    {
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        f.Lights.Import(original);
+        f.Game.Unloading = true;
+        var start = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.Exit() == (0, 0, 1), "the copy left to the game");
+        Assertions.Check(f.Game.Calls.Count == start, "no walk, no write, no destroy while the game shuts down");
+        Assertions.Check(f.Lights.Count == 0, "forgotten");
+    }
+
+    static void ZoneChangeForgetsImports()
+    {
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        f.Lights.Import(original);
+        f.Lights.WalkWorld();
+        var calls = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.Forget() == 1, "the copy forgotten");
+        Assertions.Check(f.Game.Calls.Count == calls, "with no game call: no walk, no write");
+        Assertions.Check(f.Lights.ImportedBy(original) == null && f.Lights.WorldLights.Count == 0 && f.Lights.LastWalk == null, "the import and the last walk gone");
+        f.Lights.Step();
+        f.Game.InGPose = false;
+        f.Lights.Step();
+        Assertions.Check(f.Game.Calls.Count == calls, "the steps after touch nothing either");
+    }
+
+    static void CopyGoneByItselfShowsBack()
+    {
+        var f = new Fixture();
+        var original = f.Game.WorldOn(WorldValues);
+        var (copy, _) = f.Lights.Import(original);
+        f.Game.Vanish(copy!.Address);
+        var start = f.Game.Calls.Count;
+        f.Lights.Step();
+        Assertions.Check(f.Lights.Count == 0, "the copy forgotten");
+        Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(original, true)]), "the original shown again after a fresh walk, as a delete would");
+        Assertions.Check(!f.Game.Calls.Skip(start).Any(call => call.Contains($"0x{copy.Address:X}", StringComparison.Ordinal)), "the copy itself not touched");
+        Assertions.Check(f.Game.Violations.Count == 0, "nothing but a world light written");
     }
 }
