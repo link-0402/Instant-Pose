@@ -11,7 +11,7 @@ namespace InstantPose.Game;
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the lights it made and GPose's camera lights it changed, the name the GPose target window shows, and the game camera's
 /// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water, house, festivals) baseline, hooks, time and weather locks, section switches, water freeze, house edits and festivals, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
 /// ends, first, the camera lights' baselines are dropped (on dispose in GPose their changed fields go back) and the lights we made are destroyed (on dispose next to the world's put-back), then a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
-/// then the world's hooks are let go and the parts a world feature changed put back; a zone change and logout put the world back too and forget the lights untouched. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// then the world's hooks are let go and the parts a world feature changed put back, then the looks Instant Pose changed on GPose actors; a zone change and logout put the world back too and forget the lights and looks untouched. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -51,6 +51,8 @@ internal sealed class PoseSession : IDisposable
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Presets = new PartnerPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses);
+            AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, log);
+            Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message));
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
@@ -154,6 +156,12 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The actors Instant Pose spawned, the only ones it ever deletes. Framework thread only.</summary>
     public ActorSpawns Spawns { get; } = null!;
+
+    /// <summary>The game calls behind the appearance setter.</summary>
+    public AppearanceGame AppearanceGame { get; } = null!;
+
+    /// <summary>The looks Instant Pose changed on GPose actors (201 on), with their redraws and first-touch baselines. Framework thread only.</summary>
+    public ActorAppearances Appearances { get; } = null!;
 
     /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
     public ActorActions Actions { get; } = null!;
@@ -296,6 +304,8 @@ internal sealed class PoseSession : IDisposable
             if (CameraHooks.TakeLostOrbit() is { } lost)
                 Cameras.OrbitGone(lost.ObjectIndex, lost.Address);
             Spawns.Step();
+            // After the tracker: each redraw steps on the actors as this tick has them, before the model transforms see a new draw object.
+            Appearances.Step();
             Props.Step();
             Lights.Step();
             Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
@@ -331,6 +341,8 @@ internal sealed class PoseSession : IDisposable
         CameraControl.Clear();
         RestoreCamera("GPose ended");
         RestoreWorld(WorldExit.GPoseEnded, "GPose ended");
+        // The game has taken the GPose actors down with GPose: the looks' baselines and redraws are forgotten with no game call.
+        RestoreLooks(LookExit.GPoseEnded, "GPose ended");
         Models.RestoreAll();
         // While the actors are still tracked: the statuses we added come off the ones still there.
         RemoveStatuses("GPose ended");
@@ -374,6 +386,25 @@ internal sealed class PoseSession : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// The looks' exit path (<see cref="ActorAppearances.Exit"/>), our spawns' baselines left unwritten when GPose ends or the plugin unloads (their
+    /// delete comes next). Framework thread.
+    /// </summary>
+    private void RestoreLooks(LookExit exit, string reason)
+    {
+        try
+        {
+            var results = Appearances.Exit(exit, Spawns.Owns);
+            var written = results.Count(result => result.Drawn != LookFields.None || result.Data != LookFields.None);
+            if (results.Count > 0)
+                log.Information($"Put back the looks of {written} of {results.Count} changed {(results.Count == 1 ? "actor" : "actors")}: {reason}.");
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"The looks' exit failed: {reason}.");
+        }
+    }
+
     // Brio drops its time and weather locks on both (TimeService.cs:100-113, EnvironmentService.cs:129, 146-150). P6 changes the world only in
     // GPose, so GPose end, which GPoseService sees first, normally covers them; these are the fallback. RunOnFrameworkThread runs inline when
     // the event already comes on the framework thread.
@@ -388,6 +419,10 @@ internal sealed class PoseSession : IDisposable
         {
             if (Lights.Forget() is var count and > 0)
                 log.Information($"Forgot {count} {(count == 1 ? "light" : "lights")} without touching them: {reason}.");
+            // The actors are gone with the zone: the looks changed and redraws under way are forgotten with no game call.
+            if (Appearances.Baseline.Count + Appearances.Redraws.Count is var looks and > 0)
+                log.Information($"Forgot {looks} changed looks and redraws without touching them: {reason}.");
+            Appearances.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             RestoreWorld(exit, reason);
         }
         catch (Exception error)
@@ -433,6 +468,8 @@ internal sealed class PoseSession : IDisposable
     private void OnActorRemoved(int objectIndex)
     {
         Spawns.ActorGone(objectIndex);
+        // Its look's baseline is forgotten; a redraw that disabled it enables it now if it is still there (GPose's end drops every actor).
+        Appearances.ActorGone(objectIndex);
         // A camera orbiting it orbits the game's target again: the slot is handed out again at the same address.
         Cameras.OrbitGone(objectIndex);
         // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.
@@ -497,6 +534,10 @@ internal sealed class PoseSession : IDisposable
         // reload leaves none behind).
         if (Lights != null && !framework.IsFrameworkUnloading)
             ExitLights("the plugin unloads");
+        // The looks changed go back while the actors are still tracked, by redraws that can't wait frames (Penumbra's when it is there),
+        // before our spawns go; not while the game shuts down.
+        if (Appearances != null && !framework.IsFrameworkUnloading)
+            RestoreLooks(LookExit.Unload, "the plugin unloads");
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
         // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
         Models?.RestoreAll();

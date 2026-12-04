@@ -324,6 +324,17 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   picked, the skew is read as radians as the Lights tab stores it (Brio's overlay reads it as degrees), the angles are held short of a
   quarter turn, a line behind the camera is split rather than joined, and the click is always on. In `InstantPose/Windows/LightShapes.cs`
   and `InstantPose/Windows/PosingOverlay.Lights.cs`.
+- `Game/Actor/ActorAppearanceService.cs` (`SetCharacterAppearance`, lines 100 to 333), `Game/Actor/ActorRedrawService.cs` (`Redraw`,
+  `DisableDraw`, `EnableDraw`, `DrawWhenReady`, lines 28 to 114), `Game/Actor/Appearance/AppearanceSanitizer.cs` and
+  `Game/Actor/Appearance/AppearanceExtensions.cs` (`GetValidTribes`, `GetRace`, `GetAllowedGenders`, `GetAllowedBodyTypes`): a change of race,
+  tribe, sex, body type or face (and the model id) redrawn after writing `DrawData`, a weapon loaded in place with its `DrawData` id written,
+  the alpha written to the character; a redraw as `DisableDraw`, at least two frames, `IsReadyToDraw`, `EnableDraw`; the sanitizer's tribe,
+  sex and body type rules and the Viera ears' fallback of 1. Here the look is read from the draw object for a human (Brio reads `DrawData`),
+  the whole drawn look with the change is written into `DrawData` before a redraw, the in place path is live (Brio's always redraws), no
+  Glamourer state is reverted or unlocked, the facewear goes through ClientStructs' `SetGlasses` once, the sanitizer runs only for a change
+  that asks for race, sex, tribe, body type or tail shape and refuses a value asked for that doesn't fit, and the toggles are set again after a
+  redraw only where they read otherwise. In `InstantPose/Game/ActorLook.cs`, `InstantPose/Game/ActorAppearances.cs` and
+  `InstantPose/Game/AppearanceGame.cs`.
 
 # Anamnesis
 
@@ -494,6 +505,15 @@ Paths are relative to its `Ktisis/` folder.
   GPose start, the distance is measured in three dimensions rather than across the ground, the walk's visibility isn't asked, the
   settings are fixed, and the copy is picked in the Lights tab. In `InstantPose/Windows/LightShapes.cs` and
   `InstantPose/Windows/PosingOverlay.Lights.cs`.
+- `Editor/Characters/Handlers/CustomizeEditor.cs` (`UpdateCustomizeData` and `IsRedrawRequired`, lines 77 to 94, and the Viera ears' range,
+  lines 57 to 60), `Editor/Characters/Handlers/EquipmentEditor.cs` (`SetEquipIndex`, `SetHatVisible`, `SetVisorToggled`, `SetGlassesId`,
+  `SetWeaponIndex`, lines 36 to 126) and `Common/Extensions/GameObjectEx.cs` (`Redraw`, lines 144 to 149): customize drawn in place by
+  `Human.UpdateDrawData` with the equipment skipped, a redraw when the game refuses it or race, tribe, sex or face changes; gear by
+  `SetEquipmentSlotModel`, the hat by `HideHeadgear` with the head slot drawn again when shown, the visor by `SetVisor`, glasses by
+  `SetGlasses`, weapons by `LoadWeapon`; and a redraw by `DisableDraw` and `EnableDraw` back to back, here only where no frame can be waited
+  for (GPose's end and an unload without Penumbra). Here the new customize bytes are handed to `UpdateDrawData` rather than written into
+  `Human.Customize` first, the draw object's equipment and glasses are handed in as drawn, and no state of Ktisis's own (its override table)
+  is kept. In `InstantPose/Game/ActorLook.cs`, `InstantPose/Game/ActorAppearances.cs` and `InstantPose/Game/AppearanceGame.cs`.
 
 # Instant Edit
 

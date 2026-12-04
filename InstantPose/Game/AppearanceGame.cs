@@ -1,0 +1,255 @@
+using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc.Exceptions;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
+using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
+using InstantPose.Posing;
+using Penumbra.Api.Enums;
+using Penumbra.Api.IpcSubscribers;
+
+namespace InstantPose.Game;
+
+/// <summary>
+/// The game calls behind <see cref="ActorAppearances"/>, through ClientStructs' fields and functions (p7-map section 3). Reads: a human's drawn
+/// customize and gear from its draw object (<c>Human.Customize</c>, <c>EquipmentModels</c>), the rest from the character (<c>DrawData</c>'s
+/// customize, gear, weapons, glasses ids and toggles, <c>ModelContainer.ModelCharaId</c>, <c>Alpha</c>). Writes, after Ktisis
+/// (<c>Editor/Characters/Handlers/CustomizeEditor.cs</c> and <c>EquipmentEditor.cs</c>, GPL-3.0): customize in place by
+/// <c>Human.UpdateDrawData</c> with equipment skipped, here with the new bytes handed in rather than written into <c>Human.Customize</c> first;
+/// gear by <c>SetEquipmentSlotModel</c>; weapons by <c>LoadWeapon</c> with their <c>DrawData</c> id written too (Brio's
+/// <c>Game/Actor/ActorAppearanceService.cs</c>, GPL-3.0); glasses by <c>SetGlasses</c>; hat by <c>HideHeadgear</c> (the head slot drawn again
+/// when shown, Ktisis's); visor by <c>SetVisor</c>; weapons hidden by <c>HideWeapons</c>; alpha by the field. A redraw by <c>DisableDraw</c>,
+/// <c>IsReadyToDraw</c> and <c>EnableDraw</c> (Brio's <c>Game/Actor/ActorRedrawService.cs</c>), or on unload Penumbra's <c>RedrawObject</c>,
+/// the only plugin call here. Every call first checks the object index is a GPose actor's (201 to 439) and refuses anything else; an object
+/// no longer at its index is left alone. <c>HandleGearsetDrawDataPacket</c> is never called. Framework thread only.
+/// </summary>
+internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, IDalamudPluginInterface pi, IPluginLog log)
+    : IAppearanceGame
+{
+    private readonly RedrawObject redrawObject = new(pi);
+
+    public bool InGPose => gposing();
+
+    public LookActor? Tracked(int objectIndex) =>
+        tracker.Find(objectIndex) is { } actor && tracker.Validate(actor) != null ? new LookActor(actor.ObjectIndex, actor.Address) : null;
+
+    public bool Exists(LookActor actor) => CharacterAt(actor) != null;
+
+    public LookRead? Read(LookActor actor)
+    {
+        var character = CharacterAt(actor);
+        if (character == null)
+            return null;
+        var data = DataLook(character);
+        var drawObject = character->GameObject.DrawObject;
+        var human = HumanOf(character);
+        var drawn = human == null ? data : data with { Customize = Bytes(human->Customize), Gear = GearOf(human->EquipmentModels) };
+        return new LookRead(drawn, data, human != null, (nint)drawObject, (int)character->GameObject.RenderFlags);
+    }
+
+    public bool UpdateCustomize(LookActor actor, byte[] customize)
+    {
+        var character = Writable(actor);
+        var human = character == null ? null : HumanOf(character);
+        if (human == null)
+            return false;
+        var data = new Human.DrawData();
+        customize.CopyTo(data.CustomizeData.Data);
+        // Skipped by the call, but handed in as drawn now.
+        for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+            data.Equipments[slot] = human->EquipmentModels[slot];
+        data.Glasses[0] = human->Glasses0;
+        data.Glasses[1] = human->Glasses1;
+        return human->UpdateDrawData(&data, true);
+    }
+
+    public bool SetGear(LookActor actor, int slot, LookGear gear)
+    {
+        var character = Writable(actor);
+        var human = character == null ? null : HumanOf(character);
+        if (human == null || (uint)slot >= ActorLook.GearSlots)
+            return false;
+        var model = Model(gear);
+        return human->SetEquipmentSlotModel((uint)slot, &model);
+    }
+
+    public void SetWeapon(LookActor actor, int slot, LookWeapon weapon)
+    {
+        var character = Writable(actor);
+        if (character == null || (uint)slot >= ActorLook.WeaponSlots)
+            return;
+        var model = Model(weapon);
+        var weaponSlot = (DrawDataContainer.WeaponSlot)slot;
+        character->DrawData.LoadWeapon(weaponSlot, model, 0, 0, 0, 0, false);
+        character->DrawData.Weapon(weaponSlot).ModelId = model;
+    }
+
+    public void SetGlasses(LookActor actor, int slot, ushort id)
+    {
+        var character = Writable(actor);
+        if (character != null && (uint)slot < ActorLook.GlassesSlots)
+            character->DrawData.SetGlasses(slot, id);
+    }
+
+    public void SetHatHidden(LookActor actor, bool hidden)
+    {
+        var character = Writable(actor);
+        if (character == null)
+            return;
+        character->DrawData.HideHeadgear(0, hidden);
+        // Ktisis draws the head slot again when the hat is shown.
+        var human = hidden ? null : HumanOf(character);
+        if (human != null)
+        {
+            var head = human->EquipmentModels[(int)DrawDataContainer.EquipmentSlot.Head];
+            human->SetEquipmentSlotModel((uint)DrawDataContainer.EquipmentSlot.Head, &head);
+        }
+    }
+
+    public void SetVisor(LookActor actor, bool toggled)
+    {
+        var character = Writable(actor);
+        if (character != null)
+            character->DrawData.SetVisor(toggled);
+    }
+
+    public void SetWeaponHidden(LookActor actor, bool hidden)
+    {
+        var character = Writable(actor);
+        if (character != null)
+            character->DrawData.HideWeapons(hidden);
+    }
+
+    public void SetAlpha(LookActor actor, float alpha)
+    {
+        var character = Writable(actor);
+        if (character != null)
+            character->Alpha = alpha;
+    }
+
+    public void WriteData(LookActor actor, ActorLook data)
+    {
+        var character = Writable(actor);
+        if (character == null || data.Problem != null)
+            return;
+        data.Customize.CopyTo(character->DrawData.CustomizeData.Data);
+        for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+            character->DrawData.EquipmentModelIds[slot] = Model(data.Gear[slot]);
+        for (var slot = 0; slot < ActorLook.WeaponSlots; slot++)
+            character->DrawData.Weapon((DrawDataContainer.WeaponSlot)slot).ModelId = Model(data.Weapons[slot]);
+        for (var slot = 0; slot < ActorLook.GlassesSlots; slot++)
+            character->DrawData.GlassesIds[slot] = data.Glasses[slot];
+        character->ModelContainer.ModelCharaId = data.ModelId;
+    }
+
+    public void DisableDraw(LookActor actor)
+    {
+        var character = Writable(actor);
+        if (character != null)
+            character->GameObject.DisableDraw();
+    }
+
+    public bool IsReadyToDraw(LookActor actor)
+    {
+        var character = CharacterAt(actor);
+        return character != null && character->GameObject.IsReadyToDraw();
+    }
+
+    public void EnableDraw(LookActor actor)
+    {
+        var character = Writable(actor);
+        if (character != null)
+            character->GameObject.EnableDraw();
+    }
+
+    public bool HasDrawObject(LookActor actor)
+    {
+        var character = CharacterAt(actor);
+        return character != null && character->GameObject.DrawObject != null;
+    }
+
+    public bool PenumbraRedraw(LookActor actor)
+    {
+        if (Writable(actor) == null)
+            return false;
+        try
+        {
+            redrawObject.Invoke(actor.ObjectIndex, RedrawType.Redraw);
+            return true;
+        }
+        catch (IpcNotReadyError)
+        {
+            return false;
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Penumbra's redraw of object {actor.ObjectIndex} failed.");
+            return false;
+        }
+    }
+
+    /// <summary>The character at the actor's index while it still sits there at its address, else null; never follows the address otherwise.</summary>
+    private Character* CharacterAt(LookActor actor)
+    {
+        if (actor.ObjectIndex < 0 || actor.ObjectIndex >= objects.Length)
+            return null;
+        var gameObject = (GameObject*)objects.GetObjectAddress(actor.ObjectIndex);
+        return gameObject != null && (nint)gameObject == actor.Address && gameObject->IsCharacter() ? (Character*)gameObject : null;
+    }
+
+    /// <summary>The guard every write passes: an index outside the GPose actors throws; an object no longer at its index gives null.</summary>
+    private Character* Writable(LookActor actor)
+    {
+        if (ActorAppearances.OutOfRange(actor.ObjectIndex) is { } refused)
+            throw new InvalidOperationException(refused);
+        return CharacterAt(actor);
+    }
+
+    /// <summary>The character's draw object when it is a human, else null.</summary>
+    private static Human* HumanOf(Character* character)
+    {
+        var body = ActorPose.ResolveSlot(character, SkeletonSlot.Body);
+        return body != null && body->GetModelType() == CharacterBase.ModelType.Human ? (Human*)body : null;
+    }
+
+    private static ActorLook DataLook(Character* character)
+    {
+        ref var data = ref character->DrawData;
+        var weapons = new LookWeapon[ActorLook.WeaponSlots];
+        for (var slot = 0; slot < ActorLook.WeaponSlots; slot++)
+        {
+            var model = data.Weapon((DrawDataContainer.WeaponSlot)slot).ModelId;
+            weapons[slot] = new LookWeapon(model.Id, model.Type, model.Variant, model.Stain0, model.Stain1);
+        }
+        var glasses = new ushort[ActorLook.GlassesSlots];
+        for (var slot = 0; slot < ActorLook.GlassesSlots; slot++)
+            glasses[slot] = data.GlassesIds[slot];
+        return new ActorLook
+        {
+            Customize = Bytes(data.CustomizeData),
+            Gear = GearOf(data.EquipmentModelIds),
+            Weapons = weapons,
+            Glasses = glasses,
+            HatHidden = data.IsHatHidden,
+            VisorToggled = data.IsVisorToggled,
+            WeaponHidden = data.IsWeaponHidden,
+            ModelId = character->ModelContainer.ModelCharaId,
+            Alpha = character->Alpha,
+        };
+    }
+
+    private static byte[] Bytes(CustomizeData customize) => customize.Data[..ActorLook.CustomizeSize].ToArray();
+
+    private static LookGear[] GearOf(Span<EquipmentModelId> models)
+    {
+        var gear = new LookGear[ActorLook.GearSlots];
+        for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+            gear[slot] = new LookGear(models[slot].Id, models[slot].Variant, models[slot].Stain0, models[slot].Stain1);
+        return gear;
+    }
+
+    private static EquipmentModelId Model(LookGear gear) => new() { Id = gear.Id, Variant = gear.Variant, Stain0 = gear.Stain0, Stain1 = gear.Stain1 };
+
+    private static WeaponModelId Model(LookWeapon weapon) =>
+        new() { Id = weapon.Id, Type = weapon.Type, Variant = weapon.Variant, Stain0 = weapon.Stain0, Stain1 = weapon.Stain1 };
+}

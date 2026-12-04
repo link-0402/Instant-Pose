@@ -1,0 +1,398 @@
+namespace InstantPose.Game;
+
+/// <summary>
+/// The game calls behind <see cref="ActorAppearances"/> (<c>AppearanceGame</c>), each on one actor named by object index and address. Every
+/// write refuses an index outside the GPose actors and an object that no longer sits at its index. Framework thread only.
+/// </summary>
+internal interface IAppearanceGame
+{
+    bool InGPose { get; }
+
+    /// <summary>The tracked GPose actor at the index while it still sits there, or null.</summary>
+    LookActor? Tracked(int objectIndex);
+
+    /// <summary>Whether the object table still holds a character at the actor's index and address (tracked or not).</summary>
+    bool Exists(LookActor actor);
+
+    /// <summary>Both reads of the actor's look, or null when it can't be read.</summary>
+    LookRead? Read(LookActor actor);
+
+    /// <summary>The customize bytes drawn in place by <c>Human.UpdateDrawData</c> (equipment skipped); false when the game refused (a redraw is needed).</summary>
+    bool UpdateCustomize(LookActor actor, byte[] customize);
+
+    /// <summary>A gear slot drawn in place by <c>SetEquipmentSlotModel</c>; the game's answer.</summary>
+    bool SetGear(LookActor actor, int slot, LookGear gear);
+
+    /// <summary>A weapon loaded in place by <c>LoadWeapon</c>, its <c>DrawData</c> id written too.</summary>
+    void SetWeapon(LookActor actor, int slot, LookWeapon weapon);
+
+    void SetGlasses(LookActor actor, int slot, ushort id);
+
+    void SetHatHidden(LookActor actor, bool hidden);
+
+    void SetVisor(LookActor actor, bool toggled);
+
+    void SetWeaponHidden(LookActor actor, bool hidden);
+
+    void SetAlpha(LookActor actor, float alpha);
+
+    /// <summary>Writes the parts a redraw rebuilds (<see cref="LookPlanner.Rebuilt"/>) into the actor's <c>DrawData</c> and model container; no draw call.</summary>
+    void WriteData(LookActor actor, ActorLook data);
+
+    void DisableDraw(LookActor actor);
+
+    bool IsReadyToDraw(LookActor actor);
+
+    void EnableDraw(LookActor actor);
+
+    bool HasDrawObject(LookActor actor);
+
+    /// <summary>Asks Penumbra to redraw the actor (it runs the redraw itself, over the next frames); false when Penumbra isn't there.</summary>
+    bool PenumbraRedraw(LookActor actor);
+}
+
+/// <summary>Why the appearance put back runs, which decides how it redraws (p7-map section 5).</summary>
+internal enum LookExit
+{
+    /// <summary>GPose ended: put back on the actors still there, a redraw by disable and enable back to back.</summary>
+    GPoseEnded,
+
+    /// <summary>The plugin unloads in GPose: put back, a redraw by Penumbra when it is there (it finishes after we are gone), else back to back.</summary>
+    Unload,
+
+    /// <summary>As <see cref="Unload"/> without Penumbra (the Bridge's restore_check, for p7-map open check 10).</summary>
+    UnloadWithoutPenumbra,
+
+    /// <summary>The zone changed: every baseline and redraw forgotten, nothing written.</summary>
+    ZoneChanged,
+
+    /// <summary>Logout: as <see cref="ZoneChanged"/>.</summary>
+    Logout,
+}
+
+/// <summary>A redraw under way: the actor disabled and waiting for <c>IsReadyToDraw</c>, then enabled and waiting for its new draw object.</summary>
+internal sealed class LookRedraw(LookActor actor, ActorLook target)
+{
+    public LookActor Actor { get; } = actor;
+
+    /// <summary>The look the redraw draws; its toggles are set again once the new draw object is there, where they read otherwise.</summary>
+    public ActorLook Target { get; } = target;
+
+    /// <summary>Whether <c>EnableDraw</c> was called.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Frames in the current stage, and since the disable.</summary>
+    public int Frames { get; set; }
+
+    public int TotalFrames { get; set; }
+
+    /// <summary>Whether the enable came after <see cref="ActorAppearances.MaxWaitFrames"/> without <c>IsReadyToDraw</c>.</summary>
+    public bool TimedOut { get; set; }
+}
+
+/// <summary>What a set did: the parts changed, those the sanitizer made fit, why it redrew, how (<see cref="Path"/>), <c>UpdateDrawData</c>'s and each gear slot's answer.</summary>
+internal sealed record LookOutcome(LookActor Actor, LookFields Changed, LookFields Fitted, LookFields RedrawCause, string Path, bool? UpdateDrawData,
+    IReadOnlyList<(int Slot, bool Answer)> Gear, bool Redrawing);
+
+/// <summary>What a put back did for one actor: how, the drawn parts and the <c>DrawData</c> parts it wrote.</summary>
+internal sealed record LookRestore(LookActor Actor, string Path, LookFields Drawn, LookFields Data);
+
+/// <summary>
+/// The appearance setter (p7-map row P7.1): an actor's look changed in place where <see cref="LookPlanner"/> allows, else written into its
+/// <c>DrawData</c> (the whole drawn look with the change, so the redraw keeps what is drawn now) and redrawn by <c>DisableDraw</c>, waiting for
+/// <c>IsReadyToDraw</c> (at least <see cref="MinDisabledFrames"/> frames, Brio's <c>ActorRedrawService.DrawWhenReady</c>), <c>EnableDraw</c>,
+/// then the toggles set again once its new draw object is there; an <c>UpdateDrawData</c> the game refuses falls back to the redraw
+/// (Ktisis's <c>CustomizeEditor.UpdateCustomizeData</c>). Every write passes the guard first: an object index in the GPose range
+/// (<see cref="GPoseIndices"/>, so never your real character 0 or the world below 201), a tracked GPose actor still at its address, and GPose
+/// on for a set. The first touch of an actor takes its baseline (<see cref="AppearanceBaseline"/>); <see cref="Exit"/> puts the touched parts
+/// back. An actor this code disabled is never left undrawn: an actor going, GPose's end and an unload enable it at once, and a wait past
+/// <see cref="MaxWaitFrames"/> enables it anyway. No plugin's state is read or written; the only plugin call is Penumbra's redraw on unload.
+/// No game access: the offline tests compile this file. Framework thread only.
+/// </summary>
+internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null)
+{
+    /// <summary>Frames a disabled actor waits before <c>IsReadyToDraw</c> is asked (Brio's <c>dontStartFor: 2</c>).</summary>
+    public const int MinDisabledFrames = 2;
+
+    /// <summary>Frames a redraw stage waits (Brio's 100 tries): then the actor is enabled anyway, or the wait for its draw object ends.</summary>
+    public const int MaxWaitFrames = 100;
+
+    public const string NotGPosing = "Appearance changes work only in GPose.";
+
+    // The parts set by their own game call, in place, by a set or a put back.
+    private const LookFields Direct = LookFields.Weapons | LookFields.Glasses | LookFields.Toggles | LookFields.Alpha;
+
+    private readonly Dictionary<int, LookRedraw> redraws = [];
+
+    /// <summary>The first-touch reads and touched parts of each actor changed. Framework thread only.</summary>
+    public AppearanceBaseline Baseline { get; } = new();
+
+    /// <summary>The redraws under way, by object index.</summary>
+    public IReadOnlyCollection<LookRedraw> Redraws => redraws.Values;
+
+    /// <summary>The last set's outcome, for the reports.</summary>
+    public LookOutcome? Last { get; private set; }
+
+    /// <summary>Redraws finished since the plugin started, and those whose enable or draw object wait ran out.</summary>
+    public int RedrawsDone { get; private set; }
+
+    public int RedrawsTimedOut { get; private set; }
+
+    /// <summary>The redraw under way for the actor at the index, or null.</summary>
+    public LookRedraw? Redrawing(int objectIndex) => redraws.GetValueOrDefault(objectIndex);
+
+    /// <summary>Why an object index is never written (outside the GPose actors), or null.</summary>
+    public static string? OutOfRange(int objectIndex) => GPoseIndices.InRange(objectIndex)
+        ? null
+        : $"Object {objectIndex} isn't a GPose actor ({GPoseIndices.RangeText}): Instant Pose never changes the look of your real character or the world.";
+
+    /// <summary>The guard for a set: the tracked GPose actor at the index, in GPose; or why not.</summary>
+    public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
+    {
+        if (OutOfRange(objectIndex) is { } outside)
+            return (null, outside);
+        if (!game.InGPose)
+            return (null, NotGPosing);
+        if (game.Tracked(objectIndex) is not { } actor || !game.Exists(actor))
+            return (null, $"Object {objectIndex} isn't a tracked GPose actor.");
+        return (actor, null);
+    }
+
+    /// <summary>The look of the tracked actor at the index, read only (no baseline taken), or null.</summary>
+    public LookRead? Read(int objectIndex) => game.Tracked(objectIndex) is { } actor ? game.Read(actor) : null;
+
+    /// <summary>
+    /// Sets the actor's look to <paramref name="target"/> (a whole look: the parts not changed as they are drawn now), after the sanitizer for
+    /// the parts in <paramref name="asked"/>; <paramref name="forceRedraw"/> redraws even when in place would do (p7-map open check 2). The
+    /// outcome, or why it was refused (nothing written then).
+    /// </summary>
+    public (LookOutcome? Outcome, string? Problem) Set(int objectIndex, ActorLook target, LookFields asked, bool forceRedraw = false)
+    {
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return (null, problem);
+        if (redraws.ContainsKey(objectIndex))
+            return (null, $"A redraw of actor {objectIndex} is under way; try again once it is drawn.");
+        if (target.Problem is { } bad)
+            return (null, $"The look can't be written: {bad}.");
+        if ((asked & LookFields.Alpha) != 0 && (!float.IsFinite(target.Alpha) || target.Alpha is < 0 or > 1))
+            return (null, $"Alpha {target.Alpha} isn't 0 to 1.");
+        if ((asked & LookFields.ModelId) != 0 && target.ModelId < 0)
+            return (null, $"Model id {target.ModelId} isn't 0 or more.");
+        if (game.Read(actor) is not { } now)
+            return (null, $"The look of actor {objectIndex} can't be read (isn't it drawn yet?).");
+        var customize = (byte[])target.Customize.Clone();
+        if (LookSanitizer.Sanitize(customize, asked) is { } unfit)
+            return (null, unfit);
+        var fitted = target with { Customize = customize };
+        var changed = now.Drawn.Diff(fitted);
+        var plan = LookPlanner.Plan(changed, now.Human, forceRedraw);
+        var gear = new List<(int, bool)>();
+        if (!plan.Redraw && changed == LookFields.None)
+            return (Last = new LookOutcome(actor, changed, LookFields.None, LookFields.None, "nothing changed", null, gear, false), null);
+        Baseline.Touch(actor, now, changed, LookFields.None);
+        var redraw = plan.Redraw;
+        var path = forceRedraw && plan.RedrawCause == LookFields.None ? "redraw (asked for)" : redraw ? "redraw" : "in place";
+        bool? updated = null;
+        if (!redraw && (changed & LookFields.Customize) != 0)
+        {
+            updated = game.UpdateCustomize(actor, fitted.Customize);
+            if (updated == false)
+            {
+                redraw = true;
+                path = "redraw (UpdateDrawData refused the change)";
+            }
+        }
+        if (redraw)
+        {
+            // The whole drawn look with the change goes into DrawData, so a redraw of an actor Glamourer drew, or one changed in place
+            // before, keeps what is drawn now.
+            var data = now.Data.Merge(fitted, LookPlanner.Rebuilt);
+            Baseline.Touch(actor, now, LookFields.None, now.Data.Diff(data) & LookPlanner.Rebuilt);
+            Apply(actor, fitted, changed & LookFields.Alpha);
+            game.WriteData(actor, data);
+            game.DisableDraw(actor);
+            redraws[objectIndex] = new LookRedraw(actor, fitted);
+        }
+        else
+        {
+            for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+                if ((changed & LookBits.GearSlot(slot)) != 0)
+                    gear.Add((slot, game.SetGear(actor, slot, fitted.Gear[slot])));
+            Apply(actor, fitted, changed & Direct);
+        }
+        return (Last = new LookOutcome(actor, changed, target.Diff(fitted), plan.RedrawCause, path, updated, gear, redraw), null);
+    }
+
+    /// <summary>
+    /// Called every framework tick: steps each redraw. A disabled actor is enabled once <c>IsReadyToDraw</c> says so (not before
+    /// <see cref="MinDisabledFrames"/>; anyway after <see cref="MaxWaitFrames"/>); an enabled one, once its draw object is there, gets the toggles
+    /// it reads otherwise than the redraw's look. An actor no longer at its index is dropped with no call; outside GPose a redraw is finished at once.
+    /// </summary>
+    public void Step()
+    {
+        foreach (var redraw in redraws.Values.ToList())
+        {
+            var actor = redraw.Actor;
+            if (!game.Exists(actor))
+            {
+                redraws.Remove(actor.ObjectIndex);
+                continue;
+            }
+            if (!game.InGPose)
+            {
+                Finish(redraw);
+                redraws.Remove(actor.ObjectIndex);
+                continue;
+            }
+            redraw.Frames++;
+            redraw.TotalFrames++;
+            if (!redraw.Enabled)
+            {
+                if (redraw.Frames < MinDisabledFrames)
+                    continue;
+                var ready = game.IsReadyToDraw(actor);
+                if (!ready && redraw.Frames < MaxWaitFrames)
+                    continue;
+                if (!ready)
+                {
+                    redraw.TimedOut = true;
+                    RedrawsTimedOut++;
+                    warn?.Invoke($"Actor {actor.ObjectIndex} wasn't ready to draw after {MaxWaitFrames} frames: enabled anyway.");
+                }
+                game.EnableDraw(actor);
+                redraw.Enabled = true;
+                redraw.Frames = 0;
+                continue;
+            }
+            if (!game.HasDrawObject(actor))
+            {
+                if (redraw.Frames < MaxWaitFrames)
+                    continue;
+                redraw.TimedOut = true;
+                RedrawsTimedOut++;
+                warn?.Invoke($"Actor {actor.ObjectIndex} had no draw object {MaxWaitFrames} frames after the redraw: its toggles weren't set again.");
+                redraws.Remove(actor.ObjectIndex);
+                continue;
+            }
+            if (game.Read(actor) is { } read)
+                Apply(actor, redraw.Target, read.Drawn.Diff(redraw.Target) & LookFields.Toggles);
+            redraws.Remove(actor.ObjectIndex);
+            RedrawsDone++;
+        }
+    }
+
+    /// <summary>
+    /// The tracker dropped the actor at the index: its baseline is forgotten unwritten, and a redraw that disabled it enables it now if it is still
+    /// there (GPose's end drops every actor while they still sit at their indices), then is dropped.
+    /// </summary>
+    public void ActorGone(int objectIndex)
+    {
+        Baseline.Forget(objectIndex);
+        if (redraws.Remove(objectIndex, out var redraw))
+            Finish(redraw);
+    }
+
+    /// <summary>
+    /// The exit path (p7-map section 5). A zone change, logout and GPose's end forget every baseline and redraw with no game call: the exit runs
+    /// a tick after the game's own, which takes the GPose actors (201 and up, the only ones ever edited) down with GPose, so nothing of theirs is
+    /// left to put back and a freed actor must not be drawn. An unload in GPose first enables every actor a redraw left disabled, then put back each baseline's touched parts on the actor it came from, while it is
+    /// still a tracked GPose actor at its address: in place where the plan allows, else <c>DrawData</c> as first read and a redraw that can't
+    /// wait frames (Penumbra's on unload when it is there, else disable and enable back to back), the toggles set before it. A baseline whose
+    /// actor <paramref name="deletedNext"/> names (our spawns, deleted right after) is forgotten unwritten. What each put back did.
+    /// </summary>
+    public List<LookRestore> Exit(LookExit exit, Func<int, bool>? deletedNext = null)
+    {
+        var results = new List<LookRestore>();
+        if (exit is LookExit.ZoneChanged or LookExit.Logout or LookExit.GPoseEnded)
+        {
+            redraws.Clear();
+            Baseline.TakeAll();
+            return results;
+        }
+        foreach (var redraw in redraws.Values.ToList())
+            Finish(redraw);
+        redraws.Clear();
+        foreach (var baseline in Baseline.TakeAll())
+        {
+            try
+            {
+                results.Add(deletedNext?.Invoke(baseline.Actor.ObjectIndex) == true
+                    ? new LookRestore(baseline.Actor, "left: our spawn is deleted next", LookFields.None, LookFields.None)
+                    : PutBack(baseline, exit));
+            }
+            catch (Exception e)
+            {
+                warn?.Invoke($"Putting the look of actor {baseline.Actor.ObjectIndex} back failed ({exit}): {e.GetType().Name}: {e.Message}");
+                results.Add(new LookRestore(baseline.Actor, $"failed: {e.Message}", LookFields.None, LookFields.None));
+            }
+        }
+        return results;
+    }
+
+    /// <summary>A redraw ended early: the actor enabled now if it was disabled and is still there (in the GPose range).</summary>
+    private void Finish(LookRedraw redraw)
+    {
+        if (!redraw.Enabled && GPoseIndices.InRange(redraw.Actor.ObjectIndex) && game.Exists(redraw.Actor))
+            game.EnableDraw(redraw.Actor);
+        redraw.Enabled = true;
+    }
+
+    private LookRestore PutBack(LookBaseline baseline, LookExit exit)
+    {
+        var actor = baseline.Actor;
+        // The guard for a put back: GPose may have just ended, but the actor must still be the tracked GPose actor the baseline came from.
+        if (OutOfRange(actor.ObjectIndex) != null || game.Tracked(actor.ObjectIndex) != actor || !game.Exists(actor))
+        {
+            warn?.Invoke($"Actor {actor.ObjectIndex} isn't the one whose look was changed ({exit}): its look was left as it is.");
+            return new LookRestore(actor, "left: the actor changed or went", LookFields.None, LookFields.None);
+        }
+        if (game.Read(actor) is not { } now)
+            return new LookRestore(actor, "left: the look can't be read", LookFields.None, LookFields.None);
+        var (drawn, data) = baseline.Targets(now);
+        var changed = now.Drawn.Diff(drawn);
+        var dataChanged = now.Data.Diff(data) & LookPlanner.Rebuilt;
+        if (changed == LookFields.None && dataChanged == LookFields.None)
+            return new LookRestore(actor, "nothing to put back", LookFields.None, LookFields.None);
+        var redraw = LookPlanner.Plan(changed, now.Human).Redraw;
+        if (!redraw && (changed & LookFields.Customize) != 0 && !game.UpdateCustomize(actor, drawn.Customize))
+            redraw = true;
+        if (!redraw)
+        {
+            for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+                if ((changed & LookBits.GearSlot(slot)) != 0)
+                    game.SetGear(actor, slot, drawn.Gear[slot]);
+            Apply(actor, drawn, changed & Direct);
+            if (dataChanged != LookFields.None)
+                game.WriteData(actor, data);
+            return new LookRestore(actor, "in place", changed, dataChanged);
+        }
+        // No frame can be waited for: the toggles go first, then DrawData as first read and the redraw.
+        Apply(actor, drawn, changed & (LookFields.Toggles | LookFields.Alpha));
+        game.WriteData(actor, data);
+        if (exit == LookExit.Unload && game.PenumbraRedraw(actor))
+            return new LookRestore(actor, "redraw (Penumbra)", changed, dataChanged);
+        game.DisableDraw(actor);
+        game.EnableDraw(actor);
+        return new LookRestore(actor, "redraw (disable and enable back to back)", changed, dataChanged);
+    }
+
+    /// <summary>Sets <paramref name="fields"/> of the parts with a game call of their own (weapons, glasses, toggles, alpha) to <paramref name="look"/>'s.</summary>
+    private void Apply(LookActor actor, ActorLook look, LookFields fields)
+    {
+        for (var slot = 0; slot < ActorLook.WeaponSlots; slot++)
+            if ((fields & LookBits.WeaponSlot(slot)) != 0)
+                game.SetWeapon(actor, slot, look.Weapons[slot]);
+        for (var slot = 0; slot < ActorLook.GlassesSlots; slot++)
+            if ((fields & LookBits.GlassesSlot(slot)) != 0)
+                game.SetGlasses(actor, slot, look.Glasses[slot]);
+        if ((fields & LookFields.HatHidden) != 0)
+            game.SetHatHidden(actor, look.HatHidden);
+        if ((fields & LookFields.VisorToggled) != 0)
+            game.SetVisor(actor, look.VisorToggled);
+        if ((fields & LookFields.WeaponHidden) != 0)
+            game.SetWeaponHidden(actor, look.WeaponHidden);
+        if ((fields & LookFields.Alpha) != 0)
+            game.SetAlpha(actor, look.Alpha);
+    }
+}
