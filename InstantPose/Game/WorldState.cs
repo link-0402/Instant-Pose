@@ -21,9 +21,6 @@ internal readonly record struct WorldClock(long EorzeaTime, float Milliseconds, 
 internal readonly record struct WorldWeatherState(WorldWeather Shown, float ActiveTransitionTime, float CurrentTransitionTime, float TransitionProgress,
     byte ManagerWeatherId, byte WeatherOverride, byte IndividualWeatherId, byte IndividualFlag, byte Current, byte[] Zone);
 
-/// <summary>One festival slot (<c>GameMain.Festival</c>): its id and phase.</summary>
-internal readonly record struct WorldFestival(ushort Id, ushort Phase);
-
 /// <summary>The festivals: <c>GameMain</c>'s active and queued sets and the active layout's <c>FestivalStatus</c> (null without a layout).</summary>
 internal readonly record struct WorldFestivals(WorldFestival[] Active, WorldFestival[] Queued, uint? LayoutStatus);
 
@@ -32,8 +29,8 @@ internal readonly record struct WorldFestivals(WorldFestival[] Active, WorldFest
 /// <c>HousingManager</c>/<c>IndoorTerritory</c>, <c>GameMain</c> and <c>LayoutWorld</c>, and the environment sections through
 /// <see cref="EnvLayout"/>. Nothing here reaches the server: every field is the client's rendering or layout input. It writes only what the
 /// baseline puts back (the time override pair, the weather shown, the weather manager's pick, the sections, the house's runtime brightness
-/// and SSAO) and, on the individual weather route, the held weather; never a saved housing field or <c>GroupPoseModule</c>. The festival reads
-/// are for the report. Framework thread only.
+/// and SSAO, the festivals through the game's own calls) and, on the individual weather route, the held weather; never a saved housing field
+/// or <c>GroupPoseModule</c>. Framework thread only.
 /// </summary>
 internal sealed unsafe class WorldState : IWorldGame
 {
@@ -222,10 +219,49 @@ internal sealed unsafe class WorldState : IWorldGame
     public WorldFestivals Festivals()
     {
         var main = GameMain.Instance();
+        return new WorldFestivals(Slots(main->ActiveFestivals), Slots(main->QueuedFestivals), ReadFestivalStatus());
+    }
+
+    public WorldFestival[]? ReadFestivals()
+    {
+        var main = GameMain.Instance();
+        return main == null ? null : Slots(main->ActiveFestivals);
+    }
+
+    public uint? ReadFestivalStatus()
+    {
         var layout = LayoutWorld.Instance();
         var active = layout != null ? layout->ActiveLayout : null;
-        return new WorldFestivals(Slots(main->ActiveFestivals), Slots(main->QueuedFestivals), active != null ? active->FestivalStatus : null);
+        return active != null ? active->FestivalStatus : null;
     }
+
+    /// <summary>ClientStructs' call, the slots in order (offline, the game's n-th argument is slot n - 1; Brio's interleaved order is wrong).</summary>
+    public void SetFestivals(WorldFestival[] slots)
+    {
+        var main = Main();
+        var f = Arguments(slots);
+        main->SetActiveFestivals(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
+    }
+
+    public void QueueFestivals(WorldFestival[] slots)
+    {
+        var main = Main();
+        var f = Arguments(slots);
+        main->QueueActiveFestivals(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
+    }
+
+    private static GameMain* Main()
+    {
+        var main = GameMain.Instance();
+        if (main == null)
+            throw new InvalidOperationException("GameMain isn't there");
+        if (main->ActiveFestivals.Length != FestivalSlots.Count)
+            throw new InvalidOperationException($"GameMain has {main->ActiveFestivals.Length} festival slots, not {FestivalSlots.Count}");
+        return main;
+    }
+
+    private static GameMain.Festival[] Arguments(WorldFestival[] slots) =>
+        [.. FestivalSlots.Arguments(slots).Select(slot => new GameMain.Festival { Id = slot.Id, Phase = slot.Phase })];
 
     private static WorldFestival[] Slots(Span<GameMain.Festival> festivals)
     {

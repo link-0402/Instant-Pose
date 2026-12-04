@@ -65,6 +65,14 @@ internal static class WorldWaterHousingScenarios
 
         public WorldHousing? ReadHousing() => House;
 
+        public WorldFestival[]? ReadFestivals() => null;
+
+        public uint? ReadFestivalStatus() => null;
+
+        public void SetFestivals(WorldFestival[] slots) => log.Add("festivals");
+
+        public void QueueFestivals(WorldFestival[] slots) => log.Add("festivals queued");
+
         public void WriteBrightness(float target)
         {
             log.Add(FormattableString.Invariant($"brightness {target}"));

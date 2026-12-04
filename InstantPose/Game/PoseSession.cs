@@ -1,3 +1,4 @@
+using System.Numerics;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using InstantPose.Posing;
@@ -8,7 +9,7 @@ namespace InstantPose.Game;
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
-/// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water, house) baseline, hooks, time and weather locks, section switches, water freeze and house edits, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
+/// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water, house, festivals) baseline, hooks, time and weather locks, section switches, water freeze, house edits and festivals, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
 /// ends and on dispose, first, a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
 /// then the world's hooks are let go and the parts a world feature changed put back; a zone change and logout put the world back too. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
@@ -77,6 +78,10 @@ internal sealed class PoseSession : IDisposable
             WorldWaterHousing = new WorldWaterHousing(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing,
                 () => WorldHooks.WaterHook.State == HookState.Unavailable ? $"The water update hook is unavailable ({WorldHooks.WaterHook.Reason}), so the water can't be frozen." : null,
                 () => WorldHooks.SsaoProblem);
+            FestivalSheet = LoadFestivals(log);
+            // Brio's area rule reads where the player stands (the overworld character, also in GPose), on the ground: world X and Z.
+            Festivals = new WorldFestivalEdits(WorldState, WorldBaseline, FestivalSheet, () => GPose.IsGPosing,
+                () => objects.LocalPlayer is { } player ? new Vector2(player.Position.X, player.Position.Z) : null);
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
                 CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook];
@@ -218,6 +223,12 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The water freeze and the house's brightness and SSAO, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldWaterHousing WorldWaterHousing { get; } = null!;
 
+    /// <summary>Brio's festival list, read once from the embedded file (empty when it can't be read).</summary>
+    public FestivalCatalog FestivalSheet { get; } = null!;
+
+    /// <summary>The festivals, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
+    public WorldFestivalEdits Festivals { get; } = null!;
+
     /// <summary>Whether the game's files hold <paramref name="path"/> (the World tab's texture picker lists only textures that exist).</summary>
     public bool GameFileExists(string path) => data.FileExists(path);
 
@@ -280,6 +291,8 @@ internal sealed class PoseSession : IDisposable
             StatusSheet.Tick();
             PropSheets.Tick();
             WeatherSheet.Tick();
+            // In and out of GPose: a festival set waits here for the layout, the put back after GPose's end too.
+            WorldBaseline.FestivalQueue.Step();
             Models.Tick();
         }
         catch (Exception error)
@@ -311,6 +324,19 @@ internal sealed class PoseSession : IDisposable
         DropAll();
         Writer.SetProbe(null);
         Physics.Disable("GPose ended");
+    }
+
+    private static FestivalCatalog LoadFestivals(IPluginLog log)
+    {
+        try
+        {
+            return FestivalCatalog.Load();
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "The festival list couldn't be read: no festival is offered.");
+            return new FestivalCatalog([]);
+        }
     }
 
     private void RestoreCamera(string reason)
@@ -424,10 +450,11 @@ internal sealed class PoseSession : IDisposable
         if (CameraBaseline != null)
             RestoreCamera("the plugin unloads");
         CameraHooks?.Dispose();
-        // Then the world: its hooks let go and what a world feature changed put back, before the hooks are disposed.
+        // Then the world: its hooks let go and what a world feature changed put back, before the hooks are disposed. Not while the game
+        // shuts down: the put-back calls game functions (festivals, weather, SSAO) whose objects go with it, as props skip theirs.
         clientState.TerritoryChanged -= OnTerritoryChanged;
         clientState.Logout -= OnLogout;
-        if (WorldBaseline != null)
+        if (WorldBaseline != null && !framework.IsFrameworkUnloading)
             RestoreWorld(WorldExit.Unload, "the plugin unloads");
         WorldHooks?.Dispose();
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come

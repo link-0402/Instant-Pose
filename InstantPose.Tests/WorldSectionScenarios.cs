@@ -69,6 +69,14 @@ internal static class WorldSectionScenarios
 
         public void WriteSsao(bool on) => Log.Add($"ssao {on}");
 
+        public WorldFestival[]? ReadFestivals() => null;
+
+        public uint? ReadFestivalStatus() => null;
+
+        public void SetFestivals(WorldFestival[] slots) => Log.Add("festivals");
+
+        public void QueueFestivals(WorldFestival[] slots) => Log.Add("festivals queued");
+
         public WorldWeatherPick? ReadWeatherPick() => null;
 
         public void WriteWeatherPick(WorldWeatherPick pick) => Log.Add("pick");

@@ -19,11 +19,12 @@
         <PackageReference Include="Penumbra.Api" Version="5.15.1" />
     </ItemGroup>
     <ItemGroup>
-        <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories, its A-pose and T-pose, and Anamnesis's prop list as Brio ships it. -->
+        <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories, its A-pose and T-pose, Anamnesis's prop list as Brio ships it, and Brio's festival list. -->
         <EmbeddedResource Include="Resources\Pose\*.png" LogicalName="InstantPose.Pose.%(Filename)%(Extension)" />
         <EmbeddedResource Include="Resources\Data\BoneCategories.json" LogicalName="InstantPose.Data.BoneCategories.json" />
         <EmbeddedResource Include="Resources\Data\BrioAPose.pose" LogicalName="InstantPose.Data.BrioAPose.pose" />
         <EmbeddedResource Include="Resources\Data\BrioTPose.pose" LogicalName="InstantPose.Data.BrioTPose.pose" />
         <EmbeddedResource Include="Resources\Data\Props.json" LogicalName="InstantPose.Data.Props.json" />
+        <EmbeddedResource Include="Resources\Data\Festivals.json" LogicalName="InstantPose.Data.Festivals.json" />
     </ItemGroup>
 </Project>

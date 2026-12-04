@@ -101,6 +101,18 @@ internal interface IWorldGame
 
     /// <summary>Sets the house's runtime SSAO through the game's function (called, not hooked). Throws outside an interior or without the function.</summary>
     void WriteSsao(bool on);
+
+    /// <summary>The active festivals (<c>GameMain.ActiveFestivals</c>, <see cref="FestivalSlots.Count"/> slots), or null without <c>GameMain</c>.</summary>
+    WorldFestival[]? ReadFestivals();
+
+    /// <summary>The active layout's <c>FestivalStatus</c>, or null without a layout.</summary>
+    uint? ReadFestivalStatus();
+
+    /// <summary>Sends the slots to <c>GameMain.SetActiveFestivals</c> in <see cref="FestivalSlots.Arguments"/>' order. Throws without <c>GameMain</c>.</summary>
+    void SetFestivals(WorldFestival[] slots);
+
+    /// <summary>Sends the slots to <c>GameMain.QueueActiveFestivals</c>, the game's own queue, in the same order. Throws without <c>GameMain</c>.</summary>
+    void QueueFestivals(WorldFestival[] slots);
 }
 
 /// <summary>
@@ -125,8 +137,13 @@ internal interface IWorldGame
 /// Instant Pose changed), the brightness by a transition, the SSAO through the game's function, on GPose end, unload and a release while the
 /// game's interior and zone are still the touch's; dropped unwritten on a zone change, on logout or in another interior (it is gone). Never a
 /// saved field.</item>
+/// <item>Festivals: the set found at the first change (the set still waiting for the layout then, else the game's), handed to the
+/// <see cref="FestivalQueue"/> on GPose end, unload and a release while the zone is the touch's: sent once the layout is idle, on unload
+/// through the game's own queue; dropped unwritten on a zone change, on logout and in another zone, which load their own (Brio's
+/// <c>OnTerritoryChanged</c>). Whatever set still waits is dropped on a zone change and logout and sent to the game's queue on unload, touched
+/// or not.</item>
 /// </list>
-/// P6.4b adds festivals, P6.5a and P6.6 the lights (their own game layer). A restore runs once, then the
+/// P6.5a and P6.6 add the lights (their own game layer). A restore runs once, then the
 /// baseline is empty until the next touch. <see cref="Release"/> puts back some parts the same way while the rest stay held (a lock's
 /// release). No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
@@ -157,6 +174,15 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
     /// <summary>The house's brightness and SSAO as found, with its interior and zone; null while neither is touched.</summary>
     public WorldHousingFound? Housing { get; private set; }
 
+    /// <summary>The festival set found at the first change, slot for slot; null while untouched.</summary>
+    public WorldFestival[]? Festivals { get; private set; }
+
+    /// <summary>The zone the festivals were found in; 0 while untouched.</summary>
+    public uint FestivalTerritory { get; private set; }
+
+    /// <summary>The festival set waiting for the layout: a change's, or a put back's after GPose ended. Ticked by the session.</summary>
+    public FestivalQueue FestivalQueue { get; } = new(game, warn);
+
     /// <summary>
     /// Marks <paramref name="parts"/> as changed by a feature, before it writes them, reading each part not touched yet. False, marking
     /// nothing, when one of them can't be read: the feature must not write then. A part touched already keeps the values of its first touch.
@@ -180,6 +206,10 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         // Outside a housing interior there is no house to touch.
         if ((fresh & WorldParts.Housing) != 0 && (house = game.ReadHousing()) == null)
             return false;
+        // A put back still waiting for the layout is what the game will show: the game's set is still ours.
+        WorldFestival[]? festivals = null;
+        if ((fresh & WorldParts.Festivals) != 0 && (festivals = FestivalQueue.PendingHere ?? game.ReadFestivals()) == null)
+            return false;
         if (time != null)
             Time = time;
         if (weather != null)
@@ -202,6 +232,11 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
                 found = found with { SSAOEnable = h.SSAOEnable };
             Housing = found;
         }
+        if (festivals != null)
+        {
+            Festivals = [.. festivals];
+            FestivalTerritory = game.Territory;
+        }
         Touched |= fresh;
         return true;
     }
@@ -222,6 +257,8 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         var kept = sections;
         var territory = SectionTerritory;
         var housing = Housing;
+        var festivals = Festivals;
+        var festivalTerritory = FestivalTerritory;
         Touched = WorldParts.None;
         Time = null;
         Weather = null;
@@ -229,8 +266,17 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         SectionTerritory = 0;
         sections = default;
         Housing = null;
+        Festivals = null;
+        FestivalTerritory = 0;
         letGo();
-        return PutBack(touched, time, weather, pick, kept, territory, housing, exit, reason);
+        // The new zone loads its own festivals: nothing waiting goes on there, touched or not.
+        if (exit is WorldExit.ZoneChanged or WorldExit.Logout)
+            FestivalQueue.Drop();
+        var result = PutBack(touched, time, weather, pick, kept, territory, housing, festivals, festivalTerritory, exit, reason);
+        // No tick comes after an unload: a set still waiting goes to the game's own queue.
+        if (exit == WorldExit.Unload)
+            Try(() => FestivalQueue.Flush(), "the festivals waiting for the layout", reason);
+        return result;
     }
 
     /// <summary>
@@ -249,6 +295,8 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
         var kept = sections;
         var territory = SectionTerritory;
         var housing = Housing;
+        var festivals = Festivals;
+        var festivalTerritory = FestivalTerritory;
         Touched &= ~released;
         if ((released & WorldParts.Time) != 0)
             Time = null;
@@ -261,11 +309,16 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
             SectionTerritory = 0;
         if ((Touched & WorldParts.Housing) == 0)
             Housing = null;
-        return PutBack(released, time, weather, pick, kept, territory, housing, WorldExit.GPoseEnded, reason);
+        if ((released & WorldParts.Festivals) != 0)
+        {
+            Festivals = null;
+            FestivalTerritory = 0;
+        }
+        return PutBack(released, time, weather, pick, kept, territory, housing, festivals, festivalTerritory, WorldExit.GPoseEnded, reason);
     }
 
     private WorldRestore PutBack(WorldParts touched, WorldTime? time, WorldWeather? weather, WorldWeatherPick? pick, in EnvLayout kept, uint territory,
-        WorldHousingFound? housing, WorldExit exit, string reason)
+        WorldHousingFound? housing, WorldFestival[]? festivals, uint festivalTerritory, WorldExit exit, string reason)
     {
         if (touched == WorldParts.None)
             return default;
@@ -345,6 +398,21 @@ internal sealed class WorldBaseline(IWorldGame game, Action letGo, Func<bool> gp
                         dropped |= WorldParts.Ssao;
                 }
             }
+        }
+        if ((touched & WorldParts.Festivals) != 0 && festivals is { } foundSet)
+        {
+            // Written here means handed to the queue: sent now when the layout is idle, else once it is (on unload, the game's own queue).
+            if (placeGone)
+                dropped |= WorldParts.Festivals;
+            else if (game.Territory != festivalTerritory)
+            {
+                warn?.Invoke($"The zone changed ({reason}): the festivals were left to the zone.");
+                dropped |= WorldParts.Festivals;
+            }
+            else if (Try(() => FestivalQueue.Request(foundSet), "the festivals", reason))
+                written |= WorldParts.Festivals;
+            else
+                dropped |= WorldParts.Festivals;
         }
         return new WorldRestore(written, letGoParts, dropped);
     }

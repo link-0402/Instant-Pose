@@ -281,6 +281,19 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   usable only inside a house. `Game/World/WorldRenderingService.cs` (lines 15 to 66): the water frozen by skipping its update while frozen.
   Here the brightness goes back when GPose ends (Brio never puts it back) and the water hook is on only while frozen. In
   `InstantPose/Game/WorldWaterHousing.cs`, `InstantPose/Game/WorldState.cs` and `InstantPose/Windows/WorldPanel.cs`.
+- `Game/World/FestivalService.cs` (`AddFestival`, `RemoveFestival`, `ChangePhase`, `ResetFestivals`, `CheckFestivalRestrictions`,
+  `OnFrameworkUpdate`, `OnTerritoryChanged` and `Dispose`), `Core/NumericsExtensions.cs` (`IsPointInPolygon`),
+  `UI/Widgets/World/FestivalWidget.cs` and `UI/Controls/Selectors/FestivalSelector.cs`: the active festivals changed only in GPose through
+  `GameMain.SetActiveFestivals` once the active layout's `FestivalStatus` is 0 or 5, the set found at the first change put back when GPose ends
+  (through `QueueActiveFestivals` on unload) and forgotten on a zone change, a festival refused inside its interactive area by the player's X
+  and Z with the even-odd point test, unsafe festivals hidden, a picker searched by name or id, and phases. Here the slots go to the game in
+  order (Brio interleaves them 0, 4, 1, 5, 2, 6, 3, 7), one set waits at a time and a later change builds on it, a festival keeps its slot,
+  the area rule covers every festival a change puts on, takes off or re-phases and never the put back, the game's own unsafe or unlisted
+  festivals stay on, and the put back runs only in the zone the set was found in. `Resources/Embedded/Data/Festivals.json` ships unmodified as
+  `InstantPose/Resources/Data/Festivals.json`; it is Brio's own data (added in Brio's commit `86e3119`, "Festival selection", 2023-01-26, and
+  kept up since; neither the file, its commits nor Brio's README name another source). In `InstantPose/Game/FestivalCatalog.cs`,
+  `InstantPose/Game/WorldFestivalEdits.cs`, `InstantPose/Game/WorldBaseline.cs`, `InstantPose/Game/WorldState.cs` and
+  `InstantPose/Windows/WorldPanel.cs`.
 
 # Anamnesis
 

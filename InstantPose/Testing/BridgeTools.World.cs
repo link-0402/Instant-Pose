@@ -5,11 +5,12 @@ using InstantPose.Game;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The world tool (P6.1 to P6.4a): the environment's time, weather, sections, housing and festivals as the game holds them, the time and weather
-/// locks, the section switches, the water freeze and the house's edits, the world plan the hooks follow, the baseline (touched parts and their
-/// values as found), each world hook and signature scan with where it lands (p6-map open check 1); time and weather set, lock and release
-/// through <see cref="WorldLocks"/>, the sections switched, set and released through <see cref="WorldSectionEdits"/> and the water and the
-/// house through <see cref="WorldWaterHousing"/>, as the World tab does; a compact reply for long runs (the default of section, water and housing); probe
+/// The world tool (P6.1 to P6.4b): the environment's time, weather, sections, housing and festivals as the game holds them, the time and weather
+/// locks, the section switches, the water freeze, the house's edits and the festivals, the world plan the hooks follow, the baseline (touched
+/// parts and their values as found), each world hook and signature scan with where it lands (p6-map open check 1); time and weather set, lock
+/// and release through <see cref="WorldLocks"/>, the sections switched, set and released through <see cref="WorldSectionEdits"/>, the water and
+/// the house through <see cref="WorldWaterHousing"/> and the festivals through <see cref="WorldFestivalEdits"/>, as the World tab does; a
+/// compact reply for long runs (the default of section, water, housing and festival); probe
 /// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
 /// exit path GPose end runs, and reads again.
 /// </summary>
@@ -36,6 +37,21 @@ internal sealed partial class BridgeTools
                 return OnFramework(() => WorldReply(arguments, scans, WaterAction(arguments), true));
             case "housing":
                 return OnFramework(() => WorldReply(arguments, scans, HousingAction(arguments), true));
+            case "festival":
+                return OnFramework(() =>
+                {
+                    var node = WorldReply(arguments, scans, FestivalAction(arguments), true);
+                    // The list only for list: it holds over a hundred festivals.
+                    if (String(arguments, "op") == "list")
+                        node["festivalList"] = new JsonArray([.. session.FestivalSheet.Search(String(arguments, "search") ?? string.Empty).Select(entry => (JsonNode)new JsonObject
+                        {
+                            ["id"] = entry.Id,
+                            ["name"] = entry.Name,
+                            ["phases"] = entry.Phases.Length == 0 ? null : new JsonArray([.. entry.Phases.Select(phase => (JsonNode)new JsonObject { ["id"] = phase.Id, ["name"] = phase.Name })]),
+                            ["area"] = entry.Area is { } area ? new JsonObject { ["territory"] = area.Territory, ["reason"] = area.Reason } : null,
+                        })]);
+                    return (JsonNode)node;
+                });
             case "release_all":
                 return OnFramework(() =>
                 {
@@ -62,9 +78,84 @@ internal sealed partial class BridgeTools
                     return (JsonNode)node;
                 });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, release_all, probe or restore_check.");
+                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe or restore_check.");
         }
     }
+
+    /// <summary>festival: list, set (ids: [id or {id, phase}]), add (id, phase), remove (id) or release. Framework thread.</summary>
+    private string FestivalAction(JsonObject arguments)
+    {
+        var festivals = session.Festivals;
+        var op = String(arguments, "op") ?? throw new ArgumentException("festival: give op, list, set, add, remove or release.");
+        switch (op)
+        {
+            case "list":
+                return "Brio's festivals, the unsafe ones left out, are under festivalList.";
+            case "set":
+                if (arguments["ids"] is not JsonArray ids)
+                    throw new ArgumentException("festival set: give ids, [id or {id, phase}] (an empty array takes every festival off).");
+                // A bare id keeps the phase it has on, else Brio's default.
+                var on = festivals.Slots ?? [];
+                var wanted = ids.Select(item => item switch
+                {
+                    JsonValue value when value.TryGetValue<int>(out var id) => new WorldFestival(FestivalId(id), on.FirstOrDefault(slot => slot.Id == id && id != 0) is { Id: not 0 } kept ? kept.Phase : FestivalSlots.DefaultPhase),
+                    JsonObject entry when Int(entry, "id") is { } id => new WorldFestival(FestivalId(id), FestivalPhase(Int(entry, "phase")) ?? FestivalSlots.DefaultPhase),
+                    _ => throw new ArgumentException("festival set: each of ids is an id or {id, phase}."),
+                }).ToList();
+                Refuse(festivals.Set(wanted));
+                return festivals.Waiting ? $"Festivals set ({wanted.Count}); waiting for the layout." : $"Festivals set ({wanted.Count}).";
+            case "add":
+                var addId = FestivalId(Int(arguments, "id") ?? throw new ArgumentException("festival add: give id."));
+                Refuse(festivals.Add(addId, FestivalPhase(Int(arguments, "phase"))));
+                return festivals.Waiting ? $"Festival {addId} on; waiting for the layout." : $"Festival {addId} on.";
+            case "remove":
+                var removeId = FestivalId(Int(arguments, "id") ?? throw new ArgumentException("festival remove: give id."));
+                Refuse(festivals.Remove(removeId));
+                return festivals.Waiting ? $"Festival {removeId} off; waiting for the layout." : $"Festival {removeId} off.";
+            case "release":
+                var result = festivals.Release("instantpose_world festival release");
+                return result == default ? "The festivals weren't changed." : $"Festivals released: put back {result.Written}, left {result.Dropped}.";
+            default:
+                throw new ArgumentException($"festival: unknown op '{op}': list, set, add, remove or release.");
+        }
+    }
+
+    private static ushort FestivalId(int id) => id is > 0 and <= ushort.MaxValue ? (ushort)id : throw new ArgumentException($"festival: {id} isn't a festival id (1 to 65535).");
+
+    private static ushort? FestivalPhase(int? phase) => phase switch
+    {
+        null => null,
+        >= 0 and <= ushort.MaxValue => (ushort)phase.Value,
+        _ => throw new ArgumentException($"festival: {phase} isn't a phase (0 to 65535)."),
+    };
+
+    /// <summary>
+    /// The festivals: problem (why they can't be changed now), changed, waiting (a set waits for the layout), layoutStatus, slots (as they are or
+    /// are about to be), active (the game's now), pending (the set waiting, in its zone), found and foundTerritory (the set that goes back, null
+    /// while unchanged); each set as its taken slots, {slot, id, phase, name}. Framework thread.
+    /// </summary>
+    private JsonObject FestivalEditsNode()
+    {
+        var festivals = session.Festivals;
+        var baseline = session.WorldBaseline;
+        var queue = baseline.FestivalQueue;
+        return new JsonObject
+        {
+            ["problem"] = session.GPose.IsGPosing ? null : WorldFestivalEdits.NotGPosing,
+            ["changed"] = festivals.Changed,
+            ["waiting"] = festivals.Waiting,
+            ["layoutStatus"] = session.WorldState.ReadFestivalStatus(),
+            ["slots"] = TakenSlotsNode(festivals.Slots),
+            ["active"] = TakenSlotsNode(session.WorldState.ReadFestivals()),
+            ["pending"] = queue.Pending is { } pending ? new JsonObject { ["territory"] = queue.PendingTerritory, ["slots"] = TakenSlotsNode(pending) } : null,
+            ["found"] = TakenSlotsNode(baseline.Festivals),
+            ["foundTerritory"] = baseline.Festivals != null ? baseline.FestivalTerritory : null,
+        };
+    }
+
+    private JsonArray? TakenSlotsNode(WorldFestival[]? slots) => slots == null ? null : new JsonArray([.. slots.Select((slot, index) => (slot, index))
+        .Where(pair => pair.slot.Id != 0)
+        .Select(pair => (JsonNode)new JsonObject { ["slot"] = pair.index, ["id"] = pair.slot.Id, ["phase"] = pair.slot.Phase, ["name"] = session.FestivalSheet.Name(pair.slot.Id) })]);
 
     /// <summary>water: freeze or unfreeze. Framework thread.</summary>
     private string WaterAction(JsonObject arguments)
@@ -152,7 +243,7 @@ internal sealed partial class BridgeTools
         };
     }
 
-    /// <summary>The reply: the whole world (<see cref="WorldNode"/>), or with compact the short one (<see cref="WorldCompactNode"/>), the default of section, water and housing. Framework thread.</summary>
+    /// <summary>The reply: the whole world (<see cref="WorldNode"/>), or with compact the short one (<see cref="WorldCompactNode"/>), the default of section, water, housing and festival. Framework thread.</summary>
     private JsonObject WorldReply(JsonObject arguments, IReadOnlyList<WorldScan> scans, string? message, bool compactByDefault)
     {
         var compact = arguments["compact"] is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : compactByDefault;
@@ -166,6 +257,7 @@ internal sealed partial class BridgeTools
         node["sectionEdits"] = SectionEditsNode(named);
         node["water"] = WaterNode();
         node["housingEdits"] = HousingEditsNode();
+        node["festivalEdits"] = FestivalEditsNode();
         return node;
     }
 
@@ -232,7 +324,8 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// The short reply: the message, GPose, the zone, the locks, the plan's sections with the state copy hook's state and its writes, the
-    /// baseline's touched parts, <see cref="SectionEditsNode"/>, <see cref="WaterNode"/> and <see cref="HousingEditsNode"/>. Framework thread.
+    /// baseline's touched parts, <see cref="SectionEditsNode"/>, <see cref="WaterNode"/>, <see cref="HousingEditsNode"/> and
+    /// <see cref="FestivalEditsNode"/>. Framework thread.
     /// </summary>
     private JsonObject WorldCompactNode(string? message, WorldParts named)
     {
@@ -254,6 +347,7 @@ internal sealed partial class BridgeTools
             ["sectionEdits"] = SectionEditsNode(named),
             ["water"] = WaterNode(),
             ["housingEdits"] = HousingEditsNode(),
+            ["festivalEdits"] = FestivalEditsNode(),
         };
     }
 

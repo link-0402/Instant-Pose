@@ -9,13 +9,14 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab (P6.2 to P6.4a): Release all world on top, then the time and the weather, each with its lock,
+/// The World tab (P6.2 to P6.4b): Release all world on top, then the time and the weather, each with its lock,
 /// its value and its release (<see cref="WorldLocks"/>). The time is Brio's time widget (<c>UI/Widgets/World/TimeWeatherWidget.cs</c>,
 /// GPL-3.0): the Eorzea time of day to the minute and the day of the month, here keeping the month and year (<see cref="EorzeaClock"/>), and a
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
 /// weathers with their icons, and Brio's id field (only the zone's are taken); a pick locks the weather. The values are the game's, read every
 /// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, inside a housing interior, the house's
-/// brightness and SSAO (<see cref="WorldWaterHousing"/>). Below them the environment sections
+/// brightness and SSAO (<see cref="WorldWaterHousing"/>), then the festivals (<see cref="WorldFestivalEdits"/>), Brio's festival widget
+/// (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment sections
 /// (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with its switch
 /// (the editing is off until it is on, and on takes the section's values as they are), its fields from <see cref="EnvFields"/> (colours as
 /// colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>) and its release. While a section is off its fields
@@ -30,16 +31,17 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     // The id field's value while typed; set on Enter.
     private int weatherId;
     private bool weatherIdTyping;
+    private string festivalSearch = string.Empty;
 
     public void Draw(PoseSession session)
     {
         if (!session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.CloudSun, "Not in GPose", "Enter GPose to set the time, the weather and the environment. They go back as they were when GPose ends.");
+            Ui.EmptyState(FontAwesomeIcon.CloudSun, "Not in GPose", "Enter GPose to set the time, the weather, the festivals and the environment. They go back as they were when GPose ends.");
             return;
         }
         var locks = session.WorldLocks;
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release all world", "Puts back everything set here: the game's own time comes back, the zone's weather comes back, the water moves again, the house's brightness and SSAO go back and every environment section is switched off.",
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release all world", "Puts back everything set here: the game's own time comes back, the zone's weather comes back, the water moves again, the house's brightness and SSAO and the festivals go back and every environment section is switched off.",
                 enabled: session.WorldBaseline.Touched != WorldParts.None))
         {
             locks.ReleaseAll(ReleasedHere);
@@ -52,7 +54,100 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         DrawWeather(session, locks);
         DrawWater(session, session.WorldWaterHousing);
         DrawHouse(session, session.WorldWaterHousing);
+        DrawFestivals(session.Festivals);
         DrawSections(session);
+    }
+
+    /// <summary>
+    /// Brio's festival widget: the festivals on, each with its phase (a combo of the list's phases) and a button that takes it off, an Add button
+    /// opening a searchable picker of the list's festivals (the unsafe ones left out), and the put back. The slots shown are the game's, or the
+    /// set waiting for the layout.
+    /// </summary>
+    private void DrawFestivals(WorldFestivalEdits festivals)
+    {
+        var slots = festivals.Slots;
+        Ui.SectionHeader("Festivals", !festivals.Changed ? "The zone's" : festivals.Waiting ? "Waiting for the zone" : "Changed");
+        if (slots == null)
+        {
+            Ui.Hint(WorldFestivalEdits.Unreadable);
+            return;
+        }
+        var catalog = festivals.Catalog;
+        var on = 0;
+        for (var slot = 0; slot < slots.Length; slot++)
+        {
+            var festival = slots[slot];
+            if (festival.Id == 0)
+                continue;
+            on++;
+            ImGui.PushID($"world-festival-{slot}");
+            if (Ui.IconButton("off", FontAwesomeIcon.Times, "Take this festival off. It comes back when GPose ends."))
+                problem = festivals.Remove(festival.Id);
+            ImGui.SameLine();
+            DrawPhase(festivals, festival);
+            ImGui.SameLine();
+            ImGui.TextUnformatted($"{catalog.Name(festival.Id)} ({festival.Id})");
+            ImGui.PopID();
+        }
+        if (on == 0)
+            Ui.Hint("No festival is on.");
+        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add a festival", $"Puts a festival from Brio's list on, up to {FestivalSlots.Count} at once. The ones Brio marks unsafe aren't listed.",
+                enabled: on < FestivalSlots.Count))
+        {
+            festivalSearch = string.Empty;
+            ImGui.OpenPopup("world-festival-picker");
+        }
+        DrawFestivalPicker(festivals, slots);
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Put the festivals back", "The festivals as they were before you changed them here.", enabled: festivals.Changed))
+            problem = Released(festivals.Release(ReleasedHere));
+        Ui.HintWrapped("A festival changes only how the zone looks on your screen. Moonfire Faire can't be changed while you stand in its interactive area at Costa del Sol.");
+    }
+
+    /// <summary>A festival's phase: a combo of the list's phases for one it offers, else the number alone.</summary>
+    private void DrawPhase(WorldFestivalEdits festivals, WorldFestival festival)
+    {
+        var phases = festivals.Catalog.IsOffered(festival.Id) ? festivals.Catalog.Find(festival.Id)!.Phases : [];
+        var current = Array.FindIndex(phases, phase => phase.Id == festival.Phase);
+        var label = current >= 0 ? phases[current].Name : $"Phase {festival.Phase}";
+        ImGui.SetNextItemWidth(140 * Theme.Current.Metrics.Scale);
+        using (Ui.Disabled(phases.Length == 0))
+        {
+            if (!ImGui.BeginCombo("##phase", label))
+                return;
+        }
+        closeOnEscape();
+        foreach (var phase in phases)
+            if (ImGui.Selectable($"{phase.Name} ({phase.Id})##phase-{phase.Id}", phase.Id == festival.Phase))
+                problem = festivals.Add(festival.Id, phase.Id);
+        ImGui.EndCombo();
+    }
+
+    /// <summary>Brio's festival selector: the list's festivals by name and id, searched by either; a pick puts it on.</summary>
+    private void DrawFestivalPicker(WorldFestivalEdits festivals, WorldFestival[] slots)
+    {
+        if (!ImGui.BeginPopup("world-festival-picker"))
+            return;
+        closeOnEscape();
+        var scale = Theme.Current.Metrics.Scale;
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        ImGui.SetNextItemWidth(300 * scale);
+        Ui.SearchBox("##world-festival-search", ref festivalSearch, "Search by name or id");
+        if (ImGui.BeginChild("##world-festival-list", new Vector2(300 * scale, 300 * scale)))
+        {
+            foreach (var entry in festivals.Catalog.Search(festivalSearch))
+            {
+                var isOn = slots.Any(slot => slot.Id == entry.Id);
+                if (ImGui.Selectable($"{entry.Name} ({entry.Id})##world-festival-{entry.Id}", isOn))
+                {
+                    problem = isOn ? null : festivals.Add(entry.Id);
+                    ImGui.CloseCurrentPopup();
+                }
+            }
+        }
+        ImGui.EndChild();
+        ImGui.EndPopup();
     }
 
     /// <summary>Ktisis's water switch: frozen, the game's water update is skipped; nothing else (its unnamed floats wait for names, p6-map decision 3).</summary>
