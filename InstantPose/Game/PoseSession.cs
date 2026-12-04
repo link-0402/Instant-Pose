@@ -8,7 +8,7 @@ namespace InstantPose.Game;
 /// Everything that touches the game for posing: GPose state, the actor tracker, the edit store and its writer, the
 /// skeleton hooks, the physics freeze, the actors' model transforms, the actors Instant Pose spawned, the actor list's names, picks and
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the name the GPose target window shows, and the game camera's
-/// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water) baseline and hooks, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
+/// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water) baseline, hooks and time and weather locks, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
 /// ends and on dispose, first, a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
 /// then the world's hooks are let go and the parts a world feature changed put back; a zone change and logout put the world back too. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
@@ -65,11 +65,13 @@ internal sealed class PoseSession : IDisposable
             Cutscene = new CutscenePlayer(CameraControl);
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
-            WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), message => log.Warning(message));
+            WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), () => GPose.IsGPosing, message => log.Warning(message));
             WorldHooks = new WorldHooks(hooks, WorldBaseline, log);
+            WeatherSheet = new WeatherCatalog(data, log);
+            WorldLocks = new WorldLocks(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing, id => WeatherSheet.Find(id) != null);
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
-                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook];
+                CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -193,8 +195,14 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The world parts a feature changed and their values as found, put back on GPose end, unload, zone change and logout. Framework thread only.</summary>
     public WorldBaseline WorldBaseline { get; } = null!;
 
-    /// <summary>The world hooks (state copy, environment update, water), each on only while the world plan needs it, and the signature scans for the report.</summary>
+    /// <summary>The world hooks (state copy, environment update, water, Eorzea time), each on only while the world plan needs it, and the signature scans for the report.</summary>
     public WorldHooks WorldHooks { get; } = null!;
+
+    /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>
+    public WeatherCatalog WeatherSheet { get; } = null!;
+
+    /// <summary>The time and weather locks, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
+    public WorldLocks WorldLocks { get; } = null!;
 
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
@@ -254,6 +262,7 @@ internal sealed class PoseSession : IDisposable
             Statuses.Step();
             StatusSheet.Tick();
             PropSheets.Tick();
+            WeatherSheet.Tick();
             Models.Tick();
         }
         catch (Exception error)

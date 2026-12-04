@@ -194,12 +194,15 @@ internal static class EnvSections
 
 /// <summary>
 /// What the world hooks' detours follow, swapped whole (<c>WorldHooks.Apply</c>): the sections overridden with their values, the weather held,
-/// the water frozen, and the Bridge's probe, which turns every hook on with nothing changed (p6-map open check 1). P6.1 has no feature that
-/// makes one but the probe; P6.2 to P6.4a fill it.
+/// the water frozen, the Bridge's probe, which turns the state copy, update and water hooks on with nothing changed (p6-map open check 1), and
+/// the time held (<see cref="WorldLocks"/>, P6.2). P6.3 to P6.4a fill the rest.
 /// </summary>
 internal sealed record WorldPlan(WorldParts Sections, EnvLayout Values, byte? Weather, bool WaterFrozen, bool Probe)
 {
     public static readonly WorldPlan None = new(WorldParts.None, default, null, false, false);
+
+    /// <summary>The Eorzea time the time lock holds (the override it wrote with its flag), or null.</summary>
+    public long? Time { get; init; }
 
     /// <summary>The state copy hook: while a section is overridden.</summary>
     public bool NeedsCopy => (Sections & WorldParts.Sections) != WorldParts.None || Probe;
@@ -209,4 +212,7 @@ internal sealed record WorldPlan(WorldParts Sections, EnvLayout Values, byte? We
 
     /// <summary>The water update hook: while the water is frozen.</summary>
     public bool NeedsWater => WaterFrozen || Probe;
+
+    /// <summary>The time hook (the fallback of p6-map open check 2): while the time is held and <see cref="WorldLocks.TimeByHook"/> is on; never for the probe.</summary>
+    public bool NeedsTime => Time != null && WorldLocks.TimeByHook;
 }

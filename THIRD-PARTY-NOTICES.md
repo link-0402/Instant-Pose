@@ -264,6 +264,12 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   water and "environment part" signatures, scanned for the Bridge's report and not hooked; `EnvironmentService.cs` (`OnTerritoryChanged`) and
   `TimeService.cs` (`OnLogout`, `OnTerritoryChanged`): dropping the world's changes on a zone change and on logout, here putting them back.
   In `InstantPose/Game/WorldHooks.cs` and `InstantPose/Game/PoseSession.cs`.
+- `Game/World/TimeService.cs` (`MinuteOfDay` and `DayOfMonth`, lines 51 to 82) and `UI/Widgets/World/TimeWeatherWidget.cs` (lines 33 to 70
+  and 101): the Eorzea time of day by the minute and the day of a 32-day month, as two sliders where a change locks the time, and the
+  weather's id field. Here the time is held by the game's own override and its flag rather than a hook that skips the time function, and a
+  minute or day change keeps the month and year (Brio's rebuild drops them). `Game/World/EnvironmentService.cs` (`UpdateWeathersForCurrentTerritory`,
+  lines 163 to 194): the zone's weathers with zeros skipped and each once, here read at ClientStructs' `WeatherIds` (+0x30) rather than +0x2C
+  and kept in the scene's order. In `InstantPose/Game/EorzeaClock.cs`, `InstantPose/Game/WorldLocks.cs` and `InstantPose/Windows/WorldPanel.cs`.
 
 # Anamnesis
 
@@ -377,8 +383,16 @@ Paths are relative to its `Ktisis/` folder.
   hooks, lines 16 to 29 and 99 to 147): an override flag per section, and the environment state copy, environment manager update and water
   update hooks with their signatures and argument lists, here made off and turned on only while a feature needs one, the copy's override
   applied only to the environment manager's own state on the framework thread with the game's fresh values kept for the restore, and the
-  weather written only into that manager; its Eorzea time signature and `Services/Data/HousingDataService.cs`'s SSAO signature (line 113)
-  are scanned for the Bridge's report only. In `InstantPose/Game/WorldSections.cs` and `InstantPose/Game/WorldHooks.cs`.
+  weather written only into that manager; its Eorzea time signature and argument list (lines 101 and 129 to 139), here a hook made and left
+  off as a fallback that would write the override with its flag rather than the clock and the override without it; and
+  `Services/Data/HousingDataService.cs`'s SSAO signature (line 113), scanned for the Bridge's report only. In `InstantPose/Game/WorldSections.cs`
+  and `InstantPose/Game/WorldHooks.cs`.
+- `Interface/Windows/Editors/EnvWindow.cs` (`DrawWeatherTimeControls`, lines 119 to 152), `Interface/Components/Environment/WeatherSelect.cs`,
+  `Services/Environment/WeatherService.cs` and `WeatherInfo.cs`: a lock that takes the current time and weather when turned on, and the weather
+  picker, a combo of the zone's weathers (the environment scene's `WeatherIds`) with the Weather sheet's names and icons, an unnamed row by
+  its number. Here time and weather have a lock each, the time lock is the game's own override rather than a per-frame write, and Ktisis's day
+  formula (`Interface/Widgets/Environment/DayTimeControls.cs`) is not used. In `InstantPose/Game/WorldLocks.cs`,
+  `InstantPose/Game/WeatherCatalog.cs` and `InstantPose/Windows/WorldPanel.cs`.
 
 # Instant Edit
 

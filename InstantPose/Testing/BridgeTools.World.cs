@@ -5,10 +5,11 @@ using InstantPose.Game;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The world tool (P6.1): the environment's time, weather, sections, housing and festivals as the game holds them, the world plan the hooks
-/// follow, the baseline (touched parts and their values as found), each world hook and signature scan with where it lands (p6-map open check
-/// 1); probe turns the three hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the exit path
-/// GPose end runs, and reads again.
+/// The world tool (P6.1, P6.2): the environment's time, weather, sections, housing and festivals as the game holds them, the time and weather
+/// locks, the world plan the hooks follow, the baseline (touched parts and their values as found), each world hook and signature scan with
+/// where it lands (p6-map open check 1); time and weather set, lock and release through <see cref="WorldLocks"/>, as the World tab does; probe
+/// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
+/// exit path GPose end runs, and reads again.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -23,6 +24,16 @@ internal sealed partial class BridgeTools
                 return OnFramework(() => WorldNode(scans, null));
             case "probe":
                 return WorldProbe(arguments, scans);
+            case "time":
+                return OnFramework(() => WorldNode(scans, TimeAction(arguments)));
+            case "weather":
+                return OnFramework(() => WorldNode(scans, WeatherAction(arguments)));
+            case "release_all":
+                return OnFramework(() =>
+                {
+                    var result = session.WorldLocks.ReleaseAll("instantpose_world release_all");
+                    return WorldNode(scans, $"Released all world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}.");
+                });
             case "restore_check":
                 return OnFramework(() =>
                 {
@@ -43,9 +54,90 @@ internal sealed partial class BridgeTools
                     return (JsonNode)node;
                 });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, probe or restore_check.");
+                throw new ArgumentException($"Unknown action '{action}': get, time, weather, release_all, probe or restore_check.");
         }
     }
+
+    /// <summary>time: lock (at the time shown), set (eorzeaTime, or minute and day, each keeping the rest) or release. Framework thread.</summary>
+    private string TimeAction(JsonObject arguments)
+    {
+        var locks = session.WorldLocks;
+        var op = String(arguments, "op") ?? throw new ArgumentException("time: give op, lock, set or release.");
+        switch (op)
+        {
+            case "lock":
+                Refuse(locks.LockTime());
+                return $"Time locked at {TimeText(locks.HeldTime)}.";
+            case "set":
+                var eorzeaTime = arguments["eorzeaTime"] is JsonValue value && value.TryGetValue<long>(out var seconds) ? seconds : (long?)null;
+                var minute = Int(arguments, "minute");
+                var day = Int(arguments, "day");
+                if (eorzeaTime == null && minute == null && day == null)
+                    throw new ArgumentException("time set: give eorzeaTime, or minute (0 to 1439) and/or day (1 to 32).");
+                if (minute is < 0 or >= EorzeaClock.MinutesPerDay || day is < 1 or > EorzeaClock.DaysPerMonth)
+                    throw new ArgumentException("time set: minute runs 0 to 1439, day 1 to 32.");
+                if (eorzeaTime is { } time)
+                    Refuse(locks.SetTime(time));
+                if (minute is { } m)
+                    Refuse(locks.SetMinute(m));
+                if (day is { } d)
+                    Refuse(locks.SetDay(d));
+                return $"Time locked at {TimeText(locks.HeldTime)}.";
+            case "release":
+                var result = locks.ReleaseTime("instantpose_world time release");
+                return result == default ? "The time wasn't locked." : $"Time released: put back {result.Written}, left {result.Dropped}.";
+            default:
+                throw new ArgumentException($"time: unknown op '{op}': lock, set or release.");
+        }
+    }
+
+    /// <summary>weather: list (the zone's and the sheet's), set (id) or release. Framework thread.</summary>
+    private string WeatherAction(JsonObject arguments)
+    {
+        var locks = session.WorldLocks;
+        var op = String(arguments, "op") ?? throw new ArgumentException("weather: give op, list, set or release.");
+        switch (op)
+        {
+            case "list":
+                return "The zone's weathers are under weather.zoneWeathers.";
+            case "set":
+                var id = Int(arguments, "id") ?? throw new ArgumentException("weather set: give id.");
+                if (id is < 1 or > byte.MaxValue)
+                    throw new ArgumentException($"weather set: {id} isn't a weather id (1 to 255).");
+                Refuse(locks.SetWeather((byte)id));
+                return $"Weather {id} held.";
+            case "release":
+                var result = locks.ReleaseWeather("instantpose_world weather release");
+                return result == default ? "The weather wasn't locked." : $"Weather released: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}.";
+            default:
+                throw new ArgumentException($"weather: unknown op '{op}': list, set or release.");
+        }
+    }
+
+    private static void Refuse(string? problem)
+    {
+        if (problem != null)
+            throw new ArgumentException(problem);
+    }
+
+    private static string TimeText(long? time) => time is { } t
+        ? $"{t} ({EorzeaClock.Text(EorzeaClock.MinuteOfDay(t))}, day {EorzeaClock.DayOfMonth(t)}, month {EorzeaClock.MonthOfYear(t)}, year {EorzeaClock.YearOf(t)})"
+        : "nothing";
+
+    /// <summary>An Eorzea time broken down as the World tab shows it.</summary>
+    private static JsonObject EorzeaNode(long time) => new()
+    {
+        ["eorzeaTime"] = time,
+        ["minuteOfDay"] = EorzeaClock.MinuteOfDay(time),
+        ["text"] = EorzeaClock.Text(EorzeaClock.MinuteOfDay(time)),
+        ["day"] = EorzeaClock.DayOfMonth(time),
+        ["month"] = EorzeaClock.MonthOfYear(time),
+        ["year"] = EorzeaClock.YearOf(time),
+    };
+
+    private JsonObject WeatherEntryNode(byte id) => session.WeatherSheet.Find(id) is { } entry
+        ? new JsonObject { ["id"] = id, ["name"] = entry.Name, ["icon"] = entry.Icon }
+        : new JsonObject { ["id"] = id, ["name"] = null, ["icon"] = null };
 
     /// <summary>
     /// probe: every world hook on with nothing changed (the plan's probe) for some frames in GPose, then off again whatever happens; the calls
@@ -130,12 +222,16 @@ internal sealed partial class BridgeTools
         var state = session.WorldState;
         var time = state.ReadTime();
         var weather = state.ReadWeather();
+        var pick = state.ReadWeatherPick();
         var housing = state.Housing();
         return new JsonObject
         {
             ["timeOverride"] = time?.Override,
             ["timeOverridden"] = time?.Overridden,
             ["activeWeather"] = weather?.Active,
+            ["weatherOverride"] = pick?.WeatherOverride,
+            ["individualWeatherId"] = pick?.IndividualWeatherId,
+            ["individualFlag"] = pick?.IndividualFlag,
             ["sections"] = state.ReadSections() is { } sections ? SectionsNode(sections) : null,
             ["housing"] = housing is { } house ? HousingNode(house) : null,
             ["festivals"] = FestivalSlotsNode(state.Festivals().Active),
@@ -147,6 +243,7 @@ internal sealed partial class BridgeTools
         var hooks = session.WorldHooks;
         var state = session.WorldState;
         var baseline = session.WorldBaseline;
+        var locks = session.WorldLocks;
         var plan = hooks.Plan;
         var copy = hooks.CopyCalls;
         var other = hooks.OtherCalls;
@@ -170,6 +267,7 @@ internal sealed partial class BridgeTools
                 ["unnamedOverride"] = c.UnnamedOverride,
                 ["unnamedFlag"] = c.UnnamedFlag,
                 ["dayTimeSeconds"] = c.DayTimeSeconds is { } seconds ? Finite(seconds) : null,
+                ["shown"] = EorzeaNode(c.Shown),
             } : null,
             ["weather"] = weather is { } w ? new JsonObject
             {
@@ -181,9 +279,21 @@ internal sealed partial class BridgeTools
                 ["managerWeatherId"] = w.ManagerWeatherId,
                 ["weatherOverride"] = w.WeatherOverride,
                 ["individualWeatherId"] = w.IndividualWeatherId,
+                ["individualFlag"] = w.IndividualFlag,
                 ["current"] = w.Current,
                 ["zone"] = new JsonArray([.. w.Zone.Select(id => (JsonNode)id)]),
+                ["zoneWeathers"] = new JsonArray([.. w.Zone.Select(id => (JsonNode)WeatherEntryNode(id))]),
+                ["shownEntry"] = WeatherEntryNode(w.Shown.Active),
             } : null,
+            ["locks"] = new JsonObject
+            {
+                ["timeLocked"] = locks.TimeLocked,
+                ["heldTime"] = locks.HeldTime is { } held ? EorzeaNode(held) : null,
+                ["weatherLocked"] = locks.WeatherLocked,
+                ["heldWeather"] = locks.HeldWeather,
+                ["weatherRoute"] = WorldLocks.Route.ToString(),
+                ["timeByHook"] = WorldLocks.TimeByHook,
+            },
             ["sections"] = state.ReadSections() is { } sections ? SectionsNode(sections) : null,
             ["housing"] = state.Housing() is { } house ? HousingNode(house) : null,
             ["festivals"] = new JsonObject
@@ -196,17 +306,22 @@ internal sealed partial class BridgeTools
             {
                 ["sections"] = PartsNode(plan.Sections & WorldParts.Sections),
                 ["weather"] = plan.Weather,
+                ["time"] = plan.Time,
                 ["waterFrozen"] = plan.WaterFrozen,
                 ["probe"] = plan.Probe,
                 ["copyOn"] = hooks.CopyOn,
                 ["updateOn"] = hooks.UpdateOn,
                 ["waterOn"] = hooks.WaterOn,
+                ["timeOn"] = hooks.TimeOn,
             },
             ["baseline"] = new JsonObject
             {
                 ["touched"] = PartsNode(baseline.Touched),
                 ["time"] = baseline.Time is { } time ? new JsonObject { ["override"] = time.Override, ["overridden"] = time.Overridden } : null,
                 ["weather"] = baseline.Weather is { } found ? new JsonObject { ["active"] = found.Active, ["transitionTime"] = Finite(found.TransitionTime) } : null,
+                ["weatherPick"] = baseline.WeatherPick is { } pick
+                    ? new JsonObject { ["weatherOverride"] = pick.WeatherOverride, ["individualWeatherId"] = pick.IndividualWeatherId, ["individualFlag"] = pick.IndividualFlag }
+                    : null,
                 ["sectionTerritory"] = baseline.SectionTerritory == 0 ? null : baseline.SectionTerritory,
                 ["sections"] = (baseline.Touched & WorldParts.Sections) != 0 ? SectionsNode(baseline.Sections) : null,
             },
@@ -221,12 +336,14 @@ internal sealed partial class BridgeTools
                 ["offThread"] = other.OffThread,
                 ["weatherWrites"] = other.WeatherWrites,
                 ["waterSkips"] = other.WaterSkips,
+                ["timeWrites"] = hooks.TimeWrites,
             },
             ["hooks"] = new JsonArray([.. new[]
             {
                 (hooks.CopyHook, hooks.CopyScan),
                 (hooks.UpdateHook, hooks.UpdateScan),
                 (hooks.WaterHook, hooks.WaterScan),
+                (hooks.TimeHook, hooks.TimeScan),
             }.Select(pair => (JsonNode)new JsonObject
             {
                 ["name"] = pair.Item1.Name,

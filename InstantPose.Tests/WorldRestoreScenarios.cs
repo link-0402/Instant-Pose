@@ -10,7 +10,7 @@ namespace InstantPose.Tests;
 /// flag; the state copy detour's work with its destination check; the plan's hook needs; the baseline's touch (values read at the first touch,
 /// all or nothing), the restore that lets the hooks go before any write, puts back only the touched parts in the table's order, writes nothing
 /// when nothing was touched, drops the sections on a zone change, logout or in another zone, never runs twice, and carries on past a failed
-/// write.
+/// write; the time goes back only while still in GPose, after GPose has ended it is left to the game.
 /// </summary>
 internal static class WorldRestoreScenarios
 {
@@ -28,6 +28,7 @@ internal static class WorldRestoreScenarios
         Scenarios.Run(PlaceGoneDropsSections);
         Scenarios.Run(NotTwice);
         Scenarios.Run(WriteThrows);
+        Scenarios.Run(TimeLeftToGameAfterGPose);
     }
 
     private const uint Gridania = 132;
@@ -46,6 +47,8 @@ internal static class WorldRestoreScenarios
         public WorldWeather? Weather = new(2, 0.5f);
         public EnvLayout? State = Layout(1);
         public bool ThrowTime;
+        /// <summary>Whether the game is in GPose at the restore (false once GPose has ended, as GPoseService says when its end runs).</summary>
+        public bool GPosing = true;
 
         public WorldTime? ReadTime() => Time;
 
@@ -57,7 +60,13 @@ internal static class WorldRestoreScenarios
             Time = time;
         }
 
+        public long? ReadShownTime() => Time is { } time ? EorzeaClock.Shown(0, 0, false, time) : null;
+
         public WorldWeather? ReadWeather() => Weather;
+
+        public WorldWeatherPick? ReadWeatherPick() => null;
+
+        public void WriteWeatherPick(WorldWeatherPick pick) => Log.Add($"pick {pick}");
 
         public EnvLayout? ReadSections() => State;
 
@@ -74,7 +83,7 @@ internal static class WorldRestoreScenarios
     {
         var game = new FakeWorld();
         var warnings = new List<string>();
-        return (game, new WorldBaseline(game, () => game.Log.Add("let go"), warnings.Add), warnings);
+        return (game, new WorldBaseline(game, () => game.Log.Add("let go"), () => game.GPosing, warnings.Add), warnings);
     }
 
     /// <summary>An environment state whose every section's first and last field holds <paramref name="k"/> (plus a step per section).</summary>
@@ -256,7 +265,8 @@ internal static class WorldRestoreScenarios
         // A feature changes the time and the fog; the user's weather and the rest are the game's.
         game.Time = new WorldTime(43200, true);
         game.State = Layout(40);
-        var result = baseline.Restore(WorldExit.GPoseEnded, "GPose ended");
+        // Still in GPose, as the Bridge's restore_check runs the exit path.
+        var result = baseline.Restore(WorldExit.GPoseEnded, "restore_check");
         Assertions.Check(game.Log.SequenceEqual(["let go", "time 900 False", $"sections {WorldParts.Fog}"]),
             "order: the hooks let go, then the time, then the sections, one write each");
         Assertions.Check(game.Time == new WorldTime(900, false), "order: the override and its flag back as found");
@@ -293,9 +303,10 @@ internal static class WorldRestoreScenarios
             game.Time = new WorldTime(60, false);
             baseline.Touch(WorldParts.Time | WorldParts.Sky);
             game.Time = new WorldTime(0, true);
+            game.GPosing = false;
             var result = baseline.Restore(exit, exit.ToString());
-            Assertions.Check(game.Log.SequenceEqual(["let go", "time 60 False"]) && result.Dropped == WorldParts.Sky && result.Written == WorldParts.Time,
-                $"place gone: on {exit} the time goes back and the sections are left to the zone");
+            Assertions.Check(game.Log.SequenceEqual(["let go"]) && result.Dropped == (WorldParts.Sky | WorldParts.Time) && result.Written == WorldParts.None,
+                $"place gone: on {exit}, out of GPose, the time and the sections are left to the game and the zone");
         }
         var (other, otherBaseline, warnings) = Fixture();
         otherBaseline.Touch(WorldParts.Rain);
@@ -323,9 +334,56 @@ internal static class WorldRestoreScenarios
         var (game, baseline, warnings) = Fixture();
         baseline.Touch(WorldParts.Time | WorldParts.Lighting);
         game.ThrowTime = true;
-        var result = baseline.Restore(WorldExit.GPoseEnded, "GPose ended");
+        var result = baseline.Restore(WorldExit.Unload, "the plugin unloads in GPose");
         Assertions.Check(warnings.Any(warning => warning.Contains("no framework")) && result.Dropped == WorldParts.Time, "throws: reported, not thrown");
         Assertions.Check(result.Written == WorldParts.Lighting && game.Log.Last() == $"sections {WorldParts.Lighting}", "throws: the sections still go back");
         Assertions.Check(baseline.Touched == WorldParts.None, "throws: the baseline is empty");
+    }
+
+    /// <summary>
+    /// In GPose the game sets its own override with the flag and clears the flag when GPose ends (measured 2026-12-04): the pair found in GPose
+    /// goes back only while still in GPose; after GPose has ended the time is the game's.
+    /// </summary>
+    static void TimeLeftToGameAfterGPose()
+    {
+        const long gposeClock = 36_953_440_950;
+        foreach (var exit in Enum.GetValues<WorldExit>())
+        {
+            var (game, baseline, _) = Fixture();
+            game.Time = new WorldTime(gposeClock, true);
+            baseline.Touch(WorldParts.Time | WorldParts.Fog);
+            game.Time = new WorldTime(1000, true);
+            // GPose ends: the game clears its flag before the session's restore runs.
+            game.GPosing = false;
+            game.Time = new WorldTime(gposeClock, false);
+            var result = baseline.Restore(exit, exit.ToString());
+            Assertions.Check(!game.Log.Any(line => line.StartsWith("time ", StringComparison.Ordinal)) && game.Time == new WorldTime(gposeClock, false),
+                $"after GPose ({exit}): the found pair isn't written back, the flag stays the game's (clear)");
+            Assertions.Check((result.Dropped & WorldParts.Time) != 0 && (result.Written & WorldParts.Time) == 0 && baseline.Time == null,
+                $"after GPose ({exit}): the time named as left, the baseline empty");
+        }
+        // A zone change or logout whose event comes before GPoseService has seen GPose end: still left to the game.
+        foreach (var exit in new[] { WorldExit.ZoneChanged, WorldExit.Logout })
+        {
+            var (early, earlyBaseline, _) = Fixture();
+            early.Time = new WorldTime(gposeClock, true);
+            earlyBaseline.Touch(WorldParts.Time);
+            early.Time = new WorldTime(gposeClock, false);
+            var result = earlyBaseline.Restore(exit, exit.ToString());
+            Assertions.Check(early.GPosing && early.Log.SequenceEqual(["let go"]) && early.Time == new WorldTime(gposeClock, false) && result.Dropped == WorldParts.Time,
+                $"after GPose ({exit} before GPose's end is seen): the found pair isn't written back");
+        }
+        var (inGPose, inBaseline, _) = Fixture();
+        inGPose.Time = new WorldTime(gposeClock, true);
+        inBaseline.Touch(WorldParts.Time);
+        inGPose.Time = new WorldTime(1000, true);
+        Assertions.Check(inBaseline.Restore(WorldExit.Unload, "the plugin unloads in GPose").Written == WorldParts.Time && inGPose.Time == new WorldTime(gposeClock, true),
+            "in GPose: an unload gives back the game's GPose override with its flag");
+        var (released, releasedBaseline, _) = Fixture();
+        released.Time = new WorldTime(gposeClock, true);
+        releasedBaseline.Touch(WorldParts.Time);
+        released.Time = new WorldTime(1000, true);
+        Assertions.Check(releasedBaseline.Release(WorldParts.Time, "released") == new WorldRestore(WorldParts.Time, WorldParts.None, WorldParts.None)
+            && released.Time == new WorldTime(gposeClock, true), "in GPose: a release gives it back too");
     }
 }

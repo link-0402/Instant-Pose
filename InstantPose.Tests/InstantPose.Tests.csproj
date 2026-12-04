@@ -34,6 +34,8 @@
     <Compile Include="..\InstantPose\Game\CutscenePlayer.cs" Link="Plugin\CutscenePlayer.cs" />
     <Compile Include="..\InstantPose\Game\WorldSections.cs" Link="Plugin\WorldSections.cs" />
     <Compile Include="..\InstantPose\Game\WorldBaseline.cs" Link="Plugin\WorldBaseline.cs" />
+    <Compile Include="..\InstantPose\Game\EorzeaClock.cs" Link="Plugin\EorzeaClock.cs" />
+    <Compile Include="..\InstantPose\Game\WorldLocks.cs" Link="Plugin\WorldLocks.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
     <Compile Include="..\InstantPose\Game\PartnerPresets.cs" Link="Plugin\PartnerPresets.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />

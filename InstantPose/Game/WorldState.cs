@@ -7,16 +7,19 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// The Eorzea clock as the game holds it (<c>ClientTime</c> at <c>Framework</c>+0x1770): the clock, the override pair, the unnamed pair at
-/// +0x20 and +0x28 that the time function reads the same way just before it (p6-map section 3), and <c>EnvManager.DayTimeSeconds</c>.
+/// +0x20 and +0x28 that the time function reads the same way just before it (p6-map section 3), <c>EnvManager.DayTimeSeconds</c>, and the time
+/// the game shows from them (<see cref="EorzeaClock.Shown"/>).
 /// </summary>
-internal readonly record struct WorldClock(long EorzeaTime, float Milliseconds, WorldTime Override, long UnnamedOverride, byte UnnamedFlag, float? DayTimeSeconds);
+internal readonly record struct WorldClock(long EorzeaTime, float Milliseconds, WorldTime Override, long UnnamedOverride, byte UnnamedFlag, float? DayTimeSeconds,
+    long Shown);
 
 /// <summary>
 /// The weather as the environment manager and the weather manager hold it: the weather shown with its transition, the weather manager's
-/// fields and <c>GetCurrentWeather()</c>, and the zone's weathers (<c>EnvScene.WeatherIds</c>, +0x30; Brio reads +0x2C), zeros left out.
+/// fields (with the unnamed individual weather flag at +0x68) and <c>GetCurrentWeather()</c>, and the zone's weathers (<c>EnvScene.WeatherIds</c>,
+/// +0x30; Brio reads +0x2C) as <see cref="ZoneWeathers.Parse"/> gives them.
 /// </summary>
 internal readonly record struct WorldWeatherState(WorldWeather Shown, float ActiveTransitionTime, float CurrentTransitionTime, float TransitionProgress,
-    byte ManagerWeatherId, byte WeatherOverride, byte IndividualWeatherId, byte Current, byte[] Zone);
+    byte ManagerWeatherId, byte WeatherOverride, byte IndividualWeatherId, byte IndividualFlag, byte Current, byte[] Zone);
 
 /// <summary>
 /// The house's runtime brightness and SSAO and the saved values (<c>IndoorTerritory</c>), read only: P6.4a writes the runtime fields, never the
@@ -34,11 +37,16 @@ internal readonly record struct WorldFestivals(WorldFestival[] Active, WorldFest
 /// <summary>
 /// Reads and writes the world's state through ClientStructs' <c>EnvManager</c>, <c>ClientTime</c>, <c>WeatherManager</c>,
 /// <c>HousingManager</c>/<c>IndoorTerritory</c>, <c>GameMain</c> and <c>LayoutWorld</c>, and the environment sections through
-/// <see cref="EnvLayout"/>. Nothing here reaches the server: every field is the client's rendering or layout input. P6.1 writes only what the
-/// baseline puts back (the time override pair and the sections); the housing and festival reads are for the report. Framework thread only.
+/// <see cref="EnvLayout"/>. Nothing here reaches the server: every field is the client's rendering or layout input. It writes only what the
+/// baseline puts back (the time override pair, the weather manager's pick and the sections) and, on the individual weather route, the held
+/// weather; the housing and festival reads are for the report. Framework thread only.
 /// </summary>
 internal sealed unsafe class WorldState : IWorldGame
 {
+    // WeatherManager: the byte after IndividualWeatherId (+0x67) that makes its update copy that id into WeatherOverride (+0x65) when 1; unnamed
+    // in ClientStructs (p6-map section 3, the update 0xE15470).
+    private const int IndividualFlagOffset = 0x68;
+
     public uint Territory => GameMain.Instance()->CurrentTerritoryTypeId;
 
     /// <summary>The environment manager's address, or 0 without one.</summary>
@@ -77,10 +85,38 @@ internal sealed unsafe class WorldState : IWorldGame
         time.IsEorzeaTimeOverridden = value.Overridden;
     }
 
+    public long? ReadShownTime() => Clock()?.Shown;
+
     public WorldWeather? ReadWeather()
     {
         var env = EnvManager.Instance();
         return env == null ? null : new WorldWeather(env->ActiveWeather, env->TransitionTime);
+    }
+
+    public WorldWeatherPick? ReadWeatherPick()
+    {
+        var manager = WeatherManager.Instance();
+        return manager == null ? null : new WorldWeatherPick(manager->WeatherOverride, manager->IndividualWeatherId, *((byte*)manager + IndividualFlagOffset));
+    }
+
+    public void WriteWeatherPick(WorldWeatherPick pick)
+    {
+        var manager = WeatherManager.Instance();
+        if (manager == null)
+            return;
+        manager->WeatherOverride = pick.WeatherOverride;
+        manager->IndividualWeatherId = pick.IndividualWeatherId;
+        *((byte*)manager + IndividualFlagOffset) = pick.IndividualFlag;
+    }
+
+    /// <summary>The individual weather route's hold (<see cref="WeatherRoute.IndividualWeather"/>): the weather manager's individual weather and its flag.</summary>
+    public static void HoldIndividualWeather(byte weather)
+    {
+        var manager = WeatherManager.Instance();
+        if (manager == null)
+            return;
+        manager->IndividualWeatherId = weather;
+        *((byte*)manager + IndividualFlagOffset) = 1;
     }
 
     public EnvLayout? ReadSections()
@@ -105,8 +141,11 @@ internal sealed unsafe class WorldState : IWorldGame
             return null;
         var time = &framework->ClientTime;
         var env = EnvManager.Instance();
-        return new WorldClock(time->EorzeaTime, time->EorzeaTimeMilliseconds, new WorldTime(time->EorzeaTimeOverride, time->IsEorzeaTimeOverridden),
-            *(long*)((byte*)time + 0x20), *((byte*)time + 0x28), env == null ? null : env->DayTimeSeconds);
+        var named = new WorldTime(time->EorzeaTimeOverride, time->IsEorzeaTimeOverridden);
+        var unnamed = *(long*)((byte*)time + 0x20);
+        var unnamedFlag = *((byte*)time + 0x28);
+        return new WorldClock(time->EorzeaTime, time->EorzeaTimeMilliseconds, named, unnamed, unnamedFlag, env == null ? null : env->DayTimeSeconds,
+            EorzeaClock.Shown(time->EorzeaTime, unnamed, unnamedFlag != 0, named));
     }
 
     /// <summary>The weather; null without an environment manager.</summary>
@@ -116,13 +155,10 @@ internal sealed unsafe class WorldState : IWorldGame
         if (env == null)
             return null;
         var manager = WeatherManager.Instance();
-        var zone = new List<byte>();
-        if (env->EnvScene != null)
-            foreach (var id in env->EnvScene->WeatherIds)
-                if (id != 0)
-                    zone.Add(id);
+        byte[] zone = env->EnvScene != null ? ZoneWeathers.Parse(env->EnvScene->WeatherIds) : [];
         return new WorldWeatherState(new WorldWeather(env->ActiveWeather, env->TransitionTime), env->ActiveTransitionTime, env->CurrentTransitionTime,
-            env->TransitionProgress, manager->WeatherId, manager->WeatherOverride, manager->IndividualWeatherId, manager->GetCurrentWeather(), [.. zone]);
+            env->TransitionProgress, manager->WeatherId, manager->WeatherOverride, manager->IndividualWeatherId, *((byte*)manager + IndividualFlagOffset),
+            manager->GetCurrentWeather(), zone);
     }
 
     /// <summary>The house's brightness and SSAO; null outside a house (no housing manager, not inside, or no indoor territory).</summary>
