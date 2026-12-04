@@ -158,7 +158,7 @@ internal static class CameraRecords
             }
             return new CameraRecord(kind.Value, name, setup, view, free, kind == CameraKind.Game ? orbit : null, anchor);
         }
-        catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException or KeyNotFoundException or InvalidDataException or OverflowException)
+        catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException or KeyNotFoundException or InvalidDataException or OverflowException or ArgumentException)
         {
             return Refuse(e.Message, out problem);
         }

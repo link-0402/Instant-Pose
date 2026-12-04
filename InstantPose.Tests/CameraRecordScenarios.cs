@@ -92,6 +92,8 @@ internal static class CameraRecordScenarios
         Assertions.Check(json["Setup"]!["Offset"] is JsonArray { Count: 3 } && json["View"]!["Angle"] is JsonArray { Count: 2 } && (int)json["Version"]! == CameraRecords.Version &&
                          (string?)json["Kind"] == "Game" && (string?)json["Anchor"] == "Target" && (bool)json["Setup"]!["Collision"]! == false,
             "record: vectors are arrays, the kind and anchor are words, collision is written as on or off");
+        var repeated = json.ToJsonString().Replace("\"Kind\":", "\"Kind\":\"Game\",\"Kind\":");
+        Assertions.Check(CameraRecords.Read(JsonNode.Parse(repeated), out var twice) == null && twice != null, "record: a key given twice is refused, said rather than thrown");
     }
 
     static void RoundTripFree()

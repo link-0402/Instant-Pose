@@ -58,7 +58,7 @@ internal sealed class CameraPresetStore
             if (skipped > 0)
                 Unread($"Some saved camera presets couldn't be read and were left out ({skipped})");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
         {
             saved = [];
             Unread($"The saved camera presets couldn't be read ({e.Message})");
