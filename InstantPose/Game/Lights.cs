@@ -462,6 +462,21 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
         return Make(read.Values, LightFields.All);
     }
 
+    /// <summary>
+    /// Makes a new light with every field of the values (a preset's, placed: <see cref="LightRecords.Place"/>), then turns it off when
+    /// <paramref name="visible"/> is false. The light, or null with why not; a light made whose turn off failed comes with that problem.
+    /// </summary>
+    public (LightView? Light, string? Problem) Load(LightValues values, bool visible)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        var (made, problem) = Make(values, LightFields.All);
+        if (made == null || visible)
+            return (made, problem);
+        var off = SetVisible(made.Id, false);
+        return (Find(made.Id), off);
+    }
+
     /// <summary>Makes a new light with every field of the camera light in the slot (0 to 2), at its place and turn. The light, or null with why not.</summary>
     public (LightView? Light, string? Problem) CloneCamera(int index)
     {

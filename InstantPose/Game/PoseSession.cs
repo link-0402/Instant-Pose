@@ -70,6 +70,7 @@ internal sealed class PoseSession : IDisposable
             LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, hooks, log);
             Lights = new LightList(LightGame, message => log.Warning(message));
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            LightPresets = new LightPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
             WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), () => GPose.IsGPosing, message => log.Warning(message));
             WorldHooks = new WorldHooks(hooks, WorldBaseline, log);
@@ -189,6 +190,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The lights Instant Pose made, the only ones it ever destroys, and the camera lights it changed. Framework thread only.</summary>
     public LightList Lights { get; } = null!;
+
+    /// <summary>The light presets, kept in their own file. Framework thread only.</summary>
+    public LightPresetStore LightPresets { get; } = null!;
 
     /// <summary>The game camera's fields, read and written. Framework thread only.</summary>
     public CameraState CameraState { get; } = new();

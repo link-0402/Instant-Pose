@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using InstantPose.Game;
 using InstantPose.Posing;
+using InstantPose.Windows;
 using CsLightFalloffType = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFalloffType;
 using CsLightFlags = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFlags;
 using SceneLight = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Light;
@@ -15,7 +16,9 @@ namespace InstantPose.Testing;
 /// two flags, read only (open check 10); a light made, set, cloned, moved to the camera, turned off or on, deleted, a camera light set or turned
 /// off through the same <see cref="LightList"/> the Lights tab uses; probe reads a light's render values and visibility over some frames (open
 /// check 12). World lights (P6.6a): world walks the world (read only, open check 11), import copies one and hides it, and get reports each
-/// import with its original's state.
+/// import with its original's state. Presets (P6.7, through <see cref="LightPresetActions"/> as the tab): saved, deleted only in the store's
+/// unsaved copy (release_settings drops it, so a test never writes <c>LightPresets.json</c>), loaded as a new light; record gives a light's
+/// record, read only.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -133,9 +136,96 @@ internal sealed partial class BridgeTools
                 });
                 return LightsChange(arguments, $"Made light {made.Id} ({made.Label}), a copy of the world light at {Hex(address)}, which is hidden.", made.Id, null);
             }
+            case "preset_list":
+                return OnFramework(() => LightPresetsNode(null));
+            case "preset_save":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("preset_save: give the preset's name.");
+                return OnFramework(() =>
+                {
+                    var (id, camera) = LightSource(arguments);
+                    var (record, why) = LightPresetGlue.Save(name, id, camera, persist: false);
+                    if (record == null)
+                        throw new ArgumentException(why);
+                    var node = LightPresetsNode($"Saved {(camera is { } slot ? LightList.CameraLabel(slot) : $"light {id}")} as the preset {record.Name} (not to the file).");
+                    node["preset"] = LightRecords.Write(record);
+                    return node;
+                });
+            }
+            case "preset_load":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("preset_load: give the preset's name.");
+                var (made, note, anchor) = OnFramework(() =>
+                {
+                    var (light, why, placedBy) = LightPresetGlue.Load(name);
+                    return (light ?? throw new ArgumentException(why), why, placedBy);
+                });
+                var loaded = LightsChange(arguments, $"Loaded the preset {name} as light {made.Id} ({made.Label}).", made.Id, null);
+                loaded["note"] = note;
+                loaded["anchor"] = OnFramework(() => AnchorNode(anchor));
+                return loaded;
+            }
+            case "preset_delete":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("preset_delete: give the preset's name.");
+                return OnFramework(() => session.LightPresets.Delete(name, persist: false) is { } why
+                    ? throw new ArgumentException(why)
+                    : LightPresetsNode($"Deleted the preset {name} (not from the file)."));
+            }
+            case "record":
+            {
+                return OnFramework(() =>
+                {
+                    var (id, camera) = LightSource(arguments);
+                    var name = String(arguments, "name") ?? (camera is { } slot ? LightList.CameraLabel(slot) : session.Lights.Find(id!.Value)?.Label ?? $"Light {id}");
+                    var anchor = LightPresetGlue.Anchor();
+                    var (record, why) = LightPresetGlue.Record(name, id, camera);
+                    return record == null
+                        ? throw new ArgumentException(why)
+                        : new JsonObject { ["anchor"] = AnchorNode(anchor), ["record"] = LightRecords.Write(record) };
+                });
+            }
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light, probe, world or import.");
+                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light, probe, world, import, "
+                    + "preset_list, preset_save, preset_load, preset_delete or record.");
         }
+    }
+
+    /// <summary>id or camera when given (exactly one), else the light picked in the Lights tab; refused when none is picked. Framework thread.</summary>
+    private (int? Id, int? Camera) LightSource(JsonObject arguments)
+    {
+        if (arguments["id"] != null || arguments["camera"] != null)
+            return LightTarget(arguments);
+        return window.Lights.Picked is { } pick
+            ? (pick.Id, pick.Camera)
+            : throw new ArgumentException("Give id (a light Instant Pose made) or camera (1 to 3), or pick a light in the Lights tab.");
+    }
+
+    private LightPresetActions? lightPresetGlue;
+
+    /// <summary>The light presets' game side, as the Lights tab uses it, with the camera presets' anchor.</summary>
+    private LightPresetActions LightPresetGlue => lightPresetGlue ??= new LightPresetActions(session, CameraPresetGlue);
+
+    /// <summary>The light presets: the test's unsaved copy or the file's, the file's problem, the anchor a load or save would use now, and each record. Framework thread.</summary>
+    private JsonObject LightPresetsNode(string? message)
+    {
+        var store = session.LightPresets;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["file"] = LightPresetStore.FileName,
+            ["unsaved"] = store.Unsaved,
+            ["problem"] = store.Problem,
+            ["anchor"] = AnchorNode(LightPresetGlue.Anchor()),
+            ["presets"] = new JsonArray([.. store.Presets.Select(record => (JsonNode)new JsonObject
+            {
+                ["name"] = record.Name,
+                ["shape"] = ShapeName(record.Values.LightShape),
+                ["anchor"] = record.Anchor.ToString(),
+                ["visible"] = record.Visible,
+                ["record"] = LightRecords.Write(record),
+            })]),
+        };
     }
 
     /// <summary>A change ran on the framework thread: waits two frames, then replies (compact unless asked), with the light changed in full.</summary>

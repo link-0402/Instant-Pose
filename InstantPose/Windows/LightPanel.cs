@@ -25,6 +25,8 @@ namespace InstantPose.Windows;
 /// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes.
 /// The overlay (P6.6b, <see cref="PosingOverlay"/>) shows the lights while this tab does: a click on a light's shape picks it here, a click on a
 /// world light's marker imports it as the Import button does, and its gizmo writes the place and turn as the Place fields do.
+/// Presets (P6.7, <see cref="LightPresetActions"/>): the picked light saved by name into <c>LightPresets.json</c>, its place relative to the
+/// GPose target (else your GPose character), and loaded as a new light at the same place relative to the anchor now; rename and delete.
 /// </summary>
 internal sealed class LightPanel(Action closeOnEscape)
 {
@@ -51,6 +53,13 @@ internal sealed class LightPanel(Action closeOnEscape)
     private LightValues live;
     private LightFields touched;
 
+    // The presets: the name typed for Save, the one being renamed and its new name, the one asked about before a delete.
+    private string presetName = string.Empty;
+    private string? presetRenaming;
+    private string presetRenameText = string.Empty;
+    private string? presetDeleting;
+    private LightPresetActions? presets;
+
     /// <summary>The picked light (the overlay's click sets it); the tab moves it to another light when this one is gone.</summary>
     public Pick? Picked
     {
@@ -58,7 +67,7 @@ internal sealed class LightPanel(Action closeOnEscape)
         set => picked = value;
     }
 
-    public void Draw(PoseSession session)
+    public void Draw(PoseSession session, ActorRoster? roster)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -110,15 +119,20 @@ internal sealed class LightPanel(Action closeOnEscape)
             Ui.Banner("lights-problem", Severity.Warning, problem);
         if (session.LightGame.VirtualTable == 0)
             Ui.HintWrapped("The camera lights show here once a light has been made or the world lights found: Instant Pose learns what a light looks like from those.");
-        DrawImport(lights);
-
+        // The pick before the import and presets headers, so Save offers the light picked now.
         if (views.Count == 0 && cameras.Length == 0)
+            picked = null;
+        else if (picked is not { } pick || !(pick.Id is { } id ? views.Any(view => view.Id == id) : cameras.Any(view => view.Index == pick.Camera)))
+            picked = views.Count > 0 ? new Pick(views[^1].Id, null) : new Pick(null, cameras[0].Index);
+        DrawImport(lights);
+        if (roster != null)
+            DrawPresets(session, presets ??= new LightPresetActions(session, new CameraPresetActions(session, roster)));
+
+        if (picked == null)
         {
             Ui.Hint("No lights yet.");
             return;
         }
-        if (picked is not { } pick || !(pick.Id is { } id ? views.Any(view => view.Id == id) : cameras.Any(view => view.Index == pick.Camera)))
-            picked = views.Count > 0 ? new Pick(views[^1].Id, null) : new Pick(null, cameras[0].Index);
         DrawList(lights, views, cameras);
         if (picked is { } now)
             DrawEditor(session, now);
@@ -177,6 +191,104 @@ internal sealed class LightPanel(Action closeOnEscape)
         problem = result.Problem;
         if (result.Light != null)
             picked = new Pick(result.Light.Id, null);
+    }
+
+    /// <summary>
+    /// The presets (P6.7), as the Camera tab's: a name and Save (the picked light, every value, its place relative to the GPose target, else your
+    /// GPose character; replacing a preset of that name), then a row per preset with Load (a new light at the same place relative to the
+    /// anchor now, picked), Rename and Delete (after a Yes). The file's problem, and a test's unsaved changes, show above.
+    /// </summary>
+    private void DrawPresets(PoseSession session, LightPresetActions actions)
+    {
+        var store = session.LightPresets;
+        if (!ImGui.CollapsingHeader($"Presets ({store.Presets.Count})###light-presets"))
+            return;
+        if (store.Unsaved)
+            Ui.Hint("A test's changes, not saved.");
+        if (store.Problem is { } stored)
+            Ui.Banner("light-preset-store", Severity.Warning, stored);
+        var lights = session.Lights;
+        var source = picked is { } pick ? pick.Id is { } id ? lights.Find(id)?.Label : LightList.CameraLabel(pick.Camera!.Value) : null;
+        var buttonWidth = 90 * Theme.Current.Metrics.Scale;
+        ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
+        var enter = ImGui.InputTextWithHint("##light-preset-name", "Preset name", ref presetName, LightPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+        ImGui.SameLine();
+        var refusal = source == null ? "Pick a light to save first." : LightPresetStore.NameProblem(presetName);
+        var replaces = refusal == null && store.Find(presetName) != null;
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace##light-preset-save" : "Save##light-preset-save",
+                refusal ?? $"Saves {source} as {presetName.Trim()}{(replaces ? ", replacing the preset of that name" : "")}: every value, its place relative to the GPose target (else your GPose character), its turn as it is.",
+                enabled: refusal == null) || enter && refusal == null)
+            problem = picked is { } chosen ? actions.Save(presetName, chosen.Id, chosen.Camera).Problem : null;
+        var records = store.Presets;
+        if (records.Count == 0)
+        {
+            Ui.Hint("No light presets yet.");
+            return;
+        }
+        if (presetDeleting is { } doomed && store.Find(doomed) != null)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(Theme.Current.Palette.Warning, $"Delete the light preset {doomed}?");
+            ImGui.SameLine();
+            if (ImGui.Button("Yes##light-preset-delete"))
+            {
+                problem = store.Delete(doomed);
+                presetDeleting = null;
+            }
+            ImGui.SameLine();
+            if (ImGui.Button("No##light-preset-keep"))
+                presetDeleting = null;
+        }
+        if (!ImGui.BeginTable("light-presets", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
+            return;
+        ImGui.TableSetupColumn("Preset", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
+        // A copy: a click may rename or delete one.
+        foreach (var record in records.ToArray())
+        {
+            ImGui.PushID($"light-preset-{record.Name}");
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted($"{record.Name} ({ShapeName(record.Values.LightShape).ToLowerInvariant()}{(record.Visible ? string.Empty : ", off")})");
+            Ui.Tooltip(record.Anchor switch
+            {
+                CameraAnchor.Target => "Placed relative to the GPose target.",
+                CameraAnchor.You => "Placed relative to your GPose character.",
+                _ => "Placed in the world as it was saved.",
+            });
+            ImGui.TableNextColumn();
+            if (Ui.IconButton("load", FontAwesomeIcon.FolderOpen, "Load it as a new light, placed relative to the GPose target (else your GPose character) as it was to its own."))
+            {
+                var (made, why, _) = actions.Load(record.Name);
+                Made((made, why));
+            }
+            ImGui.SameLine();
+            if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename it."))
+            {
+                presetRenaming = record.Name;
+                presetRenameText = record.Name;
+                ImGui.OpenPopup("rename-light-preset");
+            }
+            if (presetRenaming == record.Name && ImGui.BeginPopup("rename-light-preset"))
+            {
+                if (ImGui.IsWindowAppearing())
+                    ImGui.SetKeyboardFocusHere();
+                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
+                var done = ImGui.InputTextWithHint("##rename-light-preset-text", record.Name, ref presetRenameText, LightPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+                if (ImGui.Button("Rename##rename-light-preset-apply") || done)
+                {
+                    problem = store.Rename(record.Name, presetRenameText);
+                    ImGui.CloseCurrentPopup();
+                }
+                ImGui.EndPopup();
+            }
+            ImGui.SameLine();
+            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete it, after a Yes.", danger: true))
+                presetDeleting = record.Name;
+            ImGui.PopID();
+        }
+        ImGui.EndTable();
     }
 
     /// <summary>The world lights the last walk found (the button walks), nearest first, each with its distance, state and an Import button.</summary>

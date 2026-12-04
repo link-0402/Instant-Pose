@@ -310,7 +310,7 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == LightsTab)
         {
             if (ImGui.BeginChild("lights", Vector2.Zero))
-                lights.Draw(editor.Session);
+                lights.Draw(editor.Session, Roster);
             ImGui.EndChild();
             return;
         }

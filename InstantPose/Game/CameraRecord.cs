@@ -36,7 +36,8 @@ internal sealed record CameraRecord(CameraKind Kind, string Name, CameraSetup Se
 /// another, and the record written to and read from a <see cref="JsonObject"/> (P8 embeds the object; the preset store writes it). Every number
 /// is written as JSON writes a float, which reads back to the same float, so a record round-trips exactly; vectors are arrays. A record read
 /// back is refused, with why, for another version, a kind other than Game or Free, an empty name, a missing or non-finite number, or a free
-/// camera without its free part. The offline tests compile this file.
+/// camera without its free part. Its JSON readers and writers are shared with <see cref="LightRecords"/> and <see cref="EnvironmentRecords"/>.
+/// The offline tests compile this file.
 /// </summary>
 internal static class CameraRecords
 {
@@ -169,31 +170,31 @@ internal static class CameraRecords
         return null;
     }
 
-    private static JsonNode Required(JsonNode node, string name) => node[name] ?? throw new InvalidDataException($"{name} is missing");
+    internal static JsonNode Required(JsonNode node, string name) => node[name] ?? throw new InvalidDataException($"{name} is missing");
 
     /// <summary>A finite number, else it throws.</summary>
-    private static float Number(JsonNode node, string name) => Finite(Required(node, name).GetValue<float>(), name);
+    internal static float Number(JsonNode node, string name) => Finite(Required(node, name).GetValue<float>(), name);
 
-    private static float Finite(float value, string name) => float.IsFinite(value) ? value : throw new InvalidDataException($"{name} isn't a finite number");
+    internal static float Finite(float value, string name) => float.IsFinite(value) ? value : throw new InvalidDataException($"{name} isn't a finite number");
 
-    private static float[] Floats(JsonNode node, string name, int count) =>
+    internal static float[] Floats(JsonNode node, string name, int count) =>
         Required(node, name) is JsonArray array && array.Count == count
             ? [.. array.Select(item => Finite((item ?? throw new InvalidDataException($"{name} holds a null")).GetValue<float>(), name))]
             : throw new InvalidDataException($"{name} isn't {count} numbers");
 
-    private static Vector3 Vector3Of(JsonNode node, string name)
+    internal static Vector3 Vector3Of(JsonNode node, string name)
     {
         var v = Floats(node, name, 3);
         return new Vector3(v[0], v[1], v[2]);
     }
 
-    private static Vector2 Vector2Of(JsonNode node, string name)
+    internal static Vector2 Vector2Of(JsonNode node, string name)
     {
         var v = Floats(node, name, 2);
         return new Vector2(v[0], v[1]);
     }
 
-    private static JsonArray Array(Vector3 value) => new(value.X, value.Y, value.Z);
+    internal static JsonArray Array(Vector3 value) => new(value.X, value.Y, value.Z);
 
-    private static JsonArray Array(Vector2 value) => new(value.X, value.Y);
+    internal static JsonArray Array(Vector2 value) => new(value.X, value.Y);
 }

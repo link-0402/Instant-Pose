@@ -9,7 +9,8 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab (P6.2 to P6.4b): Release all world on top, then the time and the weather, each with its lock,
+/// The World tab (P6.2 to P6.4b, P6.7): Release all world on top with Copy and Paste environment (the clipboard's JSON record, applied
+/// through the same classes, <see cref="EnvironmentRecords"/>), then the time and the weather, each with its lock,
 /// its value and its release (<see cref="WorldLocks"/>). The time is Brio's time widget (<c>UI/Widgets/World/TimeWeatherWidget.cs</c>,
 /// GPL-3.0): the Eorzea time of day to the minute and the day of the month, here keeping the month and year (<see cref="EorzeaClock"/>), and a
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
@@ -47,6 +48,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             locks.ReleaseAll(ReleasedHere);
             problem = null;
         }
+        DrawCopyPaste(session, locks);
         Ui.HintWrapped("Only your screen changes, never the server or a saved file. Everything here goes back when GPose ends, on a zone change and on logout.");
         if (problem != null)
             Ui.Banner("world-problem", Severity.Warning, problem);
@@ -56,6 +58,33 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         DrawHouse(session, session.WorldWaterHousing);
         DrawFestivals(session.Festivals);
         DrawSections(session);
+    }
+
+    /// <summary>
+    /// Copy and Paste environment (P6.7, <see cref="EnvironmentRecords"/>): what is held here (the locked time, the held weather, the switched-on
+    /// sections, the water freeze; not the house or the festivals, which belong to a place) as JSON on the clipboard, and a record from the
+    /// clipboard applied: only what it holds is set, a part refused (a weather this zone lacks) is named and the rest still set.
+    /// </summary>
+    private void DrawCopyPaste(PoseSession session, WorldLocks locks)
+    {
+        var holds = locks.TimeLocked || locks.WeatherLocked || session.WorldSections.On != WorldParts.None || session.WorldWaterHousing.WaterFrozen;
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy environment", "Copies what is held here to the clipboard as text: the locked time, the held weather, the sections switched on and the water freeze (not the house or the festivals).",
+                enabled: holds))
+        {
+            var record = EnvironmentRecords.From(locks, session.WorldSections, session.WorldWaterHousing);
+            if (EnvironmentRecords.ToText(record, out problem) is { } text)
+                ImGui.SetClipboardText(text);
+        }
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste environment", "Sets what a copied environment holds and nothing else; a weather this zone doesn't have is left out and named."))
+        {
+            if (EnvironmentRecords.FromText(ImGui.GetClipboardText() ?? string.Empty, out problem) is { } record)
+            {
+                var applied = EnvironmentRecords.Apply(record, session.GPose.IsGPosing, locks, session.WorldSections, session.WorldWaterHousing);
+                problem = applied.Notes.Count > 0 ? string.Join("\n", applied.Notes) : null;
+            }
+        }
     }
 
     /// <summary>

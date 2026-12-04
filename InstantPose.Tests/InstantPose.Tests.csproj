@@ -31,6 +31,8 @@
     <Compile Include="..\InstantPose\Game\CameraHistory.cs" Link="Plugin\CameraHistory.cs" />
     <Compile Include="..\InstantPose\Game\CameraRecord.cs" Link="Plugin\CameraRecord.cs" />
     <Compile Include="..\InstantPose\Game\CameraPresets.cs" Link="Plugin\CameraPresets.cs" />
+    <Compile Include="..\InstantPose\Game\LightRecord.cs" Link="Plugin\LightRecord.cs" />
+    <Compile Include="..\InstantPose\Game\LightPresets.cs" Link="Plugin\LightPresets.cs" />
     <Compile Include="..\InstantPose\Game\CutsceneFile.cs" Link="Plugin\CutsceneFile.cs" />
     <Compile Include="..\InstantPose\Game\CutscenePlayer.cs" Link="Plugin\CutscenePlayer.cs" />
     <Compile Include="..\InstantPose\Game\WorldSections.cs" Link="Plugin\WorldSections.cs" />
@@ -40,6 +42,7 @@
     <Compile Include="..\InstantPose\Game\EnvFields.cs" Link="Plugin\EnvFields.cs" />
     <Compile Include="..\InstantPose\Game\WorldSectionEdits.cs" Link="Plugin\WorldSectionEdits.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
+    <Compile Include="..\InstantPose\Game\EnvironmentRecord.cs" Link="Plugin\EnvironmentRecord.cs" />
     <Compile Include="..\InstantPose\Game\WorldFestivalEdits.cs" Link="Plugin\WorldFestivalEdits.cs" />
     <Compile Include="..\InstantPose\Game\FestivalCatalog.cs" Link="Plugin\FestivalCatalog.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />

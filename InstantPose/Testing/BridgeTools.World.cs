@@ -12,7 +12,8 @@ namespace InstantPose.Testing;
 /// the house through <see cref="WorldWaterHousing"/> and the festivals through <see cref="WorldFestivalEdits"/>, as the World tab does; a
 /// compact reply for long runs (the default of section, water, housing and festival); probe
 /// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
-/// exit path GPose end runs, and reads again.
+/// exit path GPose end runs, and reads again. env_record (read only) and env_apply (P6.7) give and apply the environment record
+/// (<see cref="EnvironmentRecords"/>) through the same classes as the World tab's Copy and Paste environment.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -77,8 +78,36 @@ internal sealed partial class BridgeTools
                     };
                     return (JsonNode)node;
                 });
+            case "env_record":
+                return OnFramework(() =>
+                {
+                    var record = EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+                    return EnvironmentRecords.Problem(record) is { } why
+                        ? throw new ArgumentException($"The environment can't be recorded: {why}")
+                        : new JsonObject { ["holdsAnything"] = record.HoldsAnything, ["record"] = EnvironmentRecords.Write(record) };
+                });
+            case "env_apply":
+            {
+                var record = arguments["record"] switch
+                {
+                    JsonObject json => EnvironmentRecords.Read(json, out var unread) ?? throw new ArgumentException(unread),
+                    JsonValue value when value.TryGetValue<string>(out var text) => EnvironmentRecords.FromText(text, out var unparsed) ?? throw new ArgumentException(unparsed),
+                    _ => throw new ArgumentException("env_apply: give record, the environment record as a JSON object or its text."),
+                };
+                return OnFramework(() =>
+                {
+                    if (!session.GPose.IsGPosing)
+                        throw new ArgumentException(EnvironmentRecords.NotGPosing);
+                    var applied = EnvironmentRecords.Apply(record, true, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+                    var node = WorldReply(arguments, scans, $"Applied {(applied.Applied == WorldParts.None ? "nothing" : applied.Applied.ToString())}"
+                        + $"{(applied.Notes.Count > 0 ? $"; {applied.Notes.Count} part(s) refused" : string.Empty)}.", true);
+                    node["applied"] = PartsNode(applied.Applied);
+                    node["notes"] = new JsonArray([.. applied.Notes.Select(note => (JsonNode)note)]);
+                    return (JsonNode)node;
+                });
+            }
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe or restore_check.");
+                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record or env_apply.");
         }
     }
 
