@@ -69,6 +69,7 @@
     <Compile Include="..\InstantPose\Posing\BoneTree.cs" Link="Plugin\BoneTree.cs" />
     <Compile Include="..\InstantPose\Camera\BallTurns.cs" Link="Plugin\BallTurns.cs" />
     <Compile Include="..\InstantPose\Windows\BoneOverlayModes.cs" Link="Plugin\BoneOverlayModes.cs" />
+    <Compile Include="..\InstantPose\Windows\LightShapes.cs" Link="Plugin\LightShapes.cs" />
     <Compile Include="..\InstantPose\Posing\JointLimits.cs" Link="Plugin\JointLimits.cs" />
     <Compile Include="..\InstantPose\Posing\LimbSwing.cs" Link="Plugin\LimbSwing.cs" />
     <Compile Include="..\InstantPose\Posing\PinChains.cs" Link="Plugin\PinChains.cs" />

@@ -211,6 +211,12 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>Why the posing core didn't start, if it didn't.</summary>
     public string? StartError { get; set; }
 
+    /// <summary>Whether the Lights tab is the one shown, so the overlay draws the lights rather than the bones.</summary>
+    public bool LightsShown => tab == LightsTab;
+
+    /// <summary>The Lights tab, whose pick the overlay's lights follow and set.</summary>
+    public LightPanel Lights => lights;
+
     /// <summary>Whether the left pane shows the bone map rather than the bone list.</summary>
     public bool MapView { get => page == 0; set => page = value ? 0 : 1; }
 

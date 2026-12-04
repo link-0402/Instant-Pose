@@ -17,9 +17,10 @@ namespace InstantPose.Windows;
 /// GPL-3.0, see THIRD-PARTY-NOTICES.md). Dots and gizmo stand where the game shows the bones this frame, after
 /// Customize+; a drag sends only its change since it began (<see cref="PoseEditor.GizmoStep"/>). It shows the chosen slot's bones (a
 /// weapon's when one is picked). A bone's dot offset (<see cref="DotOffsets"/>, Brio's) moves where its dot and its gizmo show; the
-/// gizmo's drag takes the same nudge off again before the editor sees it.
+/// gizmo's drag takes the same nudge off again before the editor sees it. On the Lights tab it draws the lights instead, and no bone
+/// (PosingOverlay.Lights.cs).
 /// </summary>
-internal sealed class PosingOverlay : Window
+internal sealed partial class PosingOverlay : Window
 {
     private const ImGuiWindowFlags Still = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings |
         ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoInputs;
@@ -77,7 +78,8 @@ internal sealed class PosingOverlay : Window
     {
         // A drag the overlay no longer draws ends here, even while the posing window doesn't draw.
         CheckGizmo();
-        return Wanted;
+        CheckLightGizmo();
+        return Wanted || LightsWanted;
     }
 
     public override void PreDraw()
@@ -85,8 +87,8 @@ internal sealed class PosingOverlay : Window
         var viewport = ImGui.GetMainViewport();
         ImGui.SetNextWindowPos(viewport.Pos);
         ImGui.SetNextWindowSize(viewport.Size);
-        // While the gizmo is dragged the window takes the mouse, so the game's camera stays put.
-        Flags = editor.Drag == DragSource.Mouse ? Still & ~ImGuiWindowFlags.NoInputs : Still;
+        // While a gizmo (a bone's or a light's) is dragged the window takes the mouse, so the game's camera stays put.
+        Flags = editor.Drag == DragSource.Mouse || LightDragging ? Still & ~ImGuiWindowFlags.NoInputs : Still;
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
     }
@@ -101,7 +103,18 @@ internal sealed class PosingOverlay : Window
         DotsShown = 0;
         GizmoMatrix = null;
         GizmoScreen = null;
+        LightsDrawn = 0;
+        MarkersDrawn = 0;
+        LightHovered = null;
         editor.Refresh();
+        if (LightsWanted)
+        {
+            // The Lights tab: only the lights draw, so the bone gizmo and the dots never share the screen or a click with them.
+            EndMouseDrag();
+            gizmoOver = false;
+            DrawLights();
+            return;
+        }
         if (editor.Actor == null || editor.Live() is not { } live || GameCamera.Read() is not { } camera)
         {
             EndMouseDrag();
@@ -318,9 +331,9 @@ internal sealed class PosingOverlay : Window
             Abandon();
     }
 
-    private static void Abandon()
+    private static void Abandon(int id = GizmoId)
     {
-        ImGuizmo.SetID(GizmoId);
+        ImGuizmo.SetID(id);
         ImGuizmo.Enable(false);
         ImGuizmo.Enable(true);
         ImGuizmo.SetID(NoGizmoId);

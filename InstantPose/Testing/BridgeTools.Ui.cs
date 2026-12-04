@@ -430,6 +430,14 @@ internal sealed partial class BridgeTools
                 ["drawnFrame"] = overlay.DrawnFrame,
                 ["imguiFrame"] = ImGui.GetFrameCount(),
                 ["dotsShown"] = overlay.DotsShown,
+                ["lights"] = new JsonObject
+                {
+                    ["wanted"] = overlay.LightsWanted,
+                    ["shapes"] = overlay.LightsDrawn,
+                    ["markers"] = overlay.MarkersDrawn,
+                    ["hovered"] = overlay.LightHovered,
+                    ["dragging"] = overlay.LightDragging,
+                },
             },
             ["gizmo"] = new JsonObject
             {

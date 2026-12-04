@@ -314,6 +314,16 @@ Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of thei
   and turn. Here the colour is plain HDR rather than `sqrt(colour / 6)`, the flags are checkboxes by ClientStructs' names, a clone takes
   every field (the flags, falloff type and skew too), and a light is turned off by its visibility rather than an intensity of 0. In
   `InstantPose/Game/Lights.cs` and `InstantPose/Windows/LightPanel.cs`.
+- `UI/Windows/Specialized/PosingOverlayWindow.cs` (`DrawLightOverlays`, `DrawQuad`, `DrawCircle`, `DrawLine`, `DrawCone`, lines 852 to
+  1025; Brio's comment there reads "Very kindly inspired and borrowed from Stagehand by universalconquistador
+  (https://github.com/universalconquistador/Stagehand)") and `Config/PosingConfiguration.cs` (`LightCircleNormalColor`,
+  `LightCircleHoveredColor`, `LightCircleSelectedColor`, lines 17 to 19, and `AutoSelectLightWhenClickingOnALight`, line 56): the light
+  shapes on the screen (a world light's three strokes, a point light's three rings and its range, a spot light's cone at its angle with Brio's
+  ring spacing and the falloff cone, a flat light's quad, normal and skewed far quad), Brio's light colours, and a click on a light picking
+  it. Here the colours are fixed (Brio's shapes take the light's own colour), the small shape is drawn for every light made and also when
+  picked, the skew is read as radians as the Lights tab stores it (Brio's overlay reads it as degrees), the angles are held short of a
+  quarter turn, a line behind the camera is split rather than joined, and the click is always on. In `InstantPose/Windows/LightShapes.cs`
+  and `InstantPose/Windows/PosingOverlay.Lights.cs`.
 
 # Anamnesis
 
@@ -477,6 +487,13 @@ Paths are relative to its `Ktisis/` folder.
   the position recorded at import, and it is shown again only when a fresh walk still finds it there and it was visible when copied. In
   `InstantPose/Game/Lights.cs`, `InstantPose/Game/LightGame.cs`, `InstantPose/Windows/LightPanel.cs` and
   `InstantPose/Testing/BridgeTools.Lights.cs`.
+- `Interface/Overlay/SceneDraw.cs` (`DrawWorldLights`, lines 283 to 327) and `Data/Config/Sections/OverlayConfig.cs` (`WorldNodeRadius`,
+  `WorldNodeOutlineWidth`, `WorldNodeScaleFactor`, `LightNodeColor`, `WorldCameraRange`, lines 27 to 35): a marker on the screen for each
+  world light within 30 metres of the camera and not imported yet, a filled triangle with a dark outline shrinking to 0.6 at the range,
+  whose click imports the light. Here the markers come from the last walk (on demand, never each frame) rather than a list kept from the
+  GPose start, the distance is measured in three dimensions rather than across the ground, the walk's visibility isn't asked, the
+  settings are fixed, and the copy is picked in the Lights tab. In `InstantPose/Windows/LightShapes.cs` and
+  `InstantPose/Windows/PosingOverlay.Lights.cs`.
 
 # Instant Edit
 

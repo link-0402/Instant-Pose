@@ -273,8 +273,8 @@ internal static class LightScenarios
         {
             var turn = LightAim.From(pose);
             Assertions.Check(MathF.Abs(turn.Length() - 1) < 1e-5f, $"yaw {pose.Yaw}, pitch {pose.Pitch}: a unit turn");
-            Assertions.Check(Near(Vector3.Transform(LightAim.Forward, turn), FreeCameraMotion.Forward(pose)), $"yaw {pose.Yaw}, pitch {pose.Pitch}: -Z looks where the camera looks");
-            Assertions.Check(Near(Vector3.Transform(Vector3.UnitZ, turn), -FreeCameraMotion.Forward(pose)), $"yaw {pose.Yaw}, pitch {pose.Pitch}: +Z behind");
+            Assertions.Check(Near(Vector3.Transform(LightAim.Forward, turn), FreeCameraMotion.Forward(pose)), $"yaw {pose.Yaw}, pitch {pose.Pitch}: +Z looks where the camera looks");
+            Assertions.Check(Near(Vector3.Transform(-Vector3.UnitZ, turn), -FreeCameraMotion.Forward(pose)), $"yaw {pose.Yaw}, pitch {pose.Pitch}: -Z behind");
         }
     }
 

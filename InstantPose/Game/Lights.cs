@@ -204,15 +204,16 @@ internal static class LightDefaults
 
 /// <summary>
 /// A light's turn for a camera pose, Brio's free camera's (<c>Game/Camera/VirtualCamera.cs</c>, <c>FreeCameraRotationAsQuaternion</c>, GPL-3.0):
-/// yaw turned half round, then the pitch, so the light's -Z looks where the camera looks (+Z behind it). Which local axis a spot light shines
-/// along is p6-map open check 9.
+/// the light's +Z looks where the camera looks (-Z behind it), the axis Brio spawns its lights along and draws their cone and flat normal on.
+/// Our free camera looks along +Z at yaw 0 (Brio's along -Z), so the turn is the camera's yaw and its pitch negated, with no half turn. Which
+/// local axis a spot light shines along is p6-map open check 9; flip it here and the overlay follows.
 /// </summary>
 internal static class LightAim
 {
     /// <summary>The light's local axis that looks where the camera looks.</summary>
-    public static readonly Vector3 Forward = -Vector3.UnitZ;
+    public static readonly Vector3 Forward = Vector3.UnitZ;
 
-    public static Quaternion From(FreePose pose) => Quaternion.Normalize(Quaternion.CreateFromYawPitchRoll(pose.Yaw + MathF.PI, pose.Pitch, 0));
+    public static Quaternion From(FreePose pose) => Quaternion.Normalize(Quaternion.CreateFromYawPitchRoll(pose.Yaw, -pose.Pitch, 0));
 }
 
 /// <summary>

@@ -23,6 +23,8 @@ namespace InstantPose.Windows;
 /// Import world light (P6.6a, Ktisis's copy and hide, <c>Scene/Modules/Lights/LightModule.cs</c> <c>AddFromOverworld</c>, GPL-3.0, here from a
 /// list rather than its overlay markers): the zone's lights as a walk found them, on the button only, nearest the camera first, at most
 /// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes.
+/// The overlay (P6.6b, <see cref="PosingOverlay"/>) shows the lights while this tab does: a click on a light's shape picks it here, a click on a
+/// world light's marker imports it as the Import button does, and its gizmo writes the place and turn as the Place fields do.
 /// </summary>
 internal sealed class LightPanel(Action closeOnEscape)
 {
@@ -32,7 +34,7 @@ internal sealed class LightPanel(Action closeOnEscape)
     private static readonly CsLightFlags[] ShadowFlagsShown = [CsLightFlags.DynamicShadows, CsLightFlags.CharacterShadows, CsLightFlags.ObjectShadows, CsLightFlags.SSAO_Omnishadows];
 
     /// <summary>A light in the list: one made (its id) or a camera light (its slot, 0 to 2).</summary>
-    private readonly record struct Pick(int? Id, int? Camera);
+    internal readonly record struct Pick(int? Id, int? Camera);
 
     // The picked light, Delete all waiting for its Yes, and the last action's problem.
     private Pick? picked;
@@ -48,6 +50,13 @@ internal sealed class LightPanel(Action closeOnEscape)
     private Pick editing;
     private LightValues live;
     private LightFields touched;
+
+    /// <summary>The picked light (the overlay's click sets it); the tab moves it to another light when this one is gone.</summary>
+    public Pick? Picked
+    {
+        get => picked;
+        set => picked = value;
+    }
 
     public void Draw(PoseSession session)
     {
@@ -139,7 +148,7 @@ internal sealed class LightPanel(Action closeOnEscape)
                 problem = lights.SetVisible(view.Id, view.Hidden);
             ImGui.SameLine();
             if (Ui.IconButton("clone", FontAwesomeIcon.Clone, "Clone: a new light with every value of this one, at its place and turn, turned on."))
-                Cloned(lights.Clone(view.Id));
+                Made(lights.Clone(view.Id));
             ImGui.SameLine();
             if (Ui.IconButton("delete", FontAwesomeIcon.Trash, view.Import != null ? "Delete it; the world light it copies shows again." : "Delete it.", danger: true))
                 problem = lights.Delete(view.Id);
@@ -156,13 +165,14 @@ internal sealed class LightPanel(Action closeOnEscape)
             Ui.Tooltip("GPose's own camera light. Click to edit it; what you change goes back when GPose ends.");
             ImGui.TableNextColumn();
             if (Ui.IconButton("clone", FontAwesomeIcon.Clone, "Clone: a new light with every value of this camera light, at its place and turn."))
-                Cloned(lights.CloneCamera(view.Index));
+                Made(lights.CloneCamera(view.Index));
             ImGui.PopID();
         }
         ImGui.EndTable();
     }
 
-    private void Cloned((LightView? Light, string? Problem) result)
+    /// <summary>A light made here or by the overlay (cloned or imported): picked, or the problem shown.</summary>
+    internal void Made((LightView? Light, string? Problem) result)
     {
         problem = result.Problem;
         if (result.Light != null)
@@ -182,7 +192,7 @@ internal sealed class LightPanel(Action closeOnEscape)
             problem = lights.WalkWorld().Problem;
             walked = lights.LastWalk != null;
         }
-        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again.");
+        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again. The lights found within 30 m of the camera show as triangles on the screen: click one to import it.");
         if (!walked)
             return;
         var found = lights.WorldLights;
@@ -216,7 +226,7 @@ internal sealed class LightPanel(Action closeOnEscape)
             ImGui.TableNextColumn();
             if (Ui.IconButton("import", FontAwesomeIcon.FileImport, copy != null ? $"Imported already, as {copy.Label}." : "Import: a new light with every value of this one, which is hidden while the copy lives.",
                     copy == null))
-                Cloned(lights.Import(view.Address));
+                Made(lights.Import(view.Address));
             ImGui.PopID();
         }
         ImGui.EndTable();
@@ -347,7 +357,7 @@ internal sealed class LightPanel(Action closeOnEscape)
                 return changed;
             }))
             Write(lights, live with { Position = position }, LightFields.Position);
-        if (Row("Rotation", "Rotation (the scene light's), shown as degrees about X, Y and Z in the world. A spot or flat light shines along its own -Z.", LightFields.Rotation, lights, () =>
+        if (Row("Rotation", "Rotation (the scene light's), shown as degrees about X, Y and Z in the world. A spot or flat light shines along its own +Z (Brio's axis; p6-map open check 9).", LightFields.Rotation, lights, () =>
             {
                 var changed = ImGui.DragFloat3("##rotation", ref euler, .5f, 0, 0, "%.1f°");
                 taken |= ImGui.IsItemActive();
@@ -404,6 +414,10 @@ internal sealed class LightPanel(Action closeOnEscape)
     private void Reset(LightList lights, LightFields field) =>
         problem = editing.Id is { } id ? lights.Reset(id, field) : lights.RestoreCamera(editing.Camera!.Value, field);
 
+    /// <summary>The overlay gizmo's place and turn written to the light, as the Place fields write them; a refusal shows as the tab's problem.</summary>
+    internal void WritePlace(LightList lights, Pick pick, LightValues values, LightFields fields) =>
+        problem = pick.Id is { } id ? lights.Set(id, values, fields) : lights.SetCamera(pick.Camera!.Value, values, fields);
+
     /// <summary>One field written: to a light made, or to the camera light (which keeps its values as found first).</summary>
     private void Write(LightList lights, LightValues values, LightFields field) =>
         problem = editing.Id is { } id ? lights.Set(id, values, field) : lights.SetCamera(editing.Camera!.Value, values, field);
@@ -435,7 +449,7 @@ internal sealed class LightPanel(Action closeOnEscape)
         return changed;
     }
 
-    private static string ShapeName(uint shape) => shape switch
+    internal static string ShapeName(uint shape) => shape switch
     {
         (uint)LightShapeId.WorldLight => "World",
         (uint)LightShapeId.PointLight => "Point",
