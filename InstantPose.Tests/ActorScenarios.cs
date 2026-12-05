@@ -210,11 +210,13 @@ internal static partial class ActorScenarios
         var (spawned, _) = spawns.Clone(201, false, true);
         Settle(spawns);
         var address = spawned!.Actor.Address;
-        Assertions.Check(spawns.Views[0].Glamourer, "drop: the source's look is on the spawn");
+        Assertions.Check(spawns.Views[0].Glamourer && spawns.CarriesLook(202, address), "drop: the source's look is on the spawn");
         looks.Calls.Clear();
+        Assertions.Check(!spawns.CarriesLook(201, 0x1000) && !spawns.CarriesLook(202, address + 8), "drop: not our spawn, or another actor at its index: no look of ours");
         Assertions.Check(spawns.DropLook(201, 0x1000) == null && spawns.DropLook(202, address + 8) == null && looks.Calls.Count == 0,
             "drop: not our spawn, or another actor at its index: no call" + Detail(looks.Calls));
-        Assertions.Check(spawns.DropLook(202, address) == null && looks.Calls.SequenceEqual(["glamourer forget Pose One"]) && !spawns.Views[0].Glamourer,
+        Assertions.Check(spawns.DropLook(202, address) == null && looks.Calls.SequenceEqual(["glamourer forget Pose One"]) && !spawns.Views[0].Glamourer
+                         && !spawns.CarriesLook(202, address),
             "drop: the name's state dropped, the look no longer counted as on" + Detail(looks.Calls));
         Assertions.Check(spawns.DropLook(202, address) == null && looks.Calls.Count == 1, "drop: once");
         spawns.Delete(202);
@@ -224,19 +226,23 @@ internal static partial class ActorScenarios
         var (bare, _) = plain.Clone(201, false, true, copyLook: false);
         Settle(plain);
         looks.Calls.Clear();
-        Assertions.Check(plain.DropLook(202, bare!.Actor.Address) == null && looks.Calls.Count == 0, "drop: no look of ours on the spawn: no call");
+        Assertions.Check(!plain.CarriesLook(202, bare!.Actor.Address) && plain.DropLook(202, bare.Actor.Address) == null && looks.Calls.Count == 0,
+            "drop: no look of ours on the spawn: no call");
 
         var (failing, _, _, _) = MakeLooked();
         var (made, _) = failing.Clone(201, false, true);
         Settle(failing);
         looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
-        Assertions.Check(failing.DropLook(202, made!.Actor.Address) is { } why && why.Contains("couldn't drop") && failing.Views[0].Glamourer,
+        Assertions.Check(failing.DropLook(202, made!.Actor.Address) is { } why && why.Contains("couldn't drop") && failing.Views[0].Glamourer
+                         && failing.CarriesLook(202, made.Actor.Address),
             "drop: a failure is said, the look still counted as on");
     }
 
     /// <summary>
-    /// The drop wired as the session wires it (the setter's redraw asks <see cref="ActorSpawns.DropLook"/>): a set that redraws our spawn with a
-    /// copied look drops it once, before the enable; a set in place, a redraw of 201 and a later redraw of the spawn drop nothing.
+    /// The drop wired as the session wires it (the setter's redraw asks <see cref="ActorSpawns.DropLook"/>, and redraws a spawn
+    /// <see cref="ActorSpawns.CarriesLook"/> names for any change): a change on our spawn with a copied look, in place otherwise too, redraws
+    /// with the whole drawn look in DrawData and drops it once, before the enable (the recheck of ba99eae, check 3); a set that changes nothing,
+    /// 201 in place or redrawn, and a later set on the spawn drop nothing, and the later change in place goes in place again.
     /// </summary>
     static void LookDroppedByRedrawingSets()
     {
@@ -246,7 +252,8 @@ internal static partial class ActorScenarios
         var game = new AppearanceScenarios.FakeGame();
         game.Add(201, 0x7000);
         game.Add(202, spawned!.Actor.Address);
-        var setter = new ActorAppearances(game, null, null, actor => spawns.DropLook(actor.ObjectIndex, actor.Address));
+        var setter = new ActorAppearances(game, null, null, actor => spawns.DropLook(actor.ObjectIndex, actor.Address),
+            actor => spawns.CarriesLook(actor.ObjectIndex, actor.Address));
         static ActorLook With(ActorLook look, int index, byte value)
         {
             var bytes = (byte[])look.Customize.Clone();
@@ -259,17 +266,31 @@ internal static partial class ActorScenarios
                 setter.Step();
         }
         var face = LookBits.CustomizeByte(ActorLook.Face);
+        var height = LookBits.CustomizeByte(3);
+        // The copied look as Glamourer draws it: hair 2 on the draw object over DrawData's 5.
+        game.Actors[202].DrawnCustomize = With(game.Actors[202].Drawn, 6, 2).Customize;
         looks.Calls.Clear();
-        setter.Set(202, With(game.Actors[202].Drawn, 6, 2), LookBits.CustomizeByte(6));
-        Assertions.Check(game.Count("UpdateCustomize 202") == 1 && looks.Calls.Count == 0 && spawns.Views[0].Glamourer, "redrawing sets: one in place on the spawn drops nothing");
+        var (same, _) = setter.Set(202, game.Actors[202].Drawn, height);
+        Assertions.Check(same?.Path == "nothing changed" && game.Calls.Count == 0 && looks.Calls.Count == 0 && spawns.Views[0].Glamourer,
+            "redrawing sets: a set that changes nothing on the spawn drops nothing" + Detail(game.Calls));
+        setter.Set(201, With(game.Actors[201].Drawn, 3, 80), height);
+        Assertions.Check(game.Count("UpdateCustomize 201") == 1 && game.Count("DisableDraw 201") == 0 && looks.Calls.Count == 0,
+            "redrawing sets: 201 in place stays in place and drops nothing" + Detail(game.Calls));
         setter.Set(201, With(game.Actors[201].Drawn, ActorLook.Face, 3), face);
         Settled();
         Assertions.Check(game.Count("DisableDraw 201") == 1 && looks.Calls.Count == 0, "redrawing sets: a redraw of 201 drops nothing" + Detail(looks.Calls));
-        setter.Set(202, With(game.Actors[202].Drawn, ActorLook.Face, 3), face);
-        Assertions.Check(game.Count("DisableDraw 202") == 1 && game.Count("EnableDraw 202") == 0 && looks.Calls.SequenceEqual(["glamourer forget Pose One"])
-                         && !spawns.Views[0].Glamourer, "redrawing sets: a face change on our spawn drops its copied look before the enable" + Detail(looks.Calls));
+        var (first, _) = setter.Set(202, With(game.Actors[202].Drawn, 3, 80), height);
+        Assertions.Check(first?.Path == "redraw (drops the copied Glamourer look)" && first.Redrawing && game.Count("UpdateCustomize 202") == 0
+                         && game.Count("DisableDraw 202") == 1 && game.Count("EnableDraw 202") == 0 && looks.Calls.SequenceEqual(["glamourer forget Pose One"])
+                         && !spawns.Views[0].Glamourer,
+            "redrawing sets: a height change on our spawn with its copied look redraws, the look dropped before the enable" + Detail(game.Calls) + Detail(looks.Calls));
         Settled();
-        setter.Set(202, With(game.Actors[202].Drawn, ActorLook.Face, 2), face);
+        Assertions.Check(game.Actors[202].Drawn.Customize[3] == 80 && game.Actors[202].Drawn.Customize[6] == 2 && game.Actors[202].Data.Customize[6] == 2,
+            "redrawing sets: drawn with the new height and the copied hair, which DrawData now holds for a later redraw");
+        setter.Set(202, With(game.Actors[202].Drawn, 3, 70), height);
+        Assertions.Check(game.Count("UpdateCustomize 202") == 1 && game.Count("DisableDraw 202") == 1 && looks.Calls.Count == 1,
+            "redrawing sets: a second change on the spawn goes in place and drops nothing more" + Detail(looks.Calls));
+        setter.Set(202, With(game.Actors[202].Drawn, ActorLook.Face, 3), face);
         Settled();
         Assertions.Check(game.Count("DisableDraw 202") == 2 && looks.Calls.Count == 1, "redrawing sets: a later redraw drops nothing more" + Detail(looks.Calls));
     }

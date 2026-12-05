@@ -1353,7 +1353,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// </summary>
     public string? DropLook(int objectIndex, nint address)
     {
-        if (Find(objectIndex) is not { Parented: false, Looked: true } spawn || spawn.Actor.Address != address)
+        if (LookedSpawn(objectIndex, address) is not { } spawn)
             return null;
         var outcome = looks.Forget(spawn.Name);
         if (outcome.Status is not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded))
@@ -1363,6 +1363,16 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         spawn.StateRead = true;
         return null;
     }
+
+    /// <summary>
+    /// Whether <see cref="DropLook"/> has a state to drop on the actor: <see cref="ActorAppearances.Set"/> redraws such a spawn for any change,
+    /// in place too, since Glamourer puts that state back over an in-place change (the recheck of ba99eae, check 3).
+    /// </summary>
+    public bool CarriesLook(int objectIndex, nint address) => LookedSpawn(objectIndex, address) != null;
+
+    // Our spawn at the index and address with a look applied by us, not one Penumbra ties to another object.
+    private Spawn? LookedSpawn(int objectIndex, nint address) =>
+        Find(objectIndex) is { Parented: false, Looked: true } spawn && spawn.Actor.Address == address ? spawn : null;
 
     private void Note(Spawn spawn, string text)
     {

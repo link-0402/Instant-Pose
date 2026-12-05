@@ -509,6 +509,8 @@ internal static class CharaScenarios
         public bool? Settled = true;
         // What dropping the spawn's Glamourer state answers; the drop is written into the game's calls, so its order shows.
         public string? DropAnswer;
+        // Whether the spawn still carries its copied Glamourer state (ActorSpawns.CarriesLook); a drop that goes clears it.
+        public bool Looked;
 
         public Rig(ActorLook? look = null)
         {
@@ -517,8 +519,10 @@ internal static class CharaScenarios
             Looks = new ActorAppearances(Game, Warnings.Add, null, actor =>
             {
                 Game.Calls.Add($"DropLook {actor.ObjectIndex} {actor.Address:X}");
+                if (DropAnswer == null && actor == new LookActor(Spawned, SpawnAddress))
+                    Looked = false;
                 return DropAnswer;
-            });
+            }, actor => Looked && actor == new LookActor(Spawned, SpawnAddress));
             Holds = new LookHolds(Held);
             Charas = new CharaApplies(Looks, Holds, _ => Settled, Warnings.Add);
         }
@@ -679,8 +683,10 @@ internal static class CharaScenarios
     /// <summary>
     /// The 2026-12-05 round's failure 2: a spawn from a file drew the Glamourer state copied onto it at the next redraw. Once the file's redraw
     /// is under way (DrawData written, the spawn disabled) the setter asks for the copied state's drop, before the enable; a plain apply that
-    /// redraws asks too (whether the actor is our spawn with a look of ours is <c>ActorSpawns.DropLook</c>'s), a refused file or an apply in
-    /// place doesn't, and a drop that fails is said.
+    /// redraws asks too (whether the actor is our spawn with a look of ours is <c>ActorSpawns.DropLook</c>'s), a refused file doesn't, and a drop
+    /// that fails is said. An apply that would go in place redraws a spawn still carrying the copied state, so it is dropped once, before the
+    /// enable, with the whole drawn look in DrawData (the recheck of ba99eae, check 3); once dropped, or on another actor, it goes in place again
+    /// and asks for no drop.
     /// </summary>
     private static void SpawnDropsCopiedLook()
     {
@@ -705,7 +711,7 @@ internal static class CharaScenarios
         Check(refused.Charas.Last?.Problem != null && !refused.Game.Calls.Any(call => call.StartsWith("DropLook")),
             "a refused file: the spawn keeps its copied state");
 
-        var plain = new Rig();
+        var plain = new Rig { Looked = true };
         plain.Game.Add(Spawned, SpawnAddress);
         plain.Charas.Apply(Spawned, FileOf(LookFields.Customize), NpcParts.Face);
         plain.Frames();
@@ -714,7 +720,32 @@ internal static class CharaScenarios
             && plainCalls.IndexOf($"DropLook {Spawned} {SpawnAddress:X}") < plainCalls.IndexOf($"EnableDraw {Spawned}"),
             "chara_apply by a redraw: the drop asked for once, between the disable and the enable");
         plain.Charas.Apply(Spawned, FileOf(LookFields.Gear), NpcParts.Gear);
-        Check(plain.Game.Count($"SetGear {Spawned} 0") == 1 && plainCalls.Count(call => call.StartsWith("DropLook")) == 1, "chara_apply in place: no drop");
+        Check(plain.Game.Count($"SetGear {Spawned} 0") == 1 && plainCalls.Count(call => call.StartsWith("DropLook")) == 1,
+            "chara_apply in place after the drop: in place, no drop");
+
+        var looked = new Rig { Looked = true };
+        looked.Game.Add(Spawned, SpawnAddress);
+        // The copied look as Glamourer draws it: gear 900 on the draw object over DrawData's own.
+        looked.Game.Actors[Spawned].DrawnGear = [.. Enumerable.Range(0, ActorLook.GearSlots).Select(slot => new LookGear((ushort)(900 + slot), 1, 0, 0))];
+        var (unchanged, _) = looked.Charas.Apply(Spawned, new CharaFile(looked.Game.Actors[Spawned].Drawn, LookFields.Gear | LookFields.ModelId, new Dictionary<HeldField, Vector4>()), NpcParts.Gear);
+        Check(unchanged?.Path == "nothing changed" && looked.Game.Calls.Count == 0 && looked.Looked, "chara_apply that changes nothing on the spawn: no drop");
+        var (redrawn, _) = looked.Charas.Apply(Spawned, FileOf(LookFields.Gear), NpcParts.Gear);
+        var lookedCalls = looked.Game.Calls;
+        var lookedDrop = lookedCalls.IndexOf($"DropLook {Spawned} {SpawnAddress:X}");
+        Check(redrawn is { Redrawing: true, Path: "redraw (drops the copied Glamourer look)" } && lookedCalls.Count(call => call.StartsWith("DropLook")) == 1
+            && lookedCalls.IndexOf($"WriteData {Spawned}") < lookedDrop && lookedCalls.IndexOf($"DisableDraw {Spawned}") < lookedDrop
+            && !lookedCalls.Contains($"EnableDraw {Spawned}") && looked.Game.Count($"SetGear {Spawned} 0") == 0,
+            $"chara_apply in place on a spawn with its copied look: a redraw, the look dropped before the enable ({string.Join(", ", lookedCalls)})");
+        looked.Frames();
+        var data = looked.Game.Actors[Spawned].Data;
+        Check(lookedCalls.IndexOf($"EnableDraw {Spawned}") > lookedDrop && data.Gear.Take(5).SequenceEqual(Other().Gear.Take(5)) && data.Gear[5].Id == 905
+            && looked.Game.Actors[Spawned].Drawn.Gear.SequenceEqual(data.Gear),
+            "then drawn from DrawData: the file's gear and the copied accessories, for a later redraw too");
+        looked.Charas.Apply(Spawned, new CharaFile(AppearanceScenarios.Look(), LookFields.Gear | LookFields.ModelId, new Dictionary<HeldField, Vector4>()), NpcParts.Gear);
+        looked.Charas.Apply(You, FileOf(LookFields.Gear), NpcParts.Gear);
+        Check(lookedCalls.Count(call => call.StartsWith("DropLook")) == 1 && looked.Game.Count($"DisableDraw {Spawned}") == 1 && looked.Game.Count($"SetGear {Spawned} 0") == 1
+            && looked.Game.Count($"SetGear {You} 0") == 1 && looked.Game.Count($"DisableDraw {You}") == 0,
+            "a second apply on the spawn and one on 201: in place, no drop");
 
         var stuck = new Rig { DropAnswer = "Glamourer couldn't drop it." };
         stuck.Game.Add(Spawned, SpawnAddress);

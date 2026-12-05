@@ -116,14 +116,18 @@ internal sealed record LookRestore(LookActor Actor, string Path, LookFields Draw
 /// thing on every exit, so no put back is replayed over. A set that redraws then asks <c>dropLook</c> to drop the Glamourer state Instant Pose
 /// put on the actor when it is our spawn (p7-map decision 2's fallback, <see cref="ActorSpawns.DropLook"/>): Glamourer records that state as
 /// fixed and draws it over <c>DrawData</c> at a redraw (the 2026-12-05 round's failure 2); the drop comes after the disable, before the enable.
+/// A set that changes anything on an actor <c>looked</c> says still carries that state redraws even where in place would do, so the drop
+/// comes first: in place, Glamourer puts the state's values back over the change (the recheck of ba99eae, check 3), and the copied look isn't
+/// in <c>DrawData</c>, which a drop in place would leave for the next redraw to draw; the redraw writes the whole drawn look there first.
 /// An actor this code disabled is never left undrawn: an actor going, GPose's end and an unload enable it at once, and a wait past
 /// <see cref="MaxWaitFrames"/> enables it anyway. No plugin's state is read or written here (the drop above is the callback's); the only plugin call is Penumbra's redraw on unload.
 /// No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="overridesChanged">Hands the hooks each new snapshot of the override table (on while it holds an entry).</param>
 /// <param name="dropLook">Drops the Glamourer state Instant Pose put on the actor when it is our spawn; why it couldn't, or null.</param>
+/// <param name="looked">Whether the actor is our spawn still carrying that state (what <paramref name="dropLook"/> would drop).</param>
 internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null, Action<LookOverride[]>? overridesChanged = null,
-    Func<LookActor, string?>? dropLook = null)
+    Func<LookActor, string?>? dropLook = null, Func<LookActor, bool>? looked = null)
 {
     /// <summary>Frames a disabled actor waits before <c>IsReadyToDraw</c> is asked (Brio's <c>dontStartFor: 2</c>).</summary>
     public const int MinDisabledFrames = 2;
@@ -205,7 +209,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             return (null, missing);
         var fitted = target with { Customize = customize };
         var changed = now.Drawn.Diff(fitted);
-        var plan = LookPlanner.Plan(changed, now.Human, forceRedraw);
+        // A change on our spawn still carrying its copied Glamourer state redraws, so the redraw drops the state before the change is drawn.
+        var dropping = changed != LookFields.None && looked?.Invoke(actor) == true;
+        var plan = LookPlanner.Plan(changed, now.Human, forceRedraw || dropping);
         var gear = new List<(int, bool)>();
         // Every part the table holds that this set asks for takes the set's value, changed or not (a full look's 0 or own gear over an NPC's,
         // the 2026-12-05 round's failure 3), so a later redraw never replays an older value than the one asked for.
@@ -214,7 +220,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             return (Last = new LookOutcome(actor, changed, LookFields.None, LookFields.None, "nothing changed", null, gear, false), null);
         Baseline.Touch(actor, now, changed, LookFields.None);
         var redraw = plan.Redraw;
-        var path = forceRedraw && plan.RedrawCause == LookFields.None ? "redraw (asked for)" : redraw ? "redraw" : "in place";
+        var path = forceRedraw && plan.RedrawCause == LookFields.None ? "redraw (asked for)"
+            : dropping && plan.RedrawCause == LookFields.None ? "redraw (drops the copied Glamourer look)" : redraw ? "redraw" : "in place";
         bool? updated = null;
         if (!redraw && (changed & LookFields.Customize) != 0)
         {

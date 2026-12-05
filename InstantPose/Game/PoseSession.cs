@@ -63,7 +63,7 @@ internal sealed class PoseSession : IDisposable
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
-                actor => Spawns.DropLook(actor.ObjectIndex, actor.Address));
+                actor => Spawns.DropLook(actor.ObjectIndex, actor.Address), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address));
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
             Charas = new CharaApplies(Appearances, Holds, SpawnSettled, message => log.Warning(message));
             LinkGame = new LinkGame(AppearanceGame, Collections, objects,
