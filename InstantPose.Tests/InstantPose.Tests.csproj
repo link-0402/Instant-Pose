@@ -16,6 +16,8 @@
   <ItemGroup>
     <Compile Include="..\InstantPose\Game\GPoseIndices.cs" Link="Plugin\GPoseIndices.cs" />
     <Compile Include="..\InstantPose\Game\ActorSpawns.cs" Link="Plugin\ActorSpawns.cs" />
+    <Compile Include="..\InstantPose\Game\ActorSpawns.Mcdf.cs" Link="Plugin\ActorSpawns.Mcdf.cs" />
+    <Compile Include="..\InstantPose\Game\McdfFile.cs" Link="Plugin\McdfFile.cs" />
     <Compile Include="..\InstantPose\Game\ActorLinks.cs" Link="Plugin\ActorLinks.cs" />
     <Compile Include="..\InstantPose\Game\ActorList.cs" Link="Plugin\ActorList.cs" />
     <Compile Include="..\InstantPose\Game\ActorGazes.cs" Link="Plugin\ActorGazes.cs" />
@@ -121,6 +123,11 @@
     <Compile Include="..\InstantPose\Posing\RecycleBin.cs" Link="Plugin\RecycleBin.cs" />
     <Compile Include="..\InstantPose\Windows\PoseLibraryState.cs" Link="Plugin\PoseLibraryState.cs" />
     <Compile Include="..\InstantPose\SettingsHold.cs" Link="Plugin\SettingsHold.cs" />
+  </ItemGroup>
+
+  <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->
+  <ItemGroup>
+    <PackageReference Include="K4os.Compression.LZ4.Legacy" Version="1.3.8" />
   </ItemGroup>
 
   <!-- Brio's categories, its A-pose and T-pose, the prop list and the festival list, under the names the plugin embeds them by: BoneCategories.Load, BuiltInPoses.Load and FestivalCatalog.Load read the compiling assembly's. -->

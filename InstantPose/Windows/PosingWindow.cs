@@ -190,6 +190,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The Appearance tab's .chara file actions, once the posing core has started.</summary>
     public CharaFileActions? Charas { get; set; }
 
+    /// <summary>The MCDF file actions of the Appearance tab's File section; null until the posing core starts.</summary>
+    public McdfFileActions? Mcdf { get; set; }
+
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
@@ -535,7 +538,7 @@ internal sealed class PosingWindow : ToolWindow
             return;
         }
         DrawActorPicker(editor, actor, "The GPose actor whose look to change (also the Pose tab's).", index => appearance.PickRefused(session, index));
-        appearance.Draw(session, actor, Charas, dialogs);
+        appearance.Draw(session, actor, Charas, Mcdf, dialogs);
     }
 
     /// <summary>

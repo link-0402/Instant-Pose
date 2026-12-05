@@ -10,9 +10,12 @@ namespace InstantPose.Game;
 /// The Penumbra calls a spawn makes (API 5: <c>GetCollectionForObject</c>, <c>SetCollectionForObject</c>, <c>GetCutsceneParentIndex</c>),
 /// and the collections a preset can pick (<c>GetCollections</c>), after Instant Edit's <c>Services/Actors/PartnerCollections.cs</c>. Nothing throws: without Penumbra each call answers as if nothing is
 /// there (NotLoaded for <see cref="Assign"/>, an unknown parent, no collection), and any other error is logged and reported as a failure.
-/// An assignment is saved by Penumbra, by the actor's name. Framework thread only.
+/// An assignment is saved by Penumbra, by the actor's name. An MCDF on our spawn (P7.9) uses Penumbra's temporary collections, which live only
+/// in its memory (<c>CreateTemporaryCollection</c>, <c>AddTemporaryMod</c>, <c>AssignTemporaryCollection</c> forced, <c>DeleteTemporaryCollection</c>,
+/// as Brio's <c>IPC/PenumbraService.cs</c> and Ktisis's <c>Interop/Ipc/PenumbraIpcProvider.cs</c> call them, GPL-3.0); a temporary mod goes
+/// only on a temporary collection made here, never a permanent one. Framework thread only.
 /// </summary>
-internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog log) : ISpawnCollections
+internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog log) : ISpawnCollections, ISpawnTemporaryCollections
 {
     private const int BreakingVersion = 5;
 
@@ -21,6 +24,55 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     private readonly SetCollectionForObject setCollection = new(pi);
     private readonly GetCutsceneParentIndex getParent = new(pi);
     private readonly GetCollections getCollections = new(pi);
+    private readonly CreateTemporaryCollection createTemporary = new(pi);
+    private readonly AddTemporaryMod addTemporaryMod = new(pi);
+    private readonly AssignTemporaryCollection assignTemporary = new(pi);
+    private readonly DeleteTemporaryCollection deleteTemporary = new(pi);
+
+    public (AssignOutcome Outcome, Guid? Collection) CreateTemporary(string name)
+    {
+        try
+        {
+            var code = createTemporary.Invoke(ActorSpawns.McdfIdentity, name, out var id);
+            return code == PenumbraApiEc.Success && id != Guid.Empty ? (new AssignOutcome(AssignStatus.Applied, (int)code), id) : (new AssignOutcome(AssignStatus.Failed, (int)code), null);
+        }
+        catch (IpcNotReadyError) { return (new AssignOutcome(AssignStatus.NotLoaded), null); }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not make a Penumbra temporary collection.");
+            return (new AssignOutcome(AssignStatus.Failed, -1), null);
+        }
+    }
+
+    public AssignOutcome AddTemporaryMod(Guid collection, string tag, IReadOnlyDictionary<string, string> paths, string manipulations, int priority) =>
+        Temporary(() => addTemporaryMod.Invoke(tag, collection, new Dictionary<string, string>(paths, StringComparer.Ordinal), manipulations, priority),
+            $"add the temporary mod {tag}");
+
+    public AssignOutcome AssignTemporary(Guid collection, int objectIndex) =>
+        Temporary(() => assignTemporary.Invoke(collection, objectIndex, true), $"put a temporary collection on object {objectIndex}");
+
+    public AssignOutcome DeleteTemporary(Guid collection) => Temporary(() => deleteTemporary.Invoke(collection), "delete a temporary collection");
+
+    /// <summary>A temporary collection call's answer with Penumbra's raw code.</summary>
+    private AssignOutcome Temporary(Func<PenumbraApiEc> call, string what)
+    {
+        try
+        {
+            var code = call();
+            return code switch
+            {
+                PenumbraApiEc.Success or PenumbraApiEc.NothingChanged => new AssignOutcome(AssignStatus.Applied, (int)code),
+                PenumbraApiEc.CollectionMissing => new AssignOutcome(AssignStatus.Missing, (int)code),
+                _ => new AssignOutcome(AssignStatus.Failed, (int)code),
+            };
+        }
+        catch (IpcNotReadyError) { return new AssignOutcome(AssignStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not {what} in Penumbra.");
+            return new AssignOutcome(AssignStatus.Failed, -1);
+        }
+    }
 
     public bool Available
     {

@@ -38,6 +38,7 @@ internal static class LinkScenarios
         Scenarios.Run(RouteToggles);
         Scenarios.Run(SplitAndMeta);
         Scenarios.Run(StepOutsideGPose);
+        Scenarios.Run(McdfRedraw);
     }
 
     private const int You = 201, Other = 202, Twin = 203, Npc = 210, Spawn = 220;
@@ -140,6 +141,9 @@ internal static class LinkScenarios
     {
         public readonly HashSet<int> Owned = [Spawn];
         public bool Changes = true;
+        public bool Mcdf;
+
+        public bool HasMcdf(int objectIndex) => Mcdf && Owned.Contains(objectIndex);
 
         public bool Owns(int objectIndex) => Owned.Contains(objectIndex);
 
@@ -160,6 +164,33 @@ internal static class LinkScenarios
             order.Add($"spawn profile {objectIndex} {profile?.Name ?? "none"}");
             return null;
         }
+
+        public (bool Applied, string? Problem) ApplyMcdf(int objectIndex, McdfLoad load)
+        {
+            order.Add($"spawn mcdf {objectIndex} {load.Source}");
+            return Owned.Contains(objectIndex) ? (Changes, null) : (false, "not ours");
+        }
+    }
+
+    /// <summary>P7.9: an MCDF on our spawn goes through the spawns and waits for Penumbra's redraw as a collection change does; refused, none waits.</summary>
+    static void McdfRedraw()
+    {
+        var rig = Make();
+        var load = new McdfLoad("look.mcdf", new McdfHeader("", "", null, "", [], []), "folder", new Dictionary<string, string>());
+        Check(rig.Links.ApplyMcdf(Other, load) is { Applied: false, Problem: not null } && rig.Links.PendingRedraws == 0, "mcdf: refused off our spawns, no redraw waits");
+        Check(rig.Links.ApplyMcdf(Spawn, load) is { Applied: true, Problem: null } && rig.Links.PendingRedraws == 1, "mcdf: on our spawn a redraw waits");
+        for (var i = 0; i < ActorSpawns.CollectionFrames; i++)
+            rig.Links.Step();
+        Check(rig.Order.Count(call => call == "redraw 220") == 1 && rig.Links.PendingRedraws == 0, "mcdf: Penumbra redraws it once its frames ran out" + Detail(rig.Order));
+
+        // A second file that fails after the first was dropped: still redrawn, so the first file's look doesn't stay.
+        var again = Make();
+        again.Spawns.Mcdf = true;
+        again.Spawns.Changes = false;
+        Check(again.Links.ApplyMcdf(Spawn, load) is { Applied: false } && again.Links.PendingRedraws == 1, "mcdf: a failed file after an earlier one still waits for a redraw");
+        var fresh = Make();
+        fresh.Spawns.Changes = false;
+        Check(fresh.Links.ApplyMcdf(Spawn, load) is { Applied: false } && fresh.Links.PendingRedraws == 0, "mcdf: a failed first file waits for no redraw");
     }
 
     private sealed record Rig(ActorLinks Links, FakeGame Game, FakeLooks Looks, FakeProfiles Profiles, FakeSpawns Spawns, List<string> Order, List<string> Warnings);

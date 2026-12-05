@@ -2,7 +2,8 @@
 
 Instant Pose is licensed under GPL-3.0; see [LICENSE](LICENSE). It adapts code from the projects below (Brio,
 Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
-It also ships the LuminaSupplemental.Excel package's binary and those of its dependencies, unmodified; see [Packages](#packages) at the end.
+It also ships the binaries of the LuminaSupplemental.Excel and K4os.Compression.LZ4.Legacy packages and those of their dependencies, unmodified;
+see [Packages](#packages) at the end. The MCDF character file format is Mare's (MIT); see [MCDF](#mcdf).
 
 # Brio
 
@@ -385,6 +386,46 @@ It also ships the LuminaSupplemental.Excel package's binary and those of its dep
   state read before, applied again once and unlocked; a Customize+ temporary profile removed by its id) and put back when GPose ends, no
   lock key is used, and a per-actor route sends the toggles through Glamourer's meta states. In `InstantPose/Game/ActorLinks.cs`,
   `InstantPose/Game/ActorSpawns.cs`, `InstantPose/Game/GlamourerStates.cs` and `InstantPose/Windows/AppearancePanel.Plugins.cs`.
+- `Services/MCDF/API/Data/MareCharaFileHeader.cs` (the "MCDF" mark, version 1, the header length and JSON), `MareCharaFileData.cs` (the
+  header's fields), `Services/MCDF/Game/Services/MCDFService.cs` (`LoadFileHeader`, `McdfExtractFiles` and `ApplyDataAsync`: the LZ4 legacy
+  stream and its flags, the files read in order after the header, the swaps over the files' redirects, a temporary collection with the files
+  and the meta string as temporary mods, the Glamourer state, the Customize+ data decoded from base64) and `IPC/PenumbraService.cs` (the
+  temporary collection calls): the MCDF import onto Instant Pose's spawns. Brio's MCDF code carries Mare's MIT notice (below, [MCDF](#mcdf)).
+  Here every length is capped and read in chunks, a hash must be 40 or 64 hex digits and never names a file, every game path and swap target
+  must be a relative game path, the files are written by their position under the plugin's own folder, the collection is kept while the spawn
+  lives and deleted by its id with it, no lock key is used, and only Instant Pose's spawns take a file. In `InstantPose/Game/McdfFile.cs`,
+  `InstantPose/Game/ActorSpawns.Mcdf.cs`, `InstantPose/Game/PenumbraCollections.cs`, `InstantPose/Windows/McdfFileActions.cs` and
+  `InstantPose/Windows/AppearancePanel.Chara.cs`.
+
+# MCDF
+
+The MCDF character data file format read in `InstantPose/Game/McdfFile.cs` is Mare's (Mare Synchronos, by rootdarkarchon and contributors),
+as Brio's MCDF code (above) and Ktisis's reader (below) read it; Instant Pose uses it through Brio's code, which carries Mare's MIT notice
+(Brio's `Acknowledgements.md`, "MCDF", read 2026-12-05):
+
+```text
+ MIT License
+
+Copyright (c) 2022 - 2025 rootdarkarchon & contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 # Anamnesis
 
@@ -622,6 +663,10 @@ Paths are relative to its `Ktisis/` folder.
   redraw after a collection change, the design list filtered by name) and `Interop/Ipc/*` (the Glamourer, Penumbra and Customize+ calls):
   the Appearance tab's plugin panels. Here the changes are recorded and put back as the Brio entry above says, Penumbra is changed only on
   Instant Pose's spawns, and no lock key is used. In `InstantPose/Game/ActorLinks.cs` and `InstantPose/Windows/AppearancePanel.Plugins.cs`.
+- `Data/Mcdf/McdfReader.cs`, `McdfData.cs` and `McdfManager.cs` (the reader's shape: the header read, then the files extracted in order to a
+  temporary folder; the temporary collection assigned, the temporary mods and the meta string, the Glamourer state, the Customize+ data from
+  base64, the redraw; the folder deleted on dispose): the MCDF import, with the changes the Brio entry above lists. In
+  `InstantPose/Game/McdfFile.cs`, `InstantPose/Game/ActorSpawns.Mcdf.cs` and `InstantPose/Windows/McdfFileActions.cs`.
 
 # Instant Edit
 
@@ -768,3 +813,33 @@ packages, 2026-12-05).
     used under Apache-2.0.
   - [Sylvan.Data.Csv](https://github.com/MarkPflug/Sylvan) 1.4.3 by Mark Pflug, MIT (the package's `license.txt`, "Copyright (c) 2025
     Mark Pflug").
+- [K4os.Compression.LZ4.Legacy](https://github.com/MiloszKrajewski/K4os.Compression.LZ4) 1.3.8 by Milosz Krajewski, MIT. It decompresses MCDF
+  files (`InstantPose/Game/McdfFile.cs`). Its one dependency is
+  [K4os.Compression.LZ4](https://github.com/MiloszKrajewski/K4os.Compression.LZ4) 1.3.8, same author, MIT, which itself has no dependency
+  for .NET 6 and later (its nuspec).
+  Neither package carries a licence file or a licence expression, only a `licenseUrl` to the repository's `LICENSE` (master branch), which
+  reads, as fetched 2026-12-05:
+
+  ```text
+  MIT License
+
+  Copyright (c) 2017 Milosz Krajewski
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+  ```

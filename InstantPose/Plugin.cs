@@ -157,6 +157,7 @@ public sealed class Plugin : IDalamudPlugin
             editor.Cutscene = cutsceneKeys;
             posingWindow.Props = new PropPanel(configuration, settings.Save, posingWindow.CloseOnEscape);
             posingWindow.Charas = new CharaFileActions(session, roster, configuration, settings.Save);
+            posingWindow.Mcdf = new McdfFileActions(session, roster, framework, log);
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings);
@@ -182,6 +183,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Roster = null;
             posingWindow.Props = null;
             posingWindow.Charas = null;
+            posingWindow.Mcdf = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             StopActorRemoved();

@@ -112,4 +112,49 @@ internal sealed partial class AppearancePanel
         else if (charaNote != null)
             Ui.Hint(charaNote);
     }
+
+    private const string McdfFilter = "MCDF files{.mcdf}";
+
+    /// <summary>
+    /// The File section's MCDF part (P7.9): an MCDF file (Mare's format, by rootdarkarchon; Brio and Ktisis read it) on a spawn of Instant Pose's
+    /// only, or on a new spawn of you, after Brio's MCDF import button and Ktisis's <c>PluginDataEditorTab</c> MCDF load (GPL-3.0).
+    /// </summary>
+    private void DrawMcdf(PoseSession session, int index, nint address, McdfFileActions? mcdf, FileDialogManager dialogs)
+    {
+        if (mcdf == null)
+            return;
+        ImGui.Separator();
+        Ui.HintWrapped("An MCDF file (Mare's format, which Brio and Ktisis read): its mod files, Glamourer look and Customize+ profile, on a spawn of Instant Pose's only. "
+            + "The files go into a temporary Penumbra collection the spawn keeps until it is deleted, GPose ends or the plugin unloads; nothing is saved.");
+        var ours = session.Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == index && view.Actor.Address == address);
+        var refused = mcdf.Busy ? "An MCDF file is still being read."
+            : ours == null ? "MCDF files go only on actors Instant Pose spawned: spawn one from the file, or pick a spawn."
+            : !ours.Settled ? "The spawn isn't drawn yet." : null;
+        if (Ui.IconTextButton(FontAwesomeIcon.FileImport, "Apply an MCDF file...", refused ?? "Pick a file and put it on this spawn; a file it had before goes.",
+                enabled: refused == null))
+            dialogs.OpenFileDialog("Apply an MCDF file", McdfFilter, (ok, paths) =>
+            {
+                if (ok && paths.Count > 0)
+                    problem = mcdf.Apply(index, address, paths[0]);
+            }, 1, mcdf.Folder, false);
+        ImGui.SameLine();
+        var gposing = session.GPose.IsGPosing;
+        if (Ui.IconTextButton(FontAwesomeIcon.UserPlus, "Spawn from an MCDF file...",
+                !gposing ? "Spawning needs GPose." : mcdf.Busy ? "An MCDF file is still being read."
+                    : "Pick a file: a copy of your GPose character is spawned (with the Actors tab's New actor options, without your Glamourer look and Customize+ profile) and takes the file once it is drawn.",
+                enabled: gposing && !mcdf.Busy))
+            dialogs.OpenFileDialog("Spawn from an MCDF file", McdfFilter, (ok, paths) =>
+            {
+                if (ok && paths.Count > 0)
+                    problem = mcdf.Spawn(paths[0]);
+            }, 1, mcdf.Folder, false);
+        if (ours?.Mcdf is { } on)
+            Ui.Hint($"This spawn wears {on.Source}.");
+        foreach (var entry in session.Mcdf.Pending)
+            Ui.Hint($"Spawn {entry.Actor.ObjectIndex}: {entry.Load.Source} waits for it to be drawn...");
+        if (mcdf.Status != null)
+            Ui.HintWrapped(mcdf.Status);
+        else if (session.Mcdf.Last is { Problem: { } last } result)
+            Ui.HintWrapped($"Last MCDF apply, spawn {result.Actor.ObjectIndex}: {last}");
+    }
 }

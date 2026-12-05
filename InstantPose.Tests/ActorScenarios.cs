@@ -17,7 +17,7 @@ namespace InstantPose.Tests;
 /// world: the address read now passed to the spawn, its collection, its look only from a player by default, its record kept as at the spawn,
 /// the refusals before any spawn call, and one gone between the read and the spawn.
 /// </summary>
-internal static class ActorScenarios
+internal static partial class ActorScenarios
 {
     public static void Run()
     {
@@ -75,6 +75,7 @@ internal static class ActorScenarios
         Scenarios.Run(PanelDesign);
         Scenarios.Run(PanelProfile);
         Scenarios.Run(PanelRefused);
+        RunMcdf();
     }
 
     // Old is set further down, after these initialisers run: read when used.

@@ -87,8 +87,8 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         _ => Refused(session, objectIndex),
     };
 
-    /// <summary>The editor for <paramref name="actor"/>, after the actor picker on its line; <paramref name="charas"/> and <paramref name="dialogs"/> for the File section.</summary>
-    public void Draw(PoseSession session, ActorPose actor, CharaFileActions? charas, FileDialogManager dialogs)
+    /// <summary>The editor for <paramref name="actor"/>, after the actor picker on its line; <paramref name="charas"/>, <paramref name="mcdf"/> and <paramref name="dialogs"/> for the File section.</summary>
+    public void Draw(PoseSession session, ActorPose actor, CharaFileActions? charas, McdfFileActions? mcdf, FileDialogManager dialogs)
     {
         var index = actor.ObjectIndex;
         var appearances = session.Appearances;
@@ -146,6 +146,7 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         if (section == FileSection)
         {
             DrawChara(session, index, actor.Address, redrawing, charas, dialogs);
+            DrawMcdf(session, index, actor.Address, mcdf, dialogs);
             return;
         }
         if (section == PluginsSection)

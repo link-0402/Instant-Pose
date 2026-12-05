@@ -241,11 +241,12 @@ internal interface ISpawnProfiles
 /// spawn now. Preset: the preset it was spawned from, null for a new actor or clone. CompanionSlot: spawned with one, so a minion, mount or
 /// ornament can be set on it; Companions: what it had out at the last frame step or change; CompanionPending: one set up and waiting to draw.
 /// World: the actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor. Design and Profile: the Appearance
-/// tab's last pick on it (<see cref="ActorSpawns.SetDesign"/>, <see cref="ActorSpawns.SetProfile"/>), by name; null for none.
+/// tab's last pick on it (<see cref="ActorSpawns.SetDesign"/>, <see cref="ActorSpawns.SetProfile"/>), by name; null for none. Mcdf: the MCDF
+/// file on it now with its temporary collection and folder (<see cref="ActorSpawns.ApplyMcdf"/>); null for none.
 /// </summary>
 internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceIndex, SpawnStage Stage, bool Settled, string? Collection, IReadOnlyList<string> Notes,
     bool Glamourer, bool CustomizePlus, Guid? Preset = null, bool CompanionSlot = false, CompanionsOut Companions = default, CompanionPick? CompanionPending = null,
-    WorldActor? World = null, string? Design = null, string? Profile = null);
+    WorldActor? World = null, string? Design = null, string? Profile = null, McdfOnSpawn? Mcdf = null);
 
 /// <summary>
 /// The actors Instant Pose spawned and their frame steps, after Instant Edit's <c>PartnerService</c>: a clone of any tracked GPose actor,
@@ -265,11 +266,12 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// <c>CompanionCapability</c> and <c>ActorSpawnService.CreateCompanion</c>, GPL-3.0): what it has out is destroyed first, the new one set
 /// up and drawn once the game shows it ready (left out undrawn when it isn't in time, cleaned up when it never shows); every delete path destroys what it has out (id 0)
 /// before the rest of the undo. A spawn from the world (<see cref="AddWorld"/>) copies an actor outside the GPose range the same way; its
-/// source index is read only at the spawn (its collection, its look), never after. No game access: the offline tests compile this file.
-/// Framework thread only.
+/// source index is read only at the spawn (its collection, its look), never after. An MCDF file on a spawn (P7.9, <see cref="ApplyMcdf"/>)
+/// brings a temporary Penumbra collection and an extraction folder, removed by id and deleted first in every undo. No game access: the offline
+/// tests compile this file. Framework thread only.
 /// </summary>
-internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections, ISpawnLooks looks, ISpawnProfiles profiles, SpawnAssignments assignments,
-    Action<string>? warn = null, Func<string, bool>? presetNamed = null) : ISpawnLinks
+internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections collections, ISpawnLooks looks, ISpawnProfiles profiles, SpawnAssignments assignments,
+    Action<string>? warn = null, Func<string, bool>? presetNamed = null, ISpawnTemporaryCollections? temporaries = null, McdfFolders? folders = null) : ISpawnLinks
 {
     /// <summary>
     /// Frames a spawn whose collection was assigned waits before its draw (Instant Edit's <c>PartnerService.CollectionFrames</c>): drawn
@@ -351,6 +353,8 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         public string? PickedDesign, PickedProfile;
         public bool DesignKept, ProfileKept;
         public string? DesignBefore, ProfileBefore;
+        // The MCDF file on it (P7.9): its temporary collection, removed by id, and its extraction folder.
+        public McdfOnSpawn? Mcdf;
         // The draw object the state was applied on, whose redraw the heels clear waits for, and whether it went since.
         public nint? Redraw;
         public bool Vanished;
@@ -1187,11 +1191,20 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
     }
 
     /// <summary>
-    /// Removes the spawn's temporary profile by its id, then drops Glamourer's state of its name: neither call names an object index, so
-    /// they are safe for a spawn already gone too. A failure is reported; the next spawn of the name clears what is left.
+    /// Removes the MCDF file's temporary collection by its id with its folder (the last thing put on), then the spawn's temporary profile by its
+    /// id, then drops Glamourer's state of its name: no call names an object index, so they are safe for a spawn already gone too. A failure is
+    /// reported; the next spawn of the name clears what is left.
     /// </summary>
     private void UndoLook(Spawn spawn)
     {
+        try
+        {
+            DropMcdf(spawn);
+        }
+        catch (Exception e)
+        {
+            warn?.Invoke($"Spawn {spawn.Name}: the MCDF removal failed: {e.GetType().Name}: {e.Message}");
+        }
         if (spawn.Temporary is { } temporary)
         {
             try
@@ -1291,5 +1304,6 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
 
     private static SpawnView View(Spawn spawn) =>
         new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false }, spawn.Collection, [.. spawn.Notes],
-            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.Reserved, spawn.Out, spawn.Wanted, spawn.World, spawn.PickedDesign, spawn.PickedProfile);
+            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.Reserved, spawn.Out, spawn.Wanted, spawn.World, spawn.PickedDesign, spawn.PickedProfile,
+            spawn.Mcdf);
 }

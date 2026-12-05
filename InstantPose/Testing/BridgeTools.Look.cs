@@ -12,8 +12,8 @@ namespace InstantPose.Testing;
 /// run with the reads before and after (restore_check); the redraw override table with its hooks (override, read only; P7.2); and the held
 /// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5); and the NPC
 /// library (npc_list read only, npc_apply; P7.6); and .chara files (chara_read read only, chara_apply, chara_export under the temp folder only,
-/// chara_spawn; P7.7); and the plugin panels and route (links_get read only, links_set, links_revert, route_set; P7.8). Every write is
-/// refused for an object index below 201.
+/// chara_spawn; P7.7); and the plugin panels and route (links_get read only, links_set, links_revert, route_set; P7.8); and MCDF files
+/// (mcdf_read read only, mcdf_apply on our spawns only, mcdf_spawn; P7.9). Every write is refused for an object index below 201.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -82,12 +82,148 @@ internal sealed partial class BridgeTools
             case "links_revert":
             case "route_set":
                 return LinksWrite(arguments, action);
+            case "mcdf_read":
+                return McdfRead(arguments);
+            case "mcdf_apply":
+                return McdfApplyTool(arguments);
+            case "mcdf_spawn":
+                return McdfSpawnTool(arguments);
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check, override, extended_get, extended_set, "
                     + "extended_release, shader_get, shader_set, shader_release, npc_list, npc_apply, chara_read, chara_apply, chara_export, chara_spawn, "
-                    + "links_get, links_set, links_revert or route_set.");
+                    + "links_get, links_set, links_revert, route_set, mcdf_read, mcdf_apply or mcdf_spawn.");
         }
     }
+
+    /// <summary>
+    /// mcdf_read (read only): the MCDF file at path read whole, nothing written: readable, problem (the refusal), and the header's summary
+    /// (description, glamourer and customizePlus present, manipulations length, files, paths, swaps, bytes, trailing bytes after the last file).
+    /// Runs on the bridge's worker thread.
+    /// </summary>
+    private static JsonNode McdfRead(JsonObject arguments)
+    {
+        var header = McdfFiles.Inspect(McdfPath(arguments), out var problem, out var trailing);
+        return McdfHeaderNode(header, problem, trailing);
+    }
+
+    /// <summary>
+    /// mcdf_apply: the MCDF file at path read and extracted here (off the framework thread), then put on our spawn at index as the Appearance
+    /// tab does; up to frames frames waited for Penumbra's redraw. Replies with applied, problem, the header's summary and the spawn (with its
+    /// mcdf: source, collection id, folder and whether the folder is there).
+    /// </summary>
+    private JsonNode McdfApplyTool(JsonObject arguments)
+    {
+        var index = LookIndex(arguments, true);
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var load = McdfFiles.Load(McdfPath(arguments), session.McdfFolders, session.McdfStopping, out var unreadable) ?? throw new ArgumentException(unreadable);
+        var (applied, problem) = OnFramework(() =>
+        {
+            var actions = window.Mcdf;
+            var view = session.Spawns.Views.FirstOrDefault(spawn => spawn.Actor.ObjectIndex == index);
+            if (actions == null || view == null)
+            {
+                session.McdfFolders.Drop(load.Folder);
+                throw new ArgumentException(actions == null ? "The posing core hasn't started." : $"Object {index} isn't an actor Instant Pose spawned: an MCDF file goes only on Instant Pose's spawns.");
+            }
+            var why = actions.ApplyLoaded(index, view.Actor.Address, load);
+            return (session.Mcdf.Last is { Applied: true } last && last.Actor.ObjectIndex == index, why);
+        });
+        McdfRedrawWaited(frames);
+        return OnFramework(() => (JsonNode)McdfReply(index, applied, problem, load.Header));
+    }
+
+    /// <summary>
+    /// mcdf_spawn: the MCDF file at path read and extracted, a copy of your GPose character spawned with the New actor options (without your
+    /// Glamourer state and Customize+ profile) and the file put on it once it has settled; waits for that (unless wait is false) and Penumbra's
+    /// redraw, up to frames frames. Replies as mcdf_apply with waiting.
+    /// </summary>
+    private JsonNode McdfSpawnTool(JsonObject arguments)
+    {
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
+        var load = McdfFiles.Load(McdfPath(arguments), session.McdfFolders, session.McdfStopping, out var unreadable) ?? throw new ArgumentException(unreadable);
+        var made = OnFramework(() =>
+        {
+            if (window.Mcdf is not { } actions)
+            {
+                session.McdfFolders.Drop(load.Folder);
+                throw new ArgumentException("The posing core hasn't started.");
+            }
+            var (spawned, why) = actions.SpawnLoaded(load);
+            return spawned ?? throw new ArgumentException(why);
+        });
+        var index = made.Actor.ObjectIndex;
+        if (wait)
+        {
+            // The spawn settles first (its companion setup can take up to 1000 frames), then Penumbra's redraw.
+            var started = DateTime.UtcNow;
+            while (DateTime.UtcNow - started < TimeSpan.FromSeconds(30) && OnFramework(() => session.Mcdf.Waiting(index)))
+                Thread.Sleep(50);
+            McdfRedrawWaited(frames);
+        }
+        return OnFramework(() =>
+        {
+            var last = session.Mcdf.Last is { } result && result.Actor.ObjectIndex == index ? result : null;
+            var node = McdfReply(index, last?.Applied == true, last?.Problem, load.Header);
+            node["waiting"] = session.Mcdf.Waiting(index);
+            return (JsonNode)node;
+        });
+    }
+
+    /// <summary>Up to <paramref name="frames"/> frames waited while a spawn's redraw after a collection change waits, then two more.</summary>
+    private void McdfRedrawWaited(int frames)
+    {
+        var waited = 0;
+        while (waited < frames && OnFramework(() => session.Links.PendingRedraws > 0))
+        {
+            framework.DelayTicks(1).GetAwaiter().GetResult();
+            waited++;
+        }
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+    }
+
+    /// <summary>mcdf_apply's and mcdf_spawn's reply. Framework thread.</summary>
+    private JsonObject McdfReply(int index, bool applied, string? problem, McdfHeader header)
+    {
+        var view = session.Spawns.Views.FirstOrDefault(spawn => spawn.Actor.ObjectIndex == index);
+        JsonObject? spawnNode = null;
+        if (view != null)
+        {
+            spawnNode = SpawnNode(view);
+            spawnNode["mcdf"] = view.Mcdf is { } on
+                ? new JsonObject { ["source"] = on.Source, ["collection"] = on.Collection.ToString(), ["folder"] = on.Folder, ["folderExists"] = Directory.Exists(on.Folder) }
+                : null;
+        }
+        return new JsonObject
+        {
+            ["applied"] = applied,
+            ["problem"] = problem,
+            ["file"] = McdfHeaderNode(header, null, false),
+            ["spawn"] = spawnNode,
+            ["pendingRedraws"] = session.Links.PendingRedraws,
+            ["importFolders"] = session.McdfFolders.Count,
+        };
+    }
+
+    private static JsonObject McdfHeaderNode(McdfHeader? header, string? problem, bool trailing) => header == null
+        ? new JsonObject { ["readable"] = false, ["problem"] = problem }
+        : new JsonObject
+        {
+            ["readable"] = true,
+            ["problem"] = null,
+            ["description"] = header.Description,
+            ["glamourer"] = header.Glamourer.Length > 0,
+            ["customizePlus"] = header.CustomizePlus != null,
+            ["manipulations"] = header.Manipulations.Length,
+            ["files"] = header.Files.Count,
+            ["paths"] = header.Paths,
+            ["swaps"] = header.Swaps.Count,
+            ["bytes"] = header.Bytes,
+            ["trailing"] = trailing,
+        };
+
+    private static string McdfPath(JsonObject arguments) =>
+        String(arguments, "path") is { Length: > 0 } path ? path : throw new ArgumentException("Give path, the MCDF file's full path.");
 
     /// <summary>
     /// chara_apply: the .chara file at path applied to the actor with the parts mode names, as the Appearance tab's File section does (one set

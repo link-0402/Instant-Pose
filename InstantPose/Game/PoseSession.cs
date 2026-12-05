@@ -50,7 +50,12 @@ internal sealed class PoseSession : IDisposable
             Profiles = new CustomizePlusProfiles(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             Presets = new PartnerPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
-            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses);
+            // Whatever an earlier run left in the MCDF folder goes at load; its temporary collections went with Penumbra's memory or that run's unload.
+            // Under the system's temp folder, not the configuration folder: up to 8 GB of extracted files that nothing needs past this run.
+            McdfFolders = new McdfFolders(Path.Combine(Path.GetTempPath(), "InstantPose", McdfFolders.LeafName));
+            if (McdfFolders.Clear() is { } stale)
+                log.Warning($"The MCDF folder couldn't be emptied at load: {stale}");
+            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders);
             AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, data, log);
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
@@ -62,6 +67,7 @@ internal sealed class PoseSession : IDisposable
             // The route to plugins waits for the look's own changes to be reverted; a spawn's collection redraw waits for a redraw of ours.
             Links = new ActorLinks(LinkGame, Looks, Profiles, Spawns, message => log.Warning(message),
                 index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null);
+            Mcdf = new McdfQueue(McdfFolders, SpawnSettled, Links.ApplyMcdf, message => log.Warning(message));
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
@@ -183,6 +189,17 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The .chara files applied to GPose actors, and those waiting for a spawn to settle or a redraw to end. Framework thread only.</summary>
     public CharaApplies Charas { get; } = null!;
+
+    /// <summary>The folder MCDF files are extracted into, emptied at load and unload. Any thread.</summary>
+    public McdfFolders McdfFolders { get; } = null!;
+
+    /// <summary>The spawns from an MCDF file waiting to settle before their file goes on, and the last MCDF apply. Framework thread only.</summary>
+    public McdfQueue Mcdf { get; } = null!;
+
+    /// <summary>Cancelled when the session ends: an MCDF read or extraction under way stops, and its result is dropped.</summary>
+    public CancellationToken McdfStopping => mcdfStopping.Token;
+
+    private readonly CancellationTokenSource mcdfStopping = new();
 
     /// <summary>The game reads behind the plugin panels and the route.</summary>
     public LinkGame LinkGame { get; } = null!;
@@ -343,6 +360,8 @@ internal sealed class PoseSession : IDisposable
             Links.Step();
             // After the spawns and the redraws: a .chara file waiting for a spawn to settle goes on, and a file's colours once its redraw ended.
             Charas.Step();
+            // After the spawns' step: a spawn from an MCDF file that has settled gets its file (its redraw then waits in the links' step).
+            Mcdf.Step();
             // After the redraws: the held tints, wetness and shader colours written again on this tick's draw objects, before the game's
             // update and draw of this frame (Ktisis's per-frame write; p7-map open checks 4 and 5).
             Holds.Step();
@@ -437,8 +456,9 @@ internal sealed class PoseSession : IDisposable
     /// </summary>
     private void RestoreLooks(LookExit exit, string reason)
     {
-        // A .chara file waiting for a spawn or a redraw has nothing left to go on.
+        // A .chara file waiting for a spawn or a redraw has nothing left to go on, nor an MCDF file waiting for its spawn (its folder goes).
         Charas?.Clear();
+        Mcdf?.Clear();
         try
         {
             var held = Holds.Exit(exit, Spawns.Owns);
@@ -486,6 +506,7 @@ internal sealed class PoseSession : IDisposable
             if (Holds.Count > 0)
                 log.Information($"Forgot the held values of {Holds.Count} {(Holds.Count == 1 ? "actor" : "actors")} without touching them: {reason}.");
             Charas.Clear();
+            Mcdf.Clear();
             Holds.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             Appearances.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             // Glamourer and Customize+ keep their states past the actors: the plugin changes still go back, by the player's name.
@@ -573,6 +594,7 @@ internal sealed class PoseSession : IDisposable
         Appearances.ActorGone(objectIndex);
         Holds.ActorGone(objectIndex);
         Charas.ActorGone(objectIndex);
+        Mcdf.ActorGone(objectIndex);
         // A camera orbiting it orbits the game's target again: the slot is handed out again at the same address.
         Cameras.OrbitGone(objectIndex);
         // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.
@@ -618,6 +640,8 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
+        // An MCDF read under way stops first; its result is dropped, and the folder is emptied once our spawns are gone (below).
+        mcdfStopping.Cancel();
         // The camera first: a cutscene stopped and its hooks let go (the orbit hook too), then what a camera feature changed goes back while the
         // camera is still the baseline's.
         Cutscene?.Abort("the plugin unloads");
@@ -655,6 +679,10 @@ internal sealed class PoseSession : IDisposable
             RemoveStatuses("the plugin unloads");
         if (Spawns != null)
             DeleteSpawns("the plugin unloads");
+        // The delete removed each spawn's MCDF collection and folder; what waits for a spawn, and whatever is left, goes now.
+        Mcdf?.Clear();
+        if (McdfFolders?.Clear() is { } left)
+            log.Warning($"The MCDF folder couldn't be emptied at unload: {left}");
         if (Props != null)
             DestroyProps("the plugin unloads");
         TargetName?.Dispose();

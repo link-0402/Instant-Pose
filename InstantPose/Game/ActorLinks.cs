@@ -80,6 +80,12 @@ internal interface ISpawnLinks
 
     /// <summary>A profile on the spawn as a temporary one (null: back to the one it had before the first pick); why not, or null.</summary>
     string? SetProfile(int objectIndex, PartnerLink? profile);
+
+    /// <summary>An MCDF file on the spawn, which takes the load's folder (P7.9); whether it went on, so the spawn wants a redraw, and why not.</summary>
+    (bool Applied, string? Problem) ApplyMcdf(int objectIndex, McdfLoad load);
+
+    /// <summary>Whether our spawn at the index carries an MCDF file now.</summary>
+    bool HasMcdf(int objectIndex);
 }
 
 /// <summary>
@@ -256,6 +262,23 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             pending.Add((actor, ActorSpawns.CollectionFrames, 0));
         }
         return refused;
+    }
+
+    /// <summary>
+    /// An MCDF file on our spawn (P7.9, <see cref="ActorSpawns.ApplyMcdf"/>, which refuses any other actor), then redrawn by Penumbra once its
+    /// temporary collection is built, as after a collection change. Whether it went on, and why not or what was left out.
+    /// </summary>
+    public (bool Applied, string? Problem) ApplyMcdf(int objectIndex, McdfLoad load)
+    {
+        // A file that fails after an earlier one was dropped still wants the redraw: the spawn would otherwise keep the earlier file's look.
+        var had = spawns.HasMcdf(objectIndex);
+        var (applied, problem) = spawns.ApplyMcdf(objectIndex, load);
+        if ((applied || had) && game.Tracked(objectIndex) is { } actor)
+        {
+            pending.RemoveAll(wait => wait.Actor.ObjectIndex == objectIndex);
+            pending.Add((actor, ActorSpawns.CollectionFrames, 0));
+        }
+        return (applied, problem);
     }
 
     /// <summary>A Glamourer design on the actor, once and unlocked; null puts Glamourer back as it was. Why not, or null.</summary>
