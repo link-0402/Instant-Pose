@@ -820,7 +820,10 @@ From Instant Edit revision `c8498f2c`, the save states' frame: `Services/Actors/
 
 From Instant Edit revision `be4b911c`, the moved-bone thresholds of `Services/Animations/AnimationBones.cs` (`MovedDegrees`, `MovedDistance`
 and `MovedScale`, line 22: 0.5 degrees, 0.5 mm and 0.5 % scale), here measured on a bone's edit rather than on a clip's distance from rest,
-for the Only moved bones box, in `InstantPose/Posing/BoneMoved.cs`.
+for the Only moved bones box, in `InstantPose/Posing/BoneMoved.cs`. From the same revision, `Services/Animations/Motion/NaturalJoints.cs`
+(`IsHand` with its wrist and finger prefixes, the one-bone `Clamp` with no margin and its 0.001-degree threshold): every joint past its range
+brought to the range's edge, here as a one-shot clamp on a still pose with Instant Pose's copied `JointLimits` table, without the tighter
+neck, head and clavicle ranges, the spin and stretch handling and the hand and foot holds, in `InstantPose/Posing/NaturalPose.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

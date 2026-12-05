@@ -840,6 +840,68 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     }
 
     /// <summary>
+    /// Instant Edit's natural joints, clamp only (IE-26): every joint past its range goes back to the range's edge (<see cref="NaturalPose.Clamp"/>),
+    /// in the selected bones, or with none selected (or another slot chosen) in the whole body but the wrists and fingers. Locked bones keep
+    /// their pose. Refused while a drag, a field, a model change or a group that doesn't yield is under way (as the importer waits for them);
+    /// one gesture group over the body partial, one undo step. The report, or null when refused (why in
+    /// <see cref="LastGesture"/>).
+    /// </summary>
+    public string? NaturalJoints()
+    {
+        const string name = "Natural joints";
+        if (!CanChange || Drag != null || BallDragging || FieldEditing)
+        {
+            LastGesture = $"{name}: finish the edit under way first.";
+            return null;
+        }
+        var selected = Slot == SkeletonSlot.Body && Selection.Count > 0 ? Selection.Bones : null;
+        HashSet<int>? Scope(PartialSkeleton partial) => selected == null ? null : [.. selected.Select(partial.IndexOf).Where(b => b >= 0)];
+        // The ranged joints live in the body partial (partial 0, which the editor watches); a face's or hair's j_kao is its root. Another body
+        // partial nobody watches would make the group refuse every press, so only partial 0 is taken, as the whole-pose mirror does.
+        var keys = new List<PartialKey>();
+        if (Actor!.Body.Model.Partial(0) is { Bones.Length: > 0, Description: { } bodySkeleton } body && OffsetConverter.Fits(body) && Scope(body) is var bodyScope &&
+            LockedIn(SkeletonSlot.Body, body) is var bodyLocked &&
+            Enumerable.Range(0, bodySkeleton.Bones.Length).Any(b => NaturalPose.Takes(bodySkeleton, b, bodyScope, bodyLocked)))
+            keys.Add(new PartialKey(ActorIndex, SkeletonSlot.Body, 0));
+        if (keys.Count == 0)
+            return LastGesture = selected != null ? $"{name}: no selected bone has a range." : $"{name}: nothing past its range.";
+        if (!session.Gestures.BeginGroup(keys))
+        {
+            LastGesture = $"{name}: the body's pose isn't copied yet.";
+            return null;
+        }
+        var pulled = new List<(string Bone, float Excess)>();
+        var sent = true;
+        foreach (var member in session.Gestures.Group!.Members)
+        {
+            var partial = member.Partial;
+            if (partial.Description is not { } skeleton)
+            {
+                sent = false;
+                break;
+            }
+            var scope = Scope(partial);
+            var locked = LockedIn(SkeletonSlot.Body, partial);
+            sent &= session.Gestures.Update(member.Key, pose =>
+            {
+                var (target, bones) = NaturalPose.Clamp(skeleton, pose, scope, locked);
+                pulled.AddRange(bones.Select(bone => (skeleton.Bones[bone.Bone].Name, bone.Excess)));
+                return target;
+            });
+        }
+        if (!sent || pulled.Count == 0)
+        {
+            session.Gestures.CancelGroup();
+            LastGesture = sent ? $"{name}: nothing past its range." : $"{name}: refused, the body's pose changed or has no reference pose.";
+            return sent ? LastGesture : null;
+        }
+        session.Gestures.EndGroup();
+        var worst = pulled.MaxBy(bone => bone.Excess);
+        return LastGesture = $"{name}: {pulled.Count} joint{(pulled.Count == 1 ? string.Empty : "s")} pulled back, the most {BoneNames.Readable(worst.Bone)} " +
+                             $"by {worst.Excess:0.#}°; one undo step.";
+    }
+
+    /// <summary>
     /// Sends the whole change since the gesture began, in the character's model space as the game shows it. A face's or
     /// hair's frames stand on their own head, not the body's (p1-map section 5), so the change is turned into them. With the
     /// gesture's IK a turn solves the joints and a move drags (<see cref="IkDrag"/>, the move added to the bone's place in the pose

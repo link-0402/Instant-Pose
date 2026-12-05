@@ -31,7 +31,7 @@ internal sealed partial class BridgeTools
         });
         if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset")
             AwaitCapture(key);
-        if (body is { } bodyKey && action is "mirror_pose" or "hand_shape")
+        if (body is { } bodyKey && action is "mirror_pose" or "hand_shape" or "natural_joints")
             AwaitCapture(bodyKey);
         var full = action == "state" || String(arguments, "detail") == "full";
         var sections = arguments["sections"] is JsonArray wanted ? wanted.Select(name => name?.GetValue<string>() ?? string.Empty).ToHashSet(StringComparer.Ordinal) : null;
@@ -274,6 +274,10 @@ internal sealed partial class BridgeTools
                 if (!editor.MirrorPose())
                     throw new ArgumentException(editor.LastGesture ?? "The mirror was refused.");
                 return editor.LastGesture;
+            case "natural_joints":
+                if (!editor.CanChange)
+                    throw new ArgumentException("A gesture is under way or no actor is chosen.");
+                return editor.NaturalJoints() ?? throw new ArgumentException(editor.LastGesture ?? "Natural joints was refused.");
             case "mirror_mode":
             {
                 var bone = BoneNamed(arguments, true);

@@ -514,6 +514,12 @@ internal sealed class PosingWindow : ToolWindow
                 editor.CanChange))
             editor.MirrorPose();
         ImGui.SameLine();
+        if (Ui.IconButton("natural-joints", FontAwesomeIcon.Bone,
+                "Natural joints: every joint turned past a human's range goes back to its edge, and the bones below it follow. The selected bones, or " +
+                "with none selected the whole body but the wrists and fingers. Locked bones keep their pose. One undo step.",
+                editor.CanChange))
+            editor.NaturalJoints();
+        ImGui.SameLine();
         if (Ui.IconButton("hands", FontAwesomeIcon.HandPaper, "Hand shapes", editor.CanChange))
             ImGui.OpenPopup("hand-menu");
         DrawHandMenu(editor);
