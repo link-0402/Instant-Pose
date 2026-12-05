@@ -457,6 +457,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             Message = "The preview isn't up to date yet; apply again in a moment.";
             return false;
         }
+        // An import of the face sets the expression weights to 0 in its step (row 89): its face edits replace those the sliders made.
+        if (Plan is { } plan && session.Tracker.Find(previewActor) is { } actor && ExpressionSliders.ImportZeroes(plan, actor.Body.Model))
+            session.Gestures.ZeroExpressions(previewActor);
         var changed = session.Gestures.EndGroup();
         Message = changed ? "Imported: one undo step." : "Imported: nothing changed.";
         if (Source != null)

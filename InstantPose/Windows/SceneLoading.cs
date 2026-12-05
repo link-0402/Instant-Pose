@@ -153,7 +153,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
             session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
     }
 
-    public (bool Retry, string? Problem) ApplyPose(ActorId id, PoseFile? pose, ActorTransform? model)
+    public (bool Retry, string? Problem) ApplyPose(ActorId id, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null)
     {
         if (Actor(id) is not { } actor)
             return (false, "it isn't tracked any more");
@@ -186,6 +186,9 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         string? problem = null;
         if (model is { } value && !session.Models.Set(actor, value))
             problem = "its model transform was refused (a scale near zero or not a number, or its model changed)";
+        // The saved face already holds the sliders' deltas: the weights come back with it, in the same step (none saved: 0).
+        if (plan != null && ExpressionSliders.ImportZeroes(plan, actor.Body.Model))
+            session.Gestures.SetExpressions(actor.ObjectIndex, expressions);
         session.Gestures.EndGroup();
         return (false, problem);
     }

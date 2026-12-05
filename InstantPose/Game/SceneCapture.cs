@@ -9,10 +9,10 @@ internal readonly record struct ActorPlace(Vector3 Drawn, Vector3 DrawOffset, fl
 /// <summary>
 /// One tracked GPose actor as a scene capture sees it: its identity, whose it is (the actor list's kind), its game name (only ever kept out of
 /// the file), the list's rename, where the game draws it (null without a draw object), its model transform edit, whether it is hidden, and for
-/// a spawn of ours the spawn as <see cref="ActorSpawns"/> shows it.
+/// a spawn of ours the spawn as <see cref="ActorSpawns"/> shows it, and its face expression weights (P9.8b).
 /// </summary>
 internal sealed record CaptureActor(ActorId Id, ActorKind Kind, string GameName, string? Rename, ActorPlace? Place, ModelPose? Model, bool Hidden,
-    SpawnView? Spawn = null);
+    SpawnView? Spawn = null, ExpressionWeights? Expressions = null);
 
 /// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id and its texture path.</summary>
 internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null);
@@ -156,7 +156,7 @@ internal static class SceneCapture
             }
             var scene = new SceneActor(Guid.NewGuid(), actor == you, name, into.Point(ScenePlacement.Grounded(actor.Model?.Original.Position ?? place.Drawn, place.DrawOffset)),
                 into.Facing(place.Yaw), actor.Model is { } model ? into.Model(model) : null, pose, look is { } drawn ? SceneNames.Look(drawn, name) : null, actor.Hidden,
-                companion, links);
+                companion, links, pose != null ? actor.Expressions : null);
             if (SceneRecords.ActorProblem(scene) is { } why)
             {
                 left.Add($"{label} was left out: {why}");

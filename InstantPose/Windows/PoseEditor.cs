@@ -29,10 +29,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private (long Frame, long Writer, int Actor, SkeletonSlot Slot) liveRead = (-1, -1, -1, SkeletonSlot.Body);
     private long refreshed = -1;
 
-    // The partial this editor watches, a frame ahead of a gesture (PoseGestures.Begin needs a fresh capture), and the body
-    // partial, which the whole-pose mirror and the hand shapes edit whatever is selected.
+    // The partial this editor watches, a frame ahead of a gesture (PoseGestures.Begin needs a fresh capture), the body
+    // partial, which the whole-pose mirror and the hand shapes edit whatever is selected, and the face partial the expression sliders edit.
     private PartialKey? watching;
     private PartialKey? watchingBody;
+    private PartialKey? watchingFace;
     // The window closed: the watch comes off once the gesture under way is over.
     private bool released;
 
@@ -73,6 +74,15 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // A model transform change: the actor's model pose when it began.
     private ModelPose? modelBefore;
+
+    // An expression slider's drag: the face partial, the race's sliders and the face byte it blends with, the weights when it began and
+    // those it sends, and the face's locked bones.
+    private PartialKey expressionKey;
+    private ExpressionSet? expressionSet;
+    private byte expressionFace;
+    private float[] expressionFrom = [];
+    private float[] expressionTo = [];
+    private Func<int, bool>? expressionLocked;
 
     // The overlay mode the overlay key turns back on.
     private BoneOverlayMode overlayShown = BoneOverlayMode.All;
@@ -137,6 +147,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>Whether a change of the actor's model transform is under way (its fields taken).</summary>
     public bool ModelEditing { get; private set; }
+
+    /// <summary>Whether an expression slider is being dragged.</summary>
+    public bool ExpressionDragging { get; private set; }
 
     /// <summary>What the last gesture did, for the window and the Bridge tool.</summary>
     public string? LastGesture { get; private set; }
@@ -394,17 +407,23 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         // what it stands on.
         PartialKey? want = PrimaryBone != null ? new PartialKey(ActorIndex, Slot, PrimaryBone.PartialIndex) : null;
         PartialKey? wantBody = actor != null ? new PartialKey(ActorIndex, SkeletonSlot.Body, 0) : null;
-        if (session.Gestures.Active == null && session.Gestures.Group == null && (want != watching || wantBody != watchingBody))
+        PartialKey? wantFace = actor != null && ExpressionSliders.FacePartial(actor.Body.Model) is { } facePartial
+            ? new PartialKey(ActorIndex, SkeletonSlot.Body, facePartial)
+            : null;
+        if (session.Gestures.Active == null && session.Gestures.Group == null && (want != watching || wantBody != watchingBody || wantFace != watchingFace))
         {
             Release();
             watching = want;
             watchingBody = wantBody;
+            watchingFace = wantFace;
         }
         // Watched again when the session dropped every watch (GPose ended, the actor went).
         if (watching is { } key && !session.Captures.IsWatched(key))
             session.Captures.Watch(key);
         if (watchingBody is { } body0 && !session.Captures.IsWatched(body0))
             session.Captures.Watch(body0);
+        if (watchingFace is { } face && !session.Captures.IsWatched(face))
+            session.Captures.Watch(face);
     }
 
     /// <summary>
@@ -431,16 +450,19 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     {
         released = true;
         // A gesture stands on a watch: they come off when the gesture finishes.
-        if (session.Gestures.Active is { } active && (active.Key == watching || active.Key == watchingBody))
+        if (session.Gestures.Active is { } active && (active.Key == watching || active.Key == watchingBody || active.Key == watchingFace))
             return;
-        if (session.Gestures.Group is { } group && group.Members.Any(member => member.Key == watching || member.Key == watchingBody))
+        if (session.Gestures.Group is { } group && group.Members.Any(member => member.Key == watching || member.Key == watchingBody || member.Key == watchingFace))
             return;
         if (watching is { } key)
             session.Captures.Unwatch(key);
         if (watchingBody is { } body)
             session.Captures.Unwatch(body);
+        if (watchingFace is { } face)
+            session.Captures.Unwatch(face);
         watching = null;
         watchingBody = null;
+        watchingFace = null;
     }
 
     public void Dispose() => Release();
@@ -995,6 +1017,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         Drag = null;
         BallDragging = false;
         FieldEditing = false;
+        ExpressionDragging = false;
+        expressionSet = null;
+        expressionLocked = null;
     }
 
     // ---- Gizmo ----
@@ -1123,20 +1148,24 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         return Report("Reset bones", session.Gestures.Clear(ActorIndex, Locks.Except(keys.Contains)));
     }
 
-    // The resets keep the locked bones' edits.
-    public int ResetFace() => CanChange ? Report("Reset face", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.Face(Actor!.Body.Model)))) : 0;
+    // The resets keep the locked bones' edits. Those of the face set the expression weights to 0 in the same step (row 89).
+    public int ResetFace() =>
+        CanChange ? Report("Reset face", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.Face(Actor!.Body.Model)), zeroExpressions: true)) : 0;
 
     /// <summary>Drops the body partial's edits (face and hair keep theirs).</summary>
     public int ResetBody() =>
         CanChange ? Report("Reset body", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.OnePartial(new PartialKey(ActorIndex, SkeletonSlot.Body, 0))))) : 0;
 
-    public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.WholeActor))) : 0;
+    public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.WholeActor), zeroExpressions: true)) : 0;
 
     /// <summary>Whether the primary bone's partial has a reference pose to reset to.</summary>
     public bool CanResetToReference =>
         CanChange && PrimaryBone is { } bone && SlotModel?.Partial(bone.PartialIndex)?.Description != null;
 
-    /// <summary>Puts the selected bones in the primary bone's partial at their reference local transforms, parents first: one gesture.</summary>
+    /// <summary>
+    /// Puts the selected bones in the primary bone's partial at their reference local transforms, parents first: one gesture. On the face
+    /// partial it sets the expression weights to 0 in the same step (row 89, Ktisis's face reference pose).
+    /// </summary>
     public bool ResetToReference()
     {
         if (!CanResetToReference || !Start("Reset to reference"))
@@ -1156,6 +1185,128 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             session.Gestures.Cancel();
             Forget();
             LastGesture = "Reset to reference: refused.";
+            return false;
+        }
+        if (ExpressionSliders.ReferenceZeroes(active.Key, Actor!.Body.Model))
+            session.Gestures.ZeroExpressions(ActorIndex);
+        Finish();
+        return true;
+    }
+
+    // ---- Face expressions ----
+
+    /// <summary>Why the chosen actor's expression sliders are off, or null (<see cref="ExpressionSliders.Refusal"/>, or the data couldn't be read).</summary>
+    public string? ExpressionRefusal
+    {
+        get
+        {
+            if (Actor is not { } actor)
+                return "No actor is chosen.";
+            var data = session.ExpressionData;
+            return data.Problem ?? ExpressionSliders.Refusal(actor.Body.IsHuman, actor.Body.RaceSexId, actor.Body.Model, data.Sets);
+        }
+    }
+
+    /// <summary>The chosen actor's sliders, or null while they are off (<see cref="ExpressionRefusal"/>).</summary>
+    public ExpressionSet? Expressions =>
+        ExpressionRefusal == null && session.ExpressionData.Sets.TryGetValue(Actor!.Body.RaceSexId, out var set) ? set : null;
+
+    /// <summary>The chosen actor's weights for the face it has now, by <see cref="ExpressionData.Ids"/>; 0 each without an actor.</summary>
+    public float[] ExpressionWeights() =>
+        Actor is { } actor ? session.Expressions.For(ActorIndex, actor.Body.RaceSexId, actor.Body.Face) : new float[ExpressionData.Ids.Length];
+
+    /// <summary>The chosen actor's raw face byte, and the face Blink's bones come from (the first one when that byte isn't one of Blink's).</summary>
+    public (byte Face, byte? Blink) ExpressionFace =>
+        Actor is { } actor && Expressions is { } set
+            ? (actor.Body.Face, set.Expressions[ExpressionData.IndexOf("BlinkL")].FaceKey(actor.Body.Face))
+            : ((byte)0, null);
+
+    /// <summary>
+    /// A slider was taken: one gesture on the face partial begins, the weights now its start (Ktisis's <c>ApplyBlend</c> takes each move from them,
+    /// p9-map ruling 2). False, saying why in <see cref="LastGesture"/>, while another edit is under way, the sliders are off or the face isn't copied yet.
+    /// </summary>
+    public bool ExpressionBegin()
+    {
+        const string name = "Expression";
+        if (ExpressionDragging)
+            return false;
+        if (FieldEditing)
+            FieldEnd();
+        ModelEnd();
+        if (session.Gestures.Active != null || Actor is not { } actor)
+            return false;
+        if (ExpressionRefusal is { } why)
+        {
+            LastGesture = $"{name}: {why}";
+            return false;
+        }
+        var body = actor.Body;
+        var key = new PartialKey(ActorIndex, SkeletonSlot.Body, ExpressionSliders.FacePartial(body.Model)!.Value);
+        if (!session.Gestures.Begin(key))
+        {
+            LastGesture = $"{name}: the face's pose isn't copied yet.";
+            return false;
+        }
+        gesture = session.Gestures.Active!;
+        gestureName = name;
+        gestureBones = [];
+        ikDrag = null;
+        twinDrag = null;
+        twinMode = null;
+        expressionKey = key;
+        expressionSet = session.ExpressionData.Sets[body.RaceSexId];
+        expressionFace = body.Face;
+        expressionFrom = session.Expressions.For(ActorIndex, body.RaceSexId, body.Face);
+        expressionTo = (float[])expressionFrom.Clone();
+        expressionLocked = LockedIn(SkeletonSlot.Body, gesture.Partial);
+        ExpressionDragging = true;
+        return true;
+    }
+
+    /// <summary>
+    /// The sliders <paramref name="sliders"/> (indices in <see cref="ExpressionData.Ids"/>; a linked pair is both sides) are at <paramref name="weight"/>
+    /// (0 to 1): every slider's move since the drag began is sent as one change. Locked face bones keep their pose.
+    /// </summary>
+    public bool ExpressionMove(IReadOnlyList<int> sliders, float weight)
+    {
+        if (!ExpressionDragging || !Editing || expressionSet is not { } set)
+        {
+            Forget();
+            return false;
+        }
+        if (!float.IsFinite(weight))
+            return false;
+        foreach (var slider in sliders)
+            if ((uint)slider < (uint)expressionTo.Length)
+                expressionTo[slider] = Math.Clamp(weight, 0, 1);
+        return ExpressionSliders.Send(session.Gestures, session.Expressions, expressionKey, set, expressionFace, expressionFrom, expressionTo, expressionLocked);
+    }
+
+    /// <summary>The slider was let go: the drag ends as one undo step, its weights with it.</summary>
+    public void ExpressionEnd()
+    {
+        if (ExpressionDragging)
+            Finish();
+    }
+
+    /// <summary>Every slider back to 0, each taking off its own delta (Ktisis's reset of the blends): one undo step. False when refused or all at 0.</summary>
+    public bool ExpressionReset()
+    {
+        const string name = "Reset expressions";
+        if (!CanChange || ExpressionWeights().All(weight => weight == 0))
+        {
+            LastGesture = $"{name}: {(CanChange ? "every slider is at 0." : "finish the edit under way first.")}";
+            return false;
+        }
+        if (!ExpressionBegin())
+            return false;
+        gestureName = name;
+        Array.Clear(expressionTo);
+        if (!ExpressionSliders.Send(session.Gestures, session.Expressions, expressionKey, expressionSet!, expressionFace, expressionFrom, expressionTo, expressionLocked))
+        {
+            session.Gestures.Cancel();
+            Forget();
+            LastGesture = $"{name}: refused, the face's pose changed.";
             return false;
         }
         Finish();

@@ -18,10 +18,10 @@ internal sealed record SceneLinks(PartnerLink? Collection, PartnerLink? Design, 
 /// One actor of a scene: your GPose character (<paramref name="You"/>, object 201) or one of Instant Pose's spawns. Its id (folders and camera
 /// orbits name it), its saved name (<see cref="SceneNames"/>), its grounded spot and yaw and its model transform in the scene's frame, its pose
 /// (the bones alone: the model transform is <paramref name="Model"/>), its look as a <c>.chara</c> whose nickname is the saved name, whether it is
-/// hidden, and for a spawn only its companion and plugin links.
+/// hidden, for a spawn only its companion and plugin links, and its face expression weights (P9.8b; null for all 0, as older files read).
 /// </summary>
 internal sealed record SceneActor(Guid Id, bool You, string Name, Vector3 Spot, float Yaw, ModelPose? Model, PoseFile? Pose, CharaFile? Look, bool Hidden = false,
-    CompanionPick? Companion = null, SceneLinks? Links = null);
+    CompanionPick? Companion = null, SceneLinks? Links = null, ExpressionWeights? Expressions = null);
 
 internal sealed record ScenePropEntry(Guid Id, PropRecord Prop);
 
@@ -141,6 +141,8 @@ internal static class SceneRecords
             return "You has a companion or plugin links: those are kept for spawns only.";
         if (actor.Companion is { } companion && (companion.Kind is not (CompanionKind.Companion or CompanionKind.Mount or CompanionKind.Ornament) || companion.Id == 0))
             return "Its companion isn't a minion, mount or ornament with an id.";
+        if (actor.Expressions is { } expressions && ExpressionWeights.Problem(expressions) is { } weights)
+            return weights;
         return actor.Links is { } links ? LinksProblem(links) : null;
     }
 
@@ -373,7 +375,20 @@ internal static class SceneRecords
             } : null,
             ["Pose"] = actor.Pose is { } pose ? JsonNode.Parse(PoseFiles.Write(Bare(pose))) : null,
             ["Look"] = actor.Look is { } look ? JsonNode.Parse(CharaFiles.Write(SceneNames.Look(look, name))) : null,
+            ["Expressions"] = WriteExpressions(actor.Expressions),
         };
+    }
+
+    /// <summary>The weights' face and each slider above 0 by its id; null for none.</summary>
+    private static JsonObject? WriteExpressions(ExpressionWeights? expressions)
+    {
+        if (expressions == null || expressions.Weights.All(weight => weight == 0))
+            return null;
+        var weights = new JsonObject();
+        for (var i = 0; i < ExpressionData.Ids.Length; i++)
+            if (expressions.Weights[i] != 0)
+                weights[ExpressionData.Ids[i]] = expressions.Weights[i];
+        return new JsonObject { ["RaceSexId"] = expressions.RaceSexId, ["Face"] = expressions.Face, ["Weights"] = weights };
     }
 
     private static JsonObject? Write(PartnerLink? link) => link == null ? null : new JsonObject { ["Id"] = Id(link.Id), ["Name"] = link.Name };
@@ -576,9 +591,33 @@ internal static class SceneRecords
             JsonObject node => SceneNames.Look(CharaFiles.Read(Encoding.UTF8.GetBytes(node.ToJsonString()), out var why) ?? throw new InvalidDataException(why), name),
             _ => throw new InvalidDataException("Look isn't an object or null"),
         };
+        // Older files have no Expressions: their weights are 0.
+        var expressions = item["Expressions"] switch
+        {
+            null => null,
+            JsonObject node => ExpressionsOf(node),
+            _ => throw new InvalidDataException("Expressions isn't an object or null"),
+        };
         var actor = new SceneActor(id, CameraRecords.Required(item, "You").GetValue<bool>(), name, CameraRecords.Vector3Of(item, "Spot"), CameraRecords.Number(item, "Yaw"), model,
-            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), companion, links);
+            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), companion, links, expressions);
         return ActorProblem(actor) is { } problem ? throw new InvalidDataException(problem) : actor;
+    }
+
+    /// <summary>The weights by slider id (an id not given is 0); an unknown id or a weight that isn't 0 to 1 throws.</summary>
+    private static ExpressionWeights? ExpressionsOf(JsonObject node)
+    {
+        if (CameraRecords.Required(node, "Weights") is not JsonObject given)
+            throw new InvalidDataException("Expressions' Weights isn't an object");
+        var weights = new float[ExpressionData.Ids.Length];
+        foreach (var (key, value) in given)
+        {
+            var index = ExpressionData.IndexOf(key);
+            if (index < 0)
+                throw new InvalidDataException($"'{key}' isn't an expression slider");
+            var weight = CameraRecords.Finite((value ?? throw new InvalidDataException($"{key} is null")).GetValue<float>(), key);
+            weights[index] = weight is >= 0 and <= 1 ? weight : throw new InvalidDataException($"its {key} weight {weight} isn't 0 to 1");
+        }
+        return ExpressionWeights.Of((ushort)Whole(node, "RaceSexId", 1, ushort.MaxValue), (byte)Whole(node, "Face", 0, byte.MaxValue), weights);
     }
 
     /// <summary>The embedded pose; a bone the pose reader skips (not finite, more than 1000 m out, unreadable) leaves the actor out rather than vanishing.</summary>

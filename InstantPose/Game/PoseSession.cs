@@ -35,8 +35,8 @@ internal sealed class PoseSession : IDisposable
         this.data = data;
         this.hidePlayerNames = hidePlayerNames;
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
-        History = new PoseHistory(Transforms);
-        Gestures = new PoseGestures(Edits, History, Captures, Transforms);
+        History = new PoseHistory(Transforms, Expressions);
+        Gestures = new PoseGestures(Edits, History, Captures, Transforms, Expressions);
         var hooks = new HookFactory(scanner, interop, log);
         // A failure part way must not leave hooks or patches behind: the user hot-reloads dev plugins.
         try
@@ -156,7 +156,32 @@ internal sealed class PoseSession : IDisposable
     /// <summary>Puts the model transforms on the game's draw objects.</summary>
     public ModelTransformService Models { get; } = null!;
 
-    /// <summary>Undo and redo per actor, bone edits and model transforms. Framework thread only.</summary>
+    /// <summary>The actors' face expression slider weights, beside their edits (p9-map rows 47 and 89). Framework thread only.</summary>
+    public ExpressionStore Expressions { get; } = new();
+
+    private (IReadOnlyDictionary<ushort, ExpressionSet> Sets, string? Problem)? expressionData;
+
+    /// <summary>The expression sliders' data, read from the plugin on first use; empty with why when it can't be read.</summary>
+    public (IReadOnlyDictionary<ushort, ExpressionSet> Sets, string? Problem) ExpressionData
+    {
+        get
+        {
+            if (expressionData is { } read)
+                return read;
+            try
+            {
+                expressionData = (Posing.ExpressionData.Load(), null);
+            }
+            catch (InvalidDataException e)
+            {
+                log.Error(e, "The expression data couldn't be read.");
+                expressionData = (new Dictionary<ushort, ExpressionSet>(), $"The expression data couldn't be read: {e.Message}");
+            }
+            return expressionData.Value;
+        }
+    }
+
+    /// <summary>Undo and redo per actor: bone edits, model transforms and expression weights. Framework thread only.</summary>
     public PoseHistory History { get; }
 
     /// <summary>The gesture API every editing tool goes through. Framework thread only.</summary>
@@ -700,6 +725,7 @@ internal sealed class PoseSession : IDisposable
         var dropped = Edits.ClearActor(objectIndex);
         Gestures.Drop(objectIndex);
         History.Clear(objectIndex);
+        Expressions.Clear(objectIndex);
         Captures.ClearActor(objectIndex);
         Stash.Remove(objectIndex);
         LastImports.Remove(objectIndex);
@@ -725,6 +751,7 @@ internal sealed class PoseSession : IDisposable
         Edits.ClearAll();
         Gestures.Reset();
         History.ClearAll();
+        Expressions.ClearAll();
         Captures.ClearAll();
         Transforms.ClearAll();
         Stash.Clear();

@@ -137,9 +137,10 @@ internal interface ISceneLoadGame
 
     /// <summary>
     /// The pose's bones and the model transform's value (world) on the actor, as one undo step. Retry: not now (a gesture under way, a copy
-    /// missed), try next frame; else why not, or null.
+    /// missed), try next frame; else why not, or null. With a pose, <paramref name="expressions"/> become the actor's expression weights in
+    /// the same step (null: all 0).
     /// </summary>
-    (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model);
+    (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null);
 
     string? SetHidden(ActorId actor, bool hidden);
 
@@ -717,7 +718,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (!game.PoseReady(actor))
                 continue;
             var model = entry.Scene.Model is { } saved ? frame.Model(saved).Value : (ActorTransform?)null;
-            var (retry, why) = game.ApplyPose(actor, entry.Scene.Pose, model);
+            var (retry, why) = game.ApplyPose(actor, entry.Scene.Pose, model, entry.Scene.Expressions);
             if (retry)
                 continue;
             entry.Posed = true;

@@ -61,9 +61,11 @@ internal readonly record struct PoseApiResult(PoseApiCode Code, string Reason)
 
 /// <summary>
 /// A pose load worked out by the game side: the partials it poses (the group gesture's keys) and each one's target, built on the pose it is
-/// handed (<see cref="PoseGestures.Update(PartialKey, Func{MotionTransform[], MotionTransform[]})"/>).
+/// handed (<see cref="PoseGestures.Update(PartialKey, Func{MotionTransform[], MotionTransform[]})"/>), and whether it takes the face, which sets the
+/// face expression weights to 0 in its step (<see cref="ExpressionSliders.ImportZeroes"/>).
 /// </summary>
-internal sealed record PoseLoadPlan(IReadOnlyList<PartialKey> Keys, Func<PartialKey, PartialSkeleton, MotionTransform[], MotionTransform[]?> Target);
+internal sealed record PoseLoadPlan(IReadOnlyList<PartialKey> Keys, Func<PartialKey, PartialSkeleton, MotionTransform[], MotionTransform[]?> Target,
+    bool Face = false);
 
 /// <summary>The game side of <see cref="PoseApi"/>: the actors, the writer's copies, the import's plan, the model transforms.</summary>
 internal interface IPoseApiGame
@@ -201,6 +203,8 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
                 gestures.CancelGroup();
                 return NotCopied;
             }
+            if (plan.Face)
+                gestures.ZeroExpressions(objectIndex);
             return gestures.EndGroup() ? Ok("The pose was loaded: one undo step.") : Ok("The actor had this pose already: no undo step.");
         }
         catch

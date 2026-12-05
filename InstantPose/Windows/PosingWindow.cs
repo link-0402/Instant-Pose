@@ -42,6 +42,7 @@ internal sealed class PosingWindow : ToolWindow
     private readonly ITextureProvider textures;
     private readonly DebugView debug = new();
     private readonly CameraPanel camera = new();
+    private readonly ExpressionPanel expressions = new();
     private readonly WorldPanel world;
     private readonly LightPanel lights;
     private readonly AppearancePanel appearance;
@@ -282,6 +283,7 @@ internal sealed class PosingWindow : ToolWindow
     {
         Editor?.FieldEnd();
         Editor?.ModelEnd();
+        Editor?.ExpressionEnd();
         Editor?.BallEnd();
         // A gizmo drag the window's closing stops drawing ends too, as Instant Edit's EndGizmo ends one.
         Editor?.GizmoEnd();
@@ -301,6 +303,7 @@ internal sealed class PosingWindow : ToolWindow
         if (!actorFieldTaken && Editor?.ModelEditing == true)
             Editor.ModelEnd();
         actorFieldTaken = false;
+        expressions.EndUntaken(Editor);
     }
 
     private void DrawWindow()
@@ -456,6 +459,7 @@ internal sealed class PosingWindow : ToolWindow
             {
                 DrawActorSection(editor);
                 DrawGazeSection(editor);
+                expressions.Draw(editor);
                 DrawStatusSection(editor);
                 DrawEditor(editor);
             }

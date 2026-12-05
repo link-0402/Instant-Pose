@@ -96,6 +96,9 @@
     <Compile Include="..\InstantPose\Posing\PoseCaptures.cs" Link="Plugin\PoseCaptures.cs" />
     <Compile Include="..\InstantPose\Posing\PoseHistory.cs" Link="Plugin\PoseHistory.cs" />
     <Compile Include="..\InstantPose\Posing\PoseGestures.cs" Link="Plugin\PoseGestures.cs" />
+    <Compile Include="..\InstantPose\Posing\ExpressionData.cs" Link="Plugin\ExpressionData.cs" />
+    <Compile Include="..\InstantPose\Posing\ExpressionWeights.cs" Link="Plugin\ExpressionWeights.cs" />
+    <Compile Include="..\InstantPose\Posing\ExpressionBlend.cs" Link="Plugin\ExpressionBlend.cs" />
     <Compile Include="..\InstantPose\Posing\PoseTargets.cs" Link="Plugin\PoseTargets.cs" />
     <Compile Include="..\InstantPose\Posing\PoseSelection.cs" Link="Plugin\PoseSelection.cs" />
     <Compile Include="..\InstantPose\Posing\PoseChange.cs" Link="Plugin\PoseChange.cs" />
@@ -160,6 +163,7 @@
     <EmbeddedResource Include="..\InstantPose\Resources\Data\Props.json" LogicalName="InstantPose.Data.Props.json" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\Festivals.json" LogicalName="InstantPose.Data.Festivals.json" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
   </ItemGroup>
 
 </Project>

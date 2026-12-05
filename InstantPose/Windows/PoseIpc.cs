@@ -326,7 +326,8 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
         var plan = ImportChoice.Plan(ImportSource.Of(pose, "IPC"), options, actor.Body.Model, [], editor.Filter.Categories, slot => LiveSlot(actor, slot),
             session.Models.SetPositionHook.State == HookState.Installed);
         keys.AddRange(plan.Slots.SelectMany(slot => Keys(actor, slot)));
-        return new PoseLoadPlan(keys, (key, partial, current) => ImportChoice.Target(plan, key.Slot, partial, current));
+        return new PoseLoadPlan(keys, (key, partial, current) => ImportChoice.Target(plan, key.Slot, partial, current),
+            ExpressionSliders.ImportZeroes(plan, actor.Body.Model));
     }
 
     public ActorTransform? ModelNow(int objectIndex) =>

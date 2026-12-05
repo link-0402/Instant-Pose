@@ -43,6 +43,9 @@ internal sealed class PoseGesture(PartialKey key, GestureMode mode, PartialSkele
     /// <summary>The partial's offsets when the gesture began, by bone index as the writer finds them (identity where none).</summary>
     public BoneOffset[] StartOffsets { get; } = startOffsets;
 
+    /// <summary>The actor's face expression weights when the gesture began (null for none): what its undo step and a cancel put back.</summary>
+    public ExpressionWeights? WeightsStart { get; init; }
+
     /// <summary>The pose the last update's change was built on, null before the first update.</summary>
     public MotionTransform[]? Pose { get; set; }
 
@@ -62,9 +65,10 @@ internal sealed class PoseGesture(PartialKey key, GestureMode mode, PartialSkele
 /// One gesture on several partials of one actor (a pose import: the body, the face, the hair, the weapons), each member updated with
 /// its own target, ended as one undo step that holds the whole actor's edits and, when the actor's model transform changed while it was
 /// open (a pose import's actor transform), that change too. <see cref="Yields"/> marks a preview: another tool starting cancels it rather
-/// than waiting for it.
+/// than waiting for it. A change of the actor's face expression weights made while it is open (an import setting them to 0) belongs to it too.
 /// </summary>
-internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseGesture[] members, bool yields, ModelPose? modelStart = null)
+internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseGesture[] members, bool yields, ModelPose? modelStart = null,
+    ExpressionWeights? weightsStart = null)
 {
     public int ObjectIndex { get; } = objectIndex;
 
@@ -73,6 +77,9 @@ internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseG
 
     /// <summary>The actor's model transform when the group began (null for none): what <see cref="PoseGestures.CancelGroup"/> puts back.</summary>
     public ModelPose? ModelStart { get; } = modelStart;
+
+    /// <summary>The actor's face expression weights when the group began (null for none): what <see cref="PoseGestures.CancelGroup"/> puts back.</summary>
+    public ExpressionWeights? WeightsStart { get; } = weightsStart;
 
     /// <summary>One gesture per partial, in the order the keys were given.</summary>
     public IReadOnlyList<PoseGesture> Members { get; } = members;
@@ -99,9 +106,12 @@ internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseG
 /// and ends as one undo step; one that yields (a pose import's preview) is cancelled by whatever begins next, the central
 /// check every tool passes through (<see cref="Yield"/>). With <paramref name="models"/>, a change of the actor's model transform
 /// made while a group is open belongs to the group: its undo step holds it, and a cancel, whichever path it comes by, puts the
-/// transform back. Framework thread only. No game access: the offline tests compile this file.
+/// transform back. With <paramref name="expressions"/> the same holds for the actor's face expression weights: a change of them while a gesture
+/// or group is open (a slider's drag, a change that sets them to 0) is in its undo step, and a cancel puts them back.
+/// Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCaptures captures, ActorTransforms? models = null)
+internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCaptures captures, ActorTransforms? models = null,
+    ExpressionStore? expressions = null)
 {
     // The writer frame in which the edits last changed outside an update (a cancel, an undo, a reset): that frame's final
     // poses still show the edits from before, so a gesture beginning in it builds its start from the base pose instead.
@@ -156,7 +166,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
                 Finish(members[j]);
             return false;
         }
-        Group = new GestureGroup(keys[0].ObjectIndex, edits, members, yields, models?.Get(keys[0].ObjectIndex));
+        Group = new GestureGroup(keys[0].ObjectIndex, edits, members, yields, models?.Get(keys[0].ObjectIndex), expressions?.Get(keys[0].ObjectIndex));
         Last = members[0];
         return true;
     }
@@ -234,17 +244,17 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return false;
         Active = null;
         Finish(gesture);
-        return Push(gesture.Key.ObjectIndex, gesture.StartEdits);
+        return Push(gesture.Key.ObjectIndex, gesture.StartEdits, gesture.WeightsStart);
     }
 
-    /// <summary>Ends the group as one undo step. True when it changed the actor's edits or its model transform and left one.</summary>
+    /// <summary>Ends the group as one undo step. True when it changed the actor's edits, its model transform or its expression weights and left one.</summary>
     public bool EndGroup()
     {
         var group = Group;
         if (group == null)
             return false;
         FinishGroup(group);
-        return Push(group.ObjectIndex, group.StartEdits, group);
+        return Push(group.ObjectIndex, group.StartEdits, group.WeightsStart, group);
     }
 
     /// <summary>Ends the gesture and puts the actor's edits back as they were when it began. False when none was active.</summary>
@@ -256,10 +266,11 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         Active = null;
         Finish(gesture);
         Restore(gesture.Key.ObjectIndex, gesture.StartEdits);
+        expressions?.Restore(gesture.Key.ObjectIndex, gesture.WeightsStart);
         return true;
     }
 
-    /// <summary>Ends the group and puts the actor's edits and model transform back as they were when it began. False when none was under way.</summary>
+    /// <summary>Ends the group and puts the actor's edits, model transform and expression weights back as they were when it began. False when none was under way.</summary>
     public bool CancelGroup()
     {
         var group = Group;
@@ -268,8 +279,18 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         FinishGroup(group);
         Restore(group.ObjectIndex, group.StartEdits);
         RestoreModel(group);
+        expressions?.Restore(group.ObjectIndex, group.WeightsStart);
         return true;
     }
+
+    /// <summary>
+    /// Sets the actor's face expression weights to 0 (row 89) inside the gesture or group open on it (a face or full import, a reset to the
+    /// reference pose of the face), so its undo step holds them. True when it had any.
+    /// </summary>
+    public bool ZeroExpressions(int objectIndex) => expressions?.Zero(objectIndex) == true;
+
+    /// <summary>Gives the actor <paramref name="weights"/> inside the group open on it (a scene's pose, whose edits already hold the expression).</summary>
+    public void SetExpressions(int objectIndex, ExpressionWeights? weights) => expressions?.Restore(objectIndex, weights);
 
     /// <summary>
     /// Makes way for another tool: cancels a group that yields. False while a group that doesn't yield is under way; true otherwise,
@@ -311,17 +332,20 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
 
     /// <summary>
     /// Drops the actor's edits <paramref name="which"/> picks (a bone, the face, a partial or all of them, from
-    /// <see cref="PoseTargets"/>) as one undo step. The number dropped; nothing while a gesture is active.
+    /// <see cref="PoseTargets"/>) as one undo step. The number dropped; nothing while a gesture is active. With <paramref name="zeroExpressions"/>
+    /// (a reset of the face) the face expression weights go to 0 in the same step, which a reset that drops nothing still makes when it zeroes some.
     /// </summary>
-    public int Clear(int objectIndex, Func<BoneKey, bool> which)
+    public int Clear(int objectIndex, Func<BoneKey, bool> which, bool zeroExpressions = false)
     {
         if (Active != null || !Yield())
             return 0;
         var before = store.Snapshot;
+        var weights = expressions?.Get(objectIndex);
         var removed = store.ClearActor(objectIndex, which);
-        if (removed > 0)
+        var zeroed = zeroExpressions && ZeroExpressions(objectIndex);
+        if (removed > 0 || zeroed)
         {
-            history.Push(objectIndex, before, store.Snapshot);
+            history.Push(objectIndex, before, store.Snapshot, null, zeroed ? new WeightStep(weights, null) : null);
             restoredFrame = captures.Frame;
         }
         return removed;
@@ -329,8 +353,9 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
 
     /// <summary>
     /// Gives the actor the edits it has in <paramref name="edits"/> (an earlier <see cref="EditStore.Snapshot"/>: the stash) as one undo step.
-    /// False, changing nothing, while a gesture or a group that doesn't yield is under way (a preview is cancelled first), or when the actor
-    /// has those edits already.
+    /// The face's edits are replaced whole, so the face expression weights go to 0 in the same step: the weights the stash was taken with aren't
+    /// kept, and a slider moved after adds its expression afresh. False, changing nothing, while a gesture or a group that doesn't yield is under
+    /// way (a preview is cancelled first), or when the actor has those edits already.
     /// </summary>
     public bool Replace(int objectIndex, BoneEdit[] edits)
     {
@@ -339,15 +364,16 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         var before = store.Snapshot;
         if (EditStore.SameActor(before, edits, objectIndex))
             return false;
+        var weights = expressions?.Get(objectIndex);
         store.RestoreActor(objectIndex, edits);
-        history.Push(objectIndex, before, store.Snapshot);
+        history.Push(objectIndex, before, store.Snapshot, null, ZeroExpressions(objectIndex) ? new WeightStep(weights, null) : null);
         restoredFrame = captures.Frame;
         return true;
     }
 
     /// <summary>
-    /// Drops every edit of the actor and its model transform's override as one undo step (Instant Pose's IPC reset). False, changing nothing,
-    /// while a gesture or a group that doesn't yield is under way (a preview is cancelled first), or when the actor has neither.
+    /// Drops every edit of the actor, its model transform's override and its face expression weights as one undo step (Instant Pose's IPC reset).
+    /// False, changing nothing, while a gesture or a group that doesn't yield is under way (a preview is cancelled first), or when the actor has none.
     /// </summary>
     public bool ResetActor(int objectIndex)
     {
@@ -355,23 +381,25 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return false;
         var before = store.Snapshot;
         var model = models?.Get(objectIndex);
+        var weights = expressions?.Get(objectIndex);
         var removed = store.ClearActor(objectIndex);
         ModelStep? step = model != null && models!.Reset(objectIndex) ? new ModelStep(model, null) : null;
-        if (removed == 0 && step == null)
+        WeightStep? zeroed = ZeroExpressions(objectIndex) ? new WeightStep(weights, null) : null;
+        if (removed == 0 && step == null && zeroed == null)
             return false;
-        history.Push(objectIndex, before, store.Snapshot, step);
+        history.Push(objectIndex, before, store.Snapshot, step, zeroed);
         restoredFrame = captures.Frame;
         return true;
     }
 
-    /// <summary>Drops every actor's edits, one undo step per actor. The number dropped; nothing while a gesture is active.</summary>
+    /// <summary>Drops every actor's edits and expression weights, one undo step per actor. The number dropped; nothing while a gesture is active.</summary>
     public int ClearAll()
     {
         if (Active != null || !Yield())
             return 0;
         var removed = 0;
         foreach (var objectIndex in store.Snapshot.Select(edit => edit.Key.ObjectIndex).Distinct().ToArray())
-            removed += Clear(objectIndex, PoseTargets.WholeActor);
+            removed += Clear(objectIndex, PoseTargets.WholeActor, zeroExpressions: true);
         return removed;
     }
 
@@ -415,20 +443,26 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         var start = restoredFrame == captures.Frame || capture.GazeTurned
             ? OffsetConverter.Placed(capture.Partial, capture.Base, offsets)
             : [.. capture.Final];
-        return new PoseGesture(key, mode, capture.Partial, start, edits, offsets, captures.Watch(key));
+        return new PoseGesture(key, mode, capture.Partial, start, edits, offsets, captures.Watch(key)) { WeightsStart = expressions?.Get(key.ObjectIndex) };
     }
 
-    /// <summary>One undo step for the actor's edits since <paramref name="before"/>, with the group's model transform change when it made one.</summary>
-    private bool Push(int objectIndex, BoneEdit[] before, GestureGroup? group = null)
+    /// <summary>
+    /// One undo step for the actor's edits since <paramref name="before"/>, with the group's model transform change when it made one and the
+    /// change of the actor's expression weights since <paramref name="weightsBefore"/> when there is one.
+    /// </summary>
+    private bool Push(int objectIndex, BoneEdit[] before, ExpressionWeights? weightsBefore, GestureGroup? group = null)
     {
         var after = store.Snapshot;
         ModelStep? model = null;
         // Only the override's value counts: a redraw's new original isn't a change the group made.
         if (group != null && models?.Get(objectIndex) is var now && !ActorTransforms.SameValue(now, group.ModelStart))
             model = new ModelStep(group.ModelStart, now);
-        if (model == null && EditStore.SameActor(before, after, objectIndex))
+        WeightStep? weights = null;
+        if (expressions?.Get(objectIndex) is var weightsNow && !ExpressionWeights.Same(weightsNow, weightsBefore))
+            weights = new WeightStep(weightsBefore, weightsNow);
+        if (model == null && weights == null && EditStore.SameActor(before, after, objectIndex))
             return false;
-        history.Push(objectIndex, before, after, model);
+        history.Push(objectIndex, before, after, model, weights);
         return true;
     }
 

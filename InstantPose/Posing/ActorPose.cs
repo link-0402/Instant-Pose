@@ -155,6 +155,12 @@ internal sealed unsafe class SlotSkeleton(SkeletonSlot slot, string owner)
     /// <summary>A human's race and sex as its skeleton files name them (<c>c0801</c>), from the game; empty for anything else.</summary>
     public string RaceCode { get; private set; } = string.Empty;
 
+    /// <summary>A human's race and sex as a number (801 for <c>c0801</c>), 0 for anything else.</summary>
+    public ushort RaceSexId { get; private set; }
+
+    /// <summary>A human's raw face byte (<c>Customize.Face</c>, as Ktisis reads it for the expression sliders), read each tick; 0 for anything else.</summary>
+    public byte Face { get; private set; }
+
     public Skeleton Model { get; private set; } = new();
 
     /// <summary>How many ticks rebuilt any of this slot's partials.</summary>
@@ -178,10 +184,12 @@ internal sealed unsafe class SlotSkeleton(SkeletonSlot slot, string owner)
             DrawObjectText = chara == null ? "none" : $"0x{(nint)chara:X}";
             ModelType = chara == null ? string.Empty : chara->GetModelType().ToString();
             IsHuman = chara != null && chara->GetModelType() == CharacterBase.ModelType.Human;
-            RaceCode = IsHuman ? $"c{((Human*)chara)->RaceSexId:D4}" : string.Empty;
+            RaceSexId = IsHuman ? ((Human*)chara)->RaceSexId : (ushort)0;
+            RaceCode = IsHuman ? $"c{RaceSexId:D4}" : string.Empty;
             changes.Add($"{label}: draw object {DrawObjectText} {ModelType}");
             changed = true;
         }
+        Face = IsHuman && chara != null ? ((Human*)chara)->Customize.Face : (byte)0;
         if (render == null)
             return changed;
         if (SkeletonReader.Refresh(Model, render, changes, label, IsHuman, SlotChoice.Attached(Slot)))

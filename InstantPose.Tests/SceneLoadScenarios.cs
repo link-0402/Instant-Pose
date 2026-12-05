@@ -75,10 +75,13 @@ internal static class SceneLoadScenarios
 
     private static CameraRecord Camera(string name) => new(CameraKind.Game, name, new CameraSetup(new Vector3(0, 0.1f, 0), null, true, false, true, false), View);
 
-    /// <summary>You (renamed "Hero", a model edit, links a forged file could hold), "Actor 2" (hidden, every link and an MCDF) and "Bard" (a design).</summary>
+    /// <summary>Your face expression weights (P9.8b): a Miqo'te F's brow half up.</summary>
+    private static readonly ExpressionWeights YourWeights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[19]])!;
+
+    /// <summary>You (renamed "Hero", a model edit, links a forged file could hold, expression weights), "Actor 2" (hidden, every link and an MCDF) and "Bard" (a design).</summary>
     private static SceneRecord Scene(SceneLinks? yourLinks = null) => new(new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), SavedIn, 2, SavedOrigin,
         [
-            new SceneActor(YouScene, true, "Hero", Vector3.Zero, 0, YourModel, Pose(), Look(), Links: yourLinks),
+            new SceneActor(YouScene, true, "Hero", Vector3.Zero, 0, YourModel, Pose(), Look(), Links: yourLinks, Expressions: YourWeights),
             new SceneActor(OneScene, false, "Actor 2", new Vector3(2, 0, 1), 1, null, Pose(), Look(), Hidden: true,
                 Links: new SceneLinks(Collection, Design, Profile, "AAEC", new SceneMcdf("one.mcdf", 4096))),
             new SceneActor(TwoScene, false, "Bard", new Vector3(-2, 0, 1), -1, null, Pose(), Look(), Links: new SceneLinks(null, Design, null, null, null)),
@@ -149,6 +152,8 @@ internal static class SceneLoadScenarios
         Assertions.Check(rig.Game.Models.TryGetValue(201, out var model) && model is { } value && Near(value.Position, here.Model(YourModel).Value.Position) &&
                          value.Scale == YourModel.Value.Scale && rig.Game.Models[202] == null,
             "here: your model transform goes on in the frame; a spawn with none gets its pose only");
+        Assertions.Check(rig.Game.Expressions[201] == YourWeights && rig.Game.Expressions[202] == null,
+            "expressions: your saved weights go on with your pose; a spawn without any gets none");
         Assertions.Check(rig.Calls.Contains("rename 201 Hero") && rig.Calls.Contains("rename 203 Bard") && !rig.Calls.Any(call => call.StartsWith("rename 202", StringComparison.Ordinal)),
             "names: a saved rename comes back, You's too; an \"Actor N\" name gives none");
         Assertions.Check(rig.Calls.Contains("hidden 202 True") && !rig.Calls.Contains("hidden 203 True"), "hidden: a spawn saved hidden is hidden again");
@@ -1080,6 +1085,7 @@ internal static class SceneLoadScenarios
         public readonly List<FileRead> Reads = [];
         public readonly Dictionary<int, (Vector3 Spot, float Yaw)> Placed = [];
         public readonly Dictionary<int, ActorTransform?> Models = [];
+        public readonly Dictionary<int, ExpressionWeights?> Expressions = [];
         public bool ReadsDone = true, ApplyFails, ThrowOnProp;
         public string? ReadProblem;
         public int Retries;
@@ -1151,7 +1157,7 @@ internal static class SceneLoadScenarios
 
         public bool PoseReady(ActorId actor) => !Unready.Contains(actor.ObjectIndex);
 
-        public (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model)
+        public (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null)
         {
             if (Retries > 0)
             {
@@ -1160,6 +1166,7 @@ internal static class SceneLoadScenarios
             }
             calls.Add($"pose {actor.ObjectIndex}");
             Models[actor.ObjectIndex] = model;
+            Expressions[actor.ObjectIndex] = expressions;
             return (false, null);
         }
 

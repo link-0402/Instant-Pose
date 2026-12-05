@@ -31,5 +31,6 @@
         <EmbeddedResource Include="Resources\Data\Props.json" LogicalName="InstantPose.Data.Props.json" />
         <EmbeddedResource Include="Resources\Data\Festivals.json" LogicalName="InstantPose.Data.Festivals.json" />
         <EmbeddedResource Include="Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
+        <EmbeddedResource Include="Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
     </ItemGroup>
 </Project>

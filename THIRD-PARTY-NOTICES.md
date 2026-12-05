@@ -736,6 +736,21 @@ Paths are relative to its `Ktisis/` folder.
   spawn's MCDF is listed with its status in the load options before the load rather than in a modal during it, a picked file is read
   whatever its name and size (a differing size is noted), and a choice can be taken back. In `InstantPose/Game/SceneLoader.cs` and
   `InstantPose/Windows/SceneLoadPanel.cs`.
+- `Editor/Expressions/Handlers/ExpressionController.cs` (`Load`, lines 41 to 57, `ResetBlendWeights`, lines 70 to 89, and `ApplyBlend`, lines
+  120 to 178), `Editor/Expressions/State/ExpressionState.cs`, `Editor/Posing/PosingManager.cs` (the weights reset with a face import, lines
+  219 to 221 and 281 to 285), `Interface/Editor/Properties/ActorPropertyList.cs` (`DrawExpressionsTab`, lines 127 to 252) and
+  `Data/Library/Expressions/*.json`: face expression sliders, each a set of face bone targets blended in by its weight, a move lerped from 0, a
+  turn slerped from none and a scale lerped from 1, the last weight's delta taken off and the new one put on each bone in its parent's frame
+  with the bones below following, one list per race and sex and Blink's bones per face (the first face's for a face the data doesn't list),
+  laid out by priority with a pair's left and right on one row, Link and a reset. The 18 JSON files (820 KB) are converted, every number
+  kept bit for bit, to one compact file, `InstantPose/Resources/Data/Expressions.bin` (77.5 KB), read by Instant Pose's own reader, which
+  refuses a damaged file whole. Here the blend is baked into the bone edits as one gesture per drag and one undo step holding the weights
+  (Ktisis keeps each bone's last delta; here it is worked out from the weight the step holds), so an undo moves the sliders back and a gizmo edit made since on the same bones stays; locked
+  bones are skipped, weights are clamped to 0 to 1 and kept per actor with the face they were made on, scenes keep them, and a face import,
+  a full import, the face reset, reset all and reset to reference on the face set them to 0 in their own step. In
+  `InstantPose/Posing/ExpressionData.cs`, `InstantPose/Posing/ExpressionBlend.cs`, `InstantPose/Posing/ExpressionWeights.cs`,
+  `InstantPose/Posing/PoseGestures.cs`, `InstantPose/Posing/PoseHistory.cs`, `InstantPose/Windows/PoseEditor.cs`,
+  `InstantPose/Windows/ExpressionPanel.cs` and `InstantPose/Testing/BridgeTools.Expression.cs`.
 
 # Instant Edit
 
