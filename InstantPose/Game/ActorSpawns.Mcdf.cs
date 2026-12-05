@@ -75,6 +75,8 @@ internal sealed partial class ActorSpawns
         {
             if (!looks.Available)
                 left.Add("Glamourer isn't loaded, or its version isn't supported: the file's Glamourer look wasn't applied.");
+            else if (switches?.Refused(LinkPlugin.Glamourer, "the file's Glamourer look wasn't applied.") is { } off)
+                left.Add(off);
             else
             {
                 var drawObject = game.DrawObjectOf(spawn.Actor);
@@ -97,6 +99,8 @@ internal sealed partial class ActorSpawns
         {
             if (!profiles.Available)
                 left.Add("Customize+ isn't loaded, or its version isn't supported: the file's profile wasn't applied.");
+            else if (switches?.Refused(LinkPlugin.CustomizePlus, "the file's profile wasn't applied.") is { } off)
+                left.Add(off);
             else
             {
                 var (outcome, temporary) = profiles.Apply(objectIndex, profile);
@@ -133,7 +137,7 @@ internal sealed partial class ActorSpawns
             return $"Object {objectIndex} isn't an actor Instant Pose spawned: an MCDF file goes only on Instant Pose's spawns.";
         if (!game.Exists(spawn.Actor))
             return $"Spawn {spawn.Name} is no longer there.";
-        if (LinkRefused(spawn, temporaries.Available, "Penumbra") is { } refused)
+        if (LinkRefused(spawn, temporaries.Available, LinkPlugin.Penumbra, true) is { } refused)
             return refused;
         var parent = collections.ParentOf(objectIndex);
         return parent != objectIndex && parent != -1

@@ -271,11 +271,14 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// up and drawn once the game shows it ready (left out undrawn when it isn't in time, cleaned up when it never shows); every delete path destroys what it has out (id 0)
 /// before the rest of the undo. A spawn from the world (<see cref="AddWorld"/>) copies an actor outside the GPose range the same way; its
 /// source index is read only at the spawn (its collection, its look), never after. An MCDF file on a spawn (P7.9, <see cref="ApplyMcdf"/>)
-/// brings a temporary Penumbra collection and an extraction folder, removed by id and deleted first in every undo. No game access: the offline
-/// tests compile this file. Framework thread only.
+/// brings a temporary Penumbra collection and an extraction folder, removed by id and deleted first in every undo. A plugin switched off in
+/// Settings (<see cref="PluginSwitches"/>, P8.7a) gets no new call: no collection, copied look, design, profile or MCDF goes on a spawn, each
+/// left out with a note or refused with why; a "back to before" pick and every undo above still run. No game access: the offline tests
+/// compile this file. Framework thread only.
 /// </summary>
 internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections collections, ISpawnLooks looks, ISpawnProfiles profiles, SpawnAssignments assignments,
-    Action<string>? warn = null, Func<string, bool>? presetNamed = null, ISpawnTemporaryCollections? temporaries = null, McdfFolders? folders = null) : ISpawnLinks
+    Action<string>? warn = null, Func<string, bool>? presetNamed = null, ISpawnTemporaryCollections? temporaries = null, McdfFolders? folders = null,
+    PluginSwitches? switches = null) : ISpawnLinks
 {
     /// <summary>
     /// Frames a spawn whose collection was assigned waits before its draw (Instant Edit's <c>PartnerService.CollectionFrames</c>): drawn
@@ -568,7 +571,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     {
         if (Find(objectIndex) is not { } spawn)
             return (false, NotOurs(objectIndex));
-        if (LinkRefused(spawn, collections.Available, "Penumbra") is { } refused)
+        if (LinkRefused(spawn, collections.Available, LinkPlugin.Penumbra, collection != null) is { } refused)
             return (false, refused);
         var parent = collections.ParentOf(objectIndex);
         if (parent != objectIndex && parent != -1)
@@ -605,7 +608,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     {
         if (Find(objectIndex) is not { } spawn)
             return NotOurs(objectIndex);
-        if (LinkRefused(spawn, looks.Available, "Glamourer") is { } refused)
+        if (LinkRefused(spawn, looks.Available, LinkPlugin.Glamourer, design != null) is { } refused)
             return refused;
         if (!spawn.DesignKept)
         {
@@ -648,7 +651,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     {
         if (Find(objectIndex) is not { } spawn)
             return NotOurs(objectIndex);
-        if (LinkRefused(spawn, looks.Available, "Glamourer") is { } refused)
+        if (LinkRefused(spawn, looks.Available, LinkPlugin.Glamourer, true) is { } refused)
             return refused;
         var drawObject = game.DrawObjectOf(spawn.Actor);
         var outcome = looks.Apply(objectIndex, state);
@@ -671,7 +674,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     {
         if (Find(objectIndex) is not { } spawn)
             return NotOurs(objectIndex);
-        if (LinkRefused(spawn, profiles.Available, "Customize+") is { } refused)
+        if (LinkRefused(spawn, profiles.Available, LinkPlugin.CustomizePlus, profile != null) is { } refused)
             return refused;
         if (!spawn.ProfileKept && profile == null)
             return "No profile was picked for this spawn, so there is nothing to go back from.";
@@ -716,11 +719,17 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
 
     private static string NotOurs(int objectIndex) => $"Object {objectIndex} isn't an actor Instant Pose spawned.";
 
-    /// <summary>Why the Appearance tab's plugin panels can't change the spawn now, or null.</summary>
-    private static string? LinkRefused(Spawn spawn, bool available, string plugin)
+    /// <summary>
+    /// Why the Appearance tab's plugin panels can't change the spawn now, or null. A <paramref name="fresh"/> change (a pick, not "back to
+    /// before") is refused too while the plugin's switch is off.
+    /// </summary>
+    private string? LinkRefused(Spawn spawn, bool available, LinkPlugin link, bool fresh)
     {
+        var plugin = ActorLinks.Name(link);
         if (!available)
             return $"{plugin} isn't loaded, or its version isn't supported.";
+        if (fresh && switches?.Refused(link) is { } off)
+            return off;
         if (spawn.Stage != SpawnStage.Ready)
             return "The spawn isn't drawn yet; try again once it is.";
         return spawn.Parented ? $"Penumbra ties this spawn to another object, so a {plugin} change would land on that object." : null;
@@ -953,7 +962,10 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 Note(spawn, "Its Glamourer look and Customize+ profile weren't copied: they would land on the object Penumbra ties it to.");
             return;
         }
-        if (looks.Available)
+        // Switched off, a plugin gets no call at all here, not even the clear of what it holds on the name.
+        var lookOff = looks.Available && switches?.Allowed(LinkPlugin.Glamourer) == false;
+        var profileOff = profiles.Available && switches?.Allowed(LinkPlugin.CustomizePlus) == false;
+        if (looks.Available && !lookOff)
         {
             if (looks.Forget(spawn.Name) is { Status: not (LinkStatus.Done or LinkStatus.Nothing) } forgot)
                 warn?.Invoke($"Spawn {spawn.Name}: Glamourer couldn't drop the state left on its name ({Describe(forgot, "Glamourer")}).");
@@ -973,12 +985,12 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         else if (preset != null)
         {
             if (preset.Design != null)
-                Note(spawn, NoDesign);
+                Note(spawn, lookOff ? switches!.Refused(LinkPlugin.Glamourer, "the actor doesn't have the preset's design.")! : NoDesign);
         }
         else if (copy)
-            Note(spawn, NoGlamourer);
+            Note(spawn, lookOff ? switches!.Refused(LinkPlugin.Glamourer, "the actor doesn't have the source's Glamourer look.")! : NoGlamourer);
 
-        if (profiles.Available)
+        if (profiles.Available && !profileOff)
         {
             if (profiles.Clear(spawn.Actor.ObjectIndex) is { Status: not (LinkStatus.Done or LinkStatus.Nothing) } cleared)
                 warn?.Invoke($"Spawn {spawn.Name}: Customize+ couldn't remove the temporary profile left on its name ({Describe(cleared, "Customize+")}).");
@@ -1014,20 +1026,24 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         else if (preset != null)
         {
             if (preset.Profile != null)
-                Note(spawn, NoProfile);
+                Note(spawn, profileOff ? switches!.Refused(LinkPlugin.CustomizePlus, "the actor doesn't have the preset's profile.")! : NoProfile);
         }
         else if (copy)
-            Note(spawn, NoCustomizePlus);
+            Note(spawn, profileOff ? switches!.Refused(LinkPlugin.CustomizePlus, "the actor doesn't have the source's Customize+ profile.")! : NoCustomizePlus);
     }
 
     /// <summary>
     /// Applies the state (a preset's design), then the profile, read at the spawn, each recorded the moment it applies so the delete undoes
-    /// only that. A design applied drops the same way as a state: Glamourer keeps it as the name's state.
+    /// only that. A design applied drops the same way as a state: Glamourer keeps it as the name's state. A plugin switched off since the read
+    /// gets no call: what it would have applied is left out with a note.
     /// </summary>
     private void ApplyLook(Spawn spawn)
     {
         var index = spawn.Actor.ObjectIndex;
-        if (spawn.Look is { } state)
+        if ((spawn.Look != null || spawn.Design != null) &&
+            switches?.Refused(LinkPlugin.Glamourer, $"the {(spawn.Look != null ? "source's look" : "preset's design")} wasn't applied.") is { } lookOff)
+            Note(spawn, lookOff);
+        else if (spawn.Look is { } state)
         {
             var drawObject = game.DrawObjectOf(spawn.Actor);
             var outcome = looks.Apply(index, state);
@@ -1055,6 +1071,11 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         }
         if (spawn.Profile is { } profile)
         {
+            if (switches?.Refused(LinkPlugin.CustomizePlus, $"the {(spawn.Preset != null ? "preset's" : "source's")} profile wasn't applied.") is { } profileOff)
+            {
+                Note(spawn, profileOff);
+                return;
+            }
             var (outcome, temporary) = profiles.Apply(index, profile);
             spawn.Temporary = temporary;
             if (temporary == null)
@@ -1084,6 +1105,13 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             Note(spawn, parent == int.MinValue
                 ? "Penumbra couldn't say whose identity the actor has, so its collection wasn't set."
                 : $"Penumbra gives the actor object {parent}'s identity, so its collection wasn't set.");
+            return;
+        }
+        // Switched off: the parent read above still keeps Glamourer and Customize+ off another object's identity, but nothing is assigned.
+        if (switches?.Refused(LinkPlugin.Penumbra, "the actor keeps its own collection.") is { } off)
+        {
+            Note(spawn, off);
+            spawn.Collection = Link(collections.Current(index));
             return;
         }
         var current = collections.Current(index);

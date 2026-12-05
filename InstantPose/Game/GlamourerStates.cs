@@ -61,19 +61,26 @@ internal sealed class GlamourerStates : ISpawnLooks, ILinkLooks
         deleteState = pi.GetIpcSubscriber<string, ushort, uint, int>("Glamourer.DeletePlayerState");
         designList = pi.GetIpcSubscriber<Dictionary<Guid, string>>("Glamourer.GetDesignList.V2");
         applyDesign = pi.GetIpcSubscriber<Guid, int, uint, ulong, int>("Glamourer.ApplyDesign");
+        available = new ShortCache<bool>(ReadAvailable, () => Environment.TickCount64, PosingPlugins.CacheMilliseconds);
     }
 
-    public bool Available
+    // The version gate's answer, kept a second (P8.7a): a panel drawing many rows asked it many times a frame.
+    private readonly ShortCache<bool> available;
+
+    /// <summary>Whether Glamourer is loaded with an IPC version this reads, read again after a second or after <see cref="Recheck"/>.</summary>
+    public bool Available => available.Value;
+
+    /// <summary>The next <see cref="Available"/> asks Glamourer again (its Initialized and Disposed events, Dalamud's plugin list changing); any thread.</summary>
+    public void Recheck() => available.Invalidate();
+
+    private bool ReadAvailable()
     {
-        get
+        try { return apiVersion.HasFunction && apiVersion.InvokeFunc().Item1 == ApiMajor; }
+        catch (IpcNotReadyError) { return false; }
+        catch (Exception e)
         {
-            try { return apiVersion.HasFunction && apiVersion.InvokeFunc().Item1 == ApiMajor; }
-            catch (IpcNotReadyError) { return false; }
-            catch (Exception e)
-            {
-                log.Warning(e, "Could not read Glamourer's IPC version.");
-                return false;
-            }
+            log.Warning(e, "Could not read Glamourer's IPC version.");
+            return false;
         }
     }
 

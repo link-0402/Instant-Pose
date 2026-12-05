@@ -56,6 +56,7 @@ public sealed class Plugin : IDalamudPlugin
     private SceneLoadPanel? sceneLoadPanel;
     private BridgeTools? bridgeTools;
     private PoseIpc? ipc;
+    private OtherPlugins? otherPlugins;
     private bool disposed;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
@@ -113,6 +114,7 @@ public sealed class Plugin : IDalamudPlugin
         // Our IPC's Disposed goes out first, while the posing core still runs.
         StopIpc();
         bridgeTools?.Dispose();
+        StopOtherPlugins();
         StopActorRemoved();
         StopReferences();
         StopScene();
@@ -148,7 +150,10 @@ public sealed class Plugin : IDalamudPlugin
         {
             // The live setting, read on each call: a Bridge test's release puts it back in this same object.
             session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, data, () => configuration.HidePlayerNames,
-                () => configuration.CameraUndoSize, log);
+                () => configuration.CameraUndoSize, plugin => OtherPlugins.Setting(configuration, plugin), log);
+            // The Allow switches' status, the version gates' re-checks and the Brio and Ktisis banner (P8.7a).
+            otherPlugins = new OtherPlugins(pluginInterface, session, configuration, settings.Save, log);
+            posingWindow.OtherPlugins = otherPlugins;
             editor = new PoseEditor(session, configuration, settings.Save);
             import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;
@@ -200,7 +205,7 @@ public sealed class Plugin : IDalamudPlugin
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
-                    references.Images);
+                    references.Images) { OtherPlugins = otherPlugins };
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
             detailsWindow.Import = import;
@@ -239,6 +244,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             StopIpc();
+            StopOtherPlugins();
             StopActorRemoved();
             StopReferences();
             StopScene();
@@ -279,6 +285,16 @@ public sealed class Plugin : IDalamudPlugin
             session.Tracker.ActorRemoved -= ipc.ActorRemoved;
         ipc.Dispose();
         ipc = null;
+    }
+
+    /// <summary>The other plugins' events taken off, before the session's wrappers they re-check go.</summary>
+    private void StopOtherPlugins()
+    {
+        posingWindow.OtherPlugins = null;
+        if (bridgeTools != null)
+            bridgeTools.OtherPlugins = null;
+        otherPlugins?.Dispose();
+        otherPlugins = null;
     }
 
     /// <summary>The editor, the import panel and the autosave stop hearing of actors that went.</summary>

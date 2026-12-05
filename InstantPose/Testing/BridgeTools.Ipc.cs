@@ -12,7 +12,9 @@ namespace InstantPose.Testing;
 /// HasFunction), the switch, and the events this tool heard through its own subscriptions; call invokes one of our gates through
 /// <c>GetIpcSubscriber</c>, as another plugin would, from the bridge's worker thread (the gate hops to the framework thread) or, with
 /// on_framework, from the framework thread (the gate runs there and then), and replies with its code and reason and the actor's undo and edit
-/// counts before and after; allow flips the switch under the settings hold, which puts it back at release. The plugins line (P8.7a) isn't here.
+/// counts before and after; allow flips the switch under the settings hold, which puts it back at release. plugins (P8.7a, read only) reports
+/// Penumbra's, Glamourer's and Customize+'s status lines and the Brio and Ktisis banner's state; allow_plugin flips one of their Allow
+/// switches under the settings hold, as allow does.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -30,6 +32,9 @@ internal sealed partial class BridgeTools
 
     /// <summary>Instant Pose's own IPC, set once it runs; null before and after.</summary>
     public PoseIpc? Ipc { get; set; }
+
+    /// <summary>The other plugins' switches, status and banner (P8.7a), set once they run; null before and after.</summary>
+    public OtherPlugins? OtherPlugins { get; set; }
 
     /// <summary>Our gates' subscribers, made once, and the events heard from now on (made before the IPC, so its first Initialized is heard).</summary>
     private void WatchIpcEvents()
@@ -90,9 +95,58 @@ internal sealed partial class BridgeTools
             }
             case "call":
                 return IpcCall(arguments);
+            case "plugins":
+                return OnFramework(PluginsNode);
+            case "allow_plugin":
+            {
+                var plugin = String(arguments, "plugin") switch
+                {
+                    "penumbra" => LinkPlugin.Penumbra,
+                    "glamourer" => LinkPlugin.Glamourer,
+                    "customizeplus" => LinkPlugin.CustomizePlus,
+                    _ => throw new ArgumentException("Give plugin: penumbra, glamourer or customizeplus."),
+                };
+                if (arguments["enabled"] is not JsonValue value || !value.TryGetValue<bool>(out var enabled))
+                    throw new ArgumentException("Give enabled (true or false).");
+                return OnFramework(() =>
+                {
+                    var plugins = OtherPlugins ?? throw new ArgumentException("Instant Pose's plugin switches aren't running.");
+                    plugins.SetAllowed(plugin, enabled);
+                    return PluginsNode();
+                });
+            }
             default:
-                throw new ArgumentException($"Unknown action '{action}': list, call or allow.");
+                throw new ArgumentException($"Unknown action '{action}': list, call, allow, plugins or allow_plugin.");
         }
+    }
+
+    /// <summary>The status lines and the banner's state, as the Settings tab and the posing window show them.</summary>
+    private JsonNode PluginsNode()
+    {
+        var plugins = OtherPlugins ?? throw new ArgumentException("Instant Pose's plugin switches aren't running.");
+        var banner = plugins.Banner;
+        var brio = plugins.Presence(PosingPlugins.Brio);
+        var ktisis = plugins.Presence(PosingPlugins.Ktisis);
+        return new JsonObject
+        {
+            ["settingsHeld"] = settings.Held,
+            ["cacheMilliseconds"] = PosingPlugins.CacheMilliseconds,
+            ["integrations"] = new JsonArray([.. OtherPlugins.Integrations.Select(plugin => plugins.Status(plugin)).Select(status => (JsonNode)new JsonObject
+            {
+                ["plugin"] = ActorLinks.Name(status.Plugin),
+                ["internalName"] = PluginStatus.InternalName(status.Plugin),
+                ["loaded"] = status.Loaded,
+                ["version"] = status.Version,
+                ["answers"] = status.Answers,
+                ["allowed"] = status.Allowed,
+                ["lastRefusal"] = status.LastRefusal?.Text,
+                ["lastRefusalAt"] = status.LastRefusal?.At.ToString("O"),
+                ["text"] = status.Text,
+            })]),
+            ["brio"] = new JsonObject { ["loaded"] = brio.Loaded, ["version"] = brio.Version },
+            ["ktisis"] = new JsonObject { ["loaded"] = ktisis.Loaded, ["version"] = ktisis.Version, ["isPosing"] = plugins.KtisisPosing },
+            ["banner"] = banner == null ? null : new JsonObject { ["text"] = banner.Text, ["warning"] = banner.Warning },
+        };
     }
 
     private JsonNode IpcList() => new JsonObject

@@ -19,6 +19,7 @@
     <Compile Include="..\InstantPose\Game\ActorSpawns.Mcdf.cs" Link="Plugin\ActorSpawns.Mcdf.cs" />
     <Compile Include="..\InstantPose\Game\McdfFile.cs" Link="Plugin\McdfFile.cs" />
     <Compile Include="..\InstantPose\Game\ActorLinks.cs" Link="Plugin\ActorLinks.cs" />
+    <Compile Include="..\InstantPose\Game\PluginIntegrations.cs" Link="Plugin\PluginIntegrations.cs" />
     <Compile Include="..\InstantPose\Game\ActorList.cs" Link="Plugin\ActorList.cs" />
     <Compile Include="..\InstantPose\Game\ActorGazes.cs" Link="Plugin\ActorGazes.cs" />
     <Compile Include="..\InstantPose\Game\ActorStatuses.cs" Link="Plugin\ActorStatuses.cs" />

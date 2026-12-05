@@ -77,6 +77,7 @@ internal static partial class ActorScenarios
         Scenarios.Run(PanelProfile);
         Scenarios.Run(PanelRefused);
         RunMcdf();
+        RunSwitches();
     }
 
     // Old is set further down, after these initialisers run: read when used.

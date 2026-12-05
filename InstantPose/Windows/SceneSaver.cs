@@ -348,7 +348,8 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
 
         public CharaFile? Look(int objectIndex, out string? problem) => charas.Build(objectIndex, out problem);
 
-        public bool GlamourerAvailable => session.Looks.Available;
+        // Glamourer's read makes a state for a name without one, so a switched-off Glamourer isn't asked (P8.7a): the spawn is saved with its look only.
+        public bool GlamourerAvailable => session.Switches.Allowed(LinkPlugin.Glamourer) && session.Looks.Available;
 
         public LinkIdentity? Identity(ActorId actor) => session.LinkGame.Identity(new LookActor(actor.ObjectIndex, actor.Address));
 

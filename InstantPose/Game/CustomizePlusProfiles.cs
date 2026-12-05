@@ -44,19 +44,29 @@ internal sealed class CustomizePlusProfiles : ISpawnProfiles, ILinkProfiles
         setTemporaryProfile = pi.GetIpcSubscriber<ushort, string, (int, Guid?)>("CustomizePlus.Profile.SetTemporaryProfileOnCharacter");
         deleteTemporaryProfile = pi.GetIpcSubscriber<Guid, int>("CustomizePlus.Profile.DeleteTemporaryProfileByUniqueId");
         deleteTemporaryProfileOn = pi.GetIpcSubscriber<ushort, int>("CustomizePlus.Profile.DeleteTemporaryProfileOnCharacter");
+        available = new ShortCache<bool>(ReadAvailable, () => Environment.TickCount64, PosingPlugins.CacheMilliseconds);
     }
 
-    public bool Available
+    // The version gate's answer, kept a second (P8.7a).
+    private readonly ShortCache<bool> available;
+
+    /// <summary>Whether Customize+ is loaded with an IPC version this reads, read again after a second or after <see cref="Recheck"/>.</summary>
+    public bool Available => available.Value;
+
+    /// <summary>
+    /// The next <see cref="Available"/> asks Customize+ again. Customize+ 2.2 has no Initialized or Disposed gate, so Dalamud's plugin list
+    /// changing calls this; any thread.
+    /// </summary>
+    public void Recheck() => available.Invalidate();
+
+    private bool ReadAvailable()
     {
-        get
+        try { return apiVersion.HasFunction && apiVersion.InvokeFunc().Item1 == ApiVersion; }
+        catch (IpcNotReadyError) { return false; }
+        catch (Exception e)
         {
-            try { return apiVersion.HasFunction && apiVersion.InvokeFunc().Item1 == ApiVersion; }
-            catch (IpcNotReadyError) { return false; }
-            catch (Exception e)
-            {
-                log.Warning(e, "Could not read Customize+'s IPC version.");
-                return false;
-            }
+            log.Warning(e, "Could not read Customize+'s IPC version.");
+            return false;
         }
     }
 

@@ -211,6 +211,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>Instant Pose's own IPC (P8.6), whose switch the Settings tab shows; null until the posing core starts.</summary>
     public PoseIpc? Ipc { get; set; }
 
+    /// <summary>The other plugins (P8.7a): the Allow switches and status lines on the Settings tab, and the Brio and Ktisis banner; null until the posing core starts.</summary>
+    public OtherPlugins? OtherPlugins { get; set; }
+
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
@@ -324,6 +327,9 @@ internal sealed class PosingWindow : ToolWindow
             FreeKeys?.WindowHasKeyboard();
             Cutscene?.WindowHasKeyboard();
         }
+        // While Brio or Ktisis is loaded (p8-map decision 10): they pose the same bones and camera; nothing switches either off.
+        if (OtherPlugins?.Banner is { } banner)
+            Ui.Banner("posing-plugins", banner.Warning ? Severity.Warning : Severity.Info, banner.Text);
         Ui.TabStrip("tabs", Tabs, ref tab);
         ImGui.Spacing();
         if (tab == ActorsTab)
@@ -2312,20 +2318,48 @@ internal sealed class PosingWindow : ToolWindow
                 roster.HidePlayerNames = hideNames;
             Ui.Tooltip("Player characters show as Actor 1, Actor 2... in the game's GPose target window (your own copy is Actor 1). A name given on the Actors tab shows there too, with this on or off.");
         }
-        if (Ipc is { } ipc)
+        if (Ipc != null || OtherPlugins != null)
         {
             ImGui.Spacing();
-            Ui.SectionHeader("Other plugins", "What other plugins may do through Instant Pose");
-            var allowed = ipc.Allowed;
-            if (ImGui.Checkbox("Allow other plugins to pose (IPC)", ref allowed))
-                ipc.Allowed = allowed;
-            Ui.Tooltip("Other plugins may read, load and reset the pose and the model transform of GPose actors (201 on), each change one undo step. Off, Instant Pose's IPC is unregistered.");
+            Ui.SectionHeader("Other plugins", "What other plugins may do through Instant Pose, and what Instant Pose may do in them");
+            if (Ipc is { } ipc)
+            {
+                var allowed = ipc.Allowed;
+                if (ImGui.Checkbox("Allow other plugins to pose (IPC)", ref allowed))
+                    ipc.Allowed = allowed;
+                Ui.Tooltip("Other plugins may read, load and reset the pose and the model transform of GPose actors (201 on), each change one undo step. Off, Instant Pose's IPC is unregistered.");
+            }
+            if (OtherPlugins is { } plugins)
+                DrawIntegrations(plugins);
         }
         if (AutoSaver is { } autoSaver)
         {
             ImGui.Spacing();
             Ui.SectionHeader("Autosave", "Each edited actor's pose, saved now and then in GPose");
             DrawAutoSave(autoSaver);
+        }
+    }
+
+    /// <summary>
+    /// The Allow switches for Penumbra, Glamourer and Customize+ (Brio's <c>Allow*Integration</c>, on by default), each with its status line:
+    /// loaded and its version, whether its IPC answers, allowed, and the last refusal.
+    /// </summary>
+    private static void DrawIntegrations(OtherPlugins plugins)
+    {
+        foreach (var plugin in OtherPlugins.Integrations)
+        {
+            var allowed = plugins.Allowed(plugin);
+            if (ImGui.Checkbox($"Allow {ActorLinks.Name(plugin)}##allow-{plugin}", ref allowed))
+                plugins.SetAllowed(plugin, allowed);
+            Ui.Tooltip(plugin switch
+            {
+                LinkPlugin.Penumbra => "Instant Pose may give its spawns a Penumbra collection and put an MCDF file's temporary collection on them. Off, those are refused; " +
+                                       "what it set already is still put back when the spawn goes.",
+                LinkPlugin.Glamourer => "Instant Pose may copy and apply Glamourer states and designs, and send the plugins route's toggles. Off, those are refused; " +
+                                        "what it changed is still put back when the spawn goes or GPose ends.",
+                _ => "Instant Pose may put Customize+ profiles on actors as temporary ones. Off, those are refused; what it put on is still removed when the spawn goes or GPose ends.",
+            });
+            Ui.HintWrapped(plugins.Status(plugin).Text);
         }
     }
 

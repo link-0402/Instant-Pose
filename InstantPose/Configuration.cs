@@ -138,4 +138,16 @@ public sealed class Configuration : IPluginConfiguration
     /// gates are unregistered.
     /// </summary>
     public bool AllowPoseIpc { get; set; } = true;
+
+    /// <summary>
+    /// Whether Instant Pose may make new Penumbra calls (p8-map decision 10, Brio's <c>AllowPenumbraIntegration</c>, on by default): a spawn's
+    /// collection and an MCDF's temporary one. Off, those are refused; what it set already is put back all the same.
+    /// </summary>
+    public bool AllowPenumbra { get; set; } = true;
+
+    /// <summary>Whether Instant Pose may make new Glamourer calls (Brio's <c>AllowGlamourerIntegration</c>, on by default); put backs run either way.</summary>
+    public bool AllowGlamourer { get; set; } = true;
+
+    /// <summary>Whether Instant Pose may make new Customize+ calls (Brio's <c>AllowCustomizeIntegration</c>, on by default); put backs run either way.</summary>
+    public bool AllowCustomizePlus { get; set; } = true;
 }

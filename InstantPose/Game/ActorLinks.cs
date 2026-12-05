@@ -131,11 +131,12 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 /// put back needs an index Instant Pose never writes (below 201 once GPose is gone). The route sends the hat, visor, weapon and Viera ear
 /// toggles of an actor switched to plugins through Glamourer's meta states, recorded the same way; every other edit stays on memory
 /// (<see cref="Capabilities"/>). The put backs run newest first, each once (dropped before its calls), on GPose's end, an unload, a zone
-/// change and logout, and when the last actor of a record goes; a plugin gone or changed is a warning, its record dropped. No game access:
-/// the offline tests compile this file. Framework thread only.
+/// change and logout, and when the last actor of a record goes; a plugin gone or changed is a warning, its record dropped. A plugin switched
+/// off in Settings (<see cref="PluginSwitches"/>, P8.7a) takes no new change (a design, a profile, toggles, the route to plugins), refused with
+/// why; every put back still runs. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles profiles, ISpawnLinks spawns, Action<string>? warn = null,
-    Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null)
+    Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null, PluginSwitches? switches = null)
 {
     public const string NotGPosing = "The plugin panels work only in GPose.";
     public const string NoGlamourer = "Glamourer isn't loaded, or its version isn't supported.";
@@ -237,6 +238,8 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         {
             if (!looks.Available)
                 return NoGlamourer;
+            if (switches?.Refused(LinkPlugin.Glamourer, "the toggles stay on memory.") is { } off)
+                return off;
             if (game.Identity(actor) == null)
                 return "Glamourer can't tie this actor to a player, so its toggles stay on memory.";
             if (memoryChanged?.Invoke(objectIndex) == true)
@@ -321,6 +324,8 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             return Revert(objectIndex, LinkPlugin.CustomizePlus);
         if (!profiles.Available)
             return NoCustomizePlus;
+        if (switches?.Refused(LinkPlugin.CustomizePlus) is { } off)
+            return off;
         var (read, json) = profiles.ReadProfile(profile.Id);
         if (read.Status != LinkStatus.Done || json == null)
             return read.Status is LinkStatus.Missing or LinkStatus.Nothing
@@ -470,6 +475,8 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
     {
         if (!(plugin == LinkPlugin.Glamourer ? looks.Available : profiles.Available))
             return (null, false, plugin == LinkPlugin.Glamourer ? NoGlamourer : NoCustomizePlus);
+        if (switches?.Refused(plugin) is { } off)
+            return (null, false, off);
         if (game.Identity(actor) is not { } identity)
             return (null, false, $"{Name(plugin)} can't tie object {actor.ObjectIndex} to a player, so a change couldn't be put back by name; nothing was changed.");
         if (records.FirstOrDefault(record => record.Plugin == plugin && record.Identity.Name == identity.Name) is { } held)

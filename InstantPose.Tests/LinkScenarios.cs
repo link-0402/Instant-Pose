@@ -39,6 +39,39 @@ internal static class LinkScenarios
         Scenarios.Run(SplitAndMeta);
         Scenarios.Run(StepOutsideGPose);
         Scenarios.Run(McdfRedraw);
+        Scenarios.Run(SwitchedOffRefusesNewOnly);
+    }
+
+    /// <summary>
+    /// P8.7a: records live, Glamourer and Customize+ switched off: a design, a profile, toggles and the route to plugins refused with no call,
+    /// saying so; a revert, an actor going and the exit still put everything back.
+    /// </summary>
+    static void SwitchedOffRefusesNewOnly()
+    {
+        var allowed = new Dictionary<LinkPlugin, bool> { [LinkPlugin.Penumbra] = true, [LinkPlugin.Glamourer] = true, [LinkPlugin.CustomizePlus] = true };
+        var switches = new PluginSwitches(plugin => allowed[plugin]);
+        var rig = Make(switches);
+        Check(rig.Links.SetDesign(Other, Dress) == null && rig.Links.SetProfile(You, Tall) == null && rig.Links.SetDesign(Twin, Dress) == null &&
+              rig.Links.SetProfile(Npc, Tall) != null, "switched: the changes on");
+        allowed[LinkPlugin.Glamourer] = false;
+        allowed[LinkPlugin.CustomizePlus] = false;
+        rig.Order.Clear();
+        Check(rig.Links.SetDesign(Other, Suit) == PluginSwitches.Off(LinkPlugin.Glamourer) && rig.Links.SetDesign(You, Suit) == PluginSwitches.Off(LinkPlugin.Glamourer) &&
+              rig.Links.SetProfile(Other, Tall) == PluginSwitches.Off(LinkPlugin.CustomizePlus) &&
+              rig.Links.SetToggles(Other, Look(true), LookFields.HatHidden) == PluginSwitches.Off(LinkPlugin.Glamourer) &&
+              rig.Links.SetRoute(You, LookRoute.Plugins) == "Glamourer is switched off in Settings: the toggles stay on memory.",
+            "switched off: every new change refused, saying why");
+        Check(rig.Order.Count == 0 && rig.Links.RouteOf(You) == LookRoute.Memory, "switched off: no call" + Detail(rig.Order));
+        Check(switches.LastRefusal(LinkPlugin.Glamourer)?.Text == "Glamourer is switched off in Settings: the toggles stay on memory." &&
+              switches.LastRefusal(LinkPlugin.CustomizePlus)?.Text == PluginSwitches.Off(LinkPlugin.CustomizePlus) && switches.LastRefusal(LinkPlugin.Penumbra) == null,
+            "switched off: the last refusal kept per plugin");
+        Check(rig.Links.SetDesign(Other, null) == null && rig.Order.SequenceEqual(["glamourer restore 202 T0"]), "switched off: a design's back to before still puts back" + Detail(rig.Order));
+        rig.Game.Actors.Remove(Twin);
+        rig.Links.ActorGone(Twin);
+        Check(rig.Order.Count == 1, "switched off: the twin's record went with the other's put back" + Detail(rig.Order));
+        rig.Links.Exit(LookExit.GPoseEnded);
+        Check(rig.Order.Contains("profile remove t1") && rig.Links.Records.Count == 0 && rig.Warnings.Count == 0,
+            "switched off: the exit still removes the profile" + Detail(rig.Order) + Detail(rig.Warnings));
     }
 
     private const int You = 201, Other = 202, Twin = 203, Npc = 210, Spawn = 220;
@@ -198,7 +231,7 @@ internal static class LinkScenarios
     // What the route's gate and the redraw wait read: Instant Pose's own changes and redraws, by index.
     private static readonly HashSet<int> Changed = [], Redrawing = [];
 
-    private static Rig Make()
+    private static Rig Make(PluginSwitches? switches = null)
     {
         Changed.Clear();
         Redrawing.Clear();
@@ -208,7 +241,7 @@ internal static class LinkScenarios
         var looks = new FakeLooks(order);
         var profiles = new FakeProfiles(order);
         var spawns = new FakeSpawns(order);
-        return new Rig(new ActorLinks(game, looks, profiles, spawns, warnings.Add, Changed.Contains, Redrawing.Contains), game, looks, profiles, spawns, order, warnings);
+        return new Rig(new ActorLinks(game, looks, profiles, spawns, warnings.Add, Changed.Contains, Redrawing.Contains, switches), game, looks, profiles, spawns, order, warnings);
     }
 
     private static ActorLook Look(bool hatHidden = false, bool visor = false, bool weaponHidden = false, bool earsHidden = false) => new()

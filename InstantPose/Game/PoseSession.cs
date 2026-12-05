@@ -25,8 +25,9 @@ internal sealed class PoseSession : IDisposable
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
 
     public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
-        IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, Func<int> cameraUndoSize, IPluginLog log)
+        IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, Func<int> cameraUndoSize, Func<LinkPlugin, bool> pluginAllowed, IPluginLog log)
     {
+        Switches = new PluginSwitches(pluginAllowed);
         this.framework = framework;
         this.clientState = clientState;
         this.log = log;
@@ -55,7 +56,7 @@ internal sealed class PoseSession : IDisposable
             McdfFolders = new McdfFolders(Path.Combine(Path.GetTempPath(), "InstantPose", McdfFolders.LeafName));
             if (McdfFolders.Clear() is { } stale)
                 log.Warning($"The MCDF folder couldn't be emptied at load: {stale}");
-            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders);
+            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches);
             AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, data, log);
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
@@ -66,7 +67,7 @@ internal sealed class PoseSession : IDisposable
                 index => Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == index)?.Name);
             // The route to plugins waits for the look's own changes to be reverted; a spawn's collection redraw waits for a redraw of ours.
             Links = new ActorLinks(LinkGame, Looks, Profiles, Spawns, message => log.Warning(message),
-                index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null);
+                index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null, Switches);
             Mcdf = new McdfQueue(McdfFolders, SpawnSettled, Links.ApplyMcdf, message => log.Warning(message));
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
@@ -156,6 +157,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The game calls that spawn and delete actors, and the <c>HeightScaleUpdate</c> guard.</summary>
     public ActorSpawner Spawner { get; } = null!;
+
+    /// <summary>The Settings tab's Allow switches for Penumbra, Glamourer and Customize+ (P8.7a), which the spawns and the plugin panels ask before a new call.</summary>
+    public PluginSwitches Switches { get; }
 
     /// <summary>Penumbra's collection calls for the spawns.</summary>
     public PenumbraCollections Collections { get; } = null!;
@@ -551,6 +555,8 @@ internal sealed class PoseSession : IDisposable
     {
         try
         {
+            // The put backs ask each plugin whether it is there: asked again now, so an answer kept from before can't skip one.
+            Recheck();
             if (Links.Exit(exit) is var count and > 0)
                 log.Information($"Put back {count} plugin {(count == 1 ? "change" : "changes")} on GPose actors: {reason}.");
         }
@@ -596,8 +602,17 @@ internal sealed class PoseSession : IDisposable
 
     private void DeleteSpawns(string reason)
     {
+        Recheck();
         if (Spawns.DeleteAll() is var count and > 0)
             log.Information($"Deleted {count} spawned {(count == 1 ? "actor" : "actors")}: {reason}.");
+    }
+
+    /// <summary>Penumbra's, Glamourer's and Customize+'s version gates asked again at their next read (<see cref="ShortCache{T}"/>); any thread.</summary>
+    public void Recheck()
+    {
+        Collections?.Recheck();
+        Looks?.Recheck();
+        Profiles?.Recheck();
     }
 
     private void DestroyProps(string reason)

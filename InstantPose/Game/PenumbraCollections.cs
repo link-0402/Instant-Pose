@@ -74,17 +74,24 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
         }
     }
 
-    public bool Available
+    // The version gate's answer, kept a second (P8.7a).
+    // Made at the first read (a field initializer can't name this instance's members).
+    private ShortCache<bool>? available;
+
+    /// <summary>Whether Penumbra is loaded with the breaking version this reads, read again after a second or after <see cref="Recheck"/>.</summary>
+    public bool Available => (available ??= new ShortCache<bool>(ReadAvailable, () => Environment.TickCount64, PosingPlugins.CacheMilliseconds)).Value;
+
+    /// <summary>The next <see cref="Available"/> asks Penumbra again (its Initialized and Disposed events, Dalamud's plugin list changing); any thread.</summary>
+    public void Recheck() => available?.Invalidate();
+
+    private bool ReadAvailable()
     {
-        get
+        try { return apiVersion.Invoke().Breaking == BreakingVersion; }
+        catch (IpcNotReadyError) { return false; }
+        catch (Exception e)
         {
-            try { return apiVersion.Invoke().Breaking == BreakingVersion; }
-            catch (IpcNotReadyError) { return false; }
-            catch (Exception e)
-            {
-                log.Warning(e, "Could not check whether Penumbra is available.");
-                return false;
-            }
+            log.Warning(e, "Could not check whether Penumbra is available.");
+            return false;
         }
     }
 
