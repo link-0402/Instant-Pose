@@ -39,6 +39,7 @@ internal static partial class ActorScenarios
         Scenarios.Run(GuardMissing);
         Scenarios.Run(RefusedOutsideGPose);
         Scenarios.Run(MarksForget);
+        Scenarios.Run(CaptureStateDropped);
         Scenarios.Run(GuardHeldWhileLive);
         Scenarios.Run(StepSweepsOutsideGPose);
         Scenarios.Run(SameSlotSameAddress);
@@ -120,6 +121,25 @@ internal static partial class ActorScenarios
         own.SetCollection(202, null);
         Assertions.Check(ownCollections.Calls.SequenceEqual(["assign 202 Old create=True delete=True", "assign 202 Default create=False delete=False"]),
             "panel collection: the user's own assignment, read at the first pick, goes back" + Detail(ownCollections.Calls));
+    }
+
+    /// <summary>P8.2: a scene capture's Glamourer read on a spawn with no look applied makes a state for its name: the delete drops it too.</summary>
+    static void CaptureStateDropped()
+    {
+        var (plain, _, _, _) = MakeLooked();
+        plain.Clone(201, false, true, copyLook: false);
+        Settle(plain);
+        looks.Calls.Clear();
+        plain.Delete(202);
+        Assertions.Check(!looks.Calls.Contains("glamourer forget Pose One"), "capture read: without a read or a look the delete leaves Glamourer alone" + Detail(looks.Calls));
+
+        var (read, _, _, _) = MakeLooked();
+        read.Clone(201, false, true, copyLook: false);
+        Settle(read);
+        read.GlamourerStateRead(202);
+        looks.Calls.Clear();
+        read.Delete(202);
+        Assertions.Check(looks.Calls.Contains("glamourer forget Pose One"), "capture read: the delete drops the state the read made" + Detail(looks.Calls));
     }
 
     /// <summary>P7.8: a design on a spawn, its state read before the first pick and applied again with none; the delete drops the name's state.</summary>

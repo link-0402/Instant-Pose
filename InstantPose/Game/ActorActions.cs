@@ -30,6 +30,15 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
         return character == null || character->GameObject.DrawObject == null ? null : character->GameObject.DrawObject->IsVisible;
     }
 
+    /// <summary>Where the game draws the actor (its draw object's position, its draw offset and the game object's yaw), or null when it has no draw object. Reads only.</summary>
+    public ActorPlace? Place(int objectIndex)
+    {
+        var character = CharacterAt(objectIndex);
+        if (character == null || character->GameObject.DrawObject == null)
+            return null;
+        return new ActorPlace(character->GameObject.DrawObject->Object.Position, character->GameObject.DrawOffset, character->GameObject.Rotation);
+    }
+
     /// <summary>Hides or shows the actor and the weapons hiding turned off; why not, or null.</summary>
     public string? SetVisible(int objectIndex, bool visible)
     {

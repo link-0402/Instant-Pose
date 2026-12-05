@@ -1,0 +1,365 @@
+using System.Collections.Immutable;
+using System.Numerics;
+using System.Text;
+using InstantPose.Game;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+
+namespace InstantPose.Tests;
+
+/// <summary>
+/// The scene capture (P8.2, p8-map row P8.2) with fake reads: which actors are taken (You first, our settled and drawn spawns) and which are
+/// left out with why, and that nothing is read off the ones left out; which links are taken (ids and names, the MCDF by file name and size,
+/// none for a spawn Penumbra ties to another object); Glamourer read only off our own spawn tied to its own "Pose N" name, never off 201;
+/// the names (a rename, else "Actor N", no game name anywhere in the file's bytes); the origin (201's grounded spot, its edit's original) and
+/// every part's frame; the Bridge's save path rule; and the atomic write (read back first, the old file kept on a refusal, no temp left).
+/// </summary>
+internal static class SceneCaptureScenarios
+{
+    public static void Run()
+    {
+        Scenarios.Run(TakenAndLeftOut);
+        Scenarios.Run(LinksTaken);
+        Scenarios.Run(GlamourerRule);
+        Scenarios.Run(Names);
+        Scenarios.Run(OriginAndFrame);
+        Scenarios.Run(OtherParts);
+        Scenarios.Run(Refusals);
+        Scenarios.Run(SavePathRule);
+        Scenarios.Run(AtomicWrite);
+    }
+
+    private const float Tolerance = 1e-4f;
+
+    private const string YourName = "Wol Light", OtherName = "Other Player", McdfPath = @"C:\Users\Someone\Desktop\char.mcdf";
+
+    private static readonly Vector3 Lift = new(0, 0.1f, 0);
+
+    private static readonly Vector3 YouAt = new(100.5f, -3.25f, 77.125f), SpawnAt = new(102, -3.25f, 80), TwoAt = new(98, -3, 75);
+
+    private const float YourYaw = 0.75f;
+
+    private static readonly PartnerLink Collection = new(new Guid("11111111-2222-3333-4444-555555555555"), "MCPTest"),
+        Design = new(new Guid("21111111-2222-3333-4444-555555555555"), "Red dress");
+
+    private static readonly ActorId YouId = new(201, 0x1000), OneId = new(202, 0x2000), TwoId = new(203, 0x3000), ThreeId = new(204, 0x4000),
+        PetId = new(205, 0x5000), OtherId = new(206, 0x6000), DrawingId = new(207, 0x7000), UndrawnId = new(208, 0x8000);
+
+    /// <summary>Counts every read, by object index, and answers as set.</summary>
+    private sealed class Reads : ISceneReads
+    {
+        public readonly List<int> Poses = [], Looks = [], Glamourers = [];
+        public readonly Dictionary<int, LinkIdentity?> Identities = [];
+        public readonly Dictionary<string, long> Sizes = new(StringComparer.OrdinalIgnoreCase) { [McdfPath] = 4096 };
+        public LinkOutcome Outcome = new(LinkStatus.Done);
+
+        public bool GlamourerAvailable { get; set; } = true;
+
+        public PoseFile? Pose(int objectIndex, out string? problem)
+        {
+            Poses.Add(objectIndex);
+            problem = null;
+            return new PoseFile("Instant", ImmutableDictionary.CreateRange(StringComparer.Ordinal, new Dictionary<string, MotionTransform>
+            {
+                ["j_kosi"] = new(new Vector3(0.1f, 0.2f, 0), Quaternion.Identity, Vector3.One),
+            }));
+        }
+
+        public CharaFile? Look(int objectIndex, out string? problem)
+        {
+            Looks.Add(objectIndex);
+            problem = null;
+            // As the .chara export reads it: its nickname the list's name, which may be a game name.
+            return CharaFiles.Read(Encoding.UTF8.GetBytes($"{{\"Race\":\"Hyur\",\"Gender\":\"Feminine\",\"Tribe\":\"Midlander\",\"ModelType\":0,\"Nickname\":\"{YourName}\"}}"), out _);
+        }
+
+        public LinkIdentity? Identity(ActorId actor) => Identities.TryGetValue(actor.ObjectIndex, out var identity) ? identity : null;
+
+        public (LinkOutcome Outcome, string? State) Glamourer(int objectIndex)
+        {
+            Glamourers.Add(objectIndex);
+            return (Outcome, Outcome.Status == LinkStatus.Done ? "AAEC" : null);
+        }
+
+        public long? FileSize(string path) => Sizes.TryGetValue(path, out var size) ? size : null;
+    }
+
+    private static Reads Fake()
+    {
+        var reads = new Reads();
+        reads.Identities[201] = new LinkIdentity(YourName, true);
+        reads.Identities[202] = new LinkIdentity("Pose One", false);
+        reads.Identities[203] = new LinkIdentity(YourName, true);
+        reads.Identities[204] = new LinkIdentity("Pose Three", false);
+        return reads;
+    }
+
+    private static SpawnView Spawn(ActorId id, string name, bool settled = true) =>
+        new(new SpawnedActor(1, (ushort)id.ObjectIndex, id.Address), name, 201, settled ? SpawnStage.Ready : SpawnStage.Drawing, settled, null, [], false, false);
+
+    private static ActorPlace Place(Vector3 grounded, float yaw) => new(grounded + Lift, Lift, yaw);
+
+    private static readonly CameraView View = new(new Vector2(0.5f, -0.2f), Vector2.Zero, 3, 0, 0);
+
+    private static CameraSetup Setup(ActorId? orbit, Vector3? at = null) => new(new Vector3(0, 0.1f, 0), at, true, false, true, false, orbit);
+
+    private static readonly Vector3 PropAt = new(101, -3, 79), LightAt = new(99, -1, 78), FlyAt = new(103, -1.5f, 76);
+
+    private static SceneCaptureInput Input(params CaptureActor[] actors) => new(132, 2, actors.Length > 0 ? actors : Actors(),
+        [new PropView(1, "Sword", new PropModel(201, 5, 1), 3, 0, new ActorTransform(PropAt, Quaternion.Identity, Vector3.One), false, 0x9000, false)],
+        [
+            new CaptureLight("Light 1", new LightRead(LightDefaults.For((uint)LightShapeId.PointLight)!.Value with { Position = LightAt }, 0, true), true),
+            new CaptureLight("Light 2", null, false),
+        ],
+        [
+            new CaptureCamera(CameraList.DefaultName, CameraKind.Default, Setup(null), View, default, false),
+            new CaptureCamera("Close", CameraKind.Game, Setup(OneId, SpawnAt), View, default, true),
+            new CaptureCamera("Other's", CameraKind.Game, Setup(OtherId), View, default, false),
+            new CaptureCamera("Fly", CameraKind.Free, Setup(null), View, new FreeState(new FreePose(FlyAt, 1.2f, -0.3f), 2, true, true), false),
+            new CaptureCamera("Unread", CameraKind.Game, null, null, default, false),
+        ],
+        new EnvironmentRecord(new EnvironmentTime(600, 3), 2, [], true));
+
+    /// <summary>Tracked in a list order with You third, to check You is saved first.</summary>
+    private static CaptureActor[] Actors() =>
+    [
+        new(OtherId, ActorKind.NotOurs, OtherName, null, Place(TwoAt, 0), null, false),
+        new(OneId, ActorKind.Ours, "Pose One", null, Place(SpawnAt, -2), null, false, Spawn(OneId, "Pose One") with
+        {
+            CollectionLink = Collection, DesignLink = Design, Mcdf = new McdfOnSpawn(McdfPath, Guid.NewGuid(), "folder"), Companions = new CompanionsOut(0, 12, 0),
+        }),
+        new(YouId, ActorKind.Yours, YourName, null, Place(YouAt, YourYaw), null, false),
+        // Renamed to your game name, which no file may hold; its profile copied from its source has no id.
+        new(TwoId, ActorKind.Ours, "Pose Two", " wol light ", Place(TwoAt, 1), null, true, Spawn(TwoId, "Pose Two") with { CustomizePlus = true }),
+        new(ThreeId, ActorKind.Ours, "Pose Three", "Hero", Place(TwoAt, 0), null, false, Spawn(ThreeId, "Pose Three") with { CollectionLink = Collection, Parented = true }),
+        new(PetId, ActorKind.OursCompanion, "Carbuncle", null, Place(TwoAt, 0), null, false),
+        new(DrawingId, ActorKind.Ours, "Pose Five", null, Place(TwoAt, 0), null, false, Spawn(DrawingId, "Pose Five", settled: false)),
+        new(UndrawnId, ActorKind.Ours, "Pose Six", null, null, null, false, Spawn(UndrawnId, "Pose Six")),
+    ];
+
+    private static SceneCaptured Capture(SceneCaptureInput input, Reads reads) => SceneCapture.Capture(input, reads, new DateTime(2026, 12, 5, 10, 30, 0, DateTimeKind.Utc));
+
+    private static bool Near(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < Tolerance;
+
+    private static bool SameAngle(float a, float b) => MathF.Abs(CameraMaths.Wrap(a - b)) < Tolerance;
+
+    private static bool Has(SceneCaptured captured, string part) => captured.LeftOut.Any(item => item.Contains(part, StringComparison.Ordinal));
+
+    static void TakenAndLeftOut()
+    {
+        var reads = Fake();
+        var captured = Capture(Input(), reads);
+        Assertions.Check(captured.Scene is { } scene && captured.Problem == null && scene.Actors.Count == 4 && scene.Actors[0].You && scene.Actors.Count(actor => actor.You) == 1,
+            $"capture: You and three spawns are taken, You first though the list had it third ({captured.Problem})");
+        Assertions.Check(reads.Poses.Order().SequenceEqual([201, 202, 203, 204]) && reads.Looks.Order().SequenceEqual([201, 202, 203, 204]),
+            $"capture: poses and looks are read off the taken actors only ({string.Join(",", reads.Poses)})");
+        Assertions.Check(Has(captured, "Object 206 was left out: it isn't Instant Pose's") && Has(captured, "Object 207 was left out: it is still being drawn") &&
+                         Has(captured, "Object 208 was left out: it isn't drawn"),
+            $"capture: another plugin's actor, a spawn still drawing and one not drawn are listed with why ({string.Join(" / ", captured.LeftOut)})");
+        Assertions.Check(!captured.LeftOut.Any(item => item.Contains("205", StringComparison.Ordinal)), "capture: a spawn's companion goes with its spawn, not listed as left out");
+        Assertions.Check(captured.Scene!.Actors[0] is { Links: null, Companion: null, Pose: not null, Look: not null } && captured.Scene.Actors[2].Hidden && !captured.Scene.Actors[1].Hidden,
+            "capture: You has no links or companion; pose, look and hidden are kept");
+    }
+
+    static void LinksTaken()
+    {
+        var reads = Fake();
+        var scene = Capture(Input(), reads);
+        var one = scene.Scene!.Actors[1];
+        Assertions.Check(one.Links is { } links && links.Collection == Collection && links.Design == Design && links.Profile == null && links.Glamourer == "AAEC" &&
+                         links.Mcdf == new SceneMcdf("char.mcdf", 4096) && one.Companion == new CompanionPick(CompanionKind.Mount, 12),
+            "links: a spawn's collection and design by id and name, its Glamourer state, its MCDF by file name and size, and its mount");
+        Assertions.Check(scene.Scene.Actors[2].Links == null && Has(scene, "Customize+ profile, copied from its source, has no id"),
+            "links: a clone's copied Customize+ profile, with no id, isn't kept and is listed");
+        Assertions.Check(scene.Scene.Actors[3].Links == null && Has(scene, "Penumbra ties it to another object's identity"),
+            "links: a spawn Penumbra ties to another object keeps its look only, listed");
+
+        var gone = Fake();
+        gone.Sizes.Clear();
+        var withoutFile = Capture(Input(), gone);
+        Assertions.Check(withoutFile.Scene!.Actors[1].Links is { Mcdf: null, Collection: not null } && Has(withoutFile, "MCDF file is gone or empty"),
+            "links: an MCDF whose file is gone isn't named, the other links stay");
+
+        var actors = Actors();
+        actors[1] = actors[1] with { Spawn = actors[1].Spawn! with { Mcdf = new McdfOnSpawn(@"D:\Mods\Wol Light 2026.mcdf", Guid.NewGuid(), "f"),
+            CollectionLink = Collection with { Name = "wol light's mods" } } };
+        var named = Fake();
+        named.Sizes[@"D:\Mods\Wol Light 2026.mcdf"] = 10;
+        var scrubbed = Capture(Input(actors), named);
+        Assertions.Check(scrubbed.Scene!.Actors[1].Links is { Mcdf: null, Collection: { } kept } && kept.Id == Collection.Id && kept.Name == "Collection" &&
+                         Has(scrubbed, "MCDF file's name holds a character's name") && Has(scrubbed, "collection's name holds a character's name"),
+            "links: an MCDF or link name holding a game name: the MCDF left out, the link kept by its id with a plain name");
+
+        var none = Actors();
+        none[1] = none[1] with { Spawn = none[1].Spawn! with { CollectionLink = new PartnerLink(Guid.Empty, "None") } };
+        var withNone = Capture(Input(none), Fake());
+        Assertions.Check(withNone.Scene!.Actors.Count == 4 && withNone.Scene.Actors[1].Links is { Collection: null, Design: not null } && Has(withNone, "its collection wasn't kept"),
+            "links: a collection with no id (Penumbra's None) is left out and listed; the spawn and its other links stay");
+    }
+
+    static void GlamourerRule()
+    {
+        var reads = Fake();
+        var captured = Capture(Input(), reads);
+        Assertions.Check(reads.Glamourers.SequenceEqual([202]),
+            $"glamourer: read once, off the spawn tied to its own name; never off 201, a spawn tied to you, a parented one or one left out ({string.Join(",", reads.Glamourers)})");
+        Assertions.Check(Has(captured, "Glamourer state wasn't read: Glamourer doesn't tie it to its own name"), "glamourer: a spawn tied to another player is listed, its look kept");
+
+        foreach (var (identity, what) in new (LinkIdentity?, string)[]
+                 {
+                     (new LinkIdentity("Pose One", true), "tied to you"), (null, "with no identity"), (new LinkIdentity("Pose Two", false), "tied to another spawn's name"),
+                 })
+        {
+            var other = Fake();
+            other.Identities[202] = identity;
+            var result = Capture(Input(), other);
+            Assertions.Check(other.Glamourers.Count == 0 && result.Scene!.Actors[1].Links is { Glamourer: null, Collection: not null },
+                $"glamourer: not read off our spawn {what}; its other links stay");
+        }
+        var off = Fake();
+        off.GlamourerAvailable = false;
+        Capture(Input(), off);
+        Assertions.Check(off.Glamourers.Count == 0, "glamourer: not read at all without Glamourer");
+        var locked = Fake();
+        locked.Outcome = new LinkOutcome(LinkStatus.Locked);
+        var lockedScene = Capture(Input(), locked);
+        Assertions.Check(lockedScene.Scene!.Actors[1].Links!.Glamourer == null && Has(lockedScene, "another plugin locks it"), "glamourer: a locked state isn't kept, listed");
+
+        var you = Actors()[2];
+        var ownName = new LinkIdentity("Pose One", false);
+        Assertions.Check(!SceneCapture.ReadsGlamourer(you with { Spawn = Spawn(YouId, "Pose One") }, ownName) &&
+                         !SceneCapture.ReadsGlamourer(you with { Kind = ActorKind.Ours, Spawn = Spawn(YouId, "Pose One") }, ownName),
+            "glamourer: never off object 201, whatever it is marked");
+        var one = Actors()[1];
+        Assertions.Check(SceneCapture.ReadsGlamourer(one, new LinkIdentity("pose one", false)) && !SceneCapture.ReadsGlamourer(one with { Spawn = one.Spawn! with { Settled = false } }, ownName) &&
+                         !SceneCapture.ReadsGlamourer(one with { Spawn = one.Spawn! with { Parented = true } }, ownName) &&
+                         !SceneCapture.ReadsGlamourer(one with { Kind = ActorKind.NotOurs }, ownName),
+            "glamourer: the rule holds a settled, unparented spawn of ours tied to its own name (case ignored), and nothing else");
+    }
+
+    static void Names()
+    {
+        var captured = Capture(Input(), Fake());
+        var scene = captured.Scene!;
+        Assertions.Check(scene.Actors.Select(actor => actor.Name).SequenceEqual(["Actor 1", "Actor 2", "Actor 3", "Hero"]),
+            $"names: in scene order, You is Actor 1; a rename is kept unless it is any tracked actor's game name ({string.Join(", ", scene.Actors.Select(actor => actor.Name))})");
+        Assertions.Check(scene.Actors.All(actor => actor.Look?.Nickname == actor.Name), "names: each look's nickname is the saved name");
+        var text = Encoding.UTF8.GetString(SceneRecords.Write(scene, out var problem) ?? []);
+        Assertions.Check(problem == null && text.Length > 0 && new[] { YourName, OtherName, "Pose One", "Pose Two", "Carbuncle", "Someone", "Desktop" }
+                             .All(name => !text.Contains(name, StringComparison.OrdinalIgnoreCase)),
+            $"names: no game name and no path anywhere in the file's bytes ({problem})");
+    }
+
+    static void OriginAndFrame()
+    {
+        var scene = Capture(Input(), Fake()).Scene!;
+        Assertions.Check(Near(scene.Origin.Position, YouAt) && scene.Origin.Yaw == YourYaw, "origin: 201's drawn spot less its draw offset's height, and its yaw");
+        Assertions.Check(Near(scene.Actors[0].Spot, Vector3.Zero) && SameAngle(scene.Actors[0].Yaw, 0), "frame: You stands at the origin, facing yaw 0");
+        var back = ScenePlacement.OutOf(scene.Origin);
+        Assertions.Check(Near(back.Point(scene.Actors[1].Spot), SpawnAt) && SameAngle(back.Facing(scene.Actors[1].Yaw), -2),
+            "frame: a spawn's grounded spot and yaw, placed back where saved, are the world's");
+        Assertions.Check(!Near(scene.Actors[1].Spot, SpawnAt - YouAt), "frame: spots turn with your yaw, not only move by your spot");
+        Assertions.Check(Near(back.Point(scene.Props[0].Prop.Transform.Position), PropAt) && Near(back.Point(scene.Lights[0].Light.Values.Position), LightAt) &&
+                         Near(back.Point(scene.Cameras.Single(camera => camera.Camera.Kind == CameraKind.Free).Camera.Free!.Value.Pose.Position), FlyAt) &&
+                         Near(back.Point(scene.Cameras[0].Camera.Setup.Fixed!.Value), SpawnAt),
+            "frame: a prop, a light, a free camera and a fixed camera position are in the same frame");
+
+        var edited = Actors();
+        var original = new ActorTransform(YouAt + Lift, ScenePlacement.Turn(YourYaw), Vector3.One);
+        var moved = new ActorTransform(new Vector3(110, -3, 70), Quaternion.Identity, new Vector3(1.2f));
+        edited[2] = edited[2] with { Place = new ActorPlace(moved.Position, Lift, YourYaw), Model = new ModelPose(original, moved) };
+        var withEdit = Capture(Input(edited), Fake()).Scene!;
+        var placed = ScenePlacement.OutOf(withEdit.Origin);
+        Assertions.Check(Near(withEdit.Origin.Position, YouAt) && withEdit.Actors[0].Model is { } model && Near(placed.Point(model.Value.Position), moved.Position) &&
+                         Near(placed.Point(model.Original.Position), original.Position) && model.Value.Scale == moved.Scale,
+            "origin: with a model edit on 201 the origin is its original (the game's spot), and the edit is saved in the frame");
+
+        var turned = Actors();
+        turned[2] = turned[2] with { Place = Place(YouAt, 3.1f) };
+        turned[1] = turned[1] with { Place = Place(SpawnAt, -3.1f) };
+        var wrapped = Capture(Input(turned), Fake()).Scene!;
+        Assertions.Check(wrapped.Actors.All(actor => MathF.Abs(actor.Yaw) <= MathF.PI) && SameAngle(wrapped.Actors[1].Yaw, -6.2f), "frame: yaws are wrapped to -pi to pi");
+    }
+
+    static void OtherParts()
+    {
+        var captured = Capture(Input(), Fake());
+        var scene = captured.Scene!;
+        Assertions.Check(scene.Cameras.Count == 3 && scene.Cameras.All(camera => camera.Camera.Anchor == CameraAnchor.None && camera.Camera.Orbit == null) &&
+                         scene.Cameras.Count(camera => camera.Current) == 1 && scene.Cameras[0].Current,
+            "cameras: the default camera is skipped, the rest kept with no anchor and no orbit by name, the current one marked");
+        Assertions.Check(scene.Cameras[0].Orbit == scene.Actors[1].Id && scene.Cameras[1].Orbit == null && Has(captured, "Camera 'Other's' orbits object 206") &&
+                         Has(captured, "Camera 'Unread' was left out"),
+            "cameras: an orbit becomes the saved actor's id, one on an actor left out is dropped and listed, one unread is left out");
+        Assertions.Check(scene.Lights.Count == 1 && !scene.Lights[0].Light.Visible && scene.Lights[0].Light.Anchor == CameraAnchor.None && Has(captured, "Light 2 was left out"),
+            "lights: kept off when turned off, anchor none; one the game no longer holds is listed");
+        Assertions.Check(scene.Props.Count == 1 && scene.Props[0].Prop.Label == "Sword" && scene.Environment is { Weather: 2 } && scene.Territory == 132 && scene.Map == 2 &&
+                         scene.Folders.Count == 0 && scene.Image == null,
+            "parts: the prop, the environment, the territory and map; no folders yet, no picture");
+        var empty = Capture(Input() with { Environment = new EnvironmentRecord(null, null, [], false) }, Fake());
+        var bad = Capture(Input() with { Environment = new EnvironmentRecord(new EnvironmentTime(1440, 1), null, [], false) }, Fake());
+        Assertions.Check(empty.Scene!.Environment == null && bad.Scene!.Environment == null && Has(bad, "The environment was left out"),
+            "environment: none when nothing is held; one its check refuses is listed");
+        Assertions.Check(captured.Summary == "4 actors, 1 prop, 1 light, 3 cameras, the environment", $"summary: {captured.Summary}");
+    }
+
+    static void Refusals()
+    {
+        var actors = Actors();
+        var noYou = Capture(Input(actors.Where(actor => actor.Kind != ActorKind.Yours).ToArray()), Fake());
+        Assertions.Check(noYou.Scene == null && noYou.Problem == SceneCapture.NoYou, "refused: no capture without 201 tracked, never a zero origin");
+        actors[2] = actors[2] with { Place = null };
+        var undrawn = Capture(Input(actors), Fake());
+        Assertions.Check(undrawn.Scene == null && undrawn.Problem == SceneCapture.YouNotDrawn, "refused: no capture while 201 isn't drawn");
+        var nan = Actors();
+        nan[1] = nan[1] with { Place = new ActorPlace(new Vector3(float.NaN), Lift, 0) };
+        var partial = Capture(Input(nan), Fake());
+        Assertions.Check(partial.Scene is { Actors.Count: 3 } && partial.Scene.Cameras[0].Orbit == null && Has(partial, "(object 202) was left out"),
+            "left out: an actor its check refuses goes, with the camera orbit on it; the rest is captured");
+    }
+
+    static void SavePathRule()
+    {
+        var temp = Path.GetTempPath();
+        Assertions.Check(SceneFiles.TestPathProblem(Path.Combine(temp, "p82", "Scene.ipscene"), temp) == null, "save path: a .ipscene under the temp folder is taken");
+        Assertions.Check(SceneFiles.TestPathProblem(Path.Combine(temp, "Scene.pose"), temp) != null && SceneFiles.TestPathProblem(Path.Combine(temp, "Scene"), temp) != null,
+            "save path: another extension, or none, is refused");
+        Assertions.Check(SceneFiles.TestPathProblem(@"C:\Windows\Scene.ipscene", temp) != null && SceneFiles.TestPathProblem(Path.Combine(temp, "..", "Scene.ipscene"), temp) != null &&
+                         SceneFiles.TestPathProblem("", temp) != null,
+            "save path: outside the temp folder, climbing out of it, or no path, is refused");
+    }
+
+    static void AtomicWrite()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"ip-scene-tests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var scene = Capture(Input(), Fake()).Scene!;
+            var path = Path.Combine(folder, "Scene.ipscene");
+            var problem = SceneFiles.Save(path, scene, out var bytes);
+            var read = File.Exists(path) ? SceneRecords.Read(File.ReadAllBytes(path)) : null;
+            Assertions.Check(problem == null && read?.Scene is { Actors.Count: 4 } && read.LeftOut.Count == 0 && bytes == new FileInfo(path).Length,
+                $"write: the scene is written whole and reads back with nothing left out ({problem})");
+
+            var kept = Path.Combine(folder, "Kept.ipscene");
+            File.WriteAllText(kept, "old");
+            var refused = SceneFiles.Save(kept, scene with { Origin = new SceneOrigin(Vector3.Zero, 4) }, out var none);
+            Assertions.Check(refused != null && none == 0 && File.ReadAllText(kept) == "old", $"write: a scene that can't be written leaves the old file as it was ({refused})");
+            string? blocked;
+            // Held open without delete sharing: a write in place would go through, a move over it can't.
+            using (new FileStream(kept, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                blocked = SceneFiles.Save(kept, scene, out _);
+            Assertions.Check(blocked != null && File.ReadAllText(kept) == "old",
+                $"write: the scene goes to a temp file moved over the target, never written in place: a target that can't be replaced keeps its old bytes ({blocked})");
+            Assertions.Check(SceneFiles.Save(Path.Combine(folder, "CON.ipscene"), scene, out _) != null, "write: a name Windows keeps is refused");
+            Assertions.Check(SceneFiles.Save(Path.Combine(folder, "missing", "Scene.ipscene"), scene, out _) is { } missing && missing.StartsWith("The scene can't be saved", StringComparison.Ordinal),
+                "write: a missing folder is a refusal, not a throw");
+            Assertions.Check(Directory.GetFiles(folder, "*.tmp").Length == 0 && Directory.GetFiles(folder).Length == 2, "write: no temp file is left behind");
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+}

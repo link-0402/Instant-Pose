@@ -242,11 +242,15 @@ internal interface ISpawnProfiles
 /// ornament can be set on it; Companions: what it had out at the last frame step or change; CompanionPending: one set up and waiting to draw.
 /// World: the actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor. Design and Profile: the Appearance
 /// tab's last pick on it (<see cref="ActorSpawns.SetDesign"/>, <see cref="ActorSpawns.SetProfile"/>), by name; null for none. Mcdf: the MCDF
-/// file on it now with its temporary collection and folder (<see cref="ActorSpawns.ApplyMcdf"/>); null for none.
+/// file on it now with its temporary collection and folder (<see cref="ActorSpawns.ApplyMcdf"/>); null for none. CollectionLink, DesignLink and
+/// ProfileLink: the collection in effect, the design and the profile by id and name, as a scene keeps them (P8.2): the Appearance tab's pick,
+/// else the preset's; null when none is known by id (a clone's copied Glamourer state and Customize+ profile have none). Parented: Penumbra
+/// ties the spawn to another object's identity, so no plugin call goes to it.
 /// </summary>
 internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceIndex, SpawnStage Stage, bool Settled, string? Collection, IReadOnlyList<string> Notes,
     bool Glamourer, bool CustomizePlus, Guid? Preset = null, bool CompanionSlot = false, CompanionsOut Companions = default, CompanionPick? CompanionPending = null,
-    WorldActor? World = null, string? Design = null, string? Profile = null, McdfOnSpawn? Mcdf = null);
+    WorldActor? World = null, string? Design = null, string? Profile = null, McdfOnSpawn? Mcdf = null, PartnerLink? CollectionLink = null, PartnerLink? DesignLink = null,
+    PartnerLink? ProfileLink = null, bool Parented = false);
 
 /// <summary>
 /// The actors Instant Pose spawned and their frame steps, after Instant Edit's <c>PartnerService</c>: a clone of any tracked GPose actor,
@@ -338,7 +342,8 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         public Guid? Previous;
         // The collection changed at the spawn, so the draw waits for Penumbra.
         public bool Changed;
-        public string? Collection;
+        // The collection in effect, by id and name.
+        public PartnerLink? Collection;
         // Penumbra ties the spawn to another object's identity (or couldn't say), which Glamourer and Customize+ follow too: no look call.
         public bool Parented;
         // The source's Glamourer state (a preset's design) and Customize+ profile (a preset's, read by its id), read at the spawn and
@@ -348,9 +353,11 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         public string? Profile;
         // The state was applied, so the delete drops it; the temporary profile on the spawn, removed at the delete.
         public bool Looked;
+        // Glamourer was asked for its state (a scene capture), which makes one for a name without: the delete drops it as for Looked.
+        public bool StateRead;
         public Guid? Temporary;
-        // The Appearance tab's picks (P7.8), by name; the Glamourer state and the profile it had before the first pick, for its "back to before".
-        public string? PickedDesign, PickedProfile;
+        // The Appearance tab's picks (P7.8), by id and name; the Glamourer state and the profile it had before the first pick, for its "back to before".
+        public PartnerLink? PickedDesign, PickedProfile;
         public bool DesignKept, ProfileKept;
         public string? DesignBefore, ProfileBefore;
         // The MCDF file on it (P7.9): its temporary collection, removed by id, and its extraction folder.
@@ -575,7 +582,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 return (false, $"Penumbra couldn't set the collection \"{link.Name}\" ({Describe(outcome)}).");
             assignments.Own(spawn.Name, link.Id, spawn.Previous);
             spawn.Assigned = true;
-            spawn.Collection = link.Name;
+            spawn.Collection = link;
             return (true, null);
         }
         if (!spawn.Assigned)
@@ -585,7 +592,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return (false, $"Penumbra couldn't take the collection assignment back ({Describe(restored)}).");
         assignments.Forget(spawn.Name);
         spawn.Assigned = false;
-        spawn.Collection = collections.Current(objectIndex)?.Name;
+        spawn.Collection = Link(collections.Current(objectIndex));
         return (true, null);
     }
 
@@ -626,7 +633,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         spawn.Grounded = false;
         spawn.Frames = 0;
         spawn.Looked = true;
-        spawn.PickedDesign = design?.Name;
+        spawn.PickedDesign = design;
         if (design == null)
             spawn.DesignKept = false;
         return null;
@@ -677,7 +684,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (old is { } before && before != spawn.Temporary &&
             profiles.Remove(before) is { Status: not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded) } removed)
             warn?.Invoke($"Spawn {spawn.Name}: Customize+ couldn't remove its temporary profile ({Describe(removed, "Customize+")}).");
-        spawn.PickedProfile = profile?.Name;
+        spawn.PickedProfile = profile;
         if (profile == null)
             spawn.ProfileKept = false;
         return null;
@@ -1077,7 +1084,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             {
                 if (spawn.Assigned)
                     PutBackNow(spawn);
-                spawn.Collection = spawn.Assigned ? current?.Name : collections.Current(index)?.Name;
+                spawn.Collection = Link(spawn.Assigned ? current : collections.Current(index));
                 return;
             }
             target = (link.Id, link.Name);
@@ -1087,25 +1094,25 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         else
         {
             Note(spawn, "Penumbra couldn't read the source's collection; the actor keeps its own.");
-            spawn.Collection = current?.Name;
+            spawn.Collection = Link(current);
             return;
         }
         if (current?.Id == target.Id)
         {
-            spawn.Collection = target.Name;
+            spawn.Collection = new PartnerLink(target.Id, target.Name);
             return;
         }
         var outcome = collections.Assign(index, target.Id, true, true);
         if (outcome.Status != AssignStatus.Applied)
         {
             Note(spawn, $"Penumbra couldn't set the collection \"{target.Name}\" ({Describe(outcome)}); the actor keeps its own.");
-            spawn.Collection = current?.Name;
+            spawn.Collection = Link(current);
             return;
         }
         assignments.Own(spawn.Name, target.Id, previous);
         spawn.Assigned = true;
         spawn.Changed = true;
-        spawn.Collection = target.Name;
+        spawn.Collection = new PartnerLink(target.Id, target.Name);
     }
 
     /// <summary>
@@ -1218,7 +1225,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 warn?.Invoke($"Spawn {spawn.Name}: the profile removal failed: {e.GetType().Name}: {e.Message}");
             }
         }
-        if (spawn.Looked)
+        if (spawn.Looked || spawn.StateRead)
         {
             try
             {
@@ -1278,6 +1285,13 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
 
     private Spawn? Find(int objectIndex) => spawns.FirstOrDefault(spawn => spawn.Actor.ObjectIndex == objectIndex);
 
+    /// <summary>Notes that Glamourer was asked for the spawn's state (a scene capture made one if it had none), so its delete drops that state.</summary>
+    public void GlamourerStateRead(int objectIndex)
+    {
+        if (Find(objectIndex) is { } spawn)
+            spawn.StateRead = true;
+    }
+
     private void Note(Spawn spawn, string text)
     {
         spawn.Notes.Add(text);
@@ -1302,8 +1316,11 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     private static string GuardOff(string guard) =>
         $"Spawning is off: the HeightScaleUpdate guard hook isn't installed ({guard}), and a spawn in water could crash the game.";
 
+    private static PartnerLink? Link(CollectionInfo? info) => info is { } now ? new PartnerLink(now.Id, now.Name) : null;
+
+    // The design and profile a scene keeps (P8.2): the Appearance tab's pick, else the preset's while its design or temporary profile stands.
     private static SpawnView View(Spawn spawn) =>
-        new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false }, spawn.Collection, [.. spawn.Notes],
-            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.Reserved, spawn.Out, spawn.Wanted, spawn.World, spawn.PickedDesign, spawn.PickedProfile,
-            spawn.Mcdf);
+        new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false }, spawn.Collection?.Name, [.. spawn.Notes],
+            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.Reserved, spawn.Out, spawn.Wanted, spawn.World, spawn.PickedDesign?.Name, spawn.PickedProfile?.Name,
+            spawn.Mcdf, spawn.Collection, spawn.PickedDesign ?? spawn.Design, spawn.PickedProfile ?? (spawn.Temporary != null ? spawn.Preset?.Profile : null), spawn.Parented);
 }

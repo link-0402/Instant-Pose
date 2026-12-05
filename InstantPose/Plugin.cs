@@ -51,6 +51,7 @@ public sealed class Plugin : IDalamudPlugin
     private FreeCameraKeys? freeKeys;
     private CutsceneKeys? cutsceneKeys;
     private ReferenceImageWindows? references;
+    private SceneSaver? scene;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
@@ -106,6 +107,7 @@ public sealed class Plugin : IDalamudPlugin
         bridgeTools?.Dispose();
         StopActorRemoved();
         StopReferences();
+        StopScene();
         if (cutsceneKeys != null)
             framework.Update -= cutsceneKeys.Tick;
         if (freeKeys != null)
@@ -168,6 +170,10 @@ public sealed class Plugin : IDalamudPlugin
             gpose.StateChanged += references.Images.GPoseChanged;
             framework.Update += references.Tick;
             posingWindow.References = references;
+            scene = new SceneSaver(session, import, roster, posingWindow.Charas!);
+            framework.Update += scene.Tick;
+            session.Tracker.ActorRemoved += scene.ActorRemoved;
+            posingWindow.Scene = scene;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
@@ -196,10 +202,12 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Charas = null;
             posingWindow.Mcdf = null;
             posingWindow.References = null;
+            posingWindow.Scene = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             StopActorRemoved();
             StopReferences();
+            StopScene();
             if (cutsceneKeys != null)
                 framework.Update -= cutsceneKeys.Tick;
             cutsceneKeys = null;
@@ -247,6 +255,18 @@ public sealed class Plugin : IDalamudPlugin
             session.GPose.StateChanged -= references.Images.GPoseChanged;
         references.Dispose();
         references = null;
+    }
+
+    /// <summary>Save scene's tick and actor handler let go, and its watches taken off.</summary>
+    private void StopScene()
+    {
+        if (scene == null)
+            return;
+        framework.Update -= scene.Tick;
+        if (session != null)
+            session.Tracker.ActorRemoved -= scene.ActorRemoved;
+        scene.Dispose();
+        scene = null;
     }
 
     /// <summary>The windows and the reference images, not drawn while a cutscene plays with its hide setting on, so every way it ends shows them again.</summary>

@@ -84,6 +84,7 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_lights"] = LightsTool,
             ["instantpose_look"] = LookTool,
             ["instantpose_refs"] = RefsTool,
+            ["instantpose_scene"] = SceneTool,
         };
 
         invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
@@ -371,7 +372,12 @@ internal sealed partial class BridgeTools : IDisposable
               "zoom": { "type": "number", "description": "refs_set: 0.1 to 5." },
               "opacity": { "type": "number", "description": "refs_set: 0.1 to 1." },
               "rotation": { "type": "number", "description": "refs_set: degrees, clockwise on screen, wrapped into 0 to 360." },
-              "locked": { "type": "boolean", "description": "refs_set: click-through and unmovable (true) or not." } } } }
+              "locked": { "type": "boolean", "description": "refs_set: click-through and unmovable (true) or not." } } } },
+          { "name": "instantpose_scene",
+            "description": "Scene capture and save (P8.2, the World tab's Save scene). capture (read-only, default): reads the live session as Save scene does (your GPose character 201 as You and Instant Pose's settled spawns; props, lights, cameras but the default one, the environment when it holds anything; positions in the frame of 201's grounded spot and yaw), waiting up to 30 frames for the saved actors' pose copies, and writes nothing to the game, a plugin or a file. Glamourer's state is read only off a settled spawn of ours that Glamourer ties to its own Pose name, never off 201 or another actor. Replies: captured, problem (why nothing was captured: 201 not tracked or not drawn), summary, territory, map, actors (name as saved: the rename, else Actor N, never a game name; you, spot and yaw in the frame, model, pose bone count, look, hidden, companion, links with collection, design and profile names, glamourer present, mcdf name and size), props, lights, cameras, environment, leftOut (each part left out with why: other plugins' and the game's actors, spawns still drawing, parts a check refuses, links not kept) and bytes (the scene JSON's size). save (path): the same capture, written to path, which must be a .ipscene under the system temp folder; written whole (a temp file moved over it) only once the bytes read back with nothing left out; replies as capture with path, bytes and readBack (problem, leftOut, actors).",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["capture", "save"], "description": "Default capture." },
+              "path": { "type": "string", "description": "save: the .ipscene file's full path, under the system temp folder only." } } } }
         ]
         """;
 
@@ -429,7 +435,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_world:get", "instantpose_world:env_record", "instantpose_lights:get", "instantpose_lights:probe", "instantpose_lights:world",
         "instantpose_lights:preset_list", "instantpose_lights:record", "instantpose_look:get", "instantpose_look:probe", "instantpose_look:override",
         "instantpose_look:extended_get", "instantpose_look:shader_get", "instantpose_look:npc_list", "instantpose_look:chara_read", "instantpose_look:links_get",
-        "instantpose_look:mcdf_read", "instantpose_refs:refs_list",
+        "instantpose_look:mcdf_read", "instantpose_refs:refs_list", "instantpose_scene:capture",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>

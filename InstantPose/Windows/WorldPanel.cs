@@ -23,7 +23,8 @@ namespace InstantPose.Windows;
 /// (the editing is off until it is on, and on takes the section's values as they are), its fields from <see cref="EnvFields"/> (colours as
 /// colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>) and its release. While a section is off its fields
 /// show the game's values; on, the values it holds. Everything goes back when GPose ends, on a zone change and on logout. The reference images
-/// (P7.10, <see cref="ReferenceImageWindows"/>) open from their section under the copy and paste row and close when GPose ends.
+/// (P7.10, <see cref="ReferenceImageWindows"/>) open from their section under the copy and paste row and close when GPose ends; above them the
+/// Scene section saves the whole scene to a file (P8.2, <see cref="SceneSaver"/>).
 /// </summary>
 internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape)
 {
@@ -36,7 +37,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     private bool weatherIdTyping;
     private string festivalSearch = string.Empty;
 
-    public void Draw(PoseSession session, ReferenceImageWindows? references, FileDialogManager dialogs)
+    public void Draw(PoseSession session, ReferenceImageWindows? references, SceneSaver? scene, FileDialogManager dialogs)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -54,6 +55,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         Ui.HintWrapped("Only your screen changes, never the server or a saved file. Everything here goes back when GPose ends, on a zone change and on logout.");
         if (problem != null)
             Ui.Banner("world-problem", Severity.Warning, problem);
+        scene?.Draw(dialogs);
         references?.DrawSection(dialogs);
         DrawTime(session, locks);
         DrawWeather(session, locks);

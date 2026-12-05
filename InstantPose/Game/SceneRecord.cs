@@ -194,11 +194,11 @@ internal static class SceneRecords
         return null;
     }
 
-    private static string? LightProblem(LightRecord light) =>
+    internal static string? LightProblem(LightRecord light) =>
         light.Anchor != CameraAnchor.None ? "It has an anchor: a scene places its lights by its own origin." : LightRecords.Problem(light);
 
     /// <summary>Why the camera can't be kept in a scene, or null; its orbit is checked against <paramref name="actors"/> when given.</summary>
-    private static string? CameraProblem(SceneCameraEntry camera, HashSet<Guid>? actors)
+    internal static string? CameraProblem(SceneCameraEntry camera, HashSet<Guid>? actors)
     {
         var record = camera.Camera;
         if (record.Kind is not (CameraKind.Game or CameraKind.Free))

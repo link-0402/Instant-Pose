@@ -193,6 +193,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The MCDF file actions of the Appearance tab's File section; null until the posing core starts.</summary>
     public McdfFileActions? Mcdf { get; set; }
 
+    /// <summary>The World tab's Save scene; null until the posing core starts.</summary>
+    public SceneSaver? Scene { get; set; }
+
     /// <summary>The reference images, which the World tab opens; null until the posing core starts.</summary>
     public ReferenceImageWindows? References { get; set; }
 
@@ -342,7 +345,7 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == WorldTab)
         {
             if (ImGui.BeginChild("world", Vector2.Zero))
-                world.Draw(editor.Session, References, dialogs);
+                world.Draw(editor.Session, References, Scene, dialogs);
             ImGui.EndChild();
             return;
         }
