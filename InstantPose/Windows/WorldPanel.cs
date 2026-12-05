@@ -406,7 +406,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
                 }
                 break;
             case EnvFieldKind.Angle:
-                changed = ImGui.SliderFloat(id, ref value[0], field.Min, field.Max, "%.1f°");
+                changed = ImGui.SliderAngle(id, ref value[0], field.Min, field.Max, "%.1f°");
                 break;
             default:
                 changed = ImGui.SliderFloat(id, ref value[0], field.Min, field.Max, "%.3f");

@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace InstantPose.Game;
 
-/// <summary>How an environment field is edited: a slider, an angle in degrees, an RGB or RGBA colour, or a texture by id.</summary>
+/// <summary>How an environment field is edited: a slider, an angle (stored in radians, its range and slider in degrees), an RGB or RGBA colour, or a texture by id.</summary>
 internal enum EnvFieldKind
 {
     Float,
@@ -150,7 +150,7 @@ internal sealed class EnvField
 /// fields and their order are Ktisis's editors' (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0), named as its structs (and
 /// <see cref="EnvLayout"/>) name them; the slider ranges are Brio's (<c>UI/Widgets/World/SkyEditorWidget.cs</c> and
 /// <c>EnvironmentEditorWidget.cs</c>, GPL-3.0) where the two differ, mapped by offset (Brio's fog names differ), except the wind's: its
-/// direction and angle are Ktisis's degrees, and its speed Ktisis's 0 to 1.5 until p6-map open check 5 settles Brio's -30 to 100. The
+/// direction and angle are radians (measured in game 2026-12-05: the game's own direction is -pi, and 0, pi/2, pi turn the drift; Brio and Ktisis store degrees), shown in degrees, and its speed Ktisis's 0 to 1.5 until p6-map open check 5 settles Brio's -30 to 100. The
 /// sky id alone is the sky section (Brio's sky also holds the fog's sun visibility, here the fog's). The unnamed fields Ktisis shows as
 /// "Unknown" stay out (p6-map decision 3): they keep the values the section was switched on with. No game access: the offline tests compile
 /// this file.
@@ -209,8 +209,8 @@ internal static class EnvFields
         EnvField.Color4(WorldParts.Stars, "moonColor", "Moon colour", "The moon's colour and alpha.", (ref EnvLayout s) => ref s.Stars.MoonColor),
         EnvField.Float(WorldParts.Stars, "moonBrightness", "Moon brightness", "How bright the moon is.", 0, 1, (ref EnvLayout s) => ref s.Stars.MoonBrightness),
 
-        EnvField.Angle(WorldParts.Wind, "direction", "Direction", "Where the wind blows to, in degrees.", 0, 360, (ref EnvLayout s) => ref s.Wind.Direction),
-        EnvField.Angle(WorldParts.Wind, "angle", "Angle", "The wind's angle, in degrees.", 0, 180, (ref EnvLayout s) => ref s.Wind.Angle),
+        EnvField.Angle(WorldParts.Wind, "direction", "Direction", "Where the wind blows to, in degrees.", -180, 180, (ref EnvLayout s) => ref s.Wind.Direction),
+        EnvField.Angle(WorldParts.Wind, "angle", "Angle", "The wind's tilt from level (0) to straight down (90), in degrees.", 0, 180, (ref EnvLayout s) => ref s.Wind.Angle),
         EnvField.Float(WorldParts.Wind, "speed", "Speed", "How fast the wind blows (p6-map open check 5: Ktisis's range, Brio's runs -30 to 100).", 0, 1.5f, (ref EnvLayout s) => ref s.Wind.Speed),
     ];
 

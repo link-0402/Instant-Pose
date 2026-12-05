@@ -224,6 +224,12 @@ internal static class WorldSectionScenarios
             "fields: the sun's visibility is the fog's, the sky is its id alone");
         Assertions.Check(EnvFields.Find(WorldParts.Fog, "opacity")!.Max == 10 && EnvFields.Find(WorldParts.Fog, "thickness")!.Max == 50 && EnvFields.Find(WorldParts.Wind, "speed")!.Max == 1.5f,
             "fields: Brio's ranges where they differ, the wind speed Ktisis's until open check 5");
+        // Measured in game 2026-12-05: the wind's direction and angle are radians (the game's own direction is -pi); the slider shows degrees.
+        var direction = EnvFields.Find(WorldParts.Wind, "direction")!;
+        var angle = EnvFields.Find(WorldParts.Wind, "angle")!;
+        Assertions.Check(EnvFields.All.Where(field => field.Kind == EnvFieldKind.Angle).Select(field => field.Name).SequenceEqual(["direction", "angle"])
+                         && direction is { Min: -180, Max: 180 } && angle is { Min: 0, Max: 180 },
+            "fields: the wind's angles range in degrees, the direction's taking the game's own -pi (-180)");
     }
 
     static void FieldsWriteOwnBytes()
