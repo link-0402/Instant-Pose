@@ -1,0 +1,436 @@
+using System.Collections.Immutable;
+using System.Numerics;
+using System.Text;
+using System.Text.Json.Nodes;
+using InstantPose.Game;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+
+namespace InstantPose.Tests;
+
+/// <summary>
+/// The scene record (P8.1, p8-map section 4): a scene with every part written and read back to the same bytes, every whole-file refusal and
+/// every part left out with its references cleared, the same refusals on the write side, the frame maths (saved at one spot and yaw, placed at
+/// another, and "where saved" back to the world's values), the name rules (decision 9: a rename, else "Actor N", never the game's name, in the
+/// look's nickname too) and the folders' checks.
+/// </summary>
+internal static class SceneRecordScenarios
+{
+    public static void Run()
+    {
+        Scenarios.Run(RoundTrip);
+        Scenarios.Run(WholeRefusals);
+        Scenarios.Run(PartsLeftOut);
+        Scenarios.Run(WriteRefusals);
+        Scenarios.Run(FrameMaths);
+        Scenarios.Run(NameRules);
+        Scenarios.Run(Folders);
+        Scenarios.Run(PropRecordAlone);
+    }
+
+    private const float Tolerance = 1e-4f;
+
+    private const string GameName = "Wol Light";
+
+    private static readonly Guid You = new("00000000-0000-0000-0000-0000000000a1"), Spawn = new("00000000-0000-0000-0000-0000000000a2"),
+        Spawn2 = new("00000000-0000-0000-0000-0000000000a3"), Prop = new("00000000-0000-0000-0000-0000000000b1"), Light = new("00000000-0000-0000-0000-0000000000c1"),
+        GameCamera = new("00000000-0000-0000-0000-0000000000d1"), FreeCamera = new("00000000-0000-0000-0000-0000000000d2"),
+        Outer = new("00000000-0000-0000-0000-0000000000e1"), Inner = new("00000000-0000-0000-0000-0000000000e2");
+
+    private const float Third = 1f / 3, Tenth = 0.1f;
+
+    private static readonly Quaternion Pitched = Quaternion.Normalize(Quaternion.CreateFromYawPitchRoll(0.4f, 0.9f, -0.3f));
+
+    private static readonly SceneOrigin SavedAt = new(new Vector3(100.5f, -3.25f, 77.125f), 0.75f);
+
+    private static PoseFile Pose() => new("Instant", ImmutableDictionary.CreateRange(StringComparer.Ordinal, new Dictionary<string, MotionTransform>
+    {
+        ["j_kosi"] = new(new Vector3(Third, Tenth, 0), new Quaternion(0, 1, 0, 0), Vector3.One),
+        ["j_sebo_a"] = new(new Vector3(0.5f, 1.25f, -2), new Quaternion(0.5f, 0.5f, 0.5f, 0.5f), new Vector3(1, 1.5f, 1)),
+        // Captured turns are unit only to the float: the pose files normalise them on both write and read.
+        ["j_sebo_b"] = new(new Vector3(-Tenth, 0.75f, Third), Pitched, Vector3.One),
+        ["j_kubi"] = new(Vector3.Zero, Quaternion.Normalize(new Quaternion(0.1f, -0.7f, 0.3f, 0.64f)), Vector3.One),
+    }));
+
+    /// <summary>A look as a capture would read it: its nickname the game's name, which no scene may keep.</summary>
+    private static CharaFile Look() =>
+        CharaFiles.Read(Encoding.UTF8.GetBytes($"{{\"Race\":\"Hyur\",\"Gender\":\"Feminine\",\"Tribe\":\"Midlander\",\"ModelType\":0,\"Nickname\":\"{GameName}\"}}"), out _)!;
+
+    private static string Png() => Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]);
+
+    private static CameraRecord FreeRecord(Vector3 position, float yaw) => new(CameraKind.Free, "Fly", new CameraSetup { Portrait = true },
+        new CameraView(new Vector2(0.5f, -0.2f), Vector2.Zero, 9f, Third, -Tenth), new FreeState(new FreePose(position, yaw, -0.3f), 2f, true, true), null, CameraAnchor.None);
+
+    private static readonly CameraRecord GameRecord = new(CameraKind.Game, "Close",
+        new CameraSetup(new Vector3(0, Tenth, 0), new Vector3(1, 2, Third), true, false, true, false), new CameraView(new Vector2(0.5f, -0.2f), Vector2.Zero, 3, 0, 0),
+        null, null, CameraAnchor.None);
+
+    private static SceneRecord Scene() => new(new DateTime(2026, 12, 5, 10, 30, 15, DateTimeKind.Utc).AddTicks(1234567), 132, 2, SavedAt,
+        [
+            new SceneActor(You, true, SceneNames.Saved(null, GameName, 1), Vector3.Zero, 0,
+                new ModelPose(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.One), new ActorTransform(new Vector3(0.25f, 0, -0.5f), Pitched, new Vector3(1.1f))),
+                Pose(), Look()),
+            new SceneActor(Spawn, false, SceneNames.Saved("Pose Partner", "Pose One", 2), new Vector3(1.5f, 0.02f, Third), -2.5f, null, Pose(), Look(), true,
+                new CompanionPick(CompanionKind.Mount, 12),
+                new SceneLinks(new PartnerLink(new Guid("11111111-2222-3333-4444-555555555555"), "MCPTest"), new PartnerLink(new Guid("21111111-2222-3333-4444-555555555555"), "Red dress"),
+                    null, "AAEC", new SceneMcdf("char.mcdf", 123456789))),
+            new SceneActor(Spawn2, false, "Actor 3", new Vector3(-1, 0, 2), 3.1f, null, null, null),
+        ],
+        [new ScenePropEntry(Prop, new PropRecord("Sword", new PropModel(201, 5, 1), 3, 0, new ActorTransform(new Vector3(Tenth, 1, 2), Pitched, new Vector3(1, 2, 1)), true))],
+        [new SceneLightEntry(Light, new LightRecord("Key", LightDefaults.For((uint)LightShapeId.PointLight)!.Value with { Position = new Vector3(1, 2, 3), Rotation = Pitched }))],
+        [new SceneCameraEntry(GameCamera, GameRecord, Spawn), new SceneCameraEntry(FreeCamera, FreeRecord(new Vector3(-Third, 1.6f, 4), 1.2f), null, true)],
+        new EnvironmentRecord(new EnvironmentTime(600, 3), 2, [], true),
+        [new SceneFolder(Outer, "Group", null, false, [Spawn, Inner, Prop]), new SceneFolder(Inner, "Inner", Outer, true, [Light])],
+        Png());
+
+    private static byte[] Bytes(SceneRecord scene) => SceneRecords.Write(scene, out var problem) ?? throw new InvalidDataException(problem);
+
+    private static bool Bits(float a, float b) => BitConverter.SingleToInt32Bits(a) == BitConverter.SingleToInt32Bits(b);
+
+    private static bool Bits(Vector3 a, Vector3 b) => Bits(a.X, b.X) && Bits(a.Y, b.Y) && Bits(a.Z, b.Z);
+
+    private static bool Bits(Quaternion a, Quaternion b) => Bits(a.X, b.X) && Bits(a.Y, b.Y) && Bits(a.Z, b.Z) && Bits(a.W, b.W);
+
+    private static bool Bits(ActorTransform a, ActorTransform b) => Bits(a.Position, b.Position) && Bits(a.Rotation, b.Rotation) && Bits(a.Scale, b.Scale);
+
+    private static bool Near(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < Tolerance;
+
+    private static bool Near(Quaternion a, Quaternion b) => MathF.Abs(Quaternion.Dot(Quaternion.Normalize(a), Quaternion.Normalize(b))) > 1 - Tolerance;
+
+    private static bool SameAngle(float a, float b) => MathF.Abs(CameraMaths.Wrap(a - b)) < Tolerance;
+
+    /// <summary>The good scene's file with <paramref name="change"/> made to its JSON.</summary>
+    private static byte[] Tampered(Action<JsonObject> change)
+    {
+        var root = JsonNode.Parse(Bytes(Scene()))!.AsObject();
+        change(root);
+        return Encoding.UTF8.GetBytes(root.ToJsonString());
+    }
+
+    private static JsonObject Actor(JsonObject root, int index) => root["Actors"]![index]!.AsObject();
+
+    static void RoundTrip()
+    {
+        var scene = Scene();
+        var bytes = Bytes(scene);
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read.Scene != null && read.Problem == null && read.LeftOut.Count == 0, $"round trip: a scene with every part reads back whole ({read.Problem}{string.Join(" / ", read.LeftOut)})");
+        if (read.Scene is not { } back)
+            return;
+        Assertions.Check(Bytes(back).AsSpan().SequenceEqual(bytes), "round trip: written again, the scene is the same bytes");
+        Assertions.Check(back.Saved == scene.Saved && back.Saved.Kind == DateTimeKind.Utc && back.Territory == 132 && back.Map == 2 &&
+                         Bits(back.Origin.Position, SavedAt.Position) && Bits(back.Origin.Yaw, SavedAt.Yaw),
+            "round trip: the time to the tick (UTC), the territory, the map and the origin to the bit");
+        var you = back.Actors[0];
+        var spawn = back.Actors[1];
+        Assertions.Check(you.You && !spawn.You && you.Name == "Actor 1" && spawn.Name == "Pose Partner" && back.Actors[2].Name == "Actor 3",
+            "round trip: You and the spawns, by their saved names");
+        Assertions.Check(you.Model is { } model && Bits(model.Value, scene.Actors[0].Model!.Value.Value) && Bits(model.Original, scene.Actors[0].Model!.Value.Original) &&
+                         Bits(spawn.Spot, scene.Actors[1].Spot) && Bits(spawn.Yaw, -2.5f) && spawn.Model == null && spawn.Hidden && !you.Hidden,
+            "round trip: spots, yaws and model transforms to the bit, hidden kept");
+        Assertions.Check(spawn.Companion == new CompanionPick(CompanionKind.Mount, 12) && spawn.Links is { } links && links.Collection == scene.Actors[1].Links!.Collection &&
+                         links.Design == scene.Actors[1].Links!.Design && links.Profile == null && links.Glamourer == "AAEC" && links.Mcdf == new SceneMcdf("char.mcdf", 123456789),
+            "round trip: a spawn's companion, links by id and name, Glamourer state and MCDF by name and size");
+        Assertions.Check(you.Pose is { } pose && pose.Bones.Count == 4 && pose.Bones["j_sebo_a"] == Pose().Bones["j_sebo_a"] && pose.ModelDifference == null &&
+                         pose.ModelAbsoluteValues == null && back.Actors[2].Pose == null && back.Actors[2].Look == null,
+            "round trip: the pose's bones exactly, no model transform inside it; an actor without pose or look keeps none");
+        Assertions.Check(you.Look?.Nickname == "Actor 1" && spawn.Look?.Nickname == "Pose Partner" && you.Look.Look.Customize[0] == 1,
+            "round trip: each look's nickname is the actor's saved name, its customize kept");
+        Assertions.Check(!Encoding.UTF8.GetString(bytes).Contains(GameName, StringComparison.OrdinalIgnoreCase),
+            "names: the captured look's game name is nowhere in the file");
+        Assertions.Check(back.Props[0] == scene.Props[0] && back.Lights[0] == scene.Lights[0] && back.Cameras[0] == scene.Cameras[0] && back.Cameras[1] == scene.Cameras[1],
+            "round trip: the prop, the light and both cameras (orbit by actor id, the current one marked) equal");
+        Assertions.Check(back.Environment is { Time: { Minute: 600, Day: 3 }, Weather: 2, WaterFrozen: true } && back.Image == scene.Image,
+            "round trip: the environment and the preview picture");
+        Assertions.Check(back.Folders.Count == 2 && back.Folders[0].Children.SequenceEqual([Spawn, Inner, Prop]) && back.Folders[1] is { Parent: { } parent, Hidden: true } &&
+                         parent == Outer && back.Folders[1].Children.SequenceEqual([Light]),
+            "round trip: the folders, their parents, hidden and children in order");
+        var bom = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(bytes).ToArray();
+        Assertions.Check(SceneRecords.Read(bom).Scene != null, "round trip: a byte order mark is skipped");
+    }
+
+    private static void Refused(byte[] bytes, string what)
+    {
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read.Scene == null && read.Problem != null && read.Problem.StartsWith("The scene can't be read:", StringComparison.Ordinal),
+            $"refused whole: {what} ({read.Problem})");
+    }
+
+    static void WholeRefusals()
+    {
+        var large = new byte[SceneRecords.MaximumBytes + 1];
+        Assertions.Check(SceneRecords.Read(large).Problem?.Contains("larger than 64 MB") == true, "refused whole: a file over 64 MB, by its size before it is parsed");
+        Refused("{\"TypeName\":"u8.ToArray(), "not JSON");
+        Refused("[1,2]"u8.ToArray(), "not an object");
+        var text = Encoding.UTF8.GetString(Bytes(Scene()));
+        Refused(Encoding.UTF8.GetBytes(text.Replace("\"Map\":", "\"Map\":2,\"Map\":")), "a key repeated at the top");
+        Refused(Encoding.UTF8.GetBytes(text.Replace("\"You\":false", "\"You\":false,\"You\":false")), "a key repeated in an actor");
+        Refused(Encoding.UTF8.GetBytes(ReplaceFirst(text, "\"j_kosi\":{", "\"j_kosi\":{\"Scale\":\"1, 1, 1\",")), "a key repeated inside an embedded pose's bone");
+        Refused(Encoding.UTF8.GetBytes(ReplaceFirst(text, "\"Tribe\":", "\"Race\":\"Hyur\",\"Tribe\":")), "a key repeated inside an embedded look");
+        Refused(Encoding.UTF8.GetBytes(text.Replace("\"Minute\":", "\"Day\":3,\"Minute\":")), "a key repeated inside the embedded environment");
+        Refused(Tampered(root => root["TypeName"] = "Ktisis Scene"), "another type");
+        Refused(Tampered(root => root["Version"] = 2), "a newer version");
+        Refused(Tampered(root => root["Version"] = 0), "an older version");
+        Refused(Tampered(root => root.Remove("Origin")), "no origin");
+        Refused(Tampered(root => root["Origin"]!["Yaw"] = 4f), "an origin yaw past pi");
+        Refused(Tampered(root => root["Origin"]!["Position"] = JsonNode.Parse("[1, 1e39, 0]")), "an origin that isn't finite");
+        Refused(Tampered(root => root["Territory"] = -1), "a negative territory");
+        Refused(Tampered(root => root["Territory"] = 1.5), "a territory that isn't whole");
+        Refused(Tampered(root => root["Map"] = 5_000_000_000L), "a map past 32 bits");
+        Refused(Tampered(root => root["Saved"] = "yesterday"), "a time that isn't one");
+        Refused(Tampered(root => root["Actors"] = new JsonObject()), "actors that aren't an array");
+        Refused(Tampered(root => Actor(root, 2)["You"] = true), "two Yous");
+        Refused(Tampered(root => Actor(root, 2)["Id"] = Spawn.ToString()), "an actor id given twice");
+        Refused(Tampered(root => root["Folders"]![0]!["Id"] = Prop.ToString()), "a folder id that is a prop's");
+        Refused(Tampered(root => Actor(root, 2)["Id"] = Guid.Empty.ToString()), "an empty id");
+        Refused(Tampered(root => root["Cameras"]![0]!["Current"] = true), "two current cameras");
+        Refused(Tampered(root => root["Cameras"]![0]!["Orbit"] = Guid.NewGuid().ToString()), "an orbit naming no actor at all");
+        Refused(Tampered(root =>
+        {
+            var props = root["Props"]!.AsArray();
+            for (var i = 0; i < PropSpawns.MaxProps; i++)
+                props.Add(new JsonObject { ["Id"] = Guid.NewGuid().ToString(), ["Prop"] = props[0]!["Prop"]!.DeepClone() });
+        }), "more props than Instant Pose places");
+        Refused(Tampered(root => root["Folders"]![0]!["Children"]!.AsArray().Add(Guid.NewGuid().ToString())), "a folder child that isn't in the scene");
+    }
+
+    private static string ReplaceFirst(string text, string old, string replacement)
+    {
+        var at = text.IndexOf(old, StringComparison.Ordinal);
+        return at < 0 ? throw new InvalidDataException($"'{old}' isn't in the text") : text[..at] + replacement + text[(at + old.Length)..];
+    }
+
+    private static void LeftOut(byte[] bytes, string what, Func<SceneRecord, bool> rest)
+    {
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read.Scene is { } scene && read.Problem == null && read.LeftOut.Count > 0 && rest(scene),
+            $"left out: {what} ({read.Problem}{string.Join(" / ", read.LeftOut)})");
+    }
+
+    static void PartsLeftOut()
+    {
+        static bool NoThird(SceneRecord scene) => scene.Actors.Count == 2 && scene.Actors.All(actor => actor.Id != Spawn2) && scene.Props.Count == 1;
+        LeftOut(Tampered(root => Actor(root, 2)["Name"] = new string('x', ActorNames.MaxLength + 1)), "an actor's name over 64 characters", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Name"] = "  "), "an actor without a name", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Yaw"] = 3.5f), "a yaw past pi", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Spot"] = JsonNode.Parse("[0, 0]")), "a spot that isn't three numbers", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Spot"] = JsonNode.Parse("[0, -1e39, 0]")), "a spot that isn't finite", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2).Remove("Hidden")), "an actor missing a key", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "3", ["Id"] = 1 }), "a companion kind as a number", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Pet", ["Id"] = 1 }), "an unknown companion kind", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 70000 }), "a companion id past 65535", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Model"] = new JsonObject { ["Original"] = SceneRecords.Write(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.One)),
+            ["Value"] = SceneRecords.Write(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.Zero)) }), "a model transform scaled to nothing", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Pose"] = new JsonObject { ["Bones"] = new JsonObject() }), "a pose without bones", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Look"] = new JsonObject { ["Race"] = "Hyur", ["Gender"] = "Nobody" }), "a look its reader refuses", NoThird);
+        LeftOut(Tampered(root => Actor(root, 0)["Pose"]!["Bones"]!["j_bad"] = new JsonObject { ["Position"] = "NaN, 0, 0", ["Rotation"] = "0, 0, 0, 1", ["Scale"] = "1, 1, 1" }),
+            "a pose bone that isn't finite, which the pose reader would skip", scene => scene.Actors.Count == 2 && scene.Actors.All(actor => !actor.You));
+        LeftOut(Tampered(root => Actor(root, 1)["Pose"]!["MainHand"]!["j_buki"] = new JsonObject { ["Position"] = "5000, 0, 0", ["Rotation"] = "0, 0, 0, 1" }),
+            "a weapon bone more than 1000 m out", scene => scene.Actors.Count == 2 && scene.Actors.All(actor => actor.Id != Spawn));
+        LeftOut(Tampered(root => Actor(root, 2)["Links"] = new JsonObject { ["Collection"] = null, ["Design"] = null, ["Profile"] = null, ["Glamourer"] = "not base64!", ["Mcdf"] = null }),
+            "a Glamourer state that isn't base64", NoThird);
+        LeftOut(Tampered(root => Actor(root, 2)["Links"] = new JsonObject
+        {
+            ["Collection"] = new JsonObject { ["Id"] = Guid.Empty.ToString(), ["Name"] = "MCPTest" }, ["Design"] = null, ["Profile"] = null, ["Glamourer"] = null, ["Mcdf"] = null,
+        }), "a link with an empty id", NoThird);
+
+        static bool NoSpawn(SceneRecord scene) => scene.Actors.Count == 2 && scene.Cameras[0].Orbit == null && !scene.Folders[0].Children.Contains(Spawn) &&
+                                                  scene.Folders[0].Children.SequenceEqual([Inner, Prop]);
+        LeftOut(Tampered(root => Actor(root, 1)["Links"]!["Mcdf"]!["Name"] = @"C:\Users\Someone\char.mcdf"), "an MCDF kept with its path; its camera orbit and folder place go with it",
+            NoSpawn);
+        LeftOut(Tampered(root => Actor(root, 1)["Links"]!["Mcdf"]!["Name"] = "char.pmp"), "an MCDF name that isn't .mcdf", NoSpawn);
+        LeftOut(Tampered(root => Actor(root, 1)["Links"]!["Mcdf"]!["Size"] = 0), "an MCDF of no bytes", NoSpawn);
+        LeftOut(Tampered(root => Actor(root, 1)["Links"]!["Mcdf"]!["Size"] = McdfFiles.MaxSourceBytes + 1), "an MCDF over the reader's size", NoSpawn);
+        LeftOut(Tampered(root => Actor(root, 0)["Links"] = Actor(root, 1)["Links"]!.DeepClone()), "You with plugin links",
+            scene => scene.Actors.Count == 2 && scene.Actors.All(actor => !actor.You));
+        LeftOut(Tampered(root => Actor(root, 0)["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 1 }), "You with a companion",
+            scene => scene.Actors.All(actor => !actor.You));
+
+        LeftOut(Tampered(root => root["Props"]![0]!["Prop"]!["Model"] = JsonNode.Parse("[0, 5, 1]")), "a prop of model set 0, and its folder place",
+            scene => scene.Props.Count == 0 && scene.Folders[0].Children.SequenceEqual([Spawn, Inner]));
+        LeftOut(Tampered(root => root["Props"]![0]!["Prop"]!["Stains"] = JsonNode.Parse("[256, 0]")), "a stain past 255", scene => scene.Props.Count == 0);
+        LeftOut(Tampered(root => root["Lights"]![0]!["Light"]!["Anchor"] = "You"), "a light with an anchor",
+            scene => scene.Lights.Count == 0 && scene.Folders[1].Children.Count == 0);
+        LeftOut(Tampered(root => root["Lights"]![0]!["Light"]!["LightShape"] = "Line"), "a light its own reader refuses", scene => scene.Lights.Count == 0);
+        LeftOut(Tampered(root => root["Cameras"]![1]!["Camera"]!["Anchor"] = "Target"), "a camera with an anchor",
+            scene => scene.Cameras.Count == 1 && scene.Cameras[0].Id == GameCamera);
+        LeftOut(Tampered(root => root["Cameras"]![0]!["Camera"]!["Setup"]!["Orbit"] = new JsonObject { ["You"] = false, ["Name"] = GameName }),
+            "a camera orbiting by name", scene => scene.Cameras.Count == 1 && scene.Cameras[0].Id == FreeCamera);
+        LeftOut(Tampered(root => root["Cameras"]![1]!["Orbit"] = Spawn.ToString()), "a free camera with an orbit", scene => scene.Cameras.Count == 1);
+        LeftOut(Tampered(root => root["Cameras"]![1]!["Camera"]!["Kind"] = "Default"), "a camera kind the record doesn't take", scene => scene.Cameras.Count == 1);
+        LeftOut(Tampered(root => root["Environment"]!["Weather"] = 0), "the environment its reader refuses", scene => scene.Environment == null && scene.Actors.Count == 3);
+        LeftOut(Tampered(root => root["Image"] = "%%%"), "a picture that isn't base64", scene => scene.Image == null);
+        LeftOut(Tampered(root => root["Image"] = Convert.ToBase64String("GIF89a"u8.ToArray())), "a picture that isn't a PNG or JPEG", scene => scene.Image == null);
+        LeftOut(Tampered(root => root["Actors"]!.AsArray().Add(7)), "an actor that isn't an object", scene => scene.Actors.Count == 3);
+        LeftOut(Tampered(root => Actor(root, 2)["Id"] = "nobody"), "an actor whose id isn't one", NoThird);
+        var nickname = SceneRecords.Read(Tampered(root => Actor(root, 0)["Look"]!["Nickname"] = GameName));
+        Assertions.Check(nickname.Scene?.Actors[0].Look?.Nickname == "Actor 1" && nickname.LeftOut.Count == 0,
+            "names: a look whose nickname was edited to another name reads back with the actor's saved name");
+    }
+
+    private static void WriteRefused(SceneRecord scene, string what)
+    {
+        var bytes = SceneRecords.Write(scene, out var problem);
+        Assertions.Check(bytes == null && problem != null && SceneRecords.Problem(scene) != null, $"write refused: {what} ({problem})");
+    }
+
+    static void WriteRefusals()
+    {
+        var scene = Scene();
+        SceneActor With(int index, Func<SceneActor, SceneActor> change) => change(scene.Actors[index]);
+        SceneRecord Actors(params SceneActor[] actors) => scene with { Actors = actors };
+        WriteRefused(Actors(scene.Actors[0], scene.Actors[1], With(2, actor => actor with { You = true })), "two Yous");
+        WriteRefused(Actors(scene.Actors[0], scene.Actors[1], With(2, actor => actor with { Yaw = float.NaN })), "a yaw that isn't a number");
+        WriteRefused(Actors(scene.Actors[0], scene.Actors[1], With(2, actor => actor with { Spot = new Vector3(float.PositiveInfinity) })), "a spot that isn't finite");
+        WriteRefused(Actors(With(0, actor => actor with { Links = scene.Actors[1].Links }), scene.Actors[1], scene.Actors[2]), "You with links");
+        WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Companion = new CompanionPick(CompanionKind.None, 3) }), scene.Actors[2]), "a companion of kind none");
+        WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Links = actor.Links! with { Mcdf = new SceneMcdf("dir/char.mcdf", 5) } }), scene.Actors[2]),
+            "an MCDF name with a folder");
+        WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Links = actor.Links! with { Mcdf = new SceneMcdf("char?.mcdf", 5) } }), scene.Actors[2]),
+            "an MCDF name a file can't have");
+        WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Links = actor.Links! with { Mcdf = new SceneMcdf("char.mcdf", 0) } }), scene.Actors[2]),
+            "an MCDF of no bytes");
+        WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Companion = new CompanionPick(CompanionKind.Companion, 0) }), scene.Actors[2]),
+            "a companion with no id");
+        WriteRefused(Actors(scene.Actors[0], scene.Actors[1], With(2, actor => actor with { Pose = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty) })),
+            "a pose without bones");
+        WriteRefused(Actors(With(0, actor => actor with { Pose = actor.Pose! with { Bones = actor.Pose.Bones.SetItem("j_nan", new MotionTransform(new Vector3(float.NaN), Quaternion.Identity, Vector3.One)) } }),
+            scene.Actors[1], scene.Actors[2]), "a pose bone that isn't finite");
+        WriteRefused(Actors(With(0, actor => actor with { Look = actor.Look! with { Look = actor.Look.Look with { Alpha = float.NaN }, Present = actor.Look.Present | LookFields.Alpha } }), scene.Actors[1], scene.Actors[2]),
+            "a look whose transparency isn't a number");
+        WriteRefused(Actors(With(0, actor => actor with { Look = actor.Look! with { Look = actor.Look.Look with { Customize = new byte[ActorLook.CustomizeSize] }, Present = LookFields.ModelId } }),
+            scene.Actors[1], scene.Actors[2]), "a look that holds no character, which its reader refuses");
+        WriteRefused(scene with { Origin = new SceneOrigin(Vector3.Zero, 3.2f) }, "an origin yaw past pi");
+        WriteRefused(scene with { Props = [scene.Props[0] with { Prop = scene.Props[0].Prop with { Model = new PropModel(0, 1, 1) } }] }, "a prop of no model");
+        WriteRefused(scene with { Lights = [scene.Lights[0] with { Light = scene.Lights[0].Light with { Anchor = CameraAnchor.Target } }] }, "a light with an anchor");
+        WriteRefused(scene with { Cameras = [scene.Cameras[0] with { Camera = GameRecord with { Orbit = new CameraOrbitLink(true, GameName) } }, scene.Cameras[1]] },
+            "a camera orbit by name, which would keep a game name");
+        WriteRefused(scene with { Cameras = [scene.Cameras[0] with { Orbit = Guid.NewGuid() }, scene.Cameras[1]] }, "an orbit naming no actor");
+        WriteRefused(scene with { Cameras = [scene.Cameras[0] with { Current = true }, scene.Cameras[1]] }, "two current cameras");
+        WriteRefused(scene with { Environment = new EnvironmentRecord(new EnvironmentTime(1440, 1), null, [], false) }, "an environment minute past the day");
+        WriteRefused(scene with { Image = Convert.ToBase64String(new byte[] { 1, 2, 3 }) }, "a picture that isn't one");
+        WriteRefused(scene with { Props = [.. Enumerable.Range(0, PropSpawns.MaxProps + 1).Select(_ => scene.Props[0] with { Id = Guid.NewGuid() })], Folders = [] },
+            "more than 50 props");
+        Assertions.Check(SceneRecords.Write(scene with { Folders = [], Cameras = [], Props = [], Lights = [], Environment = null, Image = null, Actors = [] }, out _) is { } empty &&
+                         SceneRecords.Read(empty).Scene is { Actors.Count: 0 }, "write: an empty scene (no You at all) is written and read");
+    }
+
+    static void FrameMaths()
+    {
+        var now = new SceneOrigin(new Vector3(-40, 12, 5.5f), -2.1f);
+        var into = ScenePlacement.Into(SavedAt);
+        var here = ScenePlacement.OutOf(now);
+        var turn = ScenePlacement.Turn(now.Yaw - SavedAt.Yaw);
+        var spot = new Vector3(102, -3.25f, 80);
+        var expected = now.Position + Vector3.Transform(spot - SavedAt.Position, turn);
+        Assertions.Check(Near(here.Point(into.Point(spot)), expected), "frame: a spot saved at one place and yaw lands at the same offset turned by the new yaw");
+        var east = ScenePlacement.Into(new SceneOrigin(new Vector3(5, 0, 5), MathF.PI / 2));
+        Assertions.Check(Near(east.Point(new Vector3(6, 0.5f, 5)), new Vector3(0, 0.5f, 1)), "frame: facing +X, a spot a metre east is a metre in front (+Z), its height kept");
+        Assertions.Check(Near(ScenePlacement.ToLocal(new Vector3(1, 0.5f, 0), MathF.PI / 2), new Vector3(0, 0.5f, 1)) &&
+                         Near(ScenePlacement.ToWorld(ScenePlacement.ToLocal(spot, 0.75f), 0.75f), spot),
+            "frame: Instant Edit's ToLocal (facing +X, east is in front) and ToWorld undo each other");
+        var other = new Vector3(98, -2, 75);
+        Assertions.Check(MathF.Abs(Vector3.Distance(here.Point(into.Point(spot)), here.Point(into.Point(other))) - Vector3.Distance(spot, other)) < Tolerance,
+            "frame: distances between parts are kept");
+        Assertions.Check(SameAngle(here.Facing(into.Facing(2.9f)), 2.9f + now.Yaw - SavedAt.Yaw) && MathF.Abs(into.Facing(-3.1f)) <= MathF.PI,
+            "frame: a yaw turns by the difference of the yaws, wrapped to -pi to pi");
+        var facing = Vector3.Transform(Vector3.UnitZ, ScenePlacement.Turn(here.Facing(into.Facing(0.4f))));
+        Assertions.Check(Near(facing, Vector3.Transform(Vector3.Transform(Vector3.UnitZ, ScenePlacement.Turn(0.4f)), turn)), "frame: an actor's facing turns as its spot does");
+        var v = new Vector3(0.3f, -0.5f, 1);
+        var rotated = here.Rotation(into.Rotation(Pitched));
+        Assertions.Check(Near(Vector3.Transform(v, rotated), Vector3.Transform(Vector3.Transform(v, Pitched), turn)),
+            "frame: a pitched rotation is turned about world Y before it (pre-multiplied), not after");
+        var whereSaved = ScenePlacement.OutOf(SavedAt);
+        Assertions.Check(Near(whereSaved.Point(into.Point(spot)), spot) && Near(whereSaved.Rotation(into.Rotation(Pitched)), Pitched) && SameAngle(whereSaved.Facing(into.Facing(1)), 1),
+            "where saved: placed by the scene's own origin, the world's values come back");
+        var transform = new ActorTransform(spot, Pitched, new Vector3(1, 2, 3));
+        var placed = here.Transform(into.Transform(transform));
+        Assertions.Check(Near(placed.Position, expected) && Near(placed.Rotation, Quaternion.Normalize(turn * Pitched)) && placed.Scale == transform.Scale,
+            "frame: a transform's place and turn move, its scale stays");
+        var model = here.Model(into.Model(new ModelPose(transform, transform with { Position = other })));
+        Assertions.Check(Near(model.Original.Position, expected) && Near(model.Value.Position, here.Point(into.Point(other))), "frame: a model transform's original and value both move");
+        var prop = here.Prop(into.Prop(new PropRecord("Sword", new PropModel(1, 1, 1), 0, 0, transform)));
+        var light = here.Light(into.Light(new LightRecord("Key", LightDefaults.For((uint)LightShapeId.SpotLight)!.Value with { Position = spot, Rotation = Pitched })));
+        Assertions.Check(Near(prop.Transform.Position, expected) && Near(light.Values.Position, expected) && Near(light.Values.Rotation, Quaternion.Normalize(turn * Pitched)),
+            "frame: a prop and a light move and turn with the scene");
+        var free = FreeRecord(spot, 0.3f);
+        var flown = here.Camera(into.Camera(free));
+        Assertions.Check(Near(flown.Free!.Value.Pose.Position, expected) &&
+                         Near(FreeCameraMotion.Level(flown.Free.Value.Pose), Vector3.Transform(FreeCameraMotion.Level(free.Free!.Value.Pose), turn)) &&
+                         Bits(flown.Free.Value.Pose.Pitch, -0.3f),
+            "frame: a free camera's position moves and its yaw turns the way it looks, its pitch kept");
+        var game = GameRecord with { Setup = GameRecord.Setup with { Fixed = spot } };
+        var fixedAt = here.Camera(into.Camera(game));
+        Assertions.Check(Near(fixedAt.Setup.Fixed!.Value, expected) && fixedAt.View == game.View && fixedAt.Setup.Offset == game.Setup.Offset && fixedAt.Free == null,
+            "frame: a game camera's fixed position moves; its angle and offset stay the world's (open check 3)");
+        Assertions.Check(ScenePlacement.Grounded(new Vector3(1, 2, 3), new Vector3(0.1f, 0.25f, 0.3f)) == new Vector3(1, 1.75f, 3), "frame: grounded takes off the draw offset's height only");
+        var scene = Scene();
+        Assertions.Check(ScenePlacement.WhereSavedAllowed(scene, 132) && !ScenePlacement.WhereSavedAllowed(scene, 133) && !ScenePlacement.WhereSavedAllowed(scene with { Territory = 0 }, 0),
+            "where saved: offered only in the territory the scene was saved in");
+        // Through a file: saved in the frame, written, read, placed by another origin.
+        var saved = scene with { Actors = [scene.Actors[0], scene.Actors[1] with { Spot = into.Point(spot), Yaw = into.Facing(0.4f) }, scene.Actors[2]] };
+        var back = SceneRecords.Read(Bytes(saved)).Scene!.Actors[1];
+        Assertions.Check(Near(here.Point(back.Spot), expected) && SameAngle(here.Facing(back.Yaw), 0.4f + now.Yaw - SavedAt.Yaw),
+            "frame: a spot and yaw saved in the frame, through a file, land where the maths says");
+    }
+
+    static void NameRules()
+    {
+        Assertions.Check(SceneNames.Saved(null, GameName, 4) == "Actor 4" && SceneNames.Saved("   ", GameName, 4) == "Actor 4" && SceneNames.Fallback(7) == "Actor 7",
+            "names: no rename is \"Actor N\"");
+        Assertions.Check(SceneNames.Saved("  Hero ", GameName, 1) == "Hero", "names: a rename is kept, trimmed");
+        Assertions.Check(SceneNames.Saved(" wol LIGHT ", GameName, 2) == "Actor 2", "names: a rename that is the game's name again, case ignored, counts as none");
+        Assertions.Check(SceneNames.Saved(new string('x', 70), null, 1) == new string('x', ActorNames.MaxLength), "names: a rename is cut to the rename's 64 characters");
+        Assertions.Check(SceneNames.Look(Look(), "Actor 1").Nickname == "Actor 1", "names: the look's nickname becomes the saved name");
+        Assertions.Check(SceneRecords.McdfReference(@"C:\Users\Someone\Desktop\char.mcdf", 5) == new SceneMcdf("char.mcdf", 5), "names: an MCDF is kept by its file name, never its folder");
+        var renamed = Scene();
+        renamed = renamed with { Actors = [renamed.Actors[0] with { Name = "  Spaced  " }, renamed.Actors[1], renamed.Actors[2]] };
+        var back = SceneRecords.Read(Bytes(renamed)).Scene;
+        Assertions.Check(back?.Actors[0] is { Name: "Spaced", Look.Nickname: "Spaced" }, "names: a name is written trimmed, the look's nickname with it");
+    }
+
+    private static string? FolderProblem(params SceneFolder[] folders) => SceneRecords.Problem(Scene() with { Folders = folders });
+
+    static void Folders()
+    {
+        var a = new Guid("00000000-0000-0000-0000-0000000000f1");
+        var b = new Guid("00000000-0000-0000-0000-0000000000f2");
+        var c = new Guid("00000000-0000-0000-0000-0000000000f3");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [b, You]), new SceneFolder(b, "B", a, false, [c, Spawn]), new SceneFolder(c, "C", b, true, [Light, GameCamera]))
+                         == null, "folders: three levels deep, items of every kind, pass");
+        Assertions.Check(FolderProblem() == null && FolderProblem(new SceneFolder(a, "Empty", null, false, [])) == null, "folders: none, or an empty one, pass");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", b, false, [])) != null, "folders: a parent that isn't a folder is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", a, false, [a])) != null, "folders: a folder its own parent is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", b, false, [b]), new SceneFolder(b, "B", a, false, [a])) is { } cycle && cycle.Contains("cycle"),
+            "folders: two folders each other's parent are refused as a cycle");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", c, false, [b]), new SceneFolder(b, "B", a, false, [c]), new SceneFolder(c, "C", b, false, [a])) is { } ring &&
+                         ring.Contains("cycle"), "folders: a ring of three is refused as a cycle");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [Guid.NewGuid()])) != null, "folders: a child that isn't in the scene is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [Spawn]), new SceneFolder(b, "B", null, false, [Spawn])) != null,
+            "folders: an item in two folders is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [Spawn, Spawn])) != null, "folders: an item listed twice in one folder is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, []), new SceneFolder(b, "B", a, false, [])) != null,
+            "folders: a folder missing from its parent's children is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [b]), new SceneFolder(b, "B", null, false, [])) != null,
+            "folders: a folder listed under one whose child it says it isn't is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(a, " ", null, false, [])) != null && FolderProblem(new SceneFolder(a, new string('n', SceneRecords.MaxText + 1), null, false, [])) != null,
+            "folders: no name, or one too long, is refused");
+        Assertions.Check(FolderProblem(new SceneFolder(Spawn, "A", null, false, [])) != null && FolderProblem(new SceneFolder(Guid.Empty, "A", null, false, [])) != null,
+            "folders: an id that is an actor's, or empty, is refused");
+        Refused(Tampered(root => root["Folders"]![1]!["Parent"] = null), "a folder whose parent lists it, but which says it has none");
+        Refused(Tampered(root => root["Folders"]![0]!["Children"] = JsonNode.Parse("[null]")), "a folder child that is null");
+    }
+
+    static void PropRecordAlone()
+    {
+        var record = new PropRecord("  Lantern ", new PropModel(9001, 2, 65535), 255, 1, new ActorTransform(new Vector3(Third, -0f, 1e-30f), new Quaternion(0, 0, 0.6f, 0.8f), new Vector3(0.5f)));
+        var back = PropRecords.Read(JsonNode.Parse(PropRecords.Write(record).ToJsonString()), out var problem);
+        Assertions.Check(back is { } read && read.Label == "Lantern" && read.Model == record.Model && read.Stain0 == 255 && read.Stain1 == 1 && Bits(read.Transform, record.Transform) && !read.Hidden,
+            $"prop record: every field to the bit, negative zero and the largest ids included; the label trimmed ({problem})");
+        Assertions.Check(PropRecords.Read(JsonNode.Parse("{\"Version\":2}"), out var newer) == null && newer!.Contains("newer"), "prop record: a newer version is refused");
+        Assertions.Check(PropRecords.Read(JsonNode.Parse(PropRecords.Write(record).ToJsonString().Replace("[9001,2,65535]", "[9001,2,65536]")), out _) == null,
+            "prop record: an id past 65535 is refused");
+        Assertions.Check(PropRecords.Problem(record with { Transform = record.Transform with { Rotation = default } }) != null && PropRecords.Problem(record with { Label = "" }) != null &&
+                         PropRecords.Problem(record with { Label = new string('l', PropRecords.MaxLabel + 1) }) != null, "prop record: no turn, no label or a label too long is refused");
+    }
+}

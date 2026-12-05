@@ -790,6 +790,10 @@ Lock flag, a design not found), `Services/CustomizePlusProfiles.cs` (`GetList`, 
 `Tests/AnimationRegression/PartnerFixture.cs` (the name, problem and store cases and the spawn and despawn sequences, without the
 recording and placement ones), in `InstantPose.Tests/PresetScenarios.cs`.
 
+From Instant Edit revision `c8498f2c`, the save states' frame: `Services/Actors/PartnerPlacement.cs` (`ToLocal`, `ToWorld`, `Turn` and
+`Grounded`: a spot and yaw kept relative to your GPose character, in your frame, without the draw offset's height), in
+`InstantPose/Game/ScenePlacement.cs`, with the scene's frame built on it for actors, props, lights and cameras.
+
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
 `73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` (the dots and the gizmo)

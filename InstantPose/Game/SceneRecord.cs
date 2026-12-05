@@ -1,0 +1,657 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using InstantPose.Posing;
+
+namespace InstantPose.Game;
+
+/// <summary>An MCDF a spawn took, by its file name and size alone: a scene keeps no path (p8-map decision 9).</summary>
+internal sealed record SceneMcdf(string Name, long Size);
+
+/// <summary>A spawn's plugin links (decision 3): its collection, design and profile by id and name, Glamourer's state as base64, and its MCDF.</summary>
+internal sealed record SceneLinks(PartnerLink? Collection, PartnerLink? Design, PartnerLink? Profile, string? Glamourer, SceneMcdf? Mcdf);
+
+/// <summary>
+/// One actor of a scene: your GPose character (<paramref name="You"/>, object 201) or one of Instant Pose's spawns. Its id (folders and camera
+/// orbits name it), its saved name (<see cref="SceneNames"/>), its grounded spot and yaw and its model transform in the scene's frame, its pose
+/// (the bones alone: the model transform is <paramref name="Model"/>), its look as a <c>.chara</c> whose nickname is the saved name, whether it is
+/// hidden, and for a spawn only its companion and plugin links.
+/// </summary>
+internal sealed record SceneActor(Guid Id, bool You, string Name, Vector3 Spot, float Yaw, ModelPose? Model, PoseFile? Pose, CharaFile? Look, bool Hidden = false,
+    CompanionPick? Companion = null, SceneLinks? Links = null);
+
+internal sealed record ScenePropEntry(Guid Id, PropRecord Prop);
+
+internal sealed record SceneLightEntry(Guid Id, LightRecord Light);
+
+/// <summary>A camera of a scene: its record (no anchor, no orbit link by name), the scene actor it orbits by id, and whether it is the current one.</summary>
+internal sealed record SceneCameraEntry(Guid Id, CameraRecord Camera, Guid? Orbit = null, bool Current = false);
+
+/// <summary>A folder of the scene tree (decision 5): its parent folder, and its children in order, items and folders by id.</summary>
+internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<Guid> Children);
+
+/// <summary>
+/// A whole scene (p8-map section 4, rows 166 and 168-170): when it was saved (UTC), the territory and map it was saved in, its origin, its
+/// actors, props, lights and cameras (every position and turn in the origin's frame, <see cref="ScenePlacement"/>), the environment or null,
+/// the folders, and an optional preview picture (a PNG or JPEG in base64).
+/// </summary>
+internal sealed record SceneRecord(DateTime Saved, uint Territory, uint Map, SceneOrigin Origin, IReadOnlyList<SceneActor> Actors, IReadOnlyList<ScenePropEntry> Props,
+    IReadOnlyList<SceneLightEntry> Lights, IReadOnlyList<SceneCameraEntry> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneFolder> Folders, string? Image = null);
+
+/// <summary>
+/// A scene file read: the scene, with what was left out of it and why (each a sentence), or no scene and why the file was refused whole.
+/// </summary>
+internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftOut, string? Problem);
+
+/// <summary>
+/// The <c>.ipscene</c> file (p8-map decision 1 and section 4): one UTF-8 JSON object of at most <see cref="MaximumBytes"/>, embedding the records
+/// Instant Pose already has (<see cref="PoseFiles"/>, <see cref="CharaFiles"/>, <see cref="LightRecords"/>, <see cref="CameraRecords"/>,
+/// <see cref="EnvironmentRecords"/>) and <see cref="PropRecords"/>, in their own shapes. Every key is written; a value may be null where the
+/// record allows it. Every number is written as JSON writes a float, so a scene round-trips exactly. Unlike Brio's and Ktisis's scenes,
+/// nothing is trusted (Brio's reader trusts every length, Ktisis's swallows bad properties one by one). Refused whole, with why: a file over
+/// the size, not JSON, a key repeated in any object (embedded records included), another type or version, a header part (time, territory,
+/// map, origin) that isn't sound, more than one You, more than <see cref="MaxActors"/> actors or <see cref="PropSpawns.MaxProps"/> props, an
+/// empty or repeated id, more than one current camera, a camera orbiting an id that isn't an actor of the scene, and every folder problem (no
+/// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle).
+/// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
+/// check refuses (a name over <see cref="ActorNames.MaxLength"/>, a number out of range or not finite, an unknown enum name, You with a
+/// companion or links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name), the environment, the picture;
+/// a camera orbit or folder child naming a part left out goes with it. No game access: the offline tests compile this file. Any thread.
+/// </summary>
+internal static class SceneRecords
+{
+    public const string Extension = ".ipscene";
+
+    public const string TypeName = "Instant Pose Scene";
+
+    public const int Version = 1;
+
+    public const int MaximumBytes = 64 * 1024 * 1024;
+
+    /// <summary>Every GPose actor index there is: 201 to 439.</summary>
+    public const int MaxActors = GPoseIndices.Last - GPoseIndices.First + 1;
+
+    /// <summary>The longest folder name or link name.</summary>
+    public const int MaxText = 256;
+
+    private static readonly JsonWriterOptions WriteOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>An MCDF a spawn took from <paramref name="source"/>: its file name alone, never the folder it was in.</summary>
+    public static SceneMcdf McdfReference(string source, long size) => new(Path.GetFileName(source), size);
+
+    // ---- Checks ----
+
+    /// <summary>Why the scene can't be written, or null. A read refuses the same, part by part or whole (see the class).</summary>
+    public static string? Problem(SceneRecord scene)
+    {
+        if (!scene.Origin.IsValid || MathF.Abs(scene.Origin.Yaw) > MathF.PI)
+            return "Its origin isn't finite, or its yaw isn't -pi to pi.";
+        if (scene.Actors.Count > MaxActors)
+            return $"It has more than {MaxActors} actors.";
+        if (scene.Actors.Count(actor => actor.You) > 1)
+            return "It has more than one You.";
+        if (scene.Props.Count > PropSpawns.MaxProps)
+            return $"It has more than {PropSpawns.MaxProps} props.";
+        for (var i = 0; i < scene.Actors.Count; i++)
+            if (ActorProblem(scene.Actors[i]) is { } why)
+                return $"Actor {i + 1}: {why}";
+        for (var i = 0; i < scene.Props.Count; i++)
+            if (PropRecords.Problem(scene.Props[i].Prop) is { } why)
+                return $"Prop {i + 1}: {why}";
+        for (var i = 0; i < scene.Lights.Count; i++)
+            if (LightProblem(scene.Lights[i].Light) is { } why)
+                return $"Light {i + 1}: {why}";
+        var actors = scene.Actors.Select(actor => actor.Id).ToHashSet();
+        for (var i = 0; i < scene.Cameras.Count; i++)
+            if (CameraProblem(scene.Cameras[i], actors) is { } why)
+                return $"Camera {i + 1}: {why}";
+        if (scene.Cameras.Count(camera => camera.Current) > 1)
+            return "More than one camera is marked current.";
+        if (scene.Environment is { } environment && EnvironmentRecords.Problem(environment) is { } world)
+            return $"Environment: {world}";
+        if (scene.Image is { } image && ImageProblem(image) is { } picture)
+            return $"Image: {picture}";
+        return IdProblem(scene) ?? FolderProblem(scene);
+    }
+
+    /// <summary>Why the actor can't be kept in a scene, or null.</summary>
+    public static string? ActorProblem(SceneActor actor)
+    {
+        if (string.IsNullOrWhiteSpace(actor.Name))
+            return "It has no name.";
+        if (actor.Name.Trim().Length > ActorNames.MaxLength)
+            return $"Its name is longer than {ActorNames.MaxLength} characters.";
+        if (!CameraMaths.Finite(actor.Spot) || !float.IsFinite(actor.Yaw) || MathF.Abs(actor.Yaw) > MathF.PI)
+            return "Its spot isn't finite, or its yaw isn't -pi to pi.";
+        if (actor.Model is { } model && (!model.Original.IsValid || !model.Value.IsValid))
+            return "Its model transform isn't finite, has no turn or is scaled to nothing.";
+        if (actor.Pose is { } pose && PoseProblem(pose) is { } bones)
+            return bones;
+        if (actor.Look is { } look && LookProblem(look) is { } drawn)
+            return drawn;
+        if (actor.You && (actor.Companion != null || actor.Links != null))
+            return "You has a companion or plugin links: those are kept for spawns only.";
+        if (actor.Companion is { } companion && (companion.Kind is not (CompanionKind.Companion or CompanionKind.Mount or CompanionKind.Ornament) || companion.Id == 0))
+            return "Its companion isn't a minion, mount or ornament with an id.";
+        return actor.Links is { } links ? LinksProblem(links) : null;
+    }
+
+    /// <summary>
+    /// Why the pose can't be kept: no bones, or a bone its reader would skip (not finite, or more than 1000 m out), found by reading it back
+    /// as written.
+    /// </summary>
+    private static string? PoseProblem(PoseFile pose)
+    {
+        if (pose.Bones.Count == 0)
+            return "Its pose has no bones.";
+        try
+        {
+            return BoneCount(PoseFiles.Parse(PoseFiles.Write(Bare(pose)))) == BoneCount(pose) ? null : PoseBoneSkipped;
+        }
+        catch (InvalidDataException e)
+        {
+            return $"Its pose can't be written: {e.Message}";
+        }
+    }
+
+    private const string PoseBoneSkipped = "Its pose has a bone that isn't finite or is more than 1000 m out.";
+
+    private static readonly string[] PoseSlots = ["Bones", "MainHand", "OffHand", "Prop", "Ornament"];
+
+    private static int BoneCount(PoseFile pose) => pose.Bones.Count + pose.MainHand.Count + pose.OffHand.Count + pose.Prop.Count + pose.Ornament.Count;
+
+    /// <summary>Why the look can't be kept: a number the writer can't write (not finite), or a file its reader refuses, found by reading it back.</summary>
+    private static string? LookProblem(CharaFile look)
+    {
+        try
+        {
+            return CharaFiles.Read(Encoding.UTF8.GetBytes(CharaFiles.Write(look)), out var why) == null ? $"Its look can't be read back: {why}" : null;
+        }
+        catch (ArgumentException)
+        {
+            return "Its look holds a number that isn't finite.";
+        }
+    }
+
+    private static string? LinksProblem(SceneLinks links)
+    {
+        foreach (var (link, what) in new[] { (links.Collection, "collection"), (links.Design, "design"), (links.Profile, "profile") })
+            if (link != null && (link.Id == Guid.Empty || string.IsNullOrWhiteSpace(link.Name) || link.Name.Length > MaxText))
+                return $"Its {what} has no id, no name or a name longer than {MaxText} characters.";
+        if (links.Glamourer != null && !IsBase64(links.Glamourer))
+            return "Its Glamourer state isn't base64.";
+        if (links.Mcdf is not { } mcdf)
+            return null;
+        if (string.IsNullOrWhiteSpace(mcdf.Name) || mcdf.Name != Path.GetFileName(mcdf.Name) || mcdf.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return "Its MCDF isn't a file name alone: a scene keeps no paths.";
+        if (!mcdf.Name.EndsWith(McdfFiles.Extension, StringComparison.OrdinalIgnoreCase))
+            return $"Its MCDF's name doesn't end in {McdfFiles.Extension}.";
+        if (mcdf.Size is <= 0 or > McdfFiles.MaxSourceBytes)
+            return $"Its MCDF's size {mcdf.Size} isn't 1 to {McdfFiles.MaxSourceBytes} bytes.";
+        return null;
+    }
+
+    private static string? LightProblem(LightRecord light) =>
+        light.Anchor != CameraAnchor.None ? "It has an anchor: a scene places its lights by its own origin." : LightRecords.Problem(light);
+
+    /// <summary>Why the camera can't be kept in a scene, or null; its orbit is checked against <paramref name="actors"/> when given.</summary>
+    private static string? CameraProblem(SceneCameraEntry camera, HashSet<Guid>? actors)
+    {
+        var record = camera.Camera;
+        if (record.Kind is not (CameraKind.Game or CameraKind.Free))
+            return "Its kind isn't Game or Free.";
+        if (string.IsNullOrWhiteSpace(record.Name))
+            return "It has no name.";
+        if (record.Anchor != CameraAnchor.None)
+            return "It has an anchor: a scene places its cameras by its own origin.";
+        if (record.Orbit != null)
+            return "It orbits an actor by name: a scene keeps the orbit by the actor's id.";
+        if (!record.View.Finite || !CameraMaths.Finite(record.Setup.Offset) || record.Setup.Fixed is { } at && !CameraMaths.Finite(at))
+            return "Its view or setup isn't finite.";
+        if (record.Kind == CameraKind.Free && (record.Free is not { } free || !FreeCameraMotion.Finite(free.Pose) || !float.IsFinite(free.Speed)))
+            return "It is a free camera without a finite free part.";
+        if (camera.Orbit is { } orbit && (record.Kind != CameraKind.Game || orbit == Guid.Empty || actors != null && !actors.Contains(orbit)))
+            return "Its orbit target isn't an actor of the scene, or it is a free camera.";
+        return null;
+    }
+
+    private static string? ImageProblem(string image)
+    {
+        if (image.Length > (PoseFiles.MaximumImageBytes + 2) / 3 * 4)
+            return $"The picture is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
+        try
+        {
+            return PoseFiles.ImageProblem(Convert.FromBase64String(image));
+        }
+        catch (FormatException)
+        {
+            return "The picture isn't base64.";
+        }
+    }
+
+    private static bool IsBase64(string text) => text.Length > 0 && Convert.TryFromBase64String(text, new byte[text.Length / 4 * 3 + 3], out _);
+
+    private static string? IdProblem(SceneRecord scene)
+    {
+        var seen = new HashSet<Guid>();
+        foreach (var id in scene.Actors.Select(actor => actor.Id).Concat(scene.Props.Select(prop => prop.Id)).Concat(scene.Lights.Select(light => light.Id))
+                     .Concat(scene.Cameras.Select(camera => camera.Id)).Concat(scene.Folders.Select(folder => folder.Id)))
+        {
+            if (id == Guid.Empty)
+                return "An id is empty.";
+            if (!seen.Add(id))
+                return $"The id {id} is given twice.";
+        }
+        return null;
+    }
+
+    /// <summary>The folders' problems; the ids are unique by now (<see cref="IdProblem"/>).</summary>
+    private static string? FolderProblem(SceneRecord scene)
+    {
+        var folders = scene.Folders.ToDictionary(folder => folder.Id);
+        var items = scene.Actors.Select(actor => actor.Id).Concat(scene.Props.Select(prop => prop.Id)).Concat(scene.Lights.Select(light => light.Id))
+            .Concat(scene.Cameras.Select(camera => camera.Id)).ToHashSet();
+        var listed = new HashSet<Guid>();
+        foreach (var folder in scene.Folders)
+        {
+            if (string.IsNullOrWhiteSpace(folder.Name) || folder.Name.Trim().Length > MaxText)
+                return $"Folder {folder.Id} has no name or one longer than {MaxText} characters.";
+            if (folder.Parent is { } parent)
+            {
+                if (parent == folder.Id || !folders.TryGetValue(parent, out var above))
+                    return $"Folder '{folder.Name}' has a parent that isn't another folder of the scene.";
+                if (!above.Children.Contains(folder.Id))
+                    return $"Folder '{folder.Name}' isn't among its parent's children.";
+            }
+            foreach (var child in folder.Children)
+            {
+                if (!items.Contains(child) && !folders.ContainsKey(child))
+                    return $"Folder '{folder.Name}' lists {child}, which isn't in the scene.";
+                if (!listed.Add(child))
+                    return $"{child} is listed twice, in one folder or two.";
+                if (folders.TryGetValue(child, out var below) && below.Parent != folder.Id)
+                    return $"Folder '{folder.Name}' lists folder '{below.Name}', whose parent is another.";
+            }
+        }
+        foreach (var folder in scene.Folders)
+        {
+            var steps = 0;
+            for (var at = folder.Parent; at is { } up; at = folders[up].Parent)
+                if (++steps > folders.Count)
+                    return $"Folder '{folder.Name}' is inside itself: its parents go round in a cycle.";
+        }
+        return null;
+    }
+
+    // ---- Writing ----
+
+    /// <summary>
+    /// The scene as the file's UTF-8 JSON, or null with why it can't be written (<see cref="Problem"/>, or larger than <see cref="MaximumBytes"/>).
+    /// Names are trimmed; each look's nickname is the actor's saved name; each pose is written without a model transform (the actor's own is).
+    /// </summary>
+    public static byte[]? Write(SceneRecord scene, out string? problem)
+    {
+        if (Problem(scene) is { } why)
+        {
+            problem = $"The scene can't be saved: {why}";
+            return null;
+        }
+        var root = new JsonObject
+        {
+            ["TypeName"] = TypeName,
+            ["Version"] = Version,
+            ["Saved"] = Utc(scene.Saved).ToString("O", CultureInfo.InvariantCulture),
+            ["Territory"] = scene.Territory,
+            ["Map"] = scene.Map,
+            ["Origin"] = new JsonObject { ["Position"] = CameraRecords.Array(scene.Origin.Position), ["Yaw"] = scene.Origin.Yaw },
+            ["Actors"] = new JsonArray([.. scene.Actors.Select(actor => (JsonNode)WriteActor(actor))]),
+            ["Props"] = new JsonArray([.. scene.Props.Select(prop => (JsonNode)new JsonObject { ["Id"] = Id(prop.Id), ["Prop"] = PropRecords.Write(prop.Prop with { Label = prop.Prop.Label.Trim() }) })]),
+            ["Lights"] = new JsonArray([.. scene.Lights.Select(light => (JsonNode)new JsonObject { ["Id"] = Id(light.Id), ["Light"] = LightRecords.Write(light.Light) })]),
+            ["Cameras"] = new JsonArray([.. scene.Cameras.Select(camera => (JsonNode)new JsonObject
+            {
+                ["Id"] = Id(camera.Id), ["Current"] = camera.Current, ["Orbit"] = camera.Orbit is { } orbit ? Id(orbit) : null, ["Camera"] = CameraRecords.Write(camera.Camera),
+            })]),
+            ["Environment"] = scene.Environment is { } environment ? EnvironmentRecords.Write(environment) : null,
+            ["Folders"] = new JsonArray([.. scene.Folders.Select(folder => (JsonNode)new JsonObject
+            {
+                ["Id"] = Id(folder.Id), ["Name"] = folder.Name.Trim(), ["Parent"] = folder.Parent is { } parent ? Id(parent) : null, ["Hidden"] = folder.Hidden,
+                ["Children"] = new JsonArray([.. folder.Children.Select(child => (JsonNode)Id(child))]),
+            })]),
+            ["Image"] = scene.Image,
+        };
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, WriteOptions))
+            root.WriteTo(writer);
+        if (stream.Length > MaximumBytes)
+        {
+            problem = $"The scene can't be saved: it would be larger than {MaximumBytes / (1024 * 1024)} MB.";
+            return null;
+        }
+        problem = null;
+        return stream.ToArray();
+    }
+
+    private static JsonObject WriteActor(SceneActor actor)
+    {
+        var name = actor.Name.Trim();
+        return new JsonObject
+        {
+            ["Id"] = Id(actor.Id),
+            ["You"] = actor.You,
+            ["Name"] = name,
+            ["Spot"] = CameraRecords.Array(actor.Spot),
+            ["Yaw"] = actor.Yaw,
+            ["Model"] = actor.Model is { } model ? new JsonObject { ["Original"] = Write(model.Original), ["Value"] = Write(model.Value) } : null,
+            ["Hidden"] = actor.Hidden,
+            ["Companion"] = actor.Companion is { } companion ? new JsonObject { ["Kind"] = companion.Kind.ToString(), ["Id"] = companion.Id } : null,
+            ["Links"] = actor.Links is { } links ? new JsonObject
+            {
+                ["Collection"] = Write(links.Collection),
+                ["Design"] = Write(links.Design),
+                ["Profile"] = Write(links.Profile),
+                ["Glamourer"] = links.Glamourer,
+                ["Mcdf"] = links.Mcdf is { } mcdf ? new JsonObject { ["Name"] = mcdf.Name, ["Size"] = mcdf.Size } : null,
+            } : null,
+            ["Pose"] = actor.Pose is { } pose ? JsonNode.Parse(PoseFiles.Write(Bare(pose))) : null,
+            ["Look"] = actor.Look is { } look ? JsonNode.Parse(CharaFiles.Write(SceneNames.Look(look, name))) : null,
+        };
+    }
+
+    private static JsonObject? Write(PartnerLink? link) => link == null ? null : new JsonObject { ["Id"] = Id(link.Id), ["Name"] = link.Name };
+
+    internal static JsonObject Write(ActorTransform transform) => new()
+    {
+        ["Position"] = CameraRecords.Array(transform.Position),
+        ["Rotation"] = new JsonArray(transform.Rotation.X, transform.Rotation.Y, transform.Rotation.Z, transform.Rotation.W),
+        ["Scale"] = CameraRecords.Array(transform.Scale),
+    };
+
+    private static string Id(Guid id) => id.ToString("D");
+
+    private static DateTime Utc(DateTime time) => time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : DateTime.SpecifyKind(time, DateTimeKind.Utc);
+
+    /// <summary>The pose's bones and slots alone: a scene keeps each actor's model transform itself, in its frame, never the world's.</summary>
+    private static PoseFile Bare(PoseFile pose) => pose with { ModelDifference = null, ModelAbsoluteValues = null, Position = null, Rotation = null, Scale = null };
+
+    // ---- Reading ----
+
+    /// <summary>The scene in <paramref name="bytes"/>, with what was left out, or why the file is refused whole.</summary>
+    public static SceneRead Read(byte[] bytes)
+    {
+        if (bytes.Length > MaximumBytes)
+            return Refused($"it is larger than {MaximumBytes / (1024 * 1024)} MB");
+        // Some tools write a byte order mark, which the JSON reader doesn't skip.
+        var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(bytes.AsMemory(start));
+        }
+        catch (JsonException e)
+        {
+            return Refused($"it isn't JSON ({e.Message.TrimEnd('.')})");
+        }
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return Refused("it isn't a JSON object");
+            // JsonNode finds a repeated key only in an object it is asked about, and the pose reader never does: one walk finds them all.
+            if (RepeatedKey(document.RootElement) is { } key)
+                return Refused($"the key {key} is repeated in an object");
+            try
+            {
+                return Parse(JsonObject.Create(document.RootElement)!);
+            }
+            catch (Exception e) when (Readable(e))
+            {
+                return Refused(e.Message.TrimEnd('.'));
+            }
+        }
+    }
+
+    private static SceneRead Parse(JsonObject root)
+    {
+        if (CameraRecords.Required(root, "TypeName").GetValue<string>() != TypeName)
+            return Refused("it isn't an Instant Pose scene");
+        var version = CameraRecords.Required(root, "Version").GetValue<int>();
+        if (version != Version)
+            return Refused(version > Version ? $"it is version {version}, from a newer Instant Pose" : $"its version {version} isn't one this reads");
+        var saved = CameraRecords.Required(root, "Saved").GetValue<DateTimeOffset>().UtcDateTime;
+        var territory = (uint)Whole(root, "Territory", 0, uint.MaxValue);
+        var map = (uint)Whole(root, "Map", 0, uint.MaxValue);
+        var originNode = CameraRecords.Required(root, "Origin");
+        var origin = new SceneOrigin(CameraRecords.Vector3Of(originNode, "Position"), CameraRecords.Number(originNode, "Yaw"));
+        var left = new List<string>();
+        var dropped = new HashSet<Guid>();
+        var actors = Parts(root, "Actors", "Actor", ReadActor, left, dropped);
+        var props = Parts(root, "Props", "Prop", (item, id) => new ScenePropEntry(id, PropRecords.Read(CameraRecords.Required(item, "Prop"), out var why) ?? throw new InvalidDataException(why)),
+            left, dropped);
+        var lights = Parts(root, "Lights", "Light", ReadLight, left, dropped);
+        var cameras = Parts(root, "Cameras", "Camera", ReadCamera, left, dropped);
+        EnvironmentRecord? environment = null;
+        if (Optional(root, "Environment") is { } world && (environment = EnvironmentRecords.Read(world, out var worldProblem)) == null)
+            left.Add($"The environment was left out: {worldProblem}");
+        var image = Optional(root, "Image")?.GetValue<string>();
+        if (image != null && ImageProblem(image) is { } picture)
+        {
+            left.Add($"The preview picture was left out: {picture}");
+            image = null;
+        }
+        var folders = ReadFolders(root);
+
+        // A camera orbit or folder child naming a part left out goes with it; one naming nothing at all is the scene's problem below.
+        var kept = actors.Select(actor => actor.Id).Concat(props.Select(prop => prop.Id)).Concat(lights.Select(light => light.Id)).Concat(cameras.Select(camera => camera.Id))
+            .ToHashSet();
+        bool Gone(Guid id) => dropped.Contains(id) && !kept.Contains(id);
+        for (var i = 0; i < cameras.Count; i++)
+        {
+            if (cameras[i].Orbit is not { } orbit || !Gone(orbit))
+                continue;
+            cameras[i] = cameras[i] with { Orbit = null };
+            left.Add($"Camera {i + 1} orbits an actor that was left out: it orbits nothing.");
+        }
+        for (var i = 0; i < folders.Count; i++)
+        {
+            if (!folders[i].Children.Any(Gone))
+                continue;
+            folders[i] = folders[i] with { Children = [.. folders[i].Children.Where(child => !Gone(child))] };
+            left.Add($"Folder '{folders[i].Name}' held parts that were left out.");
+        }
+        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image);
+        return Problem(scene) is { } problem ? Refused(problem.TrimEnd('.')) : new SceneRead(scene, left, null);
+    }
+
+    /// <summary>
+    /// The array's parts, each read by <paramref name="read"/> with its id; one that can't be read is left out with a note, and its id, when it
+    /// had one, is remembered as dropped.
+    /// </summary>
+    private static List<T> Parts<T>(JsonObject root, string key, string what, Func<JsonObject, Guid, T> read, List<string> left, HashSet<Guid> dropped)
+    {
+        if (CameraRecords.Required(root, key) is not JsonArray array)
+            throw new InvalidDataException($"{key} isn't an array");
+        var parts = new List<T>();
+        for (var i = 0; i < array.Count; i++)
+        {
+            Guid? id = null;
+            try
+            {
+                if (array[i] is not JsonObject item)
+                    throw new InvalidDataException("it isn't a JSON object");
+                id = IdOf(item, "Id");
+                parts.Add(read(item, id.Value));
+            }
+            catch (Exception e) when (Readable(e))
+            {
+                if (id is { } known)
+                    dropped.Add(known);
+                left.Add($"{what} {i + 1} was left out: {e.Message.TrimEnd('.')}.");
+            }
+        }
+        return parts;
+    }
+
+    private static SceneActor ReadActor(JsonObject item, Guid id)
+    {
+        var name = CameraRecords.Required(item, "Name").GetValue<string>().Trim();
+        var model = Optional(item, "Model") switch
+        {
+            null => (ModelPose?)null,
+            JsonObject node => new ModelPose(TransformOf(node, "Original"), TransformOf(node, "Value")),
+            _ => throw new InvalidDataException("Model isn't an object or null"),
+        };
+        var companion = Optional(item, "Companion") switch
+        {
+            null => (CompanionPick?)null,
+            JsonObject node => new CompanionPick(CameraRecords.Required(node, "Kind").GetValue<string>() switch
+            {
+                "Companion" => CompanionKind.Companion,
+                "Mount" => CompanionKind.Mount,
+                "Ornament" => CompanionKind.Ornament,
+                var other => throw new InvalidDataException($"its companion kind '{other}' isn't Companion, Mount or Ornament"),
+            }, (ushort)Whole(node, "Id", 1, ushort.MaxValue)),
+            _ => throw new InvalidDataException("Companion isn't an object or null"),
+        };
+        var links = Optional(item, "Links") switch
+        {
+            null => null,
+            JsonObject node => new SceneLinks(LinkOf(node, "Collection"), LinkOf(node, "Design"), LinkOf(node, "Profile"), Optional(node, "Glamourer")?.GetValue<string>(),
+                Optional(node, "Mcdf") switch
+                {
+                    null => null,
+                    JsonObject mcdf => new SceneMcdf(CameraRecords.Required(mcdf, "Name").GetValue<string>(), Whole(mcdf, "Size", 1, McdfFiles.MaxSourceBytes)),
+                    _ => throw new InvalidDataException("Mcdf isn't an object or null"),
+                }),
+            _ => throw new InvalidDataException("Links isn't an object or null"),
+        };
+        var pose = Optional(item, "Pose") switch
+        {
+            null => null,
+            JsonObject node => Bare(PoseOf(node)),
+            _ => throw new InvalidDataException("Pose isn't an object or null"),
+        };
+        var look = Optional(item, "Look") switch
+        {
+            null => null,
+            JsonObject node => SceneNames.Look(CharaFiles.Read(Encoding.UTF8.GetBytes(node.ToJsonString()), out var why) ?? throw new InvalidDataException(why), name),
+            _ => throw new InvalidDataException("Look isn't an object or null"),
+        };
+        var actor = new SceneActor(id, CameraRecords.Required(item, "You").GetValue<bool>(), name, CameraRecords.Vector3Of(item, "Spot"), CameraRecords.Number(item, "Yaw"), model,
+            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), companion, links);
+        return ActorProblem(actor) is { } problem ? throw new InvalidDataException(problem) : actor;
+    }
+
+    /// <summary>The embedded pose; a bone the pose reader skips (not finite, more than 1000 m out, unreadable) leaves the actor out rather than vanishing.</summary>
+    private static PoseFile PoseOf(JsonObject node)
+    {
+        PoseFile pose;
+        try
+        {
+            pose = PoseFiles.Parse(Encoding.UTF8.GetBytes(node.ToJsonString()));
+        }
+        catch (InvalidDataException e)
+        {
+            throw new InvalidDataException($"its pose can't be read: {e.Message.TrimEnd('.', '?')}");
+        }
+        var written = PoseSlots.Sum(slot => node[slot] is JsonObject bones ? bones.Count : 0);
+        return written == BoneCount(pose) ? pose : throw new InvalidDataException(PoseBoneSkipped);
+    }
+
+    private static SceneLightEntry ReadLight(JsonObject item, Guid id)
+    {
+        var light = LightRecords.Read(CameraRecords.Required(item, "Light"), out var why) ?? throw new InvalidDataException(why);
+        return LightProblem(light) is { } problem ? throw new InvalidDataException(problem) : new SceneLightEntry(id, light);
+    }
+
+    private static SceneCameraEntry ReadCamera(JsonObject item, Guid id)
+    {
+        var record = CameraRecords.Read(CameraRecords.Required(item, "Camera"), out var why) ?? throw new InvalidDataException(why);
+        var camera = new SceneCameraEntry(id, record, Optional(item, "Orbit") is { } orbit ? GuidOf(orbit) : null, CameraRecords.Required(item, "Current").GetValue<bool>());
+        return CameraProblem(camera, null) is { } problem ? throw new InvalidDataException(problem) : camera;
+    }
+
+    private static List<SceneFolder> ReadFolders(JsonObject root)
+    {
+        if (CameraRecords.Required(root, "Folders") is not JsonArray array)
+            throw new InvalidDataException("Folders isn't an array");
+        var folders = new List<SceneFolder>();
+        foreach (var node in array)
+        {
+            if (node is not JsonObject item)
+                throw new InvalidDataException("a folder isn't a JSON object");
+            if (CameraRecords.Required(item, "Children") is not JsonArray children)
+                throw new InvalidDataException("a folder's Children isn't an array");
+            folders.Add(new SceneFolder(IdOf(item, "Id"), CameraRecords.Required(item, "Name").GetValue<string>().Trim(),
+                Optional(item, "Parent") is { } parent ? GuidOf(parent) : null, CameraRecords.Required(item, "Hidden").GetValue<bool>(),
+                [.. children.Select(child => GuidOf(child ?? throw new InvalidDataException("a folder's Children holds a null")))]));
+        }
+        return folders;
+    }
+
+    private static PartnerLink? LinkOf(JsonObject node, string name) => Optional(node, name) switch
+    {
+        null => null,
+        JsonObject link => new PartnerLink(IdOf(link, "Id"), CameraRecords.Required(link, "Name").GetValue<string>()),
+        _ => throw new InvalidDataException($"{name} isn't an object or null"),
+    };
+
+    internal static ActorTransform TransformOf(JsonNode node, string name)
+    {
+        var transform = CameraRecords.Required(node, name);
+        var turn = CameraRecords.Floats(transform, "Rotation", 4);
+        return new ActorTransform(CameraRecords.Vector3Of(transform, "Position"), new Quaternion(turn[0], turn[1], turn[2], turn[3]), CameraRecords.Vector3Of(transform, "Scale"));
+    }
+
+    /// <summary>A whole number from <paramref name="least"/> to <paramref name="most"/>, else it throws.</summary>
+    internal static long Whole(JsonNode node, string name, long least, long most) => WholeValue(CameraRecords.Required(node, name), name, least, most);
+
+    /// <summary><paramref name="count"/> whole numbers from 0 to <paramref name="most"/>, else it throws.</summary>
+    internal static long[] Wholes(JsonNode node, string name, int count, long most) =>
+        CameraRecords.Required(node, name) is JsonArray array && array.Count == count
+            ? [.. array.Select(item => WholeValue(item ?? throw new InvalidDataException($"{name} holds a null"), name, 0, most))]
+            : throw new InvalidDataException($"{name} isn't {count} whole numbers");
+
+    private static long WholeValue(JsonNode value, string name, long least, long most) =>
+        value is JsonValue number && number.GetValueKind() == JsonValueKind.Number && number.TryGetValue<long>(out var whole) && whole >= least && whole <= most
+            ? whole
+            : throw new InvalidDataException($"{name} {value.ToJsonString()} isn't a whole number from {least} to {most}");
+
+    private static Guid IdOf(JsonNode node, string name) => GuidOf(CameraRecords.Required(node, name));
+
+    private static Guid GuidOf(JsonNode node) =>
+        Guid.TryParseExact(node.GetValue<string>(), "D", out var id) ? id : throw new InvalidDataException($"'{node.GetValue<string>()}' isn't an id");
+
+    /// <summary>The key's value (null for a JSON null); throws when the key is missing.</summary>
+    private static JsonNode? Optional(JsonObject node, string name) =>
+        node.TryGetPropertyValue(name, out var value) ? value : throw new InvalidDataException($"{name} is missing");
+
+    /// <summary>The first key repeated in any object of the document, or null.</summary>
+    private static string? RepeatedKey(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                if (RepeatedKey(item) is { } found)
+                    return found;
+            return null;
+        }
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in element.EnumerateObject())
+        {
+            if (!seen.Add(property.Name))
+                return property.Name;
+            if (RepeatedKey(property.Value) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    private static bool Readable(Exception e) =>
+        e is InvalidOperationException or FormatException or JsonException or KeyNotFoundException or InvalidDataException or OverflowException or ArgumentException;
+
+    private static SceneRead Refused(string why) => new(null, [], $"The scene can't be read: {why}.");
+}
