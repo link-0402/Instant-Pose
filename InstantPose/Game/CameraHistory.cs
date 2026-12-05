@@ -34,6 +34,7 @@ internal readonly record struct CameraSaved(CameraSetup Setup, CameraView View, 
         var noCollision = F(before.Setup.NoCollision, after.Setup.NoCollision, callBefore.Setup.NoCollision, callAfter.Setup.NoCollision);
         var portrait = F(before.Setup.Portrait, after.Setup.Portrait, callBefore.Setup.Portrait, callAfter.Setup.Portrait);
         var orbit = F(before.Setup.Orbit, after.Setup.Orbit, callBefore.Setup.Orbit, callAfter.Setup.Orbit);
+        var track = F(before.Setup.Track, after.Setup.Track, callBefore.Setup.Track, callAfter.Setup.Track);
         var angle = F(before.View.Angle, after.View.Angle, callBefore.View.Angle, callAfter.View.Angle);
         var pan = F(before.View.Pan, after.View.Pan, callBefore.View.Pan, callAfter.View.Pan);
         var distance = F(before.View.Distance, after.View.Distance, callBefore.View.Distance, callAfter.View.Distance);
@@ -43,9 +44,9 @@ internal readonly record struct CameraSaved(CameraSetup Setup, CameraView View, 
         var speed = F(before.Free.Speed, after.Free.Speed, callBefore.Free.Speed, callAfter.Free.Speed);
         var move2D = F(before.Free.Move2D, after.Free.Move2D, callBefore.Free.Move2D, callAfter.Free.Move2D);
         var moves = F(before.Free.Moves, after.Free.Moves, callBefore.Free.Moves, callAfter.Free.Moves);
-        return (new CameraSaved(new CameraSetup(offset.Before, fixedAt.Before, delimitDistance.Before, delimitPitch.Before, noCollision.Before, portrait.Before, orbit.Before),
+        return (new CameraSaved(new CameraSetup(offset.Before, fixedAt.Before, delimitDistance.Before, delimitPitch.Before, noCollision.Before, portrait.Before, orbit.Before, track.Before),
                     new CameraView(angle.Before, pan.Before, distance.Before, zoom.Before, roll.Before), new FreeState(pose.Before, speed.Before, move2D.Before, moves.Before)),
-                new CameraSaved(new CameraSetup(offset.After, fixedAt.After, delimitDistance.After, delimitPitch.After, noCollision.After, portrait.After, orbit.After),
+                new CameraSaved(new CameraSetup(offset.After, fixedAt.After, delimitDistance.After, delimitPitch.After, noCollision.After, portrait.After, orbit.After, track.After),
                     new CameraView(angle.After, pan.After, distance.After, zoom.After, roll.After), new FreeState(pose.After, speed.After, move2D.After, moves.After)));
     }
 }
@@ -98,7 +99,10 @@ internal sealed class CameraHistory(Func<int> limit)
     /// <summary>GPose ends: every step goes.</summary>
     public void Clear() => cameras.Clear();
 
-    /// <summary>An orbit target went: every step that holds it (<paramref name="gone"/>) holds the game's target in its place, so no undo brings it back.</summary>
+    /// <summary>
+    /// An orbit target or tracked actor went: every step that holds it (<paramref name="gone"/>) holds the game's target and no tracking in its
+    /// place, so no undo brings it back.
+    /// </summary>
     public void DropOrbit(Func<ActorId?, bool> gone)
     {
         foreach (var (undo, redo) in cameras.Values)
@@ -107,9 +111,15 @@ internal sealed class CameraHistory(Func<int> limit)
                     steps[i] = new CameraStep(WithoutOrbit(steps[i].Before, gone), WithoutOrbit(steps[i].After, gone));
     }
 
-    /// <summary>The values with the game's target in place of an orbit target that went (<paramref name="gone"/>).</summary>
-    public static CameraSaved WithoutOrbit(CameraSaved saved, Func<ActorId?, bool> gone) =>
-        gone(saved.Setup.Orbit) ? saved with { Setup = saved.Setup with { Orbit = null } } : saved;
+    /// <summary>The values with the game's target in place of an orbit target that went, and no tracking of one (<paramref name="gone"/>).</summary>
+    public static CameraSaved WithoutOrbit(CameraSaved saved, Func<ActorId?, bool> gone) => saved with
+    {
+        Setup = saved.Setup with
+        {
+            Orbit = gone(saved.Setup.Orbit) ? null : saved.Setup.Orbit,
+            Track = gone(saved.Setup.Track?.Actor) ? null : saved.Setup.Track,
+        },
+    };
 
     private string? Move(int camera, Func<CameraStep, string?> put, bool undo)
     {

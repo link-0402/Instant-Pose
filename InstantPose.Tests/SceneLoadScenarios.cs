@@ -26,6 +26,7 @@ internal static class SceneLoadScenarios
         Scenarios.Run(ReplaceDeletesOursOnly);
         Scenarios.Run(TerritoryRules);
         Scenarios.Run(OrbitRemap);
+        Scenarios.Run(TrackRemap);
         Scenarios.Run(BoneLinksRemap);
         Scenarios.Run(McdfFallback);
         Scenarios.Run(McdfChecks);
@@ -406,6 +407,28 @@ internal static class SceneLoadScenarios
         refused.Run();
         Assertions.Check(Has(refused.Loader.Report.LeftOut, "Light 'Key' wasn't attached to j_te_r again: it isn't tracked any more") && refused.Loader.Report.Stage == SceneLoadStage.Done,
             "bone links: an attach the game refuses is listed and the load goes on");
+    }
+
+    /// <summary>P9.6: a camera's tracked bones go to the actor loaded for their scene id; an id with no actor loaded tracks nothing, listed.</summary>
+    static void TrackRemap()
+    {
+        var scene = Scene();
+        var bones = new CameraTrackLink(CameraTrackMode.Aim, null, ["j_kao"]);
+        var rig = new Rig();
+        rig.Start(scene with
+        {
+            Cameras =
+            [
+                scene.Cameras[0] with { Track = OneScene, Camera = scene.Cameras[0].Camera with { Track = bones } },
+                scene.Cameras[1],
+                scene.Cameras[2] with { Track = Guid.NewGuid(), Camera = scene.Cameras[2].Camera with { Track = bones } },
+            ],
+        });
+        rig.Run();
+        Assertions.Check(rig.Calls.Contains("camera Close orbit=202 track=202") && rig.Calls.Contains("camera Wide orbit=201") && rig.Calls.Contains("camera Lost orbit=none"),
+            "track: a camera tracks the bones of the actor loaded for its scene id; an unknown id tracks none" + rig.Log);
+        Assertions.Check(Has(rig.Loader.Report.LeftOut, "Camera 'Lost' tracks bones of an actor that wasn't loaded") &&
+                         !Has(rig.Loader.Report.LeftOut, "Camera 'Close' tracks"), "track: one with no actor is listed, the other isn't");
     }
 
     static void OrbitRemap()    {
@@ -1170,9 +1193,9 @@ internal static class SceneLoadScenarios
             return AttachRefused;
         }
 
-        public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)
+        public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit, ActorId? track)
         {
-            calls.Add($"camera {camera.Name} orbit={orbit?.ObjectIndex.ToString() ?? "none"}");
+            calls.Add($"camera {camera.Name} orbit={orbit?.ObjectIndex.ToString() ?? "none"}{(track is { } tracked ? $" track={tracked.ObjectIndex}" : string.Empty)}");
             return (++cameras, null);
         }
 

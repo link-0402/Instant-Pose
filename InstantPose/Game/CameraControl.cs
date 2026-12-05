@@ -17,15 +17,16 @@ internal enum CameraProperty
     DelimitPitch,
     Collision,
     Orbit,
+    Tracking,
 }
 
 /// <summary>
 /// What the user set on the game camera beyond its own fields: the position offset (Brio's) and fixed position (Ktisis's), the lifted
-/// distance and pitch limits, collision off, portrait (a quarter turn on the roll) and the orbit target (Ktisis's: a tracked actor the camera
-/// turns about in place of the game's target). The default is nothing set.
+/// distance and pitch limits, collision off, portrait (a quarter turn on the roll), the orbit target (Ktisis's: a tracked actor the camera
+/// turns about in place of the game's target) and the tracked bones (Ktisis's tracking, row 106). The default is nothing set.
 /// </summary>
 internal readonly record struct CameraSetup(Vector3 Offset, Vector3? Fixed, bool DelimitDistance, bool DelimitPitch, bool NoCollision, bool Portrait,
-    ActorId? Orbit = null);
+    ActorId? Orbit = null, CameraTrack? Track = null);
 
 /// <summary>
 /// A camera's view as a camera switch saves and writes it: the angles (<c>DirH</c>, <c>DirV</c>), pan, distance, the FoV offset (the
@@ -39,15 +40,16 @@ internal readonly record struct CameraView(Vector2 Angle, Vector2 Pan, float Dis
 /// <summary>
 /// What the camera hooks' detours do, handed over whole so a detour reads one consistent plan: the camera they may change (the baseline's;
 /// 0 for none), where to put it, the pitch limits to hold before the game's update, collision off, the actor to orbit, the free camera
-/// flying it, and the cutscene whose view the scene view hook writes. Each hook is on only while its plan needs it.
+/// flying it, the cutscene whose view the scene view hook writes, and the bones the camera aims at or follows. Each hook is on only while its
+/// plan needs it.
 /// </summary>
 internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision, ActorId? Orbit = null, FreeFlight? Flight = null,
-    CutsceneView? Cutscene = null)
+    CutsceneView? Cutscene = null, CameraTracking? Tracking = null)
 {
     public static readonly CameraPlan None = new(0, Vector3.Zero, null, null, false);
 
-    /// <summary>The update hook: an offset, a fixed position, widened pitch limits or a free camera.</summary>
-    public bool NeedsUpdate => Camera != 0 && (Offset != Vector3.Zero || Fixed != null || Pitch != null || Flight != null);
+    /// <summary>The update hook: an offset, a fixed position, widened pitch limits, a free camera or tracked bones.</summary>
+    public bool NeedsUpdate => Camera != 0 && (Offset != Vector3.Zero || Fixed != null || Pitch != null || Flight != null || Tracking != null);
 
     /// <summary>The collision hook: collision off.</summary>
     public bool NeedsCollision => Camera != 0 && NoCollision;
@@ -162,7 +164,8 @@ internal static class CameraMaths
 /// the update hook after the game's update (Ktisis's <c>EditorCamera.WritePosition</c>, GPL-3.0); lifted pitch limits are held there too, before
 /// it. Lifting the limits widens the baseline's, and putting them back writes the baseline's, never limits taken when they were lifted (Brio's
 /// leak, <c>VirtualCamera.cs</c> line 108). Collision off is the collision hook (Ktisis's <c>CameraModule.CameraCollideDetour</c>), the orbit
-/// target the orbit hook (Ktisis's <c>CameraTargetDetour</c>). A camera switch of the camera list writes a whole camera at once
+/// target the orbit hook (Ktisis's <c>CameraTargetDetour</c>); the tracked bones (<see cref="SetTracking"/>) the update hook again, after the
+/// game's update (<see cref="CameraTracking"/>; the user's ruling of 2026-12-05: no hook of its own). A camera switch of the camera list writes a whole camera at once
 /// (<see cref="Load"/>), and a free camera flies it (<see cref="Fly"/>, a <see cref="FreeFlight"/> in the plan). While one flies, only the FoV
 /// offset, roll, portrait and the free camera's own values apply; the rest are refused. A cutscene (<see cref="CutscenePlayer"/>) plays over
 /// the camera through <see cref="StartCutscene"/>, <see cref="CutsceneFrame"/> and <see cref="EndCutscene"/>; meanwhile everything else is
@@ -183,6 +186,8 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     private CutsceneView? cutscene;
     // The camera's FoV offset before the cutscene first wrote one, and whether a camera feature had touched it then; null until that write.
     private (float Zoom, bool Touched)? zoomBefore;
+    // The tracking handed to the update hook: kept while the setup's tracking and the camera stay the same, so Follow keeps where it began.
+    private CameraTracking? tracking;
 
     public CameraSetup Setup { get; private set; }
 
@@ -245,6 +250,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         CameraProperty.DelimitPitch => Setup.DelimitPitch,
         CameraProperty.Collision => Setup.NoCollision,
         CameraProperty.Orbit => Setup.Orbit != null,
+        CameraProperty.Tracking => Setup.Track != null,
         _ => false,
     };
 
@@ -430,13 +436,33 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         return null;
     }
 
+    /// <summary>
+    /// The bones the camera aims at or follows (the update hook, after the game's update), or null for none. Refused while a free camera flies,
+    /// which flies from its own position. The caller picks a tracked actor; the hook checks it is still there on every call. Dropping it writes
+    /// nothing, so it is taken even when nothing can be set.
+    /// </summary>
+    public string? SetTracking(CameraTrack? track)
+    {
+        if (track != null && Flight != null)
+            return NotForFree;
+        if (track != null && CameraTrack.Problem(track.Mode, track.Bones) is { } bad)
+            return $"The camera can't track that: {bad}.";
+        if (track != null && Problem is { } why)
+            return why;
+        if (track == Setup.Track)
+            return null;
+        Setup = Setup with { Track = track is null ? null : track with { Bones = [.. track.Bones] } };
+        Sync();
+        return null;
+    }
+
     /// <summary>Puts one property back as GPose began with it: the baseline's field, or the setting off. A free camera's FoV, roll and portrait only.</summary>
     public string? Reset(CameraProperty property) => Flight != null ? property switch
     {
         CameraProperty.Zoom => PutBack(CameraFields.Zoom),
         CameraProperty.Roll => SetRoll(0),
         CameraProperty.Portrait => SetPortrait(false),
-        CameraProperty.Orbit => Problem,
+        CameraProperty.Orbit or CameraProperty.Tracking => Problem,
         _ => NotForFree,
     } : property switch
     {
@@ -453,6 +479,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         CameraProperty.DelimitPitch => SetDelimitPitch(false),
         CameraProperty.Collision => SetCollision(true),
         CameraProperty.Orbit => Problem ?? SetOrbit(null),
+        CameraProperty.Tracking => Problem ?? SetTracking(null),
         _ => throw new ArgumentOutOfRangeException(nameof(property)),
     };
 
@@ -734,13 +761,21 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     /// <summary>
     /// The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision, the
-    /// orbit, the free camera, the cutscene. A free camera the plan no longer has lands once the hooks have let it go.
+    /// orbit, the free camera, the cutscene, the tracking (Aim or Follow on a game camera; the same one kept while nothing about it changed). A
+    /// free camera the plan no longer has lands once the hooks have let it go.
     /// </summary>
     private void Sync()
     {
         var landed = Plan.Flight;
-        Plan = new CameraPlan(baseline.Taken ? baseline.Address : 0, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
-            Setup.Orbit, Flight, cutscene);
+        var camera = baseline.Taken ? baseline.Address : 0;
+        // A free camera's setup holds no tracking (Fly drops it, SetTracking refuses it).
+        var track = camera != 0 && Setup.Track is { Mode: not CameraTrackMode.None } wanted ? wanted : null;
+        if (track == null)
+            tracking = null;
+        else if (tracking == null || tracking.Camera != camera || tracking.Track != track)
+            tracking = new CameraTracking(camera, track);
+        Plan = new CameraPlan(camera, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
+            Setup.Orbit, Flight, cutscene, tracking);
         switches.Apply(Plan);
         if (landed != null && landed != Flight)
             landed.Land(game);

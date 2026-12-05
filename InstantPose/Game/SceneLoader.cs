@@ -158,8 +158,11 @@ internal interface ISceneLoadGame
     /// </summary>
     string? Attach(BoneLinkTarget target, ActorId actor, BoneLinkRecord link);
 
-    /// <summary>A new camera from the record (world), orbiting <paramref name="orbit"/>, made current: its id, or null with why.</summary>
-    (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit);
+    /// <summary>
+    /// A new camera from the record (world), orbiting <paramref name="orbit"/> and tracking the record's bones of <paramref name="track"/>, made
+    /// current: its id, or null with why.
+    /// </summary>
+    (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit, ActorId? track);
 
     /// <summary>Makes the camera current (0, the default camera). Why not, or null.</summary>
     string? SelectCamera(int camera);
@@ -760,7 +763,10 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 var orbit = SceneLoads.Orbit(entry.Orbit, live);
                 if (entry.Orbit != null && orbit == null)
                     left.Add($"Camera '{entry.Camera.Name}' orbits an actor that wasn't loaded: it orbits the game's target.");
-                var (camera, why) = game.AddCamera(frame.Camera(entry.Camera), orbit);
+                var track = SceneLoads.Orbit(entry.Track, live);
+                if (entry.Track != null && track == null)
+                    left.Add($"Camera '{entry.Camera.Name}' tracks bones of an actor that wasn't loaded: it tracks nothing.");
+                var (camera, why) = game.AddCamera(frame.Camera(entry.Camera), orbit, track);
                 if (camera is { } id)
                     items[entry.Id] = SceneItem.Camera(id);
                 Part(why, $"Camera '{entry.Camera.Name}'");

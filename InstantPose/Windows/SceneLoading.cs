@@ -219,11 +219,13 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     public string? Attach(BoneLinkTarget target, ActorId actor, BoneLinkRecord link) =>
         !Tracked(actor) ? "it isn't tracked any more" : session.BoneLinks.Restore(target, actor, link.Bone, link.Offset, link.Turn);
 
-    public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)
+    public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit, ActorId? track)
     {
         if (orbit is { } target && !Tracked(target))
             orbit = null;
-        return session.Cameras.Load(camera, null, orbit) is { } problem ? (null, problem) : (session.Cameras.Current.Id, null);
+        if (track is { } bones && !Tracked(bones))
+            track = null;
+        return session.Cameras.Load(camera, null, orbit, track) is { } problem ? (null, problem) : (session.Cameras.Current.Id, null);
     }
 
     public string? SelectCamera(int camera) => session.Cameras.Select(camera);

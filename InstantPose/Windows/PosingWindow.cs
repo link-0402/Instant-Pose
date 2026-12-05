@@ -370,7 +370,7 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == CameraTab)
         {
             if (ImGui.BeginChild("camera", Vector2.Zero))
-                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable, Roster, Cutscene, dialogs);
+                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable, Roster, Cutscene, dialogs, editor);
             ImGui.EndChild();
             return;
         }

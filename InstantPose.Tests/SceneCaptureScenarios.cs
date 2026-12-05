@@ -170,7 +170,7 @@ internal static class SceneCaptureScenarios
 
     private static readonly CameraView View = new(new Vector2(0.5f, -0.2f), Vector2.Zero, 3, 0, 0);
 
-    private static CameraSetup Setup(ActorId? orbit, Vector3? at = null) => new(new Vector3(0, 0.1f, 0), at, true, false, true, false, orbit);
+    private static CameraSetup Setup(ActorId? orbit, Vector3? at = null, CameraTrack? track = null) => new(new Vector3(0, 0.1f, 0), at, true, false, true, false, orbit, track);
 
     private static readonly Vector3 PropAt = new(101, -3, 79), LightAt = new(99, -1, 78), FlyAt = new(103, -1.5f, 76);
 
@@ -182,8 +182,8 @@ internal static class SceneCaptureScenarios
         ],
         [
             new CaptureCamera(CameraList.DefaultName, CameraKind.Default, Setup(null), View, default, false),
-            new CaptureCamera("Close", CameraKind.Game, Setup(OneId, SpawnAt), View, default, true),
-            new CaptureCamera("Other's", CameraKind.Game, Setup(OtherId), View, default, false),
+            new CaptureCamera("Close", CameraKind.Game, Setup(OneId, SpawnAt, new CameraTrack(CameraTrackMode.Follow, OneId, ["j_kao"])), View, default, true),
+            new CaptureCamera("Other's", CameraKind.Game, Setup(OtherId, null, new CameraTrack(CameraTrackMode.Aim, OtherId, ["j_kao"])), View, default, false),
             new CaptureCamera("Fly", CameraKind.Free, Setup(null), View, new FreeState(new FreePose(FlyAt, 1.2f, -0.3f), 2, true, true), false),
             new CaptureCamera("Unread", CameraKind.Game, null, null, default, false),
         ],
@@ -360,6 +360,10 @@ internal static class SceneCaptureScenarios
         Assertions.Check(scene.Cameras[0].Orbit == scene.Actors[1].Id && scene.Cameras[1].Orbit == null && Has(captured, "Camera 'Other's' orbits object 206") &&
                          Has(captured, "Camera 'Unread' was left out"),
             "cameras: an orbit becomes the saved actor's id, one on an actor left out is dropped and listed, one unread is left out");
+        Assertions.Check(scene.Cameras[0].Track == scene.Actors[1].Id && scene.Cameras[0].Camera.Track == new CameraTrackLink(CameraTrackMode.Follow, null, ["j_kao"]) &&
+                         scene.Cameras[0].Camera.Setup.Track == null && scene.Cameras[1].Track == null && scene.Cameras[1].Camera.Track == null &&
+                         Has(captured, "Camera 'Other's' tracks bones of object 206"),
+            "cameras: tracked bones keep their actor by the saved id; on an actor left out they are dropped and listed");
         Assertions.Check(scene.Lights.Count == 1 && !scene.Lights[0].Light.Visible && scene.Lights[0].Light.Anchor == CameraAnchor.None && Has(captured, "Light 2 was left out"),
             "lights: kept off when turned off, anchor none; one the game no longer holds is listed");
         Assertions.Check(scene.Props.Count == 1 && scene.Props[0].Prop.Label == "Sword" && scene.Environment is { Weather: 2 } && scene.Territory == 132 && scene.Map == 2 &&

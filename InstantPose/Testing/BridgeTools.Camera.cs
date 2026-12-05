@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using InstantPose.Camera;
 using InstantPose.Game;
+using InstantPose.Posing;
 using InstantPose.Windows;
 
 namespace InstantPose.Testing;
@@ -15,6 +16,7 @@ namespace InstantPose.Testing;
 /// real frames), turn (the game's angles moved as its mouse moves them) and probe (the view written against the view rendered, open check 7).
 /// P5.5 adds the camera's own undo and redo (each set and reset is one step) and the presets, whose changes go only to the store's unsaved copy,
 /// never the file. P5.6 adds xcp, the .xcp cutscene camera: load, play, pause, stop, seek, and sample (the keyframes at a time, no playback).
+/// P9.6 adds track, the tracked bones (row 106) set or cleared as the tab's row does, and their point, mode and last write in the reply.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -32,6 +34,7 @@ internal sealed partial class BridgeTools
         ["delimit_pitch"] = CameraProperty.DelimitPitch,
         ["collision"] = CameraProperty.Collision,
         ["orbit"] = CameraProperty.Orbit,
+        ["tracking"] = CameraProperty.Tracking,
     };
 
     /// <summary>A free camera's own properties, which set takes on a free camera only.</summary>
@@ -155,6 +158,12 @@ internal sealed partial class BridgeTools
             }
             case "xcp":
                 return XcpAction(arguments, scans);
+            case "track":
+            {
+                var message = OnFramework(() => TrackAction(arguments));
+                framework.DelayTicks(2).GetAwaiter().GetResult();
+                return OnFramework(() => CameraNode(scans, message));
+            }
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -268,9 +277,69 @@ internal sealed partial class BridgeTools
             CameraProperty.Orbit => control.SetOrbit(value is null ? null
                 : session.Tracker.Find((int)CameraNumberOf(value)) is { } actor ? new ActorId(actor.ObjectIndex, actor.Address)
                 : throw new ArgumentException($"No tracked actor at index {value}.")),
+            CameraProperty.Tracking => throw new ArgumentException("Set the tracked bones with action track."),
             _ => throw new ArgumentException($"Unknown property {property}."),
         };
     }
+
+    /// <summary>
+    /// track: mode none, aim or follow, or clear; index (an actor's object index) and bones (body bone names) when given, else the bones tracked
+    /// now with the new mode (as the tab's mode list), else the Pose tab's actor and selected bones. One undo step. The message; refused with why.
+    /// Framework thread.
+    /// </summary>
+    private string TrackAction(JsonObject arguments)
+    {
+        var mode = String(arguments, "mode")?.ToLowerInvariant() ?? throw new ArgumentException("Give the mode: none, aim, follow or clear.");
+        if (mode == "clear")
+        {
+            CameraEdit(control => control.SetTracking(null));
+            return "The camera tracks no bones.";
+        }
+        var next = mode switch
+        {
+            "none" => CameraTrackMode.None,
+            "aim" => CameraTrackMode.Aim,
+            "follow" => CameraTrackMode.Follow,
+            _ => throw new ArgumentException($"mode: none, aim, follow or clear, not '{mode}'."),
+        };
+        var index = Int(arguments, "index");
+        string[]? named = arguments["bones"] is JsonArray list ? [.. list.Select(bone => bone?.GetValue<string>() ?? string.Empty)] : null;
+        CameraTrack track;
+        if (index != null || named != null)
+        {
+            var pose = index is { } wanted
+                ? session.Tracker.Find(wanted) ?? throw new ArgumentException($"Object {wanted} isn't a tracked actor.")
+                : editor.Actor ?? throw new ArgumentException("Give index, or pick an actor in the Pose tab.");
+            var picked = editor.Actor?.ObjectIndex == pose.ObjectIndex && editor.Slot == SkeletonSlot.Body && editor.Selection.Count > 0 ? editor.Selection.Bones.ToArray() : null;
+            track = new CameraTrack(next, new ActorId(pose.ObjectIndex, pose.Address),
+                named ?? picked ?? throw new ArgumentException("Give bones, or pick some of the actor's body bones in the Pose tab."));
+        }
+        else if (session.CameraControl.Setup.Track is { } now)
+            track = now with { Mode = next };
+        else
+            track = CameraPanel.TrackChoice(editor, out var why) is { } choice
+                ? new CameraTrack(next, choice.Actor, choice.Bones)
+                : throw new ArgumentException($"{why} Or give index and bones.");
+        CameraEdit(control => control.SetTracking(track));
+        return $"The camera tracks {string.Join(", ", track.Bones)} of object {track.Actor.ObjectIndex} ({track.Mode}).";
+    }
+
+    /// <summary>Tracked bones: the mode, the actor and the bones; null for none.</summary>
+    private JsonObject? TrackNode(CameraTrack? track) => track is { } tracked ? new JsonObject
+    {
+        ["mode"] = tracked.Mode.ToString(),
+        ["actor"] = OrbitNode(tracked.Actor),
+        ["bones"] = new JsonArray([.. tracked.Bones.Select(bone => (JsonNode)bone)]),
+    } : null;
+
+    /// <summary>The tracking the update hook runs: the point at the camera's last update, whether that update wrote, and its writes so far; null without.</summary>
+    private static JsonObject? TrackingNode(CameraTracking? tracking) => tracking is { } live ? new JsonObject
+    {
+        ["mode"] = live.Track.Mode.ToString(),
+        ["point"] = live.Point is { } point ? Vector(point) : null,
+        ["wrote"] = live.Wrote,
+        ["writes"] = live.Writes,
+    } : null;
 
     /// <summary>One free camera property set through the camera control. Why not, or null. Framework thread.</summary>
     private static string? FreeSet(CameraControl control, string name, JsonNode? value)
@@ -691,6 +760,7 @@ internal sealed partial class BridgeTools
                 ["collision"] = !setup.NoCollision,
                 ["portrait"] = setup.Portrait,
                 ["orbit"] = OrbitNode(setup.Orbit),
+                ["tracking"] = TrackNode(setup.Track),
                 ["roll"] = snapshot is { } rolled ? Finite(CameraMaths.UserRoll(rolled.Values.Roll, setup.Portrait)) : null,
                 ["zoomRange"] = snapshot is { } ranged ? Pair(new Vector2(CameraMaths.ZoomRange(ranged.Values.FoV).Min, CameraMaths.ZoomRange(ranged.Values.FoV).Max)) : null,
                 ["changed"] = new JsonArray([.. CameraProperties.Where(pair => control.Changed(pair.Value)).Select(pair => (JsonNode)pair.Key)]),
@@ -707,6 +777,7 @@ internal sealed partial class BridgeTools
                     ["collisionOn"] = hooks.CollisionOn,
                     ["orbitOn"] = hooks.OrbitOn,
                     ["flight"] = plan.Flight != null,
+                    ["tracking"] = TrackingNode(plan.Tracking),
                     ["needsSceneView"] = plan.NeedsSceneView,
                     ["sceneViewOn"] = hooks.SceneViewOn,
                 },
@@ -849,6 +920,7 @@ internal sealed partial class BridgeTools
                 ["collision"] = !setup.NoCollision,
                 ["portrait"] = setup.Portrait,
                 ["orbit"] = OrbitNode(setup.Orbit),
+                ["tracking"] = TrackNode(setup.Track),
             } : null,
             ["view"] = saved is { View: var view } ? new JsonObject
             {

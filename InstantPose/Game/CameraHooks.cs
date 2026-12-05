@@ -23,7 +23,10 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// its limits) and puts the camera at the offset or fixed position after it (Ktisis's <c>EditorCamera.WritePosition</c>, Brio's
 /// <c>CameraService.CameraUpdateDetour</c>, which never checks the camera it is given). With a free camera in the plan, its
 /// <see cref="FreeFlight.Before"/> and <see cref="FreeFlight.After"/> run around the game's update instead (Instant Edit's
-/// <c>FreeCamera.Detour</c>), each checking the camera again.</item>
+/// <c>FreeCamera.Detour</c>), each checking the camera again. With tracked bones in the plan, <see cref="CameraTracking.After"/> aims the camera
+/// at them or moves it with them after the game's update (and after the offset), only on the framework thread, where the bones are read
+/// (Ktisis hooks the look-position function for this instead, on for every camera; row 106, the user's ruling of 2026-12-05). A tracked actor
+/// found gone is handed to the tick once (<see cref="TakeLostTrack"/>).</item>
 /// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
 /// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
 /// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
@@ -83,6 +86,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private readonly HookFactory hooks;
     private readonly ICameraGame game;
     private readonly Func<ActorId, nint> resolve;
+    private readonly ICameraBones bones;
     private readonly IPluginLog log;
     private readonly SignatureScan sceneViewScan;
     private readonly SignatureScan collisionScan;
@@ -97,18 +101,21 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private long otherUpdates;
     private long orbitRedirects;
     private long orbitOffThread;
-    // Set by the orbit detour on the framework thread, taken by the tick there.
+    // Set by the orbit and update detours on the framework thread, taken by the tick there.
     private ActorId? lostOrbit;
+    private ActorId? lostTrack;
     // Swapped whole by Apply; the detours read it once per call.
     private volatile CameraPlan plan = CameraPlan.None;
 
     /// <param name="game">The game camera's fields and scene view, which a free camera reads and writes in the update detour.</param>
     /// <param name="resolve">The tracked actor's address while it is still at its index and address, else 0 (<c>ActorTracker.Resolve</c>). Framework thread.</param>
-    public CameraHooks(HookFactory hooks, ICameraGame game, Func<ActorId, nint> resolve, IPluginLog log)
+    /// <param name="bones">The tracked bones' live world positions, read in the update detour. Framework thread.</param>
+    public CameraHooks(HookFactory hooks, ICameraGame game, Func<ActorId, nint> resolve, ICameraBones bones, IPluginLog log)
     {
         this.hooks = hooks;
         this.game = game;
         this.resolve = resolve;
+        this.bones = bones;
         this.log = log;
         sceneViewScan = hooks.Scan(SceneViewSignature);
         sceneViewHook = hooks.FromScan<SceneViewDelegate>(SceneViewHook, sceneViewScan, SceneViewDetour);
@@ -220,6 +227,16 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
         return lost;
     }
 
+    /// <summary>The tracked actor the update detour found gone since the last call, once, or null. Framework thread.</summary>
+    public ActorId? TakeLostTrack()
+    {
+        var lost = lostTrack;
+        lostTrack = null;
+        return lost;
+    }
+
+    private static bool OnFramework() => HookStatus.FrameworkThreadId != 0 && Environment.CurrentManagedThreadId == HookStatus.FrameworkThreadId;
+
     /// <summary>Hands the detours <paramref name="next"/> and turns each hook on while it needs it, off otherwise. Framework thread.</summary>
     public void Apply(CameraPlan next)
     {
@@ -303,6 +320,10 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
             }
             if (ours)
                 current.Flight?.After(game, (nint)camera);
+            // The bones are the framework thread's to read.
+            if (ours && current.Tracking is { } tracking && OnFramework() &&
+                tracking.After(game, (nint)camera, bones) == CameraTrackStep.Gone)
+                lostTrack = tracking.Track.Actor;
         }
         catch (Exception error)
         {

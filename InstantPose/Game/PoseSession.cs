@@ -85,7 +85,9 @@ internal sealed class PoseSession : IDisposable
             PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
             Props = new PropSpawns(PropGame, message => log.Warning(message));
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
-            CameraHooks = new CameraHooks(hooks, CameraState, Tracker.Resolve, log);
+            // The bones read live: the lights and props on bones and the camera's tracked bones.
+            var boneGame = new BoneLinkGame(Tracker, Writer, () => GPose.IsGPosing);
+            CameraHooks = new CameraHooks(hooks, CameraState, Tracker.Resolve, boneGame, log);
             CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks);
             Cameras = new CameraList(CameraControl, cameraUndoSize);
             Cutscene = new CutscenePlayer(CameraControl);
@@ -93,7 +95,7 @@ internal sealed class PoseSession : IDisposable
             LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, hooks, log);
             Lights = new LightList(LightGame, message => log.Warning(message));
             // The lights and props on bones follow them right after each frame's bone writes.
-            BoneLinks = new BoneLinkList(new BoneLinkGame(Tracker, Writer, () => GPose.IsGPosing), Lights, Props, message => log.Warning(message));
+            BoneLinks = new BoneLinkList(boneGame, Lights, Props, message => log.Warning(message));
             Writer.AfterWrite = BoneLinks.Step;
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightPresets = new LightPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
@@ -380,6 +382,9 @@ internal sealed class PoseSession : IDisposable
             // An orbit target the orbit hook found gone before the tracker saw it go: the cameras orbit the game's target again.
             if (CameraHooks.TakeLostOrbit() is { } lost)
                 Cameras.OrbitGone(lost.ObjectIndex, lost.Address);
+            // So does a tracked actor the update hook found gone: the cameras stop tracking its bones.
+            if (CameraHooks.TakeLostTrack() is { } untracked)
+                Cameras.OrbitGone(untracked.ObjectIndex, untracked.Address);
             Spawns.Step();
             // After the tracker: each redraw steps on the actors as this tick has them, before the model transforms see a new draw object.
             Appearances.Step();
@@ -661,7 +666,7 @@ internal sealed class PoseSession : IDisposable
         Holds.ActorGone(objectIndex);
         Charas.ActorGone(objectIndex);
         Mcdf.ActorGone(objectIndex);
-        // A camera orbiting it orbits the game's target again: the slot is handed out again at the same address.
+        // A camera orbiting it orbits the game's target again, and one tracking its bones stops: the slot is handed out again at the same address.
         Cameras.OrbitGone(objectIndex);
         // The lights and props on its bones stay where they are, attached to nothing, with a note.
         BoneLinks.ActorGone(objectIndex);

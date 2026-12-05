@@ -27,8 +27,11 @@ internal sealed record ScenePropEntry(Guid Id, PropRecord Prop);
 
 internal sealed record SceneLightEntry(Guid Id, LightRecord Light);
 
-/// <summary>A camera of a scene: its record (no anchor, no orbit link by name), the scene actor it orbits by id, and whether it is the current one.</summary>
-internal sealed record SceneCameraEntry(Guid Id, CameraRecord Camera, Guid? Orbit = null, bool Current = false);
+/// <summary>
+/// A camera of a scene: its record (no anchor, no orbit or tracked actor by name), the scene actor it orbits by id, whether it is the current
+/// one, and the scene actor whose bones its record's tracking names (P9.6), by id.
+/// </summary>
+internal sealed record SceneCameraEntry(Guid Id, CameraRecord Camera, Guid? Orbit = null, bool Current = false, Guid? Track = null);
 
 /// <summary>A folder of the scene tree (decision 5): its parent folder, and its children in order, items and folders by id.</summary>
 internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<Guid> Children);
@@ -54,7 +57,7 @@ internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftO
 /// nothing is trusted (Brio's reader trusts every length, Ktisis's swallows bad properties one by one). Refused whole, with why: a file over
 /// the size, not JSON, a key repeated in any object (embedded records included), another type or version, a header part (time, territory,
 /// map, origin) that isn't sound, more than one You, more than <see cref="MaxActors"/> actors or <see cref="PropSpawns.MaxProps"/> props, an
-/// empty or repeated id, more than one current camera, a camera orbiting or a light or prop attached to (P9.5) an id that isn't an actor of
+/// empty or repeated id, more than one current camera, a camera orbiting or tracking the bones of (P9.6) or a light or prop attached to (P9.5) an id that isn't an actor of
 /// the scene, and every folder problem (no
 /// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle).
 /// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
@@ -221,6 +224,12 @@ internal static class SceneRecords
             return "It is a free camera without a finite free part.";
         if (camera.Orbit is { } orbit && (record.Kind != CameraKind.Game || orbit == Guid.Empty || actors != null && !actors.Contains(orbit)))
             return "Its orbit target isn't an actor of the scene, or it is a free camera.";
+        if (record.Track is { Actor: not null })
+            return "It tracks an actor's bones by name: a scene keeps them by the actor's id.";
+        if ((camera.Track == null) != (record.Track == null))
+            return "Its tracked bones and their actor don't come together.";
+        if (camera.Track is { } tracked && (record.Kind != CameraKind.Game || tracked == Guid.Empty || actors != null && !actors.Contains(tracked)))
+            return "Its tracked bones' actor isn't an actor of the scene, or it is a free camera.";
         return null;
     }
 
@@ -319,6 +328,7 @@ internal static class SceneRecords
             ["Cameras"] = new JsonArray([.. scene.Cameras.Select(camera => (JsonNode)new JsonObject
             {
                 ["Id"] = Id(camera.Id), ["Current"] = camera.Current, ["Orbit"] = camera.Orbit is { } orbit ? Id(orbit) : null, ["Camera"] = CameraRecords.Write(camera.Camera),
+                ["Track"] = camera.Track is { } track ? Id(track) : null,
             })]),
             ["Environment"] = scene.Environment is { } environment ? EnvironmentRecords.Write(environment) : null,
             ["Folders"] = new JsonArray([.. scene.Folders.Select(folder => (JsonNode)new JsonObject
@@ -459,6 +469,13 @@ internal static class SceneRecords
             cameras[i] = cameras[i] with { Orbit = null };
             left.Add($"Camera {i + 1} orbits an actor that was left out: it orbits nothing.");
         }
+        for (var i = 0; i < cameras.Count; i++)
+        {
+            if (cameras[i].Track is not { } tracked || !Gone(tracked))
+                continue;
+            cameras[i] = cameras[i] with { Track = null, Camera = cameras[i].Camera with { Track = null } };
+            left.Add($"Camera {i + 1} tracks bones of an actor that was left out: it tracks nothing.");
+        }
         // A light or prop attached to an actor left out stays, where it was saved, attached to nothing.
         for (var i = 0; i < props.Count; i++)
         {
@@ -589,7 +606,9 @@ internal static class SceneRecords
     private static SceneCameraEntry ReadCamera(JsonObject item, Guid id)
     {
         var record = CameraRecords.Read(CameraRecords.Required(item, "Camera"), out var why) ?? throw new InvalidDataException(why);
-        var camera = new SceneCameraEntry(id, record, Optional(item, "Orbit") is { } orbit ? GuidOf(orbit) : null, CameraRecords.Required(item, "Current").GetValue<bool>());
+        // Older files have no Track.
+        var camera = new SceneCameraEntry(id, record, Optional(item, "Orbit") is { } orbit ? GuidOf(orbit) : null, CameraRecords.Required(item, "Current").GetValue<bool>(),
+            item["Track"] is { } track ? GuidOf(track) : null);
         return CameraProblem(camera, null) is { } problem ? throw new InvalidDataException(problem) : camera;
     }
 

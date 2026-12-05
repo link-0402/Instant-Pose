@@ -76,8 +76,8 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
     }
 
     /// <summary>
-    /// Loads the preset <paramref name="name"/> as a new camera, made current, placed by the anchor now; an orbit target that isn't here is left
-    /// off with a note. Why not, or the note and the anchor it was placed by.
+    /// Loads the preset <paramref name="name"/> as a new camera, made current, placed by the anchor now; an orbit target or tracked actor that
+    /// isn't here is left off with a note. Why not, or the note and the anchor it was placed by.
     /// </summary>
     public (string? Problem, string? Note, CameraAnchorSpot Anchor) Load(string name)
     {
@@ -85,11 +85,14 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
         if (session.CameraPresets.Find(name) is not { } record)
             return (CameraPresetStore.NoPreset, null, anchor);
         ActorId? orbit = null;
-        string? note = null;
+        ActorId? track = null;
+        var notes = new List<string>();
         if (record.Orbit is { } link && (orbit = Find(link)) == null)
-            note = $"The orbit target {(link.You ? "your GPose character" : link.Name)} isn't here: the camera orbits the game's target.";
-        var why = session.Cameras.Load(record, anchor.Anchor == CameraAnchor.None ? null : anchor.Spot, orbit);
-        return (why, why == null ? note : null, anchor);
+            notes.Add($"The orbit target {(link.You ? "your GPose character" : link.Name)} isn't here: the camera orbits the game's target.");
+        if (record.Track is { Actor: { } tracked } && (track = Find(tracked)) == null)
+            notes.Add($"The tracked actor {(tracked.You ? "your GPose character" : tracked.Name)} isn't here: the camera tracks no bones.");
+        var why = session.Cameras.Load(record, anchor.Anchor == CameraAnchor.None ? null : anchor.Spot, orbit, track);
+        return (why, why == null && notes.Count > 0 ? string.Join(" ", notes) : null, anchor);
     }
 
     /// <summary>A tracked actor's identity and where it is drawn (its game object's position without a draw object); null when it isn't tracked or not finite.</summary>

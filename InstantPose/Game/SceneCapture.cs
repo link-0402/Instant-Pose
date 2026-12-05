@@ -220,8 +220,17 @@ internal static class SceneCapture
                 else
                     left.Add($"Camera '{camera.Name}' orbits object {target.ObjectIndex}, which the scene leaves out: it is kept without the orbit.");
             }
-            var entry = new SceneCameraEntry(Guid.NewGuid(), into.Camera(CameraRecords.From(camera.Kind, camera.Name, setup, view, camera.Free, null, CameraAnchor.None, Vector3.Zero)),
-                orbit, camera.Current);
+            Guid? tracked = null;
+            CameraTrackLink? track = null;
+            if (camera.Kind == CameraKind.Game && setup.Track is { } bones)
+            {
+                if (ids.TryGetValue(bones.Actor, out var id))
+                    (tracked, track) = (id, new CameraTrackLink(bones.Mode, null, bones.Bones));
+                else
+                    left.Add($"Camera '{camera.Name}' tracks bones of object {bones.Actor.ObjectIndex}, which the scene leaves out: it is kept without the tracking.");
+            }
+            var entry = new SceneCameraEntry(Guid.NewGuid(),
+                into.Camera(CameraRecords.From(camera.Kind, camera.Name, setup, view, camera.Free, null, CameraAnchor.None, Vector3.Zero, track)), orbit, camera.Current, tracked);
             if (SceneRecords.CameraProblem(entry, null) is { } why)
             {
                 left.Add($"Camera '{camera.Name}' was left out: {why}");

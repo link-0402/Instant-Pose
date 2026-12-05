@@ -545,6 +545,17 @@ Paths are relative to its `Ktisis/` folder.
   default keys) and `Interface/Components/Workspace/CameraSelector.cs`: cycling the camera list round its ends, its two keys and the list's
   add and delete. In `InstantPose/Game/CameraHooks.cs`, `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraList.cs`,
   `InstantPose/Windows/Hotkeys.cs` and `InstantPose/Windows/CameraPanel.cs`.
+- `Editor/Camera/CameraModule.cs` (`CameraCalculateLookPositionDetour` and `CalculateAveragePosition`, lines 246 to 293),
+  `Editor/Camera/Types/EditorCamera.cs` (`TrackingMode`, `Target`, `Tracking` and `RelativeOffset`, lines 14 to 51 and 73) and
+  `Interface/Windows/CameraWindow.cs` (`DrawTracking`, lines 279 to 310), behaviour only: a camera that tracks chosen bones of an actor,
+  looking at their average world position ("Pan", here Aim) or moving with them ("Follow"), the bones taken from the selection. Here no hook
+  of its own (Ktisis hooks the look-position function, for every camera): the camera's update, already hooked, writes the look-at, or moves
+  the camera and its look-at together, after the game's update, only for the camera GPose began with while it is the active one and only on
+  the framework thread; Follow moves by how far the point has moved from its skeleton's place since tracking began, so nothing jumps;
+  a frame with no bone read writes nothing (Ktisis divides by zero there) and a point at the camera aims nowhere; Ktisis's mixed mode isn't
+  copied; the bones are saved in camera presets and scenes; an actor that goes takes the tracking off every camera. In
+  `InstantPose/Game/CameraTracking.cs`, `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs` and
+  `InstantPose/Windows/CameraPanel.cs`.
 - `Data/Config/Sections/EditorConfig.cs` (`WorkcamSlowMulti`, line 37) and `Editor/Camera/Types/WorkCamera.cs` (line 69): the free camera's
   slower key, Ctrl, at a quarter of the speed, in `InstantPose/Game/FreeCamera.cs` and `InstantPose/Windows/Hotkeys.cs`.
 - `Data/Files/SceneFile.cs` (`CameraInfo`, lines 96 to 109) and `Services/Data/SceneDataService.cs` (lines 230 to 243): a camera's

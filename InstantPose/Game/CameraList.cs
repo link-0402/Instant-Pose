@@ -165,22 +165,25 @@ internal sealed class CameraList
 
     /// <summary>
     /// The current camera's record (<see cref="CameraRecords.From"/>) named <paramref name="name"/>: its values as shown (a locked camera's saved
-    /// ones; the default camera's view as a game camera with nothing set), the orbit target as <paramref name="link"/> names it, positions
-    /// relative to <paramref name="spot"/> by <paramref name="anchor"/>. Null when the camera can't be read.
+    /// ones; the default camera's view as a game camera with nothing set), the orbit target and the tracked bones' actor as <paramref name="link"/>
+    /// names them (tracking whose actor it can't name is left out), positions relative to <paramref name="spot"/> by <paramref name="anchor"/>.
+    /// Null when the camera can't be read.
     /// </summary>
     public CameraRecord? RecordCurrent(string name, Func<ActorId, CameraOrbitLink?> link, CameraAnchor anchor, Vector3 spot) =>
         Snap(Current) is { } now
-            ? CameraRecords.From(Current.Kind, name, now.Setup, now.View, now.Free, now.Setup.Orbit is { } orbit ? link(orbit) : null, anchor, spot)
+            ? CameraRecords.From(Current.Kind, name, now.Setup, now.View, now.Free, now.Setup.Orbit is { } orbit ? link(orbit) : null, anchor, spot,
+                now.Setup.Track is { } track && link(track.Actor) is { } who ? new CameraTrackLink(track.Mode, who, track.Bones) : null)
             : null;
 
     /// <summary>
     /// A new camera from <paramref name="record"/>, named after it, placed by <paramref name="spot"/> (the anchor's position now;
-    /// <see cref="CameraRecords.Place"/>), orbiting <paramref name="orbit"/> (a game camera), made current: a switch, the camera left saved first;
-    /// a free camera flies. Not an undo step. Why not, or null.
+    /// <see cref="CameraRecords.Place"/>), orbiting <paramref name="orbit"/> and tracking the record's bones of <paramref name="track"/> (a game
+    /// camera), made current: a switch, the camera left saved first; a free camera flies. Not an undo step. Why not, or null.
     /// </summary>
-    public string? Load(CameraRecord record, Vector3? spot, ActorId? orbit)
+    public string? Load(CameraRecord record, Vector3? spot, ActorId? orbit, ActorId? track = null)
     {
-        if (CameraRecords.Place(record, spot, record.Kind == CameraKind.Free ? null : orbit) is not { } placed)
+        var game = record.Kind != CameraKind.Free;
+        if (CameraRecords.Place(record, spot, game ? orbit : null, game ? track : null) is not { } placed)
             return NoAnchor;
         if (control.Problem is { } why)
             return why;
@@ -258,6 +261,7 @@ internal sealed class CameraList
         Set(from.Setup.Fixed != to.Setup.Fixed, () => control.SetFixed(to.Setup.Fixed));
         Set(from.Setup.NoCollision != to.Setup.NoCollision, () => control.SetCollision(!to.Setup.NoCollision));
         Set(from.Setup.Orbit != to.Setup.Orbit, () => control.SetOrbit(to.Setup.Orbit));
+        Set(from.Setup.Track != to.Setup.Track, () => control.SetTracking(to.Setup.Track));
         return first;
     }
 
@@ -427,31 +431,50 @@ internal sealed class CameraList
     }
 
     /// <summary>
-    /// An orbit target went: every camera orbiting the actor at <paramref name="objectIndex"/> (and at <paramref name="address"/>, when given)
-    /// orbits the game's target again, the current one at once, with a note naming them. How many cameras lost their target; 0 the second time.
+    /// An orbit target or tracked actor went: every camera orbiting the actor at <paramref name="objectIndex"/> (and at <paramref name="address"/>,
+    /// when given) orbits the game's target again, and every camera tracking its bones stops, the current one at once, with a note naming them.
+    /// How many cameras lost their target or tracking; 0 the second time.
     /// </summary>
     public int OrbitGone(int objectIndex, nint address = 0)
     {
         bool Matches(ActorId? orbit) => orbit is { } actor && actor.ObjectIndex == objectIndex && (address == 0 || actor.Address == address);
         var names = new List<string>();
+        var tracking = new List<string>();
+        var changed = 0;
         foreach (var camera in cameras)
         {
-            var orbit = camera == Current ? control.Setup.Orbit : camera.Setup.Orbit;
-            if (!Matches(orbit))
-                continue;
-            if (camera == Current)
+            var setup = camera == Current ? control.Setup : camera.Setup;
+            var orbits = Matches(setup.Orbit);
+            var tracks = Matches(setup.Track?.Actor);
+            if (camera == Current && orbits)
                 control.SetOrbit(null);
+            if (camera == Current && tracks)
+                control.SetTracking(null);
             // The saved value too: a locked current camera hands it back on the next switch.
-            camera.Setup = camera.Setup with { Orbit = null };
-            names.Add(camera.Name);
+            camera.Setup = camera.Setup with
+            {
+                Orbit = Matches(camera.Setup.Orbit) ? null : camera.Setup.Orbit,
+                Track = Matches(camera.Setup.Track?.Actor) ? null : camera.Setup.Track,
+            };
+            if (orbits)
+                names.Add(camera.Name);
+            if (tracks)
+                tracking.Add(camera.Name);
+            if (orbits || tracks)
+                changed++;
         }
+        var parts = new List<string>();
         if (names.Count > 0)
-            Note = $"Actor {objectIndex} is gone: {string.Join(", ", names)} {(names.Count == 1 ? "orbits" : "orbit")} the game's target again.";
+            parts.Add($"{string.Join(", ", names)} {(names.Count == 1 ? "orbits" : "orbit")} the game's target again");
+        if (tracking.Count > 0)
+            parts.Add($"{string.Join(", ", tracking)} {(tracking.Count == 1 ? "tracks" : "track")} no bones");
+        if (parts.Count > 0)
+            Note = $"Actor {objectIndex} is gone: {string.Join("; ", parts)}.";
         // Its slot is handed out again at the same address: no undo step, nor the gesture open, brings it back.
         History.DropOrbit(Matches);
         if (open is { } gesture)
             open = gesture with { Before = CameraHistory.WithoutOrbit(gesture.Before, Matches), After = CameraHistory.WithoutOrbit(gesture.After, Matches) };
-        return names.Count;
+        return changed;
     }
 
     /// <summary>

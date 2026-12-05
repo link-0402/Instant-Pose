@@ -4,6 +4,7 @@ using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
 using InstantPose.Game;
+using InstantPose.Posing;
 using LinkUi;
 
 namespace InstantPose.Windows;
@@ -15,7 +16,8 @@ namespace InstantPose.Windows;
 /// switches to it. The properties are after Brio's camera editor (<c>UI/Controls/Editors/CameraEditor.cs</c>, <c>DrawBrioCam</c>, GPL-3.0) and
 /// Ktisis's camera window (<c>Interface/Windows/CameraWindow.cs</c>, GPL-3.0): angle and pan in degrees, distance, FoV offset in degrees, roll and
 /// portrait; the position offset and the fixed position behind a lock, as Ktisis's; lifted distance and pitch limits and collision; the orbit
-/// target (Ktisis's <c>DrawOrbitTarget</c>, here a pick of the tracked actors). Each row has its reset, and Reset all puts the camera back as
+/// target (Ktisis's <c>DrawOrbitTarget</c>, here a pick of the tracked actors); the tracked bones (Ktisis's <c>DrawTracking</c>: aim at or follow
+/// the Pose tab's selected bones, <see cref="DrawTracking"/>). Each row has its reset, and Reset all puts the camera back as
 /// GPose began with it. The values are the game's, read every frame, so the game's own turns and zoom show; a drag writes each frame it changes.
 /// An edit on the default camera makes a new camera from the view and lands there; a locked camera shows its values and takes no edit. Not a
 /// pose edit: the camera has its own undo and redo (Brio's camera editor's two buttons, <c>CameraEditor.cs</c> lines 54 to 66; <see cref="CameraList.Undo"/>),
@@ -42,7 +44,7 @@ internal sealed class CameraPanel
     private CameraPresetActions? presets;
 
     public void Draw(PoseSession session, FreeCameraKeys? freeKeys, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster,
-        CutsceneKeys? cutscene, FileDialogManager dialogs)
+        CutsceneKeys? cutscene, FileDialogManager dialogs, PoseEditor? editor = null)
     {
         // A gesture (a drag, a click) is one undo step: it ends on the first frame no widget is held.
         if (!ImGui.IsAnyItemActive())
@@ -139,10 +141,13 @@ internal sealed class CameraPanel
                 Edit(list, camera => camera.SetFixed(at));
         }
         if (session.CameraHooks.UpdateHook.State == HookState.Unavailable && control.Plan.NeedsUpdate)
-            Ui.Banner("camera-update-hook", Severity.Warning, $"The camera's update hook is unavailable ({session.CameraHooks.UpdateHook.Reason}): the offset, the fixed position and the lifted pitch limits don't apply.");
+            Ui.Banner("camera-update-hook", Severity.Warning, $"The camera's update hook is unavailable ({session.CameraHooks.UpdateHook.Reason}): the offset, the fixed position, the lifted pitch limits and the tracking don't apply.");
 
         Ui.SectionHeader("Orbit");
         DrawOrbit(session, list, control);
+
+        Ui.SectionHeader("Tracking", "Aim at or follow bones");
+        DrawTracking(session, editor, list, control);
 
         Ui.SectionHeader("Limits");
         var delimitDistance = setup.DelimitDistance;
@@ -314,7 +319,10 @@ internal sealed class CameraPanel
                 CameraAnchor.Target => "Placed relative to the GPose target.",
                 CameraAnchor.You => "Placed relative to your GPose character.",
                 _ => "Placed in the world as it was saved.",
-            } + (record.Orbit is { } orbit ? $"\nOrbits {(orbit.You ? "your GPose character" : orbit.Name)}." : string.Empty));
+            } + (record.Orbit is { } orbit ? $"\nOrbits {(orbit.You ? "your GPose character" : orbit.Name)}." : string.Empty)
+              + (record.Track is { Actor: { } tracked } track
+                  ? $"\nTracks {track.Bones.Count} {(track.Bones.Count == 1 ? "bone" : "bones")} of {(tracked.You ? "your GPose character" : tracked.Name)} ({track.Mode})."
+                  : string.Empty));
             ImGui.TableNextColumn();
             if (Ui.IconButton("load", FontAwesomeIcon.FolderOpen, "Load it as a new camera, made current, placed relative to the GPose target (else your GPose character)."))
             {
@@ -516,6 +524,65 @@ internal sealed class CameraPanel
         if (session.CameraHooks.OrbitHook.State == HookState.Unavailable && control.Plan.NeedsOrbit)
             Ui.Banner("camera-orbit-hook", Severity.Warning, $"The orbit hook is unavailable ({session.CameraHooks.OrbitHook.Reason}): the camera orbits the game's target.");
     }
+
+    /// <summary>The Pose tab's actor and selected body bones the camera would track, or null with why not.</summary>
+    public static (ActorId Actor, string[] Bones)? TrackChoice(PoseEditor? editor, out string? refusal)
+    {
+        refusal = null;
+        if (editor?.Actor is not { } actor)
+            refusal = "Pick an actor and some of its bones in the Pose tab first.";
+        else if (editor.Slot != SkeletonSlot.Body)
+            refusal = "Pick bones of the actor's body in the Pose tab: a weapon's, prop's or ornament's can't be tracked.";
+        else if (editor.Selection.Count == 0)
+            refusal = "Pick some bones in the Pose tab first.";
+        else if (editor.Selection.Count > CameraTrack.MaxBones)
+            refusal = $"Pick at most {CameraTrack.MaxBones} bones to track.";
+        else
+            return (new ActorId(actor.ObjectIndex, actor.Address), [.. editor.Selection.Bones]);
+        return null;
+    }
+
+    /// <summary>
+    /// The tracked bones (row 106, after Ktisis's camera window, <c>CameraWindow.DrawTracking</c>, GPL-3.0): the mode, Use selected bones (the Pose
+    /// tab's actor and selected body bones, as Ktisis's button takes the selected bones), and the bones tracked with Clear.
+    /// </summary>
+    private void DrawTracking(PoseSession session, PoseEditor? editor, CameraList list, CameraControl control)
+    {
+        var track = control.Setup.Track;
+        var choice = TrackChoice(editor, out var refusal);
+        string[] modes = ["None", "Aim at the bones", "Follow the bones"];
+        var mode = (int)(track?.Mode ?? CameraTrackMode.None);
+        if (Row("Mode", "Aim keeps the camera looking at the middle of the bones while it turns about its target. Follow moves the camera with the bones, so it keeps its place beside them. None keeps the bones without tracking them.",
+                CameraProperty.Tracking, list, control, () => Ui.Combo("##camera-track-mode", ref mode, modes)))
+        {
+            var next = (CameraTrackMode)mode;
+            if (track != null)
+                Edit(list, camera => camera.SetTracking(track with { Mode = next }));
+            else if (next != CameraTrackMode.None && choice is { } chosen)
+                Edit(list, camera => camera.SetTracking(new CameraTrack(next, chosen.Actor, chosen.Bones)));
+            else if (next != CameraTrackMode.None)
+                problem = refusal;
+        }
+        if (Ui.IconTextButton(FontAwesomeIcon.Crosshairs, track != null ? "Use selected bones instead" : "Use selected bones",
+                refusal ?? $"Tracks {choice!.Value.Bones.Length} {(choice.Value.Bones.Length == 1 ? "bone" : "bones")} of {ActorName(session, choice.Value.Actor)}: the Pose tab's actor and selected bones, {(track != null ? "in the mode above" : "aimed at")}.",
+                enabled: choice != null))
+            Edit(list, camera => camera.SetTracking(new CameraTrack(track?.Mode ?? CameraTrackMode.Aim, choice!.Value.Actor, choice.Value.Bones)));
+        if (track == null)
+        {
+            Ui.Hint("No bones tracked.");
+            return;
+        }
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Times, "Clear", "Tracks no bones any more."))
+            Edit(list, camera => camera.SetTracking(null));
+        Ui.HintWrapped($"{string.Join(", ", track.Bones.Select(BoneNames.Readable))} of {ActorName(session, track.Actor)}.");
+        if (control.Plan.Tracking is { Point: null } && session.CameraHooks.UpdateOn)
+            Ui.HintWrapped("The bones can't be read now (a redraw?): the camera isn't moved until they can.");
+    }
+
+    /// <summary>The actor's shown name, or its object index while it isn't tracked.</summary>
+    private static string ActorName(PoseSession session, ActorId actor) =>
+        session.Tracker.Find(actor.ObjectIndex) is { } pose && pose.Address == actor.Address ? session.ShownName(pose) : $"object {actor.ObjectIndex}";
 
     /// <summary>An edit of the current camera, refused on a locked one; on the default camera it makes a new camera from the view first.</summary>
     private void Edit(CameraList list, Func<CameraControl, string?> change) => problem = list.Edit(change);

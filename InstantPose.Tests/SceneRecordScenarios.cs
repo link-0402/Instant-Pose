@@ -26,6 +26,42 @@ internal static class SceneRecordScenarios
         Scenarios.Run(NameRules);
         Scenarios.Run(Folders);
         Scenarios.Run(PropRecordAlone);
+        Scenarios.Run(TrackedBones);
+    }
+
+    /// <summary>P9.6: a camera's tracked bones kept by the actor's id: the round trip, gone with the actor left out, an older file without them, the write refusals.</summary>
+    static void TrackedBones()
+    {
+        var scene = Scene();
+        var bones = new CameraTrackLink(CameraTrackMode.Follow, null, ["j_kao", "j_te_r"]);
+        var tracked = scene with { Cameras = [scene.Cameras[0] with { Track = Spawn, Camera = GameRecord with { Track = bones } }, scene.Cameras[1]] };
+        var bytes = Bytes(tracked);
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read.Scene is { } back && read.LeftOut.Count == 0 && back.Cameras[0] == tracked.Cameras[0] && Bytes(back).AsSpan().SequenceEqual(bytes),
+            $"tracked: the bones and their actor's id read back the same ({read.Problem}{string.Join(" / ", read.LeftOut)})");
+
+        var root = JsonNode.Parse(bytes)!.AsObject();
+        Actor(root, 1)["Links"]!["Mcdf"]!["Name"] = @"C:\Users\Someone\char.mcdf";
+        var dropped = SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
+        Assertions.Check(dropped.Scene is { } left && left.Cameras.Count == 2 && left.Cameras[0].Track == null && left.Cameras[0].Camera.Track == null &&
+                         dropped.LeftOut.Any(line => line.Contains("tracks bones of an actor that was left out", StringComparison.Ordinal)),
+            "tracked: with the actor left out the camera stays and tracks nothing, listed");
+
+        var old = JsonNode.Parse(Bytes(scene))!.AsObject();
+        foreach (var camera in old["Cameras"]!.AsArray())
+        {
+            camera!.AsObject().Remove("Track");
+            camera["Camera"]!["Setup"]!.AsObject().Remove("Track");
+        }
+        var older = SceneRecords.Read(Encoding.UTF8.GetBytes(old.ToJsonString()));
+        Assertions.Check(older.Scene is { } before && older.LeftOut.Count == 0 && before.Cameras[0] == scene.Cameras[0], "tracked: an older scene without the keys reads as before");
+
+        WriteRefused(tracked with { Cameras = [tracked.Cameras[0] with { Camera = GameRecord with { Track = bones with { Actor = new CameraOrbitLink(true, GameName) } } }, scene.Cameras[1]] },
+            "tracked bones by name, which would keep a game name");
+        WriteRefused(tracked with { Cameras = [tracked.Cameras[0] with { Track = null }, scene.Cameras[1]] }, "tracked bones without their actor");
+        WriteRefused(tracked with { Cameras = [tracked.Cameras[0] with { Track = Guid.NewGuid() }, scene.Cameras[1]] }, "tracked bones of no actor");
+        WriteRefused(tracked with { Cameras = [scene.Cameras[0], scene.Cameras[1] with { Track = Spawn, Camera = scene.Cameras[1].Camera with { Track = bones } }] },
+            "a free camera tracking bones");
     }
 
     private const float Tolerance = 1e-4f;
