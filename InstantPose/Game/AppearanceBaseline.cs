@@ -17,14 +17,25 @@ internal sealed class LookBaseline(LookActor actor, LookRead first)
     public LookFields DataWritten { get; set; }
 
     /// <summary>
+    /// Whether a redraw since the first touch dropped the Glamourer state copied onto our spawn (<see cref="ActorSpawns.DropLook"/>). Its first
+    /// drawn look was that state's, not <c>DrawData</c>'s (the game's own), and nothing draws it at a later redraw but <c>DrawData</c> now.
+    /// </summary>
+    public bool CopiedLookDropped { get; set; }
+
+    /// <summary>The split parts a put back aims <c>DrawData</c> at: those this baseline's writes changed, and the touched ones too once the copied look is dropped.</summary>
+    public LookFields DataAimed => (CopiedLookDropped ? DataWritten | Touched : DataWritten) & LookPlanner.Split;
+
+    /// <summary>
     /// What a put back aims at from <paramref name="now"/>: the drawn look with the touched parts as first read, and <c>DrawData</c> with the
     /// split parts this baseline's writes changed as first read and the parts kept only once (weapons, glasses, toggles, model id, alpha) as
-    /// the drawn aim has them.
+    /// the drawn aim has them. Once the copied look is dropped (<see cref="CopiedLookDropped"/>) <c>DrawData</c>'s first read is the game's own
+    /// look, which a later redraw would draw (the recheck of 23c52ad, check 5): the aimed split parts take the drawn aim instead, so the
+    /// first drawn look stays through a redraw.
     /// </summary>
     public (ActorLook Drawn, ActorLook Data) Targets(LookRead now)
     {
         var drawn = now.Drawn.Merge(First.Drawn, Touched);
-        var data = now.Data.Merge(First.Data, DataWritten & LookPlanner.Split).Merge(drawn, LookFields.All & ~LookPlanner.Split);
+        var data = now.Data.Merge(CopiedLookDropped ? drawn : First.Data, DataAimed).Merge(drawn, LookFields.All & ~LookPlanner.Split);
         return (drawn, data);
     }
 }

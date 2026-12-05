@@ -63,6 +63,7 @@ internal static partial class ActorScenarios
         Scenarios.Run(LookUndoFailed);
         Scenarios.Run(LookDroppedForFile);
         Scenarios.Run(LookDroppedByRedrawingSets);
+        Scenarios.Run(LookDroppedReverts);
         Scenarios.Run(CompanionRules);
         Scenarios.Run(CompanionSetupWaitDraw);
         Scenarios.Run(CompanionDestroyedBeforeDelete);
@@ -293,6 +294,125 @@ internal static partial class ActorScenarios
         setter.Set(202, With(game.Actors[202].Drawn, ActorLook.Face, 3), face);
         Settled();
         Assertions.Check(game.Count("DisableDraw 202") == 2 && looks.Calls.Count == 1, "redrawing sets: a later redraw drops nothing more" + Detail(looks.Calls));
+    }
+
+    /// <summary>
+    /// The recheck of 23c52ad, check 5: once a set dropped the Glamourer look copied onto our spawn, the revert (the Appearance tab's and the
+    /// Bridge's) and the put back (restore_check's unload, with Penumbra or without) write the drawn look as first touched into DrawData, so a
+    /// later redraw from outside draws the copied look, not the game's own that DrawData held at the first touch; a revert by redraw, and a
+    /// forced redraw that changed nothing, too. A drop that failed, and 201, put DrawData back as first read, as before.
+    /// </summary>
+    static void LookDroppedReverts()
+    {
+        var height = LookBits.CustomizeByte(3);
+        var face = LookBits.CustomizeByte(ActorLook.Face);
+        static ActorLook With(ActorLook look, int index, byte value)
+        {
+            var bytes = (byte[])look.Customize.Clone();
+            bytes[index] = value;
+            return look with { Customize = bytes };
+        }
+        static void Settled(ActorAppearances setter)
+        {
+            for (var i = 0; i < 5; i++)
+                setter.Step();
+        }
+        // Our spawn with the copied look drawn (height 60, hair 2, gear 900 on) over DrawData's own (height 50, hair 5, gear 100 on); 201 the same,
+        // as Glamourer draws its state over the game's own look there too. The copied look and the game's own as first read.
+        static (ActorSpawns Spawns, AppearanceScenarios.FakeGame Game, ActorAppearances Setter, ActorLook Copied, ActorLook Own) Rig()
+        {
+            var (spawns, _, _, _) = MakeLooked();
+            var (spawned, _) = spawns.Clone(201, false, true);
+            Settle(spawns);
+            var game = new AppearanceScenarios.FakeGame();
+            foreach (var actor in new[] { game.Add(201, 0x7000), game.Add(202, spawned!.Actor.Address) })
+            {
+                actor.DrawnCustomize = With(With(actor.Drawn, 3, 60), 6, 2).Customize;
+                actor.DrawnGear = [.. Enumerable.Range(0, ActorLook.GearSlots).Select(slot => new LookGear((ushort)(900 + slot), 1, 0, 0))];
+            }
+            var setter = new ActorAppearances(game, null, null, actor => spawns.DropLook(actor.ObjectIndex, actor.Address),
+                actor => spawns.CarriesLook(actor.ObjectIndex, actor.Address));
+            return (spawns, game, setter, game.Actors[202].Drawn, game.Actors[202].Data);
+        }
+
+        // DrawData's own height: a change of the drawn look that leaves DrawData's height as first read.
+        var (spawns, game, setter, copied, _) = Rig();
+        var (first, _) = setter.Set(202, With(game.Actors[202].Drawn, 3, 50), height);
+        Settled(setter);
+        Assertions.Check(first?.Path == "redraw (drops the copied Glamourer look)" && !spawns.CarriesLook(202, game.Actors[202].Address)
+                         && setter.Baseline.Find(202)?.CopiedLookDropped == true && game.Actors[202].Data.Customize[6] == 2,
+            "dropped revert: the first change redraws and drops the copied look, which DrawData holds" + Detail(game.Calls));
+        var gear = (LookGear[])game.Actors[202].Drawn.Gear.Clone();
+        gear[2] = new LookGear(7, 2, 1, 0);
+        setter.Set(202, game.Actors[202].Drawn with { Gear = gear }, LookBits.GearSlot(2));
+        var (back, _) = setter.Revert(202);
+        Assertions.Check(back?.Path == "revert in place" && setter.Overrides.Find(202) == null && game.Actors[202].Drawn.Equals(copied)
+                         && game.Actors[202].Data.Equals(copied),
+            "dropped revert: in place, drawn and DrawData the copied look as first touched, no override left" + Detail(game.Calls));
+        game.Actors[202].Rebuild();
+        Assertions.Check(game.Actors[202].Drawn.Equals(copied), "dropped revert: a redraw from outside then draws the copied look, not the game's own");
+
+        // A face change: the revert redraws.
+        (_, game, setter, copied, _) = Rig();
+        setter.Set(202, With(game.Actors[202].Drawn, ActorLook.Face, 3), face);
+        Settled(setter);
+        var (redrawn, _) = setter.Revert(202);
+        Settled(setter);
+        Assertions.Check(redrawn?.Path == "revert by redraw" && game.Actors[202].Drawn.Equals(copied) && game.Actors[202].Data.Equals(copied),
+            "dropped revert by redraw: drawn from DrawData holding the copied look" + Detail(game.Calls));
+
+        // restore_check's put back runs on our spawns (no deletedNext): by Penumbra's redraw, and in place without Penumbra.
+        (_, game, setter, copied, _) = Rig();
+        setter.Set(202, With(game.Actors[202].Drawn, ActorLook.Face, 3), face);
+        Settled(setter);
+        var unload = setter.Exit(LookExit.Unload);
+        Assertions.Check(unload.Count == 1 && unload[0].Path == "redraw (Penumbra)" && game.Actors[202].Drawn.Equals(copied),
+            "dropped put back: Penumbra redraws the copied look" + Detail(game.Calls));
+        (_, game, setter, copied, _) = Rig();
+        setter.Set(202, With(game.Actors[202].Drawn, 3, 70), height);
+        Settled(setter);
+        game.PenumbraThere = false;
+        var bare = setter.Exit(LookExit.UnloadWithoutPenumbra);
+        game.Actors[202].Rebuild();
+        Assertions.Check(bare.Count == 1 && bare[0].Path == "in place" && game.Actors[202].Drawn.Equals(copied),
+            "dropped put back in place: a redraw from outside then draws the copied look" + Detail(game.Calls));
+
+        // A forced redraw that changes nothing drops the copied look too; a later change in place, then the revert.
+        (spawns, game, setter, copied, _) = Rig();
+        var (asked, _) = setter.Set(202, game.Actors[202].Drawn, height, forceRedraw: true);
+        Settled(setter);
+        setter.Set(202, With(game.Actors[202].Drawn, 3, 70), height);
+        setter.Revert(202);
+        game.Actors[202].Rebuild();
+        Assertions.Check(asked?.Path == "redraw (asked for)" && !spawns.CarriesLook(202, game.Actors[202].Address) && game.Actors[202].Drawn.Equals(copied),
+            "dropped by a forced redraw: the revert keeps the copied look through a redraw" + Detail(game.Calls));
+
+        // A drop that fails: the copied state stays on (Glamourer draws it again in game), DrawData goes back as first read.
+        (spawns, game, setter, _, var own) = Rig();
+        looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+        setter.Set(202, With(game.Actors[202].Drawn, 3, 50), height);
+        Settled(setter);
+        Assertions.Check(spawns.CarriesLook(202, game.Actors[202].Address) && setter.Baseline.Find(202)?.CopiedLookDropped == false,
+            "failed drop: the copied state still counted as on");
+        setter.Revert(202);
+        Assertions.Check(game.Actors[202].Data.Equals(own), "failed drop: DrawData back as first read" + Detail(game.Calls));
+
+        // 201: DrawData back as first read, as before (Glamourer puts its own state back on it at a redraw).
+        (_, game, setter, _, _) = Rig();
+        var you = game.Actors[201].Data;
+        setter.Set(201, With(game.Actors[201].Drawn, ActorLook.Face, 3), face);
+        Settled(setter);
+        Assertions.Check(setter.Baseline.Find(201)?.CopiedLookDropped == false && game.Actors[201].Data.Customize[6] == 2, "201: a redraw writes the drawn look, nothing dropped");
+        setter.Revert(201);
+        Settled(setter);
+        Assertions.Check(game.Actors[201].Data.Equals(you) && game.Actors[201].Drawn.Equals(you), "201: the revert puts DrawData back as first read" + Detail(game.Calls));
+        // A part changed in place only: DrawData, changed since by someone else, is left as it is, as before.
+        (_, game, setter, _, _) = Rig();
+        setter.Set(201, With(game.Actors[201].Drawn, 9, 20), LookBits.CustomizeByte(9));
+        game.Actors[201].Data = With(game.Actors[201].Data, 9, 33);
+        setter.Revert(201);
+        Assertions.Check(game.Actors[201].Drawn.Customize[9] == 7 && game.Actors[201].Data.Customize[9] == 33,
+            "201: a part changed in place goes back drawn, DrawData not written there" + Detail(game.Calls));
     }
 
     /// <summary>P7.8: not ours, not drawn yet, tied to another object or a plugin missing: refused with no call.</summary>

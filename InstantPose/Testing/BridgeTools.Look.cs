@@ -1048,7 +1048,7 @@ internal sealed partial class BridgeTools
                 var index = baseline.Actor.ObjectIndex;
                 var after = session.Appearances.Read(index);
                 var result = results.FirstOrDefault(entry => entry.Actor == baseline.Actor);
-                var dataAimed = baseline.DataWritten & LookPlanner.Split;
+                var dataAimed = baseline.DataAimed;
                 actors.Add(new JsonObject
                 {
                     ["index"] = index,
@@ -1062,7 +1062,9 @@ internal sealed partial class BridgeTools
                     ["drawObjectAfter"] = after != null ? Hex(after.DrawObject) : null,
                     // The parts that were to go back and don't read as first touched.
                     ["drawnMismatch"] = after != null ? NamesNode(after.Drawn.Diff(baseline.First.Drawn) & baseline.Touched) : null,
-                    ["dataMismatch"] = after != null ? NamesNode(after.Data.Diff(baseline.First.Data) & dataAimed) : null,
+                    // DrawData's aim: as first read, or as drawn once our spawn's copied Glamourer look was dropped (LookBaseline.Targets).
+                    ["dataMismatch"] = after != null ? NamesNode(after.Data.Diff(baseline.CopiedLookDropped ? after.Drawn : baseline.First.Data) & dataAimed) : null,
+                    ["copiedLookDropped"] = baseline.CopiedLookDropped,
                     ["firstDrawn"] = LookNode(baseline.First.Drawn),
                     ["firstData"] = LookNode(baseline.First.Data),
                     ["before"] = before[index] is { } read ? LookNode(read.Drawn) : null,
@@ -1110,6 +1112,7 @@ internal sealed partial class BridgeTools
                 ["address"] = Hex(baseline.Actor.Address),
                 ["touched"] = NamesNode(baseline.Touched),
                 ["dataChanged"] = NamesNode(baseline.DataWritten),
+                ["copiedLookDropped"] = baseline.CopiedLookDropped,
                 ["firstDrawn"] = LookNode(baseline.First.Drawn),
                 ["firstData"] = LookNode(baseline.First.Data),
             },

@@ -240,14 +240,18 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             // The whole drawn look with the change goes into DrawData, so a redraw of an actor Glamourer drew, or one changed in place
             // before, keeps what is drawn now.
             var data = now.Data.Merge(fitted, LookPlanner.Rebuilt);
-            Baseline.Touch(actor, now, LookFields.None, now.Data.Diff(data) & LookPlanner.Rebuilt);
+            var baseline = Baseline.Touch(actor, now, LookFields.None, now.Data.Diff(data) & LookPlanner.Rebuilt);
             Apply(actor, fitted, changed & LookFields.Alpha);
             game.WriteData(actor, data);
             game.DisableDraw(actor);
             redraws[objectIndex] = new LookRedraw(actor, fitted);
             // p7-map decision 2's fallback: the Glamourer state put on our spawn goes before the enable, or it is drawn over DrawData.
+            // Asked before the drop, a forced redraw that changes nothing included: once it is gone, a put back aims DrawData at the drawn look.
+            var carried = looked?.Invoke(actor) == true;
             if (dropLook?.Invoke(actor) is { } kept)
                 warn?.Invoke($"Actor {objectIndex}: {kept}");
+            else if (carried)
+                baseline.CopiedLookDropped = true;
         }
         else
         {
@@ -263,7 +267,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// The Appearance tab's revert (p7-map section 5): the actor back to its first-touch look, in GPose, only while the baseline's actor (the
     /// same index and address) is the tracked one there. Its override goes first, so a redraw rebuilds from <c>DrawData</c> as first read rather
     /// than replaying our values; then the put back's aims (<see cref="LookBaseline.Targets"/>) in place where the plan allows, else
-    /// <c>DrawData</c> as first read and a redraw stepped like a set's. No sanitizer or file check: the look was the game's. The baseline is
+    /// <c>DrawData</c> as first read and a redraw stepped like a set's; on our spawn whose copied Glamourer look a set dropped, <c>DrawData</c>
+    /// takes the drawn aim instead (<see cref="LookBaseline.CopiedLookDropped"/>). No sanitizer or file check: the look was the game's. The baseline is
     /// forgotten, so the next change takes a new first touch. The outcome, or why nothing was written.
     /// </summary>
     public (LookOutcome? Outcome, string? Problem) Revert(int objectIndex)
