@@ -2,6 +2,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin.Services;
+using InstantPose.Game;
 using InstantPose.Posing;
 
 namespace InstantPose.Windows;
@@ -90,9 +91,13 @@ internal sealed class PoseThumbnails(ITextureProvider textures) : IDisposable
 
     private async Task<IDalamudTextureWrap?> Held(string pose)
     {
-        if (new FileInfo(pose).Length > PoseFiles.MaximumBytes)
+        // A scene's picture is its Image (P8.5), in a file that may be larger than a pose.
+        var scene = string.Equals(Path.GetExtension(pose), SceneRecords.Extension, StringComparison.OrdinalIgnoreCase);
+        long maximum = scene ? SceneRecords.MaximumBytes : PoseFiles.MaximumBytes;
+        if (new FileInfo(pose).Length > maximum)
             return null;
-        return PoseLibrary.EmbeddedImage(await File.ReadAllBytesAsync(pose).ConfigureAwait(false)) is { } image
+        var bytes = await File.ReadAllBytesAsync(pose).ConfigureAwait(false);
+        return (scene ? PoseLibrary.EmbeddedImage(bytes, "Image", maximum) : PoseLibrary.EmbeddedImage(bytes)) is { } image
             ? await Small(image).ConfigureAwait(false)
             : null;
     }

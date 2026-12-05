@@ -8,7 +8,9 @@ namespace InstantPose.Posing;
 /// <param name="Shared">For a pose, its folder's picture, shown when it has none of its own (it may hold one, see <see cref="PoseLibrary.EmbeddedImage"/>).</param>
 /// <param name="Added">When it came into its folder: the later of when it was made and last written (UTC), as a copy keeps its old write time.</param>
 /// <param name="Written">When it was last written (UTC), as the scan saw it: the tag cache's key (<see cref="PoseTagCache"/>).</param>
-internal sealed record PoseLibraryEntry(string Path, string Name, bool Folder, string? Own, string? Shared, DateTime Added, DateTime Written = default);
+/// <param name="Scene">For an autosave folder, the scene file it holds (<see cref="PoseAutoSaves.ScenePath"/>), which "Load scene" opens; else null.</param>
+internal sealed record PoseLibraryEntry(string Path, string Name, bool Folder, string? Own, string? Shared, DateTime Added, DateTime Written = default,
+    string? Scene = null);
 
 /// <summary>
 /// Reads pose folders for the pose library: a folder's subfolders, then its .pose files, each in name order with the image that
@@ -60,8 +62,8 @@ internal static class PoseLibrary
     public static string RootName(string root) =>
         System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)) is { Length: > 0 } name ? name : root;
 
-    /// <summary>The folders, then the poses, in <paramref name="folder"/>.</summary>
-    public static List<PoseLibraryEntry> List(string folder, CancellationToken token)
+    /// <summary>The folders, then the poses (the files ending in <paramref name="extension"/>: the scene library's are scenes), in <paramref name="folder"/>.</summary>
+    public static List<PoseLibraryEntry> List(string folder, CancellationToken token, string extension = Extension)
     {
         var entries = new List<PoseLibraryEntry>();
         var info = new DirectoryInfo(folder);
@@ -70,7 +72,7 @@ internal static class PoseLibrary
             token.ThrowIfCancellationRequested();
             entries.Add(FolderEntry(sub));
         }
-        AddPoses(entries, folder, info.EnumerateFiles("*" + Extension, TopLevel), token);
+        AddPoses(entries, folder, info.EnumerateFiles("*" + extension, TopLevel), token);
         return entries;
     }
 
@@ -80,10 +82,11 @@ internal static class PoseLibrary
     /// <summary>
     /// The folders and poses in and below <paramref name="folder"/> whose names hold <paramref name="text"/>, at most <paramref name="limit"/>.
     /// A pose whose path is in <paramref name="tagged"/> (its tags, already read, hold the text) is found too. With <paramref name="keep"/>,
-    /// only the poses it keeps are found, and no folders (the favourites, with or without a text).
+    /// only the poses it keeps are found, and no folders (the favourites, with or without a text). Poses are the files ending in
+    /// <paramref name="extension"/>.
     /// </summary>
     public static List<PoseLibraryEntry> Search(string folder, string text, int limit, CancellationToken token,
-        Func<string, bool>? keep = null, IReadOnlySet<string>? tagged = null)
+        Func<string, bool>? keep = null, IReadOnlySet<string>? tagged = null, string extension = Extension)
     {
         var entries = new List<PoseLibraryEntry>();
         var info = new DirectoryInfo(folder);
@@ -99,7 +102,7 @@ internal static class PoseLibrary
             }
             entries.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
         }
-        var poses = info.EnumerateFiles("*" + Extension, Everywhere)
+        var poses = info.EnumerateFiles("*" + extension, Everywhere)
             .Where(pose => (System.IO.Path.GetFileNameWithoutExtension(pose.Name).Contains(text, StringComparison.OrdinalIgnoreCase) ||
                             tagged?.Contains(pose.FullName) == true) && (keep == null || keep(pose.FullName)))
             .Take(limit - entries.Count);
@@ -140,9 +143,12 @@ internal static class PoseLibrary
         images.FirstOrDefault(image => string.Equals(System.IO.Path.GetFileNameWithoutExtension(image), pose, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The picture a pose file holds itself (Brio saves one as Base64Image), or null.</summary>
-    public static byte[]? EmbeddedImage(byte[] pose)
+    public static byte[]? EmbeddedImage(byte[] pose) => EmbeddedImage(pose, "Base64Image", PoseFiles.MaximumBytes);
+
+    /// <summary>The picture a file of at most <paramref name="maximum"/> bytes holds under <paramref name="key"/> (a scene's is Image), or null.</summary>
+    public static byte[]? EmbeddedImage(byte[] pose, string key, long maximum)
     {
-        if (pose.Length > PoseFiles.MaximumBytes)
+        if (pose.Length > maximum)
             return null;
         var start = pose.Length >= 3 && pose[0] == 0xEF && pose[1] == 0xBB && pose[2] == 0xBF ? 3 : 0;
         try
@@ -150,7 +156,7 @@ internal static class PoseLibrary
             using var document = JsonDocument.Parse(pose.AsMemory(start),
                 new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
-                !document.RootElement.TryGetProperty("Base64Image", out var image) || image.ValueKind != JsonValueKind.String)
+                !document.RootElement.TryGetProperty(key, out var image) || image.ValueKind != JsonValueKind.String)
                 return null;
             var text = image.GetString();
             return string.IsNullOrEmpty(text) ? null : Convert.FromBase64String(text);

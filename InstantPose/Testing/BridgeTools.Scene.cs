@@ -61,8 +61,94 @@ internal sealed partial class BridgeTools
                 });
             case "restore_check":
                 return SceneRestoreCheck(arguments);
+            case "library":
+                return SceneLibraryTool(arguments);
             default:
-                throw new ArgumentException($"Unknown action '{action}': capture, save, load, status, cancel or restore_check.");
+                throw new ArgumentException($"Unknown action '{action}': capture, save, load, status, cancel, restore_check or library.");
+        }
+    }
+
+    /// <summary>
+    /// library (P8.5): the scene library, whose test files go only into its test folder (<see cref="SceneLibrary.TestRoot"/>), never into the
+    /// user's. op list (default, read only): the user's scene folders, the autosave folder, the scene Save writes over, and the scenes of the
+    /// test folder (or of path, a folder in the scene library) newest first, as the library lists them. save (name, replace): the scene captured
+    /// as Save scene captures it and written under name into the test folder, the name checked as Save as checks it; the scene Save writes over
+    /// stays as it was. clear: the test folder deleted.
+    /// </summary>
+    private JsonNode SceneLibraryTool(JsonObject arguments)
+    {
+        var test = SceneLibrary.TestRoot(pi.GetPluginConfigDirectory());
+        var op = String(arguments, "op") ?? "list";
+        switch (op)
+        {
+            case "list":
+            {
+                var scenes = browser.SceneLibrary;
+                var folder = String(arguments, "path") is { } asked ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(asked)) : test;
+                if (!string.Equals(folder, test, StringComparison.OrdinalIgnoreCase) && OnFramework(() => scenes.RootOf(folder)) == null)
+                    throw new ArgumentException("The folder is neither the test folder nor in the scene library.");
+                List<PoseLibraryEntry> found;
+                try
+                {
+                    // As the library lists it: an autosave folder with the scene it holds.
+                    var work = OnFramework(() => scenes.Listing(folder, string.Empty, false));
+                    found = Directory.Exists(folder) ? PoseLibrary.Sorted(work(CancellationToken.None), true) : [];
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    throw new ArgumentException(e.Message);
+                }
+                return OnFramework(() => new JsonObject
+                {
+                    ["testRoot"] = test,
+                    ["autoSaveRoot"] = scenes.AutoSaveRoot,
+                    ["roots"] = new JsonArray([.. scenes.Roots.Select(root => (JsonNode)JsonValue.Create(root))]),
+                    ["current"] = window.Scene?.Target.Current,
+                    ["folder"] = folder,
+                    ["count"] = found.Count,
+                    ["entries"] = new JsonArray([.. found.Take(ListedEntries).Select(entry => (JsonNode)new JsonObject
+                    {
+                        ["name"] = entry.Name,
+                        ["path"] = entry.Path,
+                        ["folder"] = entry.Folder,
+                        ["added"] = entry.Added.ToString("O"),
+                        ["picture"] = entry.Own ?? entry.Shared,
+                        ["scene"] = entry.Scene,
+                    })]),
+                });
+            }
+            case "save":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("Give the scene's name.");
+                var (path, problem, exists) = SceneLibrary.SaveAs(test, name, Bool(arguments, "replace"), File.Exists);
+                if (problem != null)
+                    throw new ArgumentException(problem);
+                if (exists)
+                    throw new ArgumentException($"A scene named '{name.Trim()}' is in the test folder: give replace to write over it.");
+                var captured = SceneCaptureNow();
+                if (captured.Scene is not { } scene)
+                    throw new ArgumentException(captured.Problem ?? "Nothing was captured.");
+                Directory.CreateDirectory(test);
+                if (SceneFiles.Save(path!, scene, out var bytes) is { } refused)
+                    throw new ArgumentException(refused);
+                var node = SceneNode(captured, bytes);
+                node["path"] = path;
+                node["testRoot"] = test;
+                return node;
+            }
+            case "clear":
+                try
+                {
+                    if (Directory.Exists(test))
+                        Directory.Delete(test, true);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    throw new ArgumentException($"The test folder couldn't be deleted: {e.Message}");
+                }
+                return new JsonObject { ["testRoot"] = test, ["deleted"] = !Directory.Exists(test) };
+            default:
+                throw new ArgumentException($"Unknown op '{op}': list, save or clear.");
         }
     }
 

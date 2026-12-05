@@ -127,6 +127,7 @@ internal sealed partial class BridgeTools
                     {
                         ["folder"] = save.Folder,
                         ["poses"] = new JsonArray([.. save.Poses.Select(pose => (JsonNode)JsonValue.Create(pose))]),
+                        ["scene"] = save.Scene,
                     })]),
                 };
             }
@@ -168,6 +169,7 @@ internal sealed partial class BridgeTools
             ["folder"] = entry.Folder,
             ["readOnly"] = library.ReadOnly(entry.Path),
             ["picture"] = entry.Own ?? entry.Shared,
+            ["scene"] = entry.Scene,
         };
         if (!entry.Folder)
         {
@@ -193,5 +195,6 @@ internal sealed partial class BridgeTools
         ["lastPoses"] = autoSaver.LastFolder is { } folder && Directory.Exists(folder)
             ? new JsonArray([.. Directory.EnumerateFiles(folder, "*" + PoseFiles.Extension).Select(file => (JsonNode)JsonValue.Create(Path.GetFileName(file)))])
             : null,
+        ["lastScene"] = autoSaver.LastFolder is { } written ? PoseAutoSaves.ScenePath(written) != null : null,
     };
 }

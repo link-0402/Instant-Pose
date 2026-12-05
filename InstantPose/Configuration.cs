@@ -129,4 +129,7 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether a scene load puts the scene where it was saved (offered only in that territory) rather than by your GPose character ("Here", the default).</summary>
     public bool SceneLoadWhereSaved { get; set; }
+
+    /// <summary>The scene library's folders (p8-map decision 6, Ktisis's <c>CustomLocations</c>); none until the user adds one. The autosaves show first, read-only.</summary>
+    public List<string> SceneLibraryFolders { get; set; } = [];
 }

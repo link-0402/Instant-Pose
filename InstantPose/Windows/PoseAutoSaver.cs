@@ -10,7 +10,11 @@ namespace InstantPose.Windows;
 /// autosave (<see cref="AutoSaveMarks"/>) are saved in Brio's shape to <c>AutoSaves\&lt;yyyy-MM-dd-HH-mm-ss&gt;\&lt;actor&gt;.pose</c>, and
 /// the newest <see cref="Configuration.AutoSaveKeep"/> folders kept (<see cref="PoseAutoSaves"/>). The pose is built on the framework
 /// thread from the writer's copies of the body, the weapons and the props (watched for a few frames, as the export's are), and written on a task. Waits while a
-/// gesture or a preview is open, whose edits aren't the pose's yet. Framework thread only.
+/// gesture or a preview is open, whose edits aren't the pose's yet. Each pose is filed under its actor's rename, else "Actor N", never a game
+/// name (p8-map decision 9, <see cref="PoseAutoSaves.ActorName"/>). The whole scene goes beside the poses as <c>scene.ipscene</c> (decision 7),
+/// captured as Save scene captures it (<see cref="SceneSaver.Capture"/>, its actors watched with the poses', the World tab's own capture left
+/// alone) and written on the same task, unless a scene load runs (open check 7) or the capture is refused; the poses are written either way.
+/// Framework thread only.
 /// </summary>
 internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, Configuration config, Action save, string root, IPluginLog log) : IDisposable
 {
@@ -28,9 +32,18 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     private BoneEdit[] startEdits = [];
     private readonly Dictionary<int, ModelPose?> startModels = [];
     private bool test;
-    private Task<string>? writing;
+    // Whether this autosave captures the scene too, and if not why.
+    private string? sceneSkipped;
+    private Task<(string Folder, string? SceneProblem)>? writing;
     private int writingCount;
     private bool writingTest;
+    private string? writingSkipped;
+
+    /// <summary>The Save scene capture the scene is taken with; null until the posing core has it, when no scene is written.</summary>
+    public SceneSaver? Scene { get; set; }
+
+    /// <summary>The scene loader: no scene is autosaved while it runs.</summary>
+    public SceneLoader? SceneLoader { get; set; }
 
     /// <summary>Where the autosaves go.</summary>
     public string Root => root;
@@ -159,6 +172,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         capturing = due;
         captureTicks = 0;
         test = testing;
+        sceneSkipped = SceneSkipped();
         startEdits = snapshot;
         startModels.Clear();
         foreach (var index in due)
@@ -178,7 +192,13 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
                 foreach (var key in ImportPreview.PoseKeys(actor))
                     if (session.Captures.Watch(key))
                         watched.Add(key);
+        // The scene's actors too, edited or not: each one's pose goes in the scene.
+        if (sceneSkipped == null)
+            Scene?.Watch(watched);
     }
+
+    /// <summary>Why this autosave takes no scene now, or null (<see cref="PoseAutoSaves.SceneSkipped"/>).</summary>
+    private string? SceneSkipped() => Scene is not { } scene ? "the scene capture hasn't started" : PoseAutoSaves.SceneSkipped(SceneLoader?.Running == true, scene.Refusal);
 
     /// <summary>Builds the poses once every actor is copied (or after a while, without the ones that aren't), then writes them on a task.</summary>
     private void Capture()
@@ -192,21 +212,42 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         }
         Watch();
         var ready = capturing!.All(index => session.Tracker.Find(index) is not { } actor || ImportPreview.PoseKeys(actor).All(key =>
-            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial)));
+            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial))) &&
+            (sceneSkipped != null || Scene?.CopiesReady() != false);
         if (!ready && ++captureTicks <= CaptureFrames)
             return;
         var snapshot = session.Edits.Snapshot;
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var gameNames = session.Tracker.Actors.Select(actor => actor.Name.Trim()).Where(name => name.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var poses = new List<(string Name, PoseFile File)>();
         foreach (var index in capturing!)
         {
             if (session.Tracker.Find(index) is not { } actor || import.PoseOf(actor, out _) is not { } file)
                 continue;
-            poses.Add((PoseAutoSaves.FileName(actor.Name, used), file));
+            var rename = session.Names.Get(new ActorId(actor.ObjectIndex, actor.Address));
+            poses.Add((PoseAutoSaves.FileName(PoseAutoSaves.ActorName(rename, actor.Name, index, gameNames), used), file));
             // Marked saved only when the pose written is the one it began with: one changed while it was copied is saved again next time.
             var model = session.Transforms.Get(index);
             if (!test && EditStore.SameActor(startEdits, snapshot, index) && model == startModels.GetValueOrDefault(index))
                 marks.Saved(index, EditStore.ActorEdits(snapshot, index), model);
+        }
+        // A load begun since the autosave started: no scene either (check 7). No pose folder, no scene: it is written only beside poses.
+        var skipped = sceneSkipped ?? SceneSkipped();
+        SceneRecord? scene = null;
+        if (skipped == null && poses.Count > 0)
+        {
+            // A capture that fails costs the scene, never the poses.
+            try
+            {
+                var captured = Scene!.Capture();
+                scene = captured.Scene;
+                skipped = scene == null ? captured.Problem ?? "nothing was captured" : null;
+            }
+            catch (Exception error)
+            {
+                log.Error(error, "The autosave's scene capture failed.");
+                skipped = $"the capture failed: {error.Message}";
+            }
         }
         StopCapture();
         if (poses.Count == 0)
@@ -219,7 +260,12 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         var time = DateTime.Now;
         writingCount = poses.Count;
         writingTest = test;
-        writing = Task.Run(() => PoseAutoSaves.Write(folder, time, poses, keep));
+        writingSkipped = skipped;
+        writing = Task.Run(() =>
+        {
+            var written = PoseAutoSaves.Write(folder, time, poses, keep, scene, out var sceneProblem);
+            return (written, sceneProblem);
+        });
     }
 
     /// <summary>Takes the result of a write that ended.</summary>
@@ -230,8 +276,14 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         writing = null;
         if (done.IsCompletedSuccessfully)
         {
-            LastFolder = done.Result;
-            Message = $"{(writingTest ? "Test autosave: saved" : "Autosaved")} {writingCount} {(writingCount == 1 ? "pose" : "poses")} at {DateTime.Now:HH:mm:ss}.";
+            var (folder, sceneProblem) = done.Result;
+            LastFolder = folder;
+            if (sceneProblem != null)
+                log.Warning($"The autosave's scene wasn't written: {sceneProblem}");
+            var scene = sceneProblem != null ? $" (the scene wasn't written: {sceneProblem})"
+                : writingSkipped != null ? $" (no scene: {writingSkipped})"
+                : " and the scene";
+            Message = $"{(writingTest ? "Test autosave: saved" : "Autosaved")} {writingCount} {(writingCount == 1 ? "pose" : "poses")}{scene} at {DateTime.Now:HH:mm:ss}.";
         }
         else
         {
@@ -263,6 +315,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     private void StopCapture()
     {
         capturing = null;
+        sceneSkipped = null;
         startEdits = [];
         startModels.Clear();
         foreach (var key in watched)

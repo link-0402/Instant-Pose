@@ -5,6 +5,7 @@ using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
+using InstantPose.Game;
 using InstantPose.Posing;
 using LinkUi;
 
@@ -18,14 +19,21 @@ namespace InstantPose.Windows;
 /// The library is a window of its own because a tile grid doesn't fit the posing window's right pane; this one only offers Apply and Cancel
 /// again in its footer. A heart marks favourites (Brio's), and a filter shows only them; a pose's tags (read for the tiles shown, never at
 /// scan time) show in its tooltip and the search finds them. Save pose here saves the actor's pose in the folder shown, asking before it
-/// replaces one; a pose can be moved to the Recycle Bin or have its details edited. The autosave folder shows first and is read-only.
-/// Folders, poses and tags are read on tasks, so the draw path never reads files.
+/// replaces one; a pose can be moved to the Recycle Bin or have its details edited. The autosave folder shows first and is read-only; an
+/// autosave folder that holds the scene offers "Load scene" on its right-click menu.
+/// The scene library (p8-map decision 6(b), P8.5) is the same window over the scene folders the user adds (a second
+/// <see cref="PoseLibraryState"/>), always newest first: a click opens a scene through the load panel (<see cref="SceneLoadPanel.Open"/>) and
+/// shows the Scene tab with its options; Save scene here saves the scene under a name checked as a pose's, asking before it replaces one. No
+/// favourites, tags or details there. Folders, poses and tags are read on tasks, so the draw path never reads files.
 /// </summary>
 internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 {
+    private const string PoseTitle = "Pose library###instantpose-library", SceneTitle = "Scene library###instantpose-library";
+
     private readonly Configuration config;
     private readonly Action save;
-    private readonly PoseLibraryState library;
+    private readonly PoseLibraryState poseLibrary;
+    private readonly PoseLibraryState sceneLibrary;
     private readonly PoseThumbnails thumbnails;
     private readonly PosingWindow posing;
     private readonly ExportDetailsWindow details;
@@ -61,14 +69,19 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     private string? confirmReplace;
     // Brio's and Anamnesis's pose folders that exist and aren't listed, looked for once per opening.
     private string[]? known;
+    // Whether the scene library shows; the other library's folder, kept while this one shows; the scene saves the tiles were read after.
+    private bool scenes;
+    private string? otherFolder;
+    private int sceneSaves;
 
-    public PoseBrowserWindow(Configuration config, Action save, PoseLibraryState library, ITextureProvider textures, PosingWindow posing,
-        ExportDetailsWindow details)
-        : base("Pose library###instantpose-library", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
+    public PoseBrowserWindow(Configuration config, Action save, PoseLibraryState library, PoseLibraryState sceneLibrary, ITextureProvider textures,
+        PosingWindow posing, ExportDetailsWindow details)
+        : base(PoseTitle, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         this.config = config;
         this.save = save;
-        this.library = library;
+        poseLibrary = library;
+        this.sceneLibrary = sceneLibrary;
         this.posing = posing;
         this.details = details;
         thumbnails = new PoseThumbnails(textures);
@@ -85,7 +98,53 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     /// <summary>The posing core's editor, once it has started.</summary>
     public PoseEditor? Editor { get; set; }
 
-    public PoseLibraryState Library => library;
+    public PoseLibraryState Library => poseLibrary;
+
+    /// <summary>The scene library's folders (P8.5).</summary>
+    public PoseLibraryState SceneLibrary => sceneLibrary;
+
+    /// <summary>The scene capture the scene library saves with, once the posing core has started.</summary>
+    public SceneSaver? Scenes { get; set; }
+
+    /// <summary>The load panel a scene opens through, once the posing core has started.</summary>
+    public SceneLoadPanel? SceneLoad { get; set; }
+
+    // The library shown: the poses' or the scenes'.
+    private PoseLibraryState library => scenes ? sceneLibrary : poseLibrary;
+
+    /// <summary>Opens the window on the pose library (the pose file panel's button).</summary>
+    public void ShowPoses()
+    {
+        IsOpen = true;
+        SetMode(false);
+    }
+
+    /// <summary>Opens the window on the scene library (the Scene tab's button).</summary>
+    public void ShowScenes()
+    {
+        IsOpen = true;
+        SetMode(true);
+    }
+
+    /// <summary>Shows the scene library or the pose library, each where it was left.</summary>
+    private void SetMode(bool showScenes)
+    {
+        if (scenes == showScenes)
+            return;
+        scenes = showScenes;
+        (folder, otherFolder) = (otherFolder, folder);
+        WindowName = scenes ? SceneTitle : PoseTitle;
+        filter = string.Empty;
+        favouritesOnly = false;
+        resetScroll = true;
+        pressed = null;
+        confirmReplace = null;
+        saveName = string.Empty;
+        note = null;
+        listed = null;
+        entries = [];
+        listError = null;
+    }
 
     public override void OnClose()
     {
@@ -108,7 +167,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         PollDelete();
         // A details save that ended with its window closed still reads the folder again.
         details.PollWrite();
-        known ??= library.KnownFolders();
+        known ??= poseLibrary.KnownFolders();
         var blocked = PickBlocked();
         DrawBar();
         var scale = Theme.Current.Metrics.Scale;
@@ -124,8 +183,11 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
     // ---- Picking ----
 
-    /// <summary>Why a pose can't be picked now (no posing core, not in GPose, no actor), or null when it can.</summary>
-    private string? PickBlocked()
+    /// <summary>Why a pose can't be picked now (no posing core, not in GPose, no actor), or a scene opened (the load panel's refusal), or null when it can.</summary>
+    private string? PickBlocked() => scenes ? SceneLoad is { } load ? load.Refusal : "The posing core hasn't started." : PoseBlocked();
+
+    /// <summary>Why a pose can't be picked now (no posing core, not in GPose, no actor), whichever library shows; null when it can.</summary>
+    private string? PoseBlocked()
     {
         if (Import == null || Editor is not { } editor)
             return "The posing core hasn't started.";
@@ -144,7 +206,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     /// </summary>
     public string? Pick(string path, bool apply = false)
     {
-        if (PickBlocked() is { } blocked)
+        if (PoseBlocked() is { } blocked)
             return blocked;
         var import = Import!;
         if (string.Equals(import.Path, path, StringComparison.OrdinalIgnoreCase) && (import.Loading || import.Pending || import.Previewing))
@@ -162,6 +224,17 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         return null;
     }
 
+    /// <summary>Opens the scene at <paramref name="path"/> through the load panel and shows the Scene tab with its options. Null when opened, else why not.</summary>
+    private string? OpenScene(string path)
+    {
+        if (SceneLoad is not { } load)
+            return "The posing core hasn't started.";
+        if (load.Open(path) is { } refused)
+            return refused;
+        posing.ShowScene();
+        return null;
+    }
+
     // ---- Folders ----
 
     private void Open(string? next)
@@ -172,8 +245,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         pressed = null;
         // A "Replace it?" asked about the old folder's pose.
         confirmReplace = null;
-        // A folder only in one the Bridge tool added is shown, never saved.
-        if (next != null && !library.IsSaved(next))
+        // A folder only in one the Bridge tool added is shown, never saved; the scene library's isn't remembered.
+        if (scenes || next != null && !library.IsSaved(next))
             return;
         config.PoseLibraryFolder = next ?? string.Empty;
         save();
@@ -182,7 +255,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     private void AddFolder()
     {
         var start = folder ?? library.Roots.LastOrDefault();
-        dialogs.OpenFolderDialog("Choose a pose folder", (success, path) =>
+        dialogs.OpenFolderDialog(scenes ? "Choose a scene folder" : "Choose a pose folder", (success, path) =>
         {
             if (!success || string.IsNullOrEmpty(path))
                 return;
@@ -226,6 +299,14 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             taggedFor = text;
             tagged = library.Tags.Matching(text).Count;
         }
+        // A scene saved since: the folder is read again and the scene's picture loads again.
+        if (scenes && Scenes is { } saver && saver.Saves != sceneSaves)
+        {
+            sceneSaves = saver.Saves;
+            if (saver.Target.Current is { } saved)
+                thumbnails.Forget(saved);
+            listed = null;
+        }
         var key = (folder, text, favouritesOnly, library.Version, text.Length > 0 ? tagged : 0);
         if (!listed.Equals(key))
         {
@@ -248,7 +329,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             listError = task.Exception?.InnerException is DirectoryNotFoundException ? "The folder is gone." : ErrorText(task.Exception);
             return;
         }
-        entries = PoseLibrary.Sorted(task.Result, config.PoseLibraryNewestFirst);
+        entries = PoseLibrary.Sorted(task.Result, scenes || config.PoseLibraryNewestFirst);
         listError = null;
     }
 
@@ -312,10 +393,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         if (pickBlocked == null)
             Import!.KeepWatching();
         var blocked = SaveBlocked(pickBlocked);
-        Ui.Icon(FontAwesomeIcon.Save, palette.Muted);
-        ImGui.SameLine(0, 4 * scale);
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(palette.Text, "Save pose here");
+        DrawSaveLabel("Save pose here");
         ImGui.SameLine();
         ImGui.SetNextItemWidth(220 * scale);
         var enter = ImGui.InputTextWithHint("##library-save-name", "Name", ref saveName, 128, ImGuiInputTextFlags.EnterReturnsTrue);
@@ -344,6 +422,88 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         }
     }
 
+    private static void DrawSaveLabel(string label)
+    {
+        Ui.Icon(FontAwesomeIcon.Save, Theme.Current.Palette.Muted);
+        ImGui.SameLine(0, 4 * Theme.Current.Metrics.Scale);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(Theme.Current.Palette.Text, label);
+    }
+
+    /// <summary>Why the scene can't be saved in the folder shown now; null when it can.</summary>
+    private string? SceneSaveBlocked() => Scenes is not { } saver ? "The posing core hasn't started." : saver.Busy ? "A scene is being saved." : saver.Refusal;
+
+    /// <summary>Save as (P8.5): the scene saved in the folder shown under the name typed, checked as a pose's name; asks first when the file is there.</summary>
+    private void StartSceneSave(bool replace)
+    {
+        var name = saveName.Trim();
+        var (path, problem, exists) = Game.SceneLibrary.SaveAs(folder!, name, replace, File.Exists);
+        if (problem != null)
+        {
+            Note(problem);
+            return;
+        }
+        if (exists)
+        {
+            confirmReplace = Game.SceneLibrary.PathFor(folder!, name);
+            return;
+        }
+        confirmReplace = null;
+        if (Scenes!.SaveTo(path!, false) is { } refused)
+        {
+            Note(refused);
+            return;
+        }
+        saveName = string.Empty;
+        Note($"Saving {name}...", false);
+    }
+
+    /// <summary>Save scene here: a name, then Save, or Replace it? when a scene of that name is in the folder; then what the save did.</summary>
+    private void DrawSceneSave()
+    {
+        var palette = Theme.Current.Palette;
+        var scale = Theme.Current.Metrics.Scale;
+        var blocked = SceneSaveBlocked();
+        DrawSaveLabel("Save scene here");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(220 * scale);
+        var enter = ImGui.InputTextWithHint("##library-scene-name", "Name", ref saveName, 128, ImGuiInputTextFlags.EnterReturnsTrue);
+        if (ImGui.IsItemEdited())
+            confirmReplace = null;
+        ImGui.SameLine();
+        if (confirmReplace != null)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(palette.Warning, "Replace it?");
+            ImGui.SameLine();
+            using (Ui.Disabled(blocked != null))
+                if (ImGui.Button("Yes##library-scene-replace"))
+                    StartSceneSave(true);
+            ImGui.SameLine(0, 2 * scale);
+            if (ImGui.Button("No##library-scene-keep"))
+                confirmReplace = null;
+        }
+        else
+        {
+            var ready = blocked == null && saveName.Trim().Length > 0;
+            using (Ui.Disabled(!ready))
+                if (ImGui.Button("Save##library-scene-save") || enter && ready)
+                    StartSceneSave(false);
+            Ui.Tooltip(blocked ?? "Saves the whole scene as it is now as an .ipscene file in this folder.");
+        }
+        if (Scenes is { } saver && (saver.Busy || saver.Problem != null || saver.Message != null))
+        {
+            ImGui.SameLine();
+            if (saver.Busy)
+                Ui.Spinner();
+            else
+            {
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextColored(saver.Problem != null ? palette.Warning : palette.Muted, saver.Problem ?? saver.Message!);
+            }
+        }
+    }
+
     // ---- Drawing ----
 
     /// <summary>Up, the path from the library to the folder shown, the favourites switch and the search.</summary>
@@ -353,8 +513,11 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         if (Ui.IconButton("library-up", FontAwesomeIcon.ArrowUp, "Up one folder", folder != null) && folder != null)
             Open(library.RootOf(folder) is { } root && string.Equals(root, folder, StringComparison.OrdinalIgnoreCase) ? null : Path.GetDirectoryName(folder));
         ImGui.SameLine(0, 4 * scale);
-        if (Crumb("Library", "library", folder == null))
-            Open(null);
+        // The two libraries, each opening on its own folders.
+        if (Crumb("Poses", "poses", !scenes && folder == null))
+            Show(false);
+        if (Crumb("Scenes", "scenes", scenes && folder == null))
+            Show(true);
         if (folder != null && library.RootOf(folder) is { } at)
         {
             var path = at;
@@ -382,6 +545,27 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         else if (Ui.IconButton("library-refresh", FontAwesomeIcon.Sync, "Read the folder again"))
             listed = null;
         ImGui.SameLine();
+        // No favourites among the scenes.
+        if (!scenes)
+            DrawFavouritesSwitch();
+        ImGui.SetNextItemWidth(searchWidth);
+        if (ImGui.InputTextWithHint("##library-filter", folder == null ? $"Search every folder ({Searched})" : $"Search this folder ({Searched})", ref filter, 128))
+            resetScroll = true;
+    }
+
+    private string Searched => scenes ? "names" : "names, tags";
+
+    /// <summary>Shows the other library where it was left, or this one's own folders.</summary>
+    private void Show(bool showScenes)
+    {
+        if (scenes == showScenes)
+            Open(null);
+        else
+            SetMode(showScenes);
+    }
+
+    private void DrawFavouritesSwitch()
+    {
         ImGui.PushStyleColor(ImGuiCol.Text, favouritesOnly ? Theme.Current.Palette.Error : Theme.Current.Palette.Muted);
         if (Ui.IconButton("library-favourites", FontAwesomeIcon.Heart, favouritesOnly ? "Show every pose" : "Show only the favourites, in and below this folder"))
         {
@@ -390,9 +574,6 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         }
         ImGui.PopStyleColor();
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(searchWidth);
-        if (ImGui.InputTextWithHint("##library-filter", folder == null ? "Search every folder (names, tags)" : "Search this folder (names, tags)", ref filter, 128))
-            resetScroll = true;
     }
 
     private static bool Crumb(string label, string id, bool current)
@@ -421,7 +602,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         }
         if (library.Roots.Count == 0 && folder == null && filter.Trim().Length == 0 && !favouritesOnly && entries.Count == 0)
         {
-            Ui.EmptyState(FontAwesomeIcon.FolderOpen, "No pose folders", "Add a folder of .pose files from Brio, Ktisis or Anamnesis below.");
+            Ui.EmptyState(FontAwesomeIcon.FolderOpen, scenes ? "No scene folders" : "No pose folders",
+                scenes ? "Add a folder for your .ipscene files below." : "Add a folder of .pose files from Brio, Ktisis or Anamnesis below.");
             return;
         }
         if (listError != null)
@@ -433,7 +615,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         {
             if (listing == null)
                 Ui.EmptyState(filter.Trim().Length > 0 ? FontAwesomeIcon.Search : favouritesOnly ? FontAwesomeIcon.Heart : FontAwesomeIcon.FolderOpen,
-                    filter.Trim().Length > 0 ? "Nothing found" : favouritesOnly ? "No favourites here" : "No poses here");
+                    filter.Trim().Length > 0 ? "Nothing found" : favouritesOnly ? "No favourites here" : scenes ? "No scenes here" : "No poses here");
             return;
         }
 
@@ -502,14 +684,15 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 DrawGlyph(draw, FontAwesomeIcon.Folder, boxMin + new Vector2(pad), new Vector2(18 * scale), Alpha(palette.Text, alpha));
         }
         else
-            DrawGlyph(draw, entry.Folder ? FontAwesomeIcon.Folder : FontAwesomeIcon.Running, boxMin, box,
+            DrawGlyph(draw, entry.Folder ? FontAwesomeIcon.Folder : scenes ? FontAwesomeIcon.Sitemap : FontAwesomeIcon.Running, boxMin, box,
                 Alpha(entry.Folder ? palette.Accent : palette.Text, alpha * .7f), box.X * .45f);
 
         // A pose's heart, at the picture's top right: shown on a favourite, and on any pose under the mouse.
         var favourite = false;
         var overHeart = false;
         ImmutableArray<string>? tags = null;
-        if (!entry.Folder)
+        // A scene has no heart and no tags.
+        if (!entry.Folder && !scenes)
         {
             favourite = library.IsFavourite(entry.Path);
             var heart = new Vector2(20 * scale);
@@ -549,7 +732,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             swallow = null;
         else if (clicked && overHeart)
             ToggleFavourite(entry);
-        else if (doubled && !entry.Folder && !overHeart && enabled && pressed == entry.Path)
+        else if (doubled && !scenes && !entry.Folder && !overHeart && enabled && pressed == entry.Path)
         {
             // The click that ends the double click mustn't pick it again; with apply on open the first click applied it already.
             swallow = entry.Path;
@@ -560,6 +743,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         {
             if (entry.Folder)
                 Open(entry.Path);
+            else if (scenes)
+                Note(OpenScene(entry.Path));
             else
             {
                 pressed = entry.Path;
@@ -573,23 +758,32 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     private void DrawMenu(PoseLibraryEntry entry, bool favourite)
     {
         var listingRoots = folder == null && filter.Trim().Length == 0 && !favouritesOnly;
-        if (entry.Folder && !listingRoots)
+        if (entry.Folder && !listingRoots && entry.Scene == null)
             return;
         if (!ImGui.BeginPopupContextItem("##tile-menu"))
             return;
         if (entry.Folder)
         {
-            if (library.ReadOnly(entry.Path))
+            // An autosave folder that holds the scene: it opens through the load panel, as a scene of the library does.
+            if (entry.Scene is { } scene)
+            {
+                var blocked = SceneLoad is { } load ? load.Refusal : "The posing core hasn't started.";
+                if (ImGui.MenuItem("Load scene", "", false, blocked == null))
+                    Note(OpenScene(scene));
+                if (blocked != null)
+                    Ui.Hint(blocked);
+            }
+            else if (library.ReadOnly(entry.Path))
                 Ui.Hint("The autosaves stay on the list.");
             else if (ImGui.MenuItem("Remove from the list"))
                 RemoveFolder(entry.Path);
         }
         else
         {
-            if (ImGui.MenuItem(favourite ? "Not a favourite" : "Make it a favourite"))
-                ToggleFavourite(entry);
             var readOnly = library.ReadOnly(entry.Path);
-            if (ImGui.MenuItem("Edit details...", "", false, !readOnly))
+            if (!scenes && ImGui.MenuItem(favourite ? "Not a favourite" : "Make it a favourite"))
+                ToggleFavourite(entry);
+            if (!scenes && ImGui.MenuItem("Edit details...", "", false, !readOnly))
                 details.Edit(entry.Path, path =>
                 {
                     listed = null;
@@ -618,12 +812,15 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             (folder ?? library.RootOf(entry.Path)) is { } from && !string.Equals(parent, from, StringComparison.OrdinalIgnoreCase))
             text += "\n" + Path.GetRelativePath(from, parent);
         if (entry.Folder)
-            return folder == null && filter.Trim().Length == 0 && !favouritesOnly && !library.ReadOnly(entry.Path)
+            return entry.Scene != null ? $"{text}\nRight-click to load the scene saved with it."
+                : folder == null && filter.Trim().Length == 0 && !favouritesOnly && !library.ReadOnly(entry.Path)
                 ? $"{text}\n{entry.Path}\nRight-click to take it off the list."
                 : text;
         if (tags is { Length: > 0 } read)
             text += "\nTags: " + string.Join(", ", read);
-        text += blocked == null ? "\nClick to preview it on the actor; double-click applies it." : "\n" + blocked;
+        text += blocked != null ? "\n" + blocked
+            : scenes ? "\nClick to open it: what it holds and how to load it show in the Scene tab."
+            : "\nClick to preview it on the actor; double-click applies it.";
         return text + "\nRight-click for more.";
     }
 
@@ -664,24 +861,28 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     private void DrawView()
     {
         var scale = Theme.Current.Metrics.Scale;
-        var sortWidth = 120 * scale;
+        // The scenes are always newest first.
+        var sortWidth = scenes ? 0 : 120 * scale;
         var sizeWidth = 160 * scale;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var after = ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + 16 * scale;
         var right = ImGui.GetContentRegionMax().X - sortWidth - sizeWidth - ImGui.GetFrameHeight() - spacing * 2;
         ImGui.SameLine(Math.Max(after, right));
-        ImGui.SetNextItemWidth(sortWidth);
-        var newest = config.PoseLibraryNewestFirst;
-        if (ImGui.BeginCombo("##library-sort", newest ? "Newest first" : "By name"))
+        if (!scenes)
         {
-            if (ImGui.Selectable("By name", !newest))
-                Sort(false);
-            if (ImGui.Selectable("Newest first", newest))
-                Sort(true);
-            ImGui.EndCombo();
+            ImGui.SetNextItemWidth(sortWidth);
+            var newest = config.PoseLibraryNewestFirst;
+            if (ImGui.BeginCombo("##library-sort", newest ? "Newest first" : "By name"))
+            {
+                if (ImGui.Selectable("By name", !newest))
+                    Sort(false);
+                if (ImGui.Selectable("Newest first", newest))
+                    Sort(true);
+                ImGui.EndCombo();
+            }
+            Ui.Tooltip("Folders come first either way. Newest is when it was added to its folder.");
+            ImGui.SameLine();
         }
-        Ui.Tooltip("Folders come first either way. Newest is when it was added to its folder.");
-        ImGui.SameLine();
         Ui.Icon(FontAwesomeIcon.Image, Theme.Current.Palette.Muted);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(sizeWidth);
@@ -709,7 +910,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         var palette = Theme.Current.Palette;
         var scale = Theme.Current.Metrics.Scale;
         ImGui.Separator();
-        var import = Import;
+        // The pose preview's Apply and Cancel show with the poses only.
+        var import = scenes ? null : Import;
         var noted = false;
         if (import is { Previewing: true })
         {
@@ -756,17 +958,22 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         }
 
         if (folder != null && !library.ReadOnly(folder))
-            DrawSave(blocked);
+        {
+            if (scenes)
+                DrawSceneSave();
+            else
+                DrawSave(blocked);
+        }
 
-        if (Ui.IconTextButton(FontAwesomeIcon.FolderPlus, "Add folder", "Add a folder of .pose files to the list."))
+        if (Ui.IconTextButton(FontAwesomeIcon.FolderPlus, "Add folder", scenes ? "Add a folder for .ipscene files to the list." : "Add a folder of .pose files to the list."))
             AddFolder();
-        if (known is { Length: > 0 } found)
+        if (!scenes && known is { Length: > 0 } found)
         {
             ImGui.SameLine();
             if (Ui.IconTextButton(FontAwesomeIcon.FolderPlus, "Add Brio/Anamnesis folders", string.Join("\n", found)))
             {
                 foreach (var path in found)
-                    library.AddRoot(path);
+                    poseLibrary.AddRoot(path);
                 known = null;
             }
         }

@@ -212,6 +212,13 @@ internal sealed class PosingWindow : ToolWindow
     public Func<bool>? SettingsHeld { get; init; }
 
     /// <summary>Opens the window on the Pose tab with the pose file panel shown (the Bridge tool).</summary>
+    /// <summary>Opens the window on the Scene tab, where a scene opened from the library shows its load options.</summary>
+    public void ShowScene()
+    {
+        IsOpen = true;
+        tab = SceneTab;
+    }
+
     public void ShowImport()
     {
         IsOpen = true;
@@ -361,7 +368,10 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == SceneTab)
         {
             if (ImGui.BeginChild("scene", Vector2.Zero))
+            {
+                Scene?.DrawLibrary(SceneLoadPanel, () => Library?.ShowScenes());
                 ScenePanel?.Draw(Props, lights, () => tab = CameraTab);
+            }
             ImGui.EndChild();
             return;
         }
@@ -1956,7 +1966,7 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Tooltip("Pick a .pose file (Brio, Ktisis or Anamnesis), a .cmp (CMTool) or a .livepose (Instant Edit). Its pose shows on the actor until you apply or cancel it.");
         ImGui.SameLine();
         if (Ui.IconButton("import-library", FontAwesomeIcon.Images, "The pose library: your pose folders as pictures, the favourites and the autosaves", Library != null))
-            Library!.IsOpen = true;
+            Library!.ShowPoses();
         ImGui.SameLine();
         if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Import the pose on the clipboard (Brio's copy, or a .pose file's text)", !import.Loading))
             import.Paste(ImGui.GetClipboardText() ?? string.Empty);
@@ -2341,9 +2351,9 @@ internal sealed class PosingWindow : ToolWindow
                 autoSaver.SetKeep(kept);
             heldKeep = null;
         }
-        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save now", "Saves every edited actor's pose now, as an autosave.", enabled: !autoSaver.Busy))
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save now", "Saves every edited actor's pose now, as an autosave, with the whole scene beside them.", enabled: !autoSaver.Busy))
             autoSaver.SaveNow();
-        Ui.HintWrapped(autoSaver.Message ?? $"In {autoSaver.Root}; the pose library shows them.");
+        Ui.HintWrapped(autoSaver.Message ?? $"In {autoSaver.Root}, each with the whole scene (none while a scene loads); the pose and scene libraries show them.");
     }
 
     /// <summary>

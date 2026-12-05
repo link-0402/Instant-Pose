@@ -8,15 +8,21 @@ namespace InstantPose.Windows;
 /// Changes made without saving them (the Bridge tool's) go to copies that hold until <see cref="DropUnsaved"/>, as the importer presets'
 /// do. A favourite's key is its path relative to the saved folder it is in, so a key saved never comes from a folder the Bridge tool added;
 /// a pose only under such a folder is a favourite in memory alone. The tag cache every tile reads from. Framework thread, but for
-/// <see cref="Listing"/>'s work, which runs on a task over copies taken when it is made. No game access: the offline tests compile this file.
+/// <see cref="Listing"/>'s work, which runs on a task over copies taken when it is made. The scene library (P8.5) is a second one, over the
+/// configuration's scene folders, whose files are the ones ending in <paramref name="extension"/>. An autosave folder that holds a scene is
+/// listed with it (<see cref="PoseLibraryEntry.Scene"/>), for "Load scene". No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> savedFavourites, Action save, string autoSaveRoot)
+internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> savedFavourites, Action save, string autoSaveRoot,
+    string extension = PoseLibrary.Extension)
 {
     /// <summary>The most a search or the favourites find.</summary>
     public const int SearchLimit = 500;
 
     private List<string>? unsavedRoots;
     private HashSet<string>? unsavedFavourites;
+
+    /// <summary>What the files listed end in: <c>.pose</c>, or <c>.ipscene</c> for the scene library.</summary>
+    public string Extension { get; } = extension;
 
     /// <summary>Where the autosaves go: <c>&lt;plugin config dir&gt;\AutoSaves</c>.</summary>
     public string AutoSaveRoot { get; } = Path.TrimEndingDirectorySeparator(autoSaveRoot);
@@ -135,14 +141,23 @@ internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> 
         var favourites = new HashSet<string>(Favourites, StringComparer.Ordinal);
         var tagged = Tags.Matching(text);
         Func<string, bool>? keep = favouritesOnly ? path => PoseFavourites.Key(saved, roots, path) is { } key && favourites.Contains(key) : null;
+        var extension = Extension;
+        var autoSaves = AutoSaveRoot;
         return token =>
         {
             if (folder != null)
-                return text.Length == 0 && keep == null ? PoseLibrary.List(folder, token) : PoseLibrary.Search(folder, text, SearchLimit, token, keep, tagged);
+                return Scenes(text.Length == 0 && keep == null ? PoseLibrary.List(folder, token, extension) : PoseLibrary.Search(folder, text, SearchLimit, token, keep, tagged, extension));
             if (text.Length == 0 && keep == null)
                 return PoseLibrary.Roots(roots.Where(root => root != AutoSaveRoot || Directory.Exists(root)), token);
-            return [.. roots.Where(Directory.Exists).SelectMany(root => PoseLibrary.Search(root, text, SearchLimit, token, keep, tagged)).Take(SearchLimit)];
+            return Scenes([.. roots.Where(Directory.Exists).SelectMany(root => PoseLibrary.Search(root, text, SearchLimit, token, keep, tagged, extension)).Take(SearchLimit)]);
         };
+
+        // An autosave folder's entry with the scene it holds.
+        List<PoseLibraryEntry> Scenes(List<PoseLibraryEntry> entries) =>
+        [
+            .. entries.Select(entry => entry.Folder && string.Equals(Path.GetDirectoryName(entry.Path), autoSaves, StringComparison.OrdinalIgnoreCase) &&
+                                       PoseAutoSaves.ScenePath(entry.Path) is { } scene ? entry with { Scene = scene } : entry),
+        ];
     }
 
     /// <summary>The Brio and Anamnesis pose folders in Documents that exist and aren't listed yet.</summary>

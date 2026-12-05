@@ -1,15 +1,21 @@
 using System.Globalization;
+using InstantPose.Game;
 
 namespace InstantPose.Posing;
 
 /// <summary>
 /// The pose autosave's files (p2-map section 6, after Brio's <c>Game/Core/AutoSaveService.cs</c>, its per-actor poses only): a folder
-/// per autosave named for its time, <c>yyyy-MM-dd-HH-mm-ss</c>, holding one .pose per actor named safely; the newest kept, the rest
-/// deleted. Only folders named that way are ever deleted. No game access: the offline tests compile this file.
+/// per autosave named for its time, <c>yyyy-MM-dd-HH-mm-ss</c>, holding one .pose per actor named safely, and the whole scene as
+/// <see cref="SceneFile"/> beside them (p8-map decision 7); the newest kept, the rest deleted. Only folders named that way are ever deleted.
+/// File names never hold a game name (decision 9): an actor's pose is named for its rename, else "Actor N". No game access: the offline
+/// tests compile this file.
 /// </summary>
 internal static class PoseAutoSaves
 {
     public const string FolderFormat = "yyyy-MM-dd-HH-mm-ss";
+
+    /// <summary>The scene an autosave writes beside its poses.</summary>
+    public const string SceneFile = "scene" + SceneRecords.Extension;
 
     /// <summary>Brio's interval and count (<c>Config/AutoSaveConfiguration.cs</c>), and the bounds the settings allow.</summary>
     public const int DefaultSeconds = 60, DefaultKeep = 60, MinSeconds = 10, MaxSeconds = 3600, MinKeep = 1, MaxKeep = 1000;
@@ -34,6 +40,28 @@ internal static class PoseAutoSaves
 
     public static bool IsFolderName(string name) =>
         DateTime.TryParseExact(name, FolderFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+
+    /// <summary>The scene file in <paramref name="folder"/> when it is an autosave folder (named for its time) holding one; else null.</summary>
+    public static string? ScenePath(string folder)
+    {
+        var path = Path.Combine(folder, SceneFile);
+        return IsFolderName(Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))) && File.Exists(path) ? path : null;
+    }
+
+    /// <summary>
+    /// The name an actor's autosaved pose is filed under (decision 9): its rename (<see cref="SceneNames.Saved"/>), unless that is any
+    /// tracked actor's game name (<paramref name="gameNames"/>), else "Actor N" by its GPose index (201 is Actor 1, as the target window's
+    /// hidden names count), so an actor keeps its name from one autosave to the next. Never a game name, whatever the Hide setting.
+    /// </summary>
+    public static string ActorName(string? rename, string gameName, int objectIndex, IReadOnlySet<string> gameNames)
+    {
+        var number = objectIndex - GPoseIndices.First + 1;
+        var name = SceneNames.Saved(rename, gameName, number);
+        return gameNames.Contains(name) ? SceneNames.Fallback(number) : name;
+    }
+
+    /// <summary>Why an autosave writes no scene beside its poses, or null: never while a scene load runs (p8-map check 7), nor when a capture is refused.</summary>
+    public static string? SceneSkipped(bool loading, string? refusal) => loading ? "a scene is loading" : refusal;
 
     /// <summary>
     /// A file name (without the extension) for <paramref name="actor"/>'s pose that <see cref="PoseFiles.NameProblem"/> takes: characters a
@@ -87,25 +115,35 @@ internal static class PoseAutoSaves
     /// <paramref name="root"/>, whole (<see cref="PoseFiles.Save"/>), then prunes to the newest <paramref name="keep"/> unless it is null.
     /// The folder written.
     /// </summary>
-    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep)
+    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep) =>
+        Write(root, time, poses, keep, null, out _);
+
+    /// <summary>
+    /// <see cref="Write(string, DateTime, IReadOnlyList{ValueTuple{string, PoseFile}}, int?)"/>, with <paramref name="scene"/> (when there is
+    /// one) written whole beside the poses as <see cref="SceneFile"/> (<see cref="SceneFiles.Save"/>) before the prune. A scene that can't be
+    /// written leaves the poses written; why in <paramref name="sceneProblem"/>.
+    /// </summary>
+    public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep, SceneRecord? scene, out string? sceneProblem)
     {
         var folder = Path.Combine(root, FolderName(time));
         Directory.CreateDirectory(folder);
         foreach (var (name, file) in poses)
             PoseFiles.Save(PoseFiles.PathFor(folder, name), PoseFiles.Write(file));
+        sceneProblem = scene != null ? SceneFiles.Save(Path.Combine(folder, SceneFile), scene, out _) : null;
         if (keep is { } count)
             Prune(root, count);
         return folder;
     }
 
-    /// <summary>The autosave folders in <paramref name="root"/>, newest first, with their poses' file names.</summary>
-    public static List<(string Folder, string[] Poses)> List(string root)
+    /// <summary>The autosave folders in <paramref name="root"/>, newest first, with their poses' file names and whether each holds a scene.</summary>
+    public static List<(string Folder, string[] Poses, bool Scene)> List(string root)
     {
         if (!Directory.Exists(root))
             return [];
         return [.. Directory.EnumerateDirectories(root).Where(path => IsFolderName(Path.GetFileName(path)))
             .OrderByDescending(path => Path.GetFileName(path), StringComparer.Ordinal)
-            .Select(path => (path, Directory.EnumerateFiles(path, "*" + PoseFiles.Extension).Select(file => Path.GetFileName(file)).Order(StringComparer.OrdinalIgnoreCase).ToArray()))];
+            .Select(path => (path, Directory.EnumerateFiles(path, "*" + PoseFiles.Extension).Select(file => Path.GetFileName(file)).Order(StringComparer.OrdinalIgnoreCase).ToArray(),
+                ScenePath(path) != null))];
     }
 }
 

@@ -15,10 +15,11 @@ namespace InstantPose.Windows;
 /// poses come from the writer's copies, as the pose export's and the autosave's do: every saved actor's partials are watched for a few frames
 /// (<see cref="CaptureFrames"/>), then the scene is built, and only the watches this put on are taken off. Refused while a pose preview or a
 /// gesture is open, whose edits aren't the pose's yet, and outside GPose. The capture reads only: nothing is written to the game or to a
-/// plugin, and Glamourer is asked only as <see cref="SceneCapture.ReadsGlamourer"/> allows. No folder is remembered. Framework thread only,
-/// but for the file write, which runs on a task.
+/// plugin, and Glamourer is asked only as <see cref="SceneCapture.ReadsGlamourer"/> allows. No folder is remembered. The scene library (P8.5)
+/// saves through the same capture into a file it names (<see cref="SaveTo"/>): Save as with a name, Save over the scene opened or saved last
+/// (<see cref="Target"/>), keeping that file's picture when none was picked. Framework thread only, but for the file write, which runs on a task.
 /// </summary>
-internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview import, ActorRoster roster, CharaFileActions charas) : IDisposable
+internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview import, ActorRoster roster, CharaFileActions charas, SceneTarget target) : IDisposable
 {
     /// <summary>Frames a capture waits for the saved actors' pose copies before it goes on without the poses still missing.</summary>
     public const int CaptureFrames = 30;
@@ -28,9 +29,14 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     private int ticks = -1;
     private Task<string?>? writing;
     private string writingName = string.Empty;
+    private string writingPath = string.Empty;
     // The picture picked for the next save: base64 and the file's name.
     private string? image;
     private string? imageName;
+    // The file the capture under way is written to once done (the library's saves), and whether it keeps that file's picture.
+    private string? saveTo;
+    private bool keepImage;
+    private int leftOut;
 
     /// <summary>The last capture, shown until it is saved or dropped.</summary>
     public SceneCaptured? Captured { get; private set; }
@@ -40,6 +46,15 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     public string? Problem { get; private set; }
 
     public bool Capturing => ticks >= 0;
+
+    /// <summary>Whether a capture or a write is under way.</summary>
+    public bool Busy => Capturing || writing != null;
+
+    /// <summary>The scene Save writes over: the one opened or saved last.</summary>
+    public SceneTarget Target => target;
+
+    /// <summary>Goes up with each scene written, so the library reads its folder again.</summary>
+    public int Saves { get; private set; }
 
     /// <summary>Why a capture can't start now, or null.</summary>
     public string? Refusal =>
@@ -56,9 +71,29 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         Problem = Refusal;
         if (Problem != null || Capturing)
             return;
+        saveTo = null;
+        leftOut = 0;
         ticks = 0;
         Watch(watched);
     }
+
+    /// <summary>
+    /// The library's save: a capture written to <paramref name="path"/> once done, with the picture picked, else with
+    /// <paramref name="keep"/> the one the file there holds. Why it can't start, or null; the result in <see cref="Message"/> or <see cref="Problem"/>.
+    /// </summary>
+    public string? SaveTo(string path, bool keep)
+    {
+        if ((Busy ? "A scene is being saved." : Refusal) is { } refused)
+            return refused;
+        Start();
+        if (Problem != null)
+            return Problem;
+        (saveTo, keepImage) = (path, keep);
+        return null;
+    }
+
+    /// <summary>Save: the scene written over the one opened or saved last (<see cref="Target"/>), keeping its picture. Why not, or null.</summary>
+    public string? SaveCurrent() => target.SaveProblem ?? SaveTo(target.Current!, true);
 
     public void Tick(IFramework _)
     {
@@ -68,6 +103,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             if (Capturing)
                 Stop();
             Captured = null;
+            saveTo = null;
             return;
         }
         if (!Capturing)
@@ -77,6 +113,16 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             return;
         Captured = Capture();
         Stop();
+        if (saveTo is not { } path)
+            return;
+        saveTo = null;
+        if (Captured.Scene is { } scene)
+        {
+            leftOut = Captured.LeftOut.Count;
+            Save(path, scene, keepImage);
+        }
+        else
+            Problem = Captured.Problem ?? "Nothing was captured.";
     }
 
     /// <summary>Puts a watch on every partial of the actors a scene saves, adding the ones this put on to <paramref name="into"/>.</summary>
@@ -131,16 +177,20 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing), session.Tree.Folders);
     }
 
-    /// <summary>Writes the last capture, with the picture picked, to <paramref name="path"/> on a task; the ticks take the result.</summary>
-    private void Save(string path)
+    /// <summary>
+    /// Writes <paramref name="scene"/>, with the picture picked (else with <paramref name="keep"/> the one the file there holds), to
+    /// <paramref name="path"/> on a task; the ticks take the result.
+    /// </summary>
+    private void Save(string path, SceneRecord scene, bool keep)
     {
-        if (Captured?.Scene is not { } scene || writing != null)
+        if (writing != null)
             return;
-        var pictured = scene with { Image = image };
+        var picked = image;
         Problem = null;
         Message = null;
         writingName = Path.GetFileName(path);
-        writing = Task.Run(() => SceneFiles.Save(path, pictured, out _));
+        writingPath = path;
+        writing = Task.Run(() => SceneFiles.Save(path, scene with { Image = picked ?? (keep ? SceneLibrary.KeptImage(path) : null) }, out _));
     }
 
     private void Finish()
@@ -151,7 +201,10 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         Problem = done.IsCompletedSuccessfully ? done.Result : $"The scene can't be saved: {done.Exception?.InnerException?.Message}";
         if (Problem != null)
             return;
-        Message = $"Saved {writingName}.";
+        Message = $"Saved {writingName}.{(leftOut > 0 ? $" {leftOut} {(leftOut == 1 ? "part was" : "parts were")} left out (Save scene in the World tab lists them)." : "")}";
+        leftOut = 0;
+        target.Set(writingPath);
+        Saves++;
         Captured = null;
         (image, imageName) = (null, null);
     }
@@ -210,8 +263,8 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
                 if (Ui.PrimaryButton("Save as...", FontAwesomeIcon.Save, writing == null))
                     dialogs.SaveFileDialog("Save the scene", "Scene files{.ipscene}", "Scene", SceneRecords.Extension, (ok, path) =>
                     {
-                        if (ok)
-                            Save(path);
+                        if (ok && Captured?.Scene is { } chosen)
+                            Save(path, chosen, false);
                     }, null, false);
                 Ui.Tooltip("Picks the file and writes the scene captured above.");
                 ImGui.SameLine();
@@ -225,6 +278,35 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             Ui.Hint(Message);
         if (Problem != null)
             Ui.Banner("scene-problem", Severity.Error, Problem);
+        load?.Draw();
+    }
+
+    /// <summary>
+    /// The Scene tab's library row (P8.5): the scene library (<paramref name="openLibrary"/>), Save over the scene opened or saved last, what
+    /// the last save did, then the load panel's options, progress or report.
+    /// </summary>
+    public void DrawLibrary(SceneLoadPanel? load, Action openLibrary)
+    {
+        if (Ui.IconTextButton(FontAwesomeIcon.Images, "Scene library", "Your scene folders as pictures, and the autosaves' scenes: open one, or save the scene under a name."))
+            openLibrary();
+        ImGui.SameLine();
+        var current = target.Current;
+        var why = target.SaveProblem ?? (Busy ? "A scene is being saved." : Refusal);
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save", why ?? $"Writes the scene as it is now over {current}, keeping its picture.", enabled: why == null))
+            Problem = SaveCurrent();
+        ImGui.SameLine();
+        if (Busy)
+        {
+            Ui.Spinner();
+            ImGui.SameLine();
+            Ui.Hint(Capturing ? "Reading the scene..." : "Saving...");
+        }
+        else
+            Ui.Hint(current != null ? $"Scene: {Path.GetFileNameWithoutExtension(current)}" : "No scene opened or saved yet.");
+        if (Message != null)
+            Ui.Hint(Message);
+        if (Problem != null)
+            Ui.Banner("scene-library-problem", Severity.Error, Problem);
         load?.Draw();
     }
 

@@ -88,7 +88,10 @@ public sealed class Plugin : IDalamudPlugin
         posingWindow.Details = detailsWindow;
         var library = new PoseLibraryState(configuration.PoseLibraryFolders, configuration.PoseFavourites, settings.Save,
             Path.Combine(pluginInterface.GetPluginConfigDirectory(), "AutoSaves"));
-        browserWindow = new PoseBrowserWindow(configuration, settings.Save, library, textures, posingWindow, detailsWindow);
+        // The scene library (P8.5): the user's scene folders, the autosaves first and read-only; no favourites are kept for scenes.
+        var sceneLibrary = new PoseLibraryState(configuration.SceneLibraryFolders, new HashSet<string>(StringComparer.Ordinal), settings.Save, library.AutoSaveRoot,
+            SceneRecords.Extension);
+        browserWindow = new PoseBrowserWindow(configuration, settings.Save, library, sceneLibrary, textures, posingWindow, detailsWindow);
         windowSystem.AddWindow(browserWindow);
         posingWindow.Library = browserWindow;
         host.Draw += DrawWindows;
@@ -172,7 +175,9 @@ public sealed class Plugin : IDalamudPlugin
             gpose.StateChanged += references.Images.GPoseChanged;
             framework.Update += references.Tick;
             posingWindow.References = references;
-            scene = new SceneSaver(session, import, roster, posingWindow.Charas!);
+            // The scene Save writes over, never an autosave's.
+            var sceneTarget = new SceneTarget(browserWindow.SceneLibrary.ReadOnly);
+            scene = new SceneSaver(session, import, roster, posingWindow.Charas!, sceneTarget);
             framework.Update += scene.Tick;
             session.Tracker.ActorRemoved += scene.ActorRemoved;
             posingWindow.Scene = scene;
@@ -181,9 +186,14 @@ public sealed class Plugin : IDalamudPlugin
             framework.Update += sceneLoad.Tick;
             session.Tracker.ActorRemoved += sceneLoad.ActorRemoved;
             posingWindow.SceneLoad = sceneLoad;
-            sceneLoadPanel = new SceneLoadPanel(session, sceneLoad, configuration, settings.Save, PlaceName);
+            sceneLoadPanel = new SceneLoadPanel(session, sceneLoad, configuration, settings.Save, PlaceName, sceneTarget);
             framework.Update += sceneLoadPanel.Tick;
             posingWindow.SceneLoadPanel = sceneLoadPanel;
+            // The autosave writes the scene beside its poses, never while a scene loads; the scene library saves and opens through the same.
+            autoSaver.Scene = scene;
+            autoSaver.SceneLoader = sceneLoad.Loader;
+            browserWindow.Scenes = scene;
+            browserWindow.SceneLoad = sceneLoadPanel;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
@@ -273,6 +283,13 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>A scene load stopped, then Save scene's, Load scene's and the loader's ticks and actor handlers let go, and their watches taken off.</summary>
     private void StopScene()
     {
+        browserWindow.Scenes = null;
+        browserWindow.SceneLoad = null;
+        if (autoSaver != null)
+        {
+            autoSaver.Scene = null;
+            autoSaver.SceneLoader = null;
+        }
         if (sceneLoadPanel != null)
         {
             framework.Update -= sceneLoadPanel.Tick;

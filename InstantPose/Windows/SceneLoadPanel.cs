@@ -15,12 +15,13 @@ namespace InstantPose.Windows;
 /// TerritoryType sheet, looked up once per territory, never in the draw; "Where saved" off in another territory, with why), and what the file
 /// itself left out at save. The options are remembered (<see cref="SceneLoadChoices"/>); a remembered "Where saved" stays remembered but loads
 /// "Here" where it isn't allowed. While a load runs: its stage, frames and cap, with Cancel; after it, the loader's report until closed.
-/// Framework thread only, but for the file read, which runs on a task.
+/// A load started from a file makes it the scene Save writes over (<see cref="SceneTarget"/>, P8.5). Framework thread only, but for the file
+/// read, which runs on a task.
 /// </summary>
-internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, Configuration config, Action save, Func<uint, string?> placeName)
+internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, Configuration config, Action save, Func<uint, string?> placeName, SceneTarget target)
 {
     /// <summary>A file read, waiting for its options: the read, its folder (where its MCDF files are looked for), its name, and its map line for the territory it was made in.</summary>
-    private sealed record Pending(SceneRead Read, SceneRecord Scene, string Folder, string Name, SceneMapLine Map, uint Territory);
+    private sealed record Pending(SceneRead Read, SceneRecord Scene, string Folder, string Name, SceneMapLine Map, uint Territory, string FullPath);
 
     private readonly Dictionary<uint, string?> places = [];
     private Task<SceneRead>? reading;
@@ -68,7 +69,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             {
                 var territory = session.WorldState.Territory;
                 pending = new Pending(read, scene, Path.GetDirectoryName(readingPath) ?? string.Empty, Path.GetFileName(readingPath),
-                    SceneLoadChoices.MapLine(scene, territory, Place), territory);
+                    SceneLoadChoices.MapLine(scene, territory, Place), territory, readingPath);
                 reporting = false;
             }
         }
@@ -104,6 +105,21 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
                 if (ok && paths.Count > 0)
                     Read(paths[0]);
             }, 1, null, false);
+    }
+
+    /// <summary>
+    /// The scene library's open (P8.5): reads the scene file at <paramref name="path"/>, whose options then show below the Scene section's
+    /// buttons and in the Scene tab. Why not, or null; a file already being read or waiting for its options is left as it is.
+    /// </summary>
+    public string? Open(string path)
+    {
+        if (reading != null && string.Equals(readingPath, path, StringComparison.OrdinalIgnoreCase) ||
+            pending is { } open && string.Equals(open.FullPath, path, StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (Refusal is { } refused)
+            return refused;
+        Read(path);
+        return null;
     }
 
     private void Read(string path)
@@ -212,6 +228,8 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             {
                 pending = null;
                 reporting = true;
+                // Save writes over this scene from now on, unless it is an autosave's.
+                target.Set(open.FullPath);
             }
         }
         Ui.Tooltip(options.Parts == SceneParts.None ? "Tick at least one part." : "Loads the scene with the options above. A load can be cancelled; what is done by then stays.");
