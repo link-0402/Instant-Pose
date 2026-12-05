@@ -17,9 +17,6 @@ internal sealed class TargetNames
 
     public const int MaxBytes = BufferSize - 1;
 
-    // "Actor N" for each index in the GPose range, made once.
-    private static readonly string?[] ActorLabels = new string?[GPoseIndices.Last - GPoseIndices.First + 1];
-
     /// <summary>Whether the buffer holds our text: we wrote it on a call and the game hasn't copied a name since.</summary>
     public bool Overriding { get; private set; }
 
@@ -27,15 +24,8 @@ internal sealed class TargetNames
     /// The text to show for the GPose target, or null for the game's: <paramref name="listName"/> (the Actors list's name), else, with
     /// <paramref name="hidePlayerNames"/> on, "Actor N" for a player character in the GPose range, counted from the player's copy (201 is Actor 1).
     /// </summary>
-    public static string? Text(string? listName, bool hidePlayerNames, bool isPlayer, int objectIndex)
-    {
-        if (listName != null)
-            return listName;
-        if (!hidePlayerNames || !isPlayer || !GPoseIndices.InRange(objectIndex))
-            return null;
-        var slot = objectIndex - GPoseIndices.First;
-        return ActorLabels[slot] ??= $"Actor {slot + 1}";
-    }
+    public static string? Text(string? listName, bool hidePlayerNames, bool isPlayer, int objectIndex) =>
+        listName ?? ShownNames.Hidden(hidePlayerNames, isPlayer, objectIndex);
 
     /// <summary>
     /// Before the game's function, with the text for its target now and whether the game's cache of the last target holds that target (false
@@ -80,4 +70,47 @@ internal sealed class TargetNames
         var end = buffer.IndexOf((byte)0);
         return Encoding.UTF8.GetString(end < 0 ? buffer : buffer[..end]);
     }
+}
+
+/// <summary>
+/// The name every list and picker shows for an actor (p8-map decision 9, the Hide player names setting, off by default): the Actors list's
+/// name when it has one, else, with the setting on, a neutral label for a player character, else the game's name. Only player characters
+/// are hidden; an NPC's, a minion's or a mount's name is the game's own. A GPose actor's label is the target window's "Actor N", numbered by
+/// object index (201 is Actor 1), so it stays the same in every list and while other actors come and go. An actor from the world is
+/// "Player" and its object index. For the UI only: files take <see cref="SceneNames"/>, never these. No game access: the offline tests
+/// compile this file.
+/// </summary>
+internal static class ShownNames
+{
+    public const string HiddenIdentity = "a player (name hidden)";
+
+    // "Actor N" for each index in the GPose range, made once.
+    private static readonly string?[] ActorLabels = new string?[GPoseIndices.Last - GPoseIndices.First + 1];
+
+    /// <summary>"Actor N" for a GPose actor while its name is hidden: a player character in the GPose range with the setting on; else null.</summary>
+    public static string? Hidden(bool hide, bool isPlayer, int objectIndex)
+    {
+        if (!hide || !isPlayer || !GPoseIndices.InRange(objectIndex))
+            return null;
+        var slot = objectIndex - GPoseIndices.First;
+        return ActorLabels[slot] ??= $"Actor {slot + 1}";
+    }
+
+    /// <summary>The game's name as the lists show it: hidden as "Actor N" (<see cref="Hidden"/>), else as it is.</summary>
+    public static string Game(string gameName, bool hide, bool isPlayer, int objectIndex) => Hidden(hide, isPlayer, objectIndex) ?? gameName;
+
+    /// <summary>The name a list shows: <paramref name="rename"/> (the Actors list's), else <see cref="Game"/>.</summary>
+    public static string Of(string? rename, string gameName, bool hide, bool isPlayer, int objectIndex) =>
+        rename ?? Game(gameName, hide, isPlayer, objectIndex);
+
+    /// <summary>An actor picker's entry (the Pose and Appearance picker, the orbit and gaze targets): the shown name and the object index.</summary>
+    public static string Picker(string? rename, string gameName, bool hide, bool isPlayer, int objectIndex) =>
+        $"{Of(rename, gameName, hide, isPlayer, objectIndex)} ({objectIndex})";
+
+    /// <summary>An actor from the world (Add from the world): "Player" and its object index for a player with the setting on, else its name.</summary>
+    public static string World(string name, WorldKind kind, int objectIndex, bool hide) =>
+        hide && kind == WorldKind.Pc ? $"Player {objectIndex}" : name.Length > 0 ? name : "(no name)";
+
+    /// <summary>The player Glamourer and Customize+ keep an actor's state under: <see cref="HiddenIdentity"/> with the setting on.</summary>
+    public static string Identity(string name, bool hide) => hide ? HiddenIdentity : name;
 }

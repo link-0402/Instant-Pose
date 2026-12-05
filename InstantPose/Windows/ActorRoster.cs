@@ -4,8 +4,13 @@ using InstantPose.Game;
 
 namespace InstantPose.Windows;
 
-/// <summary>One row of the actor list: the actor, the name shown (the game's unless renamed), whose it is, its spawn when ours, and whether it is drawn visible (null without a draw object).</summary>
-internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorKind Kind, SpawnView? Spawn, bool? Visible)
+/// <summary>
+/// One row of the actor list: the actor, its list name (the game's unless renamed; what a .chara nickname and a camera preset's orbit take),
+/// the game's name, whose it is, its spawn when ours, and whether it is drawn visible (null without a draw object). <see cref="Shown"/> and
+/// <see cref="GameShown"/> are the same two names with the Hide player names setting applied (<see cref="ShownNames"/>), for the UI only.
+/// </summary>
+internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorKind Kind, SpawnView? Spawn, bool? Visible, string Shown, string GameShown,
+    bool Renamed)
 {
     public int Index => Id.ObjectIndex;
 
@@ -20,7 +25,8 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
 /// each on any row the rules allow (<see cref="ActorRules"/>); the actors from the world listed and copied in (<see cref="WorldSources"/>); the partner presets spawned, saved and
 /// deleted (<see cref="PartnerPresetStore"/>, <see cref="ActorSpawns.SpawnPreset"/>); and the GPose target sync, Brio's
 /// <c>Game/Core/TargetService.cs</c> (GPL-3.0) with its two settings (<c>Config/PosingConfiguration.cs</c>), run once a tick
-/// (<see cref="TargetSync"/>); and the setting that hides player names in the GPose target window (<see cref="TargetNameHook"/>). Framework thread only.
+/// (<see cref="TargetSync"/>); and the setting that hides player names in the lists, the pickers and the GPose target window
+/// (<see cref="ShownNames"/>, <see cref="TargetNameHook"/>). Framework thread only.
 /// </summary>
 internal sealed class ActorRoster : IDisposable
 {
@@ -85,7 +91,7 @@ internal sealed class ActorRoster : IDisposable
         }
     }
 
-    /// <summary>Whether the GPose target window shows a player character as "Actor N" (<see cref="TargetNameHook"/>); saved.</summary>
+    /// <summary>Whether the lists, the pickers and the GPose target window show a player character as "Actor N" (<see cref="ShownNames"/>, <see cref="TargetNameHook"/>); saved.</summary>
     public bool HidePlayerNames
     {
         get => config.HidePlayerNames;
@@ -113,12 +119,16 @@ internal sealed class ActorRoster : IDisposable
         foreach (var view in views)
             companions.UnionWith(session.Actions.Companions(view.Actor.ObjectIndex));
         var rows = new List<ActorRow>(actors.Count);
+        var hide = config.HidePlayerNames;
         foreach (var actor in actors)
         {
             var id = new ActorId(actor.ObjectIndex, actor.Address);
             var spawn = views.FirstOrDefault(view => view.Actor.ObjectIndex == actor.ObjectIndex);
             var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null, companions.Contains(actor.Address));
-            rows.Add(new ActorRow(id, session.Names.Shown(id, actor.Name), actor.Name, kind, spawn, session.Actions.Visible(actor.ObjectIndex)));
+            var rename = session.Names.Get(id);
+            rows.Add(new ActorRow(id, rename ?? actor.Name, actor.Name, kind, spawn, session.Actions.Visible(actor.ObjectIndex),
+                ShownNames.Of(rename, actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex),
+                rename != null));
         }
         // A companion goes after the spawn it belongs to; the rest by kind, then index.
         int Owner(ActorRow row) => row.Kind == ActorKind.OursCompanion
@@ -207,10 +217,23 @@ internal sealed class ActorRoster : IDisposable
         return session.Spawns.Clone(objectIndex, reserveCompanion, copyPosition);
     }
 
-    /// <summary>The actors from the world a spawn can copy now, our own spawns left out, whose name or kind holds <paramref name="search"/>, nearest first; none outside GPose.</summary>
-    public List<WorldActor> WorldActors(string? search = null) => session.GPose.IsGPosing
-        ? WorldSources.Shown(session.Spawner.WorldActors().Where(actor => !session.Spawns.Owns(actor.ObjectIndex)), search)
-        : [];
+    /// <summary>
+    /// The actors from the world a spawn can copy now, our own spawns left out, whose name or kind holds <paramref name="search"/>, nearest
+    /// first; none outside GPose. With <paramref name="shownNames"/> (the window's list), each name is the one shown
+    /// (<see cref="ShownNames.World"/>), so a search never finds a hidden player by its name.
+    /// </summary>
+    public List<WorldActor> WorldActors(string? search = null, bool shownNames = false)
+    {
+        if (!session.GPose.IsGPosing)
+            return [];
+        var actors = session.Spawner.WorldActors().Where(actor => !session.Spawns.Owns(actor.ObjectIndex));
+        if (shownNames)
+        {
+            var hide = config.HidePlayerNames;
+            actors = actors.Select(actor => actor with { Name = ShownNames.World(actor.Name, actor.Kind, actor.ObjectIndex, hide) });
+        }
+        return WorldSources.Shown(actors, search);
+    }
 
     /// <summary>
     /// Copies the actor from the world at the index into GPose (<see cref="ActorSpawns.AddWorld"/>), while the index still holds

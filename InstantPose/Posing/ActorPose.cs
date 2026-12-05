@@ -22,6 +22,7 @@ internal sealed unsafe class ActorPose
         Address = address;
         Name = name;
         Kind = kind;
+        IsPlayer = kind == nameof(Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Pc);
         Source = source;
         IndexText = objectIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
         AddressText = $"0x{address:X}";
@@ -36,6 +37,12 @@ internal sealed unsafe class ActorPose
     public string Name { get; }
 
     public string Kind { get; }
+
+    /// <summary>
+    /// Whether it is a player character (<c>ObjectKind.Pc</c>), as read at the last refresh: the test the GPose target window's hidden names
+    /// make (<see cref="Game.TargetNameHook"/>), so the lists hide the same actors.
+    /// </summary>
+    public bool IsPlayer { get; private set; }
 
     /// <summary>What attached the actor: the walk at start or GPose start, or the init hook.</summary>
     public string Source { get; }
@@ -68,6 +75,7 @@ internal sealed unsafe class ActorPose
     /// <summary>Reads this tick's skeletons. <paramref name="changes"/> is a scratch list for the log lines.</summary>
     public void Refresh(Character* character, List<string> changes, IPluginLog log)
     {
+        IsPlayer = character->GameObject.ObjectKind == FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.Pc;
         changes.Clear();
         var bodyChanged = false;
         foreach (var slot in Slots)

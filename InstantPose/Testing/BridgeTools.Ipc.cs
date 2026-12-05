@@ -146,6 +146,8 @@ internal sealed partial class BridgeTools
             ["brio"] = new JsonObject { ["loaded"] = brio.Loaded, ["version"] = brio.Version },
             ["ktisis"] = new JsonObject { ["loaded"] = ktisis.Loaded, ["version"] = ktisis.Version, ["isPosing"] = plugins.KtisisPosing },
             ["banner"] = banner == null ? null : new JsonObject { ["text"] = banner.Text, ["warning"] = banner.Warning },
+            // What Copy support info would put on the clipboard now (P8.7b).
+            ["supportInfo"] = plugins.SupportText(),
         };
     }
 

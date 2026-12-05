@@ -27,6 +27,7 @@ internal sealed class OtherPlugins : IDisposable
     private readonly PoseSession session;
     private readonly Configuration config;
     private readonly Action save;
+    private readonly Func<string?> gameVersion;
     private readonly IPluginLog log;
     private readonly IDisposable penumbraInitialized;
     private readonly IDisposable penumbraDisposed;
@@ -37,8 +38,9 @@ internal sealed class OtherPlugins : IDisposable
     private readonly ShortCache<IReadOnlyList<InstalledPlugin>> installed;
     private readonly ShortCache<bool?> posing;
 
-    public OtherPlugins(IDalamudPluginInterface pi, PoseSession session, Configuration config, Action save, IPluginLog log)
+    public OtherPlugins(IDalamudPluginInterface pi, PoseSession session, Configuration config, Action save, Func<string?> gameVersion, IPluginLog log)
     {
+        this.gameVersion = gameVersion;
         this.pi = pi;
         this.session = session;
         this.config = config;
@@ -107,6 +109,57 @@ internal sealed class OtherPlugins : IDisposable
 
     /// <summary>The posing window's banner, or null with neither Brio nor Ktisis loaded.</summary>
     public PosingBanner? Banner => PosingPlugins.Banner(Presence(PosingPlugins.Brio).Loaded, Presence(PosingPlugins.Ktisis).Loaded, KtisisPosing);
+
+    /// <summary>
+    /// The Settings tab's "Copy support info" (<see cref="SupportInfo"/>): typed reads only, so no path, name or log line can get in. The
+    /// settings are listed one by one; the folders, favourites and presets <see cref="Configuration"/> also holds never are.
+    /// </summary>
+    public string SupportText()
+    {
+        var dalamud = pi.GetDalamudVersion();
+        var hooks = session.Hooks.Select(hook => new SupportHook(hook.Name, hook.State.ToString(), hook.TotalCalls, hook.ErrorCount)).ToList();
+        var integrations = Integrations.Select(plugin =>
+        {
+            var status = Status(plugin);
+            return new SupportIntegration(ActorLinks.Name(plugin), status.Loaded, status.Version, status.Answers, status.Allowed, status.LastRefusal?.At);
+        }).ToList();
+        var posing = new[] { PosingPlugins.Brio, PosingPlugins.Ktisis }.Select(name =>
+        {
+            var found = Presence(name);
+            return new SupportPresence(name, found.Loaded, found.Version);
+        }).ToList();
+        string? game;
+        try { game = gameVersion(); }
+        catch (Exception e)
+        {
+            log.Debug(e, "Could not read the game's version for the support info.");
+            game = null;
+        }
+        var on = SupportInfo.On;
+        var number = (double value) => value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        KeyValuePair<string, string>[] settings =
+        [
+            new("Hide player names", on(config.HidePlayerNames)),
+            new("Picking an actor sets the GPose target", on(config.PickSetsGPoseTarget)),
+            new("The GPose target picks the actor", on(config.GPoseTargetPicks)),
+            new("Bone overlay", config.OverlayMode.ToString()),
+            new("Gizmo", $"{config.GizmoOperation}, {config.GizmoAxes} axes"),
+            new("Axis flip", on(config.AllowAxisFlip)),
+            new("IK", on(config.Ik)),
+            new("Pivot turns", on(config.PivotTurns)),
+            new("NSFW bones", on(config.ShowNsfwBones)),
+            new("Dot offsets", $"{on(config.UseOverlayOffset)}, {config.BoneOverlayOffsets.Count} set"),
+            new("Camera undo steps", config.CameraUndoSize.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("Free camera", $"speed {number(config.FreeCameraSpeed)}, keys move {on(config.FreeCameraMoves)}, flip past 90 {on(config.FreeCameraFlipKeys)}"),
+            new("Hide windows while a cutscene plays", on(config.CutsceneHideWindows)),
+            new("Autosave", $"{on(config.AutoSave)}, every {config.AutoSaveSeconds} s, keep {config.AutoSaveKeep}"),
+            new("Pose library folders", config.PoseLibraryFolders.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("Scene library folders", config.SceneLibraryFolders.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("Scene load", $"{(SceneParts)config.SceneLoadParts}, {(config.SceneLoadReplace ? "replace" : "keep")}, {(config.SceneLoadWhereSaved ? "where saved" : "here")}"),
+        ];
+        return SupportInfo.Text(new SupportInput(pi.Manifest.AssemblyVersion?.ToString() ?? string.Empty, dalamud.Version?.ToString(), pi.Manifest.DalamudApiLevel, game,
+            session.GPose.IsGPosing, session.Tracker.Actors.Count, hooks, integrations, posing, KtisisPosing, config.AllowPoseIpc, settings));
+    }
 
     public void Dispose()
     {

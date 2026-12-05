@@ -38,7 +38,7 @@ internal sealed class DebugView
         if (actor == null)
             return;
         ImGui.Spacing();
-        DrawSkeleton(actor);
+        DrawSkeleton(actor, session.ShownName(actor));
         ImGui.Spacing();
         DrawCamera(actor);
     }
@@ -161,7 +161,7 @@ internal sealed class DebugView
                 if (ImGui.Selectable(actor.IndexText, actor == selected, ImGuiSelectableFlags.SpanAllColumns))
                     selected = actor;
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(actor.Name);
+                ImGui.TextUnformatted(session.ShownName(actor));
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(actor.Kind);
                 ImGui.TableNextColumn();
@@ -175,10 +175,10 @@ internal sealed class DebugView
         return selected;
     }
 
-    private static void DrawSkeleton(ActorPose actor)
+    private static void DrawSkeleton(ActorPose actor, string shownName)
     {
         var p = Theme.Current.Palette;
-        Ui.SectionHeader("Skeletons", actor.Name);
+        Ui.SectionHeader("Skeletons", shownName);
         Flag("Tail", actor.Flags, SkeletonFlags.Tail, p);
         ImGui.SameLine();
         Flag("IVCS", actor.Flags, SkeletonFlags.Ivcs, p);

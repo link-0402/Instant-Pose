@@ -152,7 +152,7 @@ public sealed class Plugin : IDalamudPlugin
             session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, data, () => configuration.HidePlayerNames,
                 () => configuration.CameraUndoSize, plugin => OtherPlugins.Setting(configuration, plugin), log);
             // The Allow switches' status, the version gates' re-checks and the Brio and Ktisis banner (P8.7a).
-            otherPlugins = new OtherPlugins(pluginInterface, session, configuration, settings.Save, log);
+            otherPlugins = new OtherPlugins(pluginInterface, session, configuration, settings.Save, GameVersion, log);
             posingWindow.OtherPlugins = otherPlugins;
             editor = new PoseEditor(session, configuration, settings.Save);
             import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
@@ -366,6 +366,9 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>The TerritoryType sheet's place name for the territory, or null (the load window's map line, looked up once per territory).</summary>
     private string? PlaceName(uint territory) =>
         data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(territory) is { } row && row.PlaceName.ValueNullable is { } place ? place.Name.ExtractText().Trim() : null;
+
+    /// <summary>The game's version as its data files give it (the support info's line), or null.</summary>
+    private string? GameVersion() => data.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
 
     private void OnCommand(string command, string args) => posingWindow.Toggle();
 }

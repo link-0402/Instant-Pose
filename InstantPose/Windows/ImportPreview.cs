@@ -260,7 +260,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     {
         if (session.Tracker.Find(objectIndex) is not { } actor)
             return false;
-        Begin(actor.Name, null);
+        Begin(session.ShownName(actor), null);
         copyActor = objectIndex;
         copyTicks = 0;
         foreach (var partial in actor.Body.Model.Partials)
@@ -665,7 +665,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (Bones(actor, out _) is { } bones)
         {
             StopCopy();
-            Opened(new ImportSource(SourceKind.Character, actor.Name, new PoseFile("Instant", bones) { RaceSexId = RaceSexId(actor.Body.RaceCode) }));
+            Opened(new ImportSource(SourceKind.Character, session.ShownName(actor), new PoseFile("Instant", bones) { RaceSexId = RaceSexId(actor.Body.RaceCode) }));
             return;
         }
         if (++copyTicks > CopyFrames)

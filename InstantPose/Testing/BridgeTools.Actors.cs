@@ -436,6 +436,9 @@ internal sealed partial class BridgeTools
                 ["index"] = row.Index,
                 ["name"] = row.GameName,
                 ["shownName"] = row.Name,
+                // What the lists show with Hide player names applied (P8.7b), and whether the game reads it as a player character.
+                ["listShown"] = row.Shown,
+                ["isPlayer"] = session.Tracker.Find(row.Index)?.IsPlayer,
                 ["renamed"] = row.Name != row.GameName,
                 ["kind"] = session.Tracker.Find(row.Index)?.Kind,
                 ["whose"] = row.Kind.ToString(),

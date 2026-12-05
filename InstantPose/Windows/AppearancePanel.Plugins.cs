@@ -40,7 +40,8 @@ internal sealed partial class AppearancePanel
         else if (identity is { You: true })
             Ui.Banner("appearance-plugins-you", Severity.Warning, ActorLinks.YouWarning);
         else if (identity is { } who)
-            Ui.HintWrapped($"Glamourer and Customize+ keep this actor's state under {who.Name}: a change here changes it for that player too, until GPose ends.");
+            Ui.HintWrapped($"Glamourer and Customize+ keep this actor's state under {ShownNames.Identity(who.Name, session.HidePlayerNames)}: a change here changes it " +
+                           "for that player too, until GPose ends.");
         else
             Ui.HintWrapped("Glamourer and Customize+ can't tie this actor to a player, so their panels are off for it.");
         var records = links.RecordsOf(index);
@@ -81,7 +82,11 @@ internal sealed partial class AppearancePanel
                 parts.Add(record.Picked);
             if (record.Toggles != LookFields.None)
                 parts.Add(ActorLook.Describe(record.Toggles));
-            ImGui.TextUnformatted($"{ActorLinks.Name(record.Plugin)}: {(record.Identity.You ? "you" : record.Identity.Name)}{(parts.Count > 0 ? $" ({string.Join("; ", parts)})" : string.Empty)}");
+            // A spawn of ours with its own identity is kept under its own name ("Pose N" or its preset's), not a player's.
+            var whose = record.Identity.You ? "you"
+                : record.Identity.Name == spawn?.Name ? record.Identity.Name
+                : ShownNames.Identity(record.Identity.Name, session.HidePlayerNames);
+            ImGui.TextUnformatted($"{ActorLinks.Name(record.Plugin)}: {whose}{(parts.Count > 0 ? $" ({string.Join("; ", parts)})" : string.Empty)}");
         }
         if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Put back all##appearance-plugins-revert", "Puts back every Glamourer and Customize+ change Instant Pose made for this actor, newest first."))
             problem = links.Revert(index);

@@ -86,8 +86,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool GPoseTargetPicks { get; set; } = true;
 
     /// <summary>
-    /// Whether the game's GPose target window shows a player character as "Actor N" (Ktisis's <c>IncognitoPlayerNames</c>, off by default);
-    /// an Actors-list name shows there either way.
+    /// Whether every list, actor picker and the game's GPose target window show a player character as "Actor N" (Ktisis's
+    /// <c>IncognitoPlayerNames</c>, off by default; p8-map decision 9, <see cref="Game.ShownNames"/>); an Actors-list name shows either way.
     /// </summary>
     public bool HidePlayerNames { get; set; }
 

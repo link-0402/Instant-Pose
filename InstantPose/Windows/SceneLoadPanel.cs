@@ -180,7 +180,11 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         ImGui.SameLine();
         if (ImGui.RadioButton("Replace##scene-replace", replace))
             replace = true;
-        var doomed = SceneLoadChoices.ReplaceList(session.Spawns.Views.Select(view => session.Names.Get(new ActorId(view.Actor.ObjectIndex, view.Actor.Address)) ?? view.Name),
+        // Each spawn by the name the lists show (Hide player names applied).
+        var doomed = SceneLoadChoices.ReplaceList(session.Spawns.Views.Select(view =>
+                session.Tracker.Find(view.Actor.ObjectIndex) is { } actor && actor.Address == view.Actor.Address
+                    ? session.ShownName(actor)
+                    : session.Names.Get(new ActorId(view.Actor.ObjectIndex, view.Actor.Address)) ?? view.Name),
             session.Props.Views.Select(view => view.Label), session.Lights.Views.Select(view => view.Label), session.Cameras.Cameras);
         if (doomed.Count == 0)
             Ui.HintWrapped("Replace would delete nothing: Instant Pose has made no spawn, prop, light or camera.");

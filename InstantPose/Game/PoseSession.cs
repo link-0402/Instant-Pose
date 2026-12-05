@@ -22,6 +22,7 @@ internal sealed class PoseSession : IDisposable
     private readonly IClientState clientState;
     private readonly IPluginLog log;
     private readonly IDataManager data;
+    private readonly Func<bool> hidePlayerNames;
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
 
     public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
@@ -32,6 +33,7 @@ internal sealed class PoseSession : IDisposable
         this.clientState = clientState;
         this.log = log;
         this.data = data;
+        this.hidePlayerNames = hidePlayerNames;
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
         History = new PoseHistory(Transforms);
         Gestures = new PoseGestures(Edits, History, Captures, Transforms);
@@ -309,6 +311,17 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
     public ActorNames Names { get; } = new();
+
+    /// <summary>The Hide player names setting, read live (a Bridge test's settings release puts it back in place).</summary>
+    public bool HidePlayerNames => hidePlayerNames();
+
+    /// <summary>The name every list and picker shows for the tracked actor (<see cref="ShownNames.Of"/>): its rename, else hidden or the game's.</summary>
+    public string ShownName(ActorPose actor) =>
+        ShownNames.Of(Names.Get(new ActorId(actor.ObjectIndex, actor.Address)), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);
+
+    /// <summary>An actor picker's entry for the tracked actor: <see cref="ShownName"/> and its object index.</summary>
+    public string PickerLabel(ActorPose actor) =>
+        ShownNames.Picker(Names.Get(new ActorId(actor.ObjectIndex, actor.Address)), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);
 
     /// <summary>The actor list's rows picked for the bulk clone and delete, pruned every tick. Framework thread only.</summary>
     public ActorPicks Picks { get; } = new();

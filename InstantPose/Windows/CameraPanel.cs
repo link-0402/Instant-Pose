@@ -382,7 +382,7 @@ internal sealed class CameraPanel
             Ui.Tooltip(file);
 
         var actors = session.Tracker.Actors.ToList();
-        string[] labels = ["The GPose target", .. actors.Select(actor => $"{session.Names.Shown(new ActorId(actor.ObjectIndex, actor.Address), actor.Name)} ({actor.IndexText})")];
+        string[] labels = ["The GPose target", .. actors.Select(session.PickerLabel)];
         var index = cutscene.BaseActor is { } picked ? actors.FindIndex(actor => actor.ObjectIndex == picked.ObjectIndex && actor.Address == picked.Address) + 1 : 0;
         Ui.Label("Base", "The actor the file's positions and turns are relative to, read when it starts: the GPose target (else your GPose character), or the one picked.");
         ImGui.SetNextItemWidth(-1);
@@ -508,7 +508,7 @@ internal sealed class CameraPanel
     private void DrawOrbit(PoseSession session, CameraList list, CameraControl control)
     {
         var actors = session.Tracker.Actors.ToList();
-        string[] labels = ["None (the game's target)", .. actors.Select(actor => $"{session.Names.Shown(new ActorId(actor.ObjectIndex, actor.Address), actor.Name)} ({actor.IndexText})")];
+        string[] labels = ["None (the game's target)", .. actors.Select(session.PickerLabel)];
         var index = control.Setup.Orbit is { } orbit ? actors.FindIndex(actor => actor.ObjectIndex == orbit.ObjectIndex && actor.Address == orbit.Address) + 1 : 0;
         if (Row("Target", "The actor the camera turns about, in place of the GPose target. It goes back to the game's target when the actor goes.",
                 CameraProperty.Orbit, list, control, () => Ui.Combo("##camera-orbit", ref index, labels)))

@@ -54,6 +54,10 @@ internal sealed class PosingWindow : ToolWindow
     private nint[] actorAddresses = [];
     private string[] actorLabels = [];
     private int actorNamesVersion = -1;
+    // The Hide player names setting and which actors were players when the picker's labels were made.
+    private (bool Hide, long Players) actorNamesHidden;
+    // Whether Copy support info was clicked, for its note.
+    private bool supportCopied;
 
     // The Actors tab: the row whose name is being typed and the text, Delete all spawned waiting for its Yes, and the last action's problem.
     private int renaming = -1;
@@ -527,14 +531,21 @@ internal sealed class PosingWindow : ToolWindow
     /// </summary>
     private void DrawActorPicker(PoseEditor editor, ActorPose actor, string tooltip, Func<int, string?>? refused = null)
     {
-        var actors = editor.Session.Tracker.Actors;
-        var names = editor.Session.Names;
-        if (!SameActors(actors) || actorNamesVersion != names.Version)
+        var session = editor.Session;
+        var actors = session.Tracker.Actors;
+        var names = session.Names;
+        var players = 0L;
+        for (var i = 0; i < actors.Count; i++)
+            if (actors[i].IsPlayer)
+                players |= 1L << (i & 63);
+        var hidden = (session.HidePlayerNames, players);
+        if (!SameActors(actors) || actorNamesVersion != names.Version || actorNamesHidden != hidden)
         {
             actorIndices = actors.Select(a => a.ObjectIndex).ToArray();
             actorAddresses = actors.Select(a => a.Address).ToArray();
-            actorLabels = actors.Select(a => $"{names.Shown(new ActorId(a.ObjectIndex, a.Address), a.Name)} ({a.IndexText})").ToArray();
+            actorLabels = actors.Select(session.PickerLabel).ToArray();
             actorNamesVersion = names.Version;
+            actorNamesHidden = hidden;
         }
         var index = Array.IndexOf(actorIndices, actor.ObjectIndex);
         ImGui.SetNextItemWidth(220 * Theme.Current.Metrics.Scale);
@@ -1500,7 +1511,7 @@ internal sealed class PosingWindow : ToolWindow
     private void DrawGazeTarget(PoseSession session, ActorGazes gazes, ActorId id, ActorGaze gaze)
     {
         var others = session.Tracker.Actors.Where(other => other.ObjectIndex != id.ObjectIndex).ToList();
-        var labels = others.Select(other => $"{session.Names.Shown(new ActorId(other.ObjectIndex, other.Address), other.Name)} ({other.IndexText})").ToArray();
+        var labels = others.Select(session.PickerLabel).ToArray();
         var index = gaze.Target is { } target ? others.FindIndex(other => other.ObjectIndex == target.ObjectIndex && other.Address == target.Address) : -1;
         ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
         using (Ui.Disabled(others.Count == 0))
@@ -1757,14 +1768,15 @@ internal sealed class PosingWindow : ToolWindow
         var scale = Theme.Current.Metrics.Scale;
         ImGui.SetNextItemWidth(320 * scale);
         Ui.SearchBox("##world-search", ref worldSearch, "Search by name or kind");
-        var actors = roster.WorldActors(worldSearch);
+        // Each name as shown (a player's hidden with the setting on), so the search never finds a hidden name.
+        var actors = roster.WorldActors(worldSearch, shownNames: true);
         if (ImGui.BeginChild("##world-list", new Vector2(320 * scale, 300 * scale)))
         {
             if (actors.Count == 0)
                 Ui.Hint(worldSearch.Trim().Length == 0 ? "No other player or NPC is drawn around you." : "None matches the search.");
             foreach (var actor in actors)
             {
-                var name = actor.Name.Length > 0 ? actor.Name : "(no name)";
+                var name = actor.Name;
                 var distance = actor.Distance is { } metres ? $"{metres:0.0} m" : "distance unknown";
                 if (ImGui.Selectable($"{name} ({WorldSources.Label(actor.Kind)}, {distance})##world-{actor.ObjectIndex}"))
                 {
@@ -1819,17 +1831,20 @@ internal sealed class PosingWindow : ToolWindow
         if (posing)
             Ui.Tooltip("The actor you pose");
         ImGui.SameLine();
-        if (ImGui.Selectable($"{row.Name}##actor-row", editor.Session.Picks.Contains(row.Id)))
+        if (ImGui.Selectable($"{row.Shown}##actor-row", editor.Session.Picks.Contains(row.Id)))
             actorsProblem = roster.Click(row, keys.Ctrl, keys.Shift, rows);
-        var tip = $"{row.GameName}, object {row.Index}";
-        if (row.Name != row.GameName)
+        var tip = $"{row.GameShown}, object {row.Index}";
+        if (row.GameShown != row.GameName)
+            tip += "\nA player's name, hidden (Settings, Hide player names).";
+        if (row.Renamed)
             tip += "\nRenamed in this list only; the game keeps its own name.";
         if (row.Spawn is { } spawn)
         {
             if (spawn.Preset != null)
                 tip += editor.Session.Presets.Find(spawn.Preset.Value) is { } preset ? $"\nFrom the preset {preset.Name}" : "\nFrom a preset since deleted";
             if (spawn.World is { } world)
-                tip += $"\nCopied from {world.Name} ({WorldSources.Label(world.Kind)}, object {world.ObjectIndex}) in the world";
+                tip += $"\nCopied from {ShownNames.World(world.Name, world.Kind, world.ObjectIndex, roster.HidePlayerNames)} " +
+                       $"({WorldSources.Label(world.Kind)}, object {world.ObjectIndex}) in the world";
             if (spawn.Collection != null)
                 tip += $"\nPenumbra collection: {spawn.Collection}";
             if (spawn.CompanionSlot)
@@ -1852,7 +1867,8 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename it in this list. The game keeps its own name."))
         {
             renaming = row.Index;
-            renameText = row.Name;
+            // A hidden player's name isn't put in the box: it starts empty, with the hidden label as its hint.
+            renameText = row.Renamed || row.GameShown == row.GameName ? row.Name : string.Empty;
             ImGui.OpenPopup("rename");
         }
         if (renaming == row.Index && ImGui.BeginPopup("rename"))
@@ -1861,7 +1877,7 @@ internal sealed class PosingWindow : ToolWindow
             if (ImGui.IsWindowAppearing())
                 ImGui.SetKeyboardFocusHere();
             ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-            var enter = ImGui.InputTextWithHint("##rename-text", row.GameName, ref renameText, ActorNames.MaxLength, ImGuiInputTextFlags.EnterReturnsTrue);
+            var enter = ImGui.InputTextWithHint("##rename-text", row.GameShown, ref renameText, ActorNames.MaxLength, ImGuiInputTextFlags.EnterReturnsTrue);
             if (ImGui.Button("Rename##rename-apply") || enter)
             {
                 actorsProblem = roster.Rename(row.Index, renameText);
@@ -1873,7 +1889,7 @@ internal sealed class PosingWindow : ToolWindow
                 actorsProblem = roster.Rename(row.Index, null);
                 ImGui.CloseCurrentPopup();
             }
-            Ui.Tooltip($"Shows \"{row.GameName}\" again.");
+            Ui.Tooltip($"Shows \"{row.GameShown}\" again.");
             ImGui.EndPopup();
         }
         ImGui.SameLine();
@@ -2314,9 +2330,11 @@ internal sealed class PosingWindow : ToolWindow
                 roster.TargetPicks = targetPicks;
             Ui.Tooltip("Targeting an actor in GPose makes it the actor you pose.");
             var hideNames = roster.HidePlayerNames;
-            if (ImGui.Checkbox("Hide player names in GPose's target window", ref hideNames))
+            if (ImGui.Checkbox("Hide player names", ref hideNames))
                 roster.HidePlayerNames = hideNames;
-            Ui.Tooltip("Player characters show as Actor 1, Actor 2... in the game's GPose target window (your own copy is Actor 1). A name given on the Actors tab shows there too, with this on or off.");
+            Ui.Tooltip("Player characters show as Actor 1, Actor 2... (your own copy is Actor 1) in every list and actor picker here and in the game's GPose " +
+                       "target window; players around you show as Player and their object number. NPCs keep their names. A name given on the Actors tab shows " +
+                       "with this on or off.");
         }
         if (Ipc != null || OtherPlugins != null)
         {
@@ -2330,7 +2348,18 @@ internal sealed class PosingWindow : ToolWindow
                 Ui.Tooltip("Other plugins may read, load and reset the pose and the model transform of GPose actors (201 on), each change one undo step. Off, Instant Pose's IPC is unregistered.");
             }
             if (OtherPlugins is { } plugins)
+            {
                 DrawIntegrations(plugins);
+                if (Ui.IconTextButton(FontAwesomeIcon.Clipboard, "Copy support info",
+                        "Copies plain text for a bug report: the versions, the hooks, these plugins' status and switches, and the settings. " +
+                        "No file paths, names or log lines."))
+                {
+                    ImGui.SetClipboardText(plugins.SupportText());
+                    supportCopied = true;
+                }
+                if (supportCopied)
+                    Ui.Hint("Copied to the clipboard.");
+            }
         }
         if (AutoSaver is { } autoSaver)
         {

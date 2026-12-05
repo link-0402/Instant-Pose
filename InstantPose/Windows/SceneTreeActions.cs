@@ -22,7 +22,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         var rows = new List<SceneRow>();
         foreach (var row in roster.Rows())
             if (row.Kind is ActorKind.Yours or ActorKind.Ours)
-                rows.Add(new SceneRow(SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours), row.Name, row.Visible is { } visible ? !visible : null));
+                rows.Add(new SceneRow(SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours), row.Shown, row.Visible is { } visible ? !visible : null));
         foreach (var prop in session.Props.Views)
             rows.Add(new SceneRow(SceneItem.Prop(prop.Id), prop.Label, prop.Hidden));
         foreach (var light in session.Lights.Views)
@@ -95,7 +95,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         SceneItemKind.Prop => session.Props.Find(item.Id)?.Label ?? $"Prop {item.Id}",
         SceneItemKind.Light => session.Lights.Find(item.Id)?.Label ?? $"Light {item.Id}",
         SceneItemKind.Camera => session.Cameras.Find(item.Id)?.Name ?? $"Camera {item.Id}",
-        _ => roster.Row(item.Id)?.Name ?? $"Object {item.Id}",
+        _ => roster.Row(item.Id)?.Shown ?? $"Object {item.Id}",
     };
 
     /// <summary>Why the actor isn't the one at its index and address any more, or null.</summary>
