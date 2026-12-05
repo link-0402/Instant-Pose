@@ -345,6 +345,25 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return true;
     }
 
+    /// <summary>
+    /// Drops every edit of the actor and its model transform's override as one undo step (Instant Pose's IPC reset). False, changing nothing,
+    /// while a gesture or a group that doesn't yield is under way (a preview is cancelled first), or when the actor has neither.
+    /// </summary>
+    public bool ResetActor(int objectIndex)
+    {
+        if (Active != null || !Yield())
+            return false;
+        var before = store.Snapshot;
+        var model = models?.Get(objectIndex);
+        var removed = store.ClearActor(objectIndex);
+        ModelStep? step = model != null && models!.Reset(objectIndex) ? new ModelStep(model, null) : null;
+        if (removed == 0 && step == null)
+            return false;
+        history.Push(objectIndex, before, store.Snapshot, step);
+        restoredFrame = captures.Frame;
+        return true;
+    }
+
     /// <summary>Drops every actor's edits, one undo step per actor. The number dropped; nothing while a gesture is active.</summary>
     public int ClearAll()
     {

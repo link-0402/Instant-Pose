@@ -208,6 +208,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The reference images, which the World tab opens; null until the posing core starts.</summary>
     public ReferenceImageWindows? References { get; set; }
 
+    /// <summary>Instant Pose's own IPC (P8.6), whose switch the Settings tab shows; null until the posing core starts.</summary>
+    public PoseIpc? Ipc { get; set; }
+
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
@@ -2308,6 +2311,15 @@ internal sealed class PosingWindow : ToolWindow
             if (ImGui.Checkbox("Hide player names in GPose's target window", ref hideNames))
                 roster.HidePlayerNames = hideNames;
             Ui.Tooltip("Player characters show as Actor 1, Actor 2... in the game's GPose target window (your own copy is Actor 1). A name given on the Actors tab shows there too, with this on or off.");
+        }
+        if (Ipc is { } ipc)
+        {
+            ImGui.Spacing();
+            Ui.SectionHeader("Other plugins", "What other plugins may do through Instant Pose");
+            var allowed = ipc.Allowed;
+            if (ImGui.Checkbox("Allow other plugins to pose (IPC)", ref allowed))
+                ipc.Allowed = allowed;
+            Ui.Tooltip("Other plugins may read, load and reset the pose and the model transform of GPose actors (201 on), each change one undo step. Off, Instant Pose's IPC is unregistered.");
         }
         if (AutoSaver is { } autoSaver)
         {

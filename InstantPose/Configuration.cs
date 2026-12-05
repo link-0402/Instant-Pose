@@ -132,4 +132,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The scene library's folders (p8-map decision 6, Ktisis's <c>CustomLocations</c>); none until the user adds one. The autosaves show first, read-only.</summary>
     public List<string> SceneLibraryFolders { get; set; } = [];
+
+    /// <summary>
+    /// Whether other plugins may pose through Instant Pose's own IPC (p8-map decision 8, Brio's <c>EnableBrioIPC</c>, on by default); off, its
+    /// gates are unregistered.
+    /// </summary>
+    public bool AllowPoseIpc { get; set; } = true;
 }

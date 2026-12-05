@@ -55,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
     private SceneLoading? sceneLoad;
     private SceneLoadPanel? sceneLoadPanel;
     private BridgeTools? bridgeTools;
+    private PoseIpc? ipc;
     private bool disposed;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
@@ -109,6 +110,8 @@ public sealed class Plugin : IDalamudPlugin
     {
         disposed = true;
         stop.Cancel();
+        // Our IPC's Disposed goes out first, while the posing core still runs.
+        StopIpc();
         bridgeTools?.Dispose();
         StopActorRemoved();
         StopReferences();
@@ -206,6 +209,13 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.AutoSaver = autoSaver;
             posingWindow.Roster = roster;
             posingWindow.Editor = editor;
+            // Last, once the posing core runs (and after the Bridge's tools, which count our events): our own IPC, whose Initialized this sends.
+            ipc = new PoseIpc(pluginInterface, framework, session, editor, import, sceneLoad, configuration, settings.Save, log);
+            framework.Update += ipc.Tick;
+            session.Tracker.ActorRemoved += ipc.ActorRemoved;
+            posingWindow.Ipc = ipc;
+            if (bridgeTools != null)
+                bridgeTools.Ipc = ipc;
         }
         catch (Exception error)
         {
@@ -228,6 +238,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.ScenePanel = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
+            StopIpc();
             StopActorRemoved();
             StopReferences();
             StopScene();
@@ -253,6 +264,21 @@ public sealed class Plugin : IDalamudPlugin
             session?.Dispose();
             session = null;
         }
+    }
+
+    /// <summary>Our IPC's tick and actor handler let go, then its gates unregistered (Disposed sent) and its watches taken off.</summary>
+    private void StopIpc()
+    {
+        if (ipc == null)
+            return;
+        posingWindow.Ipc = null;
+        if (bridgeTools != null)
+            bridgeTools.Ipc = null;
+        framework.Update -= ipc.Tick;
+        if (session != null)
+            session.Tracker.ActorRemoved -= ipc.ActorRemoved;
+        ipc.Dispose();
+        ipc = null;
     }
 
     /// <summary>The editor, the import panel and the autosave stop hearing of actors that went.</summary>

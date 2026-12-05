@@ -69,6 +69,7 @@
     <Compile Include="..\InstantPose\Game\SceneLoadChoices.cs" Link="Plugin\SceneLoadChoices.cs" />
     <Compile Include="..\InstantPose\Game\SceneTree.cs" Link="Plugin\SceneTree.cs" />
     <Compile Include="..\InstantPose\Game\SceneLibrary.cs" Link="Plugin\SceneLibrary.cs" />
+    <Compile Include="..\InstantPose\Game\PoseApi.cs" Link="Plugin\PoseApi.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonFlags.cs" Link="Plugin\SkeletonFlags.cs" />
     <Compile Include="..\InstantPose\Posing\PartialIdentity.cs" Link="Plugin\PartialIdentity.cs" />
     <Compile Include="..\InstantPose\Posing\Bone.cs" Link="Plugin\Bone.cs" />
