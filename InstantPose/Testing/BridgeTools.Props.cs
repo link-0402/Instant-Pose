@@ -9,7 +9,7 @@ namespace InstantPose.Testing;
 /// <summary>
 /// The props tool: the props Instant Pose placed, each with what the game holds for it (alive, visible, its transform read back from the
 /// weapon object), the catalog with a search, and a prop added (by ids or a catalog row), duplicated, moved, restained, hidden or deleted
-/// through the same <see cref="PropSpawns"/> and <see cref="PropPanel"/> the Props tab uses.
+/// through the same <see cref="PropSpawns"/> and <see cref="PropPanel"/> the Props tab uses; attached to an actor's bone or detached (P9.5).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -114,6 +114,15 @@ internal sealed partial class BridgeTools
                 framework.DelayTicks(2).GetAwaiter().GetResult();
                 return OnFramework(() => PropsNode(message));
             }
+            case "attach" or "detach":
+            {
+                var id = PropIdArgument(arguments);
+                return PropChange(() =>
+                {
+                    var prop = session.Props.Find(id) ?? throw new ArgumentException($"There is no prop {id}.");
+                    return (prop, BoneLinkChange(arguments, BoneLinkTarget.Prop(id), action == "attach"));
+                });
+            }
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -210,6 +219,7 @@ internal sealed partial class BridgeTools
             ["position"] = Vector(view.Transform.Position),
             ["rotationDegrees"] = Vector(BoneOffset.ToEuler(view.Transform.Rotation)),
             ["scale"] = Vector(view.Transform.Scale),
+            ["link"] = BoneLinkNode(BoneLinkTarget.Prop(view.Id)),
             ["game"] = new JsonObject
             {
                 ["address"] = $"0x{view.Address:X}",

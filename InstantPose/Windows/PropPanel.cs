@@ -14,6 +14,7 @@ namespace InstantPose.Windows;
 /// props placed last (kept in the configuration), and model ids typed by hand. Each prop's row hides or shows it, duplicates it (the copy sits on
 /// it until moved) and deletes it; the picked prop's place, turn (degrees) and scale are value fields (no undo step: not a pose edit, as in
 /// Brio), with Move to you, Move to camera and its two stains from the Stain sheet. Delete all after a Yes. Props go when GPose ends.
+/// A prop can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it, its own scale kept.
 /// </summary>
 internal sealed class PropPanel(Configuration config, Action save, Action closeOnEscape)
 {
@@ -73,7 +74,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         return null;
     }
 
-    public void Draw(PoseSession session)
+    /// <param name="editor">The Pose tab, whose actor and primary bone a prop attaches to (<see cref="BoneLinkRow"/>).</param>
+    public void Draw(PoseSession session, PoseEditor? editor = null)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -128,7 +130,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             picked = views[^1].Id;
         DrawList(session, views);
         if (views.FirstOrDefault(view => view.Id == picked) is { } prop)
-            DrawEditor(session, prop);
+            DrawEditor(session, prop, editor);
     }
 
     /// <summary>A row per prop: hide or show, its name (a click picks it), duplicate, delete.</summary>
@@ -167,8 +169,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         ImGui.EndTable();
     }
 
-    /// <summary>The picked prop's fields, placement buttons and stains.</summary>
-    private void DrawEditor(PoseSession session, PropView prop)
+    /// <summary>The picked prop's fields, placement buttons, bone link and stains.</summary>
+    private void DrawEditor(PoseSession session, PropView prop, PoseEditor? editor)
     {
         ImGui.Spacing();
         Ui.SectionHeader(prop.Label, $"Model {prop.Model}");
@@ -214,6 +216,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Puts it under the camera, at its own height, its turn and scale kept."))
             problem = session.Props.MoveToCamera(prop.Id);
+        if (BoneLinkRow.Draw(session, editor, BoneLinkTarget.Prop(prop.Id)) is { } linkProblem)
+            problem = linkProblem;
 
         Ui.Label("Stains", "The model's two dye channels. A change builds the model again on the next frame.");
         for (var channel = 0; channel < 2; channel++)

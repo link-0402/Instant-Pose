@@ -38,6 +38,7 @@
     <Compile Include="..\InstantPose\Game\CameraRecord.cs" Link="Plugin\CameraRecord.cs" />
     <Compile Include="..\InstantPose\Game\CameraPresets.cs" Link="Plugin\CameraPresets.cs" />
     <Compile Include="..\InstantPose\Game\LightRecord.cs" Link="Plugin\LightRecord.cs" />
+    <Compile Include="..\InstantPose\Game\BoneLinks.cs" Link="Plugin\BoneLinks.cs" />
     <Compile Include="..\InstantPose\Game\LightPresets.cs" Link="Plugin\LightPresets.cs" />
     <Compile Include="..\InstantPose\Game\CutsceneFile.cs" Link="Plugin\CutsceneFile.cs" />
     <Compile Include="..\InstantPose\Game\CutscenePlayer.cs" Link="Plugin\CutscenePlayer.cs" />

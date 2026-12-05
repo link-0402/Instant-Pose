@@ -152,6 +152,12 @@ internal interface ISceneLoadGame
     /// <summary>A new light with the record's values (world), on or off: its id, or null with why not.</summary>
     (int? Light, string? Problem) AddLight(LightRecord light);
 
+    /// <summary>
+    /// The light or prop this load made attached to the actor's body bone with the saved offset and turn (<see cref="BoneLinkList.Restore"/>),
+    /// moved onto it by the links' next step. Why not, or null.
+    /// </summary>
+    string? Attach(BoneLinkTarget target, ActorId actor, BoneLinkRecord link);
+
     /// <summary>A new camera from the record (world), orbiting <paramref name="orbit"/>, made current: its id, or null with why.</summary>
     (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit);
 
@@ -285,8 +291,8 @@ internal static class SceneLoads
 /// (<see cref="LookFrames"/>).</item>
 /// <item>Posing, once everything is drawn: each actor's pose and model transform (in the frame) as one undo step once its pose copies are
 /// there (<see cref="PoseFrames"/>), and its hidden state.</item>
-/// <item>Placing: props, lights, cameras (an orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the
-/// environment.</item>
+/// <item>Placing: props and lights (one attached to a bone attached again, P9.5, on the actor loaded for its scene actor id), cameras (an
+/// orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the environment.</item>
 /// <item>Done: the scene's folders made again in the Scene tab with new ids, holding the parts this load made or posed (P8.4): placed last,
 /// as the parts must be there to go in them (the map's order put them third).</item>
 /// </list>
@@ -730,17 +736,21 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             foreach (var entry in loading.Props)
             {
                 var (prop, why) = game.AddProp(frame.Prop(entry.Prop));
-                if (prop is { } id)
-                    items[entry.Id] = SceneItem.Prop(id);
                 Part(why, $"Prop '{entry.Prop.Label}'");
+                if (prop is not { } id)
+                    continue;
+                items[entry.Id] = SceneItem.Prop(id);
+                Attach(BoneLinkTarget.Prop(id), entry.Prop.Link, $"Prop '{entry.Prop.Label}'");
             }
         if (options.Takes(SceneParts.Lights))
             foreach (var entry in loading.Lights)
             {
                 var (light, why) = game.AddLight(frame.Light(entry.Light));
-                if (light is { } id)
-                    items[entry.Id] = SceneItem.Light(id);
                 Part(why, $"Light '{entry.Light.Name}'");
+                if (light is not { } id)
+                    continue;
+                items[entry.Id] = SceneItem.Light(id);
+                Attach(BoneLinkTarget.Light(id), entry.Light.Link, $"Light '{entry.Light.Name}'");
             }
         if (options.Takes(SceneParts.Cameras) && loading.Cameras.Count > 0)
         {
@@ -818,6 +828,22 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             done.Add($"{entry.Label}: {what} went on.");
         else
             left.Add($"{entry.Label}: {what} didn't go on: {why.TrimEnd('.')}.");
+    }
+
+    /// <summary>The light or prop made attached to its saved bone, on the actor this load made or posed for the link's scene id; listed when that actor wasn't loaded.</summary>
+    private void Attach(BoneLinkTarget target, BoneLinkRecord? link, string what)
+    {
+        if (link == null)
+            return;
+        if (!live.TryGetValue(link.Actor, out var actor))
+        {
+            left.Add($"{what} was attached to an actor that wasn't loaded: it stays where the scene put it, attached to nothing.");
+            return;
+        }
+        if (game.Attach(target, actor, link) is { } why)
+            left.Add($"{what} wasn't attached to {link.Bone} again: {why.TrimEnd('.')}.");
+        else
+            done.Add($"{what} follows {link.Bone} of object {actor.ObjectIndex} again.");
     }
 
     private void Part(string? why, string what)

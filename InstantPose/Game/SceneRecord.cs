@@ -54,12 +54,14 @@ internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftO
 /// nothing is trusted (Brio's reader trusts every length, Ktisis's swallows bad properties one by one). Refused whole, with why: a file over
 /// the size, not JSON, a key repeated in any object (embedded records included), another type or version, a header part (time, territory,
 /// map, origin) that isn't sound, more than one You, more than <see cref="MaxActors"/> actors or <see cref="PropSpawns.MaxProps"/> props, an
-/// empty or repeated id, more than one current camera, a camera orbiting an id that isn't an actor of the scene, and every folder problem (no
+/// empty or repeated id, more than one current camera, a camera orbiting or a light or prop attached to (P9.5) an id that isn't an actor of
+/// the scene, and every folder problem (no
 /// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle).
 /// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
 /// check refuses (a name over <see cref="ActorNames.MaxLength"/>, a number out of range or not finite, an unknown enum name, You with a
-/// companion or links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name), the environment, the picture;
-/// a camera orbit or folder child naming a part left out goes with it. No game access: the offline tests compile this file. Any thread.
+/// companion or links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name, a bone link that can't be used), the
+/// environment, the picture; a camera orbit, a light's or prop's bone link or a folder child naming a part left out goes with it. No game access:
+/// the offline tests compile this file. Any thread.
 /// </summary>
 internal static class SceneRecords
 {
@@ -98,13 +100,13 @@ internal static class SceneRecords
         for (var i = 0; i < scene.Actors.Count; i++)
             if (ActorProblem(scene.Actors[i]) is { } why)
                 return $"Actor {i + 1}: {why}";
+        var actors = scene.Actors.Select(actor => actor.Id).ToHashSet();
         for (var i = 0; i < scene.Props.Count; i++)
-            if (PropRecords.Problem(scene.Props[i].Prop) is { } why)
+            if ((PropRecords.Problem(scene.Props[i].Prop) ?? LinkProblem(scene.Props[i].Prop.Link, actors)) is { } why)
                 return $"Prop {i + 1}: {why}";
         for (var i = 0; i < scene.Lights.Count; i++)
-            if (LightProblem(scene.Lights[i].Light) is { } why)
+            if ((LightProblem(scene.Lights[i].Light) ?? LinkProblem(scene.Lights[i].Light.Link, actors)) is { } why)
                 return $"Light {i + 1}: {why}";
-        var actors = scene.Actors.Select(actor => actor.Id).ToHashSet();
         for (var i = 0; i < scene.Cameras.Count; i++)
             if (CameraProblem(scene.Cameras[i], actors) is { } why)
                 return $"Camera {i + 1}: {why}";
@@ -196,6 +198,10 @@ internal static class SceneRecords
 
     internal static string? LightProblem(LightRecord light) =>
         light.Anchor != CameraAnchor.None ? "It has an anchor: a scene places its lights by its own origin." : LightRecords.Problem(light);
+
+    /// <summary>Why a light's or prop's bone link can't be kept in a scene: it names an actor that isn't the scene's. Null for none.</summary>
+    private static string? LinkProblem(BoneLinkRecord? link, HashSet<Guid> actors) =>
+        link != null && !actors.Contains(link.Actor) ? "It is attached to a bone of an actor that isn't in the scene." : null;
 
     /// <summary>Why the camera can't be kept in a scene, or null; its orbit is checked against <paramref name="actors"/> when given.</summary>
     internal static string? CameraProblem(SceneCameraEntry camera, HashSet<Guid>? actors)
@@ -442,7 +448,7 @@ internal static class SceneRecords
         }
         var folders = ReadFolders(root);
 
-        // A camera orbit or folder child naming a part left out goes with it; one naming nothing at all is the scene's problem below.
+        // A camera orbit, bone link or folder child naming a part left out goes with it; one naming nothing at all is the scene's problem below.
         var kept = actors.Select(actor => actor.Id).Concat(props.Select(prop => prop.Id)).Concat(lights.Select(light => light.Id)).Concat(cameras.Select(camera => camera.Id))
             .ToHashSet();
         bool Gone(Guid id) => dropped.Contains(id) && !kept.Contains(id);
@@ -452,6 +458,21 @@ internal static class SceneRecords
                 continue;
             cameras[i] = cameras[i] with { Orbit = null };
             left.Add($"Camera {i + 1} orbits an actor that was left out: it orbits nothing.");
+        }
+        // A light or prop attached to an actor left out stays, where it was saved, attached to nothing.
+        for (var i = 0; i < props.Count; i++)
+        {
+            if (props[i].Prop.Link is not { } link || !Gone(link.Actor))
+                continue;
+            props[i] = props[i] with { Prop = props[i].Prop with { Link = null } };
+            left.Add($"Prop {i + 1} is attached to an actor that was left out: it stays where it was saved, attached to nothing.");
+        }
+        for (var i = 0; i < lights.Count; i++)
+        {
+            if (lights[i].Light.Link is not { } link || !Gone(link.Actor))
+                continue;
+            lights[i] = lights[i] with { Light = lights[i].Light with { Link = null } };
+            left.Add($"Light {i + 1} is attached to an actor that was left out: it stays where it was saved, attached to nothing.");
         }
         for (var i = 0; i < folders.Count; i++)
         {

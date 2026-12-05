@@ -22,10 +22,11 @@ internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? 
 
 /// <summary>
 /// The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, the
-/// environment held, and the Scene tab's folders (<see cref="SceneTree.Folders"/>).
+/// environment held, the Scene tab's folders (<see cref="SceneTree.Folders"/>) and the lights and props attached to bones (<see cref="BoneLinkList.Links"/>).
 /// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
-    IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null);
+    IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null,
+    IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null);
 
 /// <summary>The reads a capture makes per actor, only for the actors it keeps. None writes to the game or to a plugin.</summary>
 internal interface ISceneReads
@@ -70,8 +71,8 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// the id with a plain name. Glamourer's state is read only when <see cref="ReadsGlamourer"/> holds: Glamourer makes a state for an identity it
 /// is asked about, so never on 201 or an actor Glamourer ties to anyone but the spawn's own name (decision 3). An MCDF is kept by its file
 /// name and size, never its path, and left out when the file is gone or its name holds a game name. Props, lights and cameras (not the
-/// default camera, the game's own) are kept with anchor None in the frame; a camera orbit becomes the orbited actor's id, or is dropped when
-/// that actor isn't saved. The environment is kept when it holds anything. The Scene tab's folders are kept with their names, parents and
+/// default camera, the game's own) are kept with anchor None in the frame; a camera orbit, and a light's or prop's bone link (P9.5), becomes
+/// the actor's id, or is dropped, listed, when that actor isn't saved. The environment is kept when it holds anything. The Scene tab's folders are kept with their names, parents and
 /// hides, each child by the id the scene gave its part (<see cref="SceneTree.Record"/>), a part the scene leaves out left out of its folder
 /// too (P8.4). Each part is checked as it is built, and one
 /// that fails is left out with why, so the scene as a whole can be written. Refused whole without 201 tracked and drawn: a scene is never
@@ -169,7 +170,7 @@ internal static class SceneCapture
         var props = new List<ScenePropEntry>();
         foreach (var view in input.Props)
         {
-            var record = into.Prop(PropRecords.From(view));
+            var record = into.Prop(PropRecords.From(view)) with { Link = Link(BoneLinkTarget.Prop(view.Id), $"Prop {view.Id} ({view.Label})", input.Links, ids, left) };
             if (PropRecords.Problem(record) is { } why)
             {
                 left.Add($"Prop {view.Id} ({view.Label}) was left out: {why}");
@@ -187,7 +188,10 @@ internal static class SceneCapture
                 left.Add($"{light.Label} was left out: the game no longer holds it.");
                 continue;
             }
-            var record = into.Light(LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero));
+            var record = into.Light(LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero)) with
+            {
+                Link = Link(BoneLinkTarget.Light(light.Id), light.Label, input.Links, ids, left),
+            };
             if (SceneRecords.LightProblem(record) is { } why)
             {
                 left.Add($"{light.Label} was left out: {why}");
@@ -240,6 +244,21 @@ internal static class SceneCapture
         return SceneRecords.Problem(captured) is { } problem
             ? new SceneCaptured(null, left, $"The scene can't be saved: {problem}")
             : new SceneCaptured(captured, left, null);
+    }
+
+    /// <summary>
+    /// The light's or prop's bone link with its actor by the id the scene gave it; null when it has none, or, listed, when the scene leaves its
+    /// actor out (the light or prop is kept where it is, attached to nothing).
+    /// </summary>
+    private static BoneLinkRecord? Link(BoneLinkTarget target, string label, IReadOnlyDictionary<BoneLinkTarget, BoneLink>? links, Dictionary<ActorId, Guid> ids,
+        List<string> left)
+    {
+        if (links == null || !links.TryGetValue(target, out var link))
+            return null;
+        if (ids.TryGetValue(link.Actor, out var id))
+            return new BoneLinkRecord(id, link.Bone, link.Offset, link.Turn);
+        left.Add($"{label} is attached to object {link.Actor.ObjectIndex}, which the scene leaves out: it is kept where it is, attached to nothing.");
+        return null;
     }
 
     /// <summary>The actor's saved name (<see cref="SceneNames.Saved"/>): its rename, unless that is any tracked actor's game name; else "Actor N".</summary>

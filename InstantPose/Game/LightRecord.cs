@@ -10,9 +10,9 @@ namespace InstantPose.Game;
 /// turn (which Ktisis's <c>.ktlight</c> leaves out), whether it is on, and the anchor its position is relative to. The anchor maths is
 /// <see cref="CameraRecord"/>'s (Brio's light presets relative to the anchor's position, <c>Services/Models/LightDTO.cs</c>): the position
 /// relative to the GPose target or your GPose character, the turn the world's. Presets keep it in their file; P8's scene files embed the same
-/// JSON.
+/// JSON. A scene's light attached to a bone keeps its <paramref name="Link"/> (P9.5); a preset never keeps one.
 /// </summary>
-internal sealed record LightRecord(string Name, LightValues Values, bool Visible = true, CameraAnchor Anchor = CameraAnchor.None);
+internal sealed record LightRecord(string Name, LightValues Values, bool Visible = true, CameraAnchor Anchor = CameraAnchor.None, BoneLinkRecord? Link = null);
 
 /// <summary>
 /// <see cref="LightRecord"/>'s maths and JSON, with no file and no game: a light's values made relative to an anchor and placed back by
@@ -21,7 +21,9 @@ internal sealed record LightRecord(string Name, LightValues Values, bool Visible
 /// (a quaternion) are arrays, the shape a word. A record is refused, with why, for another version, an empty name, an unknown anchor, a shape
 /// outside world, point, spot and flat (Line and Specular wait for p6-map open check 12, as the game layer refuses them), a missing or
 /// non-finite number, a flag bit ClientStructs doesn't name, a falloff type outside 0 to 2 or a zero turn: the same refusals
-/// <see cref="LightValues.Problem"/> makes before a write, so a record read back can always be made. The offline tests compile this file.
+/// <see cref="LightValues.Problem"/> makes before a write, so a record read back can always be made. The bone link is optional
+/// (<see cref="BoneLinkRecords"/>): a record without the key reads as unlinked, so older files read as before at the same version, and one
+/// whose link can't be used is refused. The offline tests compile this file.
 /// </summary>
 internal static class LightRecords
 {
@@ -51,7 +53,7 @@ internal static class LightRecords
             return "It has no name.";
         if (!Enum.IsDefined(record.Anchor))
             return "Its anchor isn't Target, You or None.";
-        return record.Values.Problem(LightFields.All);
+        return record.Values.Problem(LightFields.All) ?? (record.Link is { } link ? BoneLinkRecords.Problem(link) : null);
     }
 
     /// <summary>The record as JSON; the caller checked it (<see cref="Problem"/>), as a non-finite number can't be written.</summary>
@@ -79,6 +81,7 @@ internal static class LightRecords
             ["CharacterShadowRange"] = v.CharacterShadowRange,
             ["Position"] = CameraRecords.Array(v.Position),
             ["Rotation"] = new JsonArray(v.Rotation.X, v.Rotation.Y, v.Rotation.Z, v.Rotation.W),
+            [BoneLinkRecords.Key] = BoneLinkRecords.Write(record.Link),
         };
     }
 
@@ -108,7 +111,7 @@ internal static class LightRecords
                 CameraRecords.Number(root, "ShadowPlaneNear"), CameraRecords.Number(root, "ShadowPlaneFar"), CameraRecords.Required(root, "FalloffType").GetValue<uint>(),
                 skew, CameraRecords.Number(root, "FalloffFactor"), CameraRecords.Number(root, "SpotLightAngleDegrees"), CameraRecords.Number(root, "AngularFalloffDegrees"),
                 CameraRecords.Number(root, "Range"), CameraRecords.Number(root, "CharacterShadowRange"), CameraRecords.Vector3Of(root, "Position"),
-                new Quaternion(turn[0], turn[1], turn[2], turn[3])), CameraRecords.Required(root, "Visible").GetValue<bool>(), anchor);
+                new Quaternion(turn[0], turn[1], turn[2], turn[3])), CameraRecords.Required(root, "Visible").GetValue<bool>(), anchor, BoneLinkRecords.Read(root));
             if (Problem(record) is { } why)
                 return Refuse(why.TrimEnd('.'), out problem);
             return record;

@@ -26,6 +26,7 @@ internal static class SceneLoadScenarios
         Scenarios.Run(ReplaceDeletesOursOnly);
         Scenarios.Run(TerritoryRules);
         Scenarios.Run(OrbitRemap);
+        Scenarios.Run(BoneLinksRemap);
         Scenarios.Run(McdfFallback);
         Scenarios.Run(McdfChecks);
         Scenarios.Run(McdfPicks);
@@ -371,8 +372,43 @@ internal static class SceneLoadScenarios
         Assertions.Check(zero.Start(Scene() with { Territory = 0 }, SceneLoadOptions.Default with { WhereSaved = true }) != null, "where saved: never with territory 0");
     }
 
-    static void OrbitRemap()
+    static void BoneLinksRemap()
     {
+        // The light on the spawn's hand, the prop on your head: each attached again on the actor loaded for its scene id.
+        var scene = Scene();
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f);
+        scene = scene with
+        {
+            Lights = [scene.Lights[0] with { Light = scene.Lights[0].Light with { Link = new BoneLinkRecord(OneScene, "j_te_r", new Vector3(0, 0.5f, 0), turn) } }],
+            Props = [scene.Props[0] with { Prop = scene.Props[0].Prop with { Link = new BoneLinkRecord(YouScene, "j_kao", Vector3.Zero, Quaternion.Identity) } }],
+        };
+        var rig = new Rig();
+        rig.Start(scene);
+        rig.Run();
+        Assertions.Check(rig.Calls.Contains("attach light 1 202 j_te_r") && rig.Calls.Contains("attach prop 1 201 j_kao") &&
+                         rig.Calls.IndexOf("attach prop 1 201 j_kao") == rig.Calls.IndexOf("prop Sword") + 1 &&
+                         rig.Calls.IndexOf("attach light 1 202 j_te_r") == rig.Calls.IndexOf("light Key") + 1,
+            "bone links: each light and prop made is attached right away to the actor loaded for its scene id" + rig.Log);
+        Assertions.Check(Has(rig.Loader.Report.Done, "Light 'Key' follows j_te_r of object 202 again") && Has(rig.Loader.Report.Done, "Prop 'Sword' follows j_kao of object 201 again"),
+            $"bone links: the report says what follows which bone ({string.Join(" / ", rig.Loader.Report.Done)})");
+
+        // Without the actors part the spawn isn't loaded: the light stays where the scene put it, listed; You's prop still attaches.
+        var lightsOnly = new Rig();
+        lightsOnly.Start(scene, SceneLoadOptions.Default with { Parts = SceneParts.Lights | SceneParts.Props });
+        lightsOnly.Run();
+        Assertions.Check(!lightsOnly.Calls.Any(call => call.StartsWith("attach light", StringComparison.Ordinal)) && lightsOnly.Calls.Contains("attach prop 1 201 j_kao") &&
+                         Has(lightsOnly.Loader.Report.LeftOut, "Light 'Key' was attached to an actor that wasn't loaded"),
+            $"bone links: one whose actor wasn't loaded is listed and not attached ({string.Join(" / ", lightsOnly.Loader.Report.LeftOut)})" + lightsOnly.Log);
+
+        var refused = new Rig();
+        refused.Game.AttachRefused = "it isn't tracked any more";
+        refused.Start(scene);
+        refused.Run();
+        Assertions.Check(Has(refused.Loader.Report.LeftOut, "Light 'Key' wasn't attached to j_te_r again: it isn't tracked any more") && refused.Loader.Report.Stage == SceneLoadStage.Done,
+            "bone links: an attach the game refuses is listed and the load goes on");
+    }
+
+    static void OrbitRemap()    {
         var rig = new Rig();
         rig.Start(Scene());
         rig.Run();
@@ -1124,6 +1160,14 @@ internal static class SceneLoadScenarios
         {
             calls.Add($"light {light.Name}");
             return (++lights, null);
+        }
+
+        public string? AttachRefused;
+
+        public string? Attach(BoneLinkTarget target, ActorId actor, BoneLinkRecord link)
+        {
+            calls.Add($"attach {target} {actor.ObjectIndex} {link.Bone}");
+            return AttachRefused;
         }
 
         public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)

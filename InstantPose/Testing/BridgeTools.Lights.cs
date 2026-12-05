@@ -18,7 +18,7 @@ namespace InstantPose.Testing;
 /// check 12). World lights (P6.6a): world walks the world (read only, open check 11), import copies one and hides it, and get reports each
 /// import with its original's state. Presets (P6.7, through <see cref="LightPresetActions"/> as the tab): saved, deleted only in the store's
 /// unsaved copy (release_settings drops it, so a test never writes <c>LightPresets.json</c>), loaded as a new light; record gives a light's
-/// record, read only.
+/// record, read only. attach and detach (P9.5) put a light on an actor's bone or take it off; each light reports its link.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -185,9 +185,15 @@ internal sealed partial class BridgeTools
                         : new JsonObject { ["anchor"] = AnchorNode(anchor), ["record"] = LightRecords.Write(record) };
                 });
             }
+            case "attach" or "detach":
+            {
+                var id = Int(arguments, "id") ?? throw new ArgumentException($"{action}: give the light's id (a camera light can't go on a bone).");
+                var message = OnFramework(() => BoneLinkChange(arguments, BoneLinkTarget.Light(id), action == "attach"));
+                return LightsChange(arguments, message, id, null);
+            }
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light, probe, world, import, "
-                    + "preset_list, preset_save, preset_load, preset_delete or record.");
+                    + "preset_list, preset_save, preset_load, preset_delete, record, attach or detach.");
         }
     }
 
@@ -291,6 +297,7 @@ internal sealed partial class BridgeTools
             ["alive"] = game.Alive(view.Address),
             ["imported"] = view.Imported,
             ["import"] = view.Import is { } import ? ImportNode(import) : null,
+            ["link"] = BoneLinkNode(BoneLinkTarget.Light(view.Id)),
         };
         Summarise(node, view.Address, full);
         return node;

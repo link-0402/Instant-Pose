@@ -7,15 +7,18 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// One prop's saved fields as a plain record (p8-map section 4; props had none before P8): its label, model, stains, transform and whether it
-/// is hidden, as <see cref="PropView"/> holds them. Scene files embed it with the transform in the scene's frame (<see cref="SceneFrame.Prop"/>).
+/// is hidden, as <see cref="PropView"/> holds them. Scene files embed it with the transform in the scene's frame (<see cref="SceneFrame.Prop"/>),
+/// and with its <paramref name="Link"/> when it is attached to a bone (P9.5).
 /// </summary>
-internal sealed record PropRecord(string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden = false);
+internal sealed record PropRecord(string Label, PropModel Model, byte Stain0, byte Stain1, ActorTransform Transform, bool Hidden = false, BoneLinkRecord? Link = null);
 
 /// <summary>
 /// <see cref="PropRecord"/>'s JSON, with no file and no game, in <see cref="CameraRecords"/>' pattern: every number written as JSON writes a
 /// float, so a record round-trips exactly; the model ids, stains and vectors as arrays. A record is refused, with why, for another version, a
 /// missing key, an empty label or one longer than <see cref="MaxLabel"/>, model set 0, an id or stain outside its whole-number range, or a
-/// transform that isn't valid (<see cref="ActorTransform.IsValid"/>: not finite, no turn, scaled to nothing). The offline tests compile this file.
+/// transform that isn't valid (<see cref="ActorTransform.IsValid"/>: not finite, no turn, scaled to nothing), or a bone link that can't be used
+/// (<see cref="BoneLinkRecords"/>; without the key a record reads as unlinked, so older files read as before at the same version). The offline
+/// tests compile this file.
 /// </summary>
 internal static class PropRecords
 {
@@ -36,7 +39,7 @@ internal static class PropRecords
             return "Its model set is 0, which is no model.";
         if (!record.Transform.IsValid)
             return "Its transform isn't finite, has no turn or is scaled to nothing.";
-        return null;
+        return record.Link is { } link ? BoneLinkRecords.Problem(link) : null;
     }
 
     /// <summary>The record as JSON; the caller checked it (<see cref="Problem"/>), as a non-finite number can't be written.</summary>
@@ -48,6 +51,7 @@ internal static class PropRecords
         ["Stains"] = new JsonArray(record.Stain0, record.Stain1),
         ["Hidden"] = record.Hidden,
         ["Transform"] = SceneRecords.Write(record.Transform),
+        [BoneLinkRecords.Key] = BoneLinkRecords.Write(record.Link),
     };
 
     /// <summary>The record in <paramref name="node"/>, or null with why it can't be read.</summary>
@@ -64,7 +68,8 @@ internal static class PropRecords
             var model = SceneRecords.Wholes(root, "Model", 3, ushort.MaxValue);
             var stains = SceneRecords.Wholes(root, "Stains", 2, byte.MaxValue);
             var record = new PropRecord(CameraRecords.Required(root, "Label").GetValue<string>().Trim(), new PropModel((ushort)model[0], (ushort)model[1], (ushort)model[2]),
-                (byte)stains[0], (byte)stains[1], SceneRecords.TransformOf(root, "Transform"), CameraRecords.Required(root, "Hidden").GetValue<bool>());
+                (byte)stains[0], (byte)stains[1], SceneRecords.TransformOf(root, "Transform"), CameraRecords.Required(root, "Hidden").GetValue<bool>(),
+                BoneLinkRecords.Read(root));
             if (Problem(record) is { } why)
                 return Refuse(why.TrimEnd('.'), out problem);
             return record;

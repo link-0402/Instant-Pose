@@ -88,6 +88,9 @@ internal sealed unsafe partial class PoseWriter(ActorTracker tracker, EditStore 
         ProbeRing.Clear();
     }
 
+    /// <summary>Runs at the end of each frame's <see cref="Write"/>, on the framework thread only: the bone links follow the bones as now written.</summary>
+    public Action? AfterWrite { get; set; }
+
     /// <summary>Called from the detour after the game's update, in GPose only.</summary>
     public void Write()
     {
@@ -163,6 +166,7 @@ internal sealed unsafe partial class PoseWriter(ActorTracker tracker, EditStore 
 
         if (probed && ReadLive(probe!.Value, out var after))
             ProbeRing.Add(new ProbeSample(Frames, before.Position, before.Rotation, before.Scale, after.Position, after.Rotation, after.Scale));
+        AfterWrite?.Invoke();
     }
 
     /// <summary>
@@ -445,16 +449,23 @@ internal sealed unsafe partial class PoseWriter(ActorTracker tracker, EditStore 
     }
 
     /// <summary>A bone's model-space transform right now, through the same checks as the writes. Framework thread only.</summary>
-    public bool ReadLive(BoneKey key, out MotionTransform transform)
+    public bool ReadLive(BoneKey key, out MotionTransform transform) => ReadLive(key, out transform, out _);
+
+    /// <summary>
+    /// A bone's model-space transform right now, through the same checks as the writes, and where its skeleton stands in the world
+    /// (<paramref name="place"/>: model space is scaled, turned, then moved by it). Framework thread only.
+    /// </summary>
+    public bool ReadLive(BoneKey key, out MotionTransform transform, out MotionTransform place)
     {
         transform = MotionTransform.Identity;
+        place = MotionTransform.Identity;
         var actor = tracker.Find(key.ObjectIndex);
         var character = actor != null ? tracker.Validate(actor) : null;
         if (character == null)
             return false;
         var slot = actor!.Slots[(int)key.Slot];
         var chara = ActorPose.ResolveSlot(character, key.Slot);
-        if (chara == null || (nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton)
+        if (chara == null || (nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null)
             return false;
         var render = chara->Skeleton;
         if (key.Partial >= SkeletonReader.PartialCount(render))
@@ -468,6 +479,8 @@ internal sealed unsafe partial class PoseWriter(ActorTracker tracker, EditStore 
         if (model == null || index >= count)
             return false;
         transform = SkeletonReader.Transform(model[index]);
+        var world = render->Transform;
+        place = new MotionTransform(world.Position, world.Rotation, world.Scale);
         return true;
     }
 

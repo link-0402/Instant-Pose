@@ -92,6 +92,9 @@ internal sealed class PoseSession : IDisposable
             // A light is made where the camera is: the free camera's pose while one flies, else the view's eye and direction.
             LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, hooks, log);
             Lights = new LightList(LightGame, message => log.Warning(message));
+            // The lights and props on bones follow them right after each frame's bone writes.
+            BoneLinks = new BoneLinkList(new BoneLinkGame(Tracker, Writer, () => GPose.IsGPosing), Lights, Props, message => log.Warning(message));
+            Writer.AfterWrite = BoneLinks.Step;
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightPresets = new LightPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
@@ -259,6 +262,9 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The light presets, kept in their own file. Framework thread only.</summary>
     public LightPresetStore LightPresets { get; } = null!;
 
+    /// <summary>The lights and props attached to an actor's bone, moved after each frame's bone writes. Framework thread only.</summary>
+    public BoneLinkList BoneLinks { get; } = null!;
+
     /// <summary>The game camera's fields, read and written. Framework thread only.</summary>
     public CameraState CameraState { get; } = new();
 
@@ -416,6 +422,8 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
+        // The bone links first and silently: the lights and props they move go below, and the actors' removal would note each one.
+        BoneLinks.Clear();
         // The game has taken its camera lights down by now: their baselines are dropped unwritten. The imported world lights are shown again
         // (after a fresh walk), then the lights we made are destroyed.
         ExitLights("GPose ended");
@@ -462,6 +470,7 @@ internal sealed class PoseSession : IDisposable
     /// </summary>
     public void RestoreSceneParts(string reason)
     {
+        BoneLinks.Clear();
         Cutscene.Abort(reason);
         Cameras.Clear();
         CameraControl.Clear();
@@ -543,6 +552,7 @@ internal sealed class PoseSession : IDisposable
     {
         try
         {
+            BoneLinks.Clear();
             if (Lights.Forget() is var count and > 0)
                 log.Information($"Forgot {count} {(count == 1 ? "light" : "lights")} without touching them: {reason}.");
             // The actors are gone with the zone: the looks changed and redraws under way are forgotten with no game call.
@@ -653,6 +663,8 @@ internal sealed class PoseSession : IDisposable
         Mcdf.ActorGone(objectIndex);
         // A camera orbiting it orbits the game's target again: the slot is handed out again at the same address.
         Cameras.OrbitGone(objectIndex);
+        // The lights and props on its bones stay where they are, attached to nothing, with a note.
+        BoneLinks.ActorGone(objectIndex);
         // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.
         Names.Forget(objectIndex);
         Picks.Forget(objectIndex);
@@ -700,6 +712,7 @@ internal sealed class PoseSession : IDisposable
         Tree.Clear();
         // The writer turns nothing for a gaze from here on. Null when the constructor failed before it.
         Gazes?.Clear();
+        BoneLinks?.Clear();
         // No game call: the statuses were taken off while the actors were still tracked.
         Statuses?.Forget();
     }

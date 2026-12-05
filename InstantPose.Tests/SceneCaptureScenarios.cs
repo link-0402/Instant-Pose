@@ -28,10 +28,37 @@ internal static class SceneCaptureScenarios
         Scenarios.Run(SavePathRule);
         Scenarios.Run(AtomicWrite);
         Scenarios.Run(Folders);
+        Scenarios.Run(BoneLinksTaken);
     }
 
-    static void Folders()
+    static void BoneLinksTaken()
     {
+        // Light 1 on spawn 202's hand, the prop on another plugin's actor (206), which no scene saves.
+        var input = Input();
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.3f);
+        input = input with
+        {
+            Lights = [.. input.Lights.Select((light, i) => light with { Id = i + 1 })],
+            Links = new Dictionary<BoneLinkTarget, BoneLink>
+            {
+                [BoneLinkTarget.Light(1)] = new(OneId, "j_te_r", new Vector3(0, 0.5f, 0), turn),
+                [BoneLinkTarget.Prop(1)] = new(OtherId, "j_kao", Vector3.Zero, Quaternion.Identity),
+            },
+        };
+        var captured = Capture(input, Fake());
+        Assertions.Require(captured.Scene is not null, $"bone links: the scene is captured ({captured.Problem})");
+        var scene = captured.Scene!;
+        Assertions.Check(scene.Lights[0].Light.Link is { } link && link.Actor == scene.Actors[1].Id && link.Bone == "j_te_r" && link.Offset == new Vector3(0, 0.5f, 0) &&
+                         link.Turn == turn,
+            "bone links: a light's link is kept with its actor by the id the scene gave it, its bone, offset and turn as they were");
+        Assertions.Check(scene.Props[0].Prop.Link == null && Has(captured, "is attached to object 206, which the scene leaves out"),
+            $"bone links: a prop attached to an actor the scene leaves out is kept unattached, listed ({string.Join(" / ", captured.LeftOut)})");
+        var bytes = SceneRecords.Write(scene, out var problem);
+        Assertions.Check(bytes != null && SceneRecords.Read(bytes) is { Scene: { } back } && back.Lights[0].Light.Link == scene.Lights[0].Light.Link,
+            $"bone links: the scene with the link is written and read back ({problem})");
+    }
+
+    static void Folders()    {
         // "Cast" holds You, spawn 202, a spawn still drawing (left out) and "Set"; "Set" (hidden) holds the prop, both lights (Light 2 left
         // out), the default camera (never saved) and "Close"; "Spare" is empty.
         var tree = new SceneTree();

@@ -27,6 +27,7 @@ namespace InstantPose.Windows;
 /// world light's marker imports it as the Import button does, and its gizmo writes the place and turn as the Place fields do.
 /// Presets (P6.7, <see cref="LightPresetActions"/>): the picked light saved by name into <c>LightPresets.json</c>, its place relative to the
 /// GPose target (else your GPose character), and loaded as a new light at the same place relative to the anchor now; rename and delete.
+/// A light made can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it.
 /// </summary>
 internal sealed class LightPanel(Action closeOnEscape)
 {
@@ -67,7 +68,8 @@ internal sealed class LightPanel(Action closeOnEscape)
         set => picked = value;
     }
 
-    public void Draw(PoseSession session, ActorRoster? roster)
+    /// <param name="editor">The Pose tab, whose actor and primary bone a light attaches to (<see cref="BoneLinkRow"/>).</param>
+    public void Draw(PoseSession session, ActorRoster? roster, PoseEditor? editor = null)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -135,7 +137,7 @@ internal sealed class LightPanel(Action closeOnEscape)
         }
         DrawList(lights, views, cameras);
         if (picked is { } now)
-            DrawEditor(session, now);
+            DrawEditor(session, now, editor);
     }
 
     /// <summary>A row per light: its name (a click picks it), on and off for one made, clone, delete for one made.</summary>
@@ -344,8 +346,8 @@ internal sealed class LightPanel(Action closeOnEscape)
         ImGui.EndTable();
     }
 
-    /// <summary>The picked light's fields: Light, Shadows, then its place and turn.</summary>
-    private void DrawEditor(PoseSession session, Pick pick)
+    /// <summary>The picked light's fields: Light, Shadows, then its place and turn, and for a light made its bone link.</summary>
+    private void DrawEditor(PoseSession session, Pick pick, PoseEditor? editor)
     {
         var lights = session.Lights;
         var view = pick.Id is { } id ? lights.Find(id) : null;
@@ -374,6 +376,9 @@ internal sealed class LightPanel(Action closeOnEscape)
         DrawLight(lights, shape);
         DrawShadows(lights);
         DrawPlace(lights, pick);
+        // A camera light is GPose's own: only a light made here goes on a bone.
+        if (pick.Id is { } made && BoneLinkRow.Draw(session, editor, BoneLinkTarget.Light(made)) is { } linkProblem)
+            problem = linkProblem;
         ImGui.PopID();
     }
 

@@ -613,6 +613,14 @@ Paths are relative to its `Ktisis/` folder.
   GPose start, the distance is measured in three dimensions rather than across the ground, the walk's visibility isn't asked, the
   settings are fixed, and the copy is picked in the Lights tab. In `InstantPose/Windows/LightShapes.cs` and
   `InstantPose/Windows/PosingOverlay.Lights.cs`.
+- `Scene/Entities/World/LightEntity.cs` (`SetAttach` and `IsAttached`, lines 46 to 49; `Detach`, line 59; `Update`, lines 79 and 80) and
+  `Editor/Posing/Attachment/AttachManager.cs` (`Attach`, `Detach`, `Invalidate` and `Dispose`): a light attached to a bone, given the bone's
+  transform each frame, detached when its skeleton goes and all attachments cleared together. Here an offset and turn from the bone are
+  taken at attach so nothing jumps (Ktisis puts the light on the bone itself), props attach too (keeping their own scale; the bone's and actor's scale are not applied),
+  the bone is found again by name after a redraw (the light or prop holds where it is meanwhile), a light or prop moved by hand while
+  attached takes its offset again rather than being written back, nothing is written while the transform is unchanged, the link is
+  dropped with a note when its actor goes and all links are cleared when GPose ends, and scenes save and load the link by the scene's actor.
+  In `InstantPose/Game/BoneLinks.cs`, `InstantPose/Game/BoneLinkGame.cs` and `InstantPose/Windows/BoneLinkRow.cs`.
 - `Editor/Characters/Handlers/CustomizeEditor.cs` (`UpdateCustomizeData` and `IsRedrawRequired`, lines 77 to 94, and the Viera ears' range,
   lines 57 to 60), `Editor/Characters/Handlers/EquipmentEditor.cs` (`SetEquipIndex`, `SetHatVisible`, `SetVisorToggled`, `SetGlassesId`,
   `SetWeaponIndex`, lines 36 to 126) and `Common/Extensions/GameObjectEx.cs` (`Redraw`, lines 144 to 149): customize drawn in place by

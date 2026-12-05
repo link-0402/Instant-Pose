@@ -52,8 +52,9 @@ internal sealed class LightPresetStore
             var skipped = 0;
             foreach (var node in presets)
             {
+                // A preset keeps no bone link (it keeps its anchor): one in the file is let go.
                 if (LightRecords.Read(node, out _) is { } record && NameProblem(record.Name) == null && FindIn(saved, record.Name) == null)
-                    saved.Add(record);
+                    saved.Add(record with { Link = null });
                 else
                     skipped++;
             }
@@ -101,7 +102,7 @@ internal sealed class LightPresetStore
         if (LightRecords.Problem(record) is { } refused)
             return refused;
         var list = Target(persist);
-        var kept = record with { Name = record.Name.Trim() };
+        var kept = record with { Name = record.Name.Trim(), Link = null };
         var at = list.FindIndex(item => Same(item.Name, kept.Name));
         if (at >= 0)
             list[at] = kept;

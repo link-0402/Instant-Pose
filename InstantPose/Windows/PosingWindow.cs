@@ -356,14 +356,14 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == PropsTab)
         {
             if (ImGui.BeginChild("props", Vector2.Zero))
-                Props?.Draw(editor.Session);
+                Props?.Draw(editor.Session, editor);
             ImGui.EndChild();
             return;
         }
         if (tab == LightsTab)
         {
             if (ImGui.BeginChild("lights", Vector2.Zero))
-                lights.Draw(editor.Session, Roster);
+                lights.Draw(editor.Session, Roster, editor);
             ImGui.EndChild();
             return;
         }
