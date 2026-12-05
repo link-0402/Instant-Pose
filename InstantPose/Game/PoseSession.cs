@@ -431,6 +431,28 @@ internal sealed class PoseSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// The exit path of every part a scene load puts in (the Bridge's restore_check), in GPose with the actors still tracked, in the unload's
+    /// order: the camera list and the camera's changed fields, the world, the lights, the looks and held values, the plugin changes, the model
+    /// transforms, then our spawns deleted (each with its links and MCDF) and our props destroyed. The bone edits stay: they go with their actors.
+    /// Framework thread.
+    /// </summary>
+    public void RestoreSceneParts(string reason)
+    {
+        Cutscene.Abort(reason);
+        Cameras.Clear();
+        CameraControl.Clear();
+        RestoreCamera(reason);
+        RestoreWorld(WorldExit.GPoseEnded, reason);
+        ExitLights(reason);
+        RestoreLooks(LookExit.Unload, reason);
+        ExitLinks(LookExit.Unload, reason);
+        Models.RestoreAll();
+        DeleteSpawns(reason);
+        Mcdf.Clear();
+        DestroyProps(reason);
+    }
+
     private void RestoreCamera(string reason)
     {
         if (CameraBaseline.Restore(reason) is var fields and not CameraFields.None)

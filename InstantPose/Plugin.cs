@@ -52,6 +52,7 @@ public sealed class Plugin : IDalamudPlugin
     private CutsceneKeys? cutsceneKeys;
     private ReferenceImageWindows? references;
     private SceneSaver? scene;
+    private SceneLoading? sceneLoad;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
@@ -174,6 +175,10 @@ public sealed class Plugin : IDalamudPlugin
             framework.Update += scene.Tick;
             session.Tracker.ActorRemoved += scene.ActorRemoved;
             posingWindow.Scene = scene;
+            sceneLoad = new SceneLoading(session, editor, clientState, framework);
+            framework.Update += sceneLoad.Tick;
+            session.Tracker.ActorRemoved += sceneLoad.ActorRemoved;
+            posingWindow.SceneLoad = sceneLoad;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
@@ -203,6 +208,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Mcdf = null;
             posingWindow.References = null;
             posingWindow.Scene = null;
+            posingWindow.SceneLoad = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             StopActorRemoved();
@@ -257,9 +263,17 @@ public sealed class Plugin : IDalamudPlugin
         references = null;
     }
 
-    /// <summary>Save scene's tick and actor handler let go, and its watches taken off.</summary>
+    /// <summary>A scene load stopped, then Save scene's and the loader's ticks and actor handlers let go, and their watches taken off.</summary>
     private void StopScene()
     {
+        if (sceneLoad != null)
+        {
+            framework.Update -= sceneLoad.Tick;
+            if (session != null)
+                session.Tracker.ActorRemoved -= sceneLoad.ActorRemoved;
+            sceneLoad.Dispose();
+            sceneLoad = null;
+        }
         if (scene == null)
             return;
         framework.Update -= scene.Tick;

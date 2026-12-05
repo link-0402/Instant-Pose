@@ -640,6 +640,30 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     }
 
     /// <summary>
+    /// A scene's saved Glamourer state on our spawn (P8.3a), applied unlocked as a copied state is and kept as the spawn's look, so the delete
+    /// drops it by the name; the draw offset clear waits for its redraw again, as after a design. Only on a drawn spawn Penumbra gives its own
+    /// identity. Why not, or null.
+    /// </summary>
+    public string? ApplyState(int objectIndex, string state)
+    {
+        if (Find(objectIndex) is not { } spawn)
+            return NotOurs(objectIndex);
+        if (LinkRefused(spawn, looks.Available, "Glamourer") is { } refused)
+            return refused;
+        var drawObject = game.DrawObjectOf(spawn.Actor);
+        var outcome = looks.Apply(objectIndex, state);
+        if (outcome.Status != LinkStatus.Done)
+            return $"Glamourer couldn't apply the saved state ({Describe(outcome, "Glamourer")}).";
+        spawn.Redraw = drawObject;
+        spawn.Vanished = false;
+        spawn.Grounded = false;
+        spawn.Frames = 0;
+        spawn.Looked = true;
+        spawn.PickedDesign = null;
+        return null;
+    }
+
+    /// <summary>
     /// The Appearance tab's profile on our spawn (P7.8), as a temporary one that replaces the spawn's; null puts back the profile it had
     /// before the first pick (takes ours off when it had none). The delete removes the temporary profile by its id. Why not, or null.
     /// </summary>

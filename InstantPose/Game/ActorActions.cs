@@ -128,6 +128,28 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
         return (spot, turn);
     }
 
+    /// <summary>
+    /// Puts the actor at a grounded spot facing <paramref name="yaw"/> (a scene load, P8.3a), as <see cref="MoveToYou"/> puts it at yours: its
+    /// game object and its defaults, its draw object, and no draw offset. The caller gives only Instant Pose's own spawns. Why not, or null.
+    /// </summary>
+    public string? PlaceAt(int objectIndex, Vector3 spot, float yaw)
+    {
+        if (!GPoseIndices.InRange(objectIndex))
+            return $"Object {objectIndex} isn't a GPose actor.";
+        var character = CharacterAt(objectIndex);
+        if (character == null || character->GameObject.DrawObject == null)
+            return character == null ? $"Object {objectIndex} isn't a tracked actor." : "The actor isn't drawn yet.";
+        var drawn = character->GameObject.DrawObject;
+        character->GameObject.DrawOffset = default;
+        character->GameObject.Position = spot;
+        character->GameObject.DefaultPosition = spot;
+        character->GameObject.Rotation = yaw;
+        character->GameObject.DefaultRotation = yaw;
+        drawn->Object.Position = spot;
+        drawn->Object.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        return null;
+    }
+
     /// <summary>The addresses of the companion, mount and child object the actor has out, for telling a spawn's companion in the list.</summary>
     public IEnumerable<nint> Companions(int objectIndex)
     {

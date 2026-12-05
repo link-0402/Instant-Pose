@@ -1,0 +1,315 @@
+using System.Numerics;
+using Dalamud.Plugin.Services;
+using InstantPose.Game;
+using InstantPose.Posing;
+
+namespace InstantPose.Windows;
+
+/// <summary>
+/// The scene loader's game side (p8-map row P8.3a): <see cref="SceneLoader"/> driven once a framework tick after the session's, through the
+/// services that own each part's undo (<see cref="ActorSpawns"/> and <see cref="ActorLinks"/> for spawns and their links, <see cref="CharaApplies"/>
+/// for looks, the gestures and <see cref="ModelTransformService"/> for poses and model transforms, <see cref="PropSpawns"/>,
+/// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="EnvironmentRecords.Apply"/>). Every call is checked again against the actor's
+/// index and address, and a plugin or placement call only against Instant Pose's own spawns; 201 gets only its look (memory) and its pose and
+/// model transform. A pose goes on the way an import's preview does, but in one tick: its partials watched until their copies are there,
+/// then a group gesture begun, each member sent its target from the file, the model transform set inside it, and the group ended as one undo
+/// step. A zone change, logout and the unload stop a load under way, as GPose's end does through the loader's tick. An MCDF file is read off
+/// the framework thread (<see cref="McdfFiles.Load"/>) and its folder dropped on every path that doesn't hand it to a spawn. Framework thread
+/// only, but for the MCDF reads.
+/// </summary>
+internal sealed class SceneLoading : ISceneLoadGame, IDisposable
+{
+    /// <summary>What a scene's pose takes: every bone and slot the file has, its positions and scales, no face guard (the pose was made on this look), no actor transform (the scene has its own).</summary>
+    private static readonly ImportOptions PoseOptions = new()
+    {
+        Position = true, Scale = true, LeftOut = [], FaceGuard = false, Weapons = true, Prop = true, Ornament = true, ModelTransform = false,
+    };
+
+    private readonly PoseSession session;
+    private readonly PoseEditor editor;
+    private readonly IClientState clientState;
+    private readonly IFramework framework;
+    private readonly HashSet<PartialKey> watched = [];
+
+    public SceneLoading(PoseSession session, PoseEditor editor, IClientState clientState, IFramework framework)
+    {
+        this.session = session;
+        this.editor = editor;
+        this.clientState = clientState;
+        this.framework = framework;
+        Loader = new SceneLoader(this, session.Spawns);
+        clientState.TerritoryChanged += OnTerritoryChanged;
+        clientState.Logout += OnLogout;
+    }
+
+    public SceneLoader Loader { get; }
+
+    /// <summary>The scene file at the path read, or why not. Any thread: a file of up to 64 MB is read and parsed off the framework thread.</summary>
+    public static SceneRead ReadFile(string path)
+    {
+        try
+        {
+            if (new FileInfo(path).Length > SceneRecords.MaximumBytes)
+                return new SceneRead(null, [], $"The scene can't be read: it is larger than {SceneRecords.MaximumBytes / (1024 * 1024)} MB.");
+            return SceneRecords.Read(File.ReadAllBytes(path));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return new SceneRead(null, [], $"The scene can't be opened: {e.Message}");
+        }
+    }
+
+    public void Tick(IFramework _) => Loader.Tick();
+
+    /// <summary>A tracked actor went: its watches are forgotten without unwatching, so the next actor at its index starts afresh.</summary>
+    public void ActorRemoved(int objectIndex) => watched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+
+    private void OnTerritoryChanged(uint territory) => framework.RunOnFrameworkThread(() => Loader.Stop($"the zone changed to {territory}"));
+
+    private void OnLogout(int type, int code) => framework.RunOnFrameworkThread(() => Loader.Stop("logout"));
+
+    public void Dispose()
+    {
+        clientState.TerritoryChanged -= OnTerritoryChanged;
+        clientState.Logout -= OnLogout;
+        Loader.Stop("the plugin unloads");
+        StopWatching();
+    }
+
+    // ---- ISceneLoadGame ----
+
+    public bool InGPose => session.GPose.IsGPosing;
+
+    public uint Territory => session.WorldState.Territory;
+
+    public (ActorId Id, ActorPlace Place, ModelPose? Model)? You =>
+        session.Tracker.Find(GPoseIndices.First) is { } actor && session.Actions.Place(GPoseIndices.First) is { } place
+            ? (new ActorId(actor.ObjectIndex, actor.Address), place, session.Transforms.Get(GPoseIndices.First))
+            : null;
+
+    public bool Tracked(ActorId actor) => GPoseIndices.InRange(actor.ObjectIndex) && session.Tracker.Find(actor.ObjectIndex)?.Address == actor.Address;
+
+    public bool Redrawing(ActorId actor)
+    {
+        var index = actor.ObjectIndex;
+        return !Tracked(actor) || session.Links.RedrawPending(index) || session.Appearances.Redrawing(index) != null || session.Charas.Waiting(index) ||
+               session.Actions.Place(index) == null;
+    }
+
+    public int DeleteProps() => session.Props.DeleteAll();
+
+    public int DeleteLights() => session.Lights.DeleteAll();
+
+    public string? Place(ActorId spawn, Vector3 spot, float yaw) => Ours(spawn) ?? session.Actions.PlaceAt(spawn.ObjectIndex, spot, yaw);
+
+    public void Rename(ActorId actor, string name)
+    {
+        if (Tracked(actor))
+            session.Names.Set(actor, name);
+    }
+
+    public string? SetCollection(ActorId spawn, PartnerLink collection) => Ours(spawn) ?? session.Links.SetCollection(spawn.ObjectIndex, collection);
+
+    public long? FileSize(string path)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? file.Length : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    public ISceneFileRead ReadMcdf(string path) => new McdfRead(this, path);
+
+    public string? ApplyLook(ActorId actor, CharaFile look, bool redraw)
+    {
+        if (actor.ObjectIndex != GPoseIndices.First && Ours(actor) is { } refused)
+            return refused;
+        if (!Tracked(actor))
+            return "it isn't tracked any more";
+        return session.Charas.Apply(actor.ObjectIndex, look, NpcParts.All, redraw).Problem;
+    }
+
+    public bool PoseReady(ActorId id)
+    {
+        if (Actor(id) is not { } actor)
+            return false;
+        foreach (var key in ImportPreview.PoseKeys(actor))
+            if (session.Captures.Watch(key))
+                watched.Add(key);
+        return ImportPreview.PoseKeys(actor).All(key =>
+            session.Captures.Latest(key) is { } capture && capture.Partial == actor.Slots[(int)key.Slot].Model.Partial(key.Partial));
+    }
+
+    public (bool Retry, string? Problem) ApplyPose(ActorId id, PoseFile? pose, ActorTransform? model)
+    {
+        if (Actor(id) is not { } actor)
+            return (false, "it isn't tracked any more");
+        // A drag or a group that doesn't yield finishes first; an import's preview yields to this, as to any tool.
+        if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false })
+            return (true, null);
+        var keys = Keys(actor, SkeletonSlot.Body);
+        if (keys.Count == 0)
+            return (false, "it has no skeleton to pose");
+        ImportPlan? plan = null;
+        if (pose != null)
+        {
+            plan = ImportChoice.Plan(ImportSource.Of(pose, "Scene"), PoseOptions, actor.Body.Model, [], editor.Filter.Categories, slot => LiveSlot(actor, slot),
+                session.Models.SetPositionHook.State == HookState.Installed);
+            keys.AddRange(plan.Slots.SelectMany(slot => Keys(actor, slot)));
+        }
+        if (keys.Any(key => session.Captures.Latest(key) == null) || !session.Gestures.BeginGroup(keys))
+            return (true, null);
+        if (plan != null)
+            foreach (var member in session.Gestures.Group!.Members)
+            {
+                var partial = member.Partial;
+                var slot = member.Key.Slot;
+                if (session.Gestures.Update(member.Key, current => ImportChoice.Target(plan, slot, partial, current)))
+                    continue;
+                // Never held across ticks: an exit's reset would strand it.
+                session.Gestures.CancelGroup();
+                return (true, null);
+            }
+        string? problem = null;
+        if (model is { } value && !session.Models.Set(actor, value))
+            problem = "its model transform was refused (a scale near zero or not a number, or its model changed)";
+        session.Gestures.EndGroup();
+        return (false, problem);
+    }
+
+    public string? SetHidden(ActorId actor, bool hidden) =>
+        actor.ObjectIndex != GPoseIndices.First && Ours(actor) is { } refused ? refused
+        : !Tracked(actor) ? "it isn't tracked any more"
+        : session.Actions.SetVisible(actor.ObjectIndex, !hidden);
+
+    public void StopWatching()
+    {
+        foreach (var key in watched)
+            session.Captures.Unwatch(key);
+        watched.Clear();
+    }
+
+    public string? AddProp(PropRecord prop)
+    {
+        var (view, problem) = session.Props.Add(prop.Model, prop.Stain0, prop.Stain1, prop.Label);
+        if (view == null)
+            return problem;
+        return session.Props.SetTransform(view.Id, prop.Transform) ?? (prop.Hidden ? session.Props.SetHidden(view.Id, true) : null);
+    }
+
+    public string? AddLight(LightRecord light) => session.Lights.Load(light.Values, light.Visible).Problem;
+
+    public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)
+    {
+        if (orbit is { } target && !Tracked(target))
+            orbit = null;
+        return session.Cameras.Load(camera, null, orbit) is { } problem ? (null, problem) : (session.Cameras.Current.Id, null);
+    }
+
+    public string? SelectCamera(int camera) => session.Cameras.Select(camera);
+
+    public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment) =>
+        EnvironmentRecords.Apply(environment, session.GPose.IsGPosing, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+
+    // ---- Helpers ----
+
+    /// <summary>Why the actor isn't Instant Pose's own spawn, still at its index with its address; null when it is.</summary>
+    private string? Ours(ActorId actor) =>
+        !GPoseIndices.InRange(actor.ObjectIndex) || !session.Spawns.Views.Any(view => view.Actor.ObjectIndex == actor.ObjectIndex && view.Actor.Address == actor.Address)
+            ? $"object {actor.ObjectIndex} isn't a spawn of Instant Pose's"
+            : !Tracked(actor) ? "it isn't tracked any more" : null;
+
+    private ActorPose? Actor(ActorId id) => Tracked(id) ? session.Tracker.Find(id.ObjectIndex) : null;
+
+    /// <summary>The partials of the slot a pose goes on: every one with bones, a rest pose and parents before their children (the import's).</summary>
+    private static List<PartialKey> Keys(ActorPose actor, SkeletonSlot slot)
+    {
+        var keys = new List<PartialKey>();
+        foreach (var partial in actor.Slots[(int)slot].Model.Partials)
+            if (partial is { Bones.Length: > 0, Description: not null } && OffsetConverter.Fits(partial))
+                keys.Add(new PartialKey(actor.ObjectIndex, slot, partial.Index));
+        return keys;
+    }
+
+    /// <summary>The slot's skeleton when the actor has something out there with bones, else null (the import's).</summary>
+    private static Skeleton? LiveSlot(ActorPose actor, SkeletonSlot slot) =>
+        actor.Slots[(int)slot] is { DrawObject: not 0 } live && live.Model.Partials.Any(partial => partial is { Bones.Length: > 0 }) ? live.Model : null;
+
+    /// <summary>
+    /// One MCDF file read and extracted on a task; on the framework thread put on our spawn through <see cref="ActorLinks.ApplyMcdf"/>, which
+    /// takes its folder. Dropped (or never applied) its folder goes, at once or when the read ends.
+    /// </summary>
+    private sealed class McdfRead : ISceneFileRead
+    {
+        private readonly SceneLoading owner;
+        private readonly Lock gate = new();
+        private readonly Task<(McdfLoad? Load, string? Problem)> reading;
+        // Under the gate: the load once read, whether it was dropped, whether a spawn took its folder.
+        private McdfLoad? loaded;
+        private bool dropped;
+        private bool taken;
+
+        public McdfRead(SceneLoading owner, string path)
+        {
+            this.owner = owner;
+            var folders = owner.session.McdfFolders;
+            var stopping = owner.session.McdfStopping;
+            reading = Task.Run(() =>
+            {
+                var load = McdfFiles.Load(path, folders, stopping, out var problem);
+                lock (gate)
+                {
+                    loaded = load;
+                    // Dropped while it read, or the session ended: nothing will take the folder.
+                    if (load != null && (dropped || stopping.IsCancellationRequested))
+                        folders.Drop(load.Folder);
+                }
+                return (load, problem);
+            });
+        }
+
+        public bool Done => reading.IsCompleted;
+
+        public string? Problem => !reading.IsCompleted ? null
+            : !reading.IsCompletedSuccessfully ? $"the read failed: {reading.Exception?.InnerException?.Message}"
+            : reading.Result.Load == null ? reading.Result.Problem ?? "it can't be read" : null;
+
+        public (bool Applied, string? Problem) Apply(ActorId spawn)
+        {
+            if (!reading.IsCompletedSuccessfully || reading.Result.Load is not { } load)
+                return (false, Problem ?? "it isn't read yet");
+            lock (gate)
+            {
+                if (dropped || taken)
+                    return (false, "it was dropped");
+                taken = true;
+            }
+            var session = owner.session;
+            if (owner.Ours(spawn) is { } refused)
+            {
+                session.McdfFolders.Drop(load.Folder);
+                return (false, refused);
+            }
+            var (applied, problem) = session.Links.ApplyMcdf(spawn.ObjectIndex, load);
+            session.Mcdf.Record(new McdfResult(new LookActor(spawn.ObjectIndex, spawn.Address), load.Source, applied, problem));
+            return (applied, problem);
+        }
+
+        public void Drop()
+        {
+            lock (gate)
+            {
+                if (dropped || taken)
+                    return;
+                dropped = true;
+                if (loaded is { } load)
+                    owner.session.McdfFolders.Drop(load.Folder);
+            }
+        }
+    }
+}

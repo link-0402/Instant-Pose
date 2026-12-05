@@ -179,6 +179,9 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
     /// <summary>The spawns waiting for their redraw after a collection change.</summary>
     public int PendingRedraws => pending.Count;
 
+    /// <summary>Whether the spawn at the index waits for its Penumbra redraw after a collection or MCDF change (a scene load waits on it).</summary>
+    public bool RedrawPending(int objectIndex) => pending.Any(wait => wait.Actor.ObjectIndex == objectIndex);
+
     /// <summary>The records of the tracked actor at the index, newest first.</summary>
     public IReadOnlyList<LinkRecord> RecordsOf(int objectIndex) =>
         game.Tracked(objectIndex) is { } actor ? [.. records.Where(record => record.Actors.Contains(actor)).OrderByDescending(record => record.Order)] : [];

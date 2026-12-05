@@ -1,0 +1,938 @@
+using System.Collections.Immutable;
+using System.Numerics;
+using System.Text;
+using InstantPose.Game;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+
+namespace InstantPose.Tests;
+
+/// <summary>
+/// The staged scene loader (P8.3a, p8-map row P8.3a) over the real <see cref="ActorSpawns"/> on fake game and plugin calls, every call logged
+/// in one list: the stage order and what each does; the waits (redraws hold a stage, each wait capped and the load going on); a cancel at each
+/// stage leaving what is done and listing the rest; Replace deleting only Instant Pose's own; the territory rules; the camera orbit remap; the
+/// MCDF found by name and size or the <c>.chara</c> look instead; that 201 never gets a plugin call or a placement; the exits; the refusals.
+/// </summary>
+internal static class SceneLoadScenarios
+{
+    public static void Run()
+    {
+        Scenarios.Run(Order);
+        Scenarios.Run(Placement);
+        Scenarios.Run(LinksOnSpawnsOnly);
+        Scenarios.Run(WaitsHold);
+        Scenarios.Run(WaitCaps);
+        Scenarios.Run(CancelAtEachStage);
+        Scenarios.Run(ReplaceDeletesOursOnly);
+        Scenarios.Run(TerritoryRules);
+        Scenarios.Run(OrbitRemap);
+        Scenarios.Run(McdfFallback);
+        Scenarios.Run(Parts);
+        Scenarios.Run(Exits);
+        Scenarios.Run(Refusals);
+        Scenarios.Run(NeverBelow201);
+        Scenarios.Run(PureRules);
+    }
+
+    private const uint SavedIn = 132, Elsewhere = 133;
+
+    private const string Folder = @"C:\Temp\p83-scenes";
+
+    private static readonly ActorId YouId = new(201, 0x1000);
+
+    private static readonly Vector3 YouAt = new(100, 0, 50);
+
+    private const float YourYaw = 0.5f;
+
+    private static readonly SceneOrigin SavedOrigin = new(new Vector3(10, 2, -5), 1.0f);
+
+    private static readonly Guid YouScene = new("a1111111-0000-0000-0000-000000000001"), OneScene = new("a1111111-0000-0000-0000-000000000002"),
+        TwoScene = new("a1111111-0000-0000-0000-000000000003");
+
+    private static readonly PartnerLink Collection = new(new Guid("c1111111-0000-0000-0000-000000000001"), "Duo"),
+        Design = new(new Guid("d1111111-0000-0000-0000-000000000001"), "Red dress"),
+        Profile = new(new Guid("e1111111-0000-0000-0000-000000000001"), "Tall");
+
+    private static readonly Guid UsersId = new("f1111111-0000-0000-0000-000000000001"), DefaultId = new("f1111111-0000-0000-0000-000000000002");
+
+    private static readonly CameraView View = new(new Vector2(0.5f, -0.2f), Vector2.Zero, 3, 0, 0);
+
+    private static PoseFile Pose() => new("Instant", ImmutableDictionary.CreateRange(StringComparer.Ordinal, new Dictionary<string, MotionTransform>
+    {
+        ["j_kosi"] = new(new Vector3(0.1f, 0.2f, 0), Quaternion.Identity, Vector3.One),
+    }));
+
+    private static CharaFile Look() =>
+        CharaFiles.Read(Encoding.UTF8.GetBytes("{\"Race\":\"Hyur\",\"Gender\":\"Feminine\",\"Tribe\":\"Midlander\",\"ModelType\":0,\"Nickname\":\"Actor 2\"}"), out _)!;
+
+    private static readonly ModelPose YourModel = new(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.One),
+        new ActorTransform(new Vector3(0, 0.5f, 0), Quaternion.Identity, new Vector3(1.2f)));
+
+    private static CameraRecord Camera(string name) => new(CameraKind.Game, name, new CameraSetup(new Vector3(0, 0.1f, 0), null, true, false, true, false), View);
+
+    /// <summary>You (renamed "Hero", a model edit, links a forged file could hold), "Actor 2" (hidden, every link and an MCDF) and "Bard" (a design).</summary>
+    private static SceneRecord Scene(SceneLinks? yourLinks = null) => new(new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), SavedIn, 2, SavedOrigin,
+        [
+            new SceneActor(YouScene, true, "Hero", Vector3.Zero, 0, YourModel, Pose(), Look(), Links: yourLinks),
+            new SceneActor(OneScene, false, "Actor 2", new Vector3(2, 0, 1), 1, null, Pose(), Look(), Hidden: true,
+                Links: new SceneLinks(Collection, Design, Profile, "AAEC", new SceneMcdf("one.mcdf", 4096))),
+            new SceneActor(TwoScene, false, "Bard", new Vector3(-2, 0, 1), -1, null, Pose(), Look(), Links: new SceneLinks(null, Design, null, null, null)),
+        ],
+        [new ScenePropEntry(Guid.NewGuid(), new PropRecord("Sword", new PropModel(201, 5, 1), 3, 0, new ActorTransform(new Vector3(1, 0, 1), Quaternion.Identity, Vector3.One)))],
+        [new SceneLightEntry(Guid.NewGuid(), new LightRecord("Key", LightDefaults.For((uint)LightShapeId.PointLight)!.Value with { Position = new Vector3(0, 2, 0) }))],
+        [
+            new SceneCameraEntry(Guid.NewGuid(), Camera("Close"), OneScene, Current: true),
+            new SceneCameraEntry(Guid.NewGuid(), Camera("Wide"), YouScene),
+            new SceneCameraEntry(Guid.NewGuid(), Camera("Lost"), Guid.NewGuid()),
+        ],
+        new EnvironmentRecord(new EnvironmentTime(600, 3), 2, [], true), []);
+
+    private static SceneFrame Here() => ScenePlacement.OutOf(new SceneOrigin(YouAt, YourYaw));
+
+    private static bool Near(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < 1e-4f;
+
+    private static bool Has(IEnumerable<string> items, string part) => items.Any(item => item.Contains(part, StringComparison.Ordinal));
+
+    static void Order()
+    {
+        var rig = new Rig();
+        rig.SpawnOld();
+        var before = rig.Calls.Count;
+        Assertions.Require(rig.Start(Scene(), SceneLoadOptions.Default with { Replace = true }) == null, "order: the load starts" + rig.Log);
+        var ticks = rig.Run();
+        var report = rig.Loader.Report;
+        Assertions.Check(report.Stage == SceneLoadStage.Done && report.Problem == null && report.Stages.Select(stage => stage.Stage).SequenceEqual(
+                [SceneLoadStage.Replacing, SceneLoadStage.Spawning, SceneLoadStage.Linking, SceneLoadStage.Looking, SceneLoadStage.Posing, SceneLoadStage.Placing]),
+            $"order: every stage runs once, in order, and the load is done in {ticks} ticks ({string.Join(", ", report.Stages)})");
+        var calls = rig.Since(before);
+        string[] steps =
+        [
+            "delete 202", "delete props", "delete lights", "spawn 201", "place 202", "rename 203 Bard", "collection 202 Duo", "glamourer apply 202 AAEC",
+            "profile apply 202", "mcdf apply 202", "look 203 redraw=True", "hidden 202 True", "pose 201", "stop watching", "prop Sword", "light Key",
+            "camera Wide", "camera Close", "environment",
+        ];
+        var at = steps.Select(step => Array.FindIndex(calls, call => call.StartsWith(step, StringComparison.Ordinal))).ToArray();
+        Assertions.Check(at.All(index => index >= 0) && at.Zip(at.Skip(1)).All(pair => pair.First < pair.Second),
+            $"order: replace, spawns, placement, links, MCDF, looks, hidden, poses, then props, lights, cameras (the current last) and the environment ({string.Join(",", at)})" +
+            Detail(calls));
+        Assertions.Check(calls.Count(call => call.StartsWith("pose ", StringComparison.Ordinal)) == 3 && calls.Count(call => call.StartsWith("spawn ", StringComparison.Ordinal)) == 2,
+            "order: two spawns made, three actors posed (You and both spawns), each once" + Detail(calls));
+        Assertions.Check(rig.Loader.Actors.Select(actor => actor.ObjectIndex).SequenceEqual([201, 202, 203]) && rig.Spawns.Count == 2,
+            "order: the load lists 201 and its two new spawns; the old spawn is gone");
+        Assertions.Check(Has(report.Done, "Replace: deleted Instant Pose's 1 spawn, 2 props and 1 light") && Has(report.LeftOut, "design \"Red dress\" wasn't applied: its saved Glamourer state"),
+            $"order: the report says what Replace deleted, and the design the Glamourer state won over ({string.Join(" / ", report.LeftOut)})");
+        Assertions.Check(!calls.Contains("look 201 redraw=False") && !calls.Any(call => call.StartsWith("look 202", StringComparison.Ordinal)),
+            "order: your look isn't applied unless ticked, and a spawn whose MCDF went on keeps it, not its .chara" + Detail(calls));
+        var more = rig.Calls.Count;
+        rig.Ticks(30);
+        Assertions.Check(rig.Calls.Skip(more).All(call => !call.StartsWith("camera", StringComparison.Ordinal) && !call.StartsWith("pose", StringComparison.Ordinal) &&
+                                                          !call.StartsWith("spawn", StringComparison.Ordinal)),
+            "order: a finished load makes no call more");
+    }
+
+    static void Placement()
+    {
+        var rig = new Rig();
+        rig.Start(Scene());
+        rig.Run();
+        var here = Here();
+        var scene = Scene();
+        Assertions.Check(rig.Game.Placed.TryGetValue(202, out var one) && Near(one.Spot, here.Point(scene.Actors[1].Spot)) && MathF.Abs(one.Yaw - here.Facing(1)) < 1e-4f &&
+                         rig.Game.Placed.TryGetValue(203, out var two) && Near(two.Spot, here.Point(scene.Actors[2].Spot)),
+            "here: each spawn is placed at its saved spot and yaw turned and moved by your character's grounded spot and yaw now");
+        Assertions.Check(!rig.Game.Placed.ContainsKey(201), "here: your character is never placed");
+        Assertions.Check(rig.Game.Models.TryGetValue(201, out var model) && model is { } value && Near(value.Position, here.Model(YourModel).Value.Position) &&
+                         value.Scale == YourModel.Value.Scale && rig.Game.Models[202] == null,
+            "here: your model transform goes on in the frame; a spawn with none gets its pose only");
+        Assertions.Check(rig.Calls.Contains("rename 201 Hero") && rig.Calls.Contains("rename 203 Bard") && !rig.Calls.Any(call => call.StartsWith("rename 202", StringComparison.Ordinal)),
+            "names: a saved rename comes back, You's too; an \"Actor N\" name gives none");
+        Assertions.Check(rig.Calls.Contains("hidden 202 True") && !rig.Calls.Contains("hidden 203 True"), "hidden: a spawn saved hidden is hidden again");
+
+        var saved = new Rig();
+        saved.Start(Scene(), SceneLoadOptions.Default with { WhereSaved = true });
+        saved.Run();
+        var back = ScenePlacement.OutOf(SavedOrigin);
+        Assertions.Check(saved.Game.Placed.TryGetValue(202, out var at) && Near(at.Spot, back.Point(scene.Actors[1].Spot)) && saved.Loader.Report.Warning == null,
+            "where saved: in the saved territory a spawn goes back to its world spot, with no warning");
+
+        var mounted = new Rig();
+        mounted.Start(scene with { Actors = [scene.Actors[0], scene.Actors[1] with { Companion = new CompanionPick(CompanionKind.Mount, 12) }] });
+        mounted.Run();
+        Assertions.Check(mounted.Calls.Contains("companion setup 202 Mount 12") && Has(mounted.Loader.Report.Done, "is out") &&
+                         mounted.Calls.IndexOf("companion setup 202 Mount 12") > mounted.Calls.IndexOf("place 202"),
+            "companion: a spawn saved with one gets a companion slot and, once placed, its companion" + mounted.Log);
+    }
+
+    static void LinksOnSpawnsOnly()
+    {
+        // A file could hold links on You: none goes on 201, whatever is ticked.
+        var rig = new Rig();
+        rig.Start(Scene(new SceneLinks(Collection, Design, Profile, "AAEC", new SceneMcdf("one.mcdf", 4096))), new SceneLoadOptions(SceneParts.All));
+        rig.Run();
+        var on201 = rig.Calls.Where(call => call.Split(' ') is [_, "201", ..] or [_, _, "201", ..]).ToList();
+        Assertions.Check(on201.All(call => call.StartsWith("spawn 201 ", StringComparison.Ordinal) || call is "rename 201 Hero" or "look 201 redraw=False" || call.StartsWith("pose 201", StringComparison.Ordinal)),
+            $"201: only a clone source, its rename, its look (ticked) and its pose; no collection, design, state, profile, MCDF or placement ({string.Join(" | ", on201)})");
+        Assertions.Check(!rig.Calls.Any(call => call is "glamourer apply 201 AAEC" || call.StartsWith("assign 201", StringComparison.Ordinal) ||
+                                                 call.StartsWith("profile apply 201", StringComparison.Ordinal) || call.StartsWith("collection 201", StringComparison.Ordinal) ||
+                                                 call.StartsWith("mcdf apply 201", StringComparison.Ordinal) || call.StartsWith("glamourer design 201", StringComparison.Ordinal)),
+            "201: never a plugin write" + rig.Log);
+        Assertions.Check(rig.Calls.Contains("look 201 redraw=False"), "201: its look, when ticked, goes on without a redraw");
+        Assertions.Check(rig.Calls.Contains("glamourer design 203 D") && rig.Calls.Contains("collection 202 Duo") && rig.Calls.Contains("glamourer apply 202 AAEC") &&
+                         rig.Calls.Any(call => call.StartsWith("profile apply 202", StringComparison.Ordinal)),
+            "spawns: the collection, the state (or the design without one) and the profile go on the new spawns" + rig.Log);
+        Assertions.Check(rig.Game.Reads.Count == 1 && rig.Calls.Contains("mcdf apply 202"), "spawns: the MCDF is read once, for the spawn only");
+    }
+
+    static void WaitsHold()
+    {
+        var rig = new Rig();
+        rig.Game.Busy.Add(202);
+        rig.Start(Scene());
+        rig.RunUntil(() => rig.Loader.Stage == SceneLoadStage.Linking);
+        rig.Ticks(200);
+        Assertions.Check(rig.Loader.Stage == SceneLoadStage.Linking && !rig.Calls.Any(call => call.StartsWith("look ", StringComparison.Ordinal)),
+            "wait: a spawn redrawing holds the links' stage; no look goes on yet");
+        rig.Game.Busy.Clear();
+        var held = rig.RunUntil(() => rig.Loader.Stage != SceneLoadStage.Linking);
+        Assertions.Check(held >= SceneLoader.QuietFrames && held <= SceneLoader.QuietFrames + 1,
+            $"wait: once the redraw ends, the stage ends after {SceneLoader.QuietFrames} quiet frames ({held})");
+
+        var poses = new Rig();
+        poses.Game.Unready.Add(203);
+        poses.Start(Scene());
+        poses.RunUntil(() => poses.Loader.Stage == SceneLoadStage.Posing);
+        poses.Ticks(5);
+        Assertions.Check(poses.Loader.Stage == SceneLoadStage.Posing && poses.Calls.Contains("pose 201") && !poses.Calls.Contains("pose 203"),
+            "wait: a pose waits for its copies; the others go on meanwhile");
+        poses.Game.Unready.Clear();
+        poses.Ticks(1);
+        Assertions.Check(poses.Calls.Contains("pose 203") && poses.Loader.Stage == SceneLoadStage.Placing, "wait: the pose goes on once its copies are there");
+
+        var retry = new Rig();
+        retry.Game.Retries = 3;
+        retry.Start(Scene());
+        retry.Run();
+        Assertions.Check(retry.Calls.Count(call => call.StartsWith("pose ", StringComparison.Ordinal)) == 3 && retry.Loader.Report.Stage == SceneLoadStage.Done,
+            "wait: a pose asked to retry (a gesture open) is tried again next frame, once applied");
+
+        var spawned = new Rig();
+        spawned.Start(Scene());
+        spawned.RunUntil(() => spawned.Loader.Stage != SceneLoadStage.Spawning);
+        Assertions.Check(spawned.Spawns.Views.All(view => view.Settled) && spawned.Calls.IndexOf("place 202") > spawned.Calls.FindLastIndex(call => call.StartsWith("clear offset 202", StringComparison.Ordinal)),
+            "wait: a spawn is placed only once settled (drawn, its offset cleared)" + spawned.Log);
+    }
+
+    static void WaitCaps()
+    {
+        var rig = new Rig();
+        rig.Game.Busy.Add(203);
+        rig.Start(Scene());
+        rig.RunUntil(() => rig.Loader.Stage == SceneLoadStage.Linking);
+        var linking = rig.RunUntil(() => rig.Loader.Stage != SceneLoadStage.Linking, SceneLoader.LinkFrames + 50);
+        Assertions.Check(linking == SceneLoader.LinkFrames + 1 && Has(rig.Loader.Report.LeftOut, "Bard (object 203): the plugin links' redraws didn't end in 3600 frames"),
+            $"cap: a redraw that never ends lets the links' stage go on after {SceneLoader.LinkFrames} frames, listed ({linking})");
+        var looking = rig.RunUntil(() => rig.Loader.Stage != SceneLoadStage.Looking, SceneLoader.LookFrames + 50);
+        Assertions.Check(looking == SceneLoader.LookFrames + 1 && rig.Loader.Stage == SceneLoadStage.Posing, $"cap: the looks' wait too ({looking})");
+        rig.Run();
+        Assertions.Check(rig.Loader.Report.Stage == SceneLoadStage.Done && rig.Calls.Contains("prop Sword"), "cap: the load still ends with the rest in");
+
+        var poses = new Rig();
+        poses.Game.Unready.Add(202);
+        poses.Start(Scene());
+        poses.RunUntil(() => poses.Loader.Stage == SceneLoadStage.Posing);
+        var posing = poses.RunUntil(() => poses.Loader.Stage != SceneLoadStage.Posing, 500);
+        Assertions.Check(posing == SceneLoader.PoseFrames + 1 && !poses.Calls.Contains("pose 202") && Has(poses.Loader.Report.LeftOut, "Actor 2 (object 202): its pose wasn't applied"),
+            $"cap: a pose whose copies never come is listed after {SceneLoader.PoseFrames} frames ({posing})");
+
+        var reading = new Rig();
+        reading.Game.ReadsDone = false;
+        reading.Start(Scene());
+        reading.Run();
+        Assertions.Check(reading.Game.Reads.Single().Drops > 0 && Has(reading.Loader.Report.LeftOut, "its MCDF wasn't read in 3600 frames") && reading.Calls.Contains("look 202 redraw=True"),
+            "cap: an MCDF read that never ends is dropped after the links' cap, and the spawn takes its .chara look");
+
+        var undrawn = new Rig();
+        // The spawns never step on (their own caps draw them anyway by ~120 frames): the loader's own cap is the net.
+        undrawn.Frozen = true;
+        undrawn.Start(Scene());
+        var spawning = undrawn.RunUntil(() => undrawn.Loader.Stage != SceneLoadStage.Spawning, SceneLoader.SpawnFrames + 50);
+        Assertions.Check(spawning == SceneLoader.SpawnFrames + 1 && Has(undrawn.Loader.Report.LeftOut, "wasn't drawn in 1500 frames") && !undrawn.Calls.Any(call => call.StartsWith("place", StringComparison.Ordinal)),
+            $"cap: spawns not drawn in {SceneLoader.SpawnFrames} frames are listed and get nothing more ({spawning})");
+        undrawn.Run();
+        Assertions.Check(undrawn.Loader.Report.Stage == SceneLoadStage.Done && undrawn.Calls.Contains("pose 201") && !undrawn.Calls.Any(call => call is "pose 202" or "collection 202 Duo"),
+            "cap: You is still posed; the undrawn spawns get no link and no pose");
+        Assertions.Check(undrawn.Game.Reads.Single().Drops > 0 && !undrawn.Calls.Contains("mcdf apply 202"),
+            "cap: with no spawn left for the links, the MCDF read is dropped, its folder with it");
+
+        var gone = new Rig();
+        gone.Start(Scene());
+        gone.Ticks(1);
+        gone.Spawner.Slots.Remove(2);
+        gone.Run();
+        Assertions.Check(Has(gone.Loader.Report.LeftOut, "Actor 2 (object 202): it went before it was drawn") && !gone.Calls.Any(call => call is "place 202" or "pose 202" or "collection 202 Duo" or "mcdf apply 202") && gone.Game.Reads.Single().Drops > 0 &&
+                         gone.Calls.Contains("pose 203") && gone.Loader.Report.Stage == SceneLoadStage.Done,
+            "gone: a spawn that goes before it settles is listed and gets nothing more; the other goes on" + gone.Log);
+
+        var lingering = new Rig();
+        lingering.SpawnOld();
+        lingering.Game.Lingering.Add(202);
+        lingering.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
+        var replacing = lingering.RunUntil(() => lingering.Loader.Stage != SceneLoadStage.Replacing, 500);
+        Assertions.Check(replacing == SceneLoader.ReplaceFrames + 1 && Has(lingering.Loader.Report.LeftOut, "1 deleted spawns were still tracked"),
+            $"cap: Replace waits for the deleted spawns to leave the tracker, at most {SceneLoader.ReplaceFrames} frames ({replacing})");
+        var waited = new Rig();
+        waited.SpawnOld();
+        waited.Game.Lingering.Add(202);
+        waited.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
+        waited.Ticks(10);
+        var spawnsBefore = waited.Calls.Count(call => call.StartsWith("spawn ", StringComparison.Ordinal));
+        waited.Game.Lingering.Clear();
+        waited.Ticks(2);
+        Assertions.Check(spawnsBefore == 0 && waited.Calls.Count(call => call.StartsWith("spawn ", StringComparison.Ordinal)) == 2 && waited.Loader.Stage == SceneLoadStage.Spawning, "wait: no spawn is made while a deleted one is still tracked");
+    }
+
+    static void CancelAtEachStage()
+    {
+        foreach (var stage in new[] { SceneLoadStage.Replacing, SceneLoadStage.Spawning, SceneLoadStage.Linking, SceneLoadStage.Looking, SceneLoadStage.Posing, SceneLoadStage.Placing })
+        {
+            var rig = new Rig();
+            rig.SpawnOld();
+            if (stage == SceneLoadStage.Replacing)
+                rig.Game.Lingering.Add(202);
+            if (stage == SceneLoadStage.Linking)
+                rig.Game.ReadsDone = false;
+            rig.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
+            rig.RunUntil(() => rig.Loader.Stage == stage);
+            rig.Ticks(stage is SceneLoadStage.Placing or SceneLoadStage.Posing ? 0 : 1);
+            var at = rig.Calls.Count;
+            var spawnsThen = rig.Spawns.Count;
+            Assertions.Require(rig.Loader.Stage == stage, $"cancel: the load is at {stage} ({rig.Loader.Stage})");
+            Assertions.Check(rig.Loader.Cancel() && !rig.Loader.Running && rig.Loader.Report is { Stage: SceneLoadStage.Cancelled, Problem: "Cancelled" } report &&
+                             report.Stages[^1].Stage == stage && Has(report.LeftOut, "Cancelled: "),
+                $"cancel at {stage}: the load ends, the stage timed, the rest listed ({string.Join(" / ", rig.Loader.Report.LeftOut)})");
+            rig.Ticks(20);
+            var after = rig.Since(at);
+            Assertions.Check(after.All(call => call is "stop watching" or "mcdf drop" || call.StartsWith("clear offset", StringComparison.Ordinal) ||
+                                               call.StartsWith("draw ", StringComparison.Ordinal) || call.StartsWith("glamourer", StringComparison.Ordinal) ||
+                                               call.StartsWith("profile", StringComparison.Ordinal) || call.StartsWith("assign", StringComparison.Ordinal)) &&
+                             !after.Any(call => call.StartsWith("delete", StringComparison.Ordinal)) && rig.Spawns.Count == spawnsThen,
+                $"cancel at {stage}: no load call follows, and what is done stays (no delete)" + Detail(after));
+            Assertions.Check(!rig.Loader.Cancel(), $"cancel at {stage}: a second cancel does nothing");
+            if (stage == SceneLoadStage.Linking)
+                Assertions.Check(rig.Game.Reads.Single().Drops > 0, "cancel at Linking: the MCDF read not applied is dropped");
+        }
+    }
+
+    static void ReplaceDeletesOursOnly()
+    {
+        var rig = new Rig();
+        rig.SpawnOld();
+        rig.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
+        rig.Run();
+        var deletes = rig.Calls.Where(call => call.StartsWith("delete ", StringComparison.Ordinal)).ToList();
+        Assertions.Check(deletes.SequenceEqual(["delete 202", "delete props", "delete lights"]),
+            $"replace: only our spawn, our props and our lights are deleted; never 201 or another plugin's actor (240) ({string.Join(", ", deletes)})");
+        Assertions.Check(rig.Spawner.Slots.ContainsKey(40) && !rig.Calls.Any(call => call.Contains(" 240", StringComparison.Ordinal)), "replace: the other plugin's actor is untouched");
+
+        var keep = new Rig();
+        keep.SpawnOld();
+        keep.Start(Scene());
+        keep.Run();
+        Assertions.Check(!keep.Calls.Any(call => call.StartsWith("delete", StringComparison.Ordinal)) && keep.Spawns.Count == 3 && keep.Loader.Report.Stages[0].Stage == SceneLoadStage.Spawning,
+            "keep: nothing is deleted, the scene's spawns are added to ours");
+    }
+
+    static void TerritoryRules()
+    {
+        var rig = new Rig();
+        rig.Game.Territory = Elsewhere;
+        var refused = rig.Start(Scene(), SceneLoadOptions.Default with { WhereSaved = true });
+        Assertions.Check(refused != null && refused.Contains("territory", StringComparison.Ordinal) && !rig.Loader.Running && rig.Calls.Count == 0,
+            $"where saved: refused in another territory, before any call ({refused})");
+        Assertions.Check(rig.Start(Scene()) == null && rig.Loader.Report.Warning is { } warning && warning.Contains("133", StringComparison.Ordinal),
+            "here: another territory loads with a warning");
+        rig.Run();
+        Assertions.Check(rig.Loader.Report is { Stage: SceneLoadStage.Done, Warning: not null }, "here: the warning stays on the report");
+        var zero = new Rig();
+        zero.Game.Territory = 0;
+        Assertions.Check(zero.Start(Scene() with { Territory = 0 }, SceneLoadOptions.Default with { WhereSaved = true }) != null, "where saved: never with territory 0");
+    }
+
+    static void OrbitRemap()
+    {
+        var rig = new Rig();
+        rig.Start(Scene());
+        rig.Run();
+        Assertions.Check(rig.Calls.Contains("camera Close orbit=202") && rig.Calls.Contains("camera Wide orbit=201") && rig.Calls.Contains("camera Lost orbit=none"),
+            "orbit: a camera orbits the actor loaded for its scene id; You's goes to 201; an unknown id orbits none" + rig.Log);
+        Assertions.Check(Has(rig.Loader.Report.LeftOut, "Camera 'Lost' orbits an actor that wasn't loaded"), "orbit: one with no actor is listed");
+        Assertions.Check(rig.Calls.FindLastIndex(call => call.StartsWith("camera", StringComparison.Ordinal)) == rig.Calls.IndexOf("camera Close orbit=202") &&
+                         !rig.Calls.Any(call => call.StartsWith("select", StringComparison.Ordinal)),
+            "cameras: the scene's current camera is loaded last, so it stays current");
+        Assertions.Check(SceneLoads.Orbit(null, new Dictionary<Guid, ActorId> { [OneScene] = new(202, 1) }) == null &&
+                         SceneLoads.Orbit(OneScene, new Dictionary<Guid, ActorId> { [OneScene] = new(202, 1) }) == new ActorId(202, 1),
+            "orbit: the pure remap");
+
+        var noCurrent = new Rig();
+        var scene = Scene();
+        noCurrent.Start(scene with { Cameras = [.. scene.Cameras.Select(camera => camera with { Current = false })] });
+        noCurrent.Run();
+        Assertions.Check(noCurrent.Calls.Contains("select 0"), "cameras: with none current in the scene, the default camera is current again");
+
+        var noSpawns = new Rig();
+        noSpawns.Start(Scene(), SceneLoadOptions.Default with { Parts = SceneParts.Cameras });
+        noSpawns.Run();
+        Assertions.Check(noSpawns.Calls.Contains("camera Close orbit=none") && noSpawns.Calls.Contains("camera Wide orbit=201") && !noSpawns.Calls.Any(call => call.StartsWith("spawn", StringComparison.Ordinal)),
+            "orbit: without the actors part, a spawn's camera orbits none and You's still 201");
+    }
+
+    static void McdfFallback()
+    {
+        var right = new Rig();
+        right.Start(Scene());
+        right.Run();
+        Assertions.Check(right.Game.Reads.Single().Path == Path.Combine(Folder, "one.mcdf") && right.Calls.Contains("mcdf apply 202") && !right.Calls.Contains("look 202 redraw=True") &&
+                         Has(right.Loader.Report.Done, "its MCDF one.mcdf is on") && Has(right.Loader.Report.Done, "its look comes from its MCDF file"),
+            "mcdf: a file of the saved name and size beside the scene goes on, and its look is the MCDF's" + right.Log);
+
+        var late = new Rig();
+        late.Game.ReadsDone = false;
+        late.Start(Scene());
+        late.RunUntil(() => late.Loader.Stage == SceneLoadStage.Linking);
+        late.Ticks(100);
+        var held = late.Loader.Stage == SceneLoadStage.Linking;
+        late.Game.ReadsDone = true;
+        late.Run();
+        Assertions.Check(held && late.Calls.Contains("mcdf apply 202") && !late.Calls.Contains("look 202 redraw=True") && late.Game.Reads.Single().Drops == 0,
+            "mcdf: the links' stage waits for a read still under way and applies it once read" + late.Log);
+
+        var wrong = new Rig();
+        wrong.Game.Sizes[Path.Combine(Folder, "one.mcdf")] = 100;
+        wrong.Start(Scene());
+        wrong.Run();
+        Assertions.Check(wrong.Game.Reads.Count == 0 && wrong.Calls.Contains("look 202 redraw=True") && Has(wrong.Loader.Report.LeftOut, "is 100 bytes, not the 4096"),
+            "mcdf: another size isn't read; the spawn takes its .chara look, listed");
+
+        var missing = new Rig();
+        missing.Game.Sizes.Clear();
+        missing.Start(Scene());
+        missing.Run();
+        Assertions.Check(missing.Game.Reads.Count == 0 && missing.Calls.Contains("look 202 redraw=True") && Has(missing.Loader.Report.LeftOut, "one.mcdf isn't beside the scene file"),
+            "mcdf: a missing file: the .chara look, listed");
+
+        var unread = new Rig();
+        unread.Game.ReadProblem = "The file is damaged.";
+        unread.Start(Scene());
+        unread.Run();
+        Assertions.Check(unread.Game.Reads.Single().Drops > 0 && !unread.Calls.Contains("mcdf apply 202") && unread.Calls.Contains("look 202 redraw=True") &&
+                         Has(unread.Loader.Report.LeftOut, "couldn't be read (The file is damaged)"),
+            "mcdf: a read that fails is dropped; the .chara look, listed");
+
+        var refused = new Rig();
+        refused.Game.ApplyFails = true;
+        refused.Start(Scene());
+        refused.Run();
+        Assertions.Check(refused.Calls.Contains("mcdf apply 202") && refused.Calls.Contains("look 202 redraw=True") && Has(refused.Loader.Report.LeftOut, "didn't go on"),
+            "mcdf: one that doesn't go on: the .chara look, listed");
+
+        var noFolder = new Rig();
+        noFolder.Start(Scene(), folder: null);
+        noFolder.Run();
+        Assertions.Check(noFolder.Game.Reads.Count == 0 && Has(noFolder.Loader.Report.LeftOut, "folder isn't known"), "mcdf: no folder, no look-up");
+
+        var noLinks = new Rig();
+        noLinks.Start(Scene(), SceneLoadOptions.Default with { Parts = SceneLoadOptions.Default.Parts & ~SceneParts.Links });
+        noLinks.Run();
+        Assertions.Check(noLinks.Game.Reads.Count == 0 && noLinks.Calls.Contains("look 202 redraw=True") && !noLinks.Calls.Any(call => call.StartsWith("collection", StringComparison.Ordinal)),
+            "mcdf: without the links part nothing is read or linked; the .chara looks go on");
+    }
+
+    static void Parts()
+    {
+        var poses = new Rig();
+        poses.Start(Scene(), new SceneLoadOptions(SceneParts.Poses));
+        poses.Run();
+        Assertions.Check(poses.Calls.SequenceEqual(["pose 201", "stop watching"]) && poses.Loader.Report.Stages.Select(stage => stage.Stage).SequenceEqual([SceneLoadStage.Posing]),
+            "parts: poses alone pose You and nothing else: no spawn, rename or link" + poses.Log);
+
+        var world = new Rig();
+        world.Start(Scene(), new SceneLoadOptions(SceneParts.Props | SceneParts.Lights | SceneParts.Environment));
+        world.Run();
+        Assertions.Check(world.Calls.SequenceEqual(["prop Sword", "light Key", "environment"]) && Has(world.Loader.Report.LeftOut, "The environment: a note"),
+            "parts: props, lights and environment alone; the environment's notes are listed" + world.Log);
+
+        var folders = new Rig();
+        var scene = Scene() with { Folders = [new SceneFolder(Guid.NewGuid(), "Group", null, false, [])] };
+        folders.Start(scene, leftOut: ["From the file: a part was left out."]);
+        folders.Run();
+        Assertions.Check(folders.Loader.Report.LeftOut[0] == "From the file: a part was left out." && Has(folders.Loader.Report.LeftOut, "folder isn't loaded"),
+            "report: the file's own left-out list comes first, and the folders are listed as not loaded");
+    }
+
+    static void Exits()
+    {
+        foreach (var (what, exit) in new (string, Action<Rig>)[]
+                 {
+                     ("GPose ended", rig => rig.Game.InGPose = false),
+                     ("the zone changed", rig => rig.Game.Territory = Elsewhere),
+                     ("your GPose character changed or went", rig => rig.Game.You = null),
+                 })
+        {
+            var rig = new Rig();
+            rig.Game.ReadsDone = false;
+            rig.Start(Scene());
+            rig.RunUntil(() => rig.Loader.Stage == SceneLoadStage.Linking);
+            exit(rig);
+            var at = rig.Calls.Count;
+            rig.Loader.Tick();
+            Assertions.Check(rig.Loader.Report is { Stage: SceneLoadStage.Stopped } report && report.Problem == $"Stopped: {what}" && Has(report.LeftOut, $"Stopped: {what}: ") &&
+                             rig.Since(at).All(call => call is "stop watching" or "mcdf drop") && rig.Game.Reads.Single().Drops > 0,
+                $"exit: {what} stops the load with no game call; the MCDF read is dropped, the rest listed ({rig.Loader.Report.Problem})");
+        }
+        var unload = new Rig();
+        unload.Start(Scene());
+        unload.Ticks(3);
+        unload.Loader.Stop("the plugin unloaded");
+        Assertions.Check(unload.Loader.Report.Stage == SceneLoadStage.Stopped && !unload.Loader.Running, "exit: the unload stops it");
+        var idle = new Rig();
+        idle.Loader.Stop("nothing");
+        Assertions.Check(idle.Loader.Report.Stage == SceneLoadStage.Idle && idle.Calls.Count == 0, "exit: a stop with no load does nothing");
+
+        var throws = new Rig();
+        throws.Game.ThrowOnProp = true;
+        throws.Start(Scene());
+        throws.Run();
+        Assertions.Check(throws.Loader.Report is { Stage: SceneLoadStage.Stopped } thrown && thrown.Problem!.Contains("a step failed", StringComparison.Ordinal),
+            "exit: a step that throws stops the load, said why");
+    }
+
+    static void Refusals()
+    {
+        var rig = new Rig();
+        Assertions.Check(rig.Loader.Start(new SceneRead(null, [], "Bad file."), Folder, SceneLoadOptions.Default) == "Bad file.", "refused: no scene");
+        rig.Game.InGPose = false;
+        Assertions.Check(rig.Start(Scene()) is { } outside && outside.Contains("GPose", StringComparison.Ordinal), "refused: outside GPose");
+        rig.Game.InGPose = true;
+        Assertions.Check(rig.Start(Scene(), new SceneLoadOptions(SceneParts.None)) != null, "refused: no part");
+        var you = rig.Game.You;
+        rig.Game.You = null;
+        Assertions.Check(rig.Start(Scene()) != null, "refused: your GPose character not drawn");
+        rig.Game.You = you!.Value with { Id = new ActorId(200, 0x1000) };
+        Assertions.Check(rig.Start(Scene()) is { } not201 && not201.Contains("201", StringComparison.Ordinal), "refused: the character isn't object 201");
+        rig.Game.You = you.Value with { Place = new ActorPlace(new Vector3(float.NaN), Vector3.Zero, 0) };
+        Assertions.Check(rig.Start(Scene()) != null, "refused: a spot that isn't finite");
+        Assertions.Check(rig.Calls.Count == 0 && !rig.Loader.Running, "refused: no call made by a refusal");
+        rig.Game.You = you;
+        Assertions.Check(rig.Start(Scene()) == null && rig.Start(Scene()) is { } twice && twice.Contains("loading already", StringComparison.Ordinal), "refused: a second load while one runs");
+    }
+
+    static void NeverBelow201()
+    {
+        var rig = new Rig();
+        rig.Spawner.FirstSlot = 0;
+        rig.Start(Scene());
+        rig.Run();
+        Assertions.Check(rig.Calls.Contains("delete 200") && !rig.Calls.Any(call => call is "place 200" or "collection 200 Duo" or "pose 200" || call.StartsWith("rename 200", StringComparison.Ordinal)) &&
+                         Has(rig.Loader.Report.LeftOut, "outside GPose's actors") && !rig.Loader.Actors.Any(actor => actor.ObjectIndex < 201),
+            "below 201: a spawn landing below 201 is deleted at once and gets nothing" + rig.Log);
+    }
+
+    static void PureRules()
+    {
+        var scene = Scene();
+        var (frame, warning, problem) = SceneLoads.Frame(scene, false, SavedIn, new SceneOrigin(YouAt, YourYaw));
+        Assertions.Check(frame == Here() && warning == null && problem == null, "frame: here, same territory, no warning");
+        var nan = new SceneOrigin(new Vector3(float.NaN), 0);
+        var savedFrame = SceneLoads.Frame(scene, true, SavedIn, nan);
+        Assertions.Check(savedFrame.Frame == ScenePlacement.OutOf(SavedOrigin) && savedFrame.Problem == null, "frame: where saved ignores your spot");
+        var notFinite = SceneLoads.Frame(scene, false, SavedIn, nan);
+        Assertions.Check(notFinite.Frame == null && notFinite.Problem != null, "frame: here refuses a spot not finite");
+        var savedElsewhere = SceneLoads.Frame(scene, true, Elsewhere, new SceneOrigin(YouAt, 0));
+        var hereElsewhere = SceneLoads.Frame(scene, false, Elsewhere, new SceneOrigin(YouAt, 0));
+        Assertions.Check(savedElsewhere.Frame == null && savedElsewhere.Problem != null && hereElsewhere.Frame != null && hereElsewhere.Warning != null && hereElsewhere.Problem == null,
+            "frame: another territory refuses where saved and warns here");
+        var mcdf = new SceneMcdf("a.mcdf", 10);
+        var found = SceneLoads.McdfPath(Folder, mcdf, _ => 10);
+        Assertions.Check(found.Path == Path.Combine(Folder, "a.mcdf") && found.Problem == null && SceneLoads.McdfPath(Folder, mcdf, _ => 11).Path == null &&
+                         SceneLoads.McdfPath(Folder, mcdf, _ => null).Path == null && SceneLoads.McdfPath("", mcdf, _ => 10).Path == null,
+            "mcdf path: found only beside the scene with the saved size");
+        Assertions.Check(SceneLoads.Fallback("Actor 3") && SceneLoads.Fallback("Actor 12") && !SceneLoads.Fallback("Actor") && !SceneLoads.Fallback("Actor X") &&
+                         !SceneLoads.Fallback("Actor -1") && !SceneLoads.Fallback("actor 3") && !SceneLoads.Fallback("Hero") && !SceneLoads.Fallback("Actor 3 "),
+            "names: only \"Actor N\" is the fallback");
+        Assertions.Check(SceneLoadOptions.Default.Takes(SceneParts.Actors) && !SceneLoadOptions.Default.Takes(SceneParts.YourLook) && !SceneLoadOptions.Default.Replace &&
+                         !SceneLoadOptions.Default.WhereSaved && new SceneLoadOptions(SceneParts.All).Takes(SceneParts.Looks | SceneParts.Poses),
+            "options: the default takes all but your look, keeps, here");
+    }
+
+    private static string Detail(IEnumerable<string> calls) => $" ({string.Join(" | ", calls)})";
+
+    /// <summary>The loader over the real spawns and the fakes, every call in one list; each tick steps the spawns first, as the session's tick does.</summary>
+    private sealed class Rig
+    {
+        public readonly List<string> Calls = [];
+        public readonly SpawnGame Spawner;
+        public readonly LoadGame Game;
+        public readonly ActorSpawns Spawns;
+        public readonly SceneLoader Loader;
+        public bool Frozen;
+
+        public Rig()
+        {
+            Spawner = new SpawnGame(Calls);
+            Game = new LoadGame(Calls, Spawner);
+            Spawns = new ActorSpawns(Spawner, new Collections(Calls), new Looks(Calls), new Profiles(Calls), new SpawnAssignments(null));
+            Loader = new SceneLoader(Game, Spawns);
+            Game.Sizes[Path.Combine(Folder, "one.mcdf")] = 4096;
+        }
+
+        public string? Start(SceneRecord scene, SceneLoadOptions? options = null, string? folder = Folder, IReadOnlyList<string>? leftOut = null) =>
+            Loader.Start(new SceneRead(scene, leftOut ?? [], null), folder, options ?? SceneLoadOptions.Default);
+
+        /// <summary>An older spawn of ours (object 202), settled, with no call logged; another plugin's actor at 240.</summary>
+        public void SpawnOld()
+        {
+            Spawns.Clone(201, false, false);
+            Ticks(30);
+            Calls.Clear();
+        }
+
+        public void Tick()
+        {
+            if (!Frozen)
+                Spawns.Step();
+            Loader.Tick();
+        }
+
+        public void Ticks(int count)
+        {
+            for (var i = 0; i < count; i++)
+                Tick();
+        }
+
+        /// <summary>Ticks until <paramref name="done"/>; how many.</summary>
+        public int RunUntil(Func<bool> done, int max = 20000)
+        {
+            var ticks = 0;
+            while (!done() && ticks < max)
+            {
+                Tick();
+                ticks++;
+            }
+            return ticks;
+        }
+
+        public int Run() => RunUntil(() => !Loader.Running);
+
+        public string[] Since(int count) => [.. Calls.Skip(count)];
+
+        public string Log => Detail(Calls);
+    }
+
+    /// <summary>Your copy at 201 ("Player One"), another plugin's actor at 240; slots from <see cref="FirstSlot"/> (object 200 + slot), ready and drawn at once.</summary>
+    private sealed class SpawnGame(List<string> calls) : ISpawnGame
+    {
+        public readonly Dictionary<uint, nint> Slots = new() { [40] = 0x9400 };
+        private readonly HashSet<nint> drawn = [];
+        public bool InGPose { get; set; } = true;
+        public string? GuardProblem { get; set; }
+        public string? PlayerName => "Player One";
+        public uint FirstSlot = 2;
+
+        public SpawnSource? Source(int objectIndex) => objectIndex switch
+        {
+            201 => new SpawnSource("Player One", false),
+            240 => new SpawnSource("Brio One", false),
+            _ => Slots.ContainsKey((uint)(objectIndex - 200)) ? new SpawnSource("Spawn", false) : null,
+        };
+
+        public bool NameTaken(string name) => name is "Player One" or "Brio One";
+
+        public (WorldActor? Actor, string? Problem) WorldSource(int objectIndex, nint address) => (null, WorldSources.Empty(objectIndex));
+
+        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition,
+            nint worldAddress = 0)
+        {
+            calls.Add($"spawn {sourceIndex} {name}");
+            var slot = FirstSlot;
+            // Slot 1 is object 201, your copy's: never handed out.
+            while (Slots.ContainsKey(slot) || slot == 1)
+                slot++;
+            Slots[slot] = 0x1000 + (nint)slot * 0x10;
+            return (new SpawnedActor(slot, (ushort)(200 + slot), Slots[slot]), null);
+        }
+
+        public bool Exists(SpawnedActor actor) => Slots.TryGetValue(actor.Slot, out var address) && address == actor.Address;
+
+        public bool ReadyToDraw(SpawnedActor actor) => Exists(actor);
+
+        public void Draw(SpawnedActor actor)
+        {
+            calls.Add($"draw {actor.ObjectIndex}");
+            drawn.Add(actor.Address);
+        }
+
+        public bool IsDrawn(SpawnedActor actor) => Exists(actor) && drawn.Contains(actor.Address);
+
+        public nint DrawObjectOf(SpawnedActor actor) => IsDrawn(actor) ? actor.Address + 0x100000 : 0;
+
+        public bool DrawCompanion(SpawnedActor actor) => true;
+
+        public CompanionsOut CompanionsOf(SpawnedActor actor) => default;
+
+        public bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id)
+        {
+            calls.Add($"companion setup {actor.ObjectIndex} {kind} {id}");
+            return true;
+        }
+
+        public bool CompanionReadyToDraw(SpawnedActor actor) => true;
+
+        public bool CompanionDrawn(SpawnedActor actor) => false;
+
+        public void EnableCompanionDraw(SpawnedActor actor) => calls.Add($"companion draw {actor.ObjectIndex}");
+
+        public void ClearDrawOffset(SpawnedActor actor) => calls.Add($"clear offset {actor.ObjectIndex}");
+
+        public void Delete(SpawnedActor actor)
+        {
+            calls.Add($"delete {actor.ObjectIndex}");
+            if (Exists(actor))
+                Slots.Remove(actor.Slot);
+        }
+
+        public void SpawnsLive(bool live)
+        {
+        }
+    }
+
+    /// <summary>Penumbra: each spawn its own parent; your copy on its own collection, the rest on Default.</summary>
+    private sealed class Collections(List<string> calls) : ISpawnCollections
+    {
+        private readonly Dictionary<int, CollectionInfo> assigned = new() { [201] = new CollectionInfo(false, UsersId, "X") };
+
+        public bool Available { get; set; } = true;
+
+        public int ParentOf(int objectIndex) => objectIndex == 201 ? 0 : objectIndex;
+
+        public CollectionInfo? Current(int objectIndex) => assigned.TryGetValue(objectIndex, out var own) ? own : new CollectionInfo(false, DefaultId, "Default");
+
+        public AssignOutcome Assign(int objectIndex, Guid? collection, bool allowCreate, bool allowDelete)
+        {
+            calls.Add($"assign {objectIndex}");
+            if (collection is { } id)
+                assigned[objectIndex] = new CollectionInfo(true, id, "Assigned");
+            else
+                assigned.Remove(objectIndex);
+            return new AssignOutcome(AssignStatus.Applied);
+        }
+    }
+
+    private sealed class Looks(List<string> calls) : ISpawnLooks
+    {
+        public bool Available { get; set; } = true;
+
+        public (LinkOutcome Outcome, string? State) Read(int objectIndex)
+        {
+            calls.Add($"glamourer read {objectIndex}");
+            return (new LinkOutcome(LinkStatus.Nothing), null);
+        }
+
+        public LinkOutcome Apply(int objectIndex, string state)
+        {
+            calls.Add($"glamourer apply {objectIndex} {state}");
+            return new LinkOutcome(LinkStatus.Done);
+        }
+
+        public LinkOutcome ApplyDesign(int objectIndex, Guid design)
+        {
+            calls.Add($"glamourer design {objectIndex} {(design == Design.Id ? "D" : "?")}");
+            return new LinkOutcome(LinkStatus.Done);
+        }
+
+        public LinkOutcome Forget(string name)
+        {
+            calls.Add($"glamourer forget {name}");
+            return new LinkOutcome(LinkStatus.Done);
+        }
+    }
+
+    private sealed class Profiles(List<string> calls) : ISpawnProfiles
+    {
+        public bool Available { get; set; } = true;
+
+        public (LinkOutcome Outcome, string? Profile) Read(int objectIndex)
+        {
+            calls.Add($"profile read object {objectIndex}");
+            return (new LinkOutcome(LinkStatus.Nothing), null);
+        }
+
+        public (LinkOutcome Outcome, string? Profile) ReadProfile(Guid profile)
+        {
+            calls.Add("profile read");
+            return (new LinkOutcome(LinkStatus.Done), "{}");
+        }
+
+        public (LinkOutcome Outcome, Guid? Temporary) Apply(int objectIndex, string profile)
+        {
+            calls.Add($"profile apply {objectIndex}");
+            return (new LinkOutcome(LinkStatus.Done), Guid.NewGuid());
+        }
+
+        public LinkOutcome Remove(Guid temporary)
+        {
+            calls.Add("profile remove");
+            return new LinkOutcome(LinkStatus.Done);
+        }
+
+        public LinkOutcome Clear(int objectIndex)
+        {
+            calls.Add($"profile clear {objectIndex}");
+            return new LinkOutcome(LinkStatus.Nothing);
+        }
+    }
+
+    /// <summary>The loader's own game calls, logged: redraws held by <see cref="Busy"/>, pose copies by <see cref="Unready"/>, deleted spawns kept tracked by <see cref="Lingering"/>.</summary>
+    private sealed class LoadGame(List<string> calls, SpawnGame spawner) : ISceneLoadGame
+    {
+        public readonly HashSet<int> Busy = [], Unready = [], Lingering = [];
+        public readonly Dictionary<string, long> Sizes = new(StringComparer.OrdinalIgnoreCase);
+        public readonly List<FileRead> Reads = [];
+        public readonly Dictionary<int, (Vector3 Spot, float Yaw)> Placed = [];
+        public readonly Dictionary<int, ActorTransform?> Models = [];
+        public bool ReadsDone = true, ApplyFails, ThrowOnProp;
+        public string? ReadProblem;
+        public int Retries;
+        private int cameras;
+
+        public bool InGPose { get; set; } = true;
+
+        public uint Territory { get; set; } = SavedIn;
+
+        public (ActorId Id, ActorPlace Place, ModelPose? Model)? You { get; set; } = (YouId, new ActorPlace(YouAt, Vector3.Zero, YourYaw), null);
+
+        public bool Tracked(ActorId actor) => actor == YouId || Lingering.Contains(actor.ObjectIndex) ||
+                                              spawner.Slots.TryGetValue((uint)(actor.ObjectIndex - 200), out var address) && address == actor.Address;
+
+        public bool Redrawing(ActorId actor) => Busy.Contains(actor.ObjectIndex);
+
+        public int DeleteProps()
+        {
+            calls.Add("delete props");
+            return 2;
+        }
+
+        public int DeleteLights()
+        {
+            calls.Add("delete lights");
+            return 1;
+        }
+
+        public string? Place(ActorId spawn, Vector3 spot, float yaw)
+        {
+            calls.Add($"place {spawn.ObjectIndex}");
+            Placed[spawn.ObjectIndex] = (spot, yaw);
+            return null;
+        }
+
+        public void Rename(ActorId actor, string name) => calls.Add($"rename {actor.ObjectIndex} {name}");
+
+        public string? SetCollection(ActorId spawn, PartnerLink collection)
+        {
+            calls.Add($"collection {spawn.ObjectIndex} {collection.Name}");
+            return null;
+        }
+
+        public long? FileSize(string path) => Sizes.TryGetValue(path, out var size) ? size : null;
+
+        public ISceneFileRead ReadMcdf(string path)
+        {
+            calls.Add($"read {Path.GetFileName(path)}");
+            var read = new FileRead(calls, path, this);
+            Reads.Add(read);
+            return read;
+        }
+
+        public string? ApplyLook(ActorId actor, CharaFile look, bool redraw)
+        {
+            calls.Add($"look {actor.ObjectIndex} redraw={redraw}");
+            return null;
+        }
+
+        public bool PoseReady(ActorId actor) => !Unready.Contains(actor.ObjectIndex);
+
+        public (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model)
+        {
+            if (Retries > 0)
+            {
+                Retries--;
+                return (true, null);
+            }
+            calls.Add($"pose {actor.ObjectIndex}");
+            Models[actor.ObjectIndex] = model;
+            return (false, null);
+        }
+
+        public string? SetHidden(ActorId actor, bool hidden)
+        {
+            calls.Add($"hidden {actor.ObjectIndex} {hidden}");
+            return null;
+        }
+
+        public void StopWatching() => calls.Add("stop watching");
+
+        public string? AddProp(PropRecord prop)
+        {
+            if (ThrowOnProp)
+                throw new InvalidOperationException("prop");
+            calls.Add($"prop {prop.Label}");
+            return null;
+        }
+
+        public string? AddLight(LightRecord light)
+        {
+            calls.Add($"light {light.Name}");
+            return null;
+        }
+
+        public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)
+        {
+            calls.Add($"camera {camera.Name} orbit={orbit?.ObjectIndex.ToString() ?? "none"}");
+            return (++cameras, null);
+        }
+
+        public string? SelectCamera(int camera)
+        {
+            calls.Add($"select {camera}");
+            return null;
+        }
+
+        public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment)
+        {
+            calls.Add("environment");
+            return new EnvironmentApplied(WorldParts.Weather, ["a note"]);
+        }
+    }
+
+    /// <summary>An MCDF read: done and failing as the game fake says when made.</summary>
+    private sealed class FileRead(List<string> calls, string path, LoadGame game) : ISceneFileRead
+    {
+        public readonly string Path = path;
+        public int Drops;
+
+        public bool Done => game.ReadsDone;
+
+        public string? Problem => game.ReadProblem;
+
+        public (bool Applied, string? Problem) Apply(ActorId spawn)
+        {
+            calls.Add($"mcdf apply {spawn.ObjectIndex}");
+            return game.ApplyFails ? (false, "Penumbra refused it.") : (true, null);
+        }
+
+        public void Drop()
+        {
+            Drops++;
+            calls.Add("mcdf drop");
+        }
+    }
+}

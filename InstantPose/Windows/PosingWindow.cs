@@ -196,6 +196,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The World tab's Save scene; null until the posing core starts.</summary>
     public SceneSaver? Scene { get; set; }
 
+    /// <summary>The scene loader (P8.3a; its window is P8.3b); null until the posing core starts.</summary>
+    public SceneLoading? SceneLoad { get; set; }
+
     /// <summary>The reference images, which the World tab opens; null until the posing core starts.</summary>
     public ReferenceImageWindows? References { get; set; }
 

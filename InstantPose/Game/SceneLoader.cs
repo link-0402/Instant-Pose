@@ -1,0 +1,831 @@
+using System.Globalization;
+using System.Numerics;
+using InstantPose.Posing;
+
+namespace InstantPose.Game;
+
+/// <summary>The parts of a scene a load takes (p8-map row 167): each checkbox of the load window (P8.3b).</summary>
+[Flags]
+internal enum SceneParts
+{
+    None = 0,
+
+    /// <summary>The scene's spawns, spawned again, placed, with their companion and hidden state.</summary>
+    Actors = 1,
+
+    /// <summary>The spawns' looks (their <c>.chara</c>).</summary>
+    Looks = 2,
+
+    /// <summary>Your GPose character's look (201's <c>.chara</c>, memory only): off unless ticked (decision 2).</summary>
+    YourLook = 4,
+
+    /// <summary>The spawns' plugin links: collection, Glamourer state or design, Customize+ profile and MCDF file.</summary>
+    Links = 8,
+
+    /// <summary>Every actor's pose and model transform, You's too.</summary>
+    Poses = 16,
+
+    Props = 32,
+    Lights = 64,
+    Cameras = 128,
+    Environment = 256,
+
+    All = Actors | Looks | YourLook | Links | Poses | Props | Lights | Cameras | Environment,
+}
+
+/// <summary>
+/// How a scene is loaded (p8-map rows 167, 169 and 170): the parts taken; Keep adds to what is there, <paramref name="Replace"/> first deletes
+/// Instant Pose's spawns, props and lights; "Here" places the scene by your GPose character now, <paramref name="WhereSaved"/> where it was
+/// saved, only in the territory it was saved in.
+/// </summary>
+internal sealed record SceneLoadOptions(SceneParts Parts, bool Replace = false, bool WhereSaved = false)
+{
+    /// <summary>Everything but your look, kept, here (decision 2: your look only if ticked).</summary>
+    public static readonly SceneLoadOptions Default = new(SceneParts.All & ~SceneParts.YourLook);
+
+    public bool Takes(SceneParts part) => (Parts & part) == part;
+}
+
+internal enum SceneLoadStage
+{
+    Idle,
+    Replacing,
+    Spawning,
+    Linking,
+    Looking,
+    Posing,
+    Placing,
+    Done,
+    Cancelled,
+    Stopped,
+}
+
+/// <summary>A stage a load went through, and the frames it took.</summary>
+internal sealed record SceneStageTime(SceneLoadStage Stage, int Frames);
+
+/// <summary>
+/// What a load did and didn't (each a sentence): the stage it is at or ended in, what was done, what was left out and why (the file's own
+/// <see cref="SceneRead.LeftOut"/> first), the stages with their frames, a warning (another territory), and why it was stopped or refused.
+/// </summary>
+internal sealed record SceneLoadReport(SceneLoadStage Stage, IReadOnlyList<string> Done, IReadOnlyList<string> LeftOut, IReadOnlyList<SceneStageTime> Stages,
+    string? Warning, string? Problem);
+
+/// <summary>An MCDF file being read and extracted off the framework thread for a scene's spawn.</summary>
+internal interface ISceneFileRead
+{
+    /// <summary>Whether the read ended, read or not.</summary>
+    bool Done { get; }
+
+    /// <summary>Why the file couldn't be read, once done; null when it was.</summary>
+    string? Problem { get; }
+
+    /// <summary>Puts the file read on our spawn, which takes its folder whatever happens; whether it went on, and why not or what was left out.</summary>
+    (bool Applied, string? Problem) Apply(ActorId spawn);
+
+    /// <summary>The read isn't wanted: its folder goes now, or as soon as the read ends. Safe to call more than once and after an apply.</summary>
+    void Drop();
+}
+
+/// <summary>
+/// The game and the services a scene load drives besides <see cref="ActorSpawns"/> (the adapter's: <c>SceneLoading</c>). Every call names an
+/// actor by index and address and is checked again against them. Framework thread only.
+/// </summary>
+internal interface ISceneLoadGame
+{
+    bool InGPose { get; }
+
+    uint Territory { get; }
+
+    /// <summary>Your GPose character (object 201) now: its identity, where it is drawn and its model transform edit; null when it isn't tracked or drawn.</summary>
+    (ActorId Id, ActorPlace Place, ModelPose? Model)? You { get; }
+
+    /// <summary>Whether the actor is still tracked at its index with its address.</summary>
+    bool Tracked(ActorId actor);
+
+    /// <summary>Whether the actor is being redrawn, waits for Penumbra's redraw (a collection or MCDF change) or for a <c>.chara</c>'s colours, or has no draw object.</summary>
+    bool Redrawing(ActorId actor);
+
+    /// <summary>Destroys every prop Instant Pose placed; how many.</summary>
+    int DeleteProps();
+
+    /// <summary>Destroys every light Instant Pose made (the camera lights left as they are); how many.</summary>
+    int DeleteLights();
+
+    /// <summary>Puts our spawn at the grounded spot, facing <paramref name="yaw"/>. Why not, or null.</summary>
+    string? Place(ActorId spawn, Vector3 spot, float yaw);
+
+    /// <summary>The actor list's name for the actor, for this GPose session.</summary>
+    void Rename(ActorId actor, string name);
+
+    /// <summary>Penumbra's collection on our spawn (its own "Pose N" assignment), redrawn once Penumbra has it. Why not, or null.</summary>
+    string? SetCollection(ActorId spawn, PartnerLink collection);
+
+    /// <summary>The file's size in bytes, or null when it isn't there.</summary>
+    long? FileSize(string path);
+
+    /// <summary>Starts reading and extracting the MCDF file off the framework thread.</summary>
+    ISceneFileRead ReadMcdf(string path);
+
+    /// <summary>The look on the actor (memory, put back by the looks' exit); <paramref name="redraw"/> redraws so every part goes into the override table. Why not, or null.</summary>
+    string? ApplyLook(ActorId actor, CharaFile look, bool redraw);
+
+    /// <summary>Watches the actor's partials; whether each has its copy from the writer's latest frame.</summary>
+    bool PoseReady(ActorId actor);
+
+    /// <summary>
+    /// The pose's bones and the model transform's value (world) on the actor, as one undo step. Retry: not now (a gesture under way, a copy
+    /// missed), try next frame; else why not, or null.
+    /// </summary>
+    (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model);
+
+    string? SetHidden(ActorId actor, bool hidden);
+
+    /// <summary>Takes off every watch <see cref="PoseReady"/> put on.</summary>
+    void StopWatching();
+
+    /// <summary>A new prop with the record's model, stains, label, transform (world) and hidden state. Why not, or null.</summary>
+    string? AddProp(PropRecord prop);
+
+    /// <summary>A new light with the record's values (world), on or off. Why not, or null.</summary>
+    string? AddLight(LightRecord light);
+
+    /// <summary>A new camera from the record (world), orbiting <paramref name="orbit"/>, made current: its id, or null with why.</summary>
+    (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit);
+
+    /// <summary>Makes the camera current (0, the default camera). Why not, or null.</summary>
+    string? SelectCamera(int camera);
+
+    EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment);
+}
+
+/// <summary>The pure rules of a scene load: the frame by the territory rule, the MCDF beside the scene file, the orbit remap, "Actor N" names. No game access.</summary>
+internal static class SceneLoads
+{
+    /// <summary>
+    /// The frame a load places by (decision 4): "Where saved" puts the scene's world values back, only in the territory it was saved in
+    /// (<see cref="ScenePlacement.WhereSavedAllowed"/>), else it is refused; "Here" places it by <paramref name="here"/> (your character's
+    /// grounded spot and yaw now) and warns when the territory isn't the scene's.
+    /// </summary>
+    public static (SceneFrame? Frame, string? Warning, string? Problem) Frame(SceneRecord scene, bool whereSaved, uint territoryNow, SceneOrigin here)
+    {
+        var same = ScenePlacement.WhereSavedAllowed(scene, territoryNow);
+        if (whereSaved)
+            return same
+                ? (ScenePlacement.OutOf(scene.Origin), null, null)
+                : (null, null, $"\"Where saved\" works only in the territory the scene was saved in ({scene.Territory}); this is {territoryNow}. Load it here instead.");
+        if (!here.IsValid)
+            return (null, null, "Your GPose character's spot isn't finite, so the scene can't be placed by it.");
+        var warning = same ? null
+            : $"The scene was saved in territory {scene.Territory} and this is {territoryNow}: it is placed by your GPose character, and the ground here may be higher or lower.";
+        return (ScenePlacement.OutOf(here), warning, null);
+    }
+
+    /// <summary>
+    /// Where the scene's MCDF is: a file of its name and size beside the scene file (decision 9: a scene keeps no path), or null with why not,
+    /// so the spawn takes its <c>.chara</c> look instead.
+    /// </summary>
+    public static (string? Path, string? Problem) McdfPath(string? sceneFolder, SceneMcdf mcdf, Func<string, long?> size)
+    {
+        if (string.IsNullOrEmpty(sceneFolder))
+            return (null, $"the scene's folder isn't known, so {mcdf.Name} can't be looked for");
+        var path = Path.Combine(sceneFolder, mcdf.Name);
+        return size(path) switch
+        {
+            null => (null, $"{mcdf.Name} isn't beside the scene file"),
+            var found when found != mcdf.Size => (null, $"{mcdf.Name} beside the scene file is {found} bytes, not the {mcdf.Size} the scene saved"),
+            _ => (path, null),
+        };
+    }
+
+    /// <summary>The live actor a camera orbits, by the scene actor's id; null when it orbits none or that actor wasn't loaded.</summary>
+    public static ActorId? Orbit(Guid? orbit, IReadOnlyDictionary<Guid, ActorId> live) => orbit is { } id && live.TryGetValue(id, out var actor) ? actor : null;
+
+    /// <summary>Whether the saved name is the "Actor N" a file holds for an actor without a rename (<see cref="SceneNames.Fallback"/>): no rename to give back.</summary>
+    public static bool Fallback(string name) =>
+        name.StartsWith("Actor ", StringComparison.Ordinal) && int.TryParse(name.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out _);
+}
+
+/// <summary>
+/// A scene loaded into the live GPose session (p8-map row P8.3a, section 4's load order, decisions 2, 3, 4 and 9), one stage at a time on the
+/// framework thread, each waiting on what the game shows rather than a fixed tick count (Brio's load ends after 250 ticks whatever happened),
+/// each wait capped, a part not ready by its cap listed and the load going on:
+/// <list type="number">
+/// <item>Replacing (Replace only): every spawn of ours (<see cref="ActorSpawns.DeleteAll"/>), prop and light Instant Pose made is deleted, and
+/// nothing else; then the old spawns are waited for to leave the tracker (<see cref="ReplaceFrames"/>), as the next spawns take their slots.</item>
+/// <item>Spawning: each saved spawn a clone of your GPose character with no plugin look of yours (<c>copyLook</c> off), a companion slot when it
+/// had a companion; once settled (<see cref="SpawnFrames"/>) it is placed at its spot and yaw in the frame, given its companion and its name.</item>
+/// <item>Linking: on each settled spawn, its collection (its own "Pose N" assignment), its Glamourer state (which wins over its design: both
+/// were saved, the state holds the design), else its design, its profile (a temporary one), then its MCDF file once read, found beside the
+/// scene file by name and size (else its <c>.chara</c> look is used, listed); then the redraws are waited for, quiet for
+/// <see cref="QuietFrames"/> frames (<see cref="LinkFrames"/>).</item>
+/// <item>Looking: each spawn's look (not one whose MCDF went on) with a redraw, and your character's when ticked, then quiet again
+/// (<see cref="LookFrames"/>).</item>
+/// <item>Posing, once everything is drawn: each actor's pose and model transform (in the frame) as one undo step once its pose copies are
+/// there (<see cref="PoseFrames"/>), and its hidden state.</item>
+/// <item>Placing: props, lights, cameras (an orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the
+/// environment.</item>
+/// </list>
+/// Safety: nothing below object 201 is named; your character (201) gets its pose, model transform and, if ticked, its look, never a plugin
+/// call or a placement; plugin calls go only to the spawns this load made, Penumbra only through their own assignments. A cancel leaves what is
+/// done in place and lists the rest; every exit (GPose's end, your character changing, a zone change, the unload) stops the load with no game
+/// call, and an MCDF read not applied is dropped with its folder. No game access: the offline tests compile this file. Framework thread only.
+/// </summary>
+internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
+{
+    /// <summary>Frames Replace waits for the deleted spawns to leave the tracker.</summary>
+    public const int ReplaceFrames = ActorSpawns.DrawFrames;
+
+    /// <summary>Frames the spawns get to settle: past a spawn's longest settle, as a <c>.chara</c> spawn waits.</summary>
+    public const int SpawnFrames = CharaApplies.MaxWaitFrames;
+
+    /// <summary>Frames the links get, MCDF reads and their redraws included, before the load goes on without what isn't there.</summary>
+    public const int LinkFrames = 3600;
+
+    /// <summary>Frames the looks' redraws get.</summary>
+    public const int LookFrames = CharaApplies.MaxWaitFrames;
+
+    /// <summary>Frames the poses wait for their copies.</summary>
+    public const int PoseFrames = 60;
+
+    /// <summary>Frames in a row with no redraw under way and every spawn settled that end a wait: a redraw asked for starts within a frame or two.</summary>
+    public const int QuietFrames = ActorSpawns.RedrawFrames;
+
+    private sealed class Entry(SceneActor scene)
+    {
+        public readonly SceneActor Scene = scene;
+        public ActorId? Live;
+        public bool Settled;
+        public bool Failed;
+        public ISceneFileRead? Mcdf;
+        public bool McdfHandled;
+        public bool McdfApplied;
+        public bool Posed;
+
+        public bool Ready => Live != null && Settled && !Failed;
+
+        public string Label => Live is { } live ? $"{Scene.Name} (object {live.ObjectIndex})" : Scene.Name;
+    }
+
+    private readonly List<Entry> entries = [];
+    private readonly Dictionary<Guid, ActorId> live = [];
+    private readonly List<string> done = [];
+    private readonly List<string> left = [];
+    private readonly List<SceneStageTime> stages = [];
+    private List<ActorId> deleted = [];
+    private SceneRecord? scene;
+    private SceneLoadOptions options = SceneLoadOptions.Default;
+    private SceneFrame frame;
+    private ActorId you;
+    private uint territory;
+    private int frames;
+    private int quiet;
+    private string? warning;
+    private string? problem;
+
+    public SceneLoadStage Stage { get; private set; } = SceneLoadStage.Idle;
+
+    public bool Running => Stage is >= SceneLoadStage.Replacing and <= SceneLoadStage.Placing;
+
+    /// <summary>Frames spent in the stage under way.</summary>
+    public int StageFrames => frames;
+
+    /// <summary>The actors this load made or posed, by object index and address: 201 and its spawns.</summary>
+    public IReadOnlyList<ActorId> Actors => [.. entries.Where(entry => entry.Live != null).Select(entry => entry.Live!.Value)];
+
+    public SceneLoadReport Report => new(Stage, [.. done], [.. left], [.. stages], warning, problem);
+
+    /// <summary>
+    /// Starts loading <paramref name="read"/>'s scene, read from <paramref name="folder"/> (where its MCDF files are looked for), with
+    /// <paramref name="options"/>; the ticks do the rest. Refused while a load runs, outside GPose, without your GPose character drawn, with no
+    /// part asked for, and for "Where saved" in another territory. Why not, or null.
+    /// </summary>
+    public string? Start(SceneRead read, string? folder, SceneLoadOptions options)
+    {
+        if (Running)
+            return "A scene is loading already: cancel it first.";
+        if (read.Scene is not { } loading)
+            return read.Problem ?? "There is no scene to load.";
+        if (!game.InGPose)
+            return "Enter GPose to load a scene.";
+        if (options.Parts == SceneParts.None)
+            return "Pick at least one part of the scene to load.";
+        if (game.You is not { } yours)
+            return "Your GPose character (object 201) isn't tracked and drawn: a scene is placed by it.";
+        if (yours.Id.ObjectIndex != GPoseIndices.First)
+            return "Your GPose character isn't object 201.";
+        var here = SceneCapture.Origin(new CaptureActor(yours.Id, ActorKind.Yours, string.Empty, null, yours.Place, yours.Model, false), yours.Place);
+        var (placed, warned, refused) = SceneLoads.Frame(loading, options.WhereSaved, game.Territory, here);
+        if (placed is not { } by)
+            return refused;
+
+        Reset();
+        scene = loading;
+        this.options = options;
+        frame = by;
+        warning = warned;
+        you = yours.Id;
+        territory = game.Territory;
+        left.AddRange(read.LeftOut);
+        if (loading.Folders.Count > 0)
+            left.Add($"The scene's {loading.Folders.Count} {(loading.Folders.Count == 1 ? "folder isn't" : "folders aren't")} loaded: folders come with the Scene tab.");
+        foreach (var actor in loading.Actors)
+        {
+            var entry = new Entry(actor);
+            if (actor.You)
+            {
+                entry.Live = you;
+                entry.Settled = true;
+                live[actor.Id] = you;
+                if (options.Takes(SceneParts.Actors) && !SceneLoads.Fallback(actor.Name))
+                    game.Rename(you, actor.Name);
+            }
+            else if (!options.Takes(SceneParts.Actors))
+                continue;
+            entries.Add(entry);
+        }
+        StartReads(folder);
+        Next(SceneLoadStage.Replacing);
+        return null;
+    }
+
+    /// <summary>The MCDF files of the spawns, looked for beside the scene file and read off the framework thread from the start, so they are there by the links.</summary>
+    private void StartReads(string? folder)
+    {
+        if (!options.Takes(SceneParts.Links))
+            return;
+        // Links go on the new spawns only (decision 3): never on 201, whatever the file holds.
+        foreach (var entry in entries.Where(entry => !entry.Scene.You))
+        {
+            if (entry.Scene.Links?.Mcdf is not { } mcdf)
+                continue;
+            var (path, missing) = SceneLoads.McdfPath(folder, mcdf, game.FileSize);
+            if (path == null)
+            {
+                entry.McdfHandled = true;
+                left.Add($"{entry.Scene.Name}: its MCDF wasn't loaded ({missing}); its .chara look is used instead.");
+                continue;
+            }
+            entry.Mcdf = game.ReadMcdf(path);
+        }
+    }
+
+    /// <summary>Each framework tick, after the session's: the stage under way moves on as far as the game lets it.</summary>
+    public void Tick()
+    {
+        if (!Running)
+            return;
+        if (!game.InGPose)
+        {
+            Stop("GPose ended");
+            return;
+        }
+        if (game.You?.Id != you)
+        {
+            Stop("your GPose character changed or went");
+            return;
+        }
+        if (game.Territory != territory)
+        {
+            Stop("the zone changed");
+            return;
+        }
+        frames++;
+        try
+        {
+            switch (Stage)
+            {
+                case SceneLoadStage.Replacing:
+                    Replacing();
+                    break;
+                case SceneLoadStage.Spawning:
+                    Spawning();
+                    break;
+                case SceneLoadStage.Linking:
+                    Linking();
+                    break;
+                case SceneLoadStage.Looking:
+                    Looking();
+                    break;
+                case SceneLoadStage.Posing:
+                    Posing();
+                    break;
+                case SceneLoadStage.Placing:
+                    Placing();
+                    break;
+            }
+        }
+        catch (Exception e)
+        {
+            Stop($"a step failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    /// <summary>Cancels the load under way: what is done stays, the rest is listed. False when none runs.</summary>
+    public bool Cancel()
+    {
+        if (!Running)
+            return false;
+        End(SceneLoadStage.Cancelled, "Cancelled");
+        return true;
+    }
+
+    /// <summary>An exit (GPose's end, a zone change, the unload): the load stops with no game call, the rest listed. Nothing when none runs.</summary>
+    public void Stop(string reason)
+    {
+        if (Running)
+            End(SceneLoadStage.Stopped, $"Stopped: {reason}");
+    }
+
+    // ---- Stages ----
+
+    private void Replacing()
+    {
+        if (frames == 1)
+        {
+            deleted = [.. spawns.Views.Select(view => new ActorId(view.Actor.ObjectIndex, view.Actor.Address))];
+            var actors = spawns.DeleteAll();
+            var props = game.DeleteProps();
+            var lights = game.DeleteLights();
+            done.Add($"Replace: deleted Instant Pose's {Count(actors, "spawn")}, {Count(props, "prop")} and {Count(lights, "light")}; nothing else.");
+        }
+        if (deleted.All(actor => !game.Tracked(actor)))
+            Next(SceneLoadStage.Spawning);
+        else if (frames > ReplaceFrames)
+        {
+            left.Add($"Replace: {deleted.Count(game.Tracked)} deleted spawns were still tracked after {ReplaceFrames} frames.");
+            Next(SceneLoadStage.Spawning);
+        }
+    }
+
+    private void Spawning()
+    {
+        if (frames == 1)
+            foreach (var entry in entries.Where(entry => !entry.Scene.You))
+                Spawn(entry);
+        foreach (var entry in entries.Where(entry => !entry.Scene.You && entry.Live != null && !entry.Settled && !entry.Failed))
+        {
+            if (View(entry) is not { } view)
+            {
+                Fail(entry, "it went before it was drawn");
+                continue;
+            }
+            if (view.Settled)
+                Settle(entry);
+        }
+        var waiting = entries.Where(entry => !entry.Scene.You && entry.Live != null && !entry.Settled && !entry.Failed).ToList();
+        if (waiting.Count == 0)
+            Next(SceneLoadStage.Linking);
+        else if (frames > SpawnFrames)
+        {
+            foreach (var entry in waiting)
+                Fail(entry, $"it wasn't drawn in {SpawnFrames} frames; it stays as it is, without the rest of the scene");
+            Next(SceneLoadStage.Linking);
+        }
+    }
+
+    /// <summary>A clone of your GPose character for the saved spawn, with no plugin look of yours; a slot for its companion when it had one.</summary>
+    private void Spawn(Entry entry)
+    {
+        var (view, why) = spawns.Clone(GPoseIndices.First, entry.Scene.Companion != null, copyPosition: true, copyLook: false);
+        if (view == null)
+        {
+            entry.Failed = true;
+            left.Add($"{entry.Scene.Name} wasn't spawned: {why}");
+            return;
+        }
+        var actor = new ActorId(view.Actor.ObjectIndex, view.Actor.Address);
+        // Never below 201: a spawn there isn't one this load may touch.
+        if (!GPoseIndices.InRange(actor.ObjectIndex))
+        {
+            spawns.Delete(actor.ObjectIndex);
+            entry.Failed = true;
+            left.Add($"{entry.Scene.Name} wasn't spawned: it landed at object {actor.ObjectIndex}, outside GPose's actors.");
+            return;
+        }
+        entry.Live = actor;
+        live[entry.Scene.Id] = actor;
+        done.Add($"Spawned {entry.Scene.Name} as {view.Name} (object {actor.ObjectIndex}).");
+    }
+
+    /// <summary>The spawn has settled: placed in the frame, given its companion and its saved name.</summary>
+    private void Settle(Entry entry)
+    {
+        entry.Settled = true;
+        var actor = entry.Live!.Value;
+        if (game.Place(actor, frame.Point(entry.Scene.Spot), frame.Facing(entry.Scene.Yaw)) is { } why)
+            left.Add($"{entry.Label} wasn't placed: {why}");
+        if (entry.Scene.Companion is { } pick)
+        {
+            if (spawns.SetCompanion(actor.ObjectIndex, pick.Kind, pick.Id) is { } refused)
+                left.Add($"{entry.Label}: its {pick} wasn't set: {refused}");
+            else
+                done.Add($"{entry.Label}: its {pick} is out.");
+        }
+        if (!SceneLoads.Fallback(entry.Scene.Name))
+            game.Rename(actor, entry.Scene.Name);
+    }
+
+    private void Linking()
+    {
+        if (frames == 1)
+            foreach (var entry in Spawned().Where(entry => entry.Scene.Links != null))
+                Link(entry);
+        foreach (var entry in entries.Where(entry => entry.Mcdf != null && !entry.McdfHandled))
+        {
+            if (!entry.Ready)
+            {
+                entry.McdfHandled = true;
+                entry.Mcdf!.Drop();
+                continue;
+            }
+            if (!entry.Mcdf!.Done)
+                continue;
+            entry.McdfHandled = true;
+            var name = entry.Scene.Links!.Mcdf!.Name;
+            if (entry.Mcdf.Problem is { } unread)
+            {
+                entry.Mcdf.Drop();
+                left.Add($"{entry.Label}: its MCDF {name} couldn't be read ({unread.TrimEnd('.')}); its .chara look is used instead.");
+                continue;
+            }
+            var (applied, why) = entry.Mcdf.Apply(entry.Live!.Value);
+            entry.McdfApplied = applied;
+            if (applied)
+                done.Add($"{entry.Label}: its MCDF {name} is on{(why != null ? $" ({why.TrimEnd('.')})" : "")}.");
+            else
+                left.Add($"{entry.Label}: its MCDF {name} didn't go on ({why?.TrimEnd('.')}); its .chara look is used instead.");
+        }
+        var reading = entries.Any(entry => entry.Mcdf != null && !entry.McdfHandled);
+        if (Wait(reading, Spawned(), LinkFrames, "the plugin links' redraws"))
+        {
+            foreach (var entry in entries.Where(entry => entry.Mcdf != null && !entry.McdfHandled))
+            {
+                entry.McdfHandled = true;
+                entry.Mcdf!.Drop();
+                left.Add($"{entry.Label}: its MCDF wasn't read in {LinkFrames} frames; its .chara look is used instead.");
+            }
+            Next(SceneLoadStage.Looking);
+        }
+    }
+
+    /// <summary>
+    /// The spawn's links through <see cref="ActorSpawns"/> and the adapter's Penumbra route, each refusal listed: the collection first (its
+    /// redraw follows), then the Glamourer state or else the design, then the profile. The MCDF goes on once read.
+    /// </summary>
+    private void Link(Entry entry)
+    {
+        var links = entry.Scene.Links!;
+        var actor = entry.Live!.Value;
+        if (links.Collection is { } collection)
+            Record(entry, game.SetCollection(actor, collection), $"its collection \"{collection.Name}\"");
+        if (links.Glamourer is { } state)
+        {
+            Record(entry, spawns.ApplyState(actor.ObjectIndex, state), "its Glamourer state");
+            if (links.Design is { } skipped)
+                left.Add($"{entry.Label}: its design \"{skipped.Name}\" wasn't applied: its saved Glamourer state holds its look.");
+        }
+        else if (links.Design is { } design)
+            Record(entry, spawns.SetDesign(actor.ObjectIndex, design), $"its design \"{design.Name}\"");
+        if (links.Profile is { } profile)
+            Record(entry, spawns.SetProfile(actor.ObjectIndex, profile), $"its profile \"{profile.Name}\"");
+    }
+
+    private void Looking()
+    {
+        if (frames == 1)
+        {
+            if (options.Takes(SceneParts.YourLook) && entries.FirstOrDefault(entry => entry.Scene.You) is { Scene.Look: { } yours } self)
+                Record(self, game.ApplyLook(you, yours, false), "its look");
+            if (options.Takes(SceneParts.Looks))
+                foreach (var entry in Spawned().Where(entry => entry.Scene.Look != null))
+                {
+                    if (entry.McdfApplied)
+                    {
+                        done.Add($"{entry.Label}: its look comes from its MCDF file.");
+                        continue;
+                    }
+                    Record(entry, game.ApplyLook(entry.Live!.Value, entry.Scene.Look!, true), "its look");
+                }
+        }
+        if (Wait(false, entries.Where(entry => entry.Ready), LookFrames, "the looks' redraws"))
+            Next(SceneLoadStage.Posing);
+    }
+
+    private void Posing()
+    {
+        if (frames == 1 && options.Takes(SceneParts.Actors))
+            foreach (var entry in entries.Where(entry => entry.Ready && entry.Scene.Hidden))
+                Record(entry, game.SetHidden(entry.Live!.Value, true), "hidden");
+        foreach (var entry in Posed())
+        {
+            var actor = entry.Live!.Value;
+            if (!game.Tracked(actor))
+            {
+                Fail(entry, "it went before its pose went on");
+                continue;
+            }
+            if (!game.PoseReady(actor))
+                continue;
+            var model = entry.Scene.Model is { } saved ? frame.Model(saved).Value : (ActorTransform?)null;
+            var (retry, why) = game.ApplyPose(actor, entry.Scene.Pose, model);
+            if (retry)
+                continue;
+            entry.Posed = true;
+            Record(entry, why, entry.Scene.Pose != null && model != null ? "its pose and model transform" : entry.Scene.Pose != null ? "its pose" : "its model transform");
+        }
+        var waiting = Posed().ToList();
+        if (waiting.Count > 0 && frames <= PoseFrames)
+            return;
+        foreach (var entry in waiting)
+            left.Add($"{entry.Label}: its pose wasn't applied: its pose copies weren't there in {PoseFrames} frames, or a gesture stayed open.");
+        game.StopWatching();
+        Next(SceneLoadStage.Placing);
+    }
+
+    private void Placing()
+    {
+        var loading = scene!;
+        if (options.Takes(SceneParts.Props))
+            foreach (var entry in loading.Props)
+                Part(game.AddProp(frame.Prop(entry.Prop)), $"Prop '{entry.Prop.Label}'");
+        if (options.Takes(SceneParts.Lights))
+            foreach (var entry in loading.Lights)
+                Part(game.AddLight(frame.Light(entry.Light)), $"Light '{entry.Light.Name}'");
+        if (options.Takes(SceneParts.Cameras) && loading.Cameras.Count > 0)
+        {
+            // Each camera loaded becomes current: the scene's current one last.
+            foreach (var entry in loading.Cameras.OrderBy(entry => entry.Current))
+            {
+                var orbit = SceneLoads.Orbit(entry.Orbit, live);
+                if (entry.Orbit != null && orbit == null)
+                    left.Add($"Camera '{entry.Camera.Name}' orbits an actor that wasn't loaded: it orbits the game's target.");
+                var (_, why) = game.AddCamera(frame.Camera(entry.Camera), orbit);
+                Part(why, $"Camera '{entry.Camera.Name}'");
+            }
+            if (!loading.Cameras.Any(entry => entry.Current) && game.SelectCamera(0) is { } back)
+                left.Add($"The default camera couldn't be made current again: {back}");
+        }
+        if (options.Takes(SceneParts.Environment) && loading.Environment is { } environment)
+        {
+            var applied = game.ApplyEnvironment(environment);
+            if (applied.Applied != WorldParts.None)
+                done.Add($"The environment: {applied.Applied}.");
+            left.AddRange(applied.Notes.Select(note => $"The environment: {note}"));
+        }
+        Next(SceneLoadStage.Done);
+    }
+
+    // ---- Steps ----
+
+    /// <summary>
+    /// Whether a wait ends now: nothing <paramref name="busy"/> and none of <paramref name="actors"/> redrawing or unsettled for
+    /// <see cref="QuietFrames"/> frames in a row, or <paramref name="cap"/> frames passed (what still redraws listed).
+    /// </summary>
+    private bool Wait(bool busy, IEnumerable<Entry> actors, int cap, string what)
+    {
+        var list = actors.ToList();
+        var unsettled = list.Where(entry => !Calm(entry)).ToList();
+        quiet = busy || unsettled.Count > 0 ? 0 : quiet + 1;
+        if (quiet >= QuietFrames)
+            return true;
+        if (frames <= cap)
+            return false;
+        if (unsettled.Count > 0)
+            left.Add($"{string.Join(", ", unsettled.Select(entry => entry.Label))}: {what} didn't end in {cap} frames; the load went on.");
+        return true;
+    }
+
+    /// <summary>Whether the actor is drawn and still: no redraw under way or asked for, and a spawn settled.</summary>
+    private bool Calm(Entry entry)
+    {
+        var actor = entry.Live!.Value;
+        if (game.Redrawing(actor))
+            return false;
+        return entry.Scene.You || View(entry) is { Settled: true };
+    }
+
+    private IEnumerable<Entry> Spawned() => entries.Where(entry => !entry.Scene.You && entry.Ready);
+
+    private IEnumerable<Entry> Posed() => options.Takes(SceneParts.Poses)
+        ? entries.Where(entry => entry.Ready && !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null))
+        : [];
+
+    private SpawnView? View(Entry entry) =>
+        entry.Live is { } actor ? spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == actor.ObjectIndex && view.Actor.Address == actor.Address) : null;
+
+    private void Fail(Entry entry, string why)
+    {
+        entry.Failed = true;
+        left.Add($"{entry.Label}: {why}.");
+    }
+
+    private void Record(Entry entry, string? why, string what)
+    {
+        if (why == null)
+            done.Add($"{entry.Label}: {what} went on.");
+        else
+            left.Add($"{entry.Label}: {what} didn't go on: {why.TrimEnd('.')}.");
+    }
+
+    private void Part(string? why, string what)
+    {
+        if (why == null)
+            done.Add($"{what} is in.");
+        else
+            left.Add($"{what} wasn't loaded: {why.TrimEnd('.')}.");
+    }
+
+    /// <summary>The next stage that has something to do, the one ended timed; Done when none has.</summary>
+    private void Next(SceneLoadStage from)
+    {
+        if (Running)
+            stages.Add(new SceneStageTime(Stage, frames));
+        var next = from;
+        while (next < SceneLoadStage.Done && !Needed(next))
+            next++;
+        Stage = next;
+        frames = 0;
+        quiet = 0;
+        // Linking skipped (no spawn of its own ready for links): a read under way for a spawn that failed has nothing to go on.
+        if (next > SceneLoadStage.Linking)
+            DropReads();
+    }
+
+    /// <summary>Drops every MCDF read not applied, its folder with it.</summary>
+    private void DropReads()
+    {
+        foreach (var entry in entries.Where(entry => entry.Mcdf != null && !entry.McdfHandled))
+        {
+            entry.McdfHandled = true;
+            entry.Mcdf!.Drop();
+        }
+    }
+
+    private bool Needed(SceneLoadStage stage)
+    {
+        var loading = scene!;
+        return stage switch
+        {
+            SceneLoadStage.Replacing => options.Replace,
+            SceneLoadStage.Spawning => entries.Any(entry => !entry.Scene.You),
+            SceneLoadStage.Linking => options.Takes(SceneParts.Links) && Spawned().Any(entry => entry.Scene.Links != null),
+            SceneLoadStage.Looking => options.Takes(SceneParts.Looks) && Spawned().Any(entry => entry.Scene.Look != null) ||
+                                      options.Takes(SceneParts.YourLook) && entries.Any(entry => entry.Scene.You && entry.Scene.Look != null),
+            SceneLoadStage.Posing => Posed().Any() || options.Takes(SceneParts.Actors) && entries.Any(entry => entry.Ready && entry.Scene.Hidden),
+            SceneLoadStage.Placing => options.Takes(SceneParts.Props) && loading.Props.Count > 0 || options.Takes(SceneParts.Lights) && loading.Lights.Count > 0 ||
+                                      options.Takes(SceneParts.Cameras) && loading.Cameras.Count > 0 ||
+                                      options.Takes(SceneParts.Environment) && loading.Environment != null,
+            _ => true,
+        };
+    }
+
+    /// <summary>A cancel or a stop: the stage under way timed, what wasn't loaded listed, the MCDF reads not applied dropped, the pose watches off.</summary>
+    private void End(SceneLoadStage end, string why)
+    {
+        var at = Stage;
+        stages.Add(new SceneStageTime(at, frames));
+        Stage = end;
+        problem = why;
+        DropReads();
+        game.StopWatching();
+        for (var stage = at; stage < SceneLoadStage.Done; stage++)
+            if (Rest(stage) is { } rest)
+                left.Add($"{why}: {rest}");
+    }
+
+    /// <summary>What a stage not finished leaves undone, or null when it had nothing to do.</summary>
+    private string? Rest(SceneLoadStage stage)
+    {
+        var loading = scene!;
+        return stage switch
+        {
+            SceneLoadStage.Replacing when options.Replace => "the old spawns may not all have gone.",
+            SceneLoadStage.Spawning when entries.Any(entry => !entry.Scene.You && !entry.Settled && !entry.Failed) =>
+                "some actors weren't spawned or placed; those spawned stay.",
+            SceneLoadStage.Linking when options.Takes(SceneParts.Links) && entries.Any(entry => !entry.Scene.You && entry.Scene.Links != null && !entry.Failed) =>
+                "the spawns' plugin links and MCDF files weren't all applied.",
+            SceneLoadStage.Looking when options.Takes(SceneParts.Looks) || options.Takes(SceneParts.YourLook) => "the looks weren't all applied.",
+            SceneLoadStage.Posing when options.Takes(SceneParts.Poses) && entries.Any(entry => !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null)) =>
+                "the poses and model transforms weren't all applied.",
+            SceneLoadStage.Placing when Needed(SceneLoadStage.Placing) => "the props, lights, cameras and environment weren't loaded.",
+            _ => null,
+        };
+    }
+
+    private void Reset()
+    {
+        entries.Clear();
+        live.Clear();
+        done.Clear();
+        left.Clear();
+        stages.Clear();
+        deleted = [];
+        warning = null;
+        problem = null;
+        frames = 0;
+        quiet = 0;
+        Stage = SceneLoadStage.Idle;
+    }
+
+    private static string Count(int count, string what) => $"{count} {what}{(count == 1 ? "" : "s")}";
+}

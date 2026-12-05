@@ -46,10 +46,141 @@ internal sealed partial class BridgeTools
                 };
                 return node;
             }
+            case "load":
+                return SceneLoad(arguments);
+            case "status":
+                return OnFramework(() => SceneLoadNode(Loading().Loader));
+            case "cancel":
+                return OnFramework(() =>
+                {
+                    var loader = Loading().Loader;
+                    var node = SceneLoadNode(loader);
+                    node["cancelled"] = loader.Cancel();
+                    node["report"] = SceneLoadNode(loader);
+                    return (JsonNode)node;
+                });
+            case "restore_check":
+                return SceneRestoreCheck(arguments);
             default:
-                throw new ArgumentException($"Unknown action '{action}': capture or save.");
+                throw new ArgumentException($"Unknown action '{action}': capture, save, load, status, cancel or restore_check.");
         }
     }
+
+    private SceneLoading Loading() => window.SceneLoad ?? throw new ArgumentException("The posing core hasn't started.");
+
+    /// <summary>
+    /// load: the .ipscene under the temp folder read here, off the framework thread, then the loader started with the options; with wait (the
+    /// default) the frames are waited until it ends (at most frames, default 6000), and the report is the reply.
+    /// </summary>
+    private JsonNode SceneLoad(JsonObject arguments)
+    {
+        var path = String(arguments, "path") ?? throw new ArgumentException("Give the .ipscene file's full path, under the temp folder.");
+        if (SceneFiles.TestPathProblem(path, Path.GetTempPath()) is { } outside)
+            throw new ArgumentException(outside);
+        path = Path.GetFullPath(path);
+        var read = SceneLoading.ReadFile(path);
+        if (read.Scene == null)
+            throw new ArgumentException(read.Problem ?? "The scene can't be read.");
+        var options = SceneLoadOptionsOf(arguments);
+        OnFramework(() => Loading().Loader.Start(read, Path.GetDirectoryName(path), options) is { } refused ? throw new ArgumentException(refused) : 0);
+        var limit = Math.Clamp(Int(arguments, "frames") ?? 6000, 0, 20000);
+        var waited = 0;
+        if (arguments["wait"] is not JsonValue wait || !wait.TryGetValue<bool>(out var waits) || waits)
+            while (waited < limit && OnFramework(() => Loading().Loader.Running))
+            {
+                framework.DelayTicks(1).GetAwaiter().GetResult();
+                waited++;
+            }
+        return OnFramework(() =>
+        {
+            var node = SceneLoadNode(Loading().Loader);
+            node["path"] = path;
+            node["waited"] = waited;
+            return (JsonNode)node;
+        });
+    }
+
+    /// <summary>The options from the arguments: parts (names of <see cref="SceneParts"/>; default all but YourLook), replace, where (here or saved).</summary>
+    private static SceneLoadOptions SceneLoadOptionsOf(JsonObject arguments)
+    {
+        var parts = SceneLoadOptions.Default.Parts;
+        if (arguments["parts"] is JsonArray names)
+        {
+            parts = SceneParts.None;
+            foreach (var name in names.Select(node => node?.GetValue<string>() ?? string.Empty))
+                parts |= Enum.TryParse<SceneParts>(name, true, out var part) && Enum.IsDefined(part) && name.Length > 0 && char.IsLetter(name[0])
+                    ? part
+                    : throw new ArgumentException($"parts: unknown '{name}': {string.Join(", ", Enum.GetNames<SceneParts>().Where(n => n != nameof(SceneParts.None)))}.");
+        }
+        var replace = arguments["replace"] is JsonValue value && value.TryGetValue<bool>(out var replaces) && replaces;
+        var whereSaved = (String(arguments, "where") ?? "here") switch
+        {
+            "here" => false,
+            "saved" => true,
+            var other => throw new ArgumentException($"where: unknown '{other}': here or saved."),
+        };
+        return new SceneLoadOptions(parts, replace, whereSaved);
+    }
+
+    /// <summary>The loader's state and report: stage, running, frames in the stage, the actors it loaded, done, left out, the stages with their frames, warning, problem.</summary>
+    private static JsonObject SceneLoadNode(SceneLoader loader)
+    {
+        var report = loader.Report;
+        return new JsonObject
+        {
+            ["stage"] = report.Stage.ToString(),
+            ["running"] = loader.Running,
+            ["stageFrames"] = loader.StageFrames,
+            ["actors"] = new JsonArray([.. loader.Actors.Select(actor => (JsonNode)new JsonObject { ["index"] = actor.ObjectIndex, ["address"] = Hex(actor.Address) })]),
+            ["stages"] = new JsonArray([.. report.Stages.Select(stage => (JsonNode)new JsonObject { ["stage"] = stage.Stage.ToString(), ["frames"] = stage.Frames })]),
+            ["done"] = new JsonArray([.. report.Done.Select(item => (JsonNode)item)]),
+            ["leftOut"] = new JsonArray([.. report.LeftOut.Select(item => (JsonNode)item)]),
+            ["warning"] = report.Warning,
+            ["problem"] = report.Problem,
+        };
+    }
+
+    /// <summary>
+    /// restore_check: a load under way stopped, what a scene load puts in read, the exit path of those parts run in GPose
+    /// (<see cref="PoseSession.RestoreSceneParts"/>), frames waited (default 30), read again. Every count but the edits should be 0 after.
+    /// </summary>
+    private JsonNode SceneRestoreCheck(JsonObject arguments)
+    {
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 30, 0, 300);
+        var before = OnFramework(() =>
+        {
+            var read = SceneCounts();
+            Loading().Loader.Stop("restore_check");
+            session.RestoreSceneParts("restore_check");
+            return read;
+        });
+        if (frames > 0)
+            framework.DelayTicks(frames).GetAwaiter().GetResult();
+        return OnFramework(() => (JsonNode)new JsonObject
+        {
+            ["message"] = $"Stopped any load, ran the scene parts' exit path, then waited {frames} frames.",
+            ["before"] = before,
+            ["after"] = SceneCounts(),
+            ["loader"] = SceneLoadNode(Loading().Loader),
+        });
+    }
+
+    /// <summary>What a scene load leaves in the session, counted. Framework thread.</summary>
+    private JsonObject SceneCounts() => new()
+    {
+        ["spawns"] = session.Spawns.Count,
+        ["props"] = session.Props.Count,
+        ["lights"] = session.Lights.Count,
+        ["cameras"] = session.Cameras.Cameras.Count(camera => camera.Kind != CameraKind.Default),
+        ["modelTransforms"] = session.Transforms.Count,
+        ["pluginRecords"] = session.Links.Records.Count,
+        ["pendingRedraws"] = session.Links.PendingRedraws,
+        ["lookBaselines"] = session.Appearances.Baseline.Count,
+        ["held"] = session.Holds.Count,
+        ["charasWaiting"] = session.Charas.Pending.Count,
+        ["mcdfFolders"] = session.McdfFolders.Count,
+        ["edits201"] = EditStore.ActorEdits(session.Edits.Snapshot, GPoseIndices.First).Length,
+    };
 
     /// <summary>Watches the saved actors' partials, waits for their copies (at most <see cref="SceneSaver.CaptureFrames"/> frames), captures, and takes its watches off.</summary>
     private SceneCaptured SceneCaptureNow()
