@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using Dalamud.Plugin.Services;
 using InstantPose.Game;
 using InstantPose.Posing;
 using LinkUi;
@@ -27,10 +28,13 @@ namespace InstantPose.Windows;
 /// world light's marker imports it as the Import button does, and its gizmo writes the place and turn as the Place fields do.
 /// Presets (P6.7, <see cref="LightPresetActions"/>): the picked light saved by name into <c>LightPresets.json</c>, its place relative to the
 /// GPose target (else your GPose character), and loaded as a new light at the same place relative to the anchor now; rename and delete.
-/// A light made can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it.
+/// A light made can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it. A spot or flat light
+/// made takes a texture from Ktisis's list (P9.7, <see cref="GoboPicker"/>), shown loading or failed as the game reports it.
 /// </summary>
-internal sealed class LightPanel(Action closeOnEscape)
+internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape)
 {
+    private readonly GoboPicker gobos = new(textures, closeOnEscape);
+
     private static readonly uint[] Shapes = [(uint)LightShapeId.PointLight, (uint)LightShapeId.SpotLight, (uint)LightShapeId.FlatLight, (uint)LightShapeId.WorldLight];
     private static readonly string[] FalloffNames = ["Linear", "Quadratic", "Cubic"];
     private static readonly CsLightFlags[] LightFlagsShown = [CsLightFlags.SpecularHighlights, CsLightFlags.TimeAdjusted];
@@ -374,6 +378,9 @@ internal sealed class LightPanel(Action closeOnEscape)
         }
         ImGui.PushID(pick.Id is { } key ? $"light-{key}" : $"camera-light-{pick.Camera}");
         DrawLight(lights, shape);
+        // A camera light is GPose's own: only a light made here takes a texture.
+        if (pick.Id is { } own)
+            DrawTexture(session, own, view?.Gobo, shape);
         DrawShadows(lights);
         DrawPlace(lights, pick);
         // A camera light is GPose's own: only a light made here goes on a bone.
@@ -437,6 +444,42 @@ internal sealed class LightPanel(Action closeOnEscape)
             if (Row("Skew", "FlatLightSkewAngleDegrees. Tilts the flat light's area about its two sides, shown in degrees (stored as Brio and Ktisis store it).",
                     LightFields.FlatLightSkewAngleDegrees, lights, () => SkewSliders(ref skew)))
                 Write(lights, live with { FlatLightSkewAngleDegrees = skew }, LightFields.FlatLightSkewAngleDegrees);
+        }
+    }
+
+    /// <summary>A light made's texture: the picker and Clear, enabled for a spot or flat light, then whether the game has loaded it.</summary>
+    private void DrawTexture(PoseSession session, int id, string? gobo, uint shape)
+    {
+        var lights = session.Lights;
+        var takes = GoboPaths.Takes(shape);
+        Ui.Label("Texture", "A texture the light shines through, like a slide in a projector (Ktisis's gobos, from housing items). Spot and flat lights only.");
+        var (picked, cleared) = gobos.Draw("gobo", gobo, takes, session.GoboSheet, session.GameFileExists);
+        if (picked != null)
+            problem = lights.SetGobo(id, picked);
+        else if (cleared)
+            problem = lights.ClearGobo(id);
+        if (!takes)
+        {
+            Ui.Hint(GoboPaths.ShapeRefused);
+            return;
+        }
+        if (gobo == null || lights.ReadGobo(id) is not { } read)
+            return;
+        var name = session.GoboSheet.Name(gobo);
+        switch ((LightTextureState)read.State)
+        {
+            case LightTextureState.Loading:
+                Ui.Hint($"{name}: loading.");
+                break;
+            case LightTextureState.Failed:
+                ImGui.TextColored(Theme.Current.Palette.Warning, $"{name}: the game couldn't load it.");
+                break;
+            case LightTextureState.Loaded:
+                Ui.Hint(name);
+                break;
+            default:
+                Ui.Hint($"{name} (state {read.State}).");
+                break;
         }
     }
 

@@ -29,6 +29,25 @@ internal static class SceneCaptureScenarios
         Scenarios.Run(AtomicWrite);
         Scenarios.Run(Folders);
         Scenarios.Run(BoneLinksTaken);
+        Scenarios.Run(GobosTaken);
+    }
+
+    static void GobosTaken()
+    {
+        // Light 1 made a spot light with a texture (P9.7).
+        const string gobo = "bgcommon/hou/indoor/general/0954/texture/fun_b0_m0954_0d_i.tex";
+        var input = Input();
+        var spot = LightDefaults.For((uint)LightShapeId.SpotLight)!.Value with { Position = LightAt };
+        input = input with { Lights = [input.Lights[0] with { Read = new LightRead(spot, 0, true), Gobo = gobo }, input.Lights[1]] };
+        var captured = Capture(input, Fake());
+        Assertions.Require(captured.Scene is not null, $"gobos: the scene is captured ({captured.Problem})");
+        var scene = captured.Scene!;
+        Assertions.Check(scene.Lights[0].Light.Gobo == gobo, "gobos: a light's texture is kept in its record");
+        var bytes = SceneRecords.Write(scene, out var problem);
+        Assertions.Check(bytes != null && SceneRecords.Read(bytes) is { Scene: { } back } && back.Lights[0].Light.Gobo == gobo,
+            $"gobos: the scene with the texture is written and read back ({problem})");
+        var plain = Capture(Input(), Fake()).Scene!;
+        Assertions.Check(plain.Lights[0].Light.Gobo == null, "gobos: a light without one keeps none");
     }
 
     static void BoneLinksTaken()

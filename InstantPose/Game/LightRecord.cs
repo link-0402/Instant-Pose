@@ -10,9 +10,11 @@ namespace InstantPose.Game;
 /// turn (which Ktisis's <c>.ktlight</c> leaves out), whether it is on, and the anchor its position is relative to. The anchor maths is
 /// <see cref="CameraRecord"/>'s (Brio's light presets relative to the anchor's position, <c>Services/Models/LightDTO.cs</c>): the position
 /// relative to the GPose target or your GPose character, the turn the world's. Presets keep it in their file; P8's scene files embed the same
-/// JSON. A scene's light attached to a bone keeps its <paramref name="Link"/> (P9.5); a preset never keeps one.
+/// JSON. A scene's light attached to a bone keeps its <paramref name="Link"/> (P9.5); a preset never keeps one. A spot or flat light's texture
+/// keeps its game path as <paramref name="Gobo"/> (P9.7), in presets and scenes alike.
 /// </summary>
-internal sealed record LightRecord(string Name, LightValues Values, bool Visible = true, CameraAnchor Anchor = CameraAnchor.None, BoneLinkRecord? Link = null);
+internal sealed record LightRecord(string Name, LightValues Values, bool Visible = true, CameraAnchor Anchor = CameraAnchor.None, BoneLinkRecord? Link = null,
+    string? Gobo = null);
 
 /// <summary>
 /// <see cref="LightRecord"/>'s maths and JSON, with no file and no game: a light's values made relative to an anchor and placed back by
@@ -23,17 +25,24 @@ internal sealed record LightRecord(string Name, LightValues Values, bool Visible
 /// non-finite number, a flag bit ClientStructs doesn't name, a falloff type outside 0 to 2 or a zero turn: the same refusals
 /// <see cref="LightValues.Problem"/> makes before a write, so a record read back can always be made. The bone link is optional
 /// (<see cref="BoneLinkRecords"/>): a record without the key reads as unlinked, so older files read as before at the same version, and one
-/// whose link can't be used is refused. The offline tests compile this file.
+/// whose link can't be used is refused. The texture is optional the same way (<c>Gobo</c>, a path or null): one that isn't a path
+/// <see cref="GoboPaths"/> takes, or on a light that isn't spot or flat, is refused; whether the game has the file is asked when it is loaded.
+/// The offline tests compile this file.
 /// </summary>
 internal static class LightRecords
 {
     public const int Version = 1;
 
+    public const string GoboKey = "Gobo";
+
     public const string NoAnchor = "The preset is placed relative to an actor, and there is none now: no GPose target and no GPose character.";
 
-    /// <summary>The record of a light with <paramref name="values"/>, its position made relative to <paramref name="anchor"/>'s spot (none: kept as the world's).</summary>
-    public static LightRecord From(string name, LightValues values, bool visible, CameraAnchor anchor, Vector3 spot) =>
-        new(name, values with { Position = values.Position - At(anchor, spot) }, visible, anchor);
+    /// <summary>
+    /// The record of a light with <paramref name="values"/> and the texture <paramref name="gobo"/>, its position made relative to
+    /// <paramref name="anchor"/>'s spot (none: kept as the world's).
+    /// </summary>
+    public static LightRecord From(string name, LightValues values, bool visible, CameraAnchor anchor, Vector3 spot, string? gobo = null) =>
+        new(name, values with { Position = values.Position - At(anchor, spot) }, visible, anchor, Gobo: gobo);
 
     /// <summary>
     /// The record's values in the world, placed by <paramref name="spot"/> (the anchor's position now; ignored for a record with no anchor). Null
@@ -53,7 +62,17 @@ internal static class LightRecords
             return "It has no name.";
         if (!Enum.IsDefined(record.Anchor))
             return "Its anchor isn't Target, You or None.";
-        return record.Values.Problem(LightFields.All) ?? (record.Link is { } link ? BoneLinkRecords.Problem(link) : null);
+        return record.Values.Problem(LightFields.All) ?? (record.Link is { } link ? BoneLinkRecords.Problem(link) : null) ?? GoboProblem(record);
+    }
+
+    /// <summary>Why the record's texture can't be kept, or null: a path <see cref="GoboPaths"/> refuses, or a light that takes none.</summary>
+    private static string? GoboProblem(LightRecord record)
+    {
+        if (record.Gobo is not { } gobo)
+            return null;
+        if (GoboPaths.Problem(gobo) is { } bad)
+            return bad;
+        return GoboPaths.Takes(record.Values.LightShape) ? null : GoboPaths.ShapeRefused;
     }
 
     /// <summary>The record as JSON; the caller checked it (<see cref="Problem"/>), as a non-finite number can't be written.</summary>
@@ -82,6 +101,7 @@ internal static class LightRecords
             ["Position"] = CameraRecords.Array(v.Position),
             ["Rotation"] = new JsonArray(v.Rotation.X, v.Rotation.Y, v.Rotation.Z, v.Rotation.W),
             [BoneLinkRecords.Key] = BoneLinkRecords.Write(record.Link),
+            [GoboKey] = record.Gobo,
         };
     }
 
@@ -111,7 +131,8 @@ internal static class LightRecords
                 CameraRecords.Number(root, "ShadowPlaneNear"), CameraRecords.Number(root, "ShadowPlaneFar"), CameraRecords.Required(root, "FalloffType").GetValue<uint>(),
                 skew, CameraRecords.Number(root, "FalloffFactor"), CameraRecords.Number(root, "SpotLightAngleDegrees"), CameraRecords.Number(root, "AngularFalloffDegrees"),
                 CameraRecords.Number(root, "Range"), CameraRecords.Number(root, "CharacterShadowRange"), CameraRecords.Vector3Of(root, "Position"),
-                new Quaternion(turn[0], turn[1], turn[2], turn[3])), CameraRecords.Required(root, "Visible").GetValue<bool>(), anchor, BoneLinkRecords.Read(root));
+                new Quaternion(turn[0], turn[1], turn[2], turn[3])), CameraRecords.Required(root, "Visible").GetValue<bool>(), anchor, BoneLinkRecords.Read(root),
+                root.TryGetPropertyValue(GoboKey, out var gobo) && gobo != null ? gobo.GetValue<string>() : null);
             if (Problem(record) is { } why)
                 return Refuse(why.TrimEnd('.'), out problem);
             return record;

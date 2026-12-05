@@ -92,8 +92,9 @@ internal sealed class PoseSession : IDisposable
             Cameras = new CameraList(CameraControl, cameraUndoSize);
             Cutscene = new CutscenePlayer(CameraControl);
             // A light is made where the camera is: the free camera's pose while one flies, else the view's eye and direction.
-            LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, hooks, log);
+            LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, data.FileExists, hooks, log);
             Lights = new LightList(LightGame, message => log.Warning(message));
+            GoboSheet = LoadGobos(log);
             // The lights and props on bones follow them right after each frame's bone writes.
             BoneLinks = new BoneLinkList(boneGame, Lights, Props, message => log.Warning(message));
             Writer.AfterWrite = BoneLinks.Step;
@@ -315,6 +316,9 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The festivals, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldFestivalEdits Festivals { get; } = null!;
 
+    /// <summary>Ktisis's light texture list, read once from the embedded file (empty when it can't be read).</summary>
+    public GoboCatalog GoboSheet { get; } = null!;
+
     /// <summary>Whether the game's files hold <paramref name="path"/> (the World tab's texture picker lists only textures that exist).</summary>
     public bool GameFileExists(string path) => data.FileExists(path);
 
@@ -464,6 +468,19 @@ internal sealed class PoseSession : IDisposable
         {
             log.Warning(error, "The festival list couldn't be read: no festival is offered.");
             return new FestivalCatalog([]);
+        }
+    }
+
+    private static GoboCatalog LoadGobos(IPluginLog log)
+    {
+        try
+        {
+            return GoboCatalog.Load();
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "The light texture list couldn't be read: no texture is offered.");
+            return new GoboCatalog([]);
         }
     }
 

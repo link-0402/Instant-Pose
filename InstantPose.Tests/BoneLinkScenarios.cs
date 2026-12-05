@@ -93,6 +93,16 @@ internal static class BoneLinkScenarios
         public WorldWalk WalkWorld() => new([], 0, 0, false);
 
         public bool SetWorldVisible(nint address, bool visible) => false;
+
+        public bool FileExists(string path) => false;
+
+        public string? TextureUnavailable => null;
+
+        public string? SetTexture(nint address, string path) => "No textures here.";
+
+        public bool ClearTexture(nint address) => Live.ContainsKey(address);
+
+        public LightTextureRead? ReadTexture(nint address) => null;
     }
 
     /// <summary>A game holding props by address; only what the links touch.</summary>

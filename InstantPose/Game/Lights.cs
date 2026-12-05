@@ -122,6 +122,24 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
 /// </summary>
 internal readonly record struct LightRead(LightValues Values, ulong ObjectFlags, bool Visible);
 
+/// <summary>
+/// The state the scene light keeps for its texture: the low four bits of <c>DrawObject.OutlineFlags</c> (+0x89, ClientStructs'
+/// <c>LoadState</c>), which the light's <c>UpdateRender</c> (vtable slot 4) moves on (offline, 2026-12-05).
+/// </summary>
+internal enum LightTextureState : byte
+{
+    None = 1,
+    Loading = 2,
+    Loaded = 3,
+    Failed = 4,
+}
+
+/// <summary>
+/// A light's texture as the game holds it: the scene light's texture handle (+0x98, ClientStructs' <c>ProjectedTexture</c>; 0 for none), its
+/// state (<see cref="LightTextureState"/>, a raw nibble) and the render light's texture (+0x120; 0 until the game hands the loaded one over).
+/// </summary>
+internal readonly record struct LightTextureRead(nint Handle, byte State, nint RenderTexture);
+
 /// <summary>A light the world walk found: its address (an identity key only) and the light as the game held it then.</summary>
 internal readonly record struct WorldLightSeen(nint Address, LightRead Read);
 
@@ -217,8 +235,8 @@ internal static class LightAim
 }
 
 /// <summary>
-/// The game calls lights make (<c>LightGame</c>). Every call but <see cref="Create"/>, <see cref="CameraSlot"/> and <see cref="WalkWorld"/>
-/// first checks that the address holds a scene light (its first word is the light virtual table), and does nothing, returning false or null,
+/// The game calls lights make (<c>LightGame</c>). Every call but <see cref="Create"/>, <see cref="CameraSlot"/>, <see cref="WalkWorld"/> and
+/// <see cref="FileExists"/> first checks that the address holds a scene light (its first word is the light virtual table), and does nothing, returning false or null,
 /// when it doesn't. Framework thread only.
 /// </summary>
 internal interface ILightGame
@@ -273,13 +291,32 @@ internal interface ILightGame
     /// light, or holds one this game made or a camera light.
     /// </summary>
     bool SetWorldVisible(nint address, bool visible);
+
+    /// <summary>Whether the game's data holds the file (Dalamud's <c>IDataManager.FileExists</c>).</summary>
+    bool FileExists(string path);
+
+    /// <summary>Why no light can be given a texture (a function the game's code didn't give exactly once), or null.</summary>
+    string? TextureUnavailable { get; }
+
+    /// <summary>
+    /// Gives a light this game made, a spot or flat one holding no texture, the texture at the path (loaded by the game in the background);
+    /// why not, or null. Refused while the light still holds a texture: <see cref="ClearTexture"/> it first.
+    /// </summary>
+    string? SetTexture(nint address, string path);
+
+    /// <summary>Releases the texture of a light this game made (its handle and the render light's, each let go once) and marks it as holding none; false when it isn't alive.</summary>
+    bool ClearTexture(nint address);
+
+    /// <summary>The texture of a light this game made as the game holds it now, or null when it isn't alive.</summary>
+    LightTextureRead? ReadTexture(nint address);
 }
 
 /// <summary>
 /// A light Instant Pose made, as the list shows it: its id (never used again in the session), its label, its game address (an identity key
-/// only), whether it was turned off, whether it was imported from a world light, and that import while its original is still kept hidden.
+/// only), whether it was turned off, whether it was imported from a world light, that import while its original is still kept hidden, and the
+/// texture path it was given (P9.7; null for none).
 /// </summary>
-internal sealed record LightView(int Id, string Label, nint Address, bool Hidden, bool Imported = false, LightImport? Import = null);
+internal sealed record LightView(int Id, string Label, nint Address, bool Hidden, bool Imported = false, LightImport? Import = null, string? Gobo = null);
 
 /// <summary>A GPose camera light slot: its index (0 to 2), label, the light it holds now (0 for none or unseen), and the fields Instant Pose changed on it.</summary>
 internal sealed record CameraLightView(int Index, string Label, nint Address, nint BaselineAddress, LightFields Touched);
@@ -301,7 +338,11 @@ internal sealed record CameraLightView(int Index, string Label, nint Address, ni
 /// goes (deleted, gone by itself, the exit) the original is shown again only if a fresh walk still finds a light at that address and position,
 /// and only if it was visible when copied. On unload in GPose the camera lights' baselines go back first (when GPose has ended they are dropped unwritten, the
 /// game having taken its camera lights down), then the imported originals are shown again (also after GPose has ended: they are the zone's),
-/// then every light made is destroyed, newest first; a zone change and logout forget all of it with no game call. No game access: the offline tests compile this file. Framework thread only.
+/// then every light made is destroyed, newest first; a zone change and logout forget all of it with no game call. A spot or flat light made
+/// takes a texture (P9.7, Ktisis's gobos, <c>Scene/Modules/Lights/LightModule.cs</c> <c>UpdateSceneLightTexture</c>, GPL-3.0): checked
+/// whole first (the path, the shape, the file), then any texture it holds released before the new one is set, as the game's setter never
+/// releases one (Ktisis leaks the render light's on a remove; Brio refuses a replace); a shape change to point or world drops it first.
+/// No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class LightList(ILightGame game, Action<string>? warn = null)
 {
@@ -329,6 +370,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
 
         /// <summary>The world light it was copied from, while that is still kept hidden; null once let go or shown again.</summary>
         public LightImport? Import { get; set; }
+
+        /// <summary>The texture path given by <see cref="SetGobo"/>; null for none.</summary>
+        public string? Gobo { get; set; }
     }
 
     /// <summary>A camera light's values when Instant Pose first changed it, and the fields changed since.</summary>
@@ -464,18 +508,20 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
 
     /// <summary>
     /// Makes a new light with every field of the values (a preset's, placed: <see cref="LightRecords.Place"/>), labelled <paramref name="label"/>
-    /// (a scene's saved label; "Light N" without one), then turns it off when <paramref name="visible"/> is false. The light, or null with why
-    /// not; a light made whose turn off failed comes with that problem.
+    /// (a scene's saved label; "Light N" without one), then turns it off when <paramref name="visible"/> is false and gives it the texture
+    /// <paramref name="gobo"/> (<see cref="SetGobo"/>) when there is one. The light, or null with why not; a light made whose turn off or
+    /// texture failed comes with that problem.
     /// </summary>
-    public (LightView? Light, string? Problem) Load(LightValues values, bool visible, string? label = null)
+    public (LightView? Light, string? Problem) Load(LightValues values, bool visible, string? label = null, string? gobo = null)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
         var (made, problem) = Make(values, LightFields.All, label: label);
-        if (made == null || visible)
+        if (made == null)
             return (made, problem);
-        var off = SetVisible(made.Id, false);
-        return (Find(made.Id), off);
+        var off = visible ? null : SetVisible(made.Id, false);
+        var texture = gobo == null ? null : SetGobo(made.Id, gobo);
+        return (Find(made.Id), off ?? texture);
     }
 
     /// <summary>Makes a new light with every field of the camera light in the slot (0 to 2), at its place and turn. The light, or null with why not.</summary>
@@ -494,7 +540,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
     public LightRead? ReadCamera(int index) =>
         game.InGPose && (uint)index < CameraSlots && game.CameraSlot(index) is var address and not 0 ? game.Read(address) : null;
 
-    /// <summary>Writes the fields to the light. Why not, or null.</summary>
+    /// <summary>
+    /// Writes the fields to the light. A shape that takes no texture (point or world) drops the light's texture first, as a point light needs
+    /// a cube texture and a world light none. Why not, or null.
+    /// </summary>
     public string? Set(int id, LightValues values, LightFields fields)
     {
         if (!game.InGPose)
@@ -504,6 +553,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
         if (Get(id) is not { } light)
             return Unknown(id);
         string? problem = null;
+        if (game.Alive(light.Address) && (fields & LightFields.LightShape) != 0 && !GoboPaths.Takes(values.LightShape) && light.Gobo != null
+            && ClearGobo(id) is { } dropped)
+            return dropped;
         if (game.Alive(light.Address) && Write(light.Address, values, fields, $"Light {id} ({light.Label})", out problem))
             return null;
         if (problem != null)
@@ -570,6 +622,78 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
         light.Hidden = !visible;
         return null;
     }
+
+    /// <summary>
+    /// Gives a spot or flat light made here the texture at the path (a game file, <see cref="GoboPaths"/>). Everything is checked before the
+    /// game is changed: the path, the light, its shape, whether textures can be set at all, the file. Then the texture it holds, if any, is
+    /// released (<see cref="ILightGame.ClearTexture"/>) and only then the new one set, as the game's setter never lets an old one go. The game
+    /// loads it in the background (<see cref="ReadGobo"/> tells when it has). Why not, or null.
+    /// </summary>
+    public string? SetGobo(int id, string path)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (GoboPaths.Problem(path) is { } bad)
+            return bad;
+        if (Get(id) is not { } light)
+            return Unknown(id);
+        if (!game.Alive(light.Address) || game.Read(light.Address) is not { } read)
+            return Gone(light);
+        if (!GoboPaths.Takes(read.Values.LightShape))
+            return GoboPaths.ShapeRefused;
+        var what = $"Light {id} ({light.Label})";
+        try
+        {
+            if (game.TextureUnavailable is { } unavailable)
+                return unavailable;
+            if (!game.FileExists(path))
+                return $"The game has no file {path}.";
+            if (Holds(light) && !game.ClearTexture(light.Address))
+                return Gone(light);
+            light.Gobo = null;
+            if (game.SetTexture(light.Address, path) is { } refused)
+                return $"{what}: {refused}";
+            light.Gobo = path;
+            return null;
+        }
+        catch (Exception e)
+        {
+            var problem = $"{what}: the texture failed: {e.GetType().Name}: {e.Message}";
+            warn?.Invoke(problem);
+            return problem;
+        }
+    }
+
+    /// <summary>Releases the texture of a light made here (its handle and the render light's) and marks it as holding none. Why not, or null.</summary>
+    public string? ClearGobo(int id)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (Get(id) is not { } light)
+            return Unknown(id);
+        if (!game.Alive(light.Address))
+            return Gone(light);
+        try
+        {
+            if (!game.ClearTexture(light.Address))
+                return Gone(light);
+        }
+        catch (Exception e)
+        {
+            var problem = $"Light {id} ({light.Label}): releasing the texture failed: {e.GetType().Name}: {e.Message}";
+            warn?.Invoke(problem);
+            return problem;
+        }
+        light.Gobo = null;
+        return null;
+    }
+
+    /// <summary>The texture of a light made here as the game holds it now; null when it is gone or unknown.</summary>
+    public LightTextureRead? ReadGobo(int id) => Get(id) is { } light ? game.ReadTexture(light.Address) : null;
+
+    /// <summary>Whether the light holds a texture to release first: one it was given, or any handle the game reads on it.</summary>
+    private bool Holds(Light light) =>
+        light.Gobo != null || game.ReadTexture(light.Address) is { } held && (held.Handle != 0 || held.RenderTexture != 0);
 
     /// <summary>Shows an imported light's original again (<see cref="ShowOriginals"/>), then destroys the light. Why not, or null.</summary>
     public string? Delete(int id)
@@ -915,5 +1039,5 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
     private static string NotOn(int index) =>
         $"{CameraLabel(index)} isn't on, or Instant Pose can't see it yet (it knows the light virtual table only once it has made a light).";
 
-    private static LightView View(Light light) => new(light.Id, light.Label, light.Address, light.Hidden, light.Imported, light.Import);
+    private static LightView View(Light light) => new(light.Id, light.Label, light.Address, light.Hidden, light.Imported, light.Import, light.Gobo);
 }

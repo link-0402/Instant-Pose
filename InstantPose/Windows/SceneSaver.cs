@@ -165,7 +165,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         var actors = roster.Rows().Select(row => new CaptureActor(row.Id, row.Kind, row.GameName, session.Names.Get(row.Id), session.Actions.Place(row.Index),
             session.Transforms.Get(row.Index), row.Visible == false, row.Spawn)).ToList();
         var lightList = session.Lights;
-        var lights = lightList.Views.Select(view => new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id)).ToList();
+        var lights = lightList.Views.Select(view => new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo)).ToList();
         var cameraList = session.Cameras;
         var cameras = cameraList.Cameras.Select(camera =>
         {

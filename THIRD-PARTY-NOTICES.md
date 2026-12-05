@@ -599,6 +599,20 @@ Paths are relative to its `Ktisis/` folder.
   `Light.Create` rather than Ktisis's allocation, constructor, init and setup, `ObjectFlags |= 2` is not set (a named switch, off), a light
   is destroyed with `Dtor(1)`, the slots are polled once a frame rather than through a hook on the toggle, and a slot's pointer is followed
   only when its first word is the light virtual table. In `InstantPose/Game/Lights.cs` and `InstantPose/Game/LightGame.cs`.
+- `Scene/Modules/Lights/LightModule.cs` (`UpdateSceneLightTexture` and the signatures of the scene light texture setter and the path's
+  resource category, lines 162 to 195), `Scene/Entities/World/LightEntity.cs` (`RemoveGobo` and `SetGobo`, lines 98 to 111),
+  `Interface/Windows/Editors/LightWindow.cs` (lines 96 to 110, 156 to 186 and 207 to 245) and `Data/Library/gobos.csv`: a spot or flat light
+  given a texture (a gobo) by the path's category and the setter, picked from a list of game textures named by their housing items with
+  their previews and a search by name or path, taken off by releasing the scene light's handle, and dropped when the light becomes another
+  shape. `Data/Library/gobos.csv` ships unmodified as `InstantPose/Resources/Data/gobos.csv` (added in Ktisis's commit `eeaa6d5e`, "loose
+  picker and gobo csv structure", 2025-12-21). Here the list is read by Instant Pose's own reader (blank lines and CRLF taken, where
+  Ktisis's `GoboReader` loops forever on a blank line), the signatures are called only when each matches exactly once, a texture the light
+  already holds is released before another is set (Ktisis's set doesn't, and its remove clears the render light's texture without letting
+  it go): the scene light's handle and the render light's texture each let go once and the light marked as holding none, a set counts
+  only when the game keeps a handle, the picker is a grid of previews of only the textures the game has, a camera light takes none, and
+  presets and scenes keep the texture.
+  In `InstantPose/Game/GoboCatalog.cs`, `InstantPose/Game/Lights.cs`, `InstantPose/Game/LightGame.cs`, `InstantPose/Game/LightRecord.cs`,
+  `InstantPose/Windows/GoboPicker.cs` and `InstantPose/Windows/LightPanel.cs`.
 - `Interface/Windows/Editors/LightWindow.cs` (`DrawLightTab`, `DrawShadowsTab` and `DrawLightFlag`) and `Scene/Entities/World/LightEntity.cs`
   (`IsHidden`): the light editor grouped Light and Shadows, the shape and falloff type as combos, the flags as checkboxes, the colour as
   an HDR colour edit, and a light hidden by its draw object's `IsVisible`. Here the visibility is set to the value asked rather than

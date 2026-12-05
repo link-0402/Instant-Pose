@@ -22,12 +22,14 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
     {
         bool visible;
         LightRead? read;
+        string? gobo = null;
         if (id is { } light)
         {
             if (session.Lights.Find(light) is not { } view)
                 return (null, $"There is no light {light}.");
             read = session.Lights.Read(light);
             visible = !view.Hidden;
+            gobo = view.Gobo;
         }
         else
         {
@@ -37,7 +39,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
         if (read is not { } now)
             return (null, "The game no longer holds this light.");
         var anchor = Anchor();
-        var record = LightRecords.From(name.Trim(), now.Values, visible, anchor.Anchor, anchor.Spot);
+        var record = LightRecords.From(name.Trim(), now.Values, visible, anchor.Anchor, anchor.Spot, gobo);
         return LightRecords.Problem(record) is { } why ? (null, $"The light can't be kept as a preset: {why}") : (record, null);
     }
 
@@ -63,7 +65,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
             return (null, LightPresetStore.NoPreset, anchor);
         if (LightRecords.Place(record, anchor.Anchor == CameraAnchor.None ? null : anchor.Spot) is not { } values)
             return (null, LightRecords.NoAnchor, anchor);
-        var (light, problem) = session.Lights.Load(values, record.Visible);
+        var (light, problem) = session.Lights.Load(values, record.Visible, gobo: record.Gobo);
         return (light, problem, anchor);
     }
 }

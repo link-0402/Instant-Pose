@@ -5,6 +5,7 @@ using InstantPose.Posing;
 using InstantPose.Windows;
 using CsLightFalloffType = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFalloffType;
 using CsLightFlags = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFlags;
+using ResourceHandle = FFXIVClientStructs.FFXIV.Client.System.Resource.Handle.ResourceHandle;
 using SceneLight = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.Light;
 using SceneWorld = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.World;
 
@@ -18,7 +19,11 @@ namespace InstantPose.Testing;
 /// check 12). World lights (P6.6a): world walks the world (read only, open check 11), import copies one and hides it, and get reports each
 /// import with its original's state. Presets (P6.7, through <see cref="LightPresetActions"/> as the tab): saved, deleted only in the store's
 /// unsaved copy (release_settings drops it, so a test never writes <c>LightPresets.json</c>), loaded as a new light; record gives a light's
-/// record, read only. attach and detach (P9.5) put a light on an actor's bone or take it off; each light reports its link.
+/// record, read only. attach and detach (P9.5) put a light on an actor's bone or take it off; each light reports its link. Textures (P9.7):
+/// gobo_set gives a light made a texture through the same <see cref="LightList.SetGobo"/> the tab uses (update_render false skips the one
+/// <c>UpdateRender</c> call, to find out whether the game makes it by itself), gobo_clear releases it, gobo_update calls <c>UpdateRender</c>
+/// once, gobo_list lists Ktisis's textures with whether the game has each; each light made reports its texture handle, state and file, and get
+/// the two texture signatures' scans.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -30,8 +35,10 @@ internal sealed partial class BridgeTools
         {
             case "get":
             {
-                // The toggle's scan, a pass over the game's code, runs here the first time, off the framework thread.
+                // The toggle's and the texture functions' scans, passes over the game's code, run here the first time, off the framework thread.
                 var scan = session.LightGame.ToggleScan;
+                _ = session.LightGame.TextureScan;
+                _ = session.LightGame.CategoryScan;
                 return OnFramework(() => LightsReply(arguments, null, false, scan));
             }
             case "spawn":
@@ -191,9 +198,67 @@ internal sealed partial class BridgeTools
                 var message = OnFramework(() => BoneLinkChange(arguments, BoneLinkTarget.Light(id), action == "attach"));
                 return LightsChange(arguments, message, id, null);
             }
+            case "gobo_set":
+            {
+                var id = Int(arguments, "id") ?? throw new ArgumentException("gobo_set: give the light's id (a spot or flat light Instant Pose made).");
+                var path = String(arguments, "path") ?? throw new ArgumentException("gobo_set: give path, a game texture (gobo_list lists Ktisis's).");
+                var updateRender = arguments["update_render"] is JsonValue value && value.TryGetValue<bool>(out var flag) ? flag : true;
+                // Scanned here the first time, off the framework thread.
+                _ = session.LightGame.TextureScan;
+                _ = session.LightGame.CategoryScan;
+                var message = OnFramework(() =>
+                {
+                    var game = session.LightGame;
+                    var before = game.UpdateRenderAfterTexture;
+                    game.UpdateRenderAfterTexture = updateRender;
+                    try
+                    {
+                        Refuse(session.Lights.SetGobo(id, path));
+                    }
+                    finally
+                    {
+                        game.UpdateRenderAfterTexture = before;
+                    }
+                    return $"Light {id}: texture {path} set ({(updateRender ? "UpdateRender called once if still loading" : "no UpdateRender call")}).";
+                });
+                return LightsChange(arguments, message, id, null);
+            }
+            case "gobo_clear":
+            {
+                var id = Int(arguments, "id") ?? throw new ArgumentException("gobo_clear: give the light's id.");
+                var message = OnFramework(() =>
+                {
+                    Refuse(session.Lights.ClearGobo(id));
+                    return $"Light {id}: texture released.";
+                });
+                return LightsChange(arguments, message, id, null);
+            }
+            case "gobo_update":
+            {
+                var id = Int(arguments, "id") ?? throw new ArgumentException("gobo_update: give the light's id.");
+                var message = OnFramework(() =>
+                {
+                    var view = session.Lights.Find(id) ?? throw new ArgumentException($"There is no light {id}.");
+                    if (!session.LightGame.UpdateRenderOnce(view.Address))
+                        throw new ArgumentException($"Light {id} isn't one the game still holds.");
+                    return $"Light {id}: UpdateRender (vtable slot 4) called once.";
+                });
+                return LightsChange(arguments, message, id, null);
+            }
+            case "gobo_list":
+                return OnFramework(() => new JsonObject
+                {
+                    ["count"] = session.GoboSheet.Entries.Count,
+                    ["gobos"] = new JsonArray([.. session.GoboSheet.Search(String(arguments, "search") ?? string.Empty).Select(entry => (JsonNode)new JsonObject
+                    {
+                        ["name"] = entry.Name,
+                        ["path"] = entry.Path,
+                        ["exists"] = session.GameFileExists(entry.Path),
+                    })]),
+                });
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light, probe, world, import, "
-                    + "preset_list, preset_save, preset_load, preset_delete, record, attach or detach.");
+                    + "preset_list, preset_save, preset_load, preset_delete, record, attach, detach, gobo_set, gobo_clear, gobo_update or gobo_list.");
         }
     }
 
@@ -274,6 +339,7 @@ internal sealed partial class BridgeTools
         node["world"] = Hex(WorldAddress());
         node["ktisisObjectFlag"] = LightGame.SetKtisisObjectFlag;
         if (toggle != null)
+        {
             node["toggle"] = new JsonObject
             {
                 ["signature"] = toggle.Signature,
@@ -281,7 +347,46 @@ internal sealed partial class BridgeTools
                 ["offset"] = toggle.Offset is { } offset ? Hex(offset) : null,
                 ["problem"] = toggle.Problem,
             };
+            node["texture"] = new JsonObject
+            {
+                ["setter"] = ScanNode(game.TextureScan, LightGame.OfflineTextureSetter),
+                ["category"] = ScanNode(game.CategoryScan, LightGame.OfflineTextureCategory),
+                ["unavailable"] = game.TextureUnavailable,
+                ["updateRenderAfterTexture"] = game.UpdateRenderAfterTexture,
+                ["list"] = session.GoboSheet.Entries.Count,
+            };
+        }
         return node;
+    }
+
+    private static JsonObject ScanNode(SignatureScan scan, long offline) => new()
+    {
+        ["signature"] = scan.Signature,
+        ["matches"] = scan.Matches,
+        ["offset"] = scan.Offset is { } offset ? Hex(offset) : null,
+        ["offline"] = $"0x{offline:X}",
+        ["problem"] = scan.Problem,
+    };
+
+    /// <summary>
+    /// A light made's texture as the game holds it: the scene light's handle (+0x98) with its reference count, load state and file name, the
+    /// state nibble (+0x89, <see cref="LightTextureState"/>) and the render light's texture (+0x120); null when the light isn't alive.
+    /// </summary>
+    private unsafe JsonObject? TextureNode(nint address)
+    {
+        if (session.LightGame.ReadTexture(address) is not { } read)
+            return null;
+        var handle = (ResourceHandle*)read.Handle;
+        return new JsonObject
+        {
+            ["handle"] = Hex(read.Handle),
+            ["handleRefCount"] = handle == null ? null : handle->RefCount,
+            ["handleLoadState"] = handle == null ? null : handle->LoadState,
+            ["handleFile"] = handle == null ? null : handle->FileName.ToString(),
+            ["state"] = read.State,
+            ["stateName"] = Enum.IsDefined((LightTextureState)read.State) ? ((LightTextureState)read.State).ToString() : null,
+            ["renderTexture"] = Hex(read.RenderTexture),
+        };
     }
 
     private JsonObject LightNode(LightView view, bool full)
@@ -298,6 +403,8 @@ internal sealed partial class BridgeTools
             ["imported"] = view.Imported,
             ["import"] = view.Import is { } import ? ImportNode(import) : null,
             ["link"] = BoneLinkNode(BoneLinkTarget.Light(view.Id)),
+            ["gobo"] = view.Gobo,
+            ["texture"] = TextureNode(view.Address),
         };
         Summarise(node, view.Address, full);
         return node;

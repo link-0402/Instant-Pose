@@ -213,6 +213,16 @@ internal static class LightScenarios
 
         /// <summary>Whether any call named the address.</summary>
         public bool Touched(nint address) => Calls.Any(call => call.Contains($"0x{address:X}", StringComparison.Ordinal));
+
+        public bool FileExists(string path) => false;
+
+        public string? TextureUnavailable => null;
+
+        public string? SetTexture(nint address, string path) => "No textures here.";
+
+        public bool ClearTexture(nint address) => Alive(address);
+
+        public LightTextureRead? ReadTexture(nint address) => null;
     }
 
     private sealed class Fixture

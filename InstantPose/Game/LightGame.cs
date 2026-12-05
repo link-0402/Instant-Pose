@@ -1,7 +1,9 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using FFXIVClientStructs.FFXIV.Client.System.Resource.Handle;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using InteropGenerator.Runtime;
 using CsLightFalloffType = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFalloffType;
@@ -35,10 +37,14 @@ namespace InstantPose.Game;
 /// depth, each object's first word read safely before anything else of it, and a world light is shown or hidden only by its visibility
 /// (<see cref="SetWorldVisible"/>), never edited in place. Ktisis's <c>ObjectFlags |= 2</c>
 /// on a new light (<c>LightSpawner.cs</c>:78) is behind <see cref="SetKtisisObjectFlag"/>, off. Never writes <c>GroupPoseModule</c>, GPose's
-/// own saved light settings; it only reads <c>HasChanges</c> and <c>IsSavePending</c> for the report. Framework thread only.
+/// own saved light settings; it only reads <c>HasChanges</c> and <c>IsSavePending</c> for the report. A light's texture (P9.7, Ktisis's
+/// <c>Scene/Modules/Lights/LightModule.cs</c> <c>UpdateSceneLightTexture</c>, GPL-3.0) is set through the game's scene light texture setter
+/// and the path's resource category, by Ktisis's two signatures (each scanned once, called only when it matches exactly once, never hooked);
+/// the setter loads in the background and never lets an old texture go, so <see cref="SetTexture"/> refuses a light still holding one and
+/// <see cref="ClearTexture"/> lets go of both handles (ClientStructs' <c>Scene.Light.ProjectedTexture</c> remark). Framework thread only.
 /// </summary>
-internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> unloading, Func<FreePose?> cameraPose, HookFactory hooks, IPluginLog log)
-    : ILightGame
+internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> unloading, Func<FreePose?> cameraPose, Func<string, bool> fileExists,
+    HookFactory hooks, IPluginLog log) : ILightGame
 {
     /// <summary>The camera light pointers' place in <c>EventGPoseController</c>: three, eight bytes apart.</summary>
     public const int CameraSlotsOffset = 0xE0;
@@ -60,9 +66,33 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     // tears a light down inline when the slot holds one, else tail-calls EnableCameraLight.
     private const string ToggleSignature = "48 83 EC 28 4C 8B C1 83 FA 03 ?? ?? 8B C2";
 
+    // Ktisis's (LightModule.cs:162 and :166); Brio's reach the same functions. Offline (7.58.1.9524), each unique: the scene light's texture
+    // setter, bool (Light*, ResourceCategory*, const char* path), which loads through ResourceHandle.GetExplicitAsync, keeps the handle at +0x98
+    // and marks the state loading; and a path's resource category, uint* (uint* out, const char* path).
+    private const string TextureSignature = "40 53 48 83 EC ?? 48 8B D9 C7 44 24 ?? ?? ?? ?? ?? 33 C9";
+    private const string CategorySignature = "40 53 48 83 EC ?? ?? ?? ?? ?? 4C 8B CA 0F BE 42";
+
+    /// <summary>The offline offsets the two texture signatures reach; report only.</summary>
+    public const long OfflineTextureSetter = 0x422DC0, OfflineTextureCategory = 0x2FE880;
+
     // Each light this game made and hasn't destroyed.
     private readonly HashSet<nint> made = [];
     private readonly Lazy<SignatureScan> toggleScan = new(() => hooks.Scan(ToggleSignature));
+    private readonly Lazy<SignatureScan> textureScan = new(() => hooks.Scan(TextureSignature));
+    private readonly Lazy<SignatureScan> categoryScan = new(() => hooks.Scan(CategorySignature));
+
+    /// <summary>
+    /// Whether a texture set calls the light's <c>UpdateRender</c> (vtable slot 4, which hands a loaded texture to the render light) once,
+    /// right after, while the texture is still loading. Whether the game runs it on a light made here by itself is a P9.7 in-game check; the
+    /// Bridge can switch this off to find out.
+    /// </summary>
+    public bool UpdateRenderAfterTexture { get; set; } = true;
+
+    /// <summary>The texture setter's scan; the first call scans, on whatever thread asks.</summary>
+    public SignatureScan TextureScan => textureScan.Value;
+
+    /// <summary>The path category's scan; the first call scans, on whatever thread asks.</summary>
+    public SignatureScan CategoryScan => categoryScan.Value;
 
     public bool InGPose => gposing();
 
@@ -372,6 +402,99 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
                 return false;
         ((SceneLight*)address)->IsVisible = visible;
         return true;
+    }
+
+    public bool FileExists(string path) => fileExists(path);
+
+    public string? TextureUnavailable =>
+        Unavailable(TextureScan, "the scene light's texture setter") ?? Unavailable(CategoryScan, "the texture path's category")
+        ?? (ResourceHandle.Addresses.DecRef.Value == 0 ? "Textures are off: ClientStructs didn't find ResourceHandle.DecRef, so an old texture couldn't be let go." : null);
+
+    private static string? Unavailable(SignatureScan scan, string what) => scan.Matches == 1 && scan.Offset != null
+        ? null
+        : $"Textures are off: {what} wasn't found exactly once ({scan.Problem ?? $"its signature matches {scan.Matches} places"}).";
+
+    /// <summary>
+    /// Ktisis's <c>UpdateSceneLightTexture</c>: the path's resource category, then the setter with it and the path (ASCII, NUL ended). Only
+    /// on a spot or flat light this game made that holds no texture (the setter would leak the old one). The setter leaves the state loading;
+    /// while it still is, <see cref="UpdateRenderAfterTexture"/> calls the light's <c>UpdateRender</c> once, never each frame.
+    /// </summary>
+    public string? SetTexture(nint address, string path)
+    {
+        if (!Alive(address))
+            return "The light isn't one Instant Pose made, or it is gone.";
+        if (GoboPaths.Problem(path) is { } bad)
+            return bad;
+        if (TextureUnavailable is { } unavailable)
+            return unavailable;
+        var light = (SceneLight*)address;
+        var render = light->RenderLight;
+        if (render == null)
+            return "The light has no render light.";
+        if (!GoboPaths.Takes((uint)render->LightShape))
+            return GoboPaths.ShapeRefused;
+        if (light->ProjectedTexture != null || render->ProjectedTexture != null)
+            return "The light still holds a texture: it is released first.";
+        var text = Encoding.ASCII.GetBytes(path + "\0");
+        uint category = 0;
+        byte returned;
+        fixed (byte* pointer = text)
+        {
+            ((delegate* unmanaged<uint*, byte*, uint*>)(hooks.ModuleBase + CategoryScan.Offset!.Value))(&category, pointer);
+            returned = ((delegate* unmanaged<SceneLight*, uint*, byte*, byte>)(hooks.ModuleBase + TextureScan.Offset!.Value))(light, &category, pointer);
+        }
+        // What the setter returns isn't measured (Ktisis ignores it): the handle it keeps says whether it took the path.
+        if (light->ProjectedTexture == null)
+            return $"The game's texture setter kept no texture (it returned {returned}).";
+        if (UpdateRenderAfterTexture && light->LoadState == (byte)LightTextureState.Loading)
+            light->UpdateRender();
+        return null;
+    }
+
+    /// <summary>
+    /// Lets go of the light's texture as ClientStructs' <c>ProjectedTexture</c> remark asks: both pointers cleared first (so nothing reads a
+    /// texture being let go), the state marked as holding none, then the scene light's handle and the render light's texture each released
+    /// once. Nothing to do when it holds neither.
+    /// </summary>
+    public bool ClearTexture(nint address)
+    {
+        if (!Alive(address))
+            return false;
+        var light = (SceneLight*)address;
+        var handle = light->ProjectedTexture;
+        var render = light->RenderLight;
+        var texture = render == null ? null : render->ProjectedTexture;
+        if (handle == null && texture == null)
+            return true;
+        if (handle != null && ResourceHandle.Addresses.DecRef.Value == 0)
+            throw new InvalidOperationException("ClientStructs didn't find ResourceHandle.DecRef");
+        light->ProjectedTexture = null;
+        if (render != null)
+            render->ProjectedTexture = null;
+        light->LoadState = (byte)LightTextureState.None;
+        if (handle != null)
+            handle->DecRef();
+        if (texture != null)
+            texture->DecRef();
+        return true;
+    }
+
+    /// <summary>The light's <c>UpdateRender</c> (vtable slot 4), called once for the Bridge's in-game check; false when it isn't a light this game made.</summary>
+    public bool UpdateRenderOnce(nint address)
+    {
+        if (!Alive(address))
+            return false;
+        ((SceneLight*)address)->UpdateRender();
+        return true;
+    }
+
+    public LightTextureRead? ReadTexture(nint address)
+    {
+        if (!Alive(address))
+            return null;
+        var light = (SceneLight*)address;
+        var render = light->RenderLight;
+        return new LightTextureRead((nint)light->ProjectedTexture, light->LoadState, render == null ? 0 : (nint)render->ProjectedTexture);
     }
 
     /// <summary><c>GroupPoseModule</c>'s <c>HasChanges</c> and <c>IsSavePending</c>, read only; null without the module.</summary>
