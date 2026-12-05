@@ -381,6 +381,9 @@ internal static class SceneRecordScenarios
         Assertions.Check(SceneNames.Saved("  Hero ", GameName, 1) == "Hero", "names: a rename is kept, trimmed");
         Assertions.Check(SceneNames.Saved(" wol LIGHT ", GameName, 2) == "Actor 2", "names: a rename that is the game's name again, case ignored, counts as none");
         Assertions.Check(SceneNames.Saved(new string('x', 70), null, 1) == new string('x', ActorNames.MaxLength), "names: a rename is cut to the rename's 64 characters");
+        Assertions.Check(SceneNames.ForIndex(null, GameName, 201) == "Actor 1" && SceneNames.ForIndex(null, GameName, 203) == "Actor 3" &&
+            SceneNames.ForIndex(GameName, GameName, 202) == "Actor 2" && SceneNames.ForIndex("Hero", GameName, 205) == "Hero" &&
+            SceneNames.ForIndex(null, GameName, 12) == "Actor 12", "names: outside a scene an actor is numbered by its GPose index (201 is Actor 1), never its game name");
         Assertions.Check(SceneNames.Look(Look(), "Actor 1").Nickname == "Actor 1", "names: the look's nickname becomes the saved name");
         Assertions.Check(SceneRecords.McdfReference(@"C:\Users\Someone\Desktop\char.mcdf", 5) == new SceneMcdf("char.mcdf", 5), "names: an MCDF is kept by its file name, never its folder");
         var renamed = Scene();

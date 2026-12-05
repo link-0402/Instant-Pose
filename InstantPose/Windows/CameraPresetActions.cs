@@ -10,7 +10,7 @@ internal readonly record struct CameraAnchorSpot(CameraAnchor Anchor, ActorId? A
 /// <summary>
 /// The camera presets' game side, shared by the Camera tab and the Bridge tool: the anchor a record's positions are relative to (the GPose target
 /// when it is a tracked actor, else your GPose character, object 201; where each is drawn, as Brio's presets take the local player's position,
-/// <c>Services/PresetSystem.cs</c>), an orbit target named for a record (you, else the name the Actors list shows) and found again by that name,
+/// <c>Services/PresetSystem.cs</c>), an orbit target named for a record (you, else its rename or "Actor N", never a game name) and found again by that name,
 /// and the store's save and load through the camera list (<see cref="CameraList.RecordCurrent"/>, <see cref="CameraList.Load"/>). A change with
 /// <c>persist</c> false (the Bridge's) goes to the store's unsaved copy. Framework thread only.
 /// </summary>
@@ -30,20 +30,32 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
     public string? Name(ActorId actor) =>
         session.Tracker.Find(actor.ObjectIndex) is { } found && found.Address == actor.Address ? session.Names.Shown(actor, found.Name) : null;
 
-    /// <summary>An orbit target as a record names it: you (your GPose character), else by its shown name; null when it isn't tracked.</summary>
-    public CameraOrbitLink? Link(ActorId actor) => Name(actor) is { } name ? new CameraOrbitLink(actor.ObjectIndex == GPoseIndices.First, name) : null;
+    /// <summary>
+    /// An orbit target as a record names it: you (your GPose character), else by its saved name (its rename, else "Actor N", never its game
+    /// name: p8-map decision 9); null when it isn't tracked.
+    /// </summary>
+    public CameraOrbitLink? Link(ActorId actor) =>
+        session.Tracker.Find(actor.ObjectIndex) is { } found && found.Address == actor.Address
+            ? new CameraOrbitLink(actor.ObjectIndex == GPoseIndices.First, SceneNames.ForIndex(session.Names.Get(actor), found.Name, actor.ObjectIndex))
+            : null;
 
-    /// <summary>The tracked actor a record's orbit target names: your GPose character for you, else the first whose shown name it is, case ignored.</summary>
+    /// <summary>
+    /// The tracked actor a record's orbit target names: your GPose character for you, else the first whose saved name it is, case ignored,
+    /// else (a preset saved before names were kept out of files) the first whose shown name it is.
+    /// </summary>
     public ActorId? Find(CameraOrbitLink link)
     {
         if (link.You)
             return Spot(GPoseIndices.First)?.Id;
-        foreach (var actor in session.Tracker.Actors)
-        {
-            var id = new ActorId(actor.ObjectIndex, actor.Address);
-            if (string.Equals(session.Names.Shown(id, actor.Name), link.Name?.Trim(), StringComparison.OrdinalIgnoreCase))
-                return id;
-        }
+        var wanted = link.Name?.Trim();
+        foreach (var saved in new[] { true, false })
+            foreach (var actor in session.Tracker.Actors)
+            {
+                var id = new ActorId(actor.ObjectIndex, actor.Address);
+                var name = saved ? SceneNames.ForIndex(session.Names.Get(id), actor.Name, actor.ObjectIndex) : session.Names.Shown(id, actor.Name);
+                if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+                    return id;
+            }
         return null;
     }
 

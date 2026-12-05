@@ -79,7 +79,7 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
 
     /// <summary>
     /// The file an export of the actor writes: its drawn look, and every shader colour as read now when one is held on it (Brio writes them
-    /// whenever its own are set); the nickname the actor list's name. Null with why.
+    /// whenever its own are set); the nickname the actor's rename, else "Actor N", never its game name. Null with why.
     /// </summary>
     public CharaFile? Build(int objectIndex, out string? problem)
     {
@@ -105,7 +105,9 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
             foreach (var field in HeldLayout.In(HeldFields.Shader & held.Readable))
                 colours[field] = held[field];
         problem = null;
-        return CharaFiles.From(read.Drawn, colours, roster.Row(objectIndex)?.Name);
+        // Never a game name in the file (p8-map decision 9): the rename, else "Actor N".
+        var row = roster.Row(objectIndex);
+        return CharaFiles.From(read.Drawn, colours, SceneNames.ForIndex(row is { Renamed: true } ? row.Name : null, row?.GameName, objectIndex));
     }
 
     /// <summary>Saves the actor's look as a .chara file at the path, checked by reading it back first. Why not, or null.</summary>
