@@ -404,6 +404,13 @@ see [Packages](#packages) at the end. The MCDF character file format is Mare's (
   instead of swallowed, a file is checked first (format, length up to 64 MB, at most 16 open), a texture that arrives after its image closed is
   disposed, one zoom range serves the wheel and the slider, the pan is clamped, a locked window lets clicks through and is unlocked from the World
   tab, and nothing is saved. In `InstantPose/Windows/ReferenceImages.cs` and `InstantPose/Windows/ReferenceImageWindows.cs`.
+- `Capabilities/Folder/FolderCapability.cs` (a folder's hide set on each descendant, its delete returning the children or destroying them)
+  and `Entities/EntityManager.cs` (folders as entities of the scene tree, gone when GPose ends): the Scene tab's folders (design only). Here
+  a folder keeps only its own hide switch and every item below follows it, so what is moved in later and a scene's load are hidden too
+  (Brio applies it only at the toggle); a delete with the children deletes only what Instant Pose made (never your GPose character, the
+  default camera or another plugin's actor), through each part's own delete, with no exception swallowed; the children are never detached
+  while their list is walked. In `InstantPose/Game/SceneTree.cs`, `InstantPose/Windows/SceneTreeActions.cs` and
+  `InstantPose/Windows/ScenePanel.cs`.
 
 # MCDF
 
@@ -675,6 +682,10 @@ Paths are relative to its `Ktisis/` folder.
   temporary folder; the temporary collection assigned, the temporary mods and the meta string, the Glamourer state, the Customize+ data from
   base64, the redraw; the folder deleted on dispose): the MCDF import, with the changes the Brio entry above lists. In
   `InstantPose/Game/McdfFile.cs`, `InstantPose/Game/ActorSpawns.Mcdf.cs` and `InstantPose/Windows/McdfFileActions.cs`.
+- `Scene/Entities/Utility/FolderEntity.cs` (lines 19 to 50: a folder dissolved, its children handed on, or deleted with them) and
+  `Data/Files/SceneFile.cs` (a scene's folders): the Scene tab's folder delete and the folders kept in scenes (design only). Here a dissolve
+  returns the children to the top level, a delete removes only what Instant Pose made, and a scene's folder is a record edited in place
+  rather than a struct found and edited as a copy. In `InstantPose/Game/SceneTree.cs` and `InstantPose/Windows/ScenePanel.cs`.
 
 # Instant Edit
 

@@ -119,16 +119,16 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         var actors = roster.Rows().Select(row => new CaptureActor(row.Id, row.Kind, row.GameName, session.Names.Get(row.Id), session.Actions.Place(row.Index),
             session.Transforms.Get(row.Index), row.Visible == false, row.Spawn)).ToList();
         var lightList = session.Lights;
-        var lights = lightList.Views.Select(view => new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden)).ToList();
+        var lights = lightList.Views.Select(view => new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id)).ToList();
         var cameraList = session.Cameras;
         var cameras = cameraList.Cameras.Select(camera =>
         {
             var saved = cameraList.Saved(camera);
-            return new CaptureCamera(camera.Name, camera.Kind, saved?.Setup, saved?.View, cameraList.SavedFree(camera), camera == cameraList.Current);
+            return new CaptureCamera(camera.Name, camera.Kind, saved?.Setup, saved?.View, cameraList.SavedFree(camera), camera == cameraList.Current, camera.Id);
         }).ToList();
         var map = AgentMap.Instance();
         return new SceneCaptureInput(session.WorldState.Territory, map != null ? map->CurrentMapId : 0, actors, session.Props.Views, lights, cameras,
-            EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing));
+            EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing), session.Tree.Folders);
     }
 
     /// <summary>Writes the last capture, with the picture picked, to <paramref name="path"/> on a task; the ticks take the result.</summary>

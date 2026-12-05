@@ -309,6 +309,9 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The actor list's rows picked for the bulk clone and delete, pruned every tick. Framework thread only.</summary>
     public ActorPicks Picks { get; } = new();
 
+    /// <summary>The Scene tab's folders for this GPose session (P8.4): a part that goes leaves them, pruned every tick. Framework thread only.</summary>
+    public SceneTree Tree { get; } = new();
+
     /// <summary>
     /// Each actor's stash (Brio's pose stash, kept as edits): an <see cref="EditStore.Snapshot"/> whose part for the actor
     /// <see cref="PoseGestures.Replace"/> gives back. Dropped with the actor's edits. Framework thread only.
@@ -368,6 +371,8 @@ internal sealed class PoseSession : IDisposable
             Props.Step();
             Lights.Step();
             Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
+            if (Tree.Placed > 0)
+                Tree.Prune(InScene);
             // After the tracker: the aims for this frame's writer, from this tick's actors and camera.
             Gazes.Step();
             Statuses.Step();
@@ -622,6 +627,7 @@ internal sealed class PoseSession : IDisposable
         // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.
         Names.Forget(objectIndex);
         Picks.Forget(objectIndex);
+        Tree.Forget(objectIndex);
         Actions.Forget(objectIndex);
         // Its gaze and every gaze at it.
         Gazes.ForgetActor(objectIndex);
@@ -641,6 +647,15 @@ internal sealed class PoseSession : IDisposable
             log.Information($"Dropped {dropped} edits of actor {objectIndex}.");
     }
 
+    /// <summary>Whether the Scene tab's part is still there: its actor tracked at its index and address, its prop, light or camera still in its list.</summary>
+    private bool InScene(SceneItem item) => item.Kind switch
+    {
+        SceneItemKind.Prop => Props.Find(item.Id) != null,
+        SceneItemKind.Light => Lights.Find(item.Id) != null,
+        SceneItemKind.Camera => Cameras.Find(item.Id) != null,
+        _ => Tracker.Find(item.Id)?.Address == item.Address,
+    };
+
     /// <summary>Drops every edit with the gestures, the undo steps, the captures, the stashes and the imports to reapply that go with them.</summary>
     private void DropAll()
     {
@@ -653,6 +668,7 @@ internal sealed class PoseSession : IDisposable
         LastImports.Clear();
         Names.Clear();
         Picks.Clear();
+        Tree.Clear();
         // The writer turns nothing for a gaze from here on. Null when the constructor failed before it.
         Gazes?.Clear();
         // No game call: the statuses were taken off while the actors were still tracked.

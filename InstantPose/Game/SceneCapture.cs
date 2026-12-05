@@ -14,15 +14,18 @@ internal readonly record struct ActorPlace(Vector3 Drawn, Vector3 DrawOffset, fl
 internal sealed record CaptureActor(ActorId Id, ActorKind Kind, string GameName, string? Rename, ActorPlace? Place, ModelPose? Model, bool Hidden,
     SpawnView? Spawn = null);
 
-/// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), and whether it is turned off.</summary>
-internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden);
+/// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, and its list's id.</summary>
+internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0);
 
-/// <summary>One camera of the Camera tab: its name and kind, its setup and view as a switch would save them (null when they can't be read), its free state, and whether it is current.</summary>
-internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? Setup, CameraView? View, FreeState Free, bool Current);
+/// <summary>One camera of the Camera tab: its name and kind, its setup and view as a switch would save them (null when they can't be read), its free state, whether it is current, and its list's id.</summary>
+internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? Setup, CameraView? View, FreeState Free, bool Current, int Id = 0);
 
-/// <summary>The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, and the environment held.</summary>
+/// <summary>
+/// The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, the
+/// environment held, and the Scene tab's folders (<see cref="SceneTree.Folders"/>).
+/// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
-    IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment);
+    IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null);
 
 /// <summary>The reads a capture makes per actor, only for the actors it keeps. None writes to the game or to a plugin.</summary>
 internal interface ISceneReads
@@ -68,7 +71,9 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// is asked about, so never on 201 or an actor Glamourer ties to anyone but the spawn's own name (decision 3). An MCDF is kept by its file
 /// name and size, never its path, and left out when the file is gone or its name holds a game name. Props, lights and cameras (not the
 /// default camera, the game's own) are kept with anchor None in the frame; a camera orbit becomes the orbited actor's id, or is dropped when
-/// that actor isn't saved. The environment is kept when it holds anything. No folders yet (P8.4). Each part is checked as it is built, and one
+/// that actor isn't saved. The environment is kept when it holds anything. The Scene tab's folders are kept with their names, parents and
+/// hides, each child by the id the scene gave its part (<see cref="SceneTree.Record"/>), a part the scene leaves out left out of its folder
+/// too (P8.4). Each part is checked as it is built, and one
 /// that fails is left out with why, so the scene as a whole can be written. Refused whole without 201 tracked and drawn: a scene is never
 /// placed by a zero origin (Brio's fallback). Nothing is written to the game or a plugin. No game access: the offline tests compile this file.
 /// </summary>
@@ -107,6 +112,8 @@ internal static class SceneCapture
 
         var actors = new List<SceneActor>();
         var ids = new Dictionary<ActorId, Guid>();
+        // Each part kept, by its live identity: the folders name their children by these.
+        var items = new Dictionary<SceneItem, Guid>();
         foreach (var actor in input.Actors.OrderBy(actor => actor == you ? 0 : 1))
         {
             var index = actor.Id.ObjectIndex;
@@ -156,6 +163,7 @@ internal static class SceneCapture
             }
             actors.Add(scene);
             ids[actor.Id] = scene.Id;
+            items[SceneItem.Actor(actor.Id, actor == you)] = scene.Id;
         }
 
         var props = new List<ScenePropEntry>();
@@ -163,9 +171,12 @@ internal static class SceneCapture
         {
             var record = into.Prop(PropRecords.From(view));
             if (PropRecords.Problem(record) is { } why)
+            {
                 left.Add($"Prop {view.Id} ({view.Label}) was left out: {why}");
-            else
-                props.Add(new ScenePropEntry(Guid.NewGuid(), record));
+                continue;
+            }
+            props.Add(new ScenePropEntry(Guid.NewGuid(), record));
+            items[SceneItem.Prop(view.Id)] = props[^1].Id;
         }
 
         var lights = new List<SceneLightEntry>();
@@ -178,9 +189,12 @@ internal static class SceneCapture
             }
             var record = into.Light(LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero));
             if (SceneRecords.LightProblem(record) is { } why)
+            {
                 left.Add($"{light.Label} was left out: {why}");
-            else
-                lights.Add(new SceneLightEntry(Guid.NewGuid(), record));
+                continue;
+            }
+            lights.Add(new SceneLightEntry(Guid.NewGuid(), record));
+            items[SceneItem.Light(light.Id)] = lights[^1].Id;
         }
 
         var cameras = new List<SceneCameraEntry>();
@@ -205,9 +219,12 @@ internal static class SceneCapture
             var entry = new SceneCameraEntry(Guid.NewGuid(), into.Camera(CameraRecords.From(camera.Kind, camera.Name, setup, view, camera.Free, null, CameraAnchor.None, Vector3.Zero)),
                 orbit, camera.Current);
             if (SceneRecords.CameraProblem(entry, null) is { } why)
+            {
                 left.Add($"Camera '{camera.Name}' was left out: {why}");
-            else
-                cameras.Add(entry);
+                continue;
+            }
+            cameras.Add(entry);
+            items[SceneItem.Camera(camera.Id)] = entry.Id;
         }
 
         EnvironmentRecord? environment = null;
@@ -219,7 +236,7 @@ internal static class SceneCapture
                 environment = held;
         }
 
-        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, []);
+        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, SceneTree.Record(input.Folders ?? [], items));
         return SceneRecords.Problem(captured) is { } problem
             ? new SceneCaptured(null, left, $"The scene can't be saved: {problem}")
             : new SceneCaptured(captured, left, null);

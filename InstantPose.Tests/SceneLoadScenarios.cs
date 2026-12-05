@@ -32,6 +32,7 @@ internal static class SceneLoadScenarios
         Scenarios.Run(Refusals);
         Scenarios.Run(NeverBelow201);
         Scenarios.Run(PureRules);
+        Scenarios.Run(FolderRemap);
     }
 
     private const uint SavedIn = 132, Elsewhere = 133;
@@ -475,8 +476,77 @@ internal static class SceneLoadScenarios
         var scene = Scene() with { Folders = [new SceneFolder(Guid.NewGuid(), "Group", null, false, [])] };
         folders.Start(scene, leftOut: ["From the file: a part was left out."]);
         folders.Run();
-        Assertions.Check(folders.Loader.Report.LeftOut[0] == "From the file: a part was left out." && Has(folders.Loader.Report.LeftOut, "folder isn't loaded"),
-            "report: the file's own left-out list comes first, and the folders are listed as not loaded");
+        Assertions.Check(folders.Loader.Report.LeftOut[0] == "From the file: a part was left out." && Has(folders.Loader.Report.Done, "scene's 1 folder again") &&
+                         folders.Game.Tree.Count == 1 && folders.Calls[^1] == "folders 1",
+            "report: the file's own left-out list comes first, and the scene's empty folder is made again, last" + folders.Log);
+    }
+
+    static void FolderRemap()
+    {
+        // "Group" (hidden) holds You, the spawn "Bard", the prop and an inner folder with the light and a camera; "Others" holds only "Actor 2".
+        var baseScene = Scene();
+        var group = new Guid("b1111111-0000-0000-0000-000000000001");
+        var inner = new Guid("b1111111-0000-0000-0000-000000000002");
+        var others = new Guid("b1111111-0000-0000-0000-000000000003");
+        var scene = baseScene with
+        {
+            Folders =
+            [
+                new SceneFolder(group, "Group", null, true, [YouScene, TwoScene, baseScene.Props[0].Id, inner]),
+                new SceneFolder(inner, "Inner", group, false, [baseScene.Lights[0].Id, baseScene.Cameras[1].Id]),
+                new SceneFolder(others, "Others", null, false, [OneScene]),
+            ],
+        };
+        var rig = new Rig();
+        rig.Start(scene);
+        rig.Run();
+        var tree = rig.Game.Tree;
+        var items = rig.Game.FolderItems;
+        Assertions.Check(items.Count == 1 + 2 + 1 + 1 + 3 && items[YouScene] == SceneItem.Actor(YouId, true) && items[TwoScene].Kind == SceneItemKind.Spawn &&
+                         items[TwoScene].Id == 203 && items[OneScene].Id == 202 && items[baseScene.Props[0].Id] == SceneItem.Prop(1) &&
+                         items[baseScene.Lights[0].Id] == SceneItem.Light(1) && items[baseScene.Cameras[1].Id].Kind == SceneItemKind.Camera,
+            "folders: the load hands over every part it made or posed by its scene id: You as 201, each spawn by its new index and address, the prop, light and cameras by their new ids" + rig.Log);
+        var made = tree.Folders;
+        Assertions.Check(made.Count == 3 && made.All(folder => folder.Id != group && folder.Id != inner && folder.Id != others) && made[0].Name == "Group" && made[0].Hidden &&
+                         made[1] is { Name: "Inner", Parent: { } parent } && parent == made[0].Id && made[2].Name == "Others" && made[2].Parent == null,
+            "folders: made again with new ids, the inner one under its parent, names and hides kept");
+        Assertions.Check(tree.FolderOf(SceneItem.Actor(YouId, true)) == made[0].Id && tree.FolderOf(items[TwoScene]) == made[0].Id &&
+                         tree.FolderOf(SceneItem.Light(1)) == made[1].Id && tree.FolderOf(items[OneScene]) == made[2].Id,
+            "folders: each loaded part is in the folder the scene put it in");
+        Assertions.Check(rig.Game.FolderChange is { } change && change.Hide.Contains(SceneItem.Actor(YouId, true)) && change.Hide.Contains(SceneItem.Light(1)) &&
+                         change.Hide.Contains(SceneItem.Prop(1)) && !change.Hide.Contains(items[OneScene]) && change.Delete.Count == 0,
+            "folders: the hidden folder's hide carries down on load, through its inner folder (Brio's applied only at the toggle), and deletes nothing");
+
+        // Poses alone: You's place in the folders isn't the scene's to change.
+        var again = new Rig();
+        var (mine, _) = again.Game.Tree.Create("Holds you");
+        again.Game.Tree.Move(SceneNode.Of(SceneItem.Actor(YouId, true)), mine);
+        again.Start(scene, new SceneLoadOptions(SceneParts.Poses));
+        again.Run();
+        var second = again.Game.Tree;
+        Assertions.Check(second.Count == 1 && second.FolderOf(SceneItem.Actor(YouId, true)) == mine && again.Game.FolderItems.Count == 0 &&
+                         again.Game.FolderChange is { Hide.Count: 0 },
+            "folders: poses alone hand over no part, so no folder is made and You stays in the folder it was in, not hidden by the scene's");
+        Assertions.Check(Has(again.Loader.Report.LeftOut, "3 folders of the scene's weren't made"), "folders: the report lists the folders not made" + again.Log);
+
+        // Actors loaded with Keep: You moves out of the folder it was in into the scene's.
+        var keep = new Rig();
+        var (yours, _) = keep.Game.Tree.Create("Holds you");
+        keep.Game.Tree.Move(SceneNode.Of(SceneItem.Actor(YouId, true)), yours);
+        keep.Start(scene, new SceneLoadOptions(SceneParts.Actors));
+        keep.Run();
+        Assertions.Check(keep.Game.Tree.FolderOf(SceneItem.Actor(YouId, true)) is { } home && keep.Game.Tree.Find(home)!.Name == "Group" &&
+                         keep.Game.Tree.Find(yours!.Value)!.Children.Count == 0,
+            "folders: with the actors loaded, You moves into the scene's folder, out of the one it was in" + keep.Log);
+
+        var cancelled = new Rig();
+        cancelled.Game.Busy.Add(202);
+        cancelled.Start(scene);
+        cancelled.Ticks(3);
+        cancelled.Loader.Cancel();
+        Assertions.Check(cancelled.Game.Tree.Count == 0 && !cancelled.Calls.Any(call => call.StartsWith("folders", StringComparison.Ordinal)) &&
+                         Has(cancelled.Loader.Report.LeftOut, "the scene's folders weren't made"),
+            "folders: a cancelled load makes no folder and says so" + cancelled.Log);
     }
 
     static void Exits()
@@ -812,7 +882,7 @@ internal static class SceneLoadScenarios
         public bool ReadsDone = true, ApplyFails, ThrowOnProp;
         public string? ReadProblem;
         public int Retries;
-        private int cameras;
+        private int cameras, props, lights;
 
         public bool InGPose { get; set; } = true;
 
@@ -900,18 +970,18 @@ internal static class SceneLoadScenarios
 
         public void StopWatching() => calls.Add("stop watching");
 
-        public string? AddProp(PropRecord prop)
+        public (int? Prop, string? Problem) AddProp(PropRecord prop)
         {
             if (ThrowOnProp)
                 throw new InvalidOperationException("prop");
             calls.Add($"prop {prop.Label}");
-            return null;
+            return (++props, null);
         }
 
-        public string? AddLight(LightRecord light)
+        public (int? Light, string? Problem) AddLight(LightRecord light)
         {
             calls.Add($"light {light.Name}");
-            return null;
+            return (++lights, null);
         }
 
         public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)
@@ -930,6 +1000,20 @@ internal static class SceneLoadScenarios
         {
             calls.Add("environment");
             return new EnvironmentApplied(WorldParts.Weather, ["a note"]);
+        }
+
+        /// <summary>The Scene tab's folders, made again by the real tree; the parts the load handed over, and the hides asked for.</summary>
+        public readonly SceneTree Tree = new();
+        public IReadOnlyDictionary<Guid, SceneItem> FolderItems = new Dictionary<Guid, SceneItem>();
+        public SceneTreeChange? FolderChange;
+
+        public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items)
+        {
+            var (made, change) = Tree.Restore(folders, items);
+            calls.Add($"folders {made}");
+            FolderItems = new Dictionary<Guid, SceneItem>(items);
+            FolderChange = change;
+            return (made, []);
         }
     }
 

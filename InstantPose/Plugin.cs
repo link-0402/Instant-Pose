@@ -176,7 +176,8 @@ public sealed class Plugin : IDalamudPlugin
             framework.Update += scene.Tick;
             session.Tracker.ActorRemoved += scene.ActorRemoved;
             posingWindow.Scene = scene;
-            sceneLoad = new SceneLoading(session, editor, clientState, framework);
+            posingWindow.ScenePanel = new ScenePanel(session, roster, editor);
+            sceneLoad = new SceneLoading(session, editor, clientState, framework, posingWindow.ScenePanel.Actions);
             framework.Update += sceneLoad.Tick;
             session.Tracker.ActorRemoved += sceneLoad.ActorRemoved;
             posingWindow.SceneLoad = sceneLoad;
@@ -214,6 +215,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Scene = null;
             posingWindow.SceneLoad = null;
             posingWindow.SceneLoadPanel = null;
+            posingWindow.ScenePanel = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             StopActorRemoved();

@@ -146,11 +146,11 @@ internal interface ISceneLoadGame
     /// <summary>Takes off every watch <see cref="PoseReady"/> put on.</summary>
     void StopWatching();
 
-    /// <summary>A new prop with the record's model, stains, label, transform (world) and hidden state. Why not, or null.</summary>
-    string? AddProp(PropRecord prop);
+    /// <summary>A new prop with the record's model, stains, label, transform (world) and hidden state: its id, with why a part didn't go on, or null with why not.</summary>
+    (int? Prop, string? Problem) AddProp(PropRecord prop);
 
-    /// <summary>A new light with the record's values (world), on or off. Why not, or null.</summary>
-    string? AddLight(LightRecord light);
+    /// <summary>A new light with the record's values (world), on or off: its id, or null with why not.</summary>
+    (int? Light, string? Problem) AddLight(LightRecord light);
 
     /// <summary>A new camera from the record (world), orbiting <paramref name="orbit"/>, made current: its id, or null with why.</summary>
     (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit);
@@ -159,6 +159,12 @@ internal interface ISceneLoadGame
     string? SelectCamera(int camera);
 
     EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment);
+
+    /// <summary>
+    /// The scene's folders made again in the Scene tab (<see cref="SceneTree.Restore"/>), each child the part this load made or posed for its
+    /// scene id in <paramref name="items"/>, and what a hidden folder holds hidden. How many folders were made, and what didn't go on.
+    /// </summary>
+    (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items);
 }
 
 /// <summary>The pure rules of a scene load: the frame by the territory rule, the MCDF beside the scene file, the orbit remap, "Actor N" names. No game access.</summary>
@@ -227,6 +233,8 @@ internal static class SceneLoads
 /// there (<see cref="PoseFrames"/>), and its hidden state.</item>
 /// <item>Placing: props, lights, cameras (an orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the
 /// environment.</item>
+/// <item>Done: the scene's folders made again in the Scene tab with new ids, holding the parts this load made or posed (P8.4): placed last,
+/// as the parts must be there to go in them (the map's order put them third).</item>
 /// </list>
 /// Safety: nothing below object 201 is named; your character (201) gets its pose, model transform and, if ticked, its look, never a plugin
 /// call or a placement; plugin calls go only to the spawns this load made, Penumbra only through their own assignments. A cancel leaves what is
@@ -271,6 +279,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
     private readonly List<Entry> entries = [];
     private readonly Dictionary<Guid, ActorId> live = [];
+    // Every part this load made or posed, by its scene id: the folders' children.
+    private readonly Dictionary<Guid, SceneItem> items = [];
     private readonly List<string> done = [];
     private readonly List<string> left = [];
     private readonly List<SceneStageTime> stages = [];
@@ -329,8 +339,6 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         you = yours.Id;
         territory = game.Territory;
         left.AddRange(read.LeftOut);
-        if (loading.Folders.Count > 0)
-            left.Add($"The scene's {loading.Folders.Count} {(loading.Folders.Count == 1 ? "folder isn't" : "folders aren't")} loaded: folders come with the Scene tab.");
         foreach (var actor in loading.Actors)
         {
             var entry = new Entry(actor);
@@ -339,6 +347,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 entry.Live = you;
                 entry.Settled = true;
                 live[actor.Id] = you;
+                // Your place in the folders goes with your name and hidden state: only when the actors are loaded.
+                if (options.Takes(SceneParts.Actors))
+                    items[actor.Id] = SceneItem.Actor(you, true);
                 if (options.Takes(SceneParts.Actors) && !SceneLoads.Fallback(actor.Name))
                     game.Rename(you, actor.Name);
             }
@@ -510,6 +521,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         }
         entry.Live = actor;
         live[entry.Scene.Id] = actor;
+        items[entry.Scene.Id] = SceneItem.Actor(actor, false);
         done.Add($"Spawned {entry.Scene.Name} as {view.Name} (object {actor.ObjectIndex}).");
     }
 
@@ -653,10 +665,20 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         var loading = scene!;
         if (options.Takes(SceneParts.Props))
             foreach (var entry in loading.Props)
-                Part(game.AddProp(frame.Prop(entry.Prop)), $"Prop '{entry.Prop.Label}'");
+            {
+                var (prop, why) = game.AddProp(frame.Prop(entry.Prop));
+                if (prop is { } id)
+                    items[entry.Id] = SceneItem.Prop(id);
+                Part(why, $"Prop '{entry.Prop.Label}'");
+            }
         if (options.Takes(SceneParts.Lights))
             foreach (var entry in loading.Lights)
-                Part(game.AddLight(frame.Light(entry.Light)), $"Light '{entry.Light.Name}'");
+            {
+                var (light, why) = game.AddLight(frame.Light(entry.Light));
+                if (light is { } id)
+                    items[entry.Id] = SceneItem.Light(id);
+                Part(why, $"Light '{entry.Light.Name}'");
+            }
         if (options.Takes(SceneParts.Cameras) && loading.Cameras.Count > 0)
         {
             // Each camera loaded becomes current: the scene's current one last.
@@ -665,7 +687,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 var orbit = SceneLoads.Orbit(entry.Orbit, live);
                 if (entry.Orbit != null && orbit == null)
                     left.Add($"Camera '{entry.Camera.Name}' orbits an actor that wasn't loaded: it orbits the game's target.");
-                var (_, why) = game.AddCamera(frame.Camera(entry.Camera), orbit);
+                var (camera, why) = game.AddCamera(frame.Camera(entry.Camera), orbit);
+                if (camera is { } id)
+                    items[entry.Id] = SceneItem.Camera(id);
                 Part(why, $"Camera '{entry.Camera.Name}'");
             }
             if (!loading.Cameras.Any(entry => entry.Current) && game.SelectCamera(0) is { } back)
@@ -755,6 +779,33 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         // Linking skipped (no spawn of its own ready for links): a read under way for a spawn that failed has nothing to go on.
         if (next > SceneLoadStage.Linking)
             DropReads();
+        if (next == SceneLoadStage.Done)
+            Folders();
+    }
+
+    /// <summary>The scene's folders made again with the parts this load made or posed; a folder whose parts all stayed out isn't made.</summary>
+    private void Folders()
+    {
+        var loading = scene!;
+        if (loading.Folders.Count == 0)
+            return;
+        int made;
+        IReadOnlyList<string> problems;
+        try
+        {
+            (made, problems) = game.RestoreFolders(loading.Folders, items);
+        }
+        catch (Exception e)
+        {
+            // The load itself is done: what went wrong with the folders is listed rather than lost after the last stage.
+            left.Add($"Folders: the scene's folders weren't made: {e.GetType().Name}: {e.Message.TrimEnd('.')}.");
+            return;
+        }
+        if (made > 0)
+            done.Add($"The Scene tab has the scene's {Count(made, "folder")} again.");
+        if (made < loading.Folders.Count)
+            left.Add($"{Count(loading.Folders.Count - made, "folder")} of the scene's weren't made: nothing in them was loaded.");
+        left.AddRange(problems.Select(problem => $"Folders: {problem.TrimEnd('.')}."));
     }
 
     /// <summary>Drops every MCDF read not applied, its folder with it.</summary>
@@ -797,6 +848,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         for (var stage = at; stage < SceneLoadStage.Done; stage++)
             if (Rest(stage) is { } rest)
                 left.Add($"{why}: {rest}");
+        if (scene!.Folders.Count > 0)
+            left.Add($"{why}: the scene's folders weren't made in the Scene tab.");
     }
 
     /// <summary>What a stage not finished leaves undone, or null when it had nothing to do.</summary>
@@ -822,6 +875,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     {
         entries.Clear();
         live.Clear();
+        items.Clear();
         done.Clear();
         left.Clear();
         stages.Clear();

@@ -41,6 +41,13 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     private Vector3 position, euler, scale = Vector3.One;
     private bool uniform = true;
 
+    /// <summary>The picked prop's id (the Scene tab's click sets it); the tab moves it to another prop when this one is gone.</summary>
+    public int Picked
+    {
+        get => picked;
+        set => picked = value;
+    }
+
     /// <summary>The catalog's favourites and the props placed last, newest first, as packed model ids.</summary>
     public IReadOnlyList<ulong> Favourites => config.PropFavourites;
 

@@ -20,12 +20,12 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
 /// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Appearance tab the picked actor's customize and gear editors (<see cref="AppearancePanel"/>), the Props tab the props (<see cref="PropPanel"/>), the Lights tab the lights (<see cref="LightPanel"/>),
-/// the Camera tab the GPose camera (<see cref="CameraPanel"/>), the World tab the time, the weather and the environment sections (<see cref="WorldPanel"/>). The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
+/// the Camera tab the GPose camera (<see cref="CameraPanel"/>), the World tab the time, the weather and the environment sections (<see cref="WorldPanel"/>), the Scene tab one tree of them all with folders (<see cref="ScenePanel"/>). The Settings tab holds the hotkeys, the dot offsets and the GPose target settings; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
-    private static readonly string[] Tabs = ["Pose", "Actors", "Appearance", "Props", "Lights", "Camera", "World", "Settings", "Debug"];
-    private const int PoseTab = 0, ActorsTab = 1, AppearanceTab = 2, PropsTab = 3, LightsTab = 4, CameraTab = 5, WorldTab = 6, SettingsTab = 7, DebugTab = 8;
+    private static readonly string[] Tabs = ["Pose", "Actors", "Appearance", "Props", "Lights", "Camera", "World", "Scene", "Settings", "Debug"];
+    private const int PoseTab = 0, ActorsTab = 1, AppearanceTab = 2, PropsTab = 3, LightsTab = 4, CameraTab = 5, WorldTab = 6, SceneTab = 7, SettingsTab = 8, DebugTab = 9;
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
@@ -202,6 +202,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The World tab's Load scene (P8.3b); null until the posing core starts.</summary>
     public SceneLoadPanel? SceneLoadPanel { get; set; }
 
+    /// <summary>The Scene tab's tree and folders (P8.4); null until the posing core starts.</summary>
+    public ScenePanel? ScenePanel { get; set; }
+
     /// <summary>The reference images, which the World tab opens; null until the posing core starts.</summary>
     public ReferenceImageWindows? References { get; set; }
 
@@ -293,11 +296,11 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
             return;
         }
-        // On the Pose, Actors, Appearance, Props, Lights and World tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
+        // On the Pose, Actors, Appearance, Props, Lights, World and Scene tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
         // when that fires: it mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did
         // one of those. The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
         var escapeDown = ShortcutKeys.Down(VirtualKey.ESCAPE);
-        var popupTab = tab is PoseTab or ActorsTab or AppearanceTab or PropsTab or LightsTab or WorldTab;
+        var popupTab = tab is PoseTab or ActorsTab or AppearanceTab or PropsTab or LightsTab or WorldTab or SceneTab;
         var guarded = popupTab && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
                       (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
                        tab == PoseTab && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
@@ -352,6 +355,13 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (ImGui.BeginChild("world", Vector2.Zero))
                 world.Draw(editor.Session, References, Scene, SceneLoadPanel, dialogs);
+            ImGui.EndChild();
+            return;
+        }
+        if (tab == SceneTab)
+        {
+            if (ImGui.BeginChild("scene", Vector2.Zero))
+                ScenePanel?.Draw(Props, lights, () => tab = CameraTab);
             ImGui.EndChild();
             return;
         }

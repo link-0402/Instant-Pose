@@ -9,7 +9,8 @@ namespace InstantPose.Windows;
 /// The scene loader's game side (p8-map row P8.3a): <see cref="SceneLoader"/> driven once a framework tick after the session's, through the
 /// services that own each part's undo (<see cref="ActorSpawns"/> and <see cref="ActorLinks"/> for spawns and their links, <see cref="CharaApplies"/>
 /// for looks, the gestures and <see cref="ModelTransformService"/> for poses and model transforms, <see cref="PropSpawns"/>,
-/// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="EnvironmentRecords.Apply"/>). Every call is checked again against the actor's
+/// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="EnvironmentRecords.Apply"/>, and the Scene tab's <see cref="SceneTree"/> with
+/// its hides through <see cref="SceneTreeActions"/>). Every call is checked again against the actor's
 /// index and address, and a plugin or placement call only against Instant Pose's own spawns; 201 gets only its look (memory) and its pose and
 /// model transform. A pose goes on the way an import's preview does, but in one tick: its partials watched until their copies are there,
 /// then a group gesture begun, each member sent its target from the file, the model transform set inside it, and the group ended as one undo
@@ -29,14 +30,16 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     private readonly PoseEditor editor;
     private readonly IClientState clientState;
     private readonly IFramework framework;
+    private readonly SceneTreeActions tree;
     private readonly HashSet<PartialKey> watched = [];
 
-    public SceneLoading(PoseSession session, PoseEditor editor, IClientState clientState, IFramework framework)
+    public SceneLoading(PoseSession session, PoseEditor editor, IClientState clientState, IFramework framework, SceneTreeActions tree)
     {
         this.session = session;
         this.editor = editor;
         this.clientState = clientState;
         this.framework = framework;
+        this.tree = tree;
         Loader = new SceneLoader(this, session.Spawns);
         clientState.TerritoryChanged += OnTerritoryChanged;
         clientState.Logout += OnLogout;
@@ -196,15 +199,19 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         watched.Clear();
     }
 
-    public string? AddProp(PropRecord prop)
+    public (int? Prop, string? Problem) AddProp(PropRecord prop)
     {
         var (view, problem) = session.Props.Add(prop.Model, prop.Stain0, prop.Stain1, prop.Label);
         if (view == null)
-            return problem;
-        return session.Props.SetTransform(view.Id, prop.Transform) ?? (prop.Hidden ? session.Props.SetHidden(view.Id, true) : null);
+            return (null, problem);
+        return (view.Id, session.Props.SetTransform(view.Id, prop.Transform) ?? (prop.Hidden ? session.Props.SetHidden(view.Id, true) : null));
     }
 
-    public string? AddLight(LightRecord light) => session.Lights.Load(light.Values, light.Visible, light.Name).Problem;
+    public (int? Light, string? Problem) AddLight(LightRecord light)
+    {
+        var (view, problem) = session.Lights.Load(light.Values, light.Visible, light.Name);
+        return (view?.Id, problem);
+    }
 
     public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)
     {
@@ -217,6 +224,12 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment) =>
         EnvironmentRecords.Apply(environment, session.GPose.IsGPosing, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+
+    public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items)
+    {
+        var (made, change) = session.Tree.Restore(folders, items);
+        return (made, tree.Apply(change));
+    }
 
     // ---- Helpers ----
 
