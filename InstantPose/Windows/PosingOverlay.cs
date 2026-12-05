@@ -18,7 +18,8 @@ namespace InstantPose.Windows;
 /// Customize+; a drag sends only its change since it began (<see cref="PoseEditor.GizmoStep"/>). It shows the chosen slot's bones (a
 /// weapon's when one is picked). A bone's dot offset (<see cref="DotOffsets"/>, Brio's) moves where its dot and its gizmo show; the
 /// gizmo's drag takes the same nudge off again before the editor sees it. On the Lights tab it draws the lights instead, and no bone
-/// (PosingOverlay.Lights.cs).
+/// (PosingOverlay.Lights.cs). Both gizmos take Ktisis's hold snap (Ctrl, <see cref="GizmoSnap"/>) and ray snap (Shift during a move drops the
+/// gizmo onto the world surface under the mouse, <c>Interface/Overlay/OverlayWindow.cs</c>, <c>HandleShiftRaycast</c>, GPL-3.0).
 /// </summary>
 internal sealed partial class PosingOverlay : Window
 {
@@ -32,6 +33,8 @@ internal sealed partial class PosingOverlay : Window
     private readonly PosingWindow window;
     private readonly PoseEditor editor;
     private readonly ShortcutKeys keys;
+    // The world surface under a point of the screen (Dalamud's ScreenToWorld), null where the ray hits nothing.
+    private readonly Func<Vector2, Vector3?> worldAt;
 
     // The dots, one per shown bone of the chosen slot, made again when its partials change.
     private Skeleton? dotModel;
@@ -43,12 +46,13 @@ internal sealed partial class PosingOverlay : Window
     private bool[] dotHelper = [];
     private bool gizmoOver;
 
-    public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys)
+    public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys, Func<Vector2, Vector3?> worldAt)
         : base("##InstantPoseOverlay", Still, true)
     {
         this.window = window;
         this.editor = editor;
         this.keys = keys;
+        this.worldAt = worldAt;
         // Always open; whether it draws is the posing window's call.
         IsOpen = true;
         RespectCloseHotkey = false;
@@ -121,7 +125,8 @@ internal sealed partial class PosingOverlay : Window
             return;
         }
         var viewport = ImGui.GetMainViewport();
-        var modelView = PoseGizmo.World(live.Position, live.Rotation, live.Scale) * camera.View;
+        var world = PoseGizmo.World(live.Position, live.Rotation, live.Scale);
+        var modelView = world * camera.View;
         var toClip = modelView * camera.Projection;
         BuildDots(live.Model!);
 
@@ -144,7 +149,7 @@ internal sealed partial class PosingOverlay : Window
             hover = BoneOverlayModes.Nearest(dotAt, dotShown, ImGui.GetMousePos(), Scaled(10), dotHelper);
         // The dots first, so the gizmo draws over them.
         DrawDots(hover);
-        DrawGizmo(modelView, camera.Projection, toClip, viewport);
+        DrawGizmo(world, modelView, camera.Projection, toClip, viewport);
 
         // The mouse reached the gizmo this frame: it takes the click.
         if (hover < 0 || gizmoOver)
@@ -240,9 +245,11 @@ internal sealed partial class PosingOverlay : Window
     /// The gizmo on the primary bone, in the character's model space: its own axes are the bone's, its world axes the
     /// character's. A drag begins a gesture on the first frame ImGuizmo uses it and sends the change from where it began
     /// each frame it moves (Brio feeds the moved matrix back in, as <see cref="PoseEditor.GizmoMatrix"/> does); letting go
-    /// ends it as one undo step. While the mouse is over its handles it takes the click, and the dots under it don't.
+    /// ends it as one undo step. While the mouse is over its handles it takes the click, and the dots under it don't. Ctrl snaps the drag to
+    /// steps; Shift during a move (the Translate gizmo only) drops it onto the world surface under the mouse, <paramref name="world"/> taking the
+    /// hit back into model space, so with IK a hand reaches for it. Where the ray hits nothing the gizmo stays as dragged.
     /// </summary>
-    private void DrawGizmo(Matrix4x4 modelView, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
+    private void DrawGizmo(Matrix4x4 world, Matrix4x4 modelView, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
     {
         gizmoOver = false;
         if (editor.GizmoMatrix() is not { } matrix)
@@ -269,6 +276,7 @@ internal sealed partial class PosingOverlay : Window
         // Another edit under way (the ball, a field, a Bridge drag) keeps the gizmo still, and a locked bone's gizmo shows greyed.
         // A field being typed in doesn't: the gizmo's drag ends it first.
         var free = !editor.PrimaryLocked && (editor.Drag == DragSource.Mouse || editor.Session.Gestures.Active == null || editor.FieldEditing);
+        var snap = GizmoSnap.Values(chosen, keys.Ctrl, keys.Shift, editor.AllowHoldSnap);
 
         ImGuizmo.SetID(GizmoId);
         ImGuizmo.BeginFrame();
@@ -277,7 +285,9 @@ internal sealed partial class PosingOverlay : Window
         ImGuizmo.SetOrthographic(false);
         ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
         ImGuizmo.Enable(free);
-        var moved = ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix);
+        var moved = snap is { } steps
+            ? ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix, ref steps.X)
+            : ImGuizmo.Manipulate(ref view, ref projection, operation, mode, ref matrix);
         var dragging = ImGuizmo.IsUsing();
         var over = ImGuizmo.IsOver();
         ImGuizmo.Enable(true);
@@ -304,8 +314,13 @@ internal sealed partial class PosingOverlay : Window
             editor.GizmoEnd();
             // As after a dot's click: the drag's click fell on nothing, so the window takes the keyboard back.
             window.BringToFront();
+            return;
         }
-        else if (moved || matrix != shown)
+        // The ray snap puts the gizmo as it shows on the hit; the dot offset comes off below as after any drag.
+        if (chosen == GizmoOperation.Translate && editor.AllowRaySnap && keys.Shift && worldAt(ImGui.GetMousePos()) is { } hit &&
+            PoseGizmo.ToModel(hit, world) is { } dropped)
+            matrix.Translation = dropped;
+        if (moved || matrix != shown)
             editor.GizmoStep(DotOffsets.Unshown(matrix, shift));
     }
 

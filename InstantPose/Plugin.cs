@@ -202,7 +202,8 @@ public sealed class Plugin : IDalamudPlugin
             autoSaver.SceneLoader = sceneLoad.Loader;
             browserWindow.Scenes = scene;
             browserWindow.SceneLoad = sceneLoadPanel;
-            var overlay = new PosingOverlay(posingWindow, editor, keys);
+            // The gizmo's ray snap: the world surface under the mouse, by the game's collision (Dalamud's, no signature).
+            var overlay = new PosingOverlay(posingWindow, editor, keys, at => gameGui.ScreenToWorld(at, out var hit) ? hit : null);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
                     references.Images) { OtherPlugins = otherPlugins };

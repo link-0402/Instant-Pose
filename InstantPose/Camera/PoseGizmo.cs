@@ -7,13 +7,25 @@ namespace InstantPose.Camera;
 /// character's place in the world, where a point of the world lands on the screen, the camera's projection made usable
 /// for ImGuizmo, and the turn, move and scale a gizmo drag makes. The gizmo works in the character's model space, so its
 /// world axes are the character's. Copied from Instant Edit (<c>Ui/Pose/PoseGizmo.cs</c>), adapted there from Brio's
-/// posing overlay (GPL-3.0), with <see cref="Scale"/> added. No game access: the offline tests compile this file.
+/// posing overlay (GPL-3.0), with <see cref="Scale"/> and <see cref="ToModel"/> added. No game access: the offline tests compile this file.
 /// </summary>
 internal static class PoseGizmo
 {
     /// <summary>The character's model space to the world, as the game places its skeleton: scaled, turned, then moved.</summary>
     public static Matrix4x4 World(Vector3 position, Quaternion rotation, Vector3 scale) =>
         Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
+
+    /// <summary>
+    /// A point of the world in the model space <paramref name="world"/> (<see cref="World"/>) places in it; null when that can't be undone
+    /// (a scale of about zero) or the point comes out not finite.
+    /// </summary>
+    public static Vector3? ToModel(Vector3 point, Matrix4x4 world)
+    {
+        if (!Matrix4x4.Invert(world, out var back))
+            return null;
+        var model = Vector3.Transform(point, back);
+        return float.IsFinite(model.X) && float.IsFinite(model.Y) && float.IsFinite(model.Z) ? model : null;
+    }
 
     /// <summary>A bone's gizmo in model space: turned and placed like the bone, unscaled.</summary>
     public static Matrix4x4 Bone(Vector3 position, Quaternion rotation) =>

@@ -121,6 +121,10 @@ internal sealed partial class BridgeTools
                     editor.Axes = Parse<GizmoAxes>(axes);
                 if (arguments["axis_flip"] is JsonValue)
                     editor.AllowAxisFlip = Bool(arguments, "axis_flip");
+                if (arguments["hold_snap"] is JsonValue)
+                    editor.AllowHoldSnap = Bool(arguments, "hold_snap");
+                if (arguments["ray_snap"] is JsonValue)
+                    editor.AllowRaySnap = Bool(arguments, "ray_snap");
                 return "Gizmo set.";
             case "drag_begin":
             {
@@ -444,6 +448,8 @@ internal sealed partial class BridgeTools
                 ["operation"] = editor.Operation.ToString(),
                 ["axes"] = editor.Axes.ToString(),
                 ["axisFlip"] = editor.AllowAxisFlip,
+                ["holdSnap"] = editor.AllowHoldSnap,
+                ["raySnap"] = editor.AllowRaySnap,
                 ["drag"] = editor.Drag?.ToString(),
                 ["matrix"] = gizmo is { } now ? MatrixNode(now) : null,
                 ["screenNow"] = gizmoNow,

@@ -164,6 +164,20 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         set => Set(config.AllowAxisFlip != value, () => config.AllowAxisFlip = value);
     }
 
+    /// <summary>Whether Ctrl held snaps a gizmo drag to steps (<see cref="GizmoSnap"/>).</summary>
+    public bool AllowHoldSnap
+    {
+        get => config.AllowHoldSnap;
+        set => Set(config.AllowHoldSnap != value, () => config.AllowHoldSnap = value);
+    }
+
+    /// <summary>Whether Shift held during a gizmo move drops the bone or light onto the world surface under the mouse.</summary>
+    public bool AllowRaySnap
+    {
+        get => config.AllowRaySnap;
+        set => Set(config.AllowRaySnap != value, () => config.AllowRaySnap = value);
+    }
+
     /// <summary>The IK box: whether drags and turns solve IK where the bone allows it (<see cref="Choice"/>).</summary>
     public bool Ik
     {

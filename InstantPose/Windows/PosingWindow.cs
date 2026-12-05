@@ -633,6 +633,16 @@ internal sealed class PosingWindow : ToolWindow
         if (ImGui.Checkbox("Flip gizmo axes", ref flip))
             editor.AllowAxisFlip = flip;
         Ui.Tooltip("Lets the gizmo turn an axis toward the camera, as Brio does.");
+        ImGui.SameLine();
+        var holdSnap = editor.AllowHoldSnap;
+        if (ImGui.Checkbox("Ctrl snaps", ref holdSnap))
+            editor.AllowHoldSnap = holdSnap;
+        Ui.Tooltip("Hold Ctrl while dragging the gizmo to turn in 5° steps and move or scale in 0.1 steps; Ctrl+Shift for 0.5° and 0.01. The Move + turn gizmo and a light's snap only their move.");
+        ImGui.SameLine();
+        var raySnap = editor.AllowRaySnap;
+        if (ImGui.Checkbox("Shift drops", ref raySnap))
+            editor.AllowRaySnap = raySnap;
+        Ui.Tooltip("Hold Shift while moving the gizmo to drop the bone or light onto the ground or wall under the mouse, as Ktisis does. A bone drops only with the Move gizmo; with IK on a hand or foot reaches for it.");
 
         if (ImGui.Button("Select"))
             ImGui.OpenPopup("select-menu");

@@ -145,6 +145,8 @@ internal sealed class OtherPlugins : IDisposable
             new("Bone overlay", config.OverlayMode.ToString()),
             new("Gizmo", $"{config.GizmoOperation}, {config.GizmoAxes} axes"),
             new("Axis flip", on(config.AllowAxisFlip)),
+            new("Ctrl snaps", on(config.AllowHoldSnap)),
+            new("Shift drops", on(config.AllowRaySnap)),
             new("IK", on(config.Ik)),
             new("Pivot turns", on(config.PivotTurns)),
             new("NSFW bones", on(config.ShowNsfwBones)),

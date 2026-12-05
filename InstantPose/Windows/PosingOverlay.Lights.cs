@@ -191,6 +191,8 @@ internal sealed partial class PosingOverlay
     /// <summary>
     /// The translate and rotate gizmo on the picked light, in the world's axes. The first frame ImGuizmo uses it begins a drag; each frame it
     /// moves writes the fields it changed; letting go ends it. No gizmo while the light's centre is behind the camera (a new light sits at it).
+    /// Ctrl snaps the move to steps (<see cref="GizmoSnap"/>); Shift on a frame whose change is a move alone drops the light onto the world surface
+    /// under the mouse, so a turn, or a frame the mouse stood still, never jumps it there. Where the ray hits nothing the light stays as dragged.
     /// </summary>
     private void DrawLightGizmo(LightList lights, LightPanel panel, LightTarget? target, Matrix4x4 view, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
     {
@@ -207,6 +209,8 @@ internal sealed partial class PosingOverlay
         var shown = matrix;
         // A field being dragged in the tab keeps the gizmo still.
         var free = lightDrag != null || !ImGui.IsAnyItemActive();
+        var snap = GizmoSnap.Values(GizmoOperation.Universal, keys.Ctrl, keys.Shift, editor.AllowHoldSnap);
+        const ImGuizmoOperation operation = ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate;
 
         ImGuizmo.SetID(LightGizmoId);
         ImGuizmo.BeginFrame();
@@ -215,7 +219,9 @@ internal sealed partial class PosingOverlay
         ImGuizmo.SetOrthographic(false);
         ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
         ImGuizmo.Enable(free);
-        var moved = ImGuizmo.Manipulate(ref view, ref projection, ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate, ImGuizmoMode.World, ref matrix);
+        var moved = snap is { } steps
+            ? ImGuizmo.Manipulate(ref view, ref projection, operation, ImGuizmoMode.World, ref matrix, ref steps.X)
+            : ImGuizmo.Manipulate(ref view, ref projection, operation, ImGuizmoMode.World, ref matrix);
         var dragging = ImGuizmo.IsUsing();
         var over = ImGuizmo.IsOver();
         ImGuizmo.Enable(true);
@@ -237,6 +243,10 @@ internal sealed partial class PosingOverlay
             return;
         }
         lightDrag = light.Pick;
+        // Before it is held, so ImGuizmo goes on from the dropped place.
+        if (editor.AllowRaySnap && keys.Shift && LightShapes.Moved(light.Values, shown, matrix).Fields == LightFields.Position &&
+            worldAt(ImGui.GetMousePos()) is { } hit)
+            matrix.Translation = hit;
         lightHeld = matrix;
         if (!moved && matrix == shown)
             return;

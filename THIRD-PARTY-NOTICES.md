@@ -686,6 +686,14 @@ Paths are relative to its `Ktisis/` folder.
   `Data/Files/SceneFile.cs` (a scene's folders): the Scene tab's folder delete and the folders kept in scenes (design only). Here a dissolve
   returns the children to the top level, a delete removes only what Instant Pose made, and a scene's folder is a record edited in place
   rather than a struct found and edited as a copy. In `InstantPose/Game/SceneTree.cs` and `InstantPose/Windows/ScenePanel.cs`.
+- `Interface/Overlay/Gizmo.cs` (`Manipulate`, lines 104 to 120), `Interface/Overlay/OverlayWindow.cs` (`HandleShiftRaycast`, lines 172 to 185)
+  and `Data/Config/Sections/GizmoConfig.cs` (`AllowRaySnap` and `AllowHoldSnap`, lines 48 to 49, on by default): the gizmo snapped while Ctrl
+  is held, 5 degree turns and 0.1 moves and scales, a tenth with Shift as well, through ImGuizmo's snap vector; and Shift during a move
+  drag putting the gizmo on the world surface under the mouse by Dalamud's `IGameGui.ScreenToWorld`. Here the keys come from Instant Pose's
+  shortcut keys rather than ImGui's alone, a gizmo that moves and turns gets the move's steps, a bone's hit is taken into the actor's model
+  space and its dot offset taken off before the drag's own step (so IK reaches for it), and a light drops only on a frame whose change is a
+  move alone. In `InstantPose/Camera/GizmoSnap.cs`, `InstantPose/Camera/PoseGizmo.cs` (`ToModel`), `InstantPose/Windows/PosingOverlay.cs`,
+  `InstantPose/Windows/PosingOverlay.Lights.cs`, `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Instant Edit
 

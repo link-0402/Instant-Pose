@@ -78,6 +78,7 @@
     <Compile Include="..\InstantPose\Posing\PartialSkeleton.cs" Link="Plugin\PartialSkeleton.cs" />
     <Compile Include="..\InstantPose\Posing\Skeleton.cs" Link="Plugin\Skeleton.cs" />
     <Compile Include="..\InstantPose\Camera\PoseGizmo.cs" Link="Plugin\PoseGizmo.cs" />
+    <Compile Include="..\InstantPose\Camera\GizmoSnap.cs" Link="Plugin\GizmoSnap.cs" />
     <Compile Include="..\InstantPose\Posing\SkeletonSlot.cs" Link="Plugin\SkeletonSlot.cs" />
     <Compile Include="..\InstantPose\Posing\BoneOffset.cs" Link="Plugin\BoneOffset.cs" />
     <Compile Include="..\InstantPose\Posing\EditStore.cs" Link="Plugin\EditStore.cs" />
@@ -136,6 +137,8 @@
     <Compile Include="..\InstantPose\Posing\RecycleBin.cs" Link="Plugin\RecycleBin.cs" />
     <Compile Include="..\InstantPose\Windows\PoseLibraryState.cs" Link="Plugin\PoseLibraryState.cs" />
     <Compile Include="..\InstantPose\SettingsHold.cs" Link="Plugin\SettingsHold.cs" />
+    <!-- Dalamud's IPluginConfiguration is stood in for by Support\PluginConfiguration.cs. -->
+    <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
   </ItemGroup>
 
   <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->

@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using InstantPose.Posing;
 using InstantPose.Tests.Support;
 using InstantPose.Windows;
@@ -7,7 +9,9 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// The settings hold a Bridge test takes: no save while held, and the release puts the settings back as they were, unsaved, the
-/// collections refilled in place so the library's references to them stay good. On a stand-in for the configuration, which needs Dalamud.
+/// collections refilled in place so the library's references to them stay good. On a stand-in for the configuration. Then the gizmo's snap
+/// switches on the configuration itself (compiled with a stand-in for Dalamud's interface), written and read with System.Text.Json in place of
+/// Dalamud's Newtonsoft: both keep a property's initial value when the file has none.
 /// </summary>
 internal static class SettingsScenarios
 {
@@ -17,6 +21,40 @@ internal static class SettingsScenarios
         Scenarios.Run(FirstTakeKept);
         Scenarios.Run(CollectionsRefilledInPlace);
         Scenarios.Run(LibraryUnderHold);
+        Scenarios.Run(SnapSettingsDefaults);
+        Scenarios.Run(SnapSettingsRoundTrip);
+    }
+
+    /// <summary>The gizmo's snap switches (P9.1): on in a new configuration, and on when an older file without them loads, the rest as it was.</summary>
+    static void SnapSettingsDefaults()
+    {
+        var made = new Configuration();
+        Assertions.Check(made.AllowHoldSnap && made.AllowRaySnap, "a new configuration has hold snap and ray snap on");
+        var older = JsonNode.Parse(JsonSerializer.Serialize(new Configuration { AllowAxisFlip = false, PoseLibraryTile = 200 }))!.AsObject();
+        older.Remove(nameof(Configuration.AllowHoldSnap));
+        older.Remove(nameof(Configuration.AllowRaySnap));
+        var loaded = JsonSerializer.Deserialize<Configuration>(older.ToJsonString())!;
+        Assertions.Check(loaded.AllowHoldSnap && loaded.AllowRaySnap, "a file saved before them loads with both on");
+        Assertions.Check(!loaded.AllowAxisFlip && loaded.PoseLibraryTile == 200 && loaded.Version == 1, "and with its other settings unchanged");
+    }
+
+    /// <summary>Switched off, both are saved and read back off; the Bridge's hold puts them back on.</summary>
+    static void SnapSettingsRoundTrip()
+    {
+        var off = new Configuration { AllowHoldSnap = false, AllowRaySnap = false };
+        var json = JsonSerializer.Serialize(off);
+        var file = JsonNode.Parse(json)!.AsObject();
+        Assertions.Check(file[nameof(Configuration.AllowHoldSnap)]?.GetValue<bool>() == false && file[nameof(Configuration.AllowRaySnap)]?.GetValue<bool>() == false,
+            "the file keeps both switched off");
+        var read = JsonSerializer.Deserialize<Configuration>(json)!;
+        Assertions.Check(!read.AllowHoldSnap && !read.AllowRaySnap, "and reads them back off");
+        var settings = new Configuration();
+        var hold = new SettingsHold<Configuration>(settings, () => { }, config => JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(config))!);
+        hold.Take();
+        settings.AllowHoldSnap = false;
+        settings.AllowRaySnap = false;
+        hold.Release();
+        Assertions.Check(settings.AllowHoldSnap && settings.AllowRaySnap, "a test's change under the hold is put back on release");
     }
 
     /// <summary>The configuration's shapes: values, a record, a list, a set and a dictionary.</summary>

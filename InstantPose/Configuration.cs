@@ -23,6 +23,12 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether ImGuizmo may flip an axis toward the camera (Brio's <c>AllowGizmoAxisFlip</c>, on by default).</summary>
     public bool AllowAxisFlip { get; set; } = true;
 
+    /// <summary>Whether holding Ctrl makes a gizmo drag snap to steps (Ktisis's <c>AllowHoldSnap</c>, on by default; <see cref="Camera.GizmoSnap"/>).</summary>
+    public bool AllowHoldSnap { get; set; } = true;
+
+    /// <summary>Whether holding Shift during a gizmo move drops it onto the world surface under the mouse (Ktisis's <c>AllowRaySnap</c>, on by default).</summary>
+    public bool AllowRaySnap { get; set; } = true;
+
     /// <summary>Whether gizmo drags and ball turns solve IK where the bone allows it (Instant Edit's IK box, on by default).</summary>
     public bool Ik { get; set; } = true;
 
