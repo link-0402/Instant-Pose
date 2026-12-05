@@ -187,6 +187,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The cutscene camera's file, base, play and stop, and its keys, once the posing core has started.</summary>
     public CutsceneKeys? Cutscene { get; set; }
 
+    /// <summary>The Appearance tab's .chara file actions, once the posing core has started.</summary>
+    public CharaFileActions? Charas { get; set; }
+
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
@@ -532,7 +535,7 @@ internal sealed class PosingWindow : ToolWindow
             return;
         }
         DrawActorPicker(editor, actor, "The GPose actor whose look to change (also the Pose tab's).", index => appearance.PickRefused(session, index));
-        appearance.Draw(session, actor);
+        appearance.Draw(session, actor, Charas, dialogs);
     }
 
     /// <summary>

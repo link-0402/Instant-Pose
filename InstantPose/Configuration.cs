@@ -114,4 +114,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether Instant Pose's windows hide while a cutscene plays (Brio's "Hide Brio On Play", off by default).</summary>
     public bool CutsceneHideWindows { get; set; }
+
+    /// <summary>What a .chara import takes, as <see cref="Game.NpcParts"/> bits (Ktisis's <c>ImportCharaModes</c>, remembered; all by default).</summary>
+    public int CharaImportParts { get; set; } = (int)Game.NpcParts.All;
+
+    /// <summary>The folder a .chara file was last opened from or saved to; null before the first.</summary>
+    public string? CharaFolder { get; set; }
 }

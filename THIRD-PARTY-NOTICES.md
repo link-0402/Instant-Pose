@@ -369,6 +369,14 @@ It also ships the LuminaSupplemental.Excel package's binary and those of its dep
   its picker. Here the customize and gear an NPC doesn't have are left as the actor has them, the glasses aren't touched, the event NPCs are
   Ktisis's resident ones (below), names come from the sheets' text, and the apply goes through Instant Pose's setter asking for exactly the
   parts taken. In `InstantPose/Game/NpcCatalog.cs`, `InstantPose/Game/NpcSheets.cs` and `InstantPose/Windows/AppearancePanel.Npc.cs`.
+- `Files/AnamnesisCharaFile.cs` (lines 36 to 95: the `.chara` fields, their names and types, the vectors as "x, y, z", the shader colours
+  and `IsExtendedAppearanceValid`), `Capabilities/Actor/ActorAppearanceCapability.cs` (the import and export: race and model both 0 refused,
+  the drawn look and the shader colours written) and `UI/Windows/Specialized/ActorAppearanceWindow.cs` (the import and export buttons): the
+  `.chara` reader and writer and the Appearance tab's File section. Here the file is read with every field checked (a repeated key, a number
+  outside its field's range and a file over 16 MB refused), Ktisis's field variants are read too, a field the file doesn't have is left as
+  the actor has it, the shader colours go through Instant Pose's held values by the buffer slot Brio reads them from, and the apply goes
+  through Instant Pose's setter asking for exactly the parts taken. In `InstantPose/Game/CharaFile.cs`,
+  `InstantPose/Windows/CharaFileActions.cs` and `InstantPose/Windows/AppearancePanel.Chara.cs`.
 
 # Anamnesis
 
@@ -377,7 +385,9 @@ The physics freeze signature (`0F 11 48 10 41 0F 10 44 24 ?? 0F 11 40 20 48 8B 4
 ("SkeletonFreezePhysics"), as Brio's `PhysicsService.cs` credits it. Instant Pose uses it through Brio's code (above).
 The .cmp reader in `InstantPose/Posing/CmpFiles.cs` adapts Brio's `Files/CMToolPoseFile.cs`, which carries the MIT notice of
 Anamnesis's `Files/CmToolPoseFile.cs` ("Copyright(c) © Anamnesis"). The prop list `InstantPose/Resources/Data/Props.json` is Anamnesis's
-data as Brio ships it (above). No other Anamnesis source is included. Anamnesis is under the
+data as Brio ships it (above). The `.chara` character file format read and written in `InstantPose/Game/CharaFile.cs` is
+Anamnesis's, as Brio's and Ktisis's copies of it describe it (above and below); no Anamnesis source is copied for
+it. No other Anamnesis source is included. Anamnesis is under the
 MIT License (its `LICENSE.md`, read 2026-12-01):
 
 ```text
@@ -594,6 +604,12 @@ Paths are relative to its `Ktisis/` folder.
   both eye colours go with the face (Ktisis's NPC path puts the right one with the body), the event NPC's own equipment columns go over its
   NpcEquip row (Brio's order; Ktisis's is the other way round), and the model id comes with the body. In `InstantPose/Game/NpcCatalog.cs`,
   `InstantPose/Game/NpcSheets.cs` and `InstantPose/Windows/AppearancePanel.Npc.cs`.
+- `Data/Files/CharaFile.cs` (lines 29 to 77: the nullable fields, left out when null, the header, the weapon dyes as numbers) and
+  `Editor/Characters/EntityCharaConverter.cs` (`SaveModes`, lines 17 to 30, and the `.chara` apply, lines 115 to 214: the customize bytes
+  and gear each mode takes) with `Interface/Components/Chara/CharaImportUI.cs` (the import modes, remembered): the `.chara` reader's field
+  variants and the import modes. Here a file without glasses leaves the actor's glasses as they are (Ktisis's apply takes them off), the
+  transparency and the model id go with the body, the shader colours go with the part they colour, and a spawn can be made from a file. In
+  `InstantPose/Game/CharaFile.cs`, `InstantPose/Windows/CharaFileActions.cs` and `InstantPose/Windows/AppearancePanel.Chara.cs`.
 
 # Instant Edit
 

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
 using InstantPose.Game;
+using InstantPose.Windows;
 
 namespace InstantPose.Testing;
 
@@ -10,7 +11,8 @@ namespace InstantPose.Testing;
 /// waiting for its redraw; the Appearance tab's quick gear states (quick, P7.4); the look read once a frame (probe, read only); the exit path
 /// run with the reads before and after (restore_check); the redraw override table with its hooks (override, read only; P7.2); and the held
 /// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5); and the NPC
-/// library (npc_list read only, npc_apply; P7.6). Every write is refused for an object index below 201.
+/// library (npc_list read only, npc_apply; P7.6); and .chara files (chara_read read only, chara_apply, chara_export under the temp folder only,
+/// chara_spawn; P7.7). Every write is refused for an object index below 201.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -59,10 +61,167 @@ internal sealed partial class BridgeTools
                 return OnFramework(() => NpcList(arguments));
             case "npc_apply":
                 return NpcApplyTool(arguments);
+            case "chara_read":
+            {
+                var file = CharaFileActions.Load(CharaPath(arguments), out var problem);
+                return CharaNode(file, problem);
+            }
+            case "chara_apply":
+                return CharaApplyTool(arguments);
+            case "chara_export":
+                return CharaExport(arguments);
+            case "chara_spawn":
+                return CharaSpawn(arguments);
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check, override, extended_get, extended_set, "
-                    + "extended_release, shader_get, shader_set, shader_release, npc_list or npc_apply.");
+                    + "extended_release, shader_get, shader_set, shader_release, npc_list, npc_apply, chara_read, chara_apply, chara_export or chara_spawn.");
         }
+    }
+
+    /// <summary>
+    /// chara_apply: the .chara file at path applied to the actor with the parts mode names, as the Appearance tab's File section does (one set
+    /// asking for exactly the parts taken that the file has, then its shader colours held once any redraw ended); up to frames frames waited
+    /// for the redraw and the colours. Replies as set (without outcome when the file gave colours only), with parts, asked, colours (as
+    /// shader_get's fields) and problem (a colour refusal after the look went on).
+    /// </summary>
+    private JsonNode CharaApplyTool(JsonObject arguments)
+    {
+        var index = LookIndex(arguments, true);
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var parts = CharaParts(arguments);
+        var file = CharaFileActions.Load(CharaPath(arguments), out var unreadable) ?? throw new ArgumentException(unreadable);
+        var (outcome, before) = OnFramework(() =>
+        {
+            if (ActorAppearances.OutOfRange(index) is { } refused)
+                throw new ArgumentException(refused);
+            var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
+            var (done, why) = session.Charas.Apply(index, file, parts);
+            if (done == null && why != null)
+                throw new ArgumentException(why);
+            return (done, now.DrawObject);
+        });
+        var node = outcome != null ? (JsonObject)LookWaited(index, outcome, before, frames) : new JsonObject { ["message"] = $"Actor {index}: the file's colours only." };
+        CharaWaited(index, frames);
+        return OnFramework(() =>
+        {
+            node["parts"] = NpcApply.Describe(parts);
+            node["asked"] = NamesNode(CharaApply.Mask(parts, file));
+            node["colours"] = HeldNode(index, HeldFields.Shader)["fields"]?.DeepClone();
+            node["problem"] = session.Charas.Last is { } last && last.Actor.ObjectIndex == index ? last.Problem : null;
+            return (JsonNode)node;
+        });
+    }
+
+    /// <summary>
+    /// chara_export: the actor's drawn look (and its shader colours when one is held) saved as a .chara file at path, which must lie under the
+    /// system's temp folder (no test writes into the user's folders); the folder isn't remembered. Replies with the path, the bytes and the
+    /// file read back as chara_read reads it.
+    /// </summary>
+    private JsonNode CharaExport(JsonObject arguments)
+    {
+        var index = LookIndex(arguments, true);
+        var path = CharaPath(arguments);
+        if (CharaFiles.ExportPathProblem(path, Path.GetTempPath()) is { } outside)
+            throw new ArgumentException(outside);
+        path = Path.GetFullPath(path);
+        OnFramework(() =>
+        {
+            var charas = window.Charas ?? throw new ArgumentException("The posing core hasn't started.");
+            return charas.Save(index, path, false) is { } why ? throw new ArgumentException(why) : 0;
+        });
+        var node = CharaNode(CharaFileActions.Load(path, out var problem), problem);
+        node["path"] = path;
+        node["bytes"] = new FileInfo(path).Length;
+        return node;
+    }
+
+    /// <summary>
+    /// chara_spawn: a copy of your GPose character spawned with the New actor options, the .chara file at path (mode as chara_apply) applied
+    /// once it has settled with a redraw, so its parts go into the override table; waits for that (unless wait is false) and the redraw and
+    /// colours after, up to frames frames. Replies with spawned, applied, problem (why the file didn't go on: the spawn stays a copy of you),
+    /// parts, asked and the spawn's get (look, override entry).
+    /// </summary>
+    private JsonNode CharaSpawn(JsonObject arguments)
+    {
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
+        var parts = CharaParts(arguments);
+        var file = CharaFileActions.Load(CharaPath(arguments), out var unreadable) ?? throw new ArgumentException(unreadable);
+        var made = OnFramework(() =>
+        {
+            var charas = window.Charas ?? throw new ArgumentException("The posing core hasn't started.");
+            var (spawned, why) = charas.Spawn(file, parts);
+            return spawned ?? throw new ArgumentException(why);
+        });
+        var index = made.Actor.ObjectIndex;
+        if (wait)
+        {
+            // The spawn settles first (its companion setup can take up to 1000 frames), then its redraw and colours.
+            var started = DateTime.UtcNow;
+            while (DateTime.UtcNow - started < TimeSpan.FromSeconds(30) &&OnFramework(() => session.Charas.Pending.Any(entry => entry.Actor.ObjectIndex == index && entry.Wait == CharaWait.Spawn)))
+                Thread.Sleep(50);
+            var waited = 0;
+            while (waited < frames && OnFramework(() => session.Appearances.Redrawing(index) != null))
+            {
+                framework.DelayTicks(1).GetAwaiter().GetResult();
+                waited++;
+            }
+            CharaWaited(index, frames);
+        }
+        return OnFramework(() =>
+        {
+            var last = session.Charas.Last is { } result && result.Actor.ObjectIndex == index ? result : null;
+            return (JsonNode)new JsonObject
+            {
+                ["spawned"] = session.Spawns.Views.FirstOrDefault(view => view.Actor == made.Actor) is { } view ? SpawnNode(view) : null,
+                ["waiting"] = session.Charas.Waiting(index),
+                ["applied"] = last is { Outcome: not null, Problem: null },
+                ["problem"] = last?.Problem,
+                ["outcome"] = last?.Outcome is { } outcome ? LookOutcomeNode(outcome) : null,
+                ["parts"] = NpcApply.Describe(parts),
+                ["asked"] = NamesNode(CharaApply.Mask(parts, file)),
+                ["actor"] = LookGetNode(index),
+            };
+        });
+    }
+
+    /// <summary>Up to <paramref name="frames"/> frames waited while a .chara apply waits for the actor (its colours after a redraw), then two for the held write.</summary>
+    private void CharaWaited(int index, int frames)
+    {
+        var waited = 0;
+        while (waited < frames && OnFramework(() => session.Charas.Waiting(index)))
+        {
+            framework.DelayTicks(1).GetAwaiter().GetResult();
+            waited++;
+        }
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+    }
+
+    private static string CharaPath(JsonObject arguments) =>
+        String(arguments, "path") is { Length: > 0 } path ? path : throw new ArgumentException("Give path, the .chara file's full path.");
+
+    private static NpcParts CharaParts(JsonObject arguments) =>
+        NpcApply.Parse(String(arguments, "mode") ?? "all")
+        ?? throw new ArgumentException("mode: all, customize, equipment, or part names (gear, accessories, weapons, hair, face, body) joined by commas.");
+
+    /// <summary>chara_read's reply: the refusal, or the parts the file has, its look (only those parts mean anything), its shader colours as stored, and the nickname.</summary>
+    private static JsonObject CharaNode(CharaFile? file, string? problem)
+    {
+        if (file == null)
+            return new JsonObject { ["readable"] = false, ["problem"] = problem };
+        var colours = new JsonObject();
+        foreach (var (field, value) in file.Held.OrderBy(pair => pair.Key))
+            colours[field.ToString()] = HeldValueNode(field, value);
+        return new JsonObject
+        {
+            ["readable"] = true,
+            ["problem"] = null,
+            ["nickname"] = file.Nickname,
+            ["present"] = NamesNode(file.Present),
+            ["modelId"] = file.Look.ModelId,
+            ["look"] = LookNode(file.Look),
+            ["colours"] = colours,
+        };
     }
 
     /// <summary>npc_list (read only): the NPC library searched (search, kind, limit), as the Appearance tab's NPC section lists it. Framework thread.</summary>

@@ -1,6 +1,7 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
+using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Interface.Textures;
 using Dalamud.Plugin.Services;
 using InstantPose.Game;
@@ -21,7 +22,8 @@ namespace InstantPose.Windows;
 /// way the controls wait, showing the look as last read. A refusal (the sanitizer, a face or hair without a model, the 201 guard) is the tab's
 /// warning. Revert puts the actor back as it was before Instant Pose's first change (<see cref="ActorAppearances.Revert"/>), its gear too.
 /// Nothing is saved. The tab's second section is the gear editor (<c>AppearancePanel.Gear.cs</c>), the third and fourth the extended and shader
-/// editors (<c>AppearancePanel.Extended.cs</c>), the fifth the NPC library (<c>AppearancePanel.Npc.cs</c>); Revert also lets go of what those hold.
+/// editors (<c>AppearancePanel.Extended.cs</c>), the fifth the NPC library (<c>AppearancePanel.Npc.cs</c>), the sixth .chara files
+/// (<c>AppearancePanel.Chara.cs</c>); Revert also lets go of what those hold.
 /// </summary>
 internal sealed partial class AppearancePanel(ITextureProvider textures, Action closeOnEscape)
 {
@@ -30,8 +32,8 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
     private const int GridColumns = 6, PaletteColumns = 8;
 
     // The tab's sections, and the one shown.
-    private static readonly string[] Sections = ["Customize", "Gear", "Extended", "Shader", "NPC"];
-    private const int GearSection = 1, ExtendedSection = 2, ShaderSection = 3, NpcSection = 4;
+    private static readonly string[] Sections = ["Customize", "Gear", "Extended", "Shader", "NPC", "File"];
+    private const int GearSection = 1, ExtendedSection = 2, ShaderSection = 3, NpcSection = 4, FileSection = 5;
     private int section;
 
     private static readonly string[] RaceNames = ["Hyur", "Elezen", "Lalafell", "Miqo'te", "Roegadyn", "Au Ra", "Hrothgar", "Viera"];
@@ -78,13 +80,13 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
     /// </summary>
     public string? PickRefused(PoseSession session, int objectIndex) => section switch
     {
-        GearSection or ExtendedSection or NpcSection => GearRefused(session, objectIndex),
+        GearSection or ExtendedSection or NpcSection or FileSection => GearRefused(session, objectIndex),
         ShaderSection => ShaderRefused(session, objectIndex),
         _ => Refused(session, objectIndex),
     };
 
-    /// <summary>The editor for <paramref name="actor"/>, after the actor picker on its line.</summary>
-    public void Draw(PoseSession session, ActorPose actor)
+    /// <summary>The editor for <paramref name="actor"/>, after the actor picker on its line; <paramref name="charas"/> and <paramref name="dialogs"/> for the File section.</summary>
+    public void Draw(PoseSession session, ActorPose actor, CharaFileActions? charas, FileDialogManager dialogs)
     {
         var index = actor.ObjectIndex;
         var appearances = session.Appearances;
@@ -137,6 +139,11 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         if (section == NpcSection)
         {
             DrawNpc(session, index, redrawing);
+            return;
+        }
+        if (section == FileSection)
+        {
+            DrawChara(session, index, actor.Address, redrawing, charas, dialogs);
             return;
         }
         if (session.CustomizeSheet.Problem is { } sheets)

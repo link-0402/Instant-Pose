@@ -56,6 +56,7 @@ internal sealed class PoseSession : IDisposable
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply);
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
+            Charas = new CharaApplies(Appearances, Holds, SpawnSettled, message => log.Warning(message));
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
@@ -174,6 +175,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The tints, wetness and shader colours Instant Pose holds on GPose actors (201 on), written again every tick while set. Framework thread only.</summary>
     public LookHolds Holds { get; } = null!;
+
+    /// <summary>The .chara files applied to GPose actors, and those waiting for a spawn to settle or a redraw to end. Framework thread only.</summary>
+    public CharaApplies Charas { get; } = null!;
 
     /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
     public ActorActions Actions { get; } = null!;
@@ -324,6 +328,8 @@ internal sealed class PoseSession : IDisposable
             Spawns.Step();
             // After the tracker: each redraw steps on the actors as this tick has them, before the model transforms see a new draw object.
             Appearances.Step();
+            // After the spawns and the redraws: a .chara file waiting for a spawn to settle goes on, and a file's colours once its redraw ended.
+            Charas.Step();
             // After the redraws: the held tints, wetness and shader colours written again on this tick's draw objects, before the game's
             // update and draw of this frame (Ktisis's per-frame write; p7-map open checks 4 and 5).
             Holds.Step();
@@ -416,6 +422,8 @@ internal sealed class PoseSession : IDisposable
     /// </summary>
     private void RestoreLooks(LookExit exit, string reason)
     {
+        // A .chara file waiting for a spawn or a redraw has nothing left to go on.
+        Charas?.Clear();
         try
         {
             var held = Holds.Exit(exit, Spawns.Owns);
@@ -446,6 +454,10 @@ internal sealed class PoseSession : IDisposable
 
     private void OnLogout(int type, int code) => framework.RunOnFrameworkThread(() => RestoreWorldSafe(WorldExit.Logout, "logout"));
 
+    /// <summary>For <see cref="CharaApplies"/>: whether our spawn at the actor's index and address has settled; null when it is no spawn of ours (any more).</summary>
+    private bool? SpawnSettled(LookActor actor) =>
+        Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == actor.ObjectIndex && view.Actor.Address == actor.Address) is { } spawn ? spawn.Settled : null;
+
     /// <summary>The lights forgotten with no game call (their addresses may hold something else by now), then the world put back as the exit says.</summary>
     private void RestoreWorldSafe(WorldExit exit, string reason)
     {
@@ -458,6 +470,7 @@ internal sealed class PoseSession : IDisposable
                 log.Information($"Forgot {looks} changed looks and redraws without touching them: {reason}.");
             if (Holds.Count > 0)
                 log.Information($"Forgot the held values of {Holds.Count} {(Holds.Count == 1 ? "actor" : "actors")} without touching them: {reason}.");
+            Charas.Clear();
             Holds.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             Appearances.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             RestoreWorld(exit, reason);
@@ -508,6 +521,7 @@ internal sealed class PoseSession : IDisposable
         // Its look's baseline is forgotten; a redraw that disabled it enables it now if it is still there (GPose's end drops every actor).
         Appearances.ActorGone(objectIndex);
         Holds.ActorGone(objectIndex);
+        Charas.ActorGone(objectIndex);
         // A camera orbiting it orbits the game's target again: the slot is handed out again at the same address.
         Cameras.OrbitGone(objectIndex);
         // The game hands a slot out again at the same address: only this keeps the next actor at the index from taking these over.
