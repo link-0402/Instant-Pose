@@ -300,7 +300,9 @@ internal static class GearScenarios
             var name = GearStates.Name(state);
             Check(problem == null && outcome!.Path == "in place" && !outcome.Redrawing, $"{name}: in place on a human");
             Check((outcome!.Changed & ~GearStates.Mask(state)) == LookFields.None && outcome.Fitted == LookFields.None, $"{name}: changed only inside its mask");
-            Check(game.Count($"DisableDraw {You}") == 0 && game.Count($"WriteData {You}") == 0 && looks.Overrides.Count == 0, $"{name}: no redraw, no DrawData write, no override");
+            Check(game.Count($"DisableDraw {You}") == 0 && game.Count($"WriteData {You}") == 0
+                && (looks.Overrides.Find(You)?.Fields ?? LookFields.None) == (outcome.Changed & LookOverrides.Kept),
+                $"{name}: no redraw, no DrawData write; the parts changed held for a later redraw");
             Check(Enumerable.Range(0, 10).All(slot => game.Count($"SetGear {You} {slot}") == (now.Gear[slot] != target.Gear[slot] ? 1 : 0)),
                 $"{name}: SetEquipmentSlotModel once per slot that changes");
             var weapons = state == GearState.Invisible ? 0 : 1;

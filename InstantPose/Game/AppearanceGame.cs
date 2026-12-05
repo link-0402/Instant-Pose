@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
@@ -28,7 +27,7 @@ namespace InstantPose.Game;
 /// no longer at its index is left alone. <c>HandleGearsetDrawDataPacket</c> is never called. The face and hair files are looked up in the
 /// game's data (<c>IDataManager.FileExists</c>). The held values (P7.5, <see cref="LookHolds"/>): the tints and wetness by ClientStructs'
 /// <c>CharacterBase</c> fields on the body and on each weapon's draw object (Brio's <c>Game/Actor/ActorAppearanceService.cs</c> lines 292 to
-/// 323), the shader colours through <c>Human.CustomizeParameterTypedCBuffer</c>'s buffer (<c>TryGetBuffer</c>, no upload asked for) by
+/// 323), the shader colours through <c>Human.CustomizeParameterCBuffer</c>'s contents pointer (no upload asked for) by
 /// <c>CustomizeParameter</c>'s fields, each field writing only its own components. Framework thread only.
 /// </summary>
 internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, IDalamudPluginInterface pi, IDataManager data,
@@ -234,7 +233,7 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
             values[(int)HeldField.OffHandTint] = offHand->Tint;
             readable |= HeldFields.OffHandTint;
         }
-        var shader = Parameters(character);
+        var shader = Parameters(character, out var shaderProblem);
         if (shader != null)
         {
             Vector4 skin = shader->SkinColor;
@@ -248,7 +247,7 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
             values[(int)HeldField.FeatureColor] = new Vector4(shader->OptionColor, 0);
             readable |= HeldFields.Shader;
         }
-        return new HeldRead(values, readable, (nint)body, (nint)mainHand, (nint)offHand);
+        return new HeldRead(values, readable, (nint)body, (nint)mainHand, (nint)offHand, shaderProblem);
     }
 
     public void WriteHeld(LookActor actor, HeldField field, Vector4 value)
@@ -287,7 +286,7 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
             }
             return;
         }
-        var shader = Parameters(character);
+        var shader = Parameters(character, out _);
         if (shader == null)
             return;
         // Each field its own components: the skin's W is the muscle tone, the eyes' W is left as found.
@@ -321,14 +320,20 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
         }
     }
 
-    /// <summary>The human's <c>CustomizeParameter</c> constant buffer contents through ClientStructs' typed pointer, or null when there is none.</summary>
-    private static CustomizeParameter* Parameters(Character* character)
+    /// <summary>
+    /// The human's <c>CustomizeParameter</c> constant buffer contents, through the buffer's own source pointer on the rule of ClientStructs'
+    /// <c>ConstantBuffer.TryGetSourcePointer</c> (<see cref="ShaderBuffer.Problem"/>), or null with why. Not CS's typed
+    /// <c>Human.CustomizeParameterTypedCBuffer.TryGetBuffer()</c>: in CS 7.58.1.9524 its null check is inverted (IL read 2026-12-05: it
+    /// returns an empty span whenever the buffer is there), which made every colour unreadable in the 2026-12-05 round.
+    /// </summary>
+    private static CustomizeParameter* Parameters(Character* character, out string? problem)
     {
+        var body = ActorPose.ResolveSlot(character, SkeletonSlot.Body);
         var human = HumanOf(character);
-        if (human == null || human->CustomizeParameterCBuffer == null)
-            return null;
-        var buffer = human->CustomizeParameterTypedCBuffer.TryGetBuffer();
-        return buffer.Length > 0 ? (CustomizeParameter*)Unsafe.AsPointer(ref buffer[0]) : null;
+        var buffer = human == null ? null : human->CustomizeParameterCBuffer;
+        problem = ShaderBuffer.Problem(body != null, human != null, buffer != null, buffer == null ? 0 : buffer->Flags, buffer == null ? 0 : buffer->ByteSize,
+            buffer != null && buffer->UnsafeSourcePointer != null, sizeof(CustomizeParameter));
+        return problem == null ? (CustomizeParameter*)buffer->UnsafeSourcePointer : null;
     }
 
     /// <summary>The character at the actor's index while it still sits there at its address, else null; never follows the address otherwise.</summary>

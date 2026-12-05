@@ -195,10 +195,32 @@ internal static class ShaderColour
 }
 
 /// <summary>
-/// The held fields of an actor read at once: each field's value, the fields that can be read now (a weapon drawn, a human's constant buffer
-/// there) and the addresses of the draw objects they live on, each field's value meaning nothing unless it is readable.
+/// Whether a human's colour buffer (<c>Human.CustomizeParameterCBuffer</c>) can be read, each stage on its own so a refusal names the one that
+/// failed: a draw object, a human one, its buffer, ClientStructs' readable rule (<c>ConstantBuffer.TryGetSourcePointer</c> gives no pointer
+/// while <c>Flags &amp; 0x4003</c>), room for the colours, and the contents pointer. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed record HeldRead(Vector4[] Values, HeldFields Readable, nint Body, nint MainHand, nint OffHand)
+internal static class ShaderBuffer
+{
+    /// <summary>The <c>ConstantBuffer.Flags</c> bits under which ClientStructs gives no contents pointer.</summary>
+    public const int UnreadableFlags = 0x4003;
+
+    /// <summary>Why the colours can't be read, or null when they can.</summary>
+    public static string? Problem(bool drawObject, bool human, bool buffer, int flags, int byteSize, bool contents, int needed) =>
+        !drawObject ? "it has no draw object"
+        : !human ? "its draw object isn't a human"
+        : !buffer ? "its draw object has no colour buffer"
+        : (flags & UnreadableFlags) != 0 ? $"its colour buffer isn't readable (flags 0x{flags:X}, 0x{flags & UnreadableFlags:X} of them under 0x{UnreadableFlags:X})"
+        : byteSize < needed ? $"its colour buffer holds {byteSize} bytes, fewer than the {needed} the colours take"
+        : !contents ? "its colour buffer has no contents"
+        : null;
+}
+
+/// <summary>
+/// The held fields of an actor read at once: each field's value, the fields that can be read now (a weapon drawn, a human's constant buffer
+/// there) and the addresses of the draw objects they live on, each field's value meaning nothing unless it is readable; why the shader colours
+/// can't be read, when the game layer says (<see cref="ShaderBuffer.Problem"/>).
+/// </summary>
+internal sealed record HeldRead(Vector4[] Values, HeldFields Readable, nint Body, nint MainHand, nint OffHand, string? ShaderProblem = null)
 {
     public Vector4 this[HeldField field] => Values[(int)field];
 
@@ -323,7 +345,7 @@ internal sealed class LookHolds(IHeldGame game, Action<string>? warn = null)
             if (!HeldLayout.Finite(field, value))
                 return $"{HeldLayout.Label(field)}: {value} isn't a finite number in every part.";
             if ((now.Readable & HeldLayout.Bit(field)) == 0)
-                return $"{HeldLayout.Label(field)} can't be set: {Unreadable(field)}.";
+                return $"{HeldLayout.Label(field)} can't be set: {Unreadable(field, now)}.";
         }
         if (!entries.TryGetValue(objectIndex, out var entry) || entry.Actor != actor)
             entries[objectIndex] = entry = new HeldEntry(actor);
@@ -436,12 +458,15 @@ internal sealed class LookHolds(IHeldGame game, Action<string>? warn = null)
         return results;
     }
 
-    /// <summary>Why a field can't be read: its weapon isn't drawn, or the actor has no human constant buffer, or no draw object.</summary>
-    public static string Unreadable(HeldField field) => HeldLayout.Object(field) switch
+    /// <summary>
+    /// Why a field can't be read: its weapon isn't drawn, or the actor has no human constant buffer (the stage that failed when
+    /// <paramref name="read"/> says), or no draw object.
+    /// </summary>
+    public static string Unreadable(HeldField field, HeldRead? read = null) => HeldLayout.Object(field) switch
     {
         HeldObject.MainHand => "no main hand weapon is drawn",
         HeldObject.OffHand => "no off hand weapon is drawn",
-        _ when (HeldLayout.Bit(field) & HeldFields.Shader) != 0 => "its draw object isn't a human with its colours readable",
+        _ when (HeldLayout.Bit(field) & HeldFields.Shader) != 0 => read?.ShaderProblem ?? "its draw object isn't a human with its colours readable",
         _ => "it has no draw object",
     };
 

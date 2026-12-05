@@ -110,15 +110,20 @@ internal sealed record LookRestore(LookActor Actor, string Path, LookFields Draw
 /// (Ktisis's <c>CustomizeEditor.UpdateCustomizeData</c>). Every write passes the guard first: an object index in the GPose range
 /// (<see cref="GPoseIndices"/>, so never your real character 0 or the world below 201), a tracked GPose actor still at its address, and GPose
 /// on for a set. A customize whose face or hair has no model file is refused (<see cref="LookFiles"/>). The first touch of an actor takes its
-/// baseline (<see cref="AppearanceBaseline"/>); <see cref="Exit"/> puts the touched parts back. A redrawing set registers the parts it changed
-/// in the override table (<see cref="Overrides"/>, P7.2), which the create hook replays at every redraw of that actor; a later set changes
-/// the parts the table holds too; the table drops an actor that goes and is emptied first thing on every exit, so no put back is replayed over.
+/// baseline (<see cref="AppearanceBaseline"/>); <see cref="Exit"/> puts the touched parts back. Every set registers the parts it changed, in
+/// place or by a redraw, in the override table (<see cref="Overrides"/>, P7.2), which the create hook replays at every redraw of that actor,
+/// and gives every part the table holds that it asks for its value, changed or not; the table drops an actor that goes and is emptied first
+/// thing on every exit, so no put back is replayed over. A set that redraws then asks <c>dropLook</c> to drop the Glamourer state Instant Pose
+/// put on the actor when it is our spawn (p7-map decision 2's fallback, <see cref="ActorSpawns.DropLook"/>): Glamourer records that state as
+/// fixed and draws it over <c>DrawData</c> at a redraw (the 2026-12-05 round's failure 2); the drop comes after the disable, before the enable.
 /// An actor this code disabled is never left undrawn: an actor going, GPose's end and an unload enable it at once, and a wait past
-/// <see cref="MaxWaitFrames"/> enables it anyway. No plugin's state is read or written; the only plugin call is Penumbra's redraw on unload.
+/// <see cref="MaxWaitFrames"/> enables it anyway. No plugin's state is read or written here (the drop above is the callback's); the only plugin call is Penumbra's redraw on unload.
 /// No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="overridesChanged">Hands the hooks each new snapshot of the override table (on while it holds an entry).</param>
-internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null, Action<LookOverride[]>? overridesChanged = null)
+/// <param name="dropLook">Drops the Glamourer state Instant Pose put on the actor when it is our spawn; why it couldn't, or null.</param>
+internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null, Action<LookOverride[]>? overridesChanged = null,
+    Func<LookActor, string?>? dropLook = null)
 {
     /// <summary>Frames a disabled actor waits before <c>IsReadyToDraw</c> is asked (Brio's <c>dontStartFor: 2</c>).</summary>
     public const int MinDisabledFrames = 2;
@@ -202,6 +207,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         var changed = now.Drawn.Diff(fitted);
         var plan = LookPlanner.Plan(changed, now.Human, forceRedraw);
         var gear = new List<(int, bool)>();
+        // Every part the table holds that this set asks for takes the set's value, changed or not (a full look's 0 or own gear over an NPC's,
+        // the 2026-12-05 round's failure 3), so a later redraw never replays an older value than the one asked for.
+        Overrides.Update(actor, fitted, asked);
         if (!plan.Redraw && changed == LookFields.None)
             return (Last = new LookOutcome(actor, changed, LookFields.None, LookFields.None, "nothing changed", null, gear, false), null);
         Baseline.Touch(actor, now, changed, LookFields.None);
@@ -217,10 +225,11 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
                 path = "redraw (UpdateDrawData refused the change)";
             }
         }
+        // The parts this set changed are ours to replay at any later redraw, set in place or not (an in place change is lost to the drawn look
+        // as found otherwise, the 2026-12-05 round's failure 4); the rest of what a redraw writes into DrawData is the drawn look as found.
+        Overrides.Register(actor, fitted, changed);
         if (redraw)
         {
-            // Only the parts this set changed are ours to replay; the rest of what goes into DrawData is the drawn look as found.
-            Overrides.Register(actor, fitted, changed);
             // The whole drawn look with the change goes into DrawData, so a redraw of an actor Glamourer drew, or one changed in place
             // before, keeps what is drawn now.
             var data = now.Data.Merge(fitted, LookPlanner.Rebuilt);
@@ -229,11 +238,12 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             game.WriteData(actor, data);
             game.DisableDraw(actor);
             redraws[objectIndex] = new LookRedraw(actor, fitted);
+            // p7-map decision 2's fallback: the Glamourer state put on our spawn goes before the enable, or it is drawn over DrawData.
+            if (dropLook?.Invoke(actor) is { } kept)
+                warn?.Invoke($"Actor {objectIndex}: {kept}");
         }
         else
         {
-            // A part the table holds would otherwise be replayed at the next redraw with its older value.
-            Overrides.Update(actor, fitted, changed);
             for (var slot = 0; slot < ActorLook.GearSlots; slot++)
                 if ((changed & LookBits.GearSlot(slot)) != 0)
                     gear.Add((slot, game.SetGear(actor, slot, fitted.Gear[slot])));

@@ -585,10 +585,11 @@ internal sealed class CharaPending(LookActor actor, CharaFile file, NpcParts par
 /// parts taken (<see cref="CharaApply"/>; a change that redraws registers in the override table as every set does), then the file's shader colours
 /// held by <see cref="LookHolds"/>, at once, or once the set's redraw has ended so they land on the new draw object. A spawn from a file
 /// (row 3) is queued (<see cref="Queue"/>) and applied once our spawn has settled (drawn, its Glamourer state on and that redraw past), with
-/// a redraw asked for, so every part the file changes goes into the override table and a later redraw keeps the look, Glamourer's copied
-/// state included (p7-map decision 2). A queued apply whose actor goes, changes or waits past <see cref="MaxWaitFrames"/> is dropped with a
-/// warning; a refused spawn apply leaves the spawn as it is (a copy of you), with the reason in <see cref="Last"/>. No game access: the
-/// offline tests compile this file. Framework thread only.
+/// a redraw asked for, so every part the file changes goes into the override table, and the setter's redraw drops the Glamourer state copied
+/// onto the spawn (<see cref="ActorAppearances"/>, p7-map decision 2's fallback), which Glamourer otherwise drew over the file at the next
+/// redraw (the 2026-12-05 round's failure 2). A queued apply whose actor goes, changes or waits past <see cref="MaxWaitFrames"/> is dropped
+/// with a warning; a refused spawn apply leaves the spawn as it is (a copy of you, its Glamourer state kept), with the reason in
+/// <see cref="Last"/>. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="spawnSettled">Whether the actor is our spawn and has settled; null when it is no longer our spawn.</param>
 internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func<LookActor, bool?> spawnSettled, Action<string>? warn = null)

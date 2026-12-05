@@ -591,6 +591,8 @@ internal sealed partial class BridgeTools
                 ["offHand"] = Hex(read.OffHand),
             },
             ["fields"] = fields,
+            // Which stage of the colour buffer read failed (ShaderBuffer.Problem), null when the colours read.
+            ["shaderProblem"] = read?.ShaderProblem,
             ["actorsHeld"] = session.Holds.Count,
             ["rewritesTotal"] = session.Holds.Rewrites,
         };

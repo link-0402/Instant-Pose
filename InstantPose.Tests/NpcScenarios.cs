@@ -354,7 +354,8 @@ internal static class NpcScenarios
         Check(problem == null && outcome!.Path == "in place" && !outcome.Redrawing, "equipment on a human: in place");
         Check(Enumerable.Range(0, 10).All(slot => game.Count($"SetGear {You} {slot}") == 1) && game.Count($"SetWeapon {You} 0") == 1 && game.Count($"SetWeapon {You} 1") == 1,
             "every gear slot and both weapons set once");
-        Check(game.Count($"UpdateCustomize {You}") == 0 && looks.Overrides.Count == 0, "no customize call, no override");
+        Check(game.Count($"UpdateCustomize {You}") == 0 && looks.Overrides.Find(You)?.Fields == (outcome.Changed & LookOverrides.Kept),
+            "no customize call; the gear and weapons changed held for a later redraw");
         Check(game.Actors[You].Drawn.Gear.SequenceEqual(npc.Gear!) && game.Actors[You].Drawn.Weapons.SequenceEqual(npc.Weapons!), "the actor wears the NPC's equipment");
     }
 

@@ -12,7 +12,8 @@ namespace InstantPose.Tests;
 /// vectors without spaces, null as absent); every refusal; the export written and read back (Brio's order, Ktisis's header, nothing null);
 /// the parts each import mode asks for and the colours it takes; the glasses rule (a file without glasses leaves the actor's); the Bridge
 /// export path rule; and the applies on the fake game: in place with the colours at once, a redraw with the colours after it, a refusal, and a
-/// spawn's queued apply with its forced redraw putting exactly the parts taken into the override table.
+/// spawn's queued apply with its forced redraw putting exactly the parts taken into the override table and dropping its copied Glamourer state
+/// before the enable.
 /// </summary>
 internal static class CharaScenarios
 {
@@ -43,6 +44,7 @@ internal static class CharaScenarios
         Scenarios.Run(ApplyGlasses);
         Scenarios.Run(ColoursDroppedWhenActorChanges);
         Scenarios.Run(SpawnApplied);
+        Scenarios.Run(SpawnDropsCopiedLook);
         Scenarios.Run(SpawnWaitsForRedraw);
         Scenarios.Run(SpawnGone);
         Scenarios.Run(SpawnTimesOut);
@@ -505,12 +507,18 @@ internal static class CharaScenarios
         public readonly CharaApplies Charas;
         public readonly List<string> Warnings = [];
         public bool? Settled = true;
+        // What dropping the spawn's Glamourer state answers; the drop is written into the game's calls, so its order shows.
+        public string? DropAnswer;
 
         public Rig(ActorLook? look = null)
         {
             Game.Add(You, YourAddress, look);
             Held = new FakeHeld(Game);
-            Looks = new ActorAppearances(Game);
+            Looks = new ActorAppearances(Game, Warnings.Add, null, actor =>
+            {
+                Game.Calls.Add($"DropLook {actor.ObjectIndex} {actor.Address:X}");
+                return DropAnswer;
+            });
             Holds = new LookHolds(Held);
             Charas = new CharaApplies(Looks, Holds, _ => Settled, Warnings.Add);
         }
@@ -558,7 +566,7 @@ internal static class CharaScenarios
             "the actor wears the file's gear, its accessories kept");
         Check(rig.Held.Written.Count == 1 && rig.Held.Written[(You, HeldField.HairColor)] == Hair && rig.Holds.HeldOn(You, YourAddress) == HeldFields.HairColor,
             "the hair colour held at once");
-        Check(rig.Looks.Overrides.Find(You) == null && rig.Charas.Pending.Count == 0, "in place: no override, nothing waiting");
+        Check(rig.Looks.Overrides.Find(You)?.Fields == Slots(0, 4) && rig.Charas.Pending.Count == 0, "in place: the gear held for a later redraw, nothing waiting");
         Check(rig.Charas.Last is { Problem: null, Outcome: not null } last && last.Actor == new LookActor(You, YourAddress), "the last apply: this actor, no problem");
     }
 
@@ -664,7 +672,56 @@ internal static class CharaScenarios
             "drawn: the file's gear, its own accessories and face");
         var inPlace = new Rig();
         inPlace.Charas.Apply(You, file, NpcParts.Gear);
-        Check(inPlace.Looks.Overrides.Find(You) == null, "the same apply without the forced redraw holds nothing in the table");
+        Check(inPlace.Looks.Overrides.Find(You)?.Fields == Slots(0, 4) && inPlace.Game.Count("DisableDraw 201") == 0,
+            "the same apply without the forced redraw goes in place and holds the same parts");
+    }
+
+    /// <summary>
+    /// The 2026-12-05 round's failure 2: a spawn from a file drew the Glamourer state copied onto it at the next redraw. Once the file's redraw
+    /// is under way (DrawData written, the spawn disabled) the setter asks for the copied state's drop, before the enable; a plain apply that
+    /// redraws asks too (whether the actor is our spawn with a look of ours is <c>ActorSpawns.DropLook</c>'s), a refused file or an apply in
+    /// place doesn't, and a drop that fails is said.
+    /// </summary>
+    private static void SpawnDropsCopiedLook()
+    {
+        var rig = new Rig();
+        rig.Game.Add(Spawned, SpawnAddress);
+        rig.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Customize), NpcParts.Face);
+        rig.Frame();
+        var calls = rig.Game.Calls;
+        var drop = calls.IndexOf($"DropLook {Spawned} {SpawnAddress:X}");
+        Check(drop >= 0 && calls.Count(call => call.StartsWith("DropLook")) == 1 && calls.IndexOf($"WriteData {Spawned}") < drop
+            && calls.IndexOf($"DisableDraw {Spawned}") < drop && !calls.Contains($"EnableDraw {Spawned}"),
+            $"the file's redraw under way: the copied state dropped, before the enable ({string.Join(", ", calls)})");
+        rig.Frames();
+        Check(calls.IndexOf($"EnableDraw {Spawned}") > drop && rig.Game.Actors[Spawned].Drawn.Customize[ActorLook.Face] == 3 && rig.Warnings.Count == 0,
+            "then enabled with the file's face, nothing to warn of");
+
+        var refused = new Rig();
+        refused.Game.Add(Spawned, SpawnAddress);
+        refused.Game.Files = [];
+        refused.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Customize), NpcParts.Face);
+        refused.Frame();
+        Check(refused.Charas.Last?.Problem != null && !refused.Game.Calls.Any(call => call.StartsWith("DropLook")),
+            "a refused file: the spawn keeps its copied state");
+
+        var plain = new Rig();
+        plain.Game.Add(Spawned, SpawnAddress);
+        plain.Charas.Apply(Spawned, FileOf(LookFields.Customize), NpcParts.Face);
+        plain.Frames();
+        var plainCalls = plain.Game.Calls;
+        Check(plainCalls.Count(call => call.StartsWith("DropLook")) == 1 && plainCalls.IndexOf($"DisableDraw {Spawned}") < plainCalls.IndexOf($"DropLook {Spawned} {SpawnAddress:X}")
+            && plainCalls.IndexOf($"DropLook {Spawned} {SpawnAddress:X}") < plainCalls.IndexOf($"EnableDraw {Spawned}"),
+            "chara_apply by a redraw: the drop asked for once, between the disable and the enable");
+        plain.Charas.Apply(Spawned, FileOf(LookFields.Gear), NpcParts.Gear);
+        Check(plain.Game.Count($"SetGear {Spawned} 0") == 1 && plainCalls.Count(call => call.StartsWith("DropLook")) == 1, "chara_apply in place: no drop");
+
+        var stuck = new Rig { DropAnswer = "Glamourer couldn't drop it." };
+        stuck.Game.Add(Spawned, SpawnAddress);
+        stuck.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Customize), NpcParts.Face);
+        stuck.Frame();
+        Check(stuck.Warnings.SequenceEqual([$"Actor {Spawned}: Glamourer couldn't drop it."]) && stuck.Charas.Last?.Problem == null,
+            "a drop that fails is warned of; the file still went on");
     }
 
     private static void SpawnWaitsForRedraw()

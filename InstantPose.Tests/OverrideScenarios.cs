@@ -10,8 +10,9 @@ namespace InstantPose.Tests;
 /// remove, clear; nothing outside 201 to 439), the hooks' switch (on exactly while the table holds an entry, a snapshot per change), the replay
 /// into the create call (only the parts held, the rest as the game passed them, weapons not carried, the head yielding, the 201 guard), Ktisis's
 /// face and hair paths and the refusal of a look without its model files (Highlander faces through the +100 files, Hrothgar faces 5 to 8, only
-/// when asked, model id 0 only), what the setter registers (a redraw's changed parts only, not Glamourer's look it wrote into DrawData; in
-/// place sets update the parts held), and every exit emptying the table before any game call; an actor going leaves it before its enable.
+/// when asked, model id 0 only), what the setter registers (the parts each set changed, in place or by a redraw, not Glamourer's look a redraw
+/// wrote into DrawData; every held part a set asks for takes its value, changed or not: the 2026-12-05 round's failures 3 and 4), and every
+/// exit emptying the table before any game call; an actor going leaves it before its enable.
 /// </summary>
 internal static class OverrideScenarios
 {
@@ -31,6 +32,8 @@ internal static class OverrideScenarios
         Scenarios.Run(SetRefusesMissingFiles);
         Scenarios.Run(RedrawRegisters);
         Scenarios.Run(InPlaceUpdatesHeld);
+        Scenarios.Run(InPlaceThenRedrawKeepsBoth);
+        Scenarios.Run(AskedPartsReplaceHeld);
         Scenarios.Run(ExitsClearFirst);
         Scenarios.Run(ActorGoneLeavesFirst);
     }
@@ -296,10 +299,11 @@ internal static class OverrideScenarios
         Check(game.Calls.IndexOf("Overrides 1") < game.Calls.IndexOf("DisableDraw 201") && switches.Count == 1, "The table (hooks on) before the disable");
         var (game2, looks2, switches2) = Make();
         looks2.Set(You, With(Look(), LookFiles.Hairstyle, 6), Bytes(LookFiles.Hairstyle));
-        Check(looks2.Overrides.Count == 0 && switches2.Count == 0, "An in place set: nothing in the table");
+        Check(looks2.Overrides.Find(You)?.Fields == Bytes(LookFiles.Hairstyle) && switches2.Count == 1 && game2.Count("DisableDraw 201") == 0,
+            "An in place set: its change held too, for a later redraw");
         game2.UpdateAnswer = false;
         looks2.Set(You, With(game2.Actors[You].Drawn, 8, 4), Bytes(8));
-        Check(looks2.Overrides.Find(You)?.Fields == Bytes(8), "UpdateDrawData refused: the redraw registers its change");
+        Check(looks2.Overrides.Find(You)?.Fields == Bytes(LookFiles.Hairstyle, 8), "UpdateDrawData refused: the redraw registers its change");
         var (game3, looks3, _) = Make();
         looks3.Set(You, Look(), LookFields.None, forceRedraw: true);
         Check(game3.Count("DisableDraw 201") == 1 && looks3.Overrides.Count == 0, "A forced redraw that changes nothing: nothing in the table");
@@ -318,7 +322,7 @@ internal static class OverrideScenarios
         Check(looks.Overrides.Find(You)?.Fields == Bytes(ActorLook.Face), "The face redrew and is held");
         // Gear in place on a slot not held, then a face redraw again, then the hair in place.
         looks.Set(You, WithGear(game.Actors[You].Drawn, 2, new LookGear(8, 1, 0, 0)), LookBits.GearSlot(2));
-        Check(looks.Overrides.Find(You)?.Fields == Bytes(ActorLook.Face), "Gear in place on a slot not held: not added");
+        Check(looks.Overrides.Find(You)?.Fields == (Bytes(ActorLook.Face) | LookBits.GearSlot(2)), "Gear in place on a slot not held: added");
         looks.Set(You, With(game.Actors[You].Drawn, ActorLook.Face, 4), Bytes(ActorLook.Face));
         looks.Step();
         looks.Step();
@@ -334,6 +338,71 @@ internal static class OverrideScenarios
         looks2.Set(You, With(game2.Actors[You].Drawn, LookFiles.Hairstyle, 4), Bytes(LookFiles.Hairstyle));
         Check(game2.Count("UpdateCustomize 201") == 1 && looks2.Overrides.Find(You)!.Values.Customize[LookFiles.Hairstyle] == 4,
             "The hair changed in place: the held hair updated, so the next redraw doesn't put the old one back");
+    }
+
+    /// <summary>
+    /// The 2026-12-05 round on 201: Height 60, skin colour 30 and right eye 40 set in place, then Face 3 with a head and body by a redraw; the
+    /// redraw drew Glamourer's 50, 17 and 34 because the table held only the redrawing set's parts. Every part changed is held and replayed.
+    /// </summary>
+    private static void InPlaceThenRedrawKeepsBoth()
+    {
+        const int height = 3, skin = 8, rightEye = 9;
+        var (game, looks, _) = Make();
+        looks.Set(You, With(With(With(Look(), height, 60), skin, 30), rightEye, 40), Bytes(height, skin, rightEye));
+        Check(game.Count("UpdateCustomize 201") == 1 && game.Count("DisableDraw 201") == 0, "Height, skin and eye: in place");
+        Check(looks.Overrides.Find(You) is { } held && held.Fields == Bytes(height, skin, rightEye) && held.Values.Customize[height] == 60,
+            "The in place change is held already");
+        var redraw = WithGear(WithGear(With(game.Actors[You].Drawn, ActorLook.Face, 3), 0, new LookGear(6121, 12, 0, 0)), 1, new LookGear(279, 1, 0, 0));
+        looks.Set(You, redraw, Bytes(ActorLook.Face) | LookBits.GearSlot(0) | LookBits.GearSlot(1));
+        var entry = looks.Overrides.Find(You)!;
+        Check(entry.Fields == (Bytes(height, skin, rightEye, ActorLook.Face) | LookBits.GearSlot(0) | LookBits.GearSlot(1)),
+            "After the redraw the table holds the in place parts and the redrawn ones");
+        // Glamourer's look as the create call passed it at the next redraw.
+        var (model, customize, gear) = Game();
+        customize[height] = 50;
+        customize[skin] = 17;
+        customize[rightEye] = 34;
+        LookReplay.Apply(entry, ref model, customize, gear, false);
+        Check(customize[height] == 60 && customize[skin] == 30 && customize[rightEye] == 40 && customize[ActorLook.Face] == 3 && gear[1].Id == 279,
+            "The replay writes the in place values with the redrawn ones");
+        looks.Step();
+        looks.Step();
+        looks.Step();
+        looks.Set(You, WithGear(game.Actors[You].Drawn, 2, new LookGear(8, 1, 0, 0)), LookBits.GearSlot(2));
+        Check((looks.Overrides.Find(You)!.Fields & LookBits.GearSlot(2)) != 0 && looks.Overrides.Find(You)!.Values.Gear[2].Id == 8,
+            "Gear in place on a slot not held: added too");
+    }
+
+    /// <summary>
+    /// The 2026-12-05 round: an NPC's gear by a redraw, then a .chara file whose body is 0; the table kept the NPC's body because the file's
+    /// body equalled what was drawn then, so it wasn't a change. A set replaces every held part it asks for, changed or not, even when
+    /// nothing changed at all; a part it asks for that isn't held stays out.
+    /// </summary>
+    private static void AskedPartsReplaceHeld()
+    {
+        var (game, looks, _) = Make();
+        var npc = WithGear(WithGear(With(Look(), ActorLook.Face, 3), 1, new LookGear(9049, 1, 0, 0)), 2, new LookGear(5, 139, 0, 0));
+        looks.Set(You, npc, Bytes(ActorLook.Face) | LookBits.GearSlot(1) | LookBits.GearSlot(2));
+        looks.Step();
+        looks.Step();
+        looks.Step();
+        Check(looks.Overrides.Find(You)!.Values.Gear[1].Id == 9049, "The NPC's body is held");
+        // A redraw's read comes early: the body reads 0, as the file's does.
+        var actor = game.Actors[You];
+        actor.DrawnGear = [.. actor.DrawnGear.Select((gear, slot) => slot == 1 ? default : gear)];
+        var file = WithGear(With(actor.Drawn, ActorLook.Face, 4), 2, new LookGear(16, 104, 0, 0));
+        looks.Set(You, file, Bytes(ActorLook.Face) | LookBits.GearSlot(1) | LookBits.GearSlot(2) | LookBits.GearSlot(3));
+        var entry = looks.Overrides.Find(You)!;
+        Check(entry.Values.Gear[1] == default && entry.Values.Gear[2].Id == 16 && entry.Values.Customize[ActorLook.Face] == 4,
+            "The file's body 0 replaces the NPC's though it wasn't a change; the hands and face changed");
+        Check((entry.Fields & LookBits.GearSlot(3)) == 0, "The legs, asked for, unchanged and not held: not added");
+        looks.Step();
+        looks.Step();
+        looks.Step();
+        actor.DrawnGear = [.. actor.DrawnGear.Select((gear, slot) => slot == 2 ? new LookGear(5, 139, 0, 0) : gear)];
+        var (outcome, _) = looks.Set(You, WithGear(actor.Drawn, 2, new LookGear(5, 139, 0, 0)), LookBits.GearSlot(2));
+        Check(outcome?.Path == "nothing changed" && looks.Overrides.Find(You)!.Values.Gear[2] == new LookGear(5, 139, 0, 0),
+            "A set that changes nothing still replaces the held part it asks for");
     }
 
     private static void ExitsClearFirst()

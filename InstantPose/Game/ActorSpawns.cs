@@ -1344,6 +1344,26 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             spawn.StateRead = true;
     }
 
+    /// <summary>
+    /// p7-map decision 2's fallback, for every set that redraws our spawn (<see cref="ActorAppearances.Set"/>: a <c>.chara</c> file, an NPC,
+    /// a race or face change): the Glamourer state we put on it (the source's copied look or a design, applied without Once, which Glamourer
+    /// records as fixed and puts back over the game's own look at every redraw: vault <c>Plugin IPC.md</c>) is dropped by its name, so the redraw draws <c>DrawData</c> and Glamourer starts
+    /// a new state from it. Only on our spawn at the index and address with a look applied by us (never one Penumbra ties to another object,
+    /// whose state is that object's). The delete still drops the name's state, the new one. Why it couldn't be dropped, or null.
+    /// </summary>
+    public string? DropLook(int objectIndex, nint address)
+    {
+        if (Find(objectIndex) is not { Parented: false, Looked: true } spawn || spawn.Actor.Address != address)
+            return null;
+        var outcome = looks.Forget(spawn.Name);
+        if (outcome.Status is not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded))
+            return $"Glamourer couldn't drop the look copied onto it ({Describe(outcome, "Glamourer")}): a later redraw may put that look back.";
+        spawn.Looked = false;
+        // Glamourer makes a new state for the name at the redraw.
+        spawn.StateRead = true;
+        return null;
+    }
+
     private void Note(Spawn spawn, string text)
     {
         spawn.Notes.Add(text);

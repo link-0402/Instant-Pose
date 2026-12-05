@@ -46,7 +46,7 @@ internal sealed partial class AppearancePanel
         if (session.Holds.Read(objectIndex) is not { } read)
             return "Its look can't be read (isn't it drawn yet?).";
         return (read.Readable & HeldFields.Shader) == HeldFields.Shader ? null
-            : "Its draw object isn't a human with its colours readable: it has no skin, hair or eye colours to edit.";
+            : $"Its colours can't be read ({LookHolds.Unreadable(HeldField.SkinColor, read)}): it has no skin, hair or eye colours to edit.";
     }
 
     private void DrawExtended(PoseSession session, int index, bool redrawing)
@@ -162,7 +162,7 @@ internal sealed partial class AppearancePanel
         ImGui.PushID($"appearance-held-{field}");
         if (shown is not { } value)
         {
-            Ui.Hint(read == null ? "Waiting for the actor to be drawn..." : $"Can't be set: {LookHolds.Unreadable(field)}.");
+            Ui.Hint(read == null ? "Waiting for the actor to be drawn..." : $"Can't be set: {LookHolds.Unreadable(field, read)}.");
             ImGui.PopID();
             return;
         }

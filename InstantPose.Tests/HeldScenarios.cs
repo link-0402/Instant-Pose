@@ -35,6 +35,34 @@ internal static class HeldScenarios
         Scenarios.Run(UnloadPutsBack);
         Scenarios.Run(UnloadLeavesChangedActor);
         Scenarios.Run(StepOutsideGPose);
+        Scenarios.Run(ShaderBufferStages);
+    }
+
+    /// <summary>
+    /// The 2026-12-05 round's check 5: every colour read unreadable with no reason given. Each stage of the colour buffer read is named on its own
+    /// (ClientStructs' rule: no contents pointer while a flag of 0x4003 is set), and a refused set carries the stage that failed.
+    /// </summary>
+    private static void ShaderBufferStages()
+    {
+        const int needed = 0x70;
+        Check(ShaderBuffer.Problem(true, true, true, 0, needed, true, needed) == null, "a human's buffer, no unreadable flag, room and contents: readable");
+        Check(ShaderBuffer.Problem(true, true, true, 0x10, needed + 16, true, needed) == null, "another flag and a larger buffer: readable");
+        Check(ShaderBuffer.Problem(false, false, false, 0, 0, false, needed) == "it has no draw object", "no draw object");
+        Check(ShaderBuffer.Problem(true, false, false, 0, 0, false, needed) == "its draw object isn't a human", "not a human");
+        Check(ShaderBuffer.Problem(true, true, false, 0, 0, false, needed) == "its draw object has no colour buffer", "no colour buffer");
+        foreach (var flag in new[] { 0x1, 0x2, 0x4000 })
+            Check(ShaderBuffer.Problem(true, true, true, flag | 0x10, needed, true, needed) is { } why && why.Contains($"flags 0x{flag | 0x10:X}") && why.Contains($"0x{flag:X} of them"),
+                $"flag 0x{flag:X}: unreadable, the flags named");
+        Check(ShaderBuffer.Problem(true, true, true, 0, needed - 1, true, needed)?.Contains($"{needed - 1} bytes") == true, "a buffer too small: named with its size");
+        Check(ShaderBuffer.Problem(true, true, true, 0, needed, false, needed) == "its colour buffer has no contents", "no contents pointer");
+        var (game, holds) = Make();
+        game.Actors[You].ShaderProblem = "its colour buffer has no contents";
+        Check(holds.Set(You, One(HeldField.LeftEyeColor, White)) == $"{HeldLayout.Label(HeldField.LeftEyeColor)} can't be set: its colour buffer has no contents."
+            && game.Calls.Count == 0, "a refused colour names the stage that failed, nothing written");
+        Check(holds.Set(You, One(HeldField.CharacterTint, White)) == null, "the tint, on the same draw object, still sets");
+        game.Actors[You].ShaderProblem = null;
+        game.Actors[You].Human = false;
+        Check(holds.Set(You, One(HeldField.LeftEyeColor, White))?.Contains("isn't a human with its colours readable") == true, "no stage given: the general reason");
     }
 
     private const int You = 201, Other = 202;
@@ -50,6 +78,8 @@ internal static class HeldScenarios
         // No off hand drawn unless a scenario gives one.
         public nint Body = address + 0x100, MainHand = address + 0x200, OffHand = 0;
         public bool Human = true;
+        // Why the game layer found the colour buffer unreadable; set, the colours aren't readable.
+        public string? ShaderProblem;
 
         public static Vector4[] Defaults()
         {
@@ -95,7 +125,7 @@ internal static class HeldScenarios
             var held = Actors[actor.ObjectIndex];
             var readable = HeldFields.None;
             if (held.Body != 0)
-                readable |= HeldFields.CharacterTint | HeldFields.Wetness | (held.Human ? HeldFields.Shader : HeldFields.None);
+                readable |= HeldFields.CharacterTint | HeldFields.Wetness | (held.Human && held.ShaderProblem == null ? HeldFields.Shader : HeldFields.None);
             if (held.MainHand != 0)
                 readable |= HeldFields.MainHandTint;
             if (held.OffHand != 0)
@@ -105,7 +135,7 @@ internal static class HeldScenarios
             foreach (var field in HeldLayout.All)
                 if ((readable & HeldLayout.Bit(field)) == 0)
                     values[(int)field] = Vector4.Zero;
-            return new HeldRead(values, readable, held.Body, held.MainHand, held.OffHand);
+            return new HeldRead(values, readable, held.Body, held.MainHand, held.OffHand, held.ShaderProblem);
         }
 
         public void WriteHeld(LookActor actor, HeldField field, Vector4 value)
