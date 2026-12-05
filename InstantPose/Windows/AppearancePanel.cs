@@ -23,7 +23,8 @@ namespace InstantPose.Windows;
 /// warning. Revert puts the actor back as it was before Instant Pose's first change (<see cref="ActorAppearances.Revert"/>), its gear too.
 /// Nothing is saved. The tab's second section is the gear editor (<c>AppearancePanel.Gear.cs</c>), the third and fourth the extended and shader
 /// editors (<c>AppearancePanel.Extended.cs</c>), the fifth the NPC library (<c>AppearancePanel.Npc.cs</c>), the sixth .chara files
-/// (<c>AppearancePanel.Chara.cs</c>); Revert also lets go of what those hold.
+/// (<c>AppearancePanel.Chara.cs</c>); Revert also lets go of what those hold. The seventh is the plugin panels and the route
+/// (<c>AppearancePanel.Plugins.cs</c>), with their own put back.
 /// </summary>
 internal sealed partial class AppearancePanel(ITextureProvider textures, Action closeOnEscape)
 {
@@ -32,8 +33,8 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
     private const int GridColumns = 6, PaletteColumns = 8;
 
     // The tab's sections, and the one shown.
-    private static readonly string[] Sections = ["Customize", "Gear", "Extended", "Shader", "NPC", "File"];
-    private const int GearSection = 1, ExtendedSection = 2, ShaderSection = 3, NpcSection = 4, FileSection = 5;
+    private static readonly string[] Sections = ["Customize", "Gear", "Extended", "Shader", "NPC", "File", "Plugins"];
+    private const int GearSection = 1, ExtendedSection = 2, ShaderSection = 3, NpcSection = 4, FileSection = 5, PluginsSection = 6;
     private int section;
 
     private static readonly string[] RaceNames = ["Hyur", "Elezen", "Lalafell", "Miqo'te", "Roegadyn", "Au Ra", "Hrothgar", "Viera"];
@@ -82,6 +83,7 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
     {
         GearSection or ExtendedSection or NpcSection or FileSection => GearRefused(session, objectIndex),
         ShaderSection => ShaderRefused(session, objectIndex),
+        PluginsSection => session.Links.Resolve(objectIndex).Problem,
         _ => Refused(session, objectIndex),
     };
 
@@ -144,6 +146,11 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         if (section == FileSection)
         {
             DrawChara(session, index, actor.Address, redrawing, charas, dialogs);
+            return;
+        }
+        if (section == PluginsSection)
+        {
+            DrawPlugins(session, index);
             return;
         }
         if (session.CustomizeSheet.Problem is { } sheets)

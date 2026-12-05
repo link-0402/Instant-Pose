@@ -1,0 +1,548 @@
+namespace InstantPose.Game;
+
+/// <summary>Where an actor's toggles go (p7-map row P7.8): Instant Pose's own memory writes (the default) or Glamourer.</summary>
+internal enum LookRoute
+{
+    Memory,
+    Plugins,
+}
+
+internal enum LinkPlugin
+{
+    Penumbra,
+    Glamourer,
+    CustomizePlus,
+}
+
+/// <summary>The player Glamourer and Customize+ tie an actor to: the name they key its state by, and whether it is you.</summary>
+internal readonly record struct LinkIdentity(string Name, bool You);
+
+/// <summary>The game reads <see cref="ActorLinks"/> needs (<c>LinkGame</c>). Framework thread only.</summary>
+internal interface ILinkGame
+{
+    bool InGPose { get; }
+
+    /// <summary>The tracked GPose actor at the index while it still sits there, or null.</summary>
+    LookActor? Tracked(int objectIndex);
+
+    bool Exists(LookActor actor);
+
+    /// <summary>The player whose identity Glamourer and Customize+ give the actor (Penumbra's cutscene parent, else itself); null when it isn't a player or can't be read.</summary>
+    LinkIdentity? Identity(LookActor actor);
+
+    /// <summary>Asks Penumbra to redraw the actor; false when Penumbra isn't there.</summary>
+    bool Redraw(LookActor actor);
+}
+
+/// <summary>Glamourer's calls for the panels and the route (<c>GlamourerStates</c>). Nothing throws. Framework thread only.</summary>
+internal interface ILinkLooks
+{
+    bool Available { get; }
+
+    /// <summary>The object's Glamourer state, in Glamourer's own base64 (Glamourer makes one when the identity has none).</summary>
+    (LinkOutcome Outcome, string? State) Read(int objectIndex);
+
+    /// <summary>A saved design on the object, once (no lock); Missing when Glamourer has no such design.</summary>
+    LinkOutcome ApplyDesignOnce(int objectIndex, Guid design);
+
+    /// <summary>A state read before put back on the object, once (no lock).</summary>
+    LinkOutcome Restore(int objectIndex, string state);
+
+    /// <summary>A state read before put back on the player states Glamourer holds under the name, with no object index.</summary>
+    LinkOutcome RestoreByName(string name, string state);
+
+    /// <summary>One of Glamourer's meta states (<see cref="ActorLinks.GlamourerMeta"/>) on the object, once (no lock).</summary>
+    LinkOutcome SetMeta(int objectIndex, ulong flag, bool value);
+}
+
+/// <summary>Customize+'s calls for the panels (<c>CustomizePlusProfiles</c>): temporary profiles only. Nothing throws. Framework thread only.</summary>
+internal interface ILinkProfiles
+{
+    bool Available { get; }
+
+    (LinkOutcome Outcome, string? Profile) ReadProfile(Guid profile);
+
+    (LinkOutcome Outcome, Guid? Temporary) Apply(int objectIndex, string profile);
+
+    LinkOutcome Remove(Guid temporary);
+}
+
+/// <summary>The panels' changes on our own spawns, which <see cref="ActorSpawns"/> undoes at their delete. Framework thread only.</summary>
+internal interface ISpawnLinks
+{
+    bool Owns(int objectIndex);
+
+    /// <summary>The spawn's collection (null: back to the name's own); whether the assignment changed, so the spawn wants a redraw, and why not.</summary>
+    (bool Changed, string? Problem) SetCollection(int objectIndex, PartnerLink? collection);
+
+    /// <summary>A design on the spawn (null: back to its state before the first pick); why not, or null.</summary>
+    string? SetDesign(int objectIndex, PartnerLink? design);
+
+    /// <summary>A profile on the spawn as a temporary one (null: back to the one it had before the first pick); why not, or null.</summary>
+    string? SetProfile(int objectIndex, PartnerLink? profile);
+}
+
+/// <summary>
+/// One change Instant Pose made to a plugin's state on an actor that isn't its spawn, with what puts it back: Glamourer's state of the identity
+/// as read just before the first change (<see cref="Prior"/>), or the temporary Customize+ profile made (<see cref="Temporary"/>). One record
+/// per plugin and identity: every later change to the same identity adds to it, and one put back undoes them all.
+/// </summary>
+internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long order, string? prior)
+{
+    public LinkPlugin Plugin { get; } = plugin;
+
+    public LinkIdentity Identity { get; } = identity;
+
+    /// <summary>When it was made: the put backs run newest first.</summary>
+    public long Order { get; } = order;
+
+    /// <summary>The actors changed under the identity; the put back goes by index only through one still the same, else by the name.</summary>
+    public List<LookActor> Actors { get; } = [];
+
+    public string? Prior { get; } = prior;
+
+    public Guid? Temporary { get; set; }
+
+    /// <summary>The design or profile picked last, by name.</summary>
+    public string? Picked { get; set; }
+
+    /// <summary>The toggles the plugins route sent through it.</summary>
+    public LookFields Toggles { get; set; }
+}
+
+/// <summary>
+/// The Appearance tab's plugin panels and the per-actor route (p7-map row P7.8): a Penumbra collection, a Glamourer design and a Customize+
+/// profile on any tracked GPose actor (201 on), after Brio's <c>UI/Controls/Editors/AppearanceEditorCommon.cs</c> with
+/// <c>Capabilities/Actor/ActorAppearanceCapability.cs</c> and its <c>IPC/*</c> services (the redraw after a collection change, a design
+/// applied with Glamourer's design default flags, Once with equipment and customization, which Glamourer 1.7.1.3 records as a manual
+/// change, as an edit in its own window is, never as a fixed one that holds against the game's changes), and Ktisis's
+/// <c>Interface/Components/Chara/PluginDataEditorTab.cs</c> with its <c>Interop/Ipc/*</c> providers (GPL-3.0). On our own spawns every change
+/// goes through <see cref="ISpawnLinks"/>, undone with the spawn (the collection through <see cref="SpawnAssignments"/>, then redrawn by
+/// Penumbra <see cref="ActorSpawns.CollectionFrames"/> later). On every other actor, 201 included (which is you to the three plugins), each
+/// change is recorded with what puts it back: Glamourer's state read just before the first change, applied again once (no lock) by index
+/// while an actor changed is still the same one there, else by the player's name with no index; a Customize+ temporary profile, removed by its
+/// id. Penumbra is refused there: its only way to put another collection on that actor is a saved individual assignment on your name, whose
+/// put back needs an index Instant Pose never writes (below 201 once GPose is gone). The route sends the hat, visor, weapon and Viera ear
+/// toggles of an actor switched to plugins through Glamourer's meta states, recorded the same way; every other edit stays on memory
+/// (<see cref="Capabilities"/>). The put backs run newest first, each once (dropped before its calls), on GPose's end, an unload, a zone
+/// change and logout, and when the last actor of a record goes; a plugin gone or changed is a warning, its record dropped. No game access:
+/// the offline tests compile this file. Framework thread only.
+/// </summary>
+internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles profiles, ISpawnLinks spawns, Action<string>? warn = null,
+    Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null)
+{
+    public const string NotGPosing = "The plugin panels work only in GPose.";
+    public const string NoGlamourer = "Glamourer isn't loaded, or its version isn't supported.";
+    public const string NoCustomizePlus = "Customize+ isn't loaded, or its version isn't supported.";
+
+    public const string PenumbraRefused =
+        "Penumbra's collection is changed only on actors Instant Pose spawned. On any other actor Penumbra would take it as a saved assignment on " +
+        "the player's name (yours for your GPose character), which Instant Pose can't be sure to put back once GPose is gone.";
+
+    public const string YouWarning =
+        "This changes your real Glamourer and Customize+ state; Instant Pose puts it back when GPose ends. Penumbra isn't changed on this actor.";
+
+    /// <summary>Frames a redraw for a changed collection waits behind one of Instant Pose's own, before it is given up.</summary>
+    public const int RedrawWaitFrames = 100;
+
+    private static readonly LookFields[] ToggleOrder = [LookFields.HatHidden, LookFields.VisorToggled, LookFields.WeaponHidden, LookFields.VieraEarsHidden];
+
+    /// <summary>
+    /// What the plugins route sends where, and why (p7-map row P7.8). Customize+ scales bones, so it takes none of these edits.
+    /// </summary>
+    public static readonly (string Edit, string Where, string Why)[] Capabilities =
+    [
+        ("Hat, visor, weapon and Viera ear toggles", "Glamourer", "Glamourer's SetMetaState holds them in its state."),
+        ("Customize (race, face, colours...)", "memory", "Glamourer's state text for a customize edit isn't verified for Instant Pose's writes."),
+        ("Gear, weapons and dyes", "memory", "Glamourer's item calls take item ids, not the model ids the editor sets, and failed when measured."),
+        ("Glasses", "memory", "No Glamourer call was verified for the facewear slots."),
+        ("Model id", "memory", "Glamourer refuses a non-human model through its calls."),
+        ("Transparency, tints and wetness", "memory", "Glamourer has no call for them; its wetness is on or off, not the amounts held here."),
+        ("Shader colours", "memory", "Glamourer has no call for them."),
+    ];
+
+    private readonly List<LinkRecord> records = [];
+    // The actors switched to the plugins route, by index; another actor at the index is on memory.
+    private readonly Dictionary<int, LookActor> routes = [];
+    // Our spawns whose collection changed, waiting for their Penumbra redraw: frames left, and frames waited behind a redraw of ours.
+    private readonly List<(LookActor Actor, int Frames, int Waited)> pending = [];
+    private long order;
+
+    public IReadOnlyList<LinkRecord> Records => records;
+
+    /// <summary>The spawns waiting for their redraw after a collection change.</summary>
+    public int PendingRedraws => pending.Count;
+
+    /// <summary>The records of the tracked actor at the index, newest first.</summary>
+    public IReadOnlyList<LinkRecord> RecordsOf(int objectIndex) =>
+        game.Tracked(objectIndex) is { } actor ? [.. records.Where(record => record.Actors.Contains(actor)).OrderByDescending(record => record.Order)] : [];
+
+    /// <summary>The plugins route's and memory's part of a look change asked for on an actor with <paramref name="route"/>.</summary>
+    public static (LookFields Plugins, LookFields Memory) Split(LookFields asked, LookRoute route)
+    {
+        var plugins = route == LookRoute.Plugins ? asked & LookFields.Toggles : LookFields.None;
+        return (plugins, asked & ~plugins);
+    }
+
+    /// <summary>
+    /// Glamourer's meta state for a toggle and its value for the look (Glamourer.Api 2.8 <c>MetaFlag</c>: HatState 2, VisorState 4,
+    /// WeaponState 8, EarState 16; true shows the hat, weapon and ears, and toggles the visor).
+    /// </summary>
+    public static (ulong Flag, bool Value) GlamourerMeta(LookFields toggle, ActorLook look) => toggle switch
+    {
+        LookFields.HatHidden => (2, !look.HatHidden),
+        LookFields.VisorToggled => (4, look.VisorToggled),
+        LookFields.WeaponHidden => (8, !look.WeaponHidden),
+        LookFields.VieraEarsHidden => (16, !look.VieraEarsHidden),
+        _ => throw new ArgumentOutOfRangeException(nameof(toggle), toggle, "Not one toggle."),
+    };
+
+    /// <summary>The guard for every change: an index from 201, in GPose, a tracked actor still there; or why not.</summary>
+    public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
+    {
+        if (!GPoseIndices.InRange(objectIndex))
+            return (null, $"Object {objectIndex} isn't a GPose actor ({GPoseIndices.RangeText}): Instant Pose never changes a plugin's state through your real character or the world.");
+        if (!game.InGPose)
+            return (null, NotGPosing);
+        if (game.Tracked(objectIndex) is not { } actor || !game.Exists(actor))
+            return (null, $"Object {objectIndex} isn't a tracked GPose actor.");
+        return (actor, null);
+    }
+
+    public LookRoute RouteOf(int objectIndex) =>
+        routes.TryGetValue(objectIndex, out var actor) && game.Tracked(objectIndex) == actor ? LookRoute.Plugins : LookRoute.Memory;
+
+    /// <summary>
+    /// Switches the actor's route. To plugins: refused without Glamourer, for an actor Glamourer can't tie to a player, and while Instant
+    /// Pose's own memory changes stand on it (memory and Glamourer would both hold the toggles). To memory: refused while Glamourer holds
+    /// toggles the route sent for it. Why not, or null.
+    /// </summary>
+    public string? SetRoute(int objectIndex, LookRoute route)
+    {
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return problem;
+        if (RouteOf(objectIndex) == route)
+            return null;
+        if (route == LookRoute.Plugins)
+        {
+            if (!looks.Available)
+                return NoGlamourer;
+            if (game.Identity(actor) == null)
+                return "Glamourer can't tie this actor to a player, so its toggles stay on memory.";
+            if (memoryChanged?.Invoke(objectIndex) == true)
+                return "Instant Pose has its own changes on this actor's look: Revert them first, so memory and Glamourer don't both hold the toggles.";
+            routes[objectIndex] = actor;
+            return null;
+        }
+        if (records.Any(record => record.Toggles != LookFields.None && record.Actors.Contains(actor)))
+            return "Glamourer holds toggles the plugins route sent for this actor: put Glamourer back first.";
+        routes.Remove(objectIndex);
+        return null;
+    }
+
+    /// <summary>Penumbra's collection: on our spawns only (null: back to the name's own), redrawn once Penumbra has it. Why not, or null.</summary>
+    public string? SetCollection(int objectIndex, PartnerLink? collection)
+    {
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return problem;
+        if (!spawns.Owns(objectIndex))
+            return PenumbraRefused;
+        var (changed, refused) = spawns.SetCollection(objectIndex, collection);
+        if (changed)
+        {
+            pending.RemoveAll(wait => wait.Actor.ObjectIndex == objectIndex);
+            pending.Add((actor, ActorSpawns.CollectionFrames, 0));
+        }
+        return refused;
+    }
+
+    /// <summary>A Glamourer design on the actor, once and unlocked; null puts Glamourer back as it was. Why not, or null.</summary>
+    public string? SetDesign(int objectIndex, PartnerLink? design)
+    {
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return problem;
+        if (spawns.Owns(objectIndex))
+            return spawns.SetDesign(objectIndex, design);
+        if (design == null)
+            return Revert(objectIndex, LinkPlugin.Glamourer);
+        var (record, fresh, refused) = Begin(LinkPlugin.Glamourer, actor);
+        if (record == null)
+            return refused;
+        var outcome = looks.ApplyDesignOnce(objectIndex, design.Id);
+        if (outcome.Status is LinkStatus.Done or LinkStatus.Nothing)
+        {
+            record.Picked = design.Name;
+            return null;
+        }
+        Abandon(record, fresh);
+        return outcome.Status == LinkStatus.Missing
+            ? $"Design \"{design.Name}\" no longer exists."
+            : $"Glamourer couldn't apply the design \"{design.Name}\" ({Describe(outcome, "Glamourer")}).";
+    }
+
+    /// <summary>A Customize+ profile on the actor as a temporary one; null takes ours off. Why not, or null.</summary>
+    public string? SetProfile(int objectIndex, PartnerLink? profile)
+    {
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return problem;
+        if (spawns.Owns(objectIndex))
+            return spawns.SetProfile(objectIndex, profile);
+        if (profile == null)
+            return Revert(objectIndex, LinkPlugin.CustomizePlus);
+        if (!profiles.Available)
+            return NoCustomizePlus;
+        var (read, json) = profiles.ReadProfile(profile.Id);
+        if (read.Status != LinkStatus.Done || json == null)
+            return read.Status is LinkStatus.Missing or LinkStatus.Nothing
+                ? $"Profile \"{profile.Name}\" no longer exists."
+                : $"Customize+ couldn't read the profile \"{profile.Name}\" ({Describe(read, "Customize+")}).";
+        var (record, fresh, refused) = Begin(LinkPlugin.CustomizePlus, actor);
+        if (record == null)
+            return refused;
+        var (outcome, temporary) = profiles.Apply(objectIndex, json);
+        if (temporary is not { } made)
+        {
+            Abandon(record, fresh);
+            return $"Customize+ couldn't apply the profile \"{profile.Name}\" ({Describe(outcome, "Customize+")}).";
+        }
+        // Customize+ keeps one temporary profile per player, so the one before was replaced; removed by its id all the same.
+        var before = record.Temporary;
+        record.Temporary = made;
+        record.Picked = profile.Name;
+        if (before is { } old && old != made && profiles.Remove(old) is { Status: not (LinkStatus.Done or LinkStatus.Nothing) } removed)
+            warn?.Invoke($"Customize+ couldn't remove the temporary profile it had for {record.Identity.Name} before ({Describe(removed, "Customize+")}).");
+        return null;
+    }
+
+    /// <summary>
+    /// The plugins route's part of a look change: each toggle in <paramref name="fields"/> sent to Glamourer as <paramref name="target"/> has
+    /// it, recorded as a design is. Why not, or null; a toggle Glamourer took stays recorded when a later one fails.
+    /// </summary>
+    public string? SetToggles(int objectIndex, ActorLook target, LookFields fields)
+    {
+        fields &= LookFields.Toggles;
+        if (fields == LookFields.None)
+            return null;
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return problem;
+        var (record, fresh, refused) = Begin(LinkPlugin.Glamourer, actor);
+        if (record == null)
+            return refused;
+        var failed = new List<string>();
+        foreach (var toggle in ToggleOrder)
+        {
+            if ((fields & toggle) == 0)
+                continue;
+            var (flag, value) = GlamourerMeta(toggle, target);
+            var outcome = looks.SetMeta(objectIndex, flag, value);
+            if (outcome.Status is LinkStatus.Done or LinkStatus.Nothing)
+                record.Toggles |= toggle;
+            else
+                failed.Add($"{ActorLook.Describe(toggle)} ({Describe(outcome, "Glamourer")})");
+        }
+        if (record.Toggles == LookFields.None && record.Picked == null)
+            Abandon(record, fresh);
+        return failed.Count > 0 ? $"Glamourer didn't take {string.Join(", ", failed)}." : null;
+    }
+
+    /// <summary>
+    /// Puts back what Instant Pose changed in <paramref name="plugin"/> (every plugin with null) for the actor, newest first; our spawns'
+    /// panel changes go back through their own pickers. Why not, or what failed, or null.
+    /// </summary>
+    public string? Revert(int objectIndex, LinkPlugin? plugin = null)
+    {
+        var (resolved, problem) = Resolve(objectIndex);
+        if (resolved is not { } actor)
+            return problem;
+        var mine = records.Where(record => record.Actors.Contains(actor) && (plugin == null || record.Plugin == plugin)).OrderByDescending(record => record.Order).ToList();
+        if (mine.Count == 0)
+            return $"Instant Pose has nothing of {(plugin == null ? "the plugins'" : Name(plugin.Value) + "'s")} to put back on object {objectIndex}.";
+        var failed = PutBack(mine);
+        return failed.Count > 0 ? string.Join(" ", failed) : null;
+    }
+
+    /// <summary>
+    /// The tracker stopped tracking the actor at the index: its route and its spawn's redraw are forgotten, and a record left with no actor
+    /// is put back at once by name (no index: the slot may hold another actor now).
+    /// </summary>
+    public void ActorGone(int objectIndex)
+    {
+        routes.Remove(objectIndex);
+        pending.RemoveAll(wait => wait.Actor.ObjectIndex == objectIndex);
+        var emptied = new List<LinkRecord>();
+        foreach (var record in records)
+            if (record.Actors.RemoveAll(actor => actor.ObjectIndex == objectIndex) > 0 && record.Actors.Count == 0)
+                emptied.Add(record);
+        if (emptied.Count > 0)
+            PutBack([.. emptied.OrderByDescending(record => record.Order)]);
+    }
+
+    /// <summary>
+    /// The exit path (GPose's end, an unload, a zone change or logout; never while the framework unloads, which the caller checks): the routes
+    /// and waiting redraws forgotten, then every record put back, newest first, by index only through an actor still the same, else by name.
+    /// How many records it put back or dropped.
+    /// </summary>
+    public int Exit(LookExit exit)
+    {
+        routes.Clear();
+        pending.Clear();
+        if (records.Count == 0)
+            return 0;
+        var all = records.OrderByDescending(record => record.Order).ToList();
+        // Each failure is warned of by the put back.
+        PutBack(all);
+        return all.Count;
+    }
+
+    /// <summary>
+    /// Each frame, after the spawns' and the looks' steps. Out of GPose, the exit runs for whatever is left (the GPose-end exit may not have
+    /// run). In GPose, a spawn whose collection changed is redrawn by Penumbra once its frames ran out, after any redraw of ours on it.
+    /// </summary>
+    public void Step()
+    {
+        if (!game.InGPose)
+        {
+            if (records.Count > 0 || routes.Count > 0 || pending.Count > 0)
+                Exit(LookExit.GPoseEnded);
+            return;
+        }
+        for (var i = pending.Count - 1; i >= 0; i--)
+        {
+            var (actor, frames, waited) = pending[i];
+            if (!game.Exists(actor))
+            {
+                pending.RemoveAt(i);
+                continue;
+            }
+            if (frames > 1)
+            {
+                pending[i] = (actor, frames - 1, waited);
+                continue;
+            }
+            if (redrawing?.Invoke(actor.ObjectIndex) == true && waited < RedrawWaitFrames)
+            {
+                pending[i] = (actor, frames, waited + 1);
+                continue;
+            }
+            pending.RemoveAt(i);
+            if (!game.Redraw(actor))
+                warn?.Invoke($"Object {actor.ObjectIndex}: Penumbra couldn't redraw it for its new collection; it shows the change at its next redraw.");
+        }
+    }
+
+    /// <summary>
+    /// The record a change on the actor goes into: the identity's own, else a new one, Glamourer's with its state read now (refused when
+    /// another plugin locks it, it can't be read, or Instant Pose's own look changes stand on the actor, before any change). Kept from here,
+    /// so a change that throws part way still goes back.
+    /// </summary>
+    private (LinkRecord? Record, bool Fresh, string? Problem) Begin(LinkPlugin plugin, LookActor actor)
+    {
+        if (!(plugin == LinkPlugin.Glamourer ? looks.Available : profiles.Available))
+            return (null, false, plugin == LinkPlugin.Glamourer ? NoGlamourer : NoCustomizePlus);
+        if (game.Identity(actor) is not { } identity)
+            return (null, false, $"{Name(plugin)} can't tie object {actor.ObjectIndex} to a player, so a change couldn't be put back by name; nothing was changed.");
+        if (records.FirstOrDefault(record => record.Plugin == plugin && record.Identity.Name == identity.Name) is { } held)
+        {
+            if (!held.Actors.Contains(actor))
+                held.Actors.Add(actor);
+            return (held, false, null);
+        }
+        string? prior = null;
+        if (plugin == LinkPlugin.Glamourer)
+        {
+            // Glamourer may have taken Instant Pose's memory writes into the state as the game's look: put back, they would stay as yours.
+            if (memoryChanged?.Invoke(actor.ObjectIndex) == true)
+                return (null, false, "Instant Pose has its own changes on this actor's look: Revert them first, so Glamourer's state read now doesn't hold them.");
+            var (read, state) = looks.Read(actor.ObjectIndex);
+            if (read.Status == LinkStatus.Locked)
+                return (null, false, "Another plugin locks this actor's Glamourer state, so Instant Pose leaves it alone.");
+            if (read.Status != LinkStatus.Done || state == null)
+                return (null, false, $"Glamourer couldn't read this actor's state ({Describe(read, "Glamourer")}), so a change couldn't be put back; nothing was changed.");
+            prior = state;
+        }
+        var record = new LinkRecord(plugin, identity, ++order, prior);
+        record.Actors.Add(actor);
+        records.Add(record);
+        return (record, true, null);
+    }
+
+    /// <summary>A record just made whose first change failed: nothing to put back.</summary>
+    private void Abandon(LinkRecord record, bool fresh)
+    {
+        if (fresh)
+            records.Remove(record);
+    }
+
+    /// <summary>Puts each record back in the order given, dropping it before its calls so it is never put back twice. What failed.</summary>
+    private List<string> PutBack(List<LinkRecord> list)
+    {
+        var failed = new List<string>();
+        foreach (var record in list)
+        {
+            records.Remove(record);
+            try
+            {
+                if (Undo(record) is { } problem)
+                    failed.Add(problem);
+            }
+            catch (Exception e)
+            {
+                failed.Add($"Putting back {Whose(record)} {Name(record.Plugin)} state failed: {e.GetType().Name}: {e.Message}");
+            }
+        }
+        foreach (var problem in failed)
+            warn?.Invoke(problem);
+        return failed;
+    }
+
+    private string? Undo(LinkRecord record)
+    {
+        if (record.Plugin == LinkPlugin.CustomizePlus)
+        {
+            if (record.Temporary is not { } temporary)
+                return null;
+            if (!profiles.Available)
+                return $"Customize+ isn't loaded, or its version changed: {Whose(record)} temporary profile wasn't removed (Customize+ never saves one).";
+            var removed = profiles.Remove(temporary);
+            return removed.Status is LinkStatus.Done or LinkStatus.Nothing
+                ? null
+                : $"Customize+ couldn't remove {Whose(record)} temporary profile ({Describe(removed, "Customize+")}).";
+        }
+        if (!looks.Available)
+            return $"Glamourer isn't loaded, or its version changed: {Whose(record)} Glamourer state wasn't put back.";
+        LookActor? same = null;
+        if (game.InGPose)
+            foreach (var actor in record.Actors)
+                if (game.Tracked(actor.ObjectIndex) == actor && game.Exists(actor))
+                {
+                    same = actor;
+                    break;
+                }
+        var outcome = same is { } still ? looks.Restore(still.ObjectIndex, record.Prior!) : looks.RestoreByName(record.Identity.Name, record.Prior!);
+        return outcome.Status is LinkStatus.Done or LinkStatus.Nothing
+            ? null
+            : $"Glamourer couldn't put {Whose(record)} state back ({Describe(outcome, "Glamourer")}).";
+    }
+
+    private static string Whose(LinkRecord record) => record.Identity.You ? "your" : record.Identity.Name + "'s";
+
+    public static string Name(LinkPlugin plugin) => plugin switch
+    {
+        LinkPlugin.Penumbra => "Penumbra",
+        LinkPlugin.Glamourer => "Glamourer",
+        _ => "Customize+",
+    };
+
+    private static string Describe(LinkOutcome outcome, string plugin) => outcome.Status switch
+    {
+        LinkStatus.NotLoaded => $"{plugin} isn't loaded",
+        LinkStatus.Locked => "locked by another plugin",
+        LinkStatus.Missing => "it no longer exists",
+        _ => $"error {outcome.Code}",
+    };
+}

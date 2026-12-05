@@ -11,7 +11,7 @@ namespace InstantPose.Game;
 /// hidden actors, the gazes the writer turns the bones for, the status effects Instant Pose added, the props it placed, the lights it made and GPose's camera lights it changed, the name the GPose target window shows, and the game camera's
 /// baseline, hooks, properties, camera list and cutscene player, and the world's (environment, time, weather, water, house, festivals) baseline, hooks, time and weather locks, section switches, water freeze, house edits and festivals, driven by one framework-tick handler so their order is fixed. The camera's baseline is taken on the first tick in GPose with a camera; when GPose
 /// ends, first, the camera lights' baselines are dropped (on dispose in GPose their changed fields go back) and the lights we made are destroyed (on dispose next to the world's put-back), then a cutscene stops, the saved cameras are forgotten and the camera settings dropped with their hooks let go (a free camera landed, the game's own view back), then the fields a camera feature changed are put back,
-/// then the world's hooks are let go and the parts a world feature changed put back, then the values Instant Pose holds and the looks it changed on GPose actors; a zone change and logout put the world back too and forget the lights, held values and looks untouched. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
+/// then the world's hooks are let go and the parts a world feature changed put back, then the values Instant Pose holds and the looks it changed on GPose actors, then the Glamourer and Customize+ changes it made on them (by the player's name); a zone change and logout put the world and those plugin changes back too and forget the lights, held values and looks untouched. Edits, with their gestures, undo steps and pose captures, are dropped when their actor stops being
 /// tracked, when GPose ends and on dispose; model transforms are put back to their originals when GPose ends and on dispose (first, while
 /// the actors are still tracked), and forgotten with an actor that went; the statuses we added come off next, then our spawns are deleted and our props destroyed,
 /// before the tracker lets go of the actors. Built and disposed on the framework thread.
@@ -57,6 +57,11 @@ internal sealed class PoseSession : IDisposable
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply);
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
             Charas = new CharaApplies(Appearances, Holds, SpawnSettled, message => log.Warning(message));
+            LinkGame = new LinkGame(AppearanceGame, Collections, objects,
+                index => Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == index)?.Name);
+            // The route to plugins waits for the look's own changes to be reverted; a spawn's collection redraw waits for a redraw of ours.
+            Links = new ActorLinks(LinkGame, Looks, Profiles, Spawns, message => log.Warning(message),
+                index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null);
             Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
@@ -178,6 +183,12 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The .chara files applied to GPose actors, and those waiting for a spawn to settle or a redraw to end. Framework thread only.</summary>
     public CharaApplies Charas { get; } = null!;
+
+    /// <summary>The game reads behind the plugin panels and the route.</summary>
+    public LinkGame LinkGame { get; } = null!;
+
+    /// <summary>The Appearance tab's plugin panels and per-actor route, with the plugin changes recorded on GPose actors (201 on). Framework thread only.</summary>
+    public ActorLinks Links { get; } = null!;
 
     /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
     public ActorActions Actions { get; } = null!;
@@ -328,6 +339,8 @@ internal sealed class PoseSession : IDisposable
             Spawns.Step();
             // After the tracker: each redraw steps on the actors as this tick has them, before the model transforms see a new draw object.
             Appearances.Step();
+            // After the redraws: a spawn whose collection changed is redrawn by Penumbra once no redraw of ours runs on it.
+            Links.Step();
             // After the spawns and the redraws: a .chara file waiting for a spawn to settle goes on, and a file's colours once its redraw ended.
             Charas.Step();
             // After the redraws: the held tints, wetness and shader colours written again on this tick's draw objects, before the game's
@@ -372,6 +385,8 @@ internal sealed class PoseSession : IDisposable
         RestoreWorld(WorldExit.GPoseEnded, "GPose ended");
         // The game has taken the GPose actors down with GPose: the looks' baselines and redraws are forgotten with no game call.
         RestoreLooks(LookExit.GPoseEnded, "GPose ended");
+        // The plugin changes on GPose actors go back by the player's name (the actors are gone), before our spawns' delete undoes theirs.
+        ExitLinks(LookExit.GPoseEnded, "GPose ended");
         Models.RestoreAll();
         // While the actors are still tracked: the statuses we added come off the ones still there.
         RemoveStatuses("GPose ended");
@@ -473,12 +488,46 @@ internal sealed class PoseSession : IDisposable
             Charas.Clear();
             Holds.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
             Appearances.Exit(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged);
+            // Glamourer and Customize+ keep their states past the actors: the plugin changes still go back, by the player's name.
+            ExitLinks(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged, reason);
             RestoreWorld(exit, reason);
         }
         catch (Exception error)
         {
             tickErrors.Fail(error, log);
         }
+    }
+
+    /// <summary>The plugin changes' exit (<see cref="ActorLinks.Exit"/>); a failure is logged and the rest of the exit still runs.</summary>
+    private void ExitLinks(LookExit exit, string reason)
+    {
+        try
+        {
+            if (Links.Exit(exit) is var count and > 0)
+                log.Information($"Put back {count} plugin {(count == 1 ? "change" : "changes")} on GPose actors: {reason}.");
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"The plugin changes' exit failed: {reason}.");
+        }
+    }
+
+    /// <summary>
+    /// A look change from the Appearance tab or the Bridge through the actor's route (<see cref="ActorLinks.Split"/>): the toggles of an actor
+    /// on the plugins route go to Glamourer first, then the rest to the setter with those toggles as drawn now. The setter's outcome (null when
+    /// nothing went to it), why not, and the fields Glamourer took.
+    /// </summary>
+    public (LookOutcome? Outcome, string? Problem, LookFields Routed) SetLook(int objectIndex, ActorLook target, LookFields asked, bool forceRedraw = false)
+    {
+        var (plugins, memory) = ActorLinks.Split(asked, Links.RouteOf(objectIndex));
+        if (plugins != LookFields.None && Links.SetToggles(objectIndex, target, plugins) is { } refused)
+            return (null, refused, LookFields.None);
+        if (memory == LookFields.None && !forceRedraw)
+            return (null, null, plugins);
+        if (plugins != LookFields.None && Appearances.Read(objectIndex) is { } now)
+            target = target.Merge(now.Drawn, plugins);
+        var (outcome, problem) = Appearances.Set(objectIndex, target, memory, forceRedraw);
+        return (outcome, problem, plugins);
     }
 
     /// <summary>The lights' exit; it runs first when GPose ends, so a failure is logged and the rest of the exit still runs.</summary>
@@ -518,6 +567,8 @@ internal sealed class PoseSession : IDisposable
     private void OnActorRemoved(int objectIndex)
     {
         Spawns.ActorGone(objectIndex);
+        // Its route is forgotten; a plugin change left with no actor goes back by the player's name.
+        Links.ActorGone(objectIndex);
         // Its look's baseline is forgotten; a redraw that disabled it enables it now if it is still there (GPose's end drops every actor).
         Appearances.ActorGone(objectIndex);
         Holds.ActorGone(objectIndex);
@@ -590,6 +641,10 @@ internal sealed class PoseSession : IDisposable
         // before our spawns go; not while the game shuts down.
         if (Appearances != null && !framework.IsFrameworkUnloading)
             RestoreLooks(LookExit.Unload, "the plugin unloads");
+        // Then the plugin changes on GPose actors, before our spawns' delete; not while the game shuts down (Glamourer and Customize+ keep
+        // them in memory only).
+        if (Links != null && !framework.IsFrameworkUnloading)
+            ExitLinks(LookExit.Unload, "the plugin unloads");
         // The exit emptied the override table and turned its hooks off before any put back; while the game shuts down they are only let go.
         AppearanceHooks?.Dispose();
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come

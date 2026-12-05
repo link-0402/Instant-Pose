@@ -71,6 +71,132 @@ internal static class ActorScenarios
         Scenarios.Run(WorldAdded);
         Scenarios.Run(WorldLook);
         Scenarios.Run(WorldRefused);
+        Scenarios.Run(PanelCollection);
+        Scenarios.Run(PanelDesign);
+        Scenarios.Run(PanelProfile);
+        Scenarios.Run(PanelRefused);
+    }
+
+    // Old is set further down, after these initialisers run: read when used.
+    private static PartnerLink OldLink => new(Old, "Old");
+    private static readonly PartnerLink DesignLink = new(Guid.NewGuid(), "Dress"), ProfileLink = new(Guid.NewGuid(), "Tall");
+
+    /// <summary>P7.8: the collection picked on a spawn is its own assignment, back to the name's own with none, nothing left for the delete.</summary>
+    static void PanelCollection()
+    {
+        var (spawns, _, collections, _) = Make();
+        collections.Assigned[202] = new CollectionInfo(true, Default, "Default");
+        spawns.Clone(201, false, true);
+        Settle(spawns);
+        collections.Calls.Clear();
+        var (changed, problem) = spawns.SetCollection(202, OldLink);
+        Assertions.Check(changed && problem == null && collections.Calls.SequenceEqual(["assign 202 Old create=True delete=True"]) &&
+                         store.Owned("Pose One") is { Set: var set, Previous: var previous } && set == Old && previous == Default && spawns.Views[0].Collection == "Old",
+            "panel collection: assigned as the spawn's own, the name's assignment before ours kept" + Detail(collections.Calls));
+        (changed, problem) = spawns.SetCollection(202, null);
+        Assertions.Check(changed && problem == null && collections.Calls.Last() == "assign 202 Default create=False delete=False" && store.Owned("Pose One") == null,
+            "panel collection: none puts the name's own back and forgets ours" + Detail(collections.Calls));
+        (changed, problem) = spawns.SetCollection(202, null);
+        Assertions.Check(!changed && problem != null && collections.Calls.Count == 2, "panel collection: none again has nothing to take back");
+        spawns.Delete(202);
+        Assertions.Check(collections.Calls.Count == 2, "panel collection: the delete has no assignment left to put back");
+
+        var (fresh, _, freshCollections, _) = Make();
+        fresh.Clone(201, false, true);
+        Settle(fresh);
+        fresh.SetCollection(202, OldLink);
+        fresh.Delete(202);
+        Assertions.Check(freshCollections.Calls.Last() == "assign 202 none create=False delete=True" && store.Owned("Pose One") == null,
+            "panel collection: the delete puts the picked one back to the name's none" + Detail(freshCollections.Calls));
+
+        // The name has the user's own assignment, the source's collection already: the spawn made none, so the pick reads it first.
+        var (own, _, ownCollections, _) = Make();
+        ownCollections.Assigned.Remove(201);
+        ownCollections.Assigned[202] = new CollectionInfo(true, Default, "Default");
+        own.Clone(201, false, true);
+        Settle(own);
+        own.SetCollection(202, OldLink);
+        own.SetCollection(202, null);
+        Assertions.Check(ownCollections.Calls.SequenceEqual(["assign 202 Old create=True delete=True", "assign 202 Default create=False delete=False"]),
+            "panel collection: the user's own assignment, read at the first pick, goes back" + Detail(ownCollections.Calls));
+    }
+
+    /// <summary>P7.8: a design on a spawn, its state read before the first pick and applied again with none; the delete drops the name's state.</summary>
+    static void PanelDesign()
+    {
+        var (spawns, spawnsGame, _, _) = MakeLooked();
+        spawns.Clone(201, false, true);
+        Settle(spawns);
+        looks.Calls.Clear();
+        Assertions.Check(spawns.SetDesign(202, null) != null && looks.Calls.Count == 0, "panel design: none before a pick is refused with no call");
+        Assertions.Check(spawns.SetDesign(202, DesignLink) == null && looks.Calls.SequenceEqual(["glamourer read 202", "glamourer design 202"]) &&
+                         spawns.Views[0].Design == "Dress",
+            "panel design: the state read, then the design applied" + Detail(looks.Calls));
+        var cleared = spawnsGame.Calls.Count(call => call == "clear offset 202");
+        Assertions.Check(!spawns.Views[0].Settled, "panel design: the offset clear waits for the design's redraw again");
+        Settle(spawns);
+        Assertions.Check(spawnsGame.Calls.Count(call => call == "clear offset 202") == cleared + 1 && spawns.Views[0].Settled, "panel design: then the offset is cleared again");
+        spawns.SetDesign(202, DesignLink);
+        Assertions.Check(looks.Calls.Count(call => call == "glamourer read 202") == 1, "panel design: the state before is read once");
+        Assertions.Check(spawns.SetDesign(202, null) == null && looks.Calls.Last() == "glamourer apply 202 G201" && spawns.Views[0].Design == null,
+            "panel design: none applies the state from before" + Detail(looks.Calls));
+        spawns.Delete(202);
+        Assertions.Check(looks.Calls.Last() == "glamourer forget Pose One", "panel design: the delete drops the name's state");
+
+        var (missing, _, _, _) = MakeLooked();
+        missing.Clone(201, false, true);
+        Settle(missing);
+        looks.ApplyAnswer = new LinkOutcome(LinkStatus.Missing);
+        Assertions.Check(missing.SetDesign(202, DesignLink) is { } gone && gone.Contains("no longer exists") && missing.Views[0].Design == null,
+            "panel design: a design gone is reported, nothing picked");
+    }
+
+    /// <summary>P7.8: a profile on a spawn replaces its temporary one; none puts the one from before back; the delete removes the last.</summary>
+    static void PanelProfile()
+    {
+        var (spawns, _, _, _) = MakeLooked();
+        spawns.Clone(201, false, true);
+        Settle(spawns);
+        profiles.Calls.Clear();
+        profiles.ById = "PX";
+        Assertions.Check(spawns.SetProfile(202, ProfileLink) == null &&
+                         profiles.Calls.SequenceEqual(["profile read by id", "profile apply 202 PX", "profile remove t1"]) && spawns.Views[0].Profile == "Tall",
+            "panel profile: read by id, put on as a temporary one, the one before removed" + Detail(profiles.Calls));
+        Assertions.Check(spawns.SetProfile(202, null) == null && profiles.Calls.Skip(3).SequenceEqual(["profile apply 202 P0", "profile remove t2"]),
+            "panel profile: none puts the profile from before back" + Detail(profiles.Calls));
+        spawns.Delete(202);
+        Assertions.Check(profiles.Calls.Last() == "profile remove t3", "panel profile: the delete removes the temporary profile on it");
+
+        var (bare, _, _, _) = Make();
+        bare.Clone(201, false, true);
+        Settle(bare);
+        profiles.ById = "PX";
+        bare.SetProfile(202, ProfileLink);
+        Assertions.Check(bare.SetProfile(202, null) == null && profiles.Calls.Last() == "profile remove t1" && bare.Views[0] is { CustomizePlus: false, Profile: null },
+            "panel profile: none on a spawn that had no profile takes ours off" + Detail(profiles.Calls));
+    }
+
+    /// <summary>P7.8: not ours, not drawn yet, tied to another object or a plugin missing: refused with no call.</summary>
+    static void PanelRefused()
+    {
+        var (spawns, _, collections, _) = Make();
+        Assertions.Check(spawns.SetDesign(240, DesignLink) != null && spawns.SetCollection(240, OldLink).Problem != null && spawns.SetProfile(201, ProfileLink) != null,
+            "panel refused: an actor that isn't our spawn");
+        spawns.Clone(201, false, true);
+        collections.Calls.Clear();
+        Assertions.Check(spawns.SetCollection(202, OldLink) is { Changed: false, Problem: not null } && spawns.SetDesign(202, DesignLink) != null &&
+                         collections.Calls.Count == 0 && !looks.Calls.Contains("glamourer design 202"),
+            "panel refused: a spawn not drawn yet");
+        Settle(spawns);
+        looks.Available = false;
+        profiles.Available = false;
+        collections.Available = false;
+        Assertions.Check(spawns.SetDesign(202, DesignLink) != null && spawns.SetProfile(202, ProfileLink) != null && spawns.SetCollection(202, OldLink).Problem != null &&
+                         collections.Calls.Count == 0,
+            "panel refused: a plugin that isn't there");
+        collections.Available = true;
+        collections.Parents[202] = 0;
+        Assertions.Check(spawns.SetCollection(202, OldLink).Problem != null && collections.Calls.Count == 0, "panel refused: Penumbra ties it to another object now");
     }
 
     private static readonly Guid Users = Guid.NewGuid();
@@ -354,11 +480,13 @@ internal static class ActorScenarios
             return ClearAnswer;
         }
 
-        // Presets: PresetScenarios.
+        // Presets: PresetScenarios; the Appearance tab's pick (P7.8) reads ById when set.
+        public string? ById;
+
         public (LinkOutcome Outcome, string? Profile) ReadProfile(Guid profile)
         {
             Add("profile read by id");
-            return (new LinkOutcome(LinkStatus.Missing), null);
+            return ById is { } json ? (new LinkOutcome(LinkStatus.Done), json) : (new LinkOutcome(LinkStatus.Missing), null);
         }
 
         private void Add(string call)

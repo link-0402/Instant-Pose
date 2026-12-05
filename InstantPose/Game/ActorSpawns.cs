@@ -240,11 +240,12 @@ internal interface ISpawnProfiles
 /// CustomizePlus: the source's Glamourer state (a preset's design), and its Customize+ profile (the preset's) as a temporary one, are on the
 /// spawn now. Preset: the preset it was spawned from, null for a new actor or clone. CompanionSlot: spawned with one, so a minion, mount or
 /// ornament can be set on it; Companions: what it had out at the last frame step or change; CompanionPending: one set up and waiting to draw.
-/// World: the actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor.
+/// World: the actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor. Design and Profile: the Appearance
+/// tab's last pick on it (<see cref="ActorSpawns.SetDesign"/>, <see cref="ActorSpawns.SetProfile"/>), by name; null for none.
 /// </summary>
 internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceIndex, SpawnStage Stage, bool Settled, string? Collection, IReadOnlyList<string> Notes,
     bool Glamourer, bool CustomizePlus, Guid? Preset = null, bool CompanionSlot = false, CompanionsOut Companions = default, CompanionPick? CompanionPending = null,
-    WorldActor? World = null);
+    WorldActor? World = null, string? Design = null, string? Profile = null);
 
 /// <summary>
 /// The actors Instant Pose spawned and their frame steps, after Instant Edit's <c>PartnerService</c>: a clone of any tracked GPose actor,
@@ -268,7 +269,7 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// Framework thread only.
 /// </summary>
 internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections, ISpawnLooks looks, ISpawnProfiles profiles, SpawnAssignments assignments,
-    Action<string>? warn = null, Func<string, bool>? presetNamed = null)
+    Action<string>? warn = null, Func<string, bool>? presetNamed = null) : ISpawnLinks
 {
     /// <summary>
     /// Frames a spawn whose collection was assigned waits before its draw (Instant Edit's <c>PartnerService.CollectionFrames</c>): drawn
@@ -346,6 +347,10 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         // The state was applied, so the delete drops it; the temporary profile on the spawn, removed at the delete.
         public bool Looked;
         public Guid? Temporary;
+        // The Appearance tab's picks (P7.8), by name; the Glamourer state and the profile it had before the first pick, for its "back to before".
+        public string? PickedDesign, PickedProfile;
+        public bool DesignKept, ProfileKept;
+        public string? DesignBefore, ProfileBefore;
         // The draw object the state was applied on, whose redraw the heels clear waits for, and whether it went since.
         public nint? Redraw;
         public bool Vanished;
@@ -540,6 +545,150 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
         spawn.Wanted = wanted;
         spawn.CompanionWaited = 0;
         return null;
+    }
+
+    /// <summary>
+    /// The Appearance tab's collection on our spawn (P7.8): set as the spawn's own is (allowed to create and delete the individual collection,
+    /// the name's assignment before ours kept to go back at the delete, recorded in <see cref="SpawnAssignments"/> first); null puts back what
+    /// the name had before ours. Only on a drawn spawn that Penumbra gives its own identity. Whether the assignment changed (the caller has
+    /// Penumbra redraw it), and why not.
+    /// </summary>
+    public (bool Changed, string? Problem) SetCollection(int objectIndex, PartnerLink? collection)
+    {
+        if (Find(objectIndex) is not { } spawn)
+            return (false, NotOurs(objectIndex));
+        if (LinkRefused(spawn, collections.Available, "Penumbra") is { } refused)
+            return (false, refused);
+        var parent = collections.ParentOf(objectIndex);
+        if (parent != objectIndex && parent != -1)
+            return (false, "Penumbra ties this spawn to another object's identity, so its collection isn't changed.");
+        if (collection is { } link)
+        {
+            if (!spawn.Assigned)
+                spawn.Previous = collections.Current(objectIndex) is { Individual: true } own ? own.Id : null;
+            var outcome = collections.Assign(objectIndex, link.Id, true, true);
+            if (outcome.Status != AssignStatus.Applied)
+                return (false, $"Penumbra couldn't set the collection \"{link.Name}\" ({Describe(outcome)}).");
+            assignments.Own(spawn.Name, link.Id, spawn.Previous);
+            spawn.Assigned = true;
+            spawn.Collection = link.Name;
+            return (true, null);
+        }
+        if (!spawn.Assigned)
+            return (false, "This spawn has no collection assignment of Instant Pose's to take back.");
+        var restored = spawn.Previous is { } previous ? collections.Assign(objectIndex, previous, false, false) : collections.Assign(objectIndex, null, false, true);
+        if (restored.Status != AssignStatus.Applied)
+            return (false, $"Penumbra couldn't take the collection assignment back ({Describe(restored)}).");
+        assignments.Forget(spawn.Name);
+        spawn.Assigned = false;
+        spawn.Collection = collections.Current(objectIndex)?.Name;
+        return (true, null);
+    }
+
+    /// <summary>
+    /// The Appearance tab's design on our spawn (P7.8), unlocked as a preset's is; the spawn's state is read before the first pick, and null
+    /// applies it again (drops the name's state when it had none). The draw offset clear waits for the redraw again, as after the spawn's
+    /// own look. The delete drops the state by name as for any look. Why not, or null.
+    /// </summary>
+    public string? SetDesign(int objectIndex, PartnerLink? design)
+    {
+        if (Find(objectIndex) is not { } spawn)
+            return NotOurs(objectIndex);
+        if (LinkRefused(spawn, looks.Available, "Glamourer") is { } refused)
+            return refused;
+        if (!spawn.DesignKept)
+        {
+            if (design == null)
+                return "No design was picked for this spawn, so there is nothing to go back from.";
+            var (read, state) = looks.Read(objectIndex);
+            if (read.Status == LinkStatus.Locked)
+                return "Another plugin locks this spawn's Glamourer state.";
+            if (read.Status is not (LinkStatus.Done or LinkStatus.Nothing))
+                return $"Glamourer couldn't read the spawn's state ({Describe(read, "Glamourer")}), so the design wasn't applied.";
+            spawn.DesignBefore = state;
+            spawn.DesignKept = true;
+        }
+        var drawObject = game.DrawObjectOf(spawn.Actor);
+        var outcome = design is { } pick ? looks.ApplyDesign(objectIndex, pick.Id)
+            : spawn.DesignBefore is { } before ? looks.Apply(objectIndex, before)
+            : looks.Forget(spawn.Name);
+        if (outcome.Status is not (LinkStatus.Done or LinkStatus.Nothing))
+            return design != null && outcome.Status == LinkStatus.Missing
+                ? $"Design \"{design.Name}\" no longer exists."
+                : $"Glamourer couldn't {(design != null ? $"apply the design \"{design.Name}\"" : "put the spawn's look back")} ({Describe(outcome, "Glamourer")}).";
+        // A body-changing design redraws the spawn, which brings Simple Heels' offset back: cleared again after the redraw, as at the spawn.
+        spawn.Redraw = drawObject;
+        spawn.Vanished = false;
+        spawn.Grounded = false;
+        spawn.Frames = 0;
+        spawn.Looked = true;
+        spawn.PickedDesign = design?.Name;
+        if (design == null)
+            spawn.DesignKept = false;
+        return null;
+    }
+
+    /// <summary>
+    /// The Appearance tab's profile on our spawn (P7.8), as a temporary one that replaces the spawn's; null puts back the profile it had
+    /// before the first pick (takes ours off when it had none). The delete removes the temporary profile by its id. Why not, or null.
+    /// </summary>
+    public string? SetProfile(int objectIndex, PartnerLink? profile)
+    {
+        if (Find(objectIndex) is not { } spawn)
+            return NotOurs(objectIndex);
+        if (LinkRefused(spawn, profiles.Available, "Customize+") is { } refused)
+            return refused;
+        if (!spawn.ProfileKept && profile == null)
+            return "No profile was picked for this spawn, so there is nothing to go back from.";
+        var json = spawn.ProfileKept ? spawn.ProfileBefore : spawn.Temporary != null ? spawn.Profile : null;
+        if (profile is { } pick)
+        {
+            var (read, picked) = profiles.ReadProfile(pick.Id);
+            if (read.Status != LinkStatus.Done || picked == null)
+                return read.Status is LinkStatus.Missing or LinkStatus.Nothing
+                    ? $"Profile \"{pick.Name}\" no longer exists."
+                    : $"Customize+ couldn't read the profile \"{pick.Name}\" ({Describe(read, "Customize+")}).";
+            if (!spawn.ProfileKept)
+            {
+                spawn.ProfileBefore = json;
+                spawn.ProfileKept = true;
+            }
+            json = picked;
+        }
+        var old = spawn.Temporary;
+        if (json != null)
+        {
+            var (outcome, temporary) = profiles.Apply(objectIndex, json);
+            if (temporary == null)
+                return $"Customize+ couldn't apply {(profile != null ? $"the profile \"{profile.Name}\"" : "the spawn's profile again")} ({Describe(outcome, "Customize+")}).";
+            spawn.Temporary = temporary;
+            spawn.Profile = json;
+        }
+        else
+        {
+            spawn.Temporary = null;
+            spawn.Profile = null;
+        }
+        // Customize+ replaced the one before when one was put on; removed by its id all the same.
+        if (old is { } before && before != spawn.Temporary &&
+            profiles.Remove(before) is { Status: not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded) } removed)
+            warn?.Invoke($"Spawn {spawn.Name}: Customize+ couldn't remove its temporary profile ({Describe(removed, "Customize+")}).");
+        spawn.PickedProfile = profile?.Name;
+        if (profile == null)
+            spawn.ProfileKept = false;
+        return null;
+    }
+
+    private static string NotOurs(int objectIndex) => $"Object {objectIndex} isn't an actor Instant Pose spawned.";
+
+    /// <summary>Why the Appearance tab's plugin panels can't change the spawn now, or null.</summary>
+    private static string? LinkRefused(Spawn spawn, bool available, string plugin)
+    {
+        if (!available)
+            return $"{plugin} isn't loaded, or its version isn't supported.";
+        if (spawn.Stage != SpawnStage.Ready)
+            return "The spawn isn't drawn yet; try again once it is.";
+        return spawn.Parented ? $"Penumbra ties this spawn to another object, so a {plugin} change would land on that object." : null;
     }
 
     /// <summary>Deletes our actor at the index: why not, or null. Another tool's actor is never touched.</summary>
@@ -1142,5 +1291,5 @@ internal sealed class ActorSpawns(ISpawnGame game, ISpawnCollections collections
 
     private static SpawnView View(Spawn spawn) =>
         new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false }, spawn.Collection, [.. spawn.Notes],
-            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.Reserved, spawn.Out, spawn.Wanted, spawn.World);
+            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.Reserved, spawn.Out, spawn.Wanted, spawn.World, spawn.PickedDesign, spawn.PickedProfile);
 }

@@ -1,0 +1,563 @@
+using InstantPose.Game;
+using InstantPose.Tests.Support;
+using static InstantPose.Tests.Support.Assertions;
+
+namespace InstantPose.Tests;
+
+/// <summary>
+/// The plugin panels and the route (P7.8, <see cref="ActorLinks"/>) on a fake game, a fake Glamourer, a fake Customize+ and fake spawns: the
+/// 201 guard (0, 200, 440, untracked, out of GPose: refused with no call); Penumbra refused off our spawns and a spawn's collection redrawn by
+/// Penumbra after its frames and after a redraw of ours; a record per plugin and player, Glamourer's state read once before the first change;
+/// refusals before any change (a plugin missing, a state locked or unreadable, an actor that isn't a player, an apply that failed); the put
+/// back newest first and once, by index only through the same actor, else by name, on each exit and on revert; a plugin gone or a call
+/// throwing reported, the rest still put back; an actor going; the route's gating, split and meta values; the step outside GPose.
+/// </summary>
+internal static class LinkScenarios
+{
+    public static void Run()
+    {
+        Scenarios.Run(GuardRefuses);
+        Scenarios.Run(PenumbraOffSpawns);
+        Scenarios.Run(SpawnRedraw);
+        Scenarios.Run(SpawnsGoThroughTheirOwn);
+        Scenarios.Run(DesignRecorded);
+        Scenarios.Run(PluginMissingRefused);
+        Scenarios.Run(LockedOrUnreadable);
+        Scenarios.Run(NotAPlayer);
+        Scenarios.Run(FailedApplyLeavesNothing);
+        Scenarios.Run(ProfileReplaced);
+        Scenarios.Run(ExitOrder);
+        Scenarios.Run(ExitByIndexWhileSame);
+        Scenarios.Run(ChangedActor);
+        Scenarios.Run(EveryExit);
+        Scenarios.Run(PluginGoneWarns);
+        Scenarios.Run(ThrowingCall);
+        Scenarios.Run(ActorGoing);
+        Scenarios.Run(RevertOnePlugin);
+        Scenarios.Run(RouteGating);
+        Scenarios.Run(RouteToggles);
+        Scenarios.Run(SplitAndMeta);
+        Scenarios.Run(StepOutsideGPose);
+    }
+
+    private const int You = 201, Other = 202, Twin = 203, Npc = 210, Spawn = 220;
+    private static readonly PartnerLink Dress = new(Guid.NewGuid(), "Dress"), Suit = new(Guid.NewGuid(), "Suit"), Tall = new(Guid.NewGuid(), "Tall");
+
+    private sealed class FakeGame(List<string> order) : ILinkGame
+    {
+        public bool InGPose { get; set; } = true;
+        public readonly Dictionary<int, nint> Actors = new() { [You] = 0x1000, [Other] = 0x2000, [Twin] = 0x3000, [Npc] = 0x4000, [Spawn] = 0x5000 };
+        public readonly Dictionary<int, LinkIdentity> Identities = new()
+        {
+            [You] = new LinkIdentity("Your Name", true), [Other] = new LinkIdentity("Other Player", false), [Twin] = new LinkIdentity("Other Player", false),
+            [Spawn] = new LinkIdentity("Pose One", false),
+        };
+        public bool RedrawWorks = true;
+
+        public LookActor? Tracked(int objectIndex) => Actors.TryGetValue(objectIndex, out var address) ? new LookActor(objectIndex, address) : null;
+
+        public bool Exists(LookActor actor) => Actors.TryGetValue(actor.ObjectIndex, out var address) && address == actor.Address;
+
+        public LinkIdentity? Identity(LookActor actor) => Identities.TryGetValue(actor.ObjectIndex, out var identity) ? identity : null;
+
+        public bool Redraw(LookActor actor)
+        {
+            order.Add($"redraw {actor.ObjectIndex}");
+            return RedrawWorks;
+        }
+    }
+
+    private sealed class FakeLooks(List<string> order) : ILinkLooks
+    {
+        public bool Available { get; set; } = true;
+        public readonly Dictionary<int, string> States = new() { [You] = "S0", [Other] = "T0", [Twin] = "T0", [Spawn] = "P0" };
+        public LinkOutcome? ReadAnswer;
+        public LinkOutcome ApplyAnswer = new(LinkStatus.Done);
+        public ulong FailFlag;
+        public bool RestoreThrows;
+
+        public (LinkOutcome Outcome, string? State) Read(int objectIndex)
+        {
+            order.Add($"glamourer read {objectIndex}");
+            if (ReadAnswer is { } answer)
+                return (answer, null);
+            return States.TryGetValue(objectIndex, out var state) ? (new LinkOutcome(LinkStatus.Done), state) : (new LinkOutcome(LinkStatus.Nothing), null);
+        }
+
+        public LinkOutcome ApplyDesignOnce(int objectIndex, Guid design)
+        {
+            order.Add($"glamourer design {objectIndex} {(design == Dress.Id ? "Dress" : "Suit")}");
+            return ApplyAnswer;
+        }
+
+        public LinkOutcome Restore(int objectIndex, string state)
+        {
+            order.Add($"glamourer restore {objectIndex} {state}");
+            return RestoreThrows ? throw new InvalidOperationException("restore broke") : new LinkOutcome(LinkStatus.Done);
+        }
+
+        public LinkOutcome RestoreByName(string name, string state)
+        {
+            order.Add($"glamourer restore {name} {state}");
+            return RestoreThrows ? throw new InvalidOperationException("restore broke") : new LinkOutcome(LinkStatus.Done);
+        }
+
+        public LinkOutcome SetMeta(int objectIndex, ulong flag, bool value)
+        {
+            order.Add($"glamourer meta {objectIndex} {flag} {value}");
+            return flag == FailFlag ? new LinkOutcome(LinkStatus.Failed, 7) : new LinkOutcome(LinkStatus.Done);
+        }
+    }
+
+    private sealed class FakeProfiles(List<string> order) : ILinkProfiles
+    {
+        public bool Available { get; set; } = true;
+        public readonly List<Guid> Made = [];
+        public string? ById = "PX";
+        public LinkOutcome RemoveAnswer = new(LinkStatus.Done);
+
+        public (LinkOutcome Outcome, string? Profile) ReadProfile(Guid profile)
+        {
+            order.Add("profile read");
+            return ById is { } json ? (new LinkOutcome(LinkStatus.Done), json) : (new LinkOutcome(LinkStatus.Missing), null);
+        }
+
+        public (LinkOutcome Outcome, Guid? Temporary) Apply(int objectIndex, string profile)
+        {
+            order.Add($"profile apply {objectIndex} {profile}");
+            Made.Add(Guid.NewGuid());
+            return (new LinkOutcome(LinkStatus.Done), Made[^1]);
+        }
+
+        public LinkOutcome Remove(Guid temporary)
+        {
+            order.Add($"profile remove t{Made.IndexOf(temporary) + 1}");
+            return RemoveAnswer;
+        }
+    }
+
+    private sealed class FakeSpawns(List<string> order) : ISpawnLinks
+    {
+        public readonly HashSet<int> Owned = [Spawn];
+        public bool Changes = true;
+
+        public bool Owns(int objectIndex) => Owned.Contains(objectIndex);
+
+        public (bool Changed, string? Problem) SetCollection(int objectIndex, PartnerLink? collection)
+        {
+            order.Add($"spawn collection {objectIndex} {collection?.Name ?? "none"}");
+            return (Changes, null);
+        }
+
+        public string? SetDesign(int objectIndex, PartnerLink? design)
+        {
+            order.Add($"spawn design {objectIndex} {design?.Name ?? "none"}");
+            return null;
+        }
+
+        public string? SetProfile(int objectIndex, PartnerLink? profile)
+        {
+            order.Add($"spawn profile {objectIndex} {profile?.Name ?? "none"}");
+            return null;
+        }
+    }
+
+    private sealed record Rig(ActorLinks Links, FakeGame Game, FakeLooks Looks, FakeProfiles Profiles, FakeSpawns Spawns, List<string> Order, List<string> Warnings);
+
+    // What the route's gate and the redraw wait read: Instant Pose's own changes and redraws, by index.
+    private static readonly HashSet<int> Changed = [], Redrawing = [];
+
+    private static Rig Make()
+    {
+        Changed.Clear();
+        Redrawing.Clear();
+        var order = new List<string>();
+        var warnings = new List<string>();
+        var game = new FakeGame(order);
+        var looks = new FakeLooks(order);
+        var profiles = new FakeProfiles(order);
+        var spawns = new FakeSpawns(order);
+        return new Rig(new ActorLinks(game, looks, profiles, spawns, warnings.Add, Changed.Contains, Redrawing.Contains), game, looks, profiles, spawns, order, warnings);
+    }
+
+    private static ActorLook Look(bool hatHidden = false, bool visor = false, bool weaponHidden = false, bool earsHidden = false) => new()
+    {
+        Customize = new byte[ActorLook.CustomizeSize],
+        Gear = new LookGear[ActorLook.GearSlots],
+        Weapons = new LookWeapon[ActorLook.WeaponSlots],
+        Glasses = new ushort[ActorLook.GlassesSlots],
+        HatHidden = hatHidden,
+        VisorToggled = visor,
+        WeaponHidden = weaponHidden,
+        VieraEarsHidden = earsHidden,
+    };
+
+    private static string Detail(IEnumerable<string> calls) => $" ({string.Join(" | ", calls)})";
+
+    static void GuardRefuses()
+    {
+        var rig = Make();
+        foreach (var index in new[] { 0, 1, 200, 440, 500 })
+        {
+            Check(rig.Links.Resolve(index).Problem is { } why && why.Contains("isn't a GPose actor"), $"guard: object {index} is outside 201 to 439");
+            Check(rig.Links.SetDesign(index, Dress) != null && rig.Links.SetProfile(index, Tall) != null && rig.Links.SetCollection(index, Dress) != null &&
+                  rig.Links.SetToggles(index, Look(true), LookFields.HatHidden) != null && rig.Links.SetRoute(index, LookRoute.Plugins) != null &&
+                  rig.Links.Revert(index) != null,
+                $"guard: every change on object {index} refused");
+        }
+        Check(rig.Links.SetDesign(205, Dress) is { } untracked && untracked.Contains("tracked"), "guard: an untracked index refused");
+        rig.Game.InGPose = false;
+        Check(rig.Links.SetDesign(You, Dress) == ActorLinks.NotGPosing, "guard: out of GPose refused");
+        Check(rig.Order.Count == 0 && rig.Links.Records.Count == 0, "guard: no call, no record" + Detail(rig.Order));
+    }
+
+    static void PenumbraOffSpawns()
+    {
+        var rig = Make();
+        Check(rig.Links.SetCollection(You, Dress) == ActorLinks.PenumbraRefused && rig.Links.SetCollection(Other, null) == ActorLinks.PenumbraRefused,
+            "penumbra: refused on your GPose character and any other actor not ours");
+        Check(rig.Order.Count == 0 && rig.Links.PendingRedraws == 0, "penumbra: no call");
+        Check(rig.Links.SetCollection(Spawn, Dress) == null && rig.Order.SequenceEqual(["spawn collection 220 Dress"]) && rig.Links.PendingRedraws == 1,
+            "penumbra: our spawn's collection goes through the spawns, a redraw waits");
+        Check(rig.Links.Records.Count == 0, "penumbra: a spawn's change isn't recorded here (its delete undoes it)");
+    }
+
+    static void SpawnRedraw()
+    {
+        var rig = Make();
+        rig.Links.SetCollection(Spawn, Dress);
+        for (var i = 1; i < ActorSpawns.CollectionFrames; i++)
+            rig.Links.Step();
+        Check(!rig.Order.Contains("redraw 220"), "redraw: waits for Penumbra to build the collection");
+        rig.Links.Step();
+        Check(rig.Order.Count(call => call == "redraw 220") == 1 && rig.Links.PendingRedraws == 0, "redraw: Penumbra redraws it once its frames ran out" + Detail(rig.Order));
+
+        rig.Links.SetCollection(Spawn, null);
+        Redrawing.Add(Spawn);
+        for (var i = 0; i < ActorSpawns.CollectionFrames + 5; i++)
+            rig.Links.Step();
+        Check(rig.Order.Count(call => call == "redraw 220") == 1, "redraw: waits behind a redraw of ours");
+        Redrawing.Clear();
+        rig.Links.Step();
+        Check(rig.Order.Count(call => call == "redraw 220") == 2, "redraw: then goes");
+
+        rig.Links.SetCollection(Spawn, Dress);
+        Redrawing.Add(Spawn);
+        for (var i = 0; i < ActorSpawns.CollectionFrames + ActorLinks.RedrawWaitFrames + 1; i++)
+            rig.Links.Step();
+        Check(rig.Order.Count(call => call == "redraw 220") == 3 && rig.Links.PendingRedraws == 0, "redraw: a redraw of ours that never ends doesn't hold it forever");
+
+        rig.Game.RedrawWorks = false;
+        rig.Links.SetCollection(Spawn, Dress);
+        rig.Game.Actors[Spawn] = 0x9000;
+        for (var i = 0; i < 5; i++)
+            rig.Links.Step();
+        Check(rig.Order.Count(call => call == "redraw 220") == 3 && rig.Links.PendingRedraws == 0, "redraw: another actor at the index isn't redrawn");
+        rig.Spawns.Changes = false;
+        rig.Game.Actors[Spawn] = 0x5000;
+        rig.Links.SetCollection(Spawn, null);
+        Check(rig.Links.PendingRedraws == 0, "redraw: none when the assignment didn't change");
+    }
+
+    static void SpawnsGoThroughTheirOwn()
+    {
+        var rig = Make();
+        Check(rig.Links.SetDesign(Spawn, Dress) == null && rig.Links.SetProfile(Spawn, Tall) == null && rig.Links.SetDesign(Spawn, null) == null,
+            "spawn: design and profile accepted");
+        Check(rig.Order.SequenceEqual(["spawn design 220 Dress", "spawn profile 220 Tall", "spawn design 220 none"]) && rig.Links.Records.Count == 0,
+            "spawn: through the spawns, nothing recorded here" + Detail(rig.Order));
+        rig.Order.Clear();
+        Check(rig.Links.SetRoute(Spawn, LookRoute.Plugins) == null && rig.Links.SetToggles(Spawn, Look(true), LookFields.HatHidden) == null &&
+              rig.Order.SequenceEqual(["glamourer read 220", "glamourer meta 220 2 False"]) && rig.Links.Records is [{ Identity.Name: "Pose One", Prior: "P0" }],
+            "spawn: the route's toggles are recorded under the player the game gives it" + Detail(rig.Order));
+        rig.Game.Identities[Spawn] = new LinkIdentity("Your Name", true);
+        rig.Links.Revert(Spawn);
+        rig.Order.Clear();
+        rig.Links.SetToggles(Spawn, Look(true), LookFields.HatHidden);
+        rig.Game.Actors.Clear();
+        rig.Links.Exit(LookExit.GPoseEnded);
+        Check(rig.Order.SequenceEqual(["glamourer read 220", "glamourer meta 220 2 False", "glamourer restore Your Name P0"]),
+            "spawn: one tied to you is put back under your name" + Detail(rig.Order));
+    }
+
+    static void DesignRecorded()
+    {
+        var rig = Make();
+        Check(rig.Links.SetDesign(You, Dress) == null && rig.Order.SequenceEqual(["glamourer read 201", "glamourer design 201 Dress"]),
+            "design: the state read before the first change, then the design" + Detail(rig.Order));
+        Check(rig.Links.Records is [{ Plugin: LinkPlugin.Glamourer, Prior: "S0", Picked: "Dress", Identity.You: true } record] && record.Actors.SequenceEqual([new LookActor(You, 0x1000)]),
+            "design: one record, your state before kept");
+        rig.Links.SetDesign(You, Suit);
+        Check(rig.Order.Count(call => call.StartsWith("glamourer read")) == 1 && rig.Links.Records.Count == 1 && rig.Links.Records[0].Picked == "Suit",
+            "design: a later change goes into the same record, no second read");
+        Check(rig.Links.RecordsOf(You).Count == 1 && rig.Links.RecordsOf(Other).Count == 0, "design: the record is this actor's only");
+    }
+
+    static void PluginMissingRefused()
+    {
+        var rig = Make();
+        rig.Looks.Available = false;
+        rig.Profiles.Available = false;
+        Check(rig.Links.SetDesign(You, Dress) == ActorLinks.NoGlamourer && rig.Links.SetToggles(You, Look(true), LookFields.HatHidden) == ActorLinks.NoGlamourer,
+            "missing: Glamourer's changes refused");
+        Check(rig.Links.SetProfile(You, Tall) == ActorLinks.NoCustomizePlus, "missing: Customize+'s refused");
+        Check(rig.Order.Count == 0 && rig.Links.Records.Count == 0, "missing: no call, no record" + Detail(rig.Order));
+    }
+
+    static void LockedOrUnreadable()
+    {
+        var rig = Make();
+        rig.Looks.ReadAnswer = new LinkOutcome(LinkStatus.Locked, 6);
+        Check(rig.Links.SetDesign(You, Dress) is { } locked && locked.Contains("locks") && rig.Order.SequenceEqual(["glamourer read 201"]),
+            "locked: refused after the read, no apply");
+        rig.Looks.ReadAnswer = new LinkOutcome(LinkStatus.Failed, 2);
+        Check(rig.Links.SetToggles(You, Look(true), LookFields.HatHidden) is { } unread && unread.Contains("couldn't read") && !rig.Order.Any(call => call.Contains("meta")),
+            "unreadable: refused, no change");
+        Check(rig.Links.Records.Count == 0, "locked: nothing recorded");
+        rig.Looks.ReadAnswer = null;
+        rig.Order.Clear();
+        Changed.Add(You);
+        Check(rig.Links.SetDesign(You, Dress) is { } own && own.Contains("Revert") && rig.Order.Count == 0 && rig.Links.Records.Count == 0,
+            "own changes: Glamourer's state isn't read while Instant Pose's memory changes stand");
+        Check(rig.Links.SetProfile(You, Tall) == null, "own changes: Customize+ isn't held back by them");
+    }
+
+    static void NotAPlayer()
+    {
+        var rig = Make();
+        Check(rig.Links.SetDesign(Npc, Dress) != null && rig.Links.SetProfile(Npc, Tall) != null && rig.Links.SetRoute(Npc, LookRoute.Plugins) != null,
+            "not a player: refused");
+        Check(!rig.Order.Any(call => call.Contains("210")) && rig.Links.Records.Count == 0, "not a player: no call on it" + Detail(rig.Order));
+    }
+
+    static void FailedApplyLeavesNothing()
+    {
+        var rig = Make();
+        rig.Looks.ApplyAnswer = new LinkOutcome(LinkStatus.Missing, 4);
+        Check(rig.Links.SetDesign(You, Dress) is { } gone && gone.Contains("no longer exists") && rig.Links.Records.Count == 0,
+            "failed: a design gone leaves no record");
+        rig.Looks.ApplyAnswer = new LinkOutcome(LinkStatus.Done);
+        rig.Links.SetDesign(You, Dress);
+        rig.Looks.ApplyAnswer = new LinkOutcome(LinkStatus.Failed, 7);
+        Check(rig.Links.SetDesign(You, Suit) != null && rig.Links.Records is [{ Picked: "Dress" }], "failed: a later failure keeps the record of the earlier change");
+        rig.Profiles.ById = null;
+        Check(rig.Links.SetProfile(You, Tall) is { } missing && missing.Contains("no longer exists") && !rig.Order.Any(call => call.StartsWith("profile apply")),
+            "failed: a profile gone isn't applied");
+        Check(rig.Links.Records.Count == 1, "failed: no Customize+ record");
+    }
+
+    static void ProfileReplaced()
+    {
+        var rig = Make();
+        rig.Links.SetProfile(Other, Tall);
+        rig.Links.SetProfile(Other, Tall);
+        Check(rig.Order.SequenceEqual(["profile read", "profile apply 202 PX", "profile read", "profile apply 202 PX", "profile remove t1"]),
+            "profile: the second replaces the first, removed by its id" + Detail(rig.Order));
+        rig.Order.Clear();
+        Check(rig.Links.SetProfile(Other, null) == null && rig.Order.SequenceEqual(["profile remove t2"]) && rig.Links.Records.Count == 0,
+            "profile: none removes ours" + Detail(rig.Order));
+        Check(rig.Links.SetProfile(Other, null) is { } nothing && nothing.Contains("nothing"), "profile: none again has nothing to put back");
+    }
+
+    static void ExitOrder()
+    {
+        var rig = Make();
+        rig.Links.SetDesign(You, Dress);
+        rig.Links.SetProfile(You, Tall);
+        rig.Links.SetToggles(Other, Look(weaponHidden: true), LookFields.WeaponHidden);
+        rig.Order.Clear();
+        // GPose's end: the actors are gone.
+        rig.Game.InGPose = false;
+        rig.Game.Actors.Clear();
+        Check(rig.Links.Exit(LookExit.GPoseEnded) == 3, "exit: three records put back");
+        Check(rig.Order.SequenceEqual(["glamourer restore Other Player T0", "profile remove t1", "glamourer restore Your Name S0"]),
+            "exit: newest first, by name with no index" + Detail(rig.Order));
+        Check(rig.Links.Records.Count == 0 && rig.Links.Exit(LookExit.Unload) == 0 && rig.Order.Count == 3, "exit: each put back once");
+        Check(rig.Warnings.Count == 0, "exit: no warning");
+    }
+
+    static void ExitByIndexWhileSame()
+    {
+        var rig = Make();
+        rig.Links.SetDesign(You, Dress);
+        rig.Order.Clear();
+        rig.Links.Exit(LookExit.Unload);
+        Check(rig.Order.SequenceEqual(["glamourer restore 201 S0"]), "unload in GPose: by index, the actor is still the same" + Detail(rig.Order));
+    }
+
+    static void ChangedActor()
+    {
+        var rig = Make();
+        rig.Links.SetDesign(You, Dress);
+        rig.Game.Actors[You] = 0x7000;
+        rig.Order.Clear();
+        Check(rig.Links.Revert(You) is { } none && none.Contains("nothing") && rig.Order.Count == 0, "changed: another actor at the index has nothing to revert");
+        Check(rig.Links.SetRoute(You, LookRoute.Plugins) == null && rig.Links.RouteOf(You) == LookRoute.Plugins, "changed: the new actor's route");
+        rig.Game.Actors[You] = 0x8000;
+        Check(rig.Links.RouteOf(You) == LookRoute.Memory, "changed: a route isn't inherited by the next actor at the index");
+        rig.Links.Exit(LookExit.Unload);
+        Check(rig.Order.SequenceEqual(["glamourer restore Your Name S0"]), "changed: put back by name, never through the index" + Detail(rig.Order));
+    }
+
+    static void EveryExit()
+    {
+        foreach (var exit in Enum.GetValues<LookExit>())
+        {
+            var rig = Make();
+            rig.Links.SetDesign(Other, Dress);
+            rig.Links.SetProfile(Other, Tall);
+            rig.Links.SetRoute(Other, LookRoute.Plugins);
+            rig.Links.SetCollection(Spawn, Dress);
+            rig.Order.Clear();
+            Check(rig.Links.Exit(exit) == 2 && rig.Order.Count == 2 && rig.Links.Records.Count == 0 && rig.Links.PendingRedraws == 0 &&
+                  rig.Links.RouteOf(Other) == LookRoute.Memory,
+                $"exit {exit}: every record put back, routes and redraws forgotten" + Detail(rig.Order));
+        }
+    }
+
+    static void PluginGoneWarns()
+    {
+        var rig = Make();
+        rig.Links.SetDesign(You, Dress);
+        rig.Links.SetProfile(You, Tall);
+        rig.Looks.Available = false;
+        rig.Profiles.Available = false;
+        rig.Order.Clear();
+        Check(rig.Links.Exit(LookExit.GPoseEnded) == 2 && rig.Order.Count == 0 && rig.Links.Records.Count == 0, "gone: no call, records dropped");
+        Check(rig.Warnings.Count(warning => warning.Contains("isn't loaded, or its version changed")) == 2, "gone: one warning per plugin" + Detail(rig.Warnings));
+
+        var removed = Make();
+        removed.Links.SetProfile(You, Tall);
+        removed.Profiles.RemoveAnswer = new LinkOutcome(LinkStatus.Failed, 9);
+        Check(removed.Links.Revert(You) is { } failed && failed.Contains("couldn't remove") && removed.Links.Records.Count == 0,
+            "gone: a refused removal is reported and not tried again");
+    }
+
+    static void ThrowingCall()
+    {
+        var rig = Make();
+        rig.Links.SetProfile(Other, Tall);
+        rig.Links.SetDesign(Other, Dress);
+        rig.Looks.RestoreThrows = true;
+        rig.Order.Clear();
+        rig.Links.Exit(LookExit.Unload);
+        Check(rig.Order.SequenceEqual(["glamourer restore 202 T0", "profile remove t1"]) && rig.Links.Records.Count == 0,
+            "throw: the next record still goes back" + Detail(rig.Order));
+        Check(rig.Warnings.Any(warning => warning.Contains("restore broke")), "throw: reported" + Detail(rig.Warnings));
+    }
+
+    static void ActorGoing()
+    {
+        var rig = Make();
+        rig.Links.SetDesign(Other, Dress);
+        rig.Links.SetDesign(Twin, Suit);
+        rig.Links.SetRoute(Other, LookRoute.Plugins);
+        Check(rig.Links.Records is [{ Actors.Count: 2 }], "going: one record for two actors of one player");
+        rig.Order.Clear();
+        rig.Game.Actors.Remove(Other);
+        rig.Links.ActorGone(Other);
+        Check(rig.Order.Count == 0 && rig.Links.Records is [{ Actors.Count: 1 }], "going: an actor left, nothing put back yet");
+        rig.Game.Actors[Other] = 0x2000;
+        Check(rig.Links.RouteOf(Other) == LookRoute.Memory, "going: its route forgotten");
+        rig.Game.Actors.Remove(Twin);
+        rig.Links.ActorGone(Twin);
+        Check(rig.Order.SequenceEqual(["glamourer restore Other Player T0"]) && rig.Links.Records.Count == 0, "going: the last actor gone, put back by name" + Detail(rig.Order));
+        rig.Links.ActorGone(Twin);
+        Check(rig.Order.Count == 1, "going: once");
+    }
+
+    static void RevertOnePlugin()
+    {
+        var rig = Make();
+        rig.Links.SetDesign(You, Dress);
+        rig.Links.SetProfile(You, Tall);
+        rig.Order.Clear();
+        Check(rig.Links.Revert(You, LinkPlugin.Glamourer) == null && rig.Order.SequenceEqual(["glamourer restore 201 S0"]) &&
+              rig.Links.Records is [{ Plugin: LinkPlugin.CustomizePlus }],
+            "revert: Glamourer only, Customize+ kept" + Detail(rig.Order));
+        Check(rig.Links.SetDesign(You, null) is { } nothing && nothing.Contains("nothing") && rig.Order.Count == 1, "revert: none with nothing left");
+    }
+
+    static void RouteGating()
+    {
+        var rig = Make();
+        Check(rig.Links.RouteOf(You) == LookRoute.Memory, "route: memory by default");
+        Changed.Add(You);
+        Check(rig.Links.SetRoute(You, LookRoute.Plugins) is { } own && own.Contains("Revert") && rig.Links.RouteOf(You) == LookRoute.Memory,
+            "route: refused while Instant Pose's own changes stand");
+        Changed.Clear();
+        rig.Looks.Available = false;
+        Check(rig.Links.SetRoute(You, LookRoute.Plugins) == ActorLinks.NoGlamourer, "route: refused without Glamourer");
+        rig.Looks.Available = true;
+        Check(rig.Links.SetRoute(You, LookRoute.Plugins) == null && rig.Links.RouteOf(You) == LookRoute.Plugins, "route: switched to plugins");
+        rig.Links.SetToggles(You, Look(true), LookFields.HatHidden);
+        Check(rig.Links.SetRoute(You, LookRoute.Memory) is { } held && held.Contains("put Glamourer back") && rig.Links.RouteOf(You) == LookRoute.Plugins,
+            "route: back to memory refused while Glamourer holds the route's toggles");
+        rig.Links.Revert(You);
+        Check(rig.Links.SetRoute(You, LookRoute.Memory) == null && rig.Links.RouteOf(You) == LookRoute.Memory, "route: back to memory once put back");
+        rig.Links.SetRoute(Other, LookRoute.Plugins);
+        rig.Links.SetDesign(Other, Dress);
+        Check(rig.Links.SetRoute(Other, LookRoute.Memory) == null, "route: a design alone doesn't hold the route");
+        Check(rig.Order.Count(call => call.StartsWith("glamourer meta")) == 1, "route: switching makes no call");
+    }
+
+    static void RouteToggles()
+    {
+        var rig = Make();
+        Check(rig.Links.SetToggles(Other, Look(), LookFields.Customize) == null && rig.Order.Count == 0, "toggles: nothing to send without a toggle");
+        Check(rig.Links.SetToggles(Other, Look(true, true, true, true), LookFields.Toggles | LookFields.Alpha) == null &&
+              rig.Order.SequenceEqual(["glamourer read 202", "glamourer meta 202 2 False", "glamourer meta 202 4 True", "glamourer meta 202 8 False", "glamourer meta 202 16 False"]),
+            "toggles: the state read, then each toggle as Glamourer's meta state" + Detail(rig.Order));
+        Check(rig.Links.Records is [{ Toggles: LookFields.Toggles, Picked: null }], "toggles: recorded");
+
+        var partial = Make();
+        partial.Looks.FailFlag = 4;
+        Check(partial.Links.SetToggles(You, Look(false, false), LookFields.HatHidden | LookFields.VisorToggled) is { } refused && refused.Contains("VisorToggled") &&
+              partial.Links.Records is [{ Toggles: LookFields.HatHidden }],
+            "toggles: one refused is reported, the one taken stays recorded");
+        var none = Make();
+        none.Looks.FailFlag = 2;
+        none.Links.SetToggles(You, Look(), LookFields.HatHidden);
+        Check(none.Links.Records.Count == 0, "toggles: none taken, no record");
+    }
+
+    static void SplitAndMeta()
+    {
+        var asked = LookFields.HatHidden | LookFields.WeaponHidden | LookFields.Customize | LookFields.Alpha;
+        Check(ActorLinks.Split(asked, LookRoute.Memory) == (LookFields.None, asked), "split: memory takes everything");
+        Check(ActorLinks.Split(asked, LookRoute.Plugins) == (LookFields.HatHidden | LookFields.WeaponHidden, LookFields.Customize | LookFields.Alpha),
+            "split: plugins take only the toggles");
+        Check(ActorLinks.Split(LookFields.Toggles, LookRoute.Plugins) == (LookFields.Toggles, LookFields.None), "split: all four toggles");
+        Check(ActorLinks.GlamourerMeta(LookFields.HatHidden, Look(true)) == (2UL, false) && ActorLinks.GlamourerMeta(LookFields.HatHidden, Look()) == (2UL, true) &&
+              ActorLinks.GlamourerMeta(LookFields.VisorToggled, Look(visor: true)) == (4UL, true) && ActorLinks.GlamourerMeta(LookFields.VisorToggled, Look()) == (4UL, false) &&
+              ActorLinks.GlamourerMeta(LookFields.WeaponHidden, Look(weaponHidden: true)) == (8UL, false) && ActorLinks.GlamourerMeta(LookFields.WeaponHidden, Look()) == (8UL, true) &&
+              ActorLinks.GlamourerMeta(LookFields.VieraEarsHidden, Look(earsHidden: true)) == (16UL, false) && ActorLinks.GlamourerMeta(LookFields.VieraEarsHidden, Look()) == (16UL, true),
+            "meta: Glamourer's flags, shown for the hat, weapon and ears, toggled for the visor");
+        var threw = false;
+        try
+        {
+            ActorLinks.GlamourerMeta(LookFields.Alpha, Look());
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            threw = true;
+        }
+        Check(threw, "meta: not a toggle throws");
+        Check(ActorLinks.Capabilities.Count(row => row.Where == "Glamourer") == 1 && ActorLinks.Capabilities.All(row => row.Why.Length > 0),
+            "capabilities: only the toggles go to Glamourer, each row says why");
+    }
+
+    static void StepOutsideGPose()
+    {
+        var rig = Make();
+        rig.Links.SetDesign(You, Dress);
+        rig.Links.SetCollection(Spawn, Dress);
+        rig.Order.Clear();
+        rig.Game.InGPose = false;
+        rig.Links.Step();
+        Check(rig.Order.SequenceEqual(["glamourer restore Your Name S0"]) && rig.Links.Records.Count == 0 && rig.Links.PendingRedraws == 0,
+            "step: out of GPose the exit runs for what is left, no redraw" + Detail(rig.Order));
+        rig.Links.Step();
+        Check(rig.Order.Count == 1, "step: nothing more");
+    }
+}

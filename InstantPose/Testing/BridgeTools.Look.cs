@@ -12,7 +12,8 @@ namespace InstantPose.Testing;
 /// run with the reads before and after (restore_check); the redraw override table with its hooks (override, read only; P7.2); and the held
 /// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5); and the NPC
 /// library (npc_list read only, npc_apply; P7.6); and .chara files (chara_read read only, chara_apply, chara_export under the temp folder only,
-/// chara_spawn; P7.7). Every write is refused for an object index below 201.
+/// chara_spawn; P7.7); and the plugin panels and route (links_get read only, links_set, links_revert, route_set; P7.8). Every write is
+/// refused for an object index below 201.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -72,9 +73,19 @@ internal sealed partial class BridgeTools
                 return CharaExport(arguments);
             case "chara_spawn":
                 return CharaSpawn(arguments);
+            case "links_get":
+            {
+                var index = LookIndex(arguments, false);
+                return OnFramework(() => (JsonNode)LinksNode(index));
+            }
+            case "links_set":
+            case "links_revert":
+            case "route_set":
+                return LinksWrite(arguments, action);
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check, override, extended_get, extended_set, "
-                    + "extended_release, shader_get, shader_set, shader_release, npc_list, npc_apply, chara_read, chara_apply, chara_export or chara_spawn.");
+                    + "extended_release, shader_get, shader_set, shader_release, npc_list, npc_apply, chara_read, chara_apply, chara_export, chara_spawn, "
+                    + "links_get, links_set, links_revert or route_set.");
         }
     }
 
@@ -487,7 +498,7 @@ internal sealed partial class BridgeTools
         var index = LookIndex(arguments, true);
         var force = Bool(arguments, "redraw");
         var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
-        var (outcome, before) = OnFramework(() =>
+        var (outcome, before, routed) = OnFramework(() =>
         {
             if (ActorAppearances.OutOfRange(index) is { } refused)
                 throw new ArgumentException(refused);
@@ -495,10 +506,158 @@ internal sealed partial class BridgeTools
             var (target, asked) = LookTarget(arguments, now.Drawn);
             if (asked == LookFields.None && !force)
                 throw new ArgumentException("Give customize, gear, weapons, glasses, hatHidden, visorToggled, weaponHidden, vieraEarsHidden, modelId or alpha (or redraw true).");
-            var (done, why) = session.Appearances.Set(index, target, asked, force);
-            return (done ?? throw new ArgumentException(why), now.DrawObject);
+            // Through the actor's route (P7.8): on plugins its toggles go to Glamourer, the rest to the setter.
+            var (done, why, plugins) = session.SetLook(index, target, asked, force);
+            if (why != null)
+                throw new ArgumentException(plugins != LookFields.None ? $"{why} (Glamourer took {ActorLook.Describe(plugins)} already)" : why);
+            return (done, now.DrawObject, plugins);
         });
-        return LookWaited(index, outcome, before, frames);
+        if (outcome == null)
+        {
+            framework.DelayTicks(2).GetAwaiter().GetResult();
+            return OnFramework(() => (JsonNode)new JsonObject
+            {
+                ["message"] = $"Actor {index}: {ActorLook.Describe(routed)} sent to Glamourer (plugins route).",
+                ["routed"] = NamesNode(routed),
+                ["look"] = session.Appearances.Read(index) is { } read ? LookNode(read.Drawn) : null,
+            });
+        }
+        var node = LookWaited(index, outcome, before, frames);
+        if (routed != LookFields.None)
+            node["routed"] = NamesNode(routed);
+        return node;
+    }
+
+    /// <summary>
+    /// links_get: the plugin panels' and route's view of the actor (P7.8), read only: no call that makes a plugin state (no Glamourer state
+    /// read), only the plugins' versions, Penumbra's cutscene parent and the object table.
+    /// </summary>
+    private JsonObject LinksNode(int index)
+    {
+        var links = session.Links;
+        var (actor, refused) = links.Resolve(index);
+        var spawn = actor is { } tracked ? session.Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == index && view.Actor.Address == tracked.Address) : null;
+        var identity = actor is { } named ? session.LinkGame.Identity(named) : null;
+        return new JsonObject
+        {
+            ["index"] = index,
+            ["writable"] = refused == null,
+            ["refused"] = refused,
+            ["penumbra"] = session.Collections.Available,
+            ["glamourer"] = session.Looks.Available,
+            ["customizePlus"] = session.Profiles.Available,
+            ["spawn"] = spawn == null ? null : new JsonObject
+            {
+                ["name"] = spawn.Name,
+                ["collection"] = spawn.Collection,
+                ["design"] = spawn.Design,
+                ["profile"] = spawn.Profile,
+                ["glamourerApplied"] = spawn.Glamourer,
+                ["temporaryProfile"] = spawn.CustomizePlus,
+            },
+            ["identity"] = identity is { } who ? new JsonObject { ["name"] = who.Name, ["you"] = who.You } : null,
+            ["route"] = links.RouteOf(index) == LookRoute.Plugins ? "plugins" : "memory",
+            ["records"] = new JsonArray([.. links.RecordsOf(index).Select(record => (JsonNode)LinkRecordNode(record))]),
+            ["allRecords"] = new JsonArray([.. links.Records.Select(record => (JsonNode)LinkRecordNode(record))]),
+            ["pendingRedraws"] = links.PendingRedraws,
+            ["capabilities"] = new JsonArray([.. ActorLinks.Capabilities.Select(row => (JsonNode)new JsonObject { ["edit"] = row.Edit, ["where"] = row.Where, ["why"] = row.Why })]),
+        };
+    }
+
+    private static JsonObject LinkRecordNode(LinkRecord record) => new()
+    {
+        ["plugin"] = ActorLinks.Name(record.Plugin),
+        ["identity"] = record.Identity.Name,
+        ["you"] = record.Identity.You,
+        ["picked"] = record.Picked,
+        ["toggles"] = NamesNode(record.Toggles),
+        ["order"] = record.Order,
+        ["actors"] = new JsonArray([.. record.Actors.Select(actor => (JsonNode)new JsonObject { ["index"] = actor.ObjectIndex, ["address"] = Hex(actor.Address) })]),
+        ["temporaryProfile"] = record.Temporary?.ToString(),
+        ["priorStateLength"] = record.Prior?.Length,
+    };
+
+    /// <summary>
+    /// links_set, links_revert and route_set (P7.8): the panel's pick, the actor's put back or the route switch, refused below 201; then two
+    /// frames, and links_get's view with the message. A test may pick only the test collection (MCPTest), never one of the user's.
+    /// </summary>
+    private JsonNode LinksWrite(JsonObject arguments, string action)
+    {
+        var index = LookIndex(arguments, true);
+        var message = OnFramework(() =>
+        {
+            if (ActorAppearances.OutOfRange(index) is { } outside)
+                throw new ArgumentException(outside);
+            var links = session.Links;
+            var plugin = String(arguments, "plugin");
+            string? problem;
+            string done;
+            switch (action)
+            {
+                case "links_set":
+                {
+                    var pick = String(arguments, "pick") ?? throw new ArgumentException("Give pick: the name or id, or none for back to before.");
+                    problem = plugin switch
+                    {
+                        "collection" => links.SetCollection(index, LinkPick(session.Collections.List(), pick, "Penumbra collection", TestCollection)),
+                        "design" => links.SetDesign(index, LinkPick(session.Looks.Designs(), pick, "Glamourer design")),
+                        "profile" => links.SetProfile(index, LinkPick(session.Profiles.List(), pick, "Customize+ profile")),
+                        _ => throw new ArgumentException("Give plugin: collection, design or profile."),
+                    };
+                    done = $"Actor {index}: {plugin} {(IsNone(pick) ? "back to before" : pick)}.";
+                    break;
+                }
+                case "links_revert":
+                    problem = links.Revert(index, plugin switch
+                    {
+                        null => null,
+                        "glamourer" => LinkPlugin.Glamourer,
+                        "customizeplus" => LinkPlugin.CustomizePlus,
+                        _ => throw new ArgumentException("plugin: glamourer or customizeplus (default both)."),
+                    });
+                    done = $"Actor {index}: put back.";
+                    break;
+                default:
+                {
+                    var route = String(arguments, "route") switch
+                    {
+                        "memory" => LookRoute.Memory,
+                        "plugins" => LookRoute.Plugins,
+                        _ => throw new ArgumentException("Give route: memory or plugins."),
+                    };
+                    problem = links.SetRoute(index, route);
+                    done = $"Actor {index}: route {(route == LookRoute.Plugins ? "plugins" : "memory")}.";
+                    break;
+                }
+            }
+            return problem != null ? throw new ArgumentException(problem) : done;
+        });
+        framework.DelayTicks(2).GetAwaiter().GetResult();
+        return OnFramework(() =>
+        {
+            var node = LinksNode(index);
+            node["message"] = message;
+            return (JsonNode)node;
+        });
+    }
+
+    // The test collection the user made for the tests (XIV Bridge's Penumbra.UseTestCollection): the only one a test may put on a spawn.
+    private const string TestCollection = "MCPTest";
+
+    private static bool IsNone(string pick) => pick.Equals("none", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A pick by id or name (case ignored) from the plugin's list; none is null; <paramref name="only"/> limits it to one name.</summary>
+    private static PartnerLink? LinkPick(IReadOnlyList<PartnerLink> list, string pick, string what, string? only = null)
+    {
+        if (IsNone(pick))
+            return null;
+        var found = (Guid.TryParse(pick, out var id)
+                        ? list.FirstOrDefault(link => link.Id == id)
+                        : list.FirstOrDefault(link => string.Equals(link.Name, pick, StringComparison.OrdinalIgnoreCase)))
+                    ?? throw new ArgumentException($"There is no {what} '{pick}' (is the plugin loaded?).");
+        if (only != null && !string.Equals(found.Name, only, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"A test may put only the {what} {only} on an actor, never one of the user's.");
+        return found;
     }
 
     /// <summary>revert: the Appearance tab's Revert on the actor, then up to frames frames waited for its redraw; replies as set.</summary>

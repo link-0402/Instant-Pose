@@ -14,10 +14,14 @@ namespace InstantPose.Game;
 /// lock so the user can still edit it, is Ktisis's <c>Interop/Ipc/GlamourerIpcProvider.cs</c> (<c>CopyState</c>, GPL-3.0). A preset's
 /// design, Instant Edit's <c>Services/GlamourerIpc.cs</c>: the designs listed (<c>GetDesignList.V2</c>) and one put on an object by its id
 /// without the Lock flag (<c>ApplyDesign</c>), dropped by name at the delete as a state is. Gates and
-/// argument types as Glamourer.Api 2.8.2 declares them. Nothing throws: without Glamourer each call answers NotLoaded, and any other error is logged and reported as a failure.
+/// argument types as Glamourer.Api 2.8.2 declares them. The Appearance tab's panels and route (P7.8, <see cref="ActorLinks"/>): a design, a
+/// state put back and a meta state, each applied once (Glamourer.Api's <c>ApplyFlagEx.DesignDefault</c>, Once with equipment and
+/// customization, as Brio's <c>IPC/GlamourerService.cs</c> applies a design, GPL-3.0) and never locked; a state put back by the player's name
+/// (<c>ApplyStateName</c>, which Glamourer runs only on states it holds already, any world) once no actor of the record is left.
+/// Nothing throws: without Glamourer each call answers NotLoaded, and any other error is logged and reported as a failure.
 /// Framework thread only.
 /// </summary>
-internal sealed class GlamourerStates : ISpawnLooks
+internal sealed class GlamourerStates : ISpawnLooks, ILinkLooks
 {
     /// <summary>The key Instant Pose's calls pass ("IPOS"). Nothing is ever locked under it.</summary>
     public const uint Key = 0x49504F53;
@@ -26,6 +30,10 @@ internal sealed class GlamourerStates : ISpawnLooks
     private const int ApiMajor = 1;
     // ApplyFlag: Equipment 2, Customization 4 (no Once 1, no Lock 8).
     private const ulong ApplyFlags = 6;
+    // ApplyFlag: Once 1, Equipment 2, Customization 4 (no Lock 8): the panels' and the route's changes. Glamourer 1.7.1.3's apply helpers
+    // (StateApi and DesignsApi ApplyDesign) record Once as IpcManual, a manual change; without it IpcFixed, which holds against the game's
+    // own changes. SetMetaState records Manual whatever the flags, which then only decide the lock.
+    private const ulong OnceFlags = 7;
     // DeletePlayerState's world: every world.
     private const ushort AnyWorld = ushort.MaxValue;
 
@@ -39,9 +47,13 @@ internal sealed class GlamourerStates : ISpawnLooks
     private readonly ICallGateSubscriber<string, ushort, uint, int> deleteState;
     private readonly ICallGateSubscriber<Dictionary<Guid, string>> designList;
     private readonly ICallGateSubscriber<Guid, int, uint, ulong, int> applyDesign;
+    private readonly ICallGateSubscriber<object, string, uint, ulong, int> applyStateName;
+    private readonly ICallGateSubscriber<int, ulong, bool, uint, ulong, int> setMetaState;
 
     public GlamourerStates(IDalamudPluginInterface pi, IPluginLog log)
     {
+        applyStateName = pi.GetIpcSubscriber<object, string, uint, ulong, int>("Glamourer.ApplyStateName");
+        setMetaState = pi.GetIpcSubscriber<int, ulong, bool, uint, ulong, int>("Glamourer.SetMetaState");
         this.log = log;
         apiVersion = pi.GetIpcSubscriber<(int, int)>("Glamourer.ApiVersion.V2");
         getState = pi.GetIpcSubscriber<int, uint, (int, string?)>("Glamourer.GetStateBase64");
@@ -146,6 +158,54 @@ internal sealed class GlamourerStates : ISpawnLooks
         catch (Exception e)
         {
             log.Warning(e, $"Could not drop Glamourer's state of {name}.");
+            return new LinkOutcome(LinkStatus.Failed, -1);
+        }
+    }
+
+    public LinkOutcome ApplyDesignOnce(int objectIndex, Guid design)
+    {
+        try
+        {
+            var code = applyDesign.InvokeFunc(design, objectIndex, Key, OnceFlags);
+            return code == DesignNotFound ? new LinkOutcome(LinkStatus.Missing, code) : Outcome(code);
+        }
+        catch (IpcNotReadyError) { return new LinkOutcome(LinkStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not apply a Glamourer design to object {objectIndex}.");
+            return new LinkOutcome(LinkStatus.Failed, -1);
+        }
+    }
+
+    public LinkOutcome Restore(int objectIndex, string state)
+    {
+        try { return Outcome(applyState.InvokeFunc(state, objectIndex, Key, OnceFlags)); }
+        catch (IpcNotReadyError) { return new LinkOutcome(LinkStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not put object {objectIndex}'s Glamourer state back.");
+            return new LinkOutcome(LinkStatus.Failed, -1);
+        }
+    }
+
+    public LinkOutcome RestoreByName(string name, string state)
+    {
+        try { return Outcome(applyStateName.InvokeFunc(state, name, Key, OnceFlags)); }
+        catch (IpcNotReadyError) { return new LinkOutcome(LinkStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not put {name}'s Glamourer state back.");
+            return new LinkOutcome(LinkStatus.Failed, -1);
+        }
+    }
+
+    public LinkOutcome SetMeta(int objectIndex, ulong flag, bool value)
+    {
+        try { return Outcome(setMetaState.InvokeFunc(objectIndex, flag, value, Key, OnceFlags)); }
+        catch (IpcNotReadyError) { return new LinkOutcome(LinkStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not set a Glamourer meta state on object {objectIndex}.");
             return new LinkOutcome(LinkStatus.Failed, -1);
         }
     }

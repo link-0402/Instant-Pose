@@ -15,7 +15,8 @@ namespace InstantPose.Windows;
 /// off). The hat, visor and Viera ears toggles sit on the head's row and the weapons' on the main hand's, after Brio's
 /// <c>UI/Controls/Editors/GearEditor.cs</c> (GPL-3.0), and above the slots Brio's four quick states (<see cref="GearStates"/>), labelled for
 /// this actor in this GPose. The item list is <see cref="GearCatalog"/>'s for the slot, searched by name or ids, under a list clipper. Each
-/// change is one <see cref="ActorAppearances.Set"/> asking for exactly its part; a refusal is the tab's warning. Nothing is saved and nothing
+/// change is one <see cref="ActorAppearances.Set"/> asking for exactly its part, the toggles of an actor on the plugins route going to Glamourer
+/// instead (<see cref="PoseSession.SetLook"/>, P7.8); a refusal is the tab's warning. Nothing is saved and nothing
 /// reaches the server: no gearset, glamour plate or inventory call of any kind.
 /// </summary>
 internal sealed partial class AppearancePanel
@@ -115,9 +116,12 @@ internal sealed partial class AppearancePanel
         DrawGlassesList(session, index, look, drawn);
     }
 
-    /// <summary>Sets the change through the setter, asking for exactly its part; a refusal becomes the warning.</summary>
+    /// <summary>
+    /// Sets the change asking for exactly its part, through the actor's route (<see cref="PoseSession.SetLook"/>: its toggles to Glamourer when
+    /// it is on the plugins route, the rest through the setter); a refusal becomes the warning.
+    /// </summary>
     private void WriteGear(PoseSession session, int index, (ActorLook Look, LookFields Asked) change) =>
-        problem = session.Appearances.Set(index, change.Look, change.Asked).Problem;
+        problem = session.SetLook(index, change.Look, change.Asked).Problem;
 
     /// <summary>Brio's four quick states, each one set of its parts, for this actor in this GPose.</summary>
     private void DrawQuickStates(PoseSession session, int index, ActorLook? drawn)

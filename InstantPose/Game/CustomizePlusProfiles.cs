@@ -14,9 +14,10 @@ namespace InstantPose.Game;
 /// <see cref="Clear"/> removes one left on a spawn's name before it is drawn. A preset's profile, Instant Edit's
 /// <c>Services/CustomizePlusProfiles.cs</c>: the profiles listed (<c>GetList</c>) and one read by its id (<c>GetByUniqueId</c>) to put on as a
 /// temporary profile. Nothing throws: without Customize+ each call answers
-/// NotLoaded, and any other error is logged and reported as a failure. Framework thread only: Customize+ reads the object table.
+/// NotLoaded, and any other error is logged and reported as a failure. The Appearance tab's profile panel (P7.8, <see cref="ActorLinks"/>)
+/// uses the same calls: a profile read by its id, put on as a temporary one and removed by its id. Framework thread only: Customize+ reads the object table.
 /// </summary>
-internal sealed class CustomizePlusProfiles : ISpawnProfiles
+internal sealed class CustomizePlusProfiles : ISpawnProfiles, ILinkProfiles
 {
     // Customize+ 2.x's IPC; a new breaking version may change these calls.
     private const int ApiVersion = 6;

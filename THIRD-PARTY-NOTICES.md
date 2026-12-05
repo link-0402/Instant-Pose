@@ -377,6 +377,14 @@ It also ships the LuminaSupplemental.Excel package's binary and those of its dep
   the actor has it, the shader colours go through Instant Pose's held values by the buffer slot Brio reads them from, and the apply goes
   through Instant Pose's setter asking for exactly the parts taken. In `InstantPose/Game/CharaFile.cs`,
   `InstantPose/Windows/CharaFileActions.cs` and `InstantPose/Windows/AppearancePanel.Chara.cs`.
+- `UI/Controls/Editors/AppearanceEditorCommon.cs` (lines 48 to 273: the collection, design and profile pickers with their search and a way
+  back), `Capabilities/Actor/ActorAppearanceCapability.cs` (a collection set then the actor redrawn, a design applied, a profile set and
+  reset) and `IPC/GlamourerService.cs`, `IPC/CustomizePlusService.cs` and `IPC/PenumbraService.cs` (the calls, a design applied with
+  Glamourer's design default flags): the Appearance tab's plugin panels. Here a collection is changed only on Instant Pose's spawns (as a
+  spawn's own assignment, put back at its delete), every change on any other GPose actor is recorded with what puts it back (Glamourer's
+  state read before, applied again once and unlocked; a Customize+ temporary profile removed by its id) and put back when GPose ends, no
+  lock key is used, and a per-actor route sends the toggles through Glamourer's meta states. In `InstantPose/Game/ActorLinks.cs`,
+  `InstantPose/Game/ActorSpawns.cs`, `InstantPose/Game/GlamourerStates.cs` and `InstantPose/Windows/AppearancePanel.Plugins.cs`.
 
 # Anamnesis
 
@@ -610,6 +618,10 @@ Paths are relative to its `Ktisis/` folder.
   variants and the import modes. Here a file without glasses leaves the actor's glasses as they are (Ktisis's apply takes them off), the
   transparency and the model id go with the body, the shader colours go with the part they colour, and a spawn can be made from a file. In
   `InstantPose/Game/CharaFile.cs`, `InstantPose/Windows/CharaFileActions.cs` and `InstantPose/Windows/AppearancePanel.Chara.cs`.
+- `Interface/Components/Chara/PluginDataEditorTab.cs` (lines 67 to 225: the Customize+, Penumbra and Glamourer pickers on one tab, the
+  redraw after a collection change, the design list filtered by name) and `Interop/Ipc/*` (the Glamourer, Penumbra and Customize+ calls):
+  the Appearance tab's plugin panels. Here the changes are recorded and put back as the Brio entry above says, Penumbra is changed only on
+  Instant Pose's spawns, and no lock key is used. In `InstantPose/Game/ActorLinks.cs` and `InstantPose/Windows/AppearancePanel.Plugins.cs`.
 
 # Instant Edit
 
