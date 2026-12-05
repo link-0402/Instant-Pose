@@ -107,7 +107,7 @@ internal static class SceneLoadScenarios
         var calls = rig.Since(before);
         string[] steps =
         [
-            "delete 202", "delete props", "delete lights", "spawn 201", "place 202", "rename 203 Bard", "collection 202 Duo", "glamourer apply 202 AAEC",
+            "delete 202", "delete props", "delete lights", "delete cameras", "spawn 201", "place 202", "rename 203 Bard", "collection 202 Duo", "glamourer apply 202 AAEC",
             "profile apply 202", "mcdf apply 202", "look 203 redraw=True", "hidden 202 True", "pose 201", "stop watching", "prop Sword", "light Key",
             "camera Wide", "camera Close", "environment",
         ];
@@ -119,7 +119,7 @@ internal static class SceneLoadScenarios
             "order: two spawns made, three actors posed (You and both spawns), each once" + Detail(calls));
         Assertions.Check(rig.Loader.Actors.Select(actor => actor.ObjectIndex).SequenceEqual([201, 202, 203]) && rig.Spawns.Count == 2,
             "order: the load lists 201 and its two new spawns; the old spawn is gone");
-        Assertions.Check(Has(report.Done, "Replace: deleted Instant Pose's 1 spawn, 2 props and 1 light") && Has(report.LeftOut, "design \"Red dress\" wasn't applied: its saved Glamourer state"),
+        Assertions.Check(Has(report.Done, "Replace: deleted Instant Pose's 1 spawn, 2 props, 1 light and 2 cameras; nothing else") && Has(report.LeftOut, "design \"Red dress\" wasn't applied: its saved Glamourer state"),
             $"order: the report says what Replace deleted, and the design the Glamourer state won over ({string.Join(" / ", report.LeftOut)})");
         Assertions.Check(!calls.Contains("look 201 redraw=False") && !calls.Any(call => call.StartsWith("look 202", StringComparison.Ordinal)),
             "order: your look isn't applied unless ticked, and a spawn whose MCDF went on keeps it, not its .chara" + Detail(calls));
@@ -330,9 +330,19 @@ internal static class SceneLoadScenarios
         rig.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
         rig.Run();
         var deletes = rig.Calls.Where(call => call.StartsWith("delete ", StringComparison.Ordinal)).ToList();
-        Assertions.Check(deletes.SequenceEqual(["delete 202", "delete props", "delete lights"]),
-            $"replace: only our spawn, our props and our lights are deleted; never 201 or another plugin's actor (240) ({string.Join(", ", deletes)})");
+        Assertions.Check(deletes.SequenceEqual(["delete 202", "delete props", "delete lights", "delete cameras"]),
+            $"replace: only our spawn, our props, our lights and our cameras are deleted; never 201 or another plugin's actor (240) ({string.Join(", ", deletes)})");
         Assertions.Check(rig.Spawner.Slots.ContainsKey(40) && !rig.Calls.Any(call => call.Contains(" 240", StringComparison.Ordinal)), "replace: the other plugin's actor is untouched");
+        Assertions.Check(!Has(rig.Loader.Report.LeftOut, "cameras weren't deleted"), "replace: the cameras going is no left-out line");
+
+        var refused = new Rig();
+        refused.SpawnOld();
+        refused.Game.CamerasRefused = "A cutscene plays.";
+        refused.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
+        refused.Run();
+        Assertions.Check(Has(refused.Loader.Report.LeftOut, "Replace: Instant Pose's cameras weren't deleted: A cutscene plays") &&
+                         Has(refused.Loader.Report.Done, "1 light and 0 cameras") && refused.Loader.Report.Stage == SceneLoadStage.Done,
+            "replace: cameras that can't go are listed with why, and the load goes on" + refused.Log);
 
         var keep = new Rig();
         keep.SpawnOld();
@@ -825,6 +835,16 @@ internal static class SceneLoadScenarios
         {
             calls.Add("delete lights");
             return 1;
+        }
+
+        public string? CamerasRefused;
+
+        public (int Deleted, string? Problem) DeleteCameras()
+        {
+            if (CamerasRefused != null)
+                return (0, CamerasRefused);
+            calls.Add("delete cameras");
+            return (2, null);
         }
 
         public string? Place(ActorId spawn, Vector3 spot, float yaw)

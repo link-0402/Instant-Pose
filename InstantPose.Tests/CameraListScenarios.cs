@@ -20,6 +20,7 @@ internal static class CameraListScenarios
         Scenarios.Run(EditOnDefaultMakesCamera);
         Scenarios.Run(LockRefusesEdits);
         Scenarios.Run(DeleteCurrentFallsBack);
+        Scenarios.Run(DeleteAllKeepsDefault);
         Scenarios.Run(SwitchDuringEdit);
         Scenarios.Run(CreateCloneCycleRename);
         Scenarios.Run(ListRefusals);
@@ -247,6 +248,33 @@ internal static class CameraListScenarios
         Assertions.Check(Same(Now(game), Found) && control.Setup == default && !hooks.UpdateOn && !hooks.OrbitOn, "delete: with nothing of it left");
         Assertions.Check(list.Delete(b.Id) == null && list.Current == list.Cameras[0] && list.Cameras.Count == 1, "delete: one that isn't current just goes");
         Assertions.Check(list.Delete(b.Id) == CameraList.NoCamera, "delete: twice is refused");
+    }
+
+    /// <summary>A scene load's Replace (P8.3b, decision 2): every camera Instant Pose made goes, with its undo steps; the default camera stays and is current.</summary>
+    static void DeleteAllKeepsDefault()
+    {
+        var (game, _, hooks, control, list) = Fixture();
+        Assertions.Check(list.DeleteAll() == (0, null) && list.Cameras.Count == 1, "delete all: with only the default camera, nothing goes");
+        list.Create();
+        var a = list.Current;
+        list.Edit(camera => camera.SetDistance(120));
+        list.Edit(camera => camera.SetOrbit(Alice));
+        list.Commit();
+        list.CreateFree(5, true);
+        list.Select(a.Id);
+        Assertions.Check(list.DeleteAll() == (2, null) && list.Cameras.Count == 1 && list.Cameras[0].Kind == CameraKind.Default && list.Current == list.Cameras[0],
+            "delete all: the cameras made go; the default camera stays, current");
+        Assertions.Check(Same(Now(game), Found) && control.Setup == default && control.Flight == null && !hooks.UpdateOn && !hooks.OrbitOn,
+            "delete all: nothing of the deleted cameras stays on the game camera");
+        Assertions.Check(list.History.UndoCount(a.Id) == 0 && list.Find(a.Id) == null, "delete all: their undo steps go with them");
+        list.Create();
+        Assertions.Check(list.Current.Id > a.Id + 1, "delete all: ids are never used again");
+
+        var (other, _, _, _, refused) = Fixture();
+        refused.Create();
+        other.ActiveCamera = OtherCamera;
+        var (deleted, why) = refused.DeleteAll();
+        Assertions.Check(deleted == 0 && why != null && refused.Cameras.Count == 2, $"delete all: refused while the camera can't be switched, nothing deleted ({why})");
     }
 
     static void SwitchDuringEdit()

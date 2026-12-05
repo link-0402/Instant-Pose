@@ -100,6 +100,8 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public int DeleteLights() => session.Lights.DeleteAll();
 
+    public (int Deleted, string? Problem) DeleteCameras() => session.Cameras.DeleteAll();
+
     public string? Place(ActorId spawn, Vector3 spot, float yaw) => Ours(spawn) ?? session.Actions.PlaceAt(spawn.ObjectIndex, spot, yaw);
 
     public void Rename(ActorId actor, string name)
@@ -202,7 +204,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         return session.Props.SetTransform(view.Id, prop.Transform) ?? (prop.Hidden ? session.Props.SetHidden(view.Id, true) : null);
     }
 
-    public string? AddLight(LightRecord light) => session.Lights.Load(light.Values, light.Visible).Problem;
+    public string? AddLight(LightRecord light) => session.Lights.Load(light.Values, light.Visible, light.Name).Problem;
 
     public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit)
     {

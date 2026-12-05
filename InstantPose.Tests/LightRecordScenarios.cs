@@ -232,6 +232,13 @@ internal static class LightRecordScenarios
         Assertions.Check(now is { } kept && kept.Values with { Position = values.Position } == values && kept.Values.Rotation == values.Rotation,
             "preset: every other field (flags, falloff type, skew, the turn as the world's) as saved");
         Assertions.Check(loaded is { Hidden: true } && now is { Visible: false }, "preset: saved off, it loads off");
+        Assertions.Check(loaded is { Label: "Light 1" }, "preset: without a label it is the next \"Light N\"");
+        var (labelled, _) = otherLights.Load(LightRecords.Place(saved, bob)!.Value, true, "Key");
+        var (blank, _) = otherLights.Load(LightRecords.Place(saved, bob)!.Value, true, "");
+        Assertions.Check(labelled is { Label: "Key" } && blank is { Label: "Light 3" } && otherLights.Count == 3,
+            "scene: a light loaded with its saved label keeps it; an empty one gives \"Light N\"");
+        otherLights.Delete(labelled!.Id);
+        otherLights.Delete(blank!.Id);
         other.InGPose = false;
         Assertions.Check(otherLights.Load(values, true) == (null, LightList.NotInGPose), "preset: outside GPose nothing is made");
         other.InGPose = true;

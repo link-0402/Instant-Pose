@@ -199,6 +199,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The scene loader (P8.3a; its window is P8.3b); null until the posing core starts.</summary>
     public SceneLoading? SceneLoad { get; set; }
 
+    /// <summary>The World tab's Load scene (P8.3b); null until the posing core starts.</summary>
+    public SceneLoadPanel? SceneLoadPanel { get; set; }
+
     /// <summary>The reference images, which the World tab opens; null until the posing core starts.</summary>
     public ReferenceImageWindows? References { get; set; }
 
@@ -348,7 +351,7 @@ internal sealed class PosingWindow : ToolWindow
         if (tab == WorldTab)
         {
             if (ImGui.BeginChild("world", Vector2.Zero))
-                world.Draw(editor.Session, References, Scene, dialogs);
+                world.Draw(editor.Session, References, Scene, SceneLoadPanel, dialogs);
             ImGui.EndChild();
             return;
         }

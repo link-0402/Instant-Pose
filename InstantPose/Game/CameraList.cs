@@ -368,6 +368,25 @@ internal sealed class CameraList
         return null;
     }
 
+    /// <summary>
+    /// Deletes every camera but the default, with their undo steps (a scene load's Replace, p8-map decision 2: only what Instant Pose made): the
+    /// default camera made current first, so nothing of the ones deleted stays on the game camera. Refused, nothing deleted, when that switch is.
+    /// How many, and why not.
+    /// </summary>
+    public (int Deleted, string? Problem) DeleteAll()
+    {
+        if (Select(0) is { } why)
+            return (0, why);
+        var made = cameras.Where(camera => camera.Kind != CameraKind.Default).ToList();
+        foreach (var camera in made)
+        {
+            cameras.Remove(camera);
+            History.Forget(camera.Id);
+        }
+        ground = 0;
+        return (made.Count, null);
+    }
+
     /// <summary>The camera's name, trimmed, at most <see cref="MaxName"/> characters; empty gives "Camera N" (or "Free camera N") back.</summary>
     public string? Rename(int id, string? name)
     {

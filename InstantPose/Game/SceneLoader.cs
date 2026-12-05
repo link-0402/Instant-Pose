@@ -35,7 +35,7 @@ internal enum SceneParts
 
 /// <summary>
 /// How a scene is loaded (p8-map rows 167, 169 and 170): the parts taken; Keep adds to what is there, <paramref name="Replace"/> first deletes
-/// Instant Pose's spawns, props and lights; "Here" places the scene by your GPose character now, <paramref name="WhereSaved"/> where it was
+/// Instant Pose's spawns, props, lights and cameras (never the default camera); "Here" places the scene by your GPose character now, <paramref name="WhereSaved"/> where it was
 /// saved, only in the territory it was saved in.
 /// </summary>
 internal sealed record SceneLoadOptions(SceneParts Parts, bool Replace = false, bool WhereSaved = false)
@@ -110,6 +110,9 @@ internal interface ISceneLoadGame
 
     /// <summary>Destroys every light Instant Pose made (the camera lights left as they are); how many.</summary>
     int DeleteLights();
+
+    /// <summary>Deletes every camera Instant Pose made, the default camera made current first (it stays); how many, and why they couldn't go, or null.</summary>
+    (int Deleted, string? Problem) DeleteCameras();
 
     /// <summary>Puts our spawn at the grounded spot, facing <paramref name="yaw"/>. Why not, or null.</summary>
     string? Place(ActorId spawn, Vector3 spot, float yaw);
@@ -210,8 +213,8 @@ internal static class SceneLoads
 /// framework thread, each waiting on what the game shows rather than a fixed tick count (Brio's load ends after 250 ticks whatever happened),
 /// each wait capped, a part not ready by its cap listed and the load going on:
 /// <list type="number">
-/// <item>Replacing (Replace only): every spawn of ours (<see cref="ActorSpawns.DeleteAll"/>), prop and light Instant Pose made is deleted, and
-/// nothing else; then the old spawns are waited for to leave the tracker (<see cref="ReplaceFrames"/>), as the next spawns take their slots.</item>
+/// <item>Replacing (Replace only): every spawn of ours (<see cref="ActorSpawns.DeleteAll"/>), prop, light and camera Instant Pose made is
+/// deleted (decision 2), and nothing else: not the default camera, the camera lights or another plugin's actor; then the old spawns are waited for to leave the tracker (<see cref="ReplaceFrames"/>), as the next spawns take their slots.</item>
 /// <item>Spawning: each saved spawn a clone of your GPose character with no plugin look of yours (<c>copyLook</c> off), a companion slot when it
 /// had a companion; once settled (<see cref="SpawnFrames"/>) it is placed at its spot and yaw in the frame, given its companion and its name.</item>
 /// <item>Linking: on each settled spawn, its collection (its own "Pose N" assignment), its Glamourer state (which wins over its design: both
@@ -446,7 +449,10 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             var actors = spawns.DeleteAll();
             var props = game.DeleteProps();
             var lights = game.DeleteLights();
-            done.Add($"Replace: deleted Instant Pose's {Count(actors, "spawn")}, {Count(props, "prop")} and {Count(lights, "light")}; nothing else.");
+            var (cameras, kept) = game.DeleteCameras();
+            done.Add($"Replace: deleted Instant Pose's {Count(actors, "spawn")}, {Count(props, "prop")}, {Count(lights, "light")} and {Count(cameras, "camera")}; nothing else.");
+            if (kept != null)
+                left.Add($"Replace: Instant Pose's cameras weren't deleted: {kept.TrimEnd('.')}.");
         }
         if (deleted.All(actor => !game.Tracked(actor)))
             Next(SceneLoadStage.Spawning);

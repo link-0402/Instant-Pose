@@ -120,4 +120,13 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The folder a .chara file was last opened from or saved to; null before the first.</summary>
     public string? CharaFolder { get; set; }
+
+    /// <summary>What a scene load takes, as <see cref="Game.SceneParts"/> bits (p8-map row 167, remembered; all but your look by default).</summary>
+    public int SceneLoadParts { get; set; } = (int)Game.SceneLoadOptions.Default.Parts;
+
+    /// <summary>Whether a scene load first deletes what Instant Pose made (Replace) rather than adding to it (Keep, the default).</summary>
+    public bool SceneLoadReplace { get; set; }
+
+    /// <summary>Whether a scene load puts the scene where it was saved (offered only in that territory) rather than by your GPose character ("Here", the default).</summary>
+    public bool SceneLoadWhereSaved { get; set; }
 }

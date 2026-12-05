@@ -156,8 +156,11 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         (image, imageName) = (null, null);
     }
 
-    /// <summary>The World tab's Scene section: Save scene, then what the capture holds and leaves out, the picture, and Save as or Cancel.</summary>
-    public void Draw(FileDialogManager dialogs)
+    /// <summary>
+    /// The World tab's Scene section: Save scene with Load scene beside it (<see cref="SceneLoadPanel"/>, P8.3b), then what the capture holds
+    /// and leaves out, the picture, and Save as or Cancel; then the load's options, progress or report.
+    /// </summary>
+    public void Draw(FileDialogManager dialogs, SceneLoadPanel? load)
     {
         Ui.SectionHeader("Scene", "Your GPose character, Instant Pose's spawns, props, lights, cameras and the environment, in one file");
         var refusal = Refusal;
@@ -165,6 +168,11 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
                 refusal ?? "Reads the scene as it is now and shows what it leaves out, then asks where to save it. Other plugins' and the game's actors aren't saved.",
                 enabled: refusal == null && !Capturing && writing == null))
             Start();
+        if (load != null)
+        {
+            ImGui.SameLine();
+            load.DrawButton(dialogs);
+        }
         if (Capturing || writing != null)
         {
             ImGui.SameLine();
@@ -217,6 +225,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             Ui.Hint(Message);
         if (Problem != null)
             Ui.Banner("scene-problem", Severity.Error, Problem);
+        load?.Draw();
     }
 
     /// <summary>Reads the picked picture; refused when it isn't a PNG or JPEG or is too large.</summary>

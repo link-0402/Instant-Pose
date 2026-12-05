@@ -463,14 +463,15 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
     }
 
     /// <summary>
-    /// Makes a new light with every field of the values (a preset's, placed: <see cref="LightRecords.Place"/>), then turns it off when
-    /// <paramref name="visible"/> is false. The light, or null with why not; a light made whose turn off failed comes with that problem.
+    /// Makes a new light with every field of the values (a preset's, placed: <see cref="LightRecords.Place"/>), labelled <paramref name="label"/>
+    /// (a scene's saved label; "Light N" without one), then turns it off when <paramref name="visible"/> is false. The light, or null with why
+    /// not; a light made whose turn off failed comes with that problem.
     /// </summary>
-    public (LightView? Light, string? Problem) Load(LightValues values, bool visible)
+    public (LightView? Light, string? Problem) Load(LightValues values, bool visible, string? label = null)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
-        var (made, problem) = Make(values, LightFields.All);
+        var (made, problem) = Make(values, LightFields.All, label: label);
         if (made == null || visible)
             return (made, problem);
         var off = SetVisible(made.Id, false);
@@ -831,8 +832,11 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
         return false;
     }
 
-    /// <summary>Makes a light with the fields of the values (checked first) and lists it as the next "Light N" ("World light N" for an import). The light, or null with why not.</summary>
-    private (LightView? Light, string? Problem) Make(LightValues values, LightFields fields, bool imported = false)
+    /// <summary>
+    /// Makes a light with the fields of the values (checked first) and lists it as <paramref name="label"/>, else the next "Light N" ("World
+    /// light N" for an import). The light, or null with why not.
+    /// </summary>
+    private (LightView? Light, string? Problem) Make(LightValues values, LightFields fields, bool imported = false, string? label = null)
     {
         if (values.Problem(fields) is { } refused)
             return (null, refused);
@@ -849,7 +853,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
         if (address == 0)
             return (null, problem ?? "The game couldn't make the light.");
         var id = nextId++;
-        var light = new Light(id, $"{(imported ? "World light" : "Light")} {id}", address) { Imported = imported };
+        var light = new Light(id, label is { Length: > 0 } ? label : $"{(imported ? "World light" : "Light")} {id}", address) { Imported = imported };
         lights.Add(light);
         return (View(light), null);
     }

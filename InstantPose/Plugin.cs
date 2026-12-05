@@ -53,6 +53,7 @@ public sealed class Plugin : IDalamudPlugin
     private ReferenceImageWindows? references;
     private SceneSaver? scene;
     private SceneLoading? sceneLoad;
+    private SceneLoadPanel? sceneLoadPanel;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
@@ -179,6 +180,9 @@ public sealed class Plugin : IDalamudPlugin
             framework.Update += sceneLoad.Tick;
             session.Tracker.ActorRemoved += sceneLoad.ActorRemoved;
             posingWindow.SceneLoad = sceneLoad;
+            sceneLoadPanel = new SceneLoadPanel(session, sceneLoad, configuration, settings.Save, PlaceName);
+            framework.Update += sceneLoadPanel.Tick;
+            posingWindow.SceneLoadPanel = sceneLoadPanel;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
@@ -209,6 +213,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.References = null;
             posingWindow.Scene = null;
             posingWindow.SceneLoad = null;
+            posingWindow.SceneLoadPanel = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             StopActorRemoved();
@@ -263,9 +268,14 @@ public sealed class Plugin : IDalamudPlugin
         references = null;
     }
 
-    /// <summary>A scene load stopped, then Save scene's and the loader's ticks and actor handlers let go, and their watches taken off.</summary>
+    /// <summary>A scene load stopped, then Save scene's, Load scene's and the loader's ticks and actor handlers let go, and their watches taken off.</summary>
     private void StopScene()
     {
+        if (sceneLoadPanel != null)
+        {
+            framework.Update -= sceneLoadPanel.Tick;
+            sceneLoadPanel = null;
+        }
         if (sceneLoad != null)
         {
             framework.Update -= sceneLoad.Tick;
@@ -291,6 +301,10 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.Draw();
         references?.Draw();
     }
+
+    /// <summary>The TerritoryType sheet's place name for the territory, or null (the load window's map line, looked up once per territory).</summary>
+    private string? PlaceName(uint territory) =>
+        data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(territory) is { } row && row.PlaceName.ValueNullable is { } place ? place.Name.ExtractText().Trim() : null;
 
     private void OnCommand(string command, string args) => posingWindow.Toggle();
 }
