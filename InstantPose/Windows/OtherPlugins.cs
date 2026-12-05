@@ -150,6 +150,8 @@ internal sealed class OtherPlugins : IDisposable
             new("IK", on(config.Ik)),
             new("Pivot turns", on(config.PivotTurns)),
             new("NSFW bones", on(config.ShowNsfwBones)),
+            new("Only moved bones", on(config.OnlyMovedBones)),
+            new("Reopen button", $"{on(config.ShowReopenButton)}, {(config.ReopenButtonPosition != null ? "moved" : "where it starts")}"),
             new("Dot offsets", $"{on(config.UseOverlayOffset)}, {config.BoneOverlayOffsets.Count} set"),
             new("Camera undo steps", config.CameraUndoSize.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new("Free camera", $"speed {number(config.FreeCameraSpeed)}, keys move {on(config.FreeCameraMoves)}, flip past 90 {on(config.FreeCameraFlipKeys)}"),

@@ -82,6 +82,7 @@
     <Compile Include="..\InstantPose\Posing\SkeletonSlot.cs" Link="Plugin\SkeletonSlot.cs" />
     <Compile Include="..\InstantPose\Posing\BoneOffset.cs" Link="Plugin\BoneOffset.cs" />
     <Compile Include="..\InstantPose\Posing\EditStore.cs" Link="Plugin\EditStore.cs" />
+    <Compile Include="..\InstantPose\Posing\BoneMoved.cs" Link="Plugin\BoneMoved.cs" />
     <Compile Include="..\InstantPose\Posing\PhysicsSite.cs" Link="Plugin\PhysicsSite.cs" />
     <Compile Include="..\InstantPose\Posing\SampleRing.cs" Link="Plugin\SampleRing.cs" />
     <Compile Include="..\InstantPose\Posing\MotionTransform.cs" Link="Plugin\MotionTransform.cs" />
@@ -123,6 +124,7 @@
     <Compile Include="..\InstantPose\Posing\ActorTransforms.cs" Link="Plugin\ActorTransforms.cs" />
     <Compile Include="..\InstantPose\Posing\SlotChoice.cs" Link="Plugin\SlotChoice.cs" />
     <Compile Include="..\InstantPose\Windows\DotOffsets.cs" Link="Plugin\DotOffsets.cs" />
+    <Compile Include="..\InstantPose\Windows\ReopenRule.cs" Link="Plugin\ReopenRule.cs" />
     <Compile Include="..\InstantPose\Windows\Hotkeys.cs" Link="Plugin\Hotkeys.cs" />
     <Compile Include="..\InstantPose\Posing\AnamnesisBoneNames.cs" Link="Plugin\AnamnesisBoneNames.cs" />
     <Compile Include="..\InstantPose\Posing\PoseFiles.cs" Link="Plugin\PoseFiles.cs" />

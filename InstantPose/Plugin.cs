@@ -204,10 +204,14 @@ public sealed class Plugin : IDalamudPlugin
             browserWindow.SceneLoad = sceneLoadPanel;
             // The gizmo's ray snap: the world surface under the mouse, by the game's collision (Dalamud's, no signature).
             var overlay = new PosingOverlay(posingWindow, editor, keys, at => gameGui.ScreenToWorld(at, out var hit) ? hit : null);
+            // Drawn with the other windows, so a cutscene's hide skips it too.
+            var reopen = new ReopenButton(posingWindow, gpose, configuration, settings.Save);
+            posingWindow.Reopen = reopen;
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
-                    references.Images) { OtherPlugins = otherPlugins };
+                    references.Images) { OtherPlugins = otherPlugins, Reopen = reopen };
             windowSystem.AddWindow(overlay);
+            windowSystem.AddWindow(reopen);
             posingWindow.Import = import;
             detailsWindow.Import = import;
             browserWindow.Import = import;
@@ -244,6 +248,7 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.ScenePanel = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
+            posingWindow.Reopen = null;
             StopIpc();
             StopOtherPlugins();
             StopActorRemoved();

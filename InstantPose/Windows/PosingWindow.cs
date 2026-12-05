@@ -81,7 +81,7 @@ internal sealed class PosingWindow : ToolWindow
     private readonly Dictionary<Bone, string> labels = [];
     private readonly List<Bone> hits = [];
     private string hitsFor = string.Empty;
-    private int treeFilter = -1;
+    private (int Filter, bool OnlyMoved, int Moved, int Selection) treeFilter = (-1, false, 0, 0);
 
     // The left pane's page (Map or All bones), the map's (body or face), and the map as last drawn, for the Bridge tool.
     private int page;
@@ -217,6 +217,9 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The other plugins (P8.7a): the Allow switches and status lines on the Settings tab, and the Brio and Ktisis banner; null until the posing core starts.</summary>
     public OtherPlugins? OtherPlugins { get; set; }
+
+    /// <summary>The button that opens this window again in GPose (P9.2), whose switch the Settings tab shows; null until the posing core starts.</summary>
+    public ReopenButton? Reopen { get; set; }
 
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
@@ -674,6 +677,11 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Tooltip("Which bone categories the list and the dots on the character show, and saved sets of them.");
         DrawFilterMenu(editor);
         ImGui.SameLine();
+        var onlyMoved = editor.OnlyMoved;
+        if (ImGui.Checkbox("Only moved bones", ref onlyMoved))
+            editor.OnlyMoved = onlyMoved;
+        Ui.Tooltip("The list and the dots on the character show only the bones you moved (by more than 0.5°, 0.5 mm or 0.5 % scale, as Instant Edit counts them), and the selected ones.");
+        ImGui.SameLine();
         if (editor.Selection.Count != selectionShown)
         {
             selectionShown = editor.Selection.Count;
@@ -918,7 +926,7 @@ internal sealed class PosingWindow : ToolWindow
             return;
         }
         if (roots.Count == 0)
-            Ui.Hint("The skeleton is still being read.");
+            Ui.Hint(editor.OnlyMoved && model.Partial(0) is { Bones.Length: > 0 } ? "No moved bone to show. Untick Only moved bones to see the others." : "The skeleton is still being read.");
         else if (search.Length > 0)
         {
             if (!string.Equals(search, hitsFor, StringComparison.Ordinal))
@@ -1001,17 +1009,21 @@ internal sealed class PosingWindow : ToolWindow
             ImGui.SetTooltip("A locked bone keeps its own pose: the gizmo, the ball and the fields leave it alone, edits of several bones and the resets skip it, and IK doesn't bend it. It still follows its parent.");
     }
 
-    /// <summary>The shown tree, made again when the body's partials or the category filter change.</summary>
+    /// <summary>
+    /// The shown tree, made again when the body's partials or the category filter change, and with Only moved bones on when the moved bones
+    /// (an edit, an undo) or the selection change.
+    /// </summary>
     private void BuildTree(PoseEditor editor, Skeleton model)
     {
-        var same = model == treeModel && treeParts.Length == model.Partials.Count && treeFilter == editor.Filter.Version;
+        var shown = editor.ShownVersion;
+        var same = model == treeModel && treeParts.Length == model.Partials.Count && treeFilter == shown;
         for (var p = 0; same && p < treeParts.Length; p++)
             same = treeParts[p] == model.Partials[p];
         if (same)
             return;
         treeModel = model;
         treeParts = [.. model.Partials];
-        treeFilter = editor.Filter.Version;
+        treeFilter = shown;
         roots = Shown(editor, BoneTree.VisibleRoots(model));
         children.Clear();
         labels.Clear();
@@ -2325,6 +2337,16 @@ internal sealed class PosingWindow : ToolWindow
             heldUndoSize = null;
         }
         ImGui.Spacing();
+        if (Reopen is { } reopen)
+        {
+            // Ktisis's OpenTrayOnWorkspaceClose (Interface/Windows/ToolbarWindow.cs, lines 229 to 230).
+            Ui.SectionHeader("Reopen button", "A small button over the game while this window is closed in GPose");
+            var shown = reopen.Enabled;
+            if (ImGui.Checkbox("Show the reopen button", ref shown))
+                reopen.Enabled = shown;
+            Ui.Tooltip("While you're in GPose with this window closed, a small button over the game opens it again. Click it to open the window; drag it to move it, and it stays where you leave it.");
+            ImGui.Spacing();
+        }
         Ui.SectionHeader("Dot offsets", "Where a bone's dot and gizmo show; the bone doesn't move");
         DrawDotOffsets(editor);
         if (Roster is { } roster)

@@ -10,7 +10,7 @@ namespace InstantPose.Tests;
 /// <summary>
 /// The settings hold a Bridge test takes: no save while held, and the release puts the settings back as they were, unsaved, the
 /// collections refilled in place so the library's references to them stay good. On a stand-in for the configuration. Then the gizmo's snap
-/// switches on the configuration itself (compiled with a stand-in for Dalamud's interface), written and read with System.Text.Json in place of
+/// switches, the reopen button and the Only moved bones box on the configuration itself (compiled with a stand-in for Dalamud's interface), written and read with System.Text.Json in place of
 /// Dalamud's Newtonsoft: both keep a property's initial value when the file has none.
 /// </summary>
 internal static class SettingsScenarios
@@ -23,6 +23,42 @@ internal static class SettingsScenarios
         Scenarios.Run(LibraryUnderHold);
         Scenarios.Run(SnapSettingsDefaults);
         Scenarios.Run(SnapSettingsRoundTrip);
+        Scenarios.Run(ReopenAndMovedDefaults);
+        Scenarios.Run(ReopenAndMovedRoundTrip);
+    }
+
+    // Newtonsoft writes a Vector2's X and Y, which are fields; System.Text.Json does only when asked.
+    static readonly JsonSerializerOptions WithFields = new() { IncludeFields = true };
+
+    /// <summary>The reopen button and the Only moved bones box (P9.2): button on, never moved, box off, in a new configuration and in an older file without them.</summary>
+    static void ReopenAndMovedDefaults()
+    {
+        var made = new Configuration();
+        Assertions.Check(made.ShowReopenButton && made.ReopenButtonPosition == null, "a new configuration shows the reopen button where it starts");
+        Assertions.Check(!made.OnlyMovedBones, "and shows every bone, not only the moved ones");
+        var older = JsonNode.Parse(JsonSerializer.Serialize(new Configuration { ShowNsfwBones = true, AllowHoldSnap = false }, WithFields))!.AsObject();
+        older.Remove(nameof(Configuration.ShowReopenButton));
+        older.Remove(nameof(Configuration.ReopenButtonPosition));
+        older.Remove(nameof(Configuration.OnlyMovedBones));
+        var loaded = JsonSerializer.Deserialize<Configuration>(older.ToJsonString(), WithFields)!;
+        Assertions.Check(loaded.ShowReopenButton && loaded.ReopenButtonPosition == null && !loaded.OnlyMovedBones, "a file saved before them loads with the same");
+        Assertions.Check(loaded.ShowNsfwBones && !loaded.AllowHoldSnap, "and with its other settings unchanged");
+    }
+
+    /// <summary>Changed, the three are saved and read back; the Bridge's hold puts them back.</summary>
+    static void ReopenAndMovedRoundTrip()
+    {
+        var changed = new Configuration { ShowReopenButton = false, ReopenButtonPosition = new Vector2(812.5f, 64), OnlyMovedBones = true };
+        var read = JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(changed, WithFields), WithFields)!;
+        Assertions.Check(!read.ShowReopenButton && read.ReopenButtonPosition == new Vector2(812.5f, 64) && read.OnlyMovedBones, "the file keeps them and reads them back");
+        var settings = new Configuration();
+        var hold = new SettingsHold<Configuration>(settings, () => { }, config => JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(config, WithFields), WithFields)!);
+        hold.Take();
+        settings.ShowReopenButton = false;
+        settings.ReopenButtonPosition = new Vector2(5, 5);
+        settings.OnlyMovedBones = true;
+        hold.Release();
+        Assertions.Check(settings.ShowReopenButton && settings.ReopenButtonPosition == null && !settings.OnlyMovedBones, "a test's change under the hold is put back on release");
     }
 
     /// <summary>The gizmo's snap switches (P9.1): on in a new configuration, and on when an older file without them loads, the rest as it was.</summary>

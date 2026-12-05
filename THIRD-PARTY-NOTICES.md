@@ -694,6 +694,11 @@ Paths are relative to its `Ktisis/` folder.
   space and its dot offset taken off before the drag's own step (so IK reaches for it), and a light drops only on a frame whose change is a
   move alone. In `InstantPose/Camera/GizmoSnap.cs`, `InstantPose/Camera/PoseGizmo.cs` (`ToModel`), `InstantPose/Windows/PosingOverlay.cs`,
   `InstantPose/Windows/PosingOverlay.Lights.cs`, `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Interface/Windows/TrayIcon.cs` and `Interface/Windows/ToolbarWindow.cs` (`OnClose`, lines 229 to 230, `OpenTrayOnWorkspaceClose`), the
+  behaviour only (none of its art): a small undecorated window without a background in GPose while the main window is closed, which a click
+  opens again and a drag moves. Here the button is a FontAwesome glyph, a drag is told from a click by distance rather than by a
+  quarter-second hold, the spot is saved when let go, and there is no right-click menu. In `InstantPose/Windows/ReopenButton.cs`,
+  `InstantPose/Windows/ReopenRule.cs`, `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
 
 # Instant Edit
 
@@ -723,7 +728,7 @@ its `Dalamud-Plugin/` folder.
   `LocalSpace`, `Compose`, `Relative`, `Missing`, `Divide`), in `InstantPose/Posing/MotionMath.cs`, and the turn noise
   threshold of `Ui/Pose/PoseEdits.cs` (`KeyTurns`), in `InstantPose/Posing/OffsetConverter.cs`.
 - `Services/Animations/AnimationPresentation.cs` (the bone labels and `BoneName`), in `InstantPose/Posing/BoneNames.cs`.
-- `Ui/Pose/PoseSelection.cs`, in `InstantPose/Posing/PoseSelection.cs`.
+- `Ui/Pose/PoseSelection.cs` (with a version counter for the bone list's cache), in `InstantPose/Posing/PoseSelection.cs`.
 - The IK solvers in `Services/Animations/Motion/`: `PinSolver.cs` (without `Pin` and `PinSpace`), `PinChains.cs` (with
   `PinSpec` in place of `MotionPin`, without the pin layer's checks), `TurnSolver.cs` (without `TurnStart`),
   `JointLimits.cs`, `LimbSwing.cs`, `HipSolver.cs` and `HeadSolver.cs`, in `InstantPose/Posing/`, and
@@ -812,6 +817,10 @@ recording and placement ones), in `InstantPose.Tests/PresetScenarios.cs`.
 From Instant Edit revision `c8498f2c`, the save states' frame: `Services/Actors/PartnerPlacement.cs` (`ToLocal`, `ToWorld`, `Turn` and
 `Grounded`: a spot and yaw kept relative to your GPose character, in your frame, without the draw offset's height), in
 `InstantPose/Game/ScenePlacement.cs`, with the scene's frame built on it for actors, props, lights and cameras.
+
+From Instant Edit revision `be4b911c`, the moved-bone thresholds of `Services/Animations/AnimationBones.cs` (`MovedDegrees`, `MovedDistance`
+and `MovedScale`, line 22: 0.5 degrees, 0.5 mm and 0.5 % scale), here measured on a bone's edit rather than on a clip's distance from rest,
+for the Only moved bones box, in `InstantPose/Posing/BoneMoved.cs`.
 
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision

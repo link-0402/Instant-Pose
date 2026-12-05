@@ -14,6 +14,9 @@ namespace InstantPose.Testing;
 /// </summary>
 internal sealed partial class BridgeTools
 {
+    /// <summary>The button that opens the posing window again in GPose (P9.2), set once the posing core runs.</summary>
+    public ReopenButton? Reopen { get; init; }
+
     /// <summary>Runs on the bridge's worker thread: begin-type actions wait for the writer to copy the primary bone's partial.</summary>
     private JsonNode UiTool(JsonObject arguments)
     {
@@ -241,7 +244,16 @@ internal sealed partial class BridgeTools
                     filter.Only(CategoryNamed(only));
                 if (String(arguments, "category") is { } category)
                     filter.Set(CategoryNamed(category), arguments["enabled"] is JsonValue ? Bool(arguments, "enabled") : !filter.IsEnabled(category));
+                if (arguments["only_moved"] is JsonValue)
+                    editor.OnlyMoved = Bool(arguments, "only_moved");
                 return "Categories set.";
+            }
+            case "reopen_button":
+            {
+                var reopen = Reopen ?? throw new ArgumentException("The reopen button isn't there: the posing core didn't start.");
+                if (arguments["enabled"] is JsonValue)
+                    reopen.Enabled = Bool(arguments, "enabled");
+                return $"Reopen button {(reopen.Enabled ? "on" : "off")}.";
             }
             case "preset_save":
                 return $"Saved '{editor.SavePreset(String(arguments, "name") ?? throw new ArgumentException("Name the preset."))}'.";
@@ -402,6 +414,7 @@ internal sealed partial class BridgeTools
                 ["captured"] = editor.PrimaryCaptured,
                 ["locked"] = editor.PrimaryLocked,
                 ["mirrorMode"] = editor.HasTwin(bone) ? editor.MirrorModeOf(bone).ToString() : "no twin",
+                ["moved"] = editor.IsMoved(bone),
                 ["inFilter"] = editor.Shows(bone),
             };
         }
@@ -468,6 +481,13 @@ internal sealed partial class BridgeTools
             },
             ["map"] = MapNode(),
             ["categories"] = CategoriesNode(),
+            ["reopenButton"] = Reopen is { } reopen ? new JsonObject
+            {
+                ["enabled"] = reopen.Enabled,
+                ["wanted"] = reopen.Wanted,
+                ["drawnFrame"] = reopen.DrawnFrame,
+                ["spot"] = reopen.DrawnSpot is { } spot ? new JsonArray(Round(spot.X), Round(spot.Y)) : null,
+            } : null,
             ["presets"] = new JsonObject(editor.Presets.OrderBy(preset => preset.Key, StringComparer.OrdinalIgnoreCase).Select(preset =>
                 KeyValuePair.Create(preset.Key, (JsonNode?)new JsonArray(preset.Value.Select(id => (JsonNode)JsonValue.Create(id)).ToArray())))),
             ["locks"] = new JsonArray(editor.Locks.Actor(editor.ActorIndex).Select(key => (JsonNode)JsonValue.Create($"{key.Partial}:{key.Bone}")).ToArray()),
@@ -602,6 +622,8 @@ internal sealed partial class BridgeTools
         return new JsonObject
         {
             ["nsfw"] = editor.ShowNsfw,
+            ["onlyMoved"] = editor.OnlyMoved,
+            ["movedBones"] = editor.MovedCount,
             ["version"] = filter.Version,
             ["enabled"] = new JsonArray(filter.Enabled.Select(id => (JsonNode)JsonValue.Create(id)).ToArray()),
             ["list"] = new JsonArray(filter.Categories.Select(category => (JsonNode)new JsonObject

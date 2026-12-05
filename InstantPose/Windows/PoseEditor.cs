@@ -77,6 +77,10 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     // The overlay mode the overlay key turns back on.
     private BoneOverlayMode overlayShown = BoneOverlayMode.All;
     private readonly HashSet<(int Partial, string Bone)> edited = [];
+    // The moved bones of the same snapshot, the set they are read into before they replace it, and a count of their changes.
+    private HashSet<(int Partial, string Bone)> moved = [];
+    private HashSet<(int Partial, string Bone)> movedNext = [];
+    private int movedVersion;
 
     public PoseSelection Selection { get; } = new();
 
@@ -266,8 +270,23 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         return true;
     }
 
-    /// <summary>Whether the tree, the dots and the selection groups show the bone (<see cref="Filter"/> on the body; every bone of another slot).</summary>
-    public bool Shows(Bone bone) => !SlotChoice.Filtered(Slot) || Filter.Shows(bone.Name);
+    /// <summary>
+    /// Whether the tree and the dots show the bone: <see cref="Filter"/> on the body (every bone of another slot), and with
+    /// <see cref="OnlyMoved"/> on only a moved bone or a selected one (<see cref="BoneMoved.Shown"/>).
+    /// </summary>
+    public bool Shows(Bone bone) =>
+        (!SlotChoice.Filtered(Slot) || Filter.Shows(bone.Name)) && BoneMoved.Shown(OnlyMoved, IsMoved(bone), Selection.Contains(bone.Name));
+
+    /// <summary>The "Only moved bones" box (moved past Instant Edit's thresholds, <see cref="BoneMoved.Is"/>), saved in the configuration.</summary>
+    public bool OnlyMoved
+    {
+        get => config.OnlyMovedBones;
+        set => Set(config.OnlyMovedBones != value, () => config.OnlyMovedBones = value);
+    }
+
+    /// <summary>What <see cref="Shows"/> follows, for the bone tree's cache: the category filter, and with <see cref="OnlyMoved"/> on, the moved bones and the selection.</summary>
+    public (int Filter, bool OnlyMoved, int Moved, int Selection) ShownVersion =>
+        OnlyMoved ? (Filter.Version, true, MovedVersion, Selection.Version) : (Filter.Version, false, 0, 0);
 
     /// <summary>The NSFW switch, saved in the configuration.</summary>
     public bool ShowNsfw
@@ -468,17 +487,54 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>Whether the bone has an edit.</summary>
     public bool IsEdited(Bone bone)
     {
-        var snapshot = session.Edits.Snapshot;
-        if (!ReferenceEquals(snapshot, editedFrom) || editedFor != (ActorIndex, Slot))
-        {
-            editedFrom = snapshot;
-            editedFor = (ActorIndex, Slot);
-            edited.Clear();
-            foreach (var edit in EditStore.ActorEdits(snapshot, ActorIndex))
-                if (edit.Key.Slot == Slot)
-                    edited.Add((edit.Key.Partial, edit.Key.Bone));
-        }
+        ReadEdits();
         return edited.Contains((bone.PartialIndex, bone.Name));
+    }
+
+    /// <summary>Whether the bone has an edit past Instant Edit's thresholds (<see cref="BoneMoved.Is"/>).</summary>
+    public bool IsMoved(Bone bone)
+    {
+        ReadEdits();
+        return moved.Contains((bone.PartialIndex, bone.Name));
+    }
+
+    /// <summary>How many bones of the actor's chosen slot are moved.</summary>
+    public int MovedCount
+    {
+        get
+        {
+            ReadEdits();
+            return moved.Count;
+        }
+    }
+
+    /// <summary>Goes up each time the moved bones change (an edit, an undo, another actor or slot), not on each step of a drag that keeps them.</summary>
+    public int MovedVersion
+    {
+        get
+        {
+            ReadEdits();
+            return movedVersion;
+        }
+    }
+
+    /// <summary>The edited and moved bones of the actor's chosen slot, read again when the edits' snapshot, the actor or the slot changed.</summary>
+    private void ReadEdits()
+    {
+        var snapshot = session.Edits.Snapshot;
+        if (ReferenceEquals(snapshot, editedFrom) && editedFor == (ActorIndex, Slot))
+            return;
+        editedFrom = snapshot;
+        editedFor = (ActorIndex, Slot);
+        edited.Clear();
+        foreach (var edit in EditStore.ActorEdits(snapshot, ActorIndex))
+            if (edit.Key.Slot == Slot)
+                edited.Add((edit.Key.Partial, edit.Key.Bone));
+        BoneMoved.Collect(snapshot, ActorIndex, Slot, movedNext);
+        if (movedNext.SetEquals(moved))
+            return;
+        (moved, movedNext) = (movedNext, moved);
+        movedVersion++;
     }
 
     /// <summary>Whether the primary bone's partial has bones to edit and has been copied this frame, so a gesture can begin.</summary>

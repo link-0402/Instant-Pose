@@ -13,6 +13,9 @@ internal sealed class PoseSelection
     public IReadOnlyList<string> Bones => bones;
     public int Count => bones.Count;
 
+    /// <summary>Goes up each time the selected bones or the primary change, not when a call leaves them as they were.</summary>
+    public int Version { get; private set; }
+
     public bool Contains(string bone) => bones.Contains(bone, StringComparer.Ordinal);
 
     /// <summary>
@@ -26,6 +29,7 @@ internal sealed class PoseSelection
             Only(bone);
             return;
         }
+        Version++;
         var at = bones.FindIndex(name => string.Equals(name, bone, StringComparison.Ordinal));
         if (at < 0)
         {
@@ -40,9 +44,12 @@ internal sealed class PoseSelection
 
     public void Only(string bone)
     {
+        if (bones.Count == 1 && string.Equals(bones[0], bone, StringComparison.Ordinal) && string.Equals(Primary, bone, StringComparison.Ordinal))
+            return;
         bones.Clear();
         bones.Add(bone);
         Primary = bone;
+        Version++;
     }
 
     /// <summary>
@@ -52,6 +59,8 @@ internal sealed class PoseSelection
     /// </summary>
     public void Set(IEnumerable<string> group, bool add, string? primary = null)
     {
+        string[] before = [.. bones];
+        var primaryBefore = Primary;
         if (!add)
             bones.Clear();
         foreach (var bone in group)
@@ -61,19 +70,26 @@ internal sealed class PoseSelection
             Primary = primary;
         else if (Primary == null || !Contains(Primary))
             Primary = bones.Count > 0 ? bones[0] : null;
+        if (!string.Equals(Primary, primaryBefore, StringComparison.Ordinal) || !bones.SequenceEqual(before, StringComparer.Ordinal))
+            Version++;
     }
 
     public void Clear()
     {
+        if (bones.Count == 0 && Primary == null)
+            return;
         bones.Clear();
         Primary = null;
+        Version++;
     }
 
-    /// <summary>Drops the bones <paramref name="exists"/> rejects, such as bones a rebuilt skeleton lacks.</summary>
+    /// <summary>Drops the bones <paramref name="exists"/> rejects, such as bones a rebuilt skeleton lacks (the editor's every tick).</summary>
     public void Keep(Func<string, bool> exists)
     {
-        bones.RemoveAll(bone => !exists(bone));
+        var removed = bones.RemoveAll(bone => !exists(bone));
         if (Primary != null && !Contains(Primary))
             Primary = bones.Count > 0 ? bones[0] : null;
+        if (removed > 0)
+            Version++;
     }
 }

@@ -38,6 +38,15 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the bones of the NSFW categories (IVCS penis, vagina, butt) can show (Ktisis's <c>ShowNsfwBones</c>; off here).</summary>
     public bool ShowNsfwBones { get; set; }
 
+    /// <summary>Whether the bone list and the dots show only moved bones and the selection (moved past Instant Edit's thresholds, <see cref="Posing.BoneMoved"/>; off by default).</summary>
+    public bool OnlyMovedBones { get; set; }
+
+    /// <summary>Whether a button to open the posing window shows in GPose while it is closed (Ktisis's <c>OpenTrayOnWorkspaceClose</c>, on by default).</summary>
+    public bool ShowReopenButton { get; set; } = true;
+
+    /// <summary>Where the reopen button was last dragged to, in pixels from the game window's top left; null before the first drag.</summary>
+    public Vector2? ReopenButtonPosition { get; set; }
+
     /// <summary>Named category presets: a name to the enabled categories' ids (Ktisis's presets, on Brio's categories).</summary>
     public Dictionary<string, List<string>> CategoryPresets { get; set; } = [];
 
