@@ -32,6 +32,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ITargetManager targets;
     private readonly IDataManager data;
     private readonly ISeStringEvaluator strings;
+    private readonly ITextureProvider textures;
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
     private readonly Configuration configuration;
@@ -49,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
     private ActorRoster? roster;
     private FreeCameraKeys? freeKeys;
     private CutsceneKeys? cutsceneKeys;
+    private ReferenceImageWindows? references;
     private BridgeTools? bridgeTools;
     private bool disposed;
 
@@ -60,6 +62,7 @@ public sealed class Plugin : IDalamudPlugin
         this.targets = targets;
         this.data = data;
         this.strings = strings;
+        this.textures = textures;
         this.pluginInterface = pluginInterface;
         this.commands = commands;
         this.framework = framework;
@@ -102,6 +105,7 @@ public sealed class Plugin : IDalamudPlugin
         stop.Cancel();
         bridgeTools?.Dispose();
         StopActorRemoved();
+        StopReferences();
         if (cutsceneKeys != null)
             framework.Update -= cutsceneKeys.Tick;
         if (freeKeys != null)
@@ -158,9 +162,16 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Props = new PropPanel(configuration, settings.Save, posingWindow.CloseOnEscape);
             posingWindow.Charas = new CharaFileActions(session, roster, configuration, settings.Save);
             posingWindow.Mcdf = new McdfFileActions(session, roster, framework, log);
+            // Session only: closed when GPose ends and on unload, nothing saved.
+            var gpose = session.GPose;
+            references = new ReferenceImageWindows(new ReferenceImages(new DalamudReferenceTextures(textures, log), () => gpose.IsGPosing));
+            gpose.StateChanged += references.Images.GPoseChanged;
+            framework.Update += references.Tick;
+            posingWindow.References = references;
             var overlay = new PosingOverlay(posingWindow, editor, keys);
             if (pluginInterface.IsDev)
-                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings);
+                bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
+                    references.Images);
             windowSystem.AddWindow(overlay);
             posingWindow.Import = import;
             detailsWindow.Import = import;
@@ -184,9 +195,11 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Props = null;
             posingWindow.Charas = null;
             posingWindow.Mcdf = null;
+            posingWindow.References = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             StopActorRemoved();
+            StopReferences();
             if (cutsceneKeys != null)
                 framework.Update -= cutsceneKeys.Tick;
             cutsceneKeys = null;
@@ -224,11 +237,25 @@ public sealed class Plugin : IDalamudPlugin
             session.Tracker.ActorRemoved -= autoSaver.ActorRemoved;
     }
 
-    /// <summary>The windows, not drawn while a cutscene plays with its hide setting on, so every way it ends shows them again.</summary>
+    /// <summary>The reference images' tick and GPose handler let go, and every picture freed.</summary>
+    private void StopReferences()
+    {
+        if (references == null)
+            return;
+        framework.Update -= references.Tick;
+        if (session != null)
+            session.GPose.StateChanged -= references.Images.GPoseChanged;
+        references.Dispose();
+        references = null;
+    }
+
+    /// <summary>The windows and the reference images, not drawn while a cutscene plays with its hide setting on, so every way it ends shows them again.</summary>
     private void DrawWindows()
     {
-        if (cutsceneKeys?.Hiding != true)
-            windowSystem.Draw();
+        if (cutsceneKeys?.Hiding == true)
+            return;
+        windowSystem.Draw();
+        references?.Draw();
     }
 
     private void OnCommand(string command, string args) => posingWindow.Toggle();

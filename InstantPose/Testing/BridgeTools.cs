@@ -41,13 +41,14 @@ internal sealed partial class BridgeTools : IDisposable
     private readonly FreeCameraKeys freeKeys;
     private readonly CutsceneKeys cutscene;
     private readonly SettingsHold<Configuration> settings;
+    private readonly ReferenceImages references;
     private readonly ICallGateProvider<string, string, string> invoke;
     private readonly ICallGateSubscriber<object> ready;
     private readonly Dictionary<string, Func<JsonObject, JsonNode?>> tools;
 
     public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, PoseSession session, PoseEditor editor, PosingWindow window,
         PosingOverlay overlay, ImportPreview import, PoseBrowserWindow browser, PoseAutoSaver autoSaver,
-        ActorRoster roster, FreeCameraKeys freeKeys, CutsceneKeys cutscene, SettingsHold<Configuration> settings)
+        ActorRoster roster, FreeCameraKeys freeKeys, CutsceneKeys cutscene, SettingsHold<Configuration> settings, ReferenceImages references)
     {
         this.pi = pi;
         this.framework = framework;
@@ -63,6 +64,7 @@ internal sealed partial class BridgeTools : IDisposable
         this.freeKeys = freeKeys;
         this.cutscene = cutscene;
         this.settings = settings;
+        this.references = references;
         tools = new Dictionary<string, Func<JsonObject, JsonNode?>>(StringComparer.Ordinal)
         {
             ["instantpose_state"] = arguments => framework.RunOnFrameworkThread(State).GetAwaiter().GetResult(),
@@ -81,6 +83,7 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_world"] = WorldTool,
             ["instantpose_lights"] = LightsTool,
             ["instantpose_look"] = LookTool,
+            ["instantpose_refs"] = RefsTool,
         };
 
         invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
@@ -356,7 +359,19 @@ internal sealed partial class BridgeTools : IDisposable
               "pick": { "type": "string", "description": "links_set: the collection's, design's or profile's name or id, or none for back to before." },
               "route": { "type": "string", "enum": ["memory", "plugins"], "description": "route_set: where the actor's look edits go." },
               "exit": { "type": "string", "enum": ["gpose", "unload", "unload_no_penumbra"], "description": "restore_check: which exit path to run. Default unload." },
-              "frames": { "type": "integer", "description": "set, revert, quick, extended_set, npc_apply, chara_apply and chara_spawn: frames to wait for the redraw (default 150). probe: frames to read (default 10). restore_check: frames to wait after the exit (default 30)." } } } }
+              "frames": { "type": "integer", "description": "set, revert, quick, extended_set, npc_apply, chara_apply and chara_spawn: frames to wait for the redraw (default 150). probe: frames to read (default 10). restore_check: frames to wait after the exit (default 30)." } } } },
+          { "name": "instantpose_refs",
+            "description": "Reference images (P7.10, the World tab's Reference images section; Brio's windows, kept for the session only: nothing is saved and no setting is added). Each image is its own borderless ImGui window over the game showing a picture loaded through Dalamud's texture provider (CreateFromImageAsync on the file's bytes, read off the framework thread), fitted inside the window at zoom 1, then zoomed, panned and turned about its centre. refs_list (read-only, default): gposing, maxOpen (16), maxBytes (64 MB), extensions (the formats taken: the texture provider's image decoders and .tex), problem (the last refusal or failed load, one line each), images (id, path, name, loading, width and height (null while loading), zoom (0.1 to 5), opacity (0.1 to 1), rotation (degrees, clockwise, 0 to 360), pan [x, y] (pixels from the window's centre), locked). refs_open (path; GPose only): checks the file (GPose, fewer than 16 open, an extension listed, there, not empty, at most 64 MB; refused as error with the reason), then loads it and waits for the load (frames, default 300, at most 1200): a failed load comes back as error with the texture provider's reason and the image is gone; replies as refs_list with image (the new one) and waited (frames). refs_set (id required; zoom, opacity, rotation in degrees, locked; at least one): a number is clamped to its range (rotation wrapped), a value that isn't a finite number is refused; locked makes the window click-through, unmovable and unresizable (unlocked again only here or in the World tab). refs_close (id, or all true): the window closed and its texture disposed (a load still running is cancelled and its texture disposed when it arrives). Every image is closed and its texture disposed when GPose ends and on unload. A refused action replies with error.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["refs_list", "refs_open", "refs_set", "refs_close"], "description": "Default refs_list." },
+              "path": { "type": "string", "description": "refs_open: the picture's full path." },
+              "frames": { "type": "integer", "description": "refs_open: frames to wait for the load, default 300, at most 1200." },
+              "id": { "type": "integer", "description": "refs_set, refs_close: the image's id, as refs_list gives it." },
+              "all": { "type": "boolean", "description": "refs_close: close every image." },
+              "zoom": { "type": "number", "description": "refs_set: 0.1 to 5." },
+              "opacity": { "type": "number", "description": "refs_set: 0.1 to 1." },
+              "rotation": { "type": "number", "description": "refs_set: degrees, clockwise on screen, wrapped into 0 to 360." },
+              "locked": { "type": "boolean", "description": "refs_set: click-through and unmovable (true) or not." } } } }
         ]
         """;
 
@@ -414,7 +429,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_world:get", "instantpose_world:env_record", "instantpose_lights:get", "instantpose_lights:probe", "instantpose_lights:world",
         "instantpose_lights:preset_list", "instantpose_lights:record", "instantpose_look:get", "instantpose_look:probe", "instantpose_look:override",
         "instantpose_look:extended_get", "instantpose_look:shader_get", "instantpose_look:npc_list", "instantpose_look:chara_read", "instantpose_look:links_get",
-        "instantpose_look:mcdf_read",
+        "instantpose_look:mcdf_read", "instantpose_refs:refs_list",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>

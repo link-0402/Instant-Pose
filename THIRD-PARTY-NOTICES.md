@@ -396,6 +396,14 @@ see [Packages](#packages) at the end. The MCDF character file format is Mare's (
   lives and deleted by its id with it, no lock key is used, and only Instant Pose's spawns take a file. In `InstantPose/Game/McdfFile.cs`,
   `InstantPose/Game/ActorSpawns.Mcdf.cs`, `InstantPose/Game/PenumbraCollections.cs`, `InstantPose/Windows/McdfFileActions.cs` and
   `InstantPose/Windows/AppearancePanel.Chara.cs`.
+- `Services/ReferenceImageService.cs` (`DrawEntityWindow`, `DrawOverlayToolbar` and `DrawZoomedImage`: a borderless window per image,
+  see-through until hovered, the toolbar of close, lock, name, opacity, zoom, rotation and reset, the wheel's 0.1 zoom step, a drag moving the
+  window and a right drag panning, the picture fitted and turned as an image quad; every image closed when GPose ends),
+  `Capabilities/ReferenceImage/ReferenceImageCapability.cs` (the file's bytes through `CreateFromImageAsync`, the texture disposed with the
+  image) and `Entities/ReferenceImageEntity.cs` (zoom, pan, opacity and rotation per image): the reference images. Here a load's error is shown
+  instead of swallowed, a file is checked first (format, length up to 64 MB, at most 16 open), a texture that arrives after its image closed is
+  disposed, one zoom range serves the wheel and the slider, the pan is clamped, a locked window lets clicks through and is unlocked from the World
+  tab, and nothing is saved. In `InstantPose/Windows/ReferenceImages.cs` and `InstantPose/Windows/ReferenceImageWindows.cs`.
 
 # MCDF
 
