@@ -11,7 +11,7 @@ namespace InstantPose.Tests;
 /// The staged scene loader (P8.3a, p8-map row P8.3a) over the real <see cref="ActorSpawns"/> on fake game and plugin calls, every call logged
 /// in one list: the stage order and what each does; the waits (redraws hold a stage, each wait capped and the load going on); a cancel at each
 /// stage leaving what is done and listing the rest; Replace deleting only Instant Pose's own; the territory rules; the camera orbit remap; the
-/// MCDF found by name and size or the <c>.chara</c> look instead; that 201 never gets a plugin call or a placement; the exits; the refusals.
+/// MCDF found by name and size or the <c>.chara</c> look instead, or picked by the user (P9.4); that 201 never gets a plugin call or a placement; the exits; the refusals.
 /// </summary>
 internal static class SceneLoadScenarios
 {
@@ -27,6 +27,8 @@ internal static class SceneLoadScenarios
         Scenarios.Run(TerritoryRules);
         Scenarios.Run(OrbitRemap);
         Scenarios.Run(McdfFallback);
+        Scenarios.Run(McdfChecks);
+        Scenarios.Run(McdfPicks);
         Scenarios.Run(Parts);
         Scenarios.Run(Exits);
         Scenarios.Run(Refusals);
@@ -458,6 +460,145 @@ internal static class SceneLoadScenarios
             "mcdf: without the links part nothing is read or linked; the .chara looks go on");
     }
 
+    private const string Moved = @"D:\Moved\renamed.mcdf";
+
+    /// <summary>P9.4's classification: beside the scene found, missing or of another size; a pick that is there read whatever its name and size; ignored only while nothing is beside.</summary>
+    static void McdfChecks()
+    {
+        var mcdf = new SceneMcdf("a.mcdf", 10);
+        var beside = Path.Combine(Folder, "a.mcdf");
+        Func<string, long?> Disk(long? besideSize, long? movedSize) => path => path == beside ? besideSize : path == Moved ? movedSize : null;
+
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, null, Disk(10, null)) == new SceneMcdfCheck(SceneMcdfStatus.Found, beside, null, null),
+            "mcdf check: the saved name and size beside the scene is found, its path read");
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, null, Disk(null, 10)) == new SceneMcdfCheck(SceneMcdfStatus.Missing, null, "a.mcdf isn't beside the scene file", null) &&
+                         SceneLoads.McdfCheck(null, mcdf, null, Disk(10, null)) is { Status: SceneMcdfStatus.Missing, Path: null, Problem: { } unknown } && unknown.Contains("folder isn't known", StringComparison.Ordinal),
+            "mcdf check: nothing beside the scene, or no folder to look in, is missing");
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, null, Disk(11, null)) ==
+                         new SceneMcdfCheck(SceneMcdfStatus.WrongSize, null, "a.mcdf beside the scene file is 11 bytes, not the 10 the scene saved", null),
+            "mcdf check: another size beside the scene is the wrong size, not read");
+        Assertions.Check(SceneLoads.McdfPath(Folder, mcdf, Disk(11, null)) == (null, "a.mcdf beside the scene file is 11 bytes, not the 10 the scene saved") &&
+                         SceneLoads.McdfPath(Folder, mcdf, Disk(10, null)) == (beside, null),
+            "mcdf path: unchanged by the picks");
+
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(null, 10)) == new SceneMcdfCheck(SceneMcdfStatus.Picked, Moved, null, null),
+            "mcdf check: a pick that is there, of the saved size, is read with no note");
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(null, 99)) is { Status: SceneMcdfStatus.Picked, Path: Moved, Note: { } note } &&
+                         note == "the MCDF picked for it, renamed.mcdf, is 99 bytes, not the 10 the scene saved for a.mcdf; it is used anyway",
+            "mcdf check: a pick of another size is still read, the size noted");
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(10, 99)).Path == Moved && SceneLoads.McdfCheck(null, mcdf, Moved, Disk(null, 10)).Status == SceneMcdfStatus.Picked,
+            "mcdf check: a pick wins over the file found beside, and needs no scene folder");
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(10, null)) is { Status: SceneMcdfStatus.Found, Path: { } path, Note: { } gone } && path == beside &&
+                         gone.Contains("isn't there", StringComparison.Ordinal) &&
+                         SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(null, null)) is { Status: SceneMcdfStatus.Missing, Note: not null },
+            "mcdf check: a pick that isn't there is noted, and the file beside looked for");
+
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, SceneLoads.Ignore, Disk(null, null)) ==
+                         new SceneMcdfCheck(SceneMcdfStatus.Ignored, null, "a.mcdf isn't beside the scene file", null) &&
+                         SceneLoads.McdfCheck(Folder, mcdf, SceneLoads.Ignore, Disk(11, null)).Status == SceneMcdfStatus.Ignored,
+            "mcdf check: an ignored one missing or of another size is ignored, with today's reason");
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, SceneLoads.Ignore, Disk(10, null)) == new SceneMcdfCheck(SceneMcdfStatus.Found, beside, null, null),
+            "mcdf check: an ignored one found beside the scene after all is read");
+
+        var scene = Scene(new SceneLinks(null, null, null, null, new SceneMcdf("one.mcdf", 4096)));
+        var rows = SceneLoads.Mcdfs(scene, Folder, new Dictionary<Guid, string> { [YouScene] = Moved, [OneScene] = SceneLoads.Ignore }, _ => null);
+        Assertions.Check(rows.Count == 1 && rows[0].Actor.Id == OneScene && rows[0].Check.Status == SceneMcdfStatus.Ignored &&
+                         SceneLoads.Mcdfs(scene, Folder, null, _ => null).Single().Check.Status == SceneMcdfStatus.Missing,
+            "mcdfs: each spawn with an MCDF, never You or a spawn without one, with its pick by scene actor id");
+    }
+
+    /// <summary>P9.4 in the loader: a pick read before the file beside the scene; absent, gone, ignored; the size note; never for You; only with the links.</summary>
+    static void McdfPicks()
+    {
+        var beside = Path.Combine(Folder, "one.mcdf");
+        var pick = new Dictionary<Guid, string> { [OneScene] = Moved };
+
+        var moved = new Rig();
+        moved.Game.Sizes.Clear();
+        moved.Game.Sizes[Moved] = 4096;
+        moved.Start(Scene(), picks: pick);
+        moved.Run();
+        Assertions.Check(moved.Game.Reads.Single().Path == Moved && moved.Calls.Contains("mcdf apply 202") && !moved.Calls.Contains("look 202 redraw=True") &&
+                         Has(moved.Loader.Report.Done, "Actor 2 (object 202): its MCDF renamed.mcdf is on") && !Has(moved.Loader.Report.LeftOut, "MCDF") &&
+                         !Has(moved.Loader.Report.Done, "picked for it"),
+            "pick: a moved file picked from another folder is read and goes on, named in the report; no size note at the saved size" + moved.Log);
+
+        var over = new Rig();
+        over.Game.Sizes[Moved] = 4096;
+        over.Start(Scene(), picks: pick);
+        over.Run();
+        Assertions.Check(over.Game.Reads.Single().Path == Moved, "pick: read rather than the file found beside the scene");
+
+        var other = new Rig();
+        other.Game.Sizes.Clear();
+        other.Game.Sizes[Moved] = 100;
+        other.Start(Scene(), picks: pick);
+        other.Run();
+        Assertions.Check(other.Game.Reads.Single().Path == Moved && other.Calls.Contains("mcdf apply 202") &&
+                         other.Loader.Report.Done.Contains("Actor 2: the MCDF picked for it, renamed.mcdf, is 100 bytes, not the 4096 the scene saved for one.mcdf; it is used anyway."),
+            "pick: another size skips the size check and is noted in the report" + other.Log);
+
+        var none = new Rig();
+        none.Start(Scene());
+        none.Run();
+        var absent = new Rig();
+        absent.Game.Sizes[Moved] = 4096;
+        // Bard has no MCDF: a pick for it is no pick for Actor 2.
+        absent.Start(Scene(), picks: new Dictionary<Guid, string> { [TwoScene] = Moved });
+        absent.Run();
+        Assertions.Check(absent.Calls.SequenceEqual(none.Calls) && absent.Loader.Report.Done.SequenceEqual(none.Loader.Report.Done) &&
+                         absent.Loader.Report.LeftOut.SequenceEqual(none.Loader.Report.LeftOut) && absent.Game.Reads.Single().Path == beside,
+            "pick absent: the load is the same as without picks, the file beside read" + Detail(absent.Calls.Except(none.Calls)));
+
+        var gone = new Rig();
+        gone.Start(Scene(), picks: pick);
+        gone.Run();
+        Assertions.Check(gone.Game.Reads.Single().Path == beside && gone.Calls.Contains("mcdf apply 202") &&
+                         Has(gone.Loader.Report.LeftOut, $"Actor 2: the MCDF picked for it, {Moved}, isn't there, so it is looked for beside the scene file."),
+            "pick gone: listed, and the file beside the scene is read");
+        var lost = new Rig();
+        lost.Game.Sizes.Clear();
+        lost.Start(Scene(), picks: pick);
+        lost.Run();
+        Assertions.Check(lost.Game.Reads.Count == 0 && lost.Calls.Contains("look 202 redraw=True") && Has(lost.Loader.Report.LeftOut, "isn't there") &&
+                         lost.Loader.Report.LeftOut.Contains("Actor 2: its MCDF wasn't loaded (one.mcdf isn't beside the scene file); its .chara look is used instead."),
+            "pick gone, nothing beside: the .chara look with today's line");
+
+        var ignored = new Rig();
+        ignored.Game.Sizes.Clear();
+        ignored.Start(Scene(), picks: new Dictionary<Guid, string> { [OneScene] = SceneLoads.Ignore });
+        ignored.Run();
+        Assertions.Check(ignored.Game.Reads.Count == 0 && ignored.Calls.Contains("look 202 redraw=True") && !Has(ignored.Loader.Report.LeftOut, "picked") &&
+                         ignored.Loader.Report.LeftOut.Contains("Actor 2: its MCDF wasn't loaded (one.mcdf isn't beside the scene file); its .chara look is used instead."),
+            "ignored: the .chara look with today's line, no read");
+        var turnedUp = new Rig();
+        turnedUp.Start(Scene(), picks: new Dictionary<Guid, string> { [OneScene] = SceneLoads.Ignore });
+        turnedUp.Run();
+        Assertions.Check(turnedUp.Game.Reads.Single().Path == beside, "ignored: a file found beside the scene by the load is still read");
+
+        var yours = new Rig();
+        yours.Game.Sizes[Moved] = 4096;
+        yours.Start(Scene(new SceneLinks(null, null, null, null, new SceneMcdf("one.mcdf", 4096))), new SceneLoadOptions(SceneParts.All),
+            picks: new Dictionary<Guid, string> { [YouScene] = Moved });
+        yours.Run();
+        Assertions.Check(yours.Game.Reads.Single().Path == beside && !yours.Calls.Any(call => call.StartsWith("mcdf apply 201", StringComparison.Ordinal)),
+            "pick: one keyed to You reads nothing for 201");
+
+        var noFolder = new Rig();
+        noFolder.Game.Sizes[Moved] = 4096;
+        noFolder.Start(Scene(), folder: null, picks: pick);
+        noFolder.Run();
+        Assertions.Check(noFolder.Game.Reads.Single().Path == Moved && !Has(noFolder.Loader.Report.LeftOut, "folder isn't known"),
+            "pick: works with no scene folder");
+
+        var noLinks = new Rig();
+        noLinks.Game.Sizes[Moved] = 4096;
+        noLinks.Start(Scene(), SceneLoadOptions.Default with { Parts = SceneLoadOptions.Default.Parts & ~SceneParts.Links }, picks: pick);
+        noLinks.Run();
+        Assertions.Check(noLinks.Game.Reads.Count == 0 && !Has(noLinks.Loader.Report.Done, "picked") && noLinks.Calls.Contains("look 202 redraw=True"),
+            "pick: without the links part nothing is read");
+    }
+
     static void Parts()
     {
         var poses = new Rig();
@@ -665,8 +806,9 @@ internal static class SceneLoadScenarios
             Game.Sizes[Path.Combine(Folder, "one.mcdf")] = 4096;
         }
 
-        public string? Start(SceneRecord scene, SceneLoadOptions? options = null, string? folder = Folder, IReadOnlyList<string>? leftOut = null) =>
-            Loader.Start(new SceneRead(scene, leftOut ?? [], null), folder, options ?? SceneLoadOptions.Default);
+        public string? Start(SceneRecord scene, SceneLoadOptions? options = null, string? folder = Folder, IReadOnlyList<string>? leftOut = null,
+            IReadOnlyDictionary<Guid, string>? picks = null) =>
+            Loader.Start(new SceneRead(scene, leftOut ?? [], null), folder, options ?? SceneLoadOptions.Default, picks);
 
         /// <summary>An older spawn of ours (object 202), settled, with no call logged; another plugin's actor at 240.</summary>
         public void SpawnOld()

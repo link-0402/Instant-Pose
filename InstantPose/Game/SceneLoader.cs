@@ -167,9 +167,32 @@ internal interface ISceneLoadGame
     (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items);
 }
 
-/// <summary>The pure rules of a scene load: the frame by the territory rule, the MCDF beside the scene file, the orbit remap, "Actor N" names. No game access.</summary>
+/// <summary>Where a spawn's MCDF stands before a load (p9-map row 171): beside the scene file with its saved size, not there, there with another size, or the user's choice.</summary>
+internal enum SceneMcdfStatus
+{
+    Found,
+    Missing,
+    WrongSize,
+
+    /// <summary>The user picked a file that is there: read whatever its name and size.</summary>
+    Picked,
+
+    /// <summary>The user chose not to pick one for a file that isn't beside the scene: the spawn takes its <c>.chara</c> look.</summary>
+    Ignored,
+}
+
+/// <summary>
+/// A spawn's MCDF checked (<see cref="SceneLoads.McdfCheck"/>): its status, the file a load reads or null, why none (the line a load lists),
+/// and a note for the report: the picked file's other size, or a pick that isn't there.
+/// </summary>
+internal sealed record SceneMcdfCheck(SceneMcdfStatus Status, string? Path, string? Problem, string? Note);
+
+/// <summary>The pure rules of a scene load: the frame by the territory rule, the MCDF beside the scene file or picked, the orbit remap, "Actor N" names. No game access.</summary>
 internal static class SceneLoads
 {
+    /// <summary>The pick that says "ignore it": the spawn takes its <c>.chara</c> look unless the file turns up beside the scene by the load.</summary>
+    public const string Ignore = "";
+
     /// <summary>
     /// The frame a load places by (decision 4): "Where saved" puts the scene's world values back, only in the territory it was saved in
     /// (<see cref="ScenePlacement.WhereSavedAllowed"/>), else it is refused; "Here" places it by <paramref name="here"/> (your character's
@@ -195,14 +218,45 @@ internal static class SceneLoads
     /// </summary>
     public static (string? Path, string? Problem) McdfPath(string? sceneFolder, SceneMcdf mcdf, Func<string, long?> size)
     {
+        var (_, path, problem) = Beside(sceneFolder, mcdf, size);
+        return (path, problem);
+    }
+
+    /// <summary>
+    /// The spawn's MCDF with the user's <paramref name="pick"/> (null: none; <see cref="Ignore"/>): a picked file that is there is read
+    /// whatever its name and size (p9-map row 171: the size is only noted); else the file beside the scene as <see cref="McdfPath"/> finds
+    /// it, noting a pick that isn't there. Ignored only while nothing is beside the scene to read.
+    /// </summary>
+    public static SceneMcdfCheck McdfCheck(string? sceneFolder, SceneMcdf mcdf, string? pick, Func<string, long?> size)
+    {
+        string? gone = null;
+        if (!string.IsNullOrEmpty(pick))
+        {
+            if (size(pick) is { } picked)
+                return new SceneMcdfCheck(SceneMcdfStatus.Picked, pick, null, picked == mcdf.Size ? null
+                    : $"the MCDF picked for it, {Path.GetFileName(pick)}, is {picked} bytes, not the {mcdf.Size} the scene saved for {mcdf.Name}; it is used anyway");
+            gone = $"the MCDF picked for it, {pick}, isn't there, so it is looked for beside the scene file";
+        }
+        var (status, path, problem) = Beside(sceneFolder, mcdf, size);
+        return new SceneMcdfCheck(pick == Ignore && path == null ? SceneMcdfStatus.Ignored : status, path, problem, gone);
+    }
+
+    /// <summary>Each spawn of the scene with an MCDF (never You: links go on the new spawns only), checked with its pick by scene actor id.</summary>
+    public static IReadOnlyList<(SceneActor Actor, SceneMcdfCheck Check)> Mcdfs(SceneRecord scene, string? sceneFolder, IReadOnlyDictionary<Guid, string>? picks,
+        Func<string, long?> size) =>
+        [.. scene.Actors.Where(actor => !actor.You && actor.Links?.Mcdf != null)
+            .Select(actor => (actor, McdfCheck(sceneFolder, actor.Links!.Mcdf!, picks?.GetValueOrDefault(actor.Id), size)))];
+
+    private static (SceneMcdfStatus Status, string? Path, string? Problem) Beside(string? sceneFolder, SceneMcdf mcdf, Func<string, long?> size)
+    {
         if (string.IsNullOrEmpty(sceneFolder))
-            return (null, $"the scene's folder isn't known, so {mcdf.Name} can't be looked for");
+            return (SceneMcdfStatus.Missing, null, $"the scene's folder isn't known, so {mcdf.Name} can't be looked for");
         var path = Path.Combine(sceneFolder, mcdf.Name);
         return size(path) switch
         {
-            null => (null, $"{mcdf.Name} isn't beside the scene file"),
-            var found when found != mcdf.Size => (null, $"{mcdf.Name} beside the scene file is {found} bytes, not the {mcdf.Size} the scene saved"),
-            _ => (path, null),
+            null => (SceneMcdfStatus.Missing, null, $"{mcdf.Name} isn't beside the scene file"),
+            var found when found != mcdf.Size => (SceneMcdfStatus.WrongSize, null, $"{mcdf.Name} beside the scene file is {found} bytes, not the {mcdf.Size} the scene saved"),
+            _ => (SceneMcdfStatus.Found, path, null),
         };
     }
 
@@ -224,8 +278,8 @@ internal static class SceneLoads
 /// <item>Spawning: each saved spawn a clone of your GPose character with no plugin look of yours (<c>copyLook</c> off), a companion slot when it
 /// had a companion; once settled (<see cref="SpawnFrames"/>) it is placed at its spot and yaw in the frame, given its companion and its name.</item>
 /// <item>Linking: on each settled spawn, its collection (its own "Pose N" assignment), its Glamourer state (which wins over its design: both
-/// were saved, the state holds the design), else its design, its profile (a temporary one), then its MCDF file once read, found beside the
-/// scene file by name and size (else its <c>.chara</c> look is used, listed); then the redraws are waited for, quiet for
+/// were saved, the state holds the design), else its design, its profile (a temporary one), then its MCDF file once read: the file the user
+/// picked for it (P9.4), else found beside the scene file by name and size (else its <c>.chara</c> look is used, listed); then the redraws are waited for, quiet for
 /// <see cref="QuietFrames"/> frames (<see cref="LinkFrames"/>).</item>
 /// <item>Looking: each spawn's look (not one whose MCDF went on) with a redraw, and your character's when ticked, then quiet again
 /// (<see cref="LookFrames"/>).</item>
@@ -268,6 +322,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         public bool Settled;
         public bool Failed;
         public ISceneFileRead? Mcdf;
+        // The name of the file read: the saved one, or the picked file's.
+        public string? McdfName;
         public bool McdfHandled;
         public bool McdfApplied;
         public bool Posed;
@@ -309,10 +365,11 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
     /// <summary>
     /// Starts loading <paramref name="read"/>'s scene, read from <paramref name="folder"/> (where its MCDF files are looked for), with
-    /// <paramref name="options"/>; the ticks do the rest. Refused while a load runs, outside GPose, without your GPose character drawn, with no
-    /// part asked for, and for "Where saved" in another territory. Why not, or null.
+    /// <paramref name="options"/>; the ticks do the rest. <paramref name="picks"/>: an MCDF file the user picked per scene actor id, read
+    /// before the one beside the scene (<see cref="SceneLoads.McdfCheck"/>). Refused while a load runs, outside GPose, without your GPose
+    /// character drawn, with no part asked for, and for "Where saved" in another territory. Why not, or null.
     /// </summary>
-    public string? Start(SceneRead read, string? folder, SceneLoadOptions options)
+    public string? Start(SceneRead read, string? folder, SceneLoadOptions options, IReadOnlyDictionary<Guid, string>? picks = null)
     {
         if (Running)
             return "A scene is loading already: cancel it first.";
@@ -357,13 +414,16 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 continue;
             entries.Add(entry);
         }
-        StartReads(folder);
+        StartReads(folder, picks);
         Next(SceneLoadStage.Replacing);
         return null;
     }
 
-    /// <summary>The MCDF files of the spawns, looked for beside the scene file and read off the framework thread from the start, so they are there by the links.</summary>
-    private void StartReads(string? folder)
+    /// <summary>
+    /// The MCDF files of the spawns, the picked one or else the one beside the scene file, read off the framework thread from the start, so
+    /// they are there by the links. A picked file of another size is noted; a pick that isn't there is listed and the file beside looked for.
+    /// </summary>
+    private void StartReads(string? folder, IReadOnlyDictionary<Guid, string>? picks)
     {
         if (!options.Takes(SceneParts.Links))
             return;
@@ -372,13 +432,16 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         {
             if (entry.Scene.Links?.Mcdf is not { } mcdf)
                 continue;
-            var (path, missing) = SceneLoads.McdfPath(folder, mcdf, game.FileSize);
-            if (path == null)
+            var check = SceneLoads.McdfCheck(folder, mcdf, picks?.GetValueOrDefault(entry.Scene.Id), game.FileSize);
+            if (check.Note is { } note)
+                (check.Status == SceneMcdfStatus.Picked ? done : left).Add($"{entry.Scene.Name}: {note}.");
+            if (check.Path is not { } path)
             {
                 entry.McdfHandled = true;
-                left.Add($"{entry.Scene.Name}: its MCDF wasn't loaded ({missing}); its .chara look is used instead.");
+                left.Add($"{entry.Scene.Name}: its MCDF wasn't loaded ({check.Problem}); its .chara look is used instead.");
                 continue;
             }
+            entry.McdfName = Path.GetFileName(path);
             entry.Mcdf = game.ReadMcdf(path);
         }
     }
@@ -559,7 +622,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (!entry.Mcdf!.Done)
                 continue;
             entry.McdfHandled = true;
-            var name = entry.Scene.Links!.Mcdf!.Name;
+            var name = entry.McdfName;
             if (entry.Mcdf.Problem is { } unread)
             {
                 entry.Mcdf.Drop();

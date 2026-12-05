@@ -46,6 +46,8 @@ internal sealed partial class BridgeTools
                 };
                 return node;
             }
+            case "read":
+                return SceneReadTool(arguments);
             case "load":
                 return SceneLoad(arguments);
             case "status":
@@ -64,7 +66,7 @@ internal sealed partial class BridgeTools
             case "library":
                 return SceneLibraryTool(arguments);
             default:
-                throw new ArgumentException($"Unknown action '{action}': capture, save, load, status, cancel, restore_check or library.");
+                throw new ArgumentException($"Unknown action '{action}': capture, save, read, load, status, cancel, restore_check or library.");
         }
     }
 
@@ -155,20 +157,36 @@ internal sealed partial class BridgeTools
     private SceneLoading Loading() => window.SceneLoad ?? throw new ArgumentException("The posing core hasn't started.");
 
     /// <summary>
-    /// load: the .ipscene under the temp folder read here, off the framework thread, then the loader started with the options; with wait (the
-    /// default) the frames are waited until it ends (at most frames, default 6000), and the report is the reply.
+    /// read (read only, P9.4): the .ipscene under the temp folder read here, nothing loaded; replies with the spawns' MCDF files as a load with
+    /// these picks would find them (<see cref="SceneMcdfsNode"/>) and what the file left out.
+    /// </summary>
+    private JsonNode SceneReadTool(JsonObject arguments)
+    {
+        var (path, read) = SceneFileOf(arguments);
+        var scene = read.Scene!;
+        var picks = ScenePicksOf(arguments, scene);
+        return new JsonObject
+        {
+            ["path"] = path,
+            ["actors"] = scene.Actors.Count,
+            ["mcdfs"] = SceneMcdfsNode(scene, Path.GetDirectoryName(path), picks),
+            ["leftOut"] = new JsonArray([.. read.LeftOut.Select(item => (JsonNode)item)]),
+        };
+    }
+
+    /// <summary>
+    /// load: the .ipscene under the temp folder read here, off the framework thread, then the loader started with the options and the MCDF
+    /// picks; with wait (the default) the frames are waited until it ends (at most frames, default 6000), and the report is the reply, with
+    /// the spawns' MCDF files as checked before the load.
     /// </summary>
     private JsonNode SceneLoad(JsonObject arguments)
     {
-        var path = String(arguments, "path") ?? throw new ArgumentException("Give the .ipscene file's full path, under the temp folder.");
-        if (SceneFiles.TestPathProblem(path, Path.GetTempPath()) is { } outside)
-            throw new ArgumentException(outside);
-        path = Path.GetFullPath(path);
-        var read = SceneLoading.ReadFile(path);
-        if (read.Scene == null)
-            throw new ArgumentException(read.Problem ?? "The scene can't be read.");
+        var (path, read) = SceneFileOf(arguments);
         var options = SceneLoadOptionsOf(arguments);
-        OnFramework(() => Loading().Loader.Start(read, Path.GetDirectoryName(path), options) is { } refused ? throw new ArgumentException(refused) : 0);
+        var picks = ScenePicksOf(arguments, read.Scene!);
+        var folder = Path.GetDirectoryName(path);
+        var mcdfs = SceneMcdfsNode(read.Scene!, folder, picks);
+        OnFramework(() => Loading().Loader.Start(read, folder, options, picks) is { } refused ? throw new ArgumentException(refused) : 0);
         var limit = Math.Clamp(Int(arguments, "frames") ?? 6000, 0, 20000);
         var waited = 0;
         if (arguments["wait"] is not JsonValue wait || !wait.TryGetValue<bool>(out var waits) || waits)
@@ -182,9 +200,62 @@ internal sealed partial class BridgeTools
             var node = SceneLoadNode(Loading().Loader);
             node["path"] = path;
             node["waited"] = waited;
+            node["mcdfs"] = mcdfs;
             return (JsonNode)node;
         });
     }
+
+    /// <summary>The .ipscene at path (under the temp folder only) read here, or why not.</summary>
+    private static (string Path, SceneRead Read) SceneFileOf(JsonObject arguments)
+    {
+        var path = String(arguments, "path") ?? throw new ArgumentException("Give the .ipscene file's full path, under the temp folder.");
+        if (SceneFiles.TestPathProblem(path, Path.GetTempPath()) is { } outside)
+            throw new ArgumentException(outside);
+        path = Path.GetFullPath(path);
+        var read = SceneLoading.ReadFile(path);
+        if (read.Scene == null)
+            throw new ArgumentException(read.Problem ?? "The scene can't be read.");
+        return (path, read);
+    }
+
+    /// <summary>
+    /// The MCDF picks from the arguments (P9.4): picks, an object of scene actor (its id, or its saved name when only one spawn with an MCDF
+    /// has it) to the MCDF file's full path, or "" to ignore it. Only a spawn with an MCDF can be named. Null without picks.
+    /// </summary>
+    private static Dictionary<Guid, string>? ScenePicksOf(JsonObject arguments, SceneRecord scene)
+    {
+        if (arguments["picks"] is not JsonObject given)
+            return arguments["picks"] == null ? null : throw new ArgumentException("picks: an object of actor id or name to an MCDF file's path (\"\" to ignore it).");
+        var named = scene.Actors.Where(actor => !actor.You && actor.Links?.Mcdf != null).ToList();
+        var picks = new Dictionary<Guid, string>();
+        foreach (var (key, value) in given)
+        {
+            var pick = value is JsonValue text && text.TryGetValue<string>(out var path) ? path : throw new ArgumentException($"picks: '{key}' needs a path, or \"\" to ignore it.");
+            var matches = Guid.TryParse(key, out var id) ? named.Where(actor => actor.Id == id).ToList() : named.Where(actor => actor.Name == key).ToList();
+            picks[matches.Count switch
+            {
+                1 => matches[0].Id,
+                0 => throw new ArgumentException($"picks: no spawn with an MCDF is '{key}': {string.Join(", ", named.Select(actor => $"{actor.Name} ({actor.Id})"))}."),
+                _ => throw new ArgumentException($"picks: {matches.Count} spawns are named '{key}': give the id."),
+            }] = pick;
+        }
+        return picks;
+    }
+
+    /// <summary>Each spawn's MCDF as a load with the picks would find it: id, name, the saved file and size, status, the file read, why none, the note, the pick.</summary>
+    private static JsonArray SceneMcdfsNode(SceneRecord scene, string? folder, IReadOnlyDictionary<Guid, string>? picks) =>
+        new([.. SceneLoads.Mcdfs(scene, folder, picks, SceneLoading.SizeOf).Select(row => (JsonNode)new JsonObject
+        {
+            ["id"] = row.Actor.Id.ToString(),
+            ["name"] = row.Actor.Name,
+            ["mcdf"] = row.Actor.Links!.Mcdf!.Name,
+            ["size"] = row.Actor.Links.Mcdf.Size,
+            ["status"] = row.Check.Status.ToString(),
+            ["path"] = row.Check.Path,
+            ["problem"] = row.Check.Problem,
+            ["note"] = row.Check.Note,
+            ["pick"] = picks?.GetValueOrDefault(row.Actor.Id),
+        })]);
 
     /// <summary>The options from the arguments: parts (names of <see cref="SceneParts"/>; default all but YourLook), replace, where (here or saved).</summary>
     private static SceneLoadOptions SceneLoadOptionsOf(JsonObject arguments)

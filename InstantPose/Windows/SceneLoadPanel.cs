@@ -15,18 +15,59 @@ namespace InstantPose.Windows;
 /// TerritoryType sheet, looked up once per territory, never in the draw; "Where saved" off in another territory, with why), and what the file
 /// itself left out at save. The options are remembered (<see cref="SceneLoadChoices"/>); a remembered "Where saved" stays remembered but loads
 /// "Here" where it isn't allowed. While a load runs: its stage, frames and cap, with Cancel; after it, the loader's report until closed.
-/// A load started from a file makes it the scene Save writes over (<see cref="SceneTarget"/>, P8.5). Framework thread only, but for the file
-/// read, which runs on a task.
+/// A load started from a file makes it the scene Save writes over (<see cref="SceneTarget"/>, P8.5). With the plugin links on, each spawn's
+/// MCDF is listed as found beside the scene, missing or of another size, with Pick file... and Ignore for one not found (P9.4, p9-map row 171,
+/// after Ktisis's <c>SceneMCDFModal</c> but before the load rather than mid-load); the picks go to the loader. Framework thread only, but for
+/// the file read, which runs on a task.
 /// </summary>
-internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, Configuration config, Action save, Func<uint, string?> placeName, SceneTarget target)
+internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, Configuration config, Action save, Func<uint, string?> placeName, SceneTarget target,
+    Func<string?> mcdfFolder)
 {
-    /// <summary>A file read, waiting for its options: the read, its folder (where its MCDF files are looked for), its name, and its map line for the territory it was made in.</summary>
-    private sealed record Pending(SceneRead Read, SceneRecord Scene, string Folder, string Name, SceneMapLine Map, uint Territory, string FullPath);
+    private const string McdfFilter = "MCDF files{.mcdf}";
+
+    /// <summary>
+    /// A file read, waiting for its options: the read, its folder (where its MCDF files are looked for), its name, its map line for the
+    /// territory it was made in, and the spawns' MCDF files with the picks.
+    /// </summary>
+    private sealed record Pending(SceneRead Read, SceneRecord Scene, string Folder, string Name, SceneMapLine Map, uint Territory, string FullPath, McdfChoices Mcdf);
+
+    /// <summary>The picks per scene actor id (a path, or <see cref="SceneLoads.Ignore"/>) and the MCDF checks, made again on each change, never in the draw.</summary>
+    private sealed class McdfChoices
+    {
+        private readonly SceneRecord scene;
+        private readonly string folder;
+        private readonly Func<string, long?> size;
+        private readonly Dictionary<Guid, string> picks = [];
+
+        public McdfChoices(SceneRecord scene, string folder, Func<string, long?> size)
+        {
+            this.scene = scene;
+            this.folder = folder;
+            this.size = size;
+            Checks = SceneLoads.Mcdfs(scene, folder, picks, size);
+        }
+
+        public IReadOnlyDictionary<Guid, string> Picks => picks;
+
+        public IReadOnlyList<(SceneActor Actor, SceneMcdfCheck Check)> Checks { get; private set; }
+
+        /// <summary>Picks a file for the actor, ignores it (<see cref="SceneLoads.Ignore"/>) or, with null, takes the choice back.</summary>
+        public void Set(Guid actor, string? pick)
+        {
+            if (pick == null)
+                picks.Remove(actor);
+            else
+                picks[actor] = pick;
+            Checks = SceneLoads.Mcdfs(scene, folder, picks, size);
+        }
+    }
 
     private readonly Dictionary<uint, string?> places = [];
     private Task<SceneRead>? reading;
     private string readingPath = string.Empty;
     private Pending? pending;
+    // The folder an MCDF was last picked from here, this session.
+    private string? pickFolder;
     // Whether the loader's report is shown: set by a load started here, cleared by Close.
     private bool reporting;
 
@@ -68,8 +109,9 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             if (read.Scene is { } scene)
             {
                 var territory = session.WorldState.Territory;
-                pending = new Pending(read, scene, Path.GetDirectoryName(readingPath) ?? string.Empty, Path.GetFileName(readingPath),
-                    SceneLoadChoices.MapLine(scene, territory, Place), territory, readingPath);
+                var folder = Path.GetDirectoryName(readingPath) ?? string.Empty;
+                pending = new Pending(read, scene, folder, Path.GetFileName(readingPath), SceneLoadChoices.MapLine(scene, territory, Place), territory, readingPath,
+                    new McdfChoices(scene, folder, loading.FileSize));
                 reporting = false;
             }
         }
@@ -133,7 +175,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
     }
 
     /// <summary>Below the Scene section's buttons: the read under way, the progress of a load, the options of a file read, or the last load's report.</summary>
-    public void Draw()
+    public void Draw(FileDialogManager dialogs)
     {
         if (reading != null)
         {
@@ -144,14 +186,14 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         if (Loader.Running)
             DrawProgress();
         else if (pending is { } open)
-            DrawOptions(open);
+            DrawOptions(open, dialogs);
         else if (reporting)
             DrawReport();
         if (Problem != null)
             Ui.Banner("scene-load-problem", Severity.Error, Problem);
     }
 
-    private void DrawOptions(Pending open)
+    private void DrawOptions(Pending open, FileDialogManager dialogs)
     {
         var scene = open.Scene;
         var spawns = scene.Actors.Count(actor => !actor.You);
@@ -217,6 +259,10 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
 
         Remembered = new SceneLoadOptions(parts, replace, whereSaved);
 
+        // An MCDF goes on a new spawn only: with the actors and their links loaded.
+        if ((parts & (SceneParts.Actors | SceneParts.Links)) == (SceneParts.Actors | SceneParts.Links) && open.Mcdf.Checks.Count > 0)
+            DrawMcdfs(open, dialogs);
+
         if (open.Read.LeftOut.Count > 0)
         {
             Ui.Hint("Left out when the scene was saved:");
@@ -227,7 +273,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         var options = SceneLoadChoices.Effective(Remembered, map.Same);
         if (Ui.PrimaryButton("Load", FontAwesomeIcon.FileImport, options.Parts != SceneParts.None))
         {
-            Problem = Loader.Start(open.Read, open.Folder, options);
+            Problem = Loader.Start(open.Read, open.Folder, options, open.Mcdf.Picks);
             if (Problem == null)
             {
                 pending = null;
@@ -242,6 +288,59 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         {
             pending = null;
             Problem = null;
+        }
+    }
+
+    /// <summary>
+    /// Each spawn's MCDF: found, missing or another size beside the scene, picked or ignored. One not found gets Pick file... (the MCDF filter,
+    /// from the folder last picked from, else the Appearance tab's, else the scene's) and Ignore; a choice can be taken back. A cancelled
+    /// dialog changes nothing: the spawn then takes its .chara look, as without a pick.
+    /// </summary>
+    private void DrawMcdfs(Pending open, FileDialogManager dialogs)
+    {
+        Ui.Label("MCDF files", "Each spawn's MCDF file is looked for beside the scene file by its name and size. Pick the file for one that isn't there, "
+                               + "or ignore it: the spawn then takes its .chara look.");
+        var palette = Theme.Current.Palette;
+        var choices = open.Mcdf;
+        foreach (var (actor, check) in choices.Checks)
+        {
+            var mcdf = actor.Links!.Mcdf!;
+            // The value kept short, so the buttons beside it stay in view; the whole reason in the tooltip.
+            var (colour, value, tooltip) = check.Status switch
+            {
+                SceneMcdfStatus.Found => (palette.Success, $"{mcdf.Name}, found", "Found beside the scene file with the size the scene saved."),
+                SceneMcdfStatus.Picked => (check.Note == null ? palette.Success : palette.Warning, $"{Path.GetFileName(check.Path)}, picked",
+                    $"{check.Path}{(check.Note != null ? $"\n{check.Note}." : "")}"),
+                SceneMcdfStatus.Ignored => (palette.Muted, $"{mcdf.Name}, ignored", $"{check.Problem}: its .chara look is used."),
+                SceneMcdfStatus.WrongSize => (palette.Warning, $"{mcdf.Name}, another size", $"{check.Problem}."),
+                _ => (palette.Warning, $"{mcdf.Name}, missing", $"{check.Problem}."),
+            };
+            Ui.StatusDot(actor.Name, colour, value, tooltip);
+            var id = actor.Id;
+            if (check.Status is SceneMcdfStatus.Missing or SceneMcdfStatus.WrongSize)
+            {
+                ImGui.SameLine();
+                if (ImGui.Button($"Pick file...##scene-mcdf-pick-{id}"))
+                    dialogs.OpenFileDialog($"Pick the MCDF file for {actor.Name} ({mcdf.Name})", McdfFilter, (ok, paths) =>
+                    {
+                        if (!ok || paths.Count == 0)
+                            return;
+                        pickFolder = Path.GetDirectoryName(paths[0]);
+                        choices.Set(id, paths[0]);
+                    }, 1, pickFolder ?? mcdfFolder() ?? open.Folder, false);
+                Ui.Tooltip($"Pick the file to read for {actor.Name} instead of {mcdf.Name} beside the scene; its name and size don't have to match.");
+                ImGui.SameLine();
+                if (ImGui.Button($"Ignore##scene-mcdf-ignore-{id}"))
+                    choices.Set(id, SceneLoads.Ignore);
+                Ui.Tooltip("Load without it: the spawn takes its .chara look.");
+            }
+            else if (check.Status is SceneMcdfStatus.Picked or SceneMcdfStatus.Ignored)
+            {
+                ImGui.SameLine();
+                if (ImGui.Button($"Undo##scene-mcdf-undo-{id}"))
+                    choices.Set(id, null);
+                Ui.Tooltip("Takes the choice back: the file is looked for beside the scene again.");
+            }
         }
     }
 

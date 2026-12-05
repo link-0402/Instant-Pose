@@ -115,7 +115,10 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public string? SetCollection(ActorId spawn, PartnerLink collection) => Ours(spawn) ?? session.Links.SetCollection(spawn.ObjectIndex, collection);
 
-    public long? FileSize(string path)
+    public long? FileSize(string path) => SizeOf(path);
+
+    /// <summary>The file's size in bytes, or null when it isn't there or can't be looked at. Any thread.</summary>
+    public static long? SizeOf(string path)
     {
         try
         {

@@ -699,6 +699,10 @@ Paths are relative to its `Ktisis/` folder.
   opens again and a drag moves. Here the button is a FontAwesome glyph, a drag is told from a click by distance rather than by a
   quarter-second hold, the spot is saved when let go, and there is no right-click menu. In `InstantPose/Windows/ReopenButton.cs`,
   `InstantPose/Windows/ReopenRule.cs`, `InstantPose/Configuration.cs` and `InstantPose/Windows/PosingWindow.cs`.
+- `Interface/Editor/Popup/SceneMCDFModal.cs` (design only: a scene actor's MCDF that isn't found, with Pick File and Ignore). Here every
+  spawn's MCDF is listed with its status in the load options before the load rather than in a modal during it, a picked file is read
+  whatever its name and size (a differing size is noted), and a choice can be taken back. In `InstantPose/Game/SceneLoader.cs` and
+  `InstantPose/Windows/SceneLoadPanel.cs`.
 
 # Instant Edit
 

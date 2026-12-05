@@ -385,7 +385,7 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (ImGui.BeginChild("scene", Vector2.Zero))
             {
-                Scene?.DrawLibrary(SceneLoadPanel, () => Library?.ShowScenes());
+                Scene?.DrawLibrary(SceneLoadPanel, dialogs, () => Library?.ShowScenes());
                 ScenePanel?.Draw(Props, lights, () => tab = CameraTab);
             }
             ImGui.EndChild();

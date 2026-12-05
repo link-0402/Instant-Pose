@@ -278,14 +278,14 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             Ui.Hint(Message);
         if (Problem != null)
             Ui.Banner("scene-problem", Severity.Error, Problem);
-        load?.Draw();
+        load?.Draw(dialogs);
     }
 
     /// <summary>
     /// The Scene tab's library row (P8.5): the scene library (<paramref name="openLibrary"/>), Save over the scene opened or saved last, what
     /// the last save did, then the load panel's options, progress or report.
     /// </summary>
-    public void DrawLibrary(SceneLoadPanel? load, Action openLibrary)
+    public void DrawLibrary(SceneLoadPanel? load, FileDialogManager dialogs, Action openLibrary)
     {
         if (Ui.IconTextButton(FontAwesomeIcon.Images, "Scene library", "Your scene folders as pictures, and the autosaves' scenes: open one, or save the scene under a name."))
             openLibrary();
@@ -307,7 +307,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             Ui.Hint(Message);
         if (Problem != null)
             Ui.Banner("scene-library-problem", Severity.Error, Problem);
-        load?.Draw();
+        load?.Draw(dialogs);
     }
 
     /// <summary>Reads the picked picture; refused when it isn't a PNG or JPEG or is too large.</summary>

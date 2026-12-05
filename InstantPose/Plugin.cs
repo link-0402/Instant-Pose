@@ -194,7 +194,7 @@ public sealed class Plugin : IDalamudPlugin
             framework.Update += sceneLoad.Tick;
             session.Tracker.ActorRemoved += sceneLoad.ActorRemoved;
             posingWindow.SceneLoad = sceneLoad;
-            sceneLoadPanel = new SceneLoadPanel(session, sceneLoad, configuration, settings.Save, PlaceName, sceneTarget);
+            sceneLoadPanel = new SceneLoadPanel(session, sceneLoad, configuration, settings.Save, PlaceName, sceneTarget, () => posingWindow.Mcdf?.Folder);
             framework.Update += sceneLoadPanel.Tick;
             posingWindow.SceneLoadPanel = sceneLoadPanel;
             // The autosave writes the scene beside its poses, never while a scene loads; the scene library saves and opens through the same.
