@@ -340,7 +340,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         {
             if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all##camera-light-reset", "Reset every value changed here to GPose's.", enabled: touched != LightFields.None))
                 problem = lights.RestoreCamera(camera.Index, LightFields.All);
-            Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu. Changes reset when you leave GPose.");
+            Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu; changes reset when you leave GPose.");
         }
         ImGui.PushID(scope);
         DrawLight(lights, shape);

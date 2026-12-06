@@ -79,7 +79,6 @@ internal sealed class GoboPicker(ITextureProvider textures, Action closeOnEscape
             if (ImGui.Button("Clear##gobo-clear") && enabled && current != null)
                 cleared = true;
         }
-        Ui.Tooltip("Remove the texture from the light.");
         ImGui.PopID();
         return (picked, cleared);
     }

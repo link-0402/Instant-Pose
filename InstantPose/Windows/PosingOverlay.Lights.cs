@@ -164,7 +164,7 @@ internal sealed partial class PosingOverlay
             var marker = markers[markerHover];
             LightHovered = $"marker 0x{marker.Light.Address:X}";
             ImGui.SetNextFrameWantCaptureMouse(true);
-            ImGui.SetTooltip($"{LightPanel.ShapeName(marker.Light.Values.LightShape)} world light, {marker.Distance:0.0} m\nClick to import.");
+            ImGui.SetTooltip($"World light: {LightPanel.ShapeName(marker.Light.Values.LightShape)}, {marker.Distance:0.0} m\nClick to import.");
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 panel.Made(lights.Import(marker.Light.Address));

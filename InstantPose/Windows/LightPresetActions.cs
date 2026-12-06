@@ -26,7 +26,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
         if (id is { } light)
         {
             if (session.Lights.Find(light) is not { } view)
-                return (null, "That light is gone.");
+                return (null, $"There is no light {light}.");
             read = session.Lights.Read(light);
             visible = !view.Hidden;
             gobo = view.Gobo;
