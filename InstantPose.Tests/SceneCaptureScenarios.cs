@@ -78,17 +78,23 @@ internal static class SceneCaptureScenarios
     }
 
     static void Folders()    {
-        // "Cast" holds You, spawn 202, a spawn still drawing (left out) and "Set"; "Set" (hidden) holds the prop, both lights (Light 2 left
-        // out), the default camera (never saved) and "Close"; "Spare" is empty.
+        // "Cast" holds You, spawn 202, a spawn still drawing (left out) and the empty "Inner"; "Set" holds the prop, "Lamps" (hidden) both lights
+        // (Light 2 left out), "Cams" the default camera (never saved) and "Close"; "Spare" is empty. One group each (U2).
         var tree = new SceneTree();
-        var cast = tree.Create("Cast").Folder!.Value;
-        var set = tree.Create("Set", cast).Folder!.Value;
-        var spare = tree.Create("Spare").Folder!.Value;
+        var cast = tree.Create("Cast", SceneGroup.Actors).Folder!.Value;
+        var inner = tree.Create("Inner", SceneGroup.Actors, cast).Folder!.Value;
+        var set = tree.Create("Set", SceneGroup.Props).Folder!.Value;
+        var lamps = tree.Create("Lamps", SceneGroup.Lights).Folder!.Value;
+        var cams = tree.Create("Cams", SceneGroup.Cameras).Folder!.Value;
+        tree.Create("Spare", SceneGroup.Actors);
         foreach (var item in new[] { SceneItem.Actor(YouId, true), SceneItem.Actor(OneId, false), SceneItem.Actor(DrawingId, false) })
-            tree.Move(SceneNode.Of(item), cast, SceneNode.Of(set));
-        foreach (var item in new[] { SceneItem.Prop(1), SceneItem.Light(1), SceneItem.Light(2), SceneItem.Camera(0), SceneItem.Camera(1) })
-            tree.Move(SceneNode.Of(item), set);
-        tree.SetHidden(set, true);
+            tree.Move(SceneNode.Of(item), cast, SceneNode.Of(inner));
+        tree.Move(SceneNode.Of(SceneItem.Prop(1)), set);
+        foreach (var item in new[] { SceneItem.Light(1), SceneItem.Light(2) })
+            tree.Move(SceneNode.Of(item), lamps);
+        foreach (var item in new[] { SceneItem.Camera(0), SceneItem.Camera(1) })
+            tree.Move(SceneNode.Of(item), cams);
+        tree.SetHidden(lamps, true);
         var input = Input();
         input = input with
         {
@@ -100,18 +106,21 @@ internal static class SceneCaptureScenarios
         Assertions.Require(captured.Scene is not null, $"folders: the scene is captured ({captured.Problem})");
         var scene = captured.Scene!;
         var close = scene.Cameras.Single(camera => camera.Camera.Name == "Close");
-        Assertions.Check(scene.Folders.Count == 3 && scene.Folders[0] is { Name: "Cast", Parent: null, Hidden: false } && scene.Folders[0].Id == cast &&
-                         scene.Folders[0].Children.SequenceEqual([scene.Actors[0].Id, scene.Actors[1].Id, set]),
-            "folders: kept with their names and parents, each child by the id the scene gave its part; a spawn left out is left out of its folder too");
-        Assertions.Check(scene.Folders[1] is { Name: "Set", Hidden: true } && scene.Folders[1].Parent == cast &&
-                         scene.Folders[1].Children.SequenceEqual([scene.Props[0].Id, scene.Lights[0].Id, close.Id]) && scene.Folders[2] is { Name: "Spare", Children.Count: 0 },
+        Assertions.Check(scene.Folders.Count == 6 && scene.Folders[0] is { Name: "Cast", Parent: null, Hidden: false, Kind: SceneGroup.Actors } && scene.Folders[0].Id == cast &&
+                         scene.Folders[0].Children.SequenceEqual([scene.Actors[0].Id, scene.Actors[1].Id, inner]) &&
+                         scene.Folders[1] is { Name: "Inner", Kind: SceneGroup.Actors, Children.Count: 0 } && scene.Folders[1].Parent == cast,
+            "folders: kept with their names, parents and groups, each child by the id the scene gave its part; a spawn left out is left out of its folder too");
+        Assertions.Check(scene.Folders[2] is { Name: "Set", Kind: SceneGroup.Props } && scene.Folders[2].Children.SequenceEqual([scene.Props[0].Id]) &&
+                         scene.Folders[3] is { Name: "Lamps", Hidden: true, Kind: SceneGroup.Lights } && scene.Folders[3].Children.SequenceEqual([scene.Lights[0].Id]) &&
+                         scene.Folders[4] is { Name: "Cams", Kind: SceneGroup.Cameras } && scene.Folders[4].Id == cams && scene.Folders[4].Children.SequenceEqual([close.Id]) &&
+                         scene.Folders[5] is { Name: "Spare", Children.Count: 0 },
             "folders: a hidden folder keeps its hide; a light left out and the default camera aren't children; an empty folder is kept");
         var bytes = SceneRecords.Write(scene, out var problem);
         var back = bytes != null ? SceneRecords.Read(bytes) : null;
-        Assertions.Check(back is { Scene: { } read, LeftOut.Count: 0 } && read.Folders.Count == 3 &&
+        Assertions.Check(back is { Scene: { } read, LeftOut.Count: 0 } && read.Folders.Count == 6 &&
                          read.Folders.Zip(scene.Folders).All(pair => pair.First.Id == pair.Second.Id && pair.First.Name == pair.Second.Name &&
                                                                      pair.First.Parent == pair.Second.Parent && pair.First.Hidden == pair.Second.Hidden &&
-                                                                     pair.First.Children.SequenceEqual(pair.Second.Children)),
+                                                                     pair.First.Kind == pair.Second.Kind && pair.First.Children.SequenceEqual(pair.Second.Children)),
             $"folders: the scene with its folders is written and read back whole ({problem ?? back?.Problem})");
         var none = Capture(Input(), Fake());
         Assertions.Check(none.Scene is { Folders.Count: 0 }, "folders: no folders in the session, none in the scene");

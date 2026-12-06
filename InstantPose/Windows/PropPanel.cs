@@ -8,12 +8,12 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The Props tab: weapon and tool models placed freely in the GPose scene (<see cref="PropSpawns"/>), after Brio's object catalog and world
-/// object widget (<c>UI/Windows/CatalogWindow.cs</c>, <c>UI/Widgets/WorldObjects/WorldObjectWidget.cs</c>, GPL-3.0). Add prop opens the catalog:
-/// a search over the weapons and tools of the Item sheet and Anamnesis's prop list (a list clipper; the list is large), the favourites and the
-/// props placed last (kept in the configuration), and model ids typed by hand. Each prop's row hides or shows it, duplicates it (the copy sits on
-/// it until moved) and deletes it; the picked prop's place, turn (degrees) and scale are value fields (no undo step: not a pose edit, as in
-/// Brio), with Move to you, Move to camera and its two stains from the Stain sheet. Delete all after a Yes. Props go when GPose ends.
+/// The props' editor and catalog: weapon and tool models placed freely in the GPose scene (<see cref="PropSpawns"/>), after Brio's object
+/// catalog and world object widget (<c>UI/Windows/CatalogWindow.cs</c>, <c>UI/Widgets/WorldObjects/WorldObjectWidget.cs</c>, GPL-3.0). The
+/// Scene window's Props group (U2) lists them (hide, duplicate, delete, Delete all) and its + opens the catalog: a search over the weapons and
+/// tools of the Item sheet and Anamnesis's prop list (a list clipper; the list is large), the favourites and the props placed last (kept in the
+/// configuration), and model ids typed by hand. The main window draws the picked prop's place, turn (degrees) and scale as value fields (no undo
+/// step: not a pose edit, as in Brio), with Move to you, Move to camera and its two stains from the Stain sheet. Props go when GPose ends.
 /// A prop can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it, its own scale kept.
 /// </summary>
 internal sealed class PropPanel(Configuration config, Action save, Action closeOnEscape)
@@ -21,10 +21,10 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     private const string CatalogPopup = "prop-catalog";
     private const string StainPopup = "prop-stain";
 
-    // The picked prop, Delete all waiting for its Yes, and the last action's problem.
+    // The picked prop, the last action's problem, and whether the catalog placed a prop in this draw.
     private int picked = -1;
-    private bool confirmDeleteAll;
     private string? problem;
+    private bool placedNow;
 
     // The catalog: its search and the entries it finds, found again when the search or the list changes; the ids typed by hand.
     private string search = string.Empty;
@@ -42,7 +42,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     private Vector3 position, euler, scale = Vector3.One;
     private bool uniform = true;
 
-    /// <summary>The picked prop's id (the Scene tab's click sets it); the tab moves it to another prop when this one is gone.</summary>
+    /// <summary>The picked prop's id (the Scene window's click sets it, and a prop placed or duplicated there); -1 for none.</summary>
     public int Picked
     {
         get => picked;
@@ -74,7 +74,11 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         return null;
     }
 
-    /// <param name="editor">The Pose tab, whose actor and primary bone a prop attaches to (<see cref="BoneLinkRow"/>).</param>
+    /// <summary>
+    /// The picked prop's editor, which the main window draws while a prop is picked in the Scene window (U2); the list, Add and Delete all are
+    /// the Scene window's Props group. An empty state while no prop is picked, or it is gone.
+    /// </summary>
+    /// <param name="editor">The posed actor's editor, whose actor and primary bone a prop attaches to (<see cref="BoneLinkRow"/>).</param>
     public void Draw(PoseSession session, PoseEditor? editor = null)
     {
         if (!session.GPose.IsGPosing)
@@ -82,91 +86,22 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             Ui.EmptyState(FontAwesomeIcon.Cube, "Not in GPose", "Enter GPose to place props. They go when GPose ends.");
             return;
         }
-        var props = session.Props;
-        var views = props.Views;
-        if (Ui.PrimaryButton("Add prop", FontAwesomeIcon.Cube, views.Count < PropSpawns.MaxProps))
-        {
-            search = string.Empty;
-            foundFor = null;
-            ImGui.OpenPopup(CatalogPopup);
-        }
-        Ui.Tooltip(views.Count < PropSpawns.MaxProps ? "Pick a weapon or tool model to place at your character." : PropSpawns.Full);
-        DrawCatalog(session);
-        ImGui.SameLine();
-        confirmDeleteAll &= views.Count > 0;
-        if (confirmDeleteAll)
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Theme.Current.Palette.Warning, views.Count == 1 ? "Delete the prop?" : $"Delete all {views.Count} props?");
-            ImGui.SameLine();
-            if (ImGui.Button("Yes##props-delete-all"))
-            {
-                props.DeleteAll();
-                confirmDeleteAll = false;
-                problem = null;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("No##props-keep-all"))
-                confirmDeleteAll = false;
-        }
-        else
-        {
-            if (Ui.DangerButton("Delete all props", views.Count > 0))
-                confirmDeleteAll = true;
-            Ui.Tooltip("Deletes every prop Instant Pose placed, after a Yes.");
-        }
-        Ui.HintWrapped($"{views.Count} of {PropSpawns.MaxProps} props. They go when GPose ends. Moving a prop isn't an undo step.");
         if (session.PropSheets.Problem is { } sheets)
             Ui.Banner("prop-sheets", Severity.Warning, $"Part of the catalog couldn't be read: {sheets}");
         if (problem != null)
             Ui.Banner("props-problem", Severity.Warning, problem);
-
-        if (views.Count == 0)
-        {
-            Ui.Hint("No props yet.");
-            return;
-        }
-        if (views.All(view => view.Id != picked))
-            picked = views[^1].Id;
-        DrawList(session, views);
-        if (views.FirstOrDefault(view => view.Id == picked) is { } prop)
+        if (session.Props.Views.FirstOrDefault(view => view.Id == picked) is { } prop)
             DrawEditor(session, prop, editor);
+        else
+            Ui.EmptyState(FontAwesomeIcon.Cube, "No prop picked", "Pick a prop in the Scene window, or add one with the + on Props.");
     }
 
-    /// <summary>A row per prop: hide or show, its name (a click picks it), duplicate, delete.</summary>
-    private void DrawList(PoseSession session, IReadOnlyList<PropView> views)
+    /// <summary>Opens the catalog popup (Add prop), drawn by <see cref="DrawCatalog"/> in the same window and ID scope.</summary>
+    public void OpenCatalog()
     {
-        if (!ImGui.BeginTable("prop-list", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
-            return;
-        ImGui.TableSetupColumn("Prop", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
-        foreach (var view in views)
-        {
-            ImGui.PushID(view.Id);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            if (ImGui.Selectable($"{view.Label}##prop-row", view.Id == picked))
-                picked = view.Id;
-            Ui.Tooltip($"Model {view.Model}, stains {StainName(session, view.Stain0)} and {StainName(session, view.Stain1)}" +
-                       (view.Hidden ? "\nHidden." : string.Empty) + "\nClick to edit it.");
-            ImGui.TableNextColumn();
-            if (Ui.IconButton("visible", view.Hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, view.Hidden ? "Hidden. Click to show it." : "Shown. Click to hide it."))
-                problem = session.Props.SetHidden(view.Id, !view.Hidden);
-            ImGui.SameLine();
-            if (Ui.IconButton("duplicate", FontAwesomeIcon.Clone, "Duplicate: the same model, stains and place. The copy sits on it until you move it.", session.Props.Count < PropSpawns.MaxProps))
-            {
-                var (copy, why) = session.Props.Duplicate(view.Id);
-                problem = why;
-                if (copy != null)
-                    picked = copy.Id;
-            }
-            ImGui.SameLine();
-            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete it.", danger: true))
-                problem = session.Props.Delete(view.Id);
-            ImGui.PopID();
-        }
-        ImGui.EndTable();
+        search = string.Empty;
+        foundFor = null;
+        ImGui.OpenPopup(CatalogPopup);
     }
 
     /// <summary>The picked prop's fields, placement buttons, bone link and stains.</summary>
@@ -272,19 +207,20 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
 
     /// <summary>
     /// The catalog popup: a search, the favourites and the props placed last, the whole list under a clipper (only the rows in view are drawn),
-    /// each with its favourite star, and model ids typed by hand. A click places the prop at your character.
+    /// each with its favourite star, and model ids typed by hand. A click places the prop at your character and picks it. Whether one was placed.
     /// </summary>
-    private void DrawCatalog(PoseSession session)
+    public bool DrawCatalog(PoseSession session)
     {
+        placedNow = false;
         if (!ImGui.BeginPopup(CatalogPopup))
-            return;
+            return false;
         closeOnEscape();
         var scale = Theme.Current.Metrics.Scale;
         if (session.PropSheets.Load() is not { } entries)
         {
             Ui.Hint("Reading the catalog...");
             ImGui.EndPopup();
-            return;
+            return false;
         }
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
@@ -338,10 +274,21 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         var typed = (uint)typedSet <= ushort.MaxValue && (uint)typedSecondary <= ushort.MaxValue && (uint)typedVariant <= ushort.MaxValue && typedSet > 0;
         if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Place##prop-typed", typed ? "Place this model." : "Each id is 0 to 65535, and the set isn't 0.", enabled: typed))
         {
-            problem = Place(session, new PropModel((ushort)typedSet, (ushort)typedSecondary, (ushort)typedVariant)).Problem;
+            Placed(Place(session, new PropModel((ushort)typedSet, (ushort)typedSecondary, (ushort)typedVariant)));
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndPopup();
+        return placedNow;
+    }
+
+    /// <summary>A prop the catalog placed: picked, or the problem kept.</summary>
+    private void Placed((PropView? Prop, string? Problem) result)
+    {
+        problem = result.Problem;
+        if (result.Prop == null)
+            return;
+        picked = result.Prop.Id;
+        placedNow = true;
     }
 
     /// <summary>The favourites or the recents, by the catalog's name (the ids when it has none), each placed with a click.</summary>
@@ -359,7 +306,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             ImGui.SameLine();
             if (ImGui.Selectable($"{name}##quick"))
             {
-                problem = Place(session, model).Problem;
+                Placed(Place(session, model));
                 ImGui.CloseCurrentPopup();
             }
             Ui.Tooltip($"Model {model}. Click to place it.");
@@ -375,7 +322,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         ImGui.SameLine();
         if (ImGui.Selectable($"{entry.Name} ({entry.Model})##catalog"))
         {
-            problem = Place(session, entry.Model, label: entry.Name).Problem;
+            Placed(Place(session, entry.Model, label: entry.Name));
             ImGui.CloseCurrentPopup();
         }
         var from = entry.Source == PropSource.Item ? $"Item {entry.ItemId}" : "Anamnesis's prop list";

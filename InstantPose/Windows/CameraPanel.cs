@@ -10,10 +10,9 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The Camera tab: the camera list (<see cref="CameraList"/>) above the current camera's properties (<see cref="CameraControl"/>). The list is
-/// Brio's camera list and lifetime buttons (<c>UI/Widgets/Camera/CameraLifetimeWidet.cs</c>, GPL-3.0: add, clone, rename, lock, delete) and
-/// Ktisis's camera selector (<c>Interface/Components/Workspace/CameraSelector.cs</c>, GPL-3.0: previous and next as its keys); a click on a row
-/// switches to it. The properties are after Brio's camera editor (<c>UI/Controls/Editors/CameraEditor.cs</c>, <c>DrawBrioCam</c>, GPL-3.0) and
+/// The camera editor, which the main window draws while a camera is picked in the Scene window (U2): the current camera's properties
+/// (<see cref="CameraControl"/>). The camera list (<see cref="CameraList"/>: add, clone, rename, lock, delete, a click switches to it) is the
+/// Scene window's Cameras group (<see cref="SceneWindow"/>). The properties are after Brio's camera editor (<c>UI/Controls/Editors/CameraEditor.cs</c>, <c>DrawBrioCam</c>, GPL-3.0) and
 /// Ktisis's camera window (<c>Interface/Windows/CameraWindow.cs</c>, GPL-3.0): angle and pan in degrees, distance, FoV offset in degrees, roll and
 /// portrait; the position offset and the fixed position behind a lock, as Ktisis's; lifted distance and pitch limits and collision; the orbit
 /// target (Ktisis's <c>DrawOrbitTarget</c>, here a pick of the tracked actors); the tracked bones (Ktisis's <c>DrawTracking</c>: aim at or follow
@@ -32,9 +31,6 @@ internal sealed class CameraPanel
     private const float Degrees = 180 / MathF.PI;
 
     private string? problem;
-    // The camera whose name is being typed and the text.
-    private int renaming = -1;
-    private string renameText = string.Empty;
     // The presets: the name typed for Save, the one being renamed and its new name, the one asked about before a delete, the last load's note.
     private string presetName = string.Empty;
     private string? presetRenaming;
@@ -55,7 +51,6 @@ internal sealed class CameraPanel
             return;
         }
         var list = session.Cameras;
-        DrawList(list, freeKeys);
         if (list.Note is { } note)
             Ui.Banner("camera-note", Severity.Info, note);
         if (problem != null)
@@ -457,77 +452,6 @@ internal sealed class CameraPanel
             cutscene.Seek(time);
         if (player.Frame is { } frame)
             Ui.Hint($"Keyframe {frame.Index + 1} of {path.Keys.Count}{(frame.Blend > 0 ? $", {frame.Blend:P0} toward the next" : string.Empty)}.");
-    }
-
-    /// <summary>
-    /// The camera list: Add (from the view now), Add free camera, previous and next, then a row per camera, the default first; a click switches
-    /// to it. Each saved camera locks, clones, renames and deletes.
-    /// </summary>
-    private void DrawList(CameraList list, FreeCameraKeys? freeKeys)
-    {
-        Ui.SectionHeader("Cameras", "The default camera is the game's own");
-        var flying = list.Current.Kind == CameraKind.Free;
-        if (Ui.PrimaryButton("Add camera", FontAwesomeIcon.Plus, enabled: !flying))
-            problem = list.Create();
-        Ui.Tooltip(flying ? CameraList.FlyingRefused : "A new camera from the view now: angle, pan, distance, FoV, roll and portrait. It becomes the current one.");
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Plane, "Add free camera", "A free camera where the view is now, with its FoV, roll and portrait. It becomes the current one and flies."))
-            problem = list.CreateFree(freeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, freeKeys?.Moves ?? true);
-        ImGui.SameLine();
-        if (Ui.IconButton("camera-previous", FontAwesomeIcon.ChevronLeft, "The camera before (a key in Settings, [ by default).", list.Cameras.Count > 1))
-            problem = list.Cycle(-1);
-        ImGui.SameLine();
-        if (Ui.IconButton("camera-next", FontAwesomeIcon.ChevronRight, "The next camera (a key in Settings, ] by default).", list.Cameras.Count > 1))
-            problem = list.Cycle(1);
-
-        if (!ImGui.BeginTable("camera-list", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
-            return;
-        ImGui.TableSetupColumn("Camera", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
-        // A copy: a click may add or delete a camera.
-        foreach (var camera in list.Cameras.ToList())
-        {
-            ImGui.PushID(camera.Id);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            var saved = camera.Kind != CameraKind.Default;
-            if (ImGui.Selectable($"{camera.Name}{(camera.Kind == CameraKind.Free ? " (free)" : string.Empty)}{(camera.Locked ? " (locked)" : string.Empty)}##camera-row", camera == list.Current))
-                problem = list.Select(camera.Id);
-            Ui.Tooltip(saved ? "Click to switch to it." : "The game's own camera, as GPose began with it. Click to switch to it.");
-            ImGui.TableNextColumn();
-            if (Ui.IconButton("lock", camera.Locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
-                    camera.Locked ? "Locked: edits are refused and it keeps its view. Click to unlock it." : "Click to lock it: edits are refused and it keeps the view it has now.", saved))
-                problem = list.SetLocked(camera.Id, !camera.Locked);
-            ImGui.SameLine();
-            if (Ui.IconButton("clone", FontAwesomeIcon.Clone, "Clone: a copy of its values, made current.", saved))
-                problem = list.Clone(camera.Id);
-            ImGui.SameLine();
-            if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename it.", saved))
-            {
-                renaming = camera.Id;
-                renameText = camera.Name;
-                ImGui.OpenPopup("rename");
-            }
-            if (renaming == camera.Id && ImGui.BeginPopup("rename"))
-            {
-                if (ImGui.IsWindowAppearing())
-                    ImGui.SetKeyboardFocusHere();
-                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-                var enter = ImGui.InputTextWithHint("##rename-text", $"Camera {camera.Id}", ref renameText, CameraList.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-                if (ImGui.Button("Rename##rename-apply") || enter)
-                {
-                    problem = list.Rename(camera.Id, renameText);
-                    ImGui.CloseCurrentPopup();
-                }
-                ImGui.EndPopup();
-            }
-            ImGui.SameLine();
-            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, camera == list.Current ? "Delete it; the default camera takes over." : "Delete it.", saved, danger: true))
-                problem = list.Delete(camera.Id);
-            ImGui.PopID();
-        }
-        ImGui.EndTable();
     }
 
     /// <summary>The orbit target: none (the game's target) or a tracked actor, by the name the actor list shows.</summary>

@@ -10,7 +10,7 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab's Save scene (p8-map row P8.2): the live session captured into a scene (<see cref="SceneCapture"/>), what it leaves out shown
+/// Save scene (p8-map row P8.2; its buttons are the Scene window's top row since U2, its summary the main window's scene file view): the live session captured into a scene (<see cref="SceneCapture"/>), what it leaves out shown
 /// with why, an optional picture picked from a file, and the file written through <see cref="SceneFiles.Save"/> once a dialog names it. The
 /// poses come from the writer's copies, as the pose export's and the autosave's do: every saved actor's partials are watched for a few frames
 /// (<see cref="CaptureFrames"/>), then the scene is built, and only the watches this put on are taken off. Refused while a pose preview or a
@@ -201,7 +201,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         Problem = done.IsCompletedSuccessfully ? done.Result : $"The scene can't be saved: {done.Exception?.InnerException?.Message}";
         if (Problem != null)
             return;
-        Message = $"Saved {writingName}.{(leftOut > 0 ? $" {leftOut} {(leftOut == 1 ? "part was" : "parts were")} left out (Save scene in the World tab lists them)." : "")}";
+        Message = $"Saved {writingName}.{(leftOut > 0 ? $" {leftOut} {(leftOut == 1 ? "part was" : "parts were")} left out; Save as lists them." : "")}";
         leftOut = 0;
         target.Set(writingPath);
         Saves++;
@@ -210,31 +210,71 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     }
 
     /// <summary>
-    /// The World tab's Scene section: Save scene with Load scene beside it (<see cref="SceneLoadPanel"/>, P8.3b), then what the capture holds
-    /// and leaves out, the picture, and Save as or Cancel; then the load's options, progress or report.
+    /// The Scene window's top row (U2): Save over the scene opened or saved last, Save as (a capture whose summary the main window shows), Load
+    /// (<see cref="SceneLoadPanel.DrawButton"/>) and the scene library (<paramref name="openLibrary"/>), then what a save under way or the last
+    /// one did. True on the frame Save as or Load was clicked, so the main window shows the scene file view.
     /// </summary>
-    public void Draw(FileDialogManager dialogs, SceneLoadPanel? load)
+    public bool DrawButtons(SceneLoadPanel? load, FileDialogManager dialogs, Action openLibrary)
     {
-        Ui.SectionHeader("Scene", "Your GPose character, Instant Pose's spawns, props, lights, cameras and the environment, in one file");
+        var current = target.Current;
+        var why = target.SaveProblem ?? (Busy ? "A scene is being saved." : Refusal);
+        if (Ui.IconButton("scene-save", FontAwesomeIcon.Save, why ?? $"Save over {Path.GetFileNameWithoutExtension(current)}, keeping its thumbnail.", why == null))
+            Problem = SaveCurrent();
+        ImGui.SameLine();
         var refusal = Refusal;
-        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save scene...",
-                refusal ?? "Reads the scene as it is now and shows what it leaves out, then asks where to save it. Other plugins' and the game's actors aren't saved.",
-                enabled: refusal == null && !Capturing && writing == null))
+        var show = false;
+        if (Ui.IconButton("scene-save-as", FontAwesomeIcon.FileExport, refusal ?? "Save as a new file. Shows what the scene leaves out first.",
+                refusal == null && !Capturing && writing == null))
+        {
             Start();
+            show = true;
+        }
         if (load != null)
         {
             ImGui.SameLine();
-            load.DrawButton(dialogs);
+            show |= load.DrawButton(dialogs);
         }
-        if (Capturing || writing != null)
+        ImGui.SameLine();
+        if (Ui.IconButton("scene-library", FontAwesomeIcon.Images, "Scene library: saved scenes and autosaves."))
+            openLibrary();
+        ImGui.SameLine();
+        if (Busy)
         {
-            ImGui.SameLine();
             Ui.Spinner();
             ImGui.SameLine();
-            Ui.Hint(Capturing ? "Reading the scene..." : "Saving...");
+            Ui.Hint(Capturing ? "Reading…" : "Saving…");
+        }
+        else if (current != null)
+        {
+            ImGui.AlignTextToFramePadding();
+            Ui.Hint(Path.GetFileNameWithoutExtension(current));
+            Ui.Tooltip(current);
+        }
+        if (Message != null)
+            Ui.HintWrapped(Message);
+        if (Problem != null)
+            Ui.Banner("scene-problem", Severity.Error, Problem);
+        return show;
+    }
+
+    /// <summary>Whether <see cref="DrawCapture"/> has anything to show: a capture under way or waiting for Save as, or what the last save did.</summary>
+    public bool HasCapture => Capturing || Captured != null || Message != null || Problem != null;
+
+    /// <summary>
+    /// The main window's scene file view (U2): what the capture holds and leaves out, the picture, and Save as or Cancel; then what the last save
+    /// did.
+    /// </summary>
+    public void DrawCapture(FileDialogManager dialogs)
+    {
+        if (Capturing)
+        {
+            Ui.Spinner();
+            ImGui.SameLine();
+            Ui.Hint("Reading the scene…");
         }
         if (Captured is { } captured)
         {
+            Ui.SectionHeader("Save scene", "Your character, spawned actors, props, lights, cameras and the world");
             if (captured.Scene != null)
                 Ui.HintWrapped($"Captured: {captured.Summary}.");
             if (captured.LeftOut.Count > 0)
@@ -277,37 +317,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         if (Message != null)
             Ui.Hint(Message);
         if (Problem != null)
-            Ui.Banner("scene-problem", Severity.Error, Problem);
-        load?.Draw(dialogs);
-    }
-
-    /// <summary>
-    /// The Scene tab's library row (P8.5): the scene library (<paramref name="openLibrary"/>), Save over the scene opened or saved last, what
-    /// the last save did, then the load panel's options, progress or report.
-    /// </summary>
-    public void DrawLibrary(SceneLoadPanel? load, FileDialogManager dialogs, Action openLibrary)
-    {
-        if (Ui.IconTextButton(FontAwesomeIcon.Images, "Scene library", "Your scene folders as pictures, and the autosaves' scenes: open one, or save the scene under a name."))
-            openLibrary();
-        ImGui.SameLine();
-        var current = target.Current;
-        var why = target.SaveProblem ?? (Busy ? "A scene is being saved." : Refusal);
-        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save", why ?? $"Writes the scene as it is now over {current}, keeping its picture.", enabled: why == null))
-            Problem = SaveCurrent();
-        ImGui.SameLine();
-        if (Busy)
-        {
-            Ui.Spinner();
-            ImGui.SameLine();
-            Ui.Hint(Capturing ? "Reading the scene..." : "Saving...");
-        }
-        else
-            Ui.Hint(current != null ? $"Scene: {Path.GetFileNameWithoutExtension(current)}" : "No scene opened or saved yet.");
-        if (Message != null)
-            Ui.Hint(Message);
-        if (Problem != null)
-            Ui.Banner("scene-library-problem", Severity.Error, Problem);
-        load?.Draw(dialogs);
+            Ui.Banner("scene-file-problem", Severity.Error, Problem);
     }
 
     /// <summary>Reads the picked picture; refused when it isn't a PNG or JPEG or is too large.</summary>

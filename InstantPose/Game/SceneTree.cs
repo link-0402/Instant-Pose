@@ -1,6 +1,6 @@
 namespace InstantPose.Game;
 
-/// <summary>What a part of the Scene tab is: your GPose character (object 201), a spawn of Instant Pose's, a prop, a light or a camera.</summary>
+/// <summary>What a part of the Scene window is: your GPose character (object 201), a spawn of Instant Pose's, a prop, a light or a camera.</summary>
 internal enum SceneItemKind
 {
     You,
@@ -8,6 +8,18 @@ internal enum SceneItemKind
     Prop,
     Light,
     Camera,
+}
+
+/// <summary>
+/// The Scene window's groups that hold folders, in its order: a folder holds one group's parts only (your GPose character and the spawns are
+/// actors). Saved in scene files by name.
+/// </summary>
+internal enum SceneGroup
+{
+    Cameras,
+    Actors,
+    Props,
+    Lights,
 }
 
 /// <summary>
@@ -26,6 +38,15 @@ internal readonly record struct SceneItem(SceneItemKind Kind, int Id, nint Addre
 
     public bool IsActor => Kind is SceneItemKind.You or SceneItemKind.Spawn;
 
+    /// <summary>The group whose folders may hold it.</summary>
+    public SceneGroup Group => Kind switch
+    {
+        SceneItemKind.You or SceneItemKind.Spawn => SceneGroup.Actors,
+        SceneItemKind.Prop => SceneGroup.Props,
+        SceneItemKind.Light => SceneGroup.Lights,
+        _ => SceneGroup.Cameras,
+    };
+
     /// <summary>Whether a folder's delete may delete it: what Instant Pose made (its spawns, props, lights and cameras), never your GPose character or the default camera.</summary>
     public bool Deletable => Kind is SceneItemKind.Spawn or SceneItemKind.Prop or SceneItemKind.Light || Kind == SceneItemKind.Camera && Id != 0;
 
@@ -43,8 +64,11 @@ internal readonly record struct SceneNode(Guid Folder, SceneItem Item)
     public static SceneNode Of(SceneItem item) => new(Guid.Empty, item);
 }
 
-/// <summary>A folder of the tree as it is now: its name, its parent folder (null at the top level), its own hide switch, and its children in order.</summary>
-internal sealed record SceneTreeFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<SceneNode> Children);
+/// <summary>
+/// A folder of the tree as it is now: its name, its parent folder (null at the top level of its group), its own hide switch, its children in
+/// order, and the group whose parts it holds.
+/// </summary>
+internal sealed record SceneTreeFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<SceneNode> Children, SceneGroup Kind);
 
 /// <summary>
 /// What a change of the tree asks of the game: why it was refused (nothing changed then), the items a folder's hide now reaches or no longer
@@ -58,26 +82,30 @@ internal sealed record SceneTreeChange(string? Problem, IReadOnlyList<SceneItem>
 }
 
 /// <summary>
-/// The Scene tab's folders (p8-map row P8.4, decision 5): a second view over the actor, prop, light and camera lists, which keep their own
-/// order and editors. Only the folders and what each holds are kept, its children in order (folders and items mixed); an item in no folder
-/// is at the top level. A move puts an item or folder in a folder (or the top level) before a sibling or at the end, and refuses a folder
-/// moved into itself or below itself. A folder's hide reaches every item below it, through folders, including what is moved in later: each
+/// The Scene window's folders (p8-map row P8.4, decision 5; one group each since U2): a second view over the actor, prop, light and camera
+/// lists, which keep their own order and editors. Only the folders and what each holds are kept, its children in order (folders and items
+/// mixed); an item in no folder is at the top level of its group. Each folder holds one group's parts (<see cref="SceneGroup"/>) and folders of
+/// the same group: a move or a new folder of another group is refused. A move puts an item or folder in a folder (or the top level) before a
+/// sibling or at the end, and refuses a folder moved into itself or below itself. A folder's hide reaches every item below it, through folders, including what is moved in later: each
 /// change returns the items whose folder hide it switched on or off (an item hidden by its folder stays so wherever below it goes), so the game
 /// side hides or shows exactly those, Brio's <c>FolderCapability</c> design (GPL-3.0) without its hide applied only at the toggle. A delete
 /// either returns what the folder holds to the top level (its folders with their contents) or deletes the folders below and every item below
 /// that Instant Pose made (<see cref="SceneItem.Deletable"/>), the rest (your GPose character, the default camera) going to the top level;
 /// Ktisis's <c>FolderEntity</c> dissolve and delete (GPL-3.0), design only. An item that goes is forgotten (<see cref="Prune"/>,
 /// <see cref="Forget"/>). Session only: cleared when GPose ends, saved in scenes (<see cref="Record"/>) and made again by a load
-/// (<see cref="Restore"/>). No game access: the offline tests compile this file. Framework thread only.
+/// (<see cref="Restore"/>), which splits a folder of an older scene that holds several groups' parts into one folder per group. No game
+/// access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class SceneTree
 {
     public const string NoFolder = "There is no such folder.";
     public const string Cycle = "A folder can't go inside itself or a folder inside it.";
+    public const string OtherGroup = "A folder holds one kind of part: actors, cameras, props or lights.";
 
-    private sealed class Folder(Guid id, string name)
+    private sealed class Folder(Guid id, string name, SceneGroup kind)
     {
         public readonly Guid Id = id;
+        public readonly SceneGroup Kind = kind;
         public readonly List<SceneNode> Children = [];
         public string Name = name;
         public Guid? Parent;
@@ -141,14 +169,19 @@ internal sealed class SceneTree
         : name.Trim().Length > SceneRecords.MaxText ? $"A folder's name is at most {SceneRecords.MaxText} characters."
         : null;
 
-    /// <summary>A new empty folder at the end of <paramref name="parent"/> (the top level when null). Its id, or null with why not.</summary>
-    public (Guid? Folder, string? Problem) Create(string name, Guid? parent = null)
+    /// <summary>
+    /// A new empty folder of the group at the end of <paramref name="parent"/> (the top level when null), which must be of the same group. Its
+    /// id, or null with why not.
+    /// </summary>
+    public (Guid? Folder, string? Problem) Create(string name, SceneGroup kind, Guid? parent = null)
     {
         if (NameProblem(name) is { } why)
             return (null, why);
         if (parent is { } above && !folders.ContainsKey(above))
             return (null, NoFolder);
-        var folder = new Folder(Guid.NewGuid(), name.Trim());
+        if (parent is { } holder && folders[holder].Kind != kind)
+            return (null, OtherGroup);
+        var folder = new Folder(Guid.NewGuid(), name.Trim(), kind);
         folders[folder.Id] = folder;
         Attach(SceneNode.Of(folder.Id), parent, null);
         return (folder.Id, null);
@@ -168,7 +201,8 @@ internal sealed class SceneTree
     /// <summary>
     /// Moves the item or folder into <paramref name="into"/> (the top level when null), before <paramref name="before"/> when that is a child
     /// there, else at the end (an item at the top level has no place among the folders: it follows its list). Refused for a folder that isn't
-    /// there or would go inside itself or a folder inside it. The items whose folder hide the move switched on or off.
+    /// there or would go inside itself or a folder inside it, and for a folder of another group. The items whose folder hide the move switched
+    /// on or off.
     /// </summary>
     public SceneTreeChange Move(SceneNode node, Guid? into, SceneNode? before = null)
     {
@@ -182,6 +216,8 @@ internal sealed class SceneTree
                 if (id == node.Folder)
                     return SceneTreeChange.Refused(Cycle);
         }
+        if (into is { } holder && folders[holder].Kind != (node.IsFolder ? folders[node.Folder].Kind : node.Item.Group))
+            return SceneTreeChange.Refused(OtherGroup);
         if (before == node)
             return SceneTreeChange.None;
         var was = Before(node.IsFolder ? ItemsIn(node.Folder) : [node.Item]);
@@ -261,35 +297,61 @@ internal sealed class SceneTree
     }
 
     /// <summary>
-    /// The folders as a scene keeps them (<see cref="SceneFolder"/>), each with its id, name, parent, hide and children: an item by the id the
-    /// scene gave it in <paramref name="ids"/>, one the scene didn't keep (another plugin's actor, the default camera, a part left out) left out.
+    /// The folders as a scene keeps them (<see cref="SceneFolder"/>), each with its id, name, parent, hide, children and group: an item by the id
+    /// the scene gave it in <paramref name="ids"/>, one the scene didn't keep (another plugin's actor, the default camera, a part left out) left out.
     /// </summary>
     public static IReadOnlyList<SceneFolder> Record(IReadOnlyList<SceneTreeFolder> tree, IReadOnlyDictionary<SceneItem, Guid> ids) =>
     [
         .. tree.Select(folder => new SceneFolder(folder.Id, folder.Name, folder.Parent, folder.Hidden,
-            [.. folder.Children.Where(child => child.IsFolder || ids.ContainsKey(child.Item)).Select(child => child.IsFolder ? child.Folder : ids[child.Item])])),
+            [.. folder.Children.Where(child => child.IsFolder || ids.ContainsKey(child.Item)).Select(child => child.IsFolder ? child.Folder : ids[child.Item])], folder.Kind)),
     ];
 
     /// <summary>
-    /// A scene's folders made again (a load), with new ids so a scene loaded twice makes two sets, after the folders at the top level. Each
-    /// item the load made or posed for a scene id in <paramref name="items"/> goes in its folder, out of any it was in (your GPose character
-    /// has one place); a child the load didn't make is left out, and a folder that held parts in the scene but holds nothing now, below it
-    /// either, isn't made. A folder's hide carries down to what it holds. How many folders were made, and the items whose folder hide that switched.
+    /// A scene's folders made again (a load), with new ids so a scene loaded twice makes two sets, after the folders there. A folder is made
+    /// once for each group whose parts it holds now, through the folders in it: an older scene's folder can hold several groups' parts, and is
+    /// split into one folder per group, each with its name and hide. An empty folder is made once, in its saved group (actors when the file has
+    /// none). Each item the load made or posed for a scene id in <paramref name="items"/> goes in its folder's piece of its group, out of any it
+    /// was in (your GPose character has one place); a child the load didn't make is left out, and a folder that held parts in the scene but holds
+    /// nothing now, below it either, isn't made. A piece goes in its parent's piece of the same group, else to the top level. A folder's hide
+    /// carries down to what it holds. How many of the scene's folders were made (a split one counts once), and the items whose folder hide that
+    /// switched.
     /// </summary>
     public (int Made, SceneTreeChange Change) Restore(IReadOnlyList<SceneFolder> scene, IReadOnlyDictionary<Guid, SceneItem> items)
     {
         var byId = new Dictionary<Guid, SceneFolder>();
         foreach (var folder in scene)
             byId.TryAdd(folder.Id, folder);
-        var kept = new Dictionary<Guid, bool>();
-        bool Keeps(SceneFolder folder, int depth) =>
-            kept.TryGetValue(folder.Id, out var keeps) ? keeps
-            : kept[folder.Id] = depth <= byId.Count && (folder.Children.Count == 0 || folder.Children.Any(child =>
-                items.ContainsKey(child) || byId.TryGetValue(child, out var below) && below.Parent == folder.Id && Keeps(below, depth + 1)));
-        var made = new Dictionary<Guid, Folder>();
+        // The groups each folder holds parts of now, through the folders in it: none when all its parts stayed out.
+        var groups = new Dictionary<Guid, HashSet<SceneGroup>>();
+        HashSet<SceneGroup> Groups(SceneFolder folder, int depth)
+        {
+            if (groups.TryGetValue(folder.Id, out var found))
+                return found;
+            var held = groups[folder.Id] = [];
+            if (depth > byId.Count)
+                return held;
+            if (folder.Children.Count == 0)
+                held.Add(folder.Kind ?? SceneGroup.Actors);
+            foreach (var child in folder.Children)
+            {
+                if (items.TryGetValue(child, out var item))
+                    held.Add(item.Group);
+                else if (byId.TryGetValue(child, out var below) && below.Parent == folder.Id)
+                    held.UnionWith(Groups(below, depth + 1));
+            }
+            return held;
+        }
+        var made = new Dictionary<(Guid Source, SceneGroup Group), Folder>();
+        var count = 0;
         foreach (var folder in byId.Values)
-            if (Keeps(folder, 0) && NameProblem(folder.Name) == null)
-                made[folder.Id] = new Folder(Guid.NewGuid(), folder.Name.Trim()) { Hidden = folder.Hidden };
+        {
+            var held = Groups(folder, 0);
+            if (held.Count == 0 || NameProblem(folder.Name) != null)
+                continue;
+            count++;
+            foreach (var group in held)
+                made[(folder.Id, group)] = new Folder(Guid.NewGuid(), folder.Name.Trim(), group) { Hidden = folder.Hidden };
+        }
 
         var moved = items.Values.Distinct().ToList();
         var was = Before(moved);
@@ -297,30 +359,33 @@ internal sealed class SceneTree
             folders[folder.Id] = folder;
         foreach (var source in byId.Values)
         {
-            if (!made.TryGetValue(source.Id, out var folder))
-                continue;
-            if (source.Parent is { } parent && made.TryGetValue(parent, out var above) && byId[parent].Children.Contains(source.Id))
-                folder.Parent = above.Id;
-            else
-                roots.Add(folder.Id);
-            foreach (var child in source.Children)
+            foreach (var group in Enum.GetValues<SceneGroup>())
             {
-                if (made.TryGetValue(child, out var inner))
-                    folder.Children.Add(SceneNode.Of(inner.Id));
-                else if (items.TryGetValue(child, out var item))
+                if (!made.TryGetValue((source.Id, group), out var folder))
+                    continue;
+                if (source.Parent is { } parent && made.TryGetValue((parent, group), out var above) && byId[parent].Children.Contains(source.Id))
+                    folder.Parent = above.Id;
+                else
+                    roots.Add(folder.Id);
+                foreach (var child in source.Children)
                 {
-                    Remove(item);
-                    folder.Children.Add(SceneNode.Of(item));
-                    placed[item] = folder.Id;
+                    if (made.TryGetValue((child, group), out var inner))
+                        folder.Children.Add(SceneNode.Of(inner.Id));
+                    else if (items.TryGetValue(child, out var item) && item.Group == group)
+                    {
+                        Remove(item);
+                        folder.Children.Add(SceneNode.Of(item));
+                        placed[item] = folder.Id;
+                    }
                 }
             }
         }
-        return (made.Count, Changed(was));
+        return (count, Changed(was));
     }
 
     // ---- Helpers ----
 
-    private static SceneTreeFolder View(Folder folder) => new(folder.Id, folder.Name, folder.Parent, folder.Hidden, [.. folder.Children]);
+    private static SceneTreeFolder View(Folder folder) => new(folder.Id, folder.Name, folder.Parent, folder.Hidden, [.. folder.Children], folder.Kind);
 
     private void Walk(Folder folder, List<SceneTreeFolder> list)
     {

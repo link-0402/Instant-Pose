@@ -483,6 +483,22 @@ internal static class SceneRecordScenarios
             "folders: an id that is an actor's, or empty, is refused");
         Refused(Tampered(root => root["Folders"]![1]!["Parent"] = null), "a folder whose parent lists it, but which says it has none");
         Refused(Tampered(root => root["Folders"]![0]!["Children"] = JsonNode.Parse("[null]")), "a folder child that is null");
+
+        // U2: a folder keeps its group; older files have none, and this version's reader takes them as they are.
+        var grouped = Scene() with { Folders = [new SceneFolder(a, "Lamps", null, false, [Light], SceneGroup.Lights), new SceneFolder(b, "Empty", null, true, [], SceneGroup.Props)] };
+        Assertions.Check(SceneRecords.Read(Bytes(grouped)).Scene is { } kept && kept.Folders[0].Kind == SceneGroup.Lights && kept.Folders[1].Kind == SceneGroup.Props,
+            "folders: each folder's group is written and read back");
+        Assertions.Check(JsonNode.Parse(Bytes(Scene()))!["Folders"]![0]!["Kind"] == null && SceneRecords.Read(Bytes(Scene())).Scene!.Folders.All(folder => folder.Kind == null),
+            "folders: a folder without a group is written with none and read back so");
+        var older = SceneRecords.Read(Tampered(root => root["Folders"]![0]!.AsObject().Remove("Kind")));
+        Assertions.Check(older.Scene is { } read && read.Folders.Count == 2 && read.Folders[0].Kind == null && older.LeftOut.Count == 0,
+            "folders: an older file's folders, with no Kind key, read whole");
+        Assertions.Check(SceneRecords.Read(Tampered(root => root["Folders"]![0]!["Kind"] = "Hats")).Scene?.Folders[0].Kind == null &&
+                         SceneRecords.Read(Tampered(root => root["Folders"]![0]!["Kind"] = "2")).Scene?.Folders[0].Kind == null &&
+                         SceneRecords.Read(Tampered(root => root["Folders"]![0]!["Kind"] = 2)).Scene?.Folders[0].Kind == null,
+            "folders: a group this version doesn't know, or a number, counts as none (the load works it out from the children)");
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [Spawn, Light, GameCamera], SceneGroup.Actors)) == null,
+            "folders: a folder holding another group's parts still reads and writes: the load splits it");
     }
 
     static void PropRecordAlone()

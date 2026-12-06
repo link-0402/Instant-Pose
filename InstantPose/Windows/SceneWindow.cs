@@ -1,0 +1,990 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Keys;
+using Dalamud.Interface;
+using Dalamud.Interface.ImGuiFileDialog;
+using InstantPose.Game;
+using LinkUi;
+
+namespace InstantPose.Windows;
+
+/// <summary>
+/// What the main window shows (U2): the kind of part picked in the Scene window. Which actor, prop, light or camera it is stays the owner's own
+/// pick (the posed actor, <see cref="PropPanel.Picked"/>, <see cref="LightPanel.Picked"/>, the current camera), which the overlay, the hotkeys
+/// and the GPose target sync change too. SceneFile is the view a scene Save as or Load opens; Presets the actor presets.
+/// </summary>
+internal enum ScenePick
+{
+    None,
+    World,
+    Camera,
+    Actor,
+    Prop,
+    Light,
+    WorldLights,
+    Presets,
+    SceneFile,
+}
+
+/// <summary>
+/// The Scene window (U2, docs/research/ui-redesign-map.md), beside the main window and drawn while it is open: the scene file buttons on top,
+/// then one tree of World, Cameras, Actors, Props and Lights. A click on a row picks it (<see cref="ScenePick"/>) and the main window shows its
+/// editor; an actor's click is the old actor list's (the actor to pose, Ctrl or Shift picks several). Each group folds (kept for the session),
+/// has a + to add one, and a right-click for New folder and Delete all. Each row has its kind's glyph, its name, a state mark, the eye (a
+/// camera's lock) on the right, and a right-click menu: Rename, Clone, Move to you, Move to camera and Delete (asked first), as the part allows.
+/// Folders (<see cref="SceneTree"/>) live in one group each: parts and folders are dragged onto a folder to go in it, onto a part to go before
+/// it, or onto the group's header to come out. Every action is the owner's own (<see cref="ActorRoster"/>, <see cref="PropSpawns"/>,
+/// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="SceneTreeActions"/>). Framework thread only.
+/// </summary>
+internal sealed class SceneWindow : ToolWindow
+{
+    private const string Payload = "instantpose-scene-node";
+    private const string RenamePopup = "scene-rename";
+    private const string ConfirmPopup = "scene-confirm";
+    private const string FolderDeletePopup = "scene-delete-folder";
+    private const string WorldPopup = "scene-world-actors";
+
+    /// <summary>What the rename popup renames: the hint, the most characters, the rename, and for an actor the button back to the game's name.</summary>
+    private sealed record Renaming(string Hint, int MaxLength, Func<string, string?> Apply, Func<string?>? Clear = null, string? ClearTip = null);
+
+    private readonly PosingWindow posing;
+    private readonly PoseSession session;
+    private readonly ActorRoster roster;
+    private readonly PoseEditor editor;
+    private readonly SceneTreeActions actions;
+    private readonly Configuration config;
+    private readonly Action save;
+    private readonly ShortcutKeys keys;
+    private readonly FileDialogManager dialogs = new();
+
+    // The groups folded, for this session.
+    private readonly HashSet<SceneGroup> folded = [];
+
+    // This frame's parts, read once.
+    private List<ActorRow> actorRows = [];
+    private IReadOnlyList<PropView> propViews = [];
+    private IReadOnlyList<LightView> lightViews = [];
+
+    // The node being dragged, a popup to open at the window's level, the last action's problem.
+    private SceneNode? dragging;
+    private string? opening;
+    private string? problem;
+    private Renaming? renaming;
+    private string renameText = string.Empty;
+    private (string Question, string Action, Func<string?> Run)? confirming;
+    private Guid? folderDeleting;
+    private string worldSearch = string.Empty;
+    private bool openCatalog;
+    // Escape went down while it closed a popup: the window ignores it until it is let go.
+    private bool escapeHeld;
+
+    public SceneWindow(PosingWindow posing, PoseSession session, ActorRoster roster, PoseEditor editor, SceneTreeActions actions, Configuration config,
+        Action save, ShortcutKeys keys)
+        : base("Scene###instantpose-scene")
+    {
+        this.posing = posing;
+        this.session = session;
+        this.roster = roster;
+        this.editor = editor;
+        this.actions = actions;
+        this.config = config;
+        this.save = save;
+        this.keys = keys;
+        Size = new Vector2(260, 560);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        IsOpen = config.ShowSceneWindow;
+    }
+
+    /// <summary>Drawn only while the main window is open, whose editor it picks for.</summary>
+    public override bool DrawConditions() => posing.IsOpen;
+
+    public override void OnOpen() => Remember(true);
+
+    public override void OnClose() => Remember(false);
+
+    private void Remember(bool open)
+    {
+        if (config.ShowSceneWindow == open)
+            return;
+        config.ShowSceneWindow = open;
+        save();
+    }
+
+    protected override void DrawContent()
+    {
+        DrawWindow();
+        dialogs.Draw();
+    }
+
+    private void DrawWindow()
+    {
+        // As the main window: Escape that closes a popup mustn't close the window or reach the game (GPose would end).
+        var focused = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
+        var guarded = focused && ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel);
+        escapeHeld = ShortcutKeys.Down(VirtualKey.ESCAPE) && (escapeHeld || guarded);
+        RespectCloseHotkey = !(guarded || escapeHeld);
+        if (!RespectCloseHotkey)
+            keys.Withhold(VirtualKey.ESCAPE);
+        if (focused && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive())
+        {
+            posing.FreeKeys?.WindowHasKeyboard();
+            posing.Cutscene?.WindowHasKeyboard();
+        }
+        if (!session.GPose.IsGPosing)
+        {
+            Ui.EmptyState(FontAwesomeIcon.Sitemap, "Not in GPose", "Enter GPose to see the scene.");
+            ImGui.Spacing();
+            if (Ui.IconTextButton(FontAwesomeIcon.Users, "Actor presets", "Make and edit actor presets. They spawn in GPose."))
+                Show(ScenePick.Presets);
+            return;
+        }
+        if (posing.Scene is { } scene && scene.DrawButtons(posing.SceneLoadPanel, dialogs, () => posing.Library?.ShowScenes()))
+            Show(ScenePick.SceneFile);
+        if (problem != null)
+            Ui.Banner("scene-window-problem", Severity.Warning, problem);
+        ImGui.Spacing();
+
+        actorRows = roster.Rows();
+        propViews = session.Props.Views;
+        lightViews = session.Lights.Views;
+        var tree = session.Tree;
+        tree.Prune(Live);
+        if (ImGui.BeginTable("scene-tree", 2, ImGuiTableFlags.SizingFixedFit))
+        {
+            ImGui.TableSetupColumn("Part", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Switch", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
+            DrawWorld();
+            DrawCameras(tree);
+            DrawActors(tree);
+            DrawProps(tree);
+            DrawLights(tree);
+            ImGui.EndTable();
+        }
+        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left) && ImGui.GetDragDropPayload().IsNull)
+            dragging = null;
+
+        // Popups asked for from menus and rows open here, at the window's level, where they are drawn.
+        if (opening != null)
+        {
+            ImGui.OpenPopup(opening);
+            opening = null;
+        }
+        if (openCatalog)
+        {
+            posing.Props?.OpenCatalog();
+            openCatalog = false;
+        }
+        if (posing.Props?.DrawCatalog(session) == true)
+            Show(ScenePick.Prop);
+        DrawRename();
+        DrawConfirm();
+        DrawFolderDelete(tree);
+        DrawWorldPicker();
+    }
+
+    /// <summary>Picks what the main window shows, and opens it.</summary>
+    private void Show(ScenePick pick)
+    {
+        posing.Pick = pick;
+        posing.IsOpen = true;
+    }
+
+    /// <summary>Whether a folder's item is still there: your GPose character and our spawns, the props, the lights and the cameras.</summary>
+    private bool Live(SceneItem item) => item.Kind switch
+    {
+        SceneItemKind.Prop => propViews.Any(view => view.Id == item.Id),
+        SceneItemKind.Light => lightViews.Any(view => view.Id == item.Id),
+        SceneItemKind.Camera => session.Cameras.Find(item.Id) != null,
+        _ => actorRows.Any(row => Item(row) == item),
+    };
+
+    /// <summary>The actor's part, which folders hold: your GPose character or one of our spawns; null for any other actor.</summary>
+    private static SceneItem? Item(ActorRow row) =>
+        row.Kind is ActorKind.Yours or ActorKind.Ours ? SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours) : null;
+
+    // ---- Groups ----
+
+    private void DrawWorld()
+    {
+        ImGui.PushID("world");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.Indent(ImGui.GetTreeNodeToLabelSpacing());
+        if (Row(FontAwesomeIcon.Globe, "World", null, posing.Pick == ScenePick.World))
+            Show(ScenePick.World);
+        Ui.Tooltip("Time, weather, water, housing, festivals and the environment.");
+        ImGui.Unindent(ImGui.GetTreeNodeToLabelSpacing());
+        ImGui.PopID();
+    }
+
+    private void DrawCameras(SceneTree tree)
+    {
+        var list = session.Cameras;
+        ImGui.PushID("cameras");
+        var open = GroupHeader(SceneGroup.Cameras, "Cameras", list.Cameras.Count, "Add a camera", out var add);
+        if (add)
+            ImGui.OpenPopup("add");
+        if (ImGui.BeginPopup("add"))
+        {
+            posing.CloseOnEscape();
+            var flying = list.Current.Kind == CameraKind.Free;
+            if (MenuItem("New camera", flying ? CameraList.FlyingRefused : null, "A new camera from the view now. It becomes the current one."))
+                Made(list.Create());
+            if (MenuItem("Free camera", null, "A camera that flies, starting where the view is now."))
+                Made(list.CreateFree(posing.FreeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, posing.FreeKeys?.Moves ?? true));
+            ImGui.EndPopup();
+        }
+        if (open)
+        {
+            DrawFolders(tree, SceneGroup.Cameras);
+            // A copy: a click may add or delete a camera.
+            foreach (var camera in list.Cameras.ToList())
+                if (tree.FolderOf(SceneItem.Camera(camera.Id)) == null)
+                    DrawCamera(camera, null);
+            ImGui.TreePop();
+        }
+        ImGui.PopID();
+    }
+
+    private void DrawActors(SceneTree tree)
+    {
+        ImGui.PushID("actors");
+        var open = GroupHeader(SceneGroup.Actors, "Actors", actorRows.Count, "Add an actor", out var add);
+        if (add)
+            ImGui.OpenPopup("add");
+        DrawActorAdd();
+        if (open)
+        {
+            DrawFolders(tree, SceneGroup.Actors);
+            foreach (var row in actorRows)
+                if (Item(row) is not { } item || tree.FolderOf(item) == null)
+                    DrawActor(row, null);
+            ImGui.TreePop();
+        }
+        ImGui.PopID();
+    }
+
+    private void DrawProps(SceneTree tree)
+    {
+        ImGui.PushID("props");
+        var open = GroupHeader(SceneGroup.Props, "Props", propViews.Count,
+            session.Props.Count < PropSpawns.MaxProps ? "Add a prop from the catalog" : $"At most {PropSpawns.MaxProps} props", out var add);
+        if (add && posing.Props != null)
+            openCatalog = true;
+        if (open)
+        {
+            DrawFolders(tree, SceneGroup.Props);
+            foreach (var prop in propViews)
+                if (tree.FolderOf(SceneItem.Prop(prop.Id)) == null)
+                    DrawProp(prop, null);
+            ImGui.TreePop();
+        }
+        ImGui.PopID();
+    }
+
+    private void DrawLights(SceneTree tree)
+    {
+        var lights = session.Lights;
+        var cameraLights = lights.CameraViews.Where(view => view.Address != 0).ToArray();
+        ImGui.PushID("lights");
+        var open = GroupHeader(SceneGroup.Lights, "Lights", lightViews.Count + cameraLights.Length, "Add a light", out var add);
+        if (add)
+            ImGui.OpenPopup("add");
+        if (ImGui.BeginPopup("add"))
+        {
+            posing.CloseOnEscape();
+            foreach (var shape in LightPanel.Shapes)
+            {
+                var name = LightPanel.ShapeName(shape);
+                if (MenuItem(name, null, $"A {name.ToLowerInvariant()} light at the camera, looking where it looks."))
+                {
+                    var made = lights.Add(shape);
+                    posing.Lights.Made(made);
+                    problem = made.Problem;
+                    if (made.Light != null)
+                        Show(ScenePick.Light);
+                }
+            }
+            ImGui.EndPopup();
+        }
+        if (open)
+        {
+            DrawFolders(tree, SceneGroup.Lights);
+            foreach (var light in lightViews)
+                if (tree.FolderOf(SceneItem.Light(light.Id)) == null)
+                    DrawLight(light, null);
+            foreach (var light in cameraLights)
+                DrawCameraLight(light);
+            DrawWorldLights();
+            if (session.LightGame.VirtualTable == 0)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                Ui.HintWrapped("The camera lights show once a light is made or the world lights are found.");
+            }
+            ImGui.TreePop();
+        }
+        ImGui.PopID();
+    }
+
+    /// <summary>
+    /// A group's header: folded or open (kept for the session); a drop on it takes a part or folder of the group out to its top level; a right-click
+    /// offers New folder and Delete all; the + in the second column (<paramref name="add"/>). Whether it is open (then a tree push to pop).
+    /// </summary>
+    private bool GroupHeader(SceneGroup group, string label, int count, string addTip, out bool add)
+    {
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.SetNextItemOpen(!folded.Contains(group), ImGuiCond.Always);
+        var open = ImGui.TreeNodeEx($"{label} ({count})###group", ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.FramePadding);
+        if (open)
+            folded.Remove(group);
+        else
+            folded.Add(group);
+        Ui.Tooltip("Right-click for a new folder. Drag a part onto a folder to put it in, or here to take it out.");
+        Drop(group, null, null);
+        if (ImGui.BeginPopupContextItem("group-menu"))
+        {
+            posing.CloseOnEscape();
+            if (MenuItem("New folder", null, "A folder for this group's parts."))
+                NewFolder(group, null);
+            DeleteAllItem(group);
+            ImGui.EndPopup();
+        }
+        ImGui.TableNextColumn();
+        add = Ui.GhostIconButton("add", FontAwesomeIcon.Plus, addTip);
+        return open;
+    }
+
+    /// <summary>The group menu's Delete all, asked first: what Instant Pose made in the group; your character, the other actors, the default camera and the camera lights stay.</summary>
+    private void DeleteAllItem(SceneGroup group)
+    {
+        var (count, label, run) = group switch
+        {
+            SceneGroup.Cameras => (session.Cameras.Cameras.Count - 1, "cameras", (Func<string?>)(() => session.Cameras.DeleteAll().Problem)),
+            SceneGroup.Actors => (session.Spawns.Count, "spawned actors", () =>
+            {
+                session.Spawns.DeleteAll();
+                return null;
+            }),
+            SceneGroup.Props => (session.Props.Count, "props", () =>
+            {
+                session.Props.DeleteAll();
+                return null;
+            }),
+            _ => (lightViews.Count, "lights", () =>
+            {
+                session.Lights.DeleteAll();
+                return null;
+            }),
+        };
+        if (!MenuItem($"Delete all {label}...", count > 0 ? null : $"There are no {label} to delete."))
+            return;
+        Confirm(count == 1 ? $"Delete the 1 {label.TrimEnd('s')}?" : $"Delete all {count} {label}?", "Delete all", run);
+    }
+
+    // ---- Folders ----
+
+    private void DrawFolders(SceneTree tree, SceneGroup group)
+    {
+        foreach (var id in tree.Roots)
+            if (tree.Find(id) is { } folder && folder.Kind == group)
+                DrawFolder(tree, folder);
+    }
+
+    private void DrawFolder(SceneTree tree, SceneTreeFolder folder)
+    {
+        ImGui.PushID(folder.Id.ToString("N"));
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        var open = ImGui.TreeNodeEx($"{folder.Name} ({tree.ItemsIn(folder.Id).Count})###folder",
+            ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.OpenOnArrow);
+        DragSource(SceneNode.Of(folder.Id), folder.Name);
+        Drop(folder.Kind, folder.Id, null);
+        if (ImGui.BeginPopupContextItem("folder-menu"))
+        {
+            posing.CloseOnEscape();
+            if (MenuItem("Rename"))
+                RenameFolder(folder.Id);
+            if (MenuItem("New folder inside"))
+                NewFolder(folder.Kind, folder.Id);
+            ImGui.Separator();
+            if (MenuItem("Delete..."))
+            {
+                folderDeleting = folder.Id;
+                opening = FolderDeletePopup;
+            }
+            ImGui.EndPopup();
+        }
+        ImGui.TableNextColumn();
+        var hidden = folder.Hidden;
+        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
+                hidden ? "Hidden, with all it holds. Click to show them." : "Hide all it holds, and what goes in later.", ghost: true))
+            Apply(tree.SetHidden(folder.Id, hidden));
+        if (open)
+        {
+            foreach (var child in folder.Children)
+            {
+                if (!child.IsFolder)
+                    DrawItem(child.Item, folder.Id);
+                else if (tree.Find(child.Folder) is { } inner)
+                    DrawFolder(tree, inner);
+            }
+            ImGui.TreePop();
+        }
+        ImGui.PopID();
+    }
+
+    private void DrawItem(SceneItem item, Guid folder)
+    {
+        switch (item.Kind)
+        {
+            case SceneItemKind.Prop:
+                if (propViews.FirstOrDefault(view => view.Id == item.Id) is { } prop)
+                    DrawProp(prop, folder);
+                break;
+            case SceneItemKind.Light:
+                if (lightViews.FirstOrDefault(view => view.Id == item.Id) is { } light)
+                    DrawLight(light, folder);
+                break;
+            case SceneItemKind.Camera:
+                if (session.Cameras.Find(item.Id) is { } camera)
+                    DrawCamera(camera, folder);
+                break;
+            default:
+                if (actorRows.FirstOrDefault(row => Item(row) == item) is { } actor)
+                    DrawActor(actor, folder);
+                break;
+        }
+    }
+
+    private void NewFolder(SceneGroup group, Guid? parent)
+    {
+        var tree = session.Tree;
+        var (made, why) = tree.Create(NextName(tree), group, parent);
+        problem = why;
+        if (made is { } id)
+            RenameFolder(id);
+    }
+
+    private void RenameFolder(Guid id)
+    {
+        var name = session.Tree.Find(id)?.Name ?? string.Empty;
+        renaming = new Renaming(name, SceneRecords.MaxText, text => session.Tree.Rename(id, text));
+        renameText = name;
+        opening = RenamePopup;
+    }
+
+    /// <summary>"Folder N" with the first N no folder has.</summary>
+    private static string NextName(SceneTree tree)
+    {
+        var names = tree.Folders.Select(folder => folder.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var number = 1;
+        while (names.Contains($"Folder {number}"))
+            number++;
+        return $"Folder {number}";
+    }
+
+    // ---- Rows ----
+
+    private void DrawCamera(VirtualCamera camera, Guid? folder)
+    {
+        var list = session.Cameras;
+        var saved = camera.Kind != CameraKind.Default;
+        var current = camera == list.Current;
+        ImGui.PushID($"camera-{camera.Id}");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        string? mark = camera.Kind switch
+        {
+            CameraKind.Default => "game's",
+            CameraKind.Free => camera.Locked ? "free, locked" : "free",
+            _ => camera.Locked ? "locked" : null,
+        };
+        if (Row(camera.Kind == CameraKind.Free ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, camera.Name, mark, posing.Pick == ScenePick.Camera && current, current))
+        {
+            problem = list.Select(camera.Id);
+            Show(ScenePick.Camera);
+        }
+        Ui.Tooltip(saved ? "Click to switch to it." : "The game's own camera. Click to switch to it.");
+        var item = SceneItem.Camera(camera.Id);
+        DragSource(SceneNode.Of(item), camera.Name);
+        Drop(SceneGroup.Cameras, folder, SceneNode.Of(item));
+        if (saved && ImGui.BeginPopupContextItem("menu"))
+        {
+            posing.CloseOnEscape();
+            if (MenuItem("Rename"))
+            {
+                renaming = new Renaming($"Camera {camera.Id}", CameraList.MaxName, text => list.Rename(camera.Id, text));
+                renameText = camera.Name;
+                opening = RenamePopup;
+            }
+            if (MenuItem("Clone", null, "A copy of its values, made current."))
+                Made(list.Clone(camera.Id));
+            ImGui.Separator();
+            if (MenuItem("Delete...", null, current ? "The default camera takes over." : null))
+                Confirm($"Delete {camera.Name}?", "Delete", () => actions.Delete(item));
+            ImGui.EndPopup();
+        }
+        ImGui.TableNextColumn();
+        if (saved)
+        {
+            var locked = camera.Locked;
+            if (UiHelpers.IconToggle("lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen, ref locked,
+                    locked ? "Locked: it keeps its view and ignores changes. Click to unlock it." : "Lock it: it keeps the view it has now.", ghost: true))
+                problem = list.SetLocked(camera.Id, locked);
+        }
+        ImGui.PopID();
+    }
+
+    /// <summary>A camera made or cloned: shown, or the problem.</summary>
+    private void Made(string? why)
+    {
+        problem = why;
+        if (why == null)
+            Show(ScenePick.Camera);
+    }
+
+    private void DrawActor(ActorRow row, Guid? folder)
+    {
+        var item = Item(row);
+        ImGui.PushID($"actor-{row.Index}");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        var mark = row.Spawn is { Settled: false } ? "being drawn" : row.Kind switch
+        {
+            ActorKind.Yours => "you",
+            ActorKind.Ours => "spawned",
+            ActorKind.OursCompanion => "companion",
+            _ => null,
+        };
+        var posed = row.Index == editor.ActorIndex;
+        if (Row(row.Kind == ActorKind.OursCompanion ? FontAwesomeIcon.Paw : FontAwesomeIcon.User, row.Shown, mark,
+                posing.Pick == ScenePick.Actor && session.Picks.Contains(row.Id), posed))
+        {
+            problem = roster.Click(row, keys.Ctrl, keys.Shift, actorRows);
+            Show(ScenePick.Actor);
+        }
+        Ui.Tooltip(ActorTip(row));
+        if (item is { } part)
+        {
+            DragSource(SceneNode.Of(part), row.Shown);
+            Drop(SceneGroup.Actors, folder, SceneNode.Of(part));
+        }
+        if (ImGui.BeginPopupContextItem("menu"))
+        {
+            posing.CloseOnEscape();
+            DrawActorMenu(row);
+            ImGui.EndPopup();
+        }
+        ImGui.TableNextColumn();
+        var hidden = row.Visible == false;
+        var refused = roster.Refusal(row, ActorAction.Hide);
+        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
+                refused ?? (hidden ? "Hidden. Click to show it." : "Click to hide it. A redraw shows it again."), refused == null, ghost: true))
+            problem = roster.SetVisible(row.Index, !hidden);
+        ImGui.PopID();
+    }
+
+    private string ActorTip(ActorRow row)
+    {
+        var tip = row.GameShown != row.Shown ? $"{row.GameShown} in the game" : row.Shown;
+        if (row.GameShown != row.GameName)
+            tip += "\nA player's name, hidden in Settings.";
+        if (row.Index == roster.TargetIndex)
+            tip += "\nThe GPose target.";
+        if (row.Spawn is { } spawn)
+        {
+            if (spawn.Preset != null)
+                tip += session.Presets.Find(spawn.Preset.Value) is { } preset ? $"\nFrom the preset {preset.Name}" : "\nFrom a preset since deleted";
+            if (spawn.World is { } world)
+                tip += $"\nCopied from {ShownNames.World(world.Name, world.Kind, world.ObjectIndex, roster.HidePlayerNames)} ({WorldSources.Label(world.Kind)})";
+            foreach (var note in spawn.Notes)
+                tip += "\n" + note;
+        }
+        return tip + "\nClick to pose it. Ctrl+click or Shift+click picks several.";
+    }
+
+    private void DrawActorMenu(ActorRow row)
+    {
+        if (MenuItem("Rename", roster.Refusal(row, ActorAction.Rename), "Only this list shows the new name."))
+        {
+            renaming = new Renaming(row.GameShown, ActorNames.MaxLength, text => roster.Rename(row.Index, text), () => roster.Rename(row.Index, null),
+                $"Shows \"{row.GameShown}\" again.");
+            // A hidden player's name isn't put in the box: it starts empty, with the hidden label as its hint.
+            renameText = row.Renamed || row.GameShown == row.GameName ? row.Name : string.Empty;
+            opening = RenamePopup;
+        }
+        if (MenuItem("Clone", roster.Refusal(row, ActorAction.Clone), "A copy, with the options in the + menu."))
+            problem = roster.Clone(row.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
+        if (MenuItem("Move to you", roster.Refusal(row, ActorAction.MoveToYou), "Puts it where your character is, facing your way."))
+            problem = roster.MoveToYou(row.Index);
+        if (MenuItem("Move to camera", roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked, "Puts it under the camera, at its own height."))
+            problem = roster.MoveToCamera(row.Index);
+        var picked = session.Picks.Count;
+        if (picked > 1)
+        {
+            ImGui.Separator();
+            if (MenuItem($"Clone selected ({picked})"))
+                problem = roster.ClonePicked().Problem;
+            var ours = roster.PickedOurs;
+            if (MenuItem($"Delete selected ({ours})...", ours > 0 ? null : "None of them was spawned here."))
+                Confirm(ours == 1 ? "Delete the selected spawned actor?" : $"Delete the {ours} selected spawned actors? The others stay.", "Delete", () =>
+                {
+                    roster.DeletePicked();
+                    return null;
+                });
+        }
+        ImGui.Separator();
+        if (MenuItem("Delete...", roster.Refusal(row, ActorAction.Delete)))
+            Confirm($"Delete {row.Shown}?", "Delete", () => roster.Delete(row.Index));
+    }
+
+    /// <summary>The Actors group's + menu: New actor, Clone selected, From the world, From a preset, Presets, and the options a new actor takes.</summary>
+    private void DrawActorAdd()
+    {
+        if (!ImGui.BeginPopup("add"))
+            return;
+        posing.CloseOnEscape();
+        var you = actorRows.FirstOrDefault(row => row.Kind == ActorKind.Yours);
+        if (MenuItem("New actor", you == null ? "Your GPose character isn't there yet." : roster.Refusal(you, ActorAction.Clone), "A copy of your character."))
+            problem = roster.Clone(you!.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
+        var picked = session.Picks.Count;
+        if (MenuItem($"Clone selected ({picked})", picked > 0 ? null : "Select actors first: Ctrl+click or Shift+click a row."))
+            problem = roster.ClonePicked().Problem;
+        if (MenuItem("From the world...", null, "A copy of another player or an NPC near you."))
+        {
+            worldSearch = string.Empty;
+            opening = WorldPopup;
+        }
+        if (ImGui.BeginMenu("From a preset"))
+        {
+            var presets = session.Presets.Presets;
+            if (presets.Count == 0)
+                Ui.Hint("No presets yet.");
+            foreach (var preset in presets)
+                if (ImGui.MenuItem($"{preset.Name}##preset-{preset.Id}"))
+                    problem = roster.SpawnPreset(preset.Id).Problem;
+            ImGui.EndMenu();
+        }
+        if (MenuItem("Presets...", null, "Make and edit actor presets."))
+            Show(ScenePick.Presets);
+        ImGui.Separator();
+        var reserve = roster.ReserveCompanion;
+        if (ImGui.MenuItem("Reserve a companion slot", reserve, true))
+            roster.ReserveCompanion = !reserve;
+        Ui.Tooltip("Lets a copy take its source's companion, mount or ornament, and lets you give it one.");
+        var copyPosition = roster.CopyPosition;
+        if (ImGui.MenuItem("Spawn where the source is drawn", copyPosition, true))
+            roster.CopyPosition = !copyPosition;
+        Ui.Tooltip("Uses the drawn spot, with heels and seat offsets. Off: the source's own spot.");
+        ImGui.EndPopup();
+    }
+
+    private void DrawProp(PropView prop, Guid? folder)
+    {
+        var props = session.Props;
+        var item = SceneItem.Prop(prop.Id);
+        ImGui.PushID($"prop-{prop.Id}");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        if (Row(FontAwesomeIcon.Cube, prop.Label, prop.Reloading ? "loading" : null, posing.Pick == ScenePick.Prop && posing.Props?.Picked == prop.Id))
+        {
+            if (posing.Props != null)
+                posing.Props.Picked = prop.Id;
+            Show(ScenePick.Prop);
+        }
+        Ui.Tooltip($"Model {prop.Model}. Click to edit it.");
+        DragSource(SceneNode.Of(item), prop.Label);
+        Drop(SceneGroup.Props, folder, SceneNode.Of(item));
+        if (ImGui.BeginPopupContextItem("menu"))
+        {
+            posing.CloseOnEscape();
+            if (MenuItem("Clone", props.Count < PropSpawns.MaxProps ? null : $"At most {PropSpawns.MaxProps} props.", "The same model, stains and place."))
+            {
+                var (copy, why) = props.Duplicate(prop.Id);
+                problem = why;
+                if (copy != null && posing.Props != null)
+                {
+                    posing.Props.Picked = copy.Id;
+                    Show(ScenePick.Prop);
+                }
+            }
+            if (MenuItem("Move to you", null, "Puts it where your character is, its turn and scale kept."))
+                problem = props.MoveToYou(prop.Id);
+            if (MenuItem("Move to camera", null, "Puts it under the camera, at its own height."))
+                problem = props.MoveToCamera(prop.Id);
+            ImGui.Separator();
+            if (MenuItem("Delete..."))
+                Confirm($"Delete {prop.Label}?", "Delete", () => actions.Delete(item));
+            ImGui.EndPopup();
+        }
+        ImGui.TableNextColumn();
+        var hidden = prop.Hidden;
+        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden, hidden ? "Hidden. Click to show it." : "Click to hide it.",
+                ghost: true))
+            problem = props.SetHidden(prop.Id, hidden);
+        ImGui.PopID();
+    }
+
+    private void DrawLight(LightView light, Guid? folder)
+    {
+        var lights = session.Lights;
+        var item = SceneItem.Light(light.Id);
+        var pick = new LightPanel.Pick(light.Id, null);
+        ImGui.PushID($"light-{light.Id}");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        if (Row(FontAwesomeIcon.Lightbulb, light.Label, light.Imported ? "world copy" : null, posing.Pick == ScenePick.Light && posing.Lights.Picked == pick))
+        {
+            posing.Lights.Picked = pick;
+            Show(ScenePick.Light);
+        }
+        Ui.Tooltip(!light.Imported ? "Click to edit it."
+            : light.Import != null ? "A copy of a world light, which stays hidden while the copy lives. Click to edit it."
+            : "A copy of a world light that went or moved. Click to edit it.");
+        DragSource(SceneNode.Of(item), light.Label);
+        Drop(SceneGroup.Lights, folder, SceneNode.Of(item));
+        if (ImGui.BeginPopupContextItem("menu"))
+        {
+            posing.CloseOnEscape();
+            if (MenuItem("Clone", null, "A new light with all its values, turned on."))
+                Picked(lights.Clone(light.Id));
+            if (MenuItem("Move to camera", null, "Puts it at the camera, looking where it looks."))
+                problem = lights.MoveToCamera(light.Id);
+            ImGui.Separator();
+            if (MenuItem("Delete...", null, light.Import != null ? "The world light it copies shows again." : null))
+                Confirm($"Delete {light.Label}?", "Delete", () => actions.Delete(item));
+            ImGui.EndPopup();
+        }
+        ImGui.TableNextColumn();
+        var off = light.Hidden;
+        if (UiHelpers.IconToggle("hide", off ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref off, off ? "Off. Click to turn it on." : "Click to turn it off. Its values stay.",
+                ghost: true))
+            problem = lights.SetVisible(light.Id, !off);
+        ImGui.PopID();
+    }
+
+    private void DrawCameraLight(CameraLightView light)
+    {
+        var pick = new LightPanel.Pick(null, light.Index);
+        ImGui.PushID($"camera-light-{light.Index}");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        if (Row(FontAwesomeIcon.Lightbulb, light.Label, light.Touched != LightFields.None ? "changed" : null,
+                posing.Pick == ScenePick.Light && posing.Lights.Picked == pick))
+        {
+            posing.Lights.Picked = pick;
+            Show(ScenePick.Light);
+        }
+        Ui.Tooltip("GPose's own light. Your changes go back when GPose ends. Click to edit it.");
+        if (ImGui.BeginPopupContextItem("menu"))
+        {
+            posing.CloseOnEscape();
+            if (MenuItem("Clone", null, "A new light with all its values."))
+                Picked(session.Lights.CloneCamera(light.Index));
+            ImGui.EndPopup();
+        }
+        ImGui.TableNextColumn();
+        ImGui.PopID();
+    }
+
+    private void DrawWorldLights()
+    {
+        ImGui.PushID("world-lights");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        if (Row(FontAwesomeIcon.Globe, "World lights", null, posing.Pick == ScenePick.WorldLights))
+            Show(ScenePick.WorldLights);
+        Ui.Tooltip("The zone's own lights: turn them off, or copy them to edit.");
+        ImGui.TableNextColumn();
+        ImGui.PopID();
+    }
+
+    /// <summary>A light made by a clone: picked and shown, or the problem.</summary>
+    private void Picked((LightView? Light, string? Problem) made)
+    {
+        posing.Lights.Made(made);
+        problem = made.Problem;
+        if (made.Light != null)
+            Show(ScenePick.Light);
+    }
+
+    /// <summary>
+    /// A part's row in the first column: its kind's glyph (in the accent while it is the one in use), its name, and its state mark in the hint
+    /// colour after it. True when clicked.
+    /// </summary>
+    private static bool Row(FontAwesomeIcon icon, string name, string? mark, bool selected, bool active = false)
+    {
+        var p = Theme.Current.Palette;
+        ImGui.AlignTextToFramePadding();
+        Ui.Icon(icon, active ? p.Accent : p.Muted);
+        ImGui.SameLine();
+        var text = ImGui.GetCursorScreenPos() + new Vector2(0, ImGui.GetStyle().FramePadding.Y);
+        var clicked = ImGui.Selectable($"{name}##row", selected);
+        if (mark != null)
+            ImGui.GetWindowDrawList().AddText(text + new Vector2(ImGui.CalcTextSize(name).X + ImGui.GetStyle().ItemSpacing.X, 0), ImGui.GetColorU32(p.Hint), mark);
+        return clicked;
+    }
+
+    /// <summary>A menu item, disabled with why when refused; the why, else the tip, as its tooltip.</summary>
+    private static bool MenuItem(string label, string? refused = null, string? tip = null)
+    {
+        var clicked = ImGui.MenuItem(label, false, refused == null);
+        if ((refused ?? tip) is { } shown && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(shown);
+        return clicked;
+    }
+
+    // ---- Drag and drop ----
+
+    private void DragSource(SceneNode node, string label)
+    {
+        if (!ImGui.BeginDragDropSource())
+            return;
+        dragging = node;
+        ImGui.SetDragDropPayload(Payload, ReadOnlySpan<byte>.Empty, ImGuiCond.None);
+        ImGui.TextUnformatted(label);
+        ImGui.EndDragDropSource();
+    }
+
+    /// <summary>
+    /// A drop on the last item of a part or folder of the same group: it goes into <paramref name="into"/> (the group's top level when null),
+    /// before <paramref name="before"/>.
+    /// </summary>
+    private void Drop(SceneGroup group, Guid? into, SceneNode? before)
+    {
+        if (dragging is not { } node || (node.IsFolder ? session.Tree.Find(node.Folder)?.Kind : node.Item.Group) != group || !ImGui.BeginDragDropTarget())
+            return;
+        if (!ImGui.AcceptDragDropPayload(Payload, ImGuiDragDropFlags.None).IsNull)
+        {
+            dragging = null;
+            Apply(session.Tree.Move(node, into, before));
+        }
+        ImGui.EndDragDropTarget();
+    }
+
+    private void Apply(SceneTreeChange change)
+    {
+        var problems = actions.Apply(change);
+        problem = problems.Count > 0 ? string.Join(" ", problems) : null;
+    }
+
+    // ---- Popups ----
+
+    private void Confirm(string question, string action, Func<string?> run)
+    {
+        confirming = (question, action, run);
+        opening = ConfirmPopup;
+    }
+
+    private void DrawConfirm()
+    {
+        if (confirming is { } ask && UiHelpers.ConfirmPopup(ConfirmPopup, ask.Question, ask.Action, posing.CloseOnEscape))
+        {
+            problem = ask.Run();
+            confirming = null;
+        }
+    }
+
+    private void DrawRename()
+    {
+        if (!ImGui.BeginPopup(RenamePopup))
+            return;
+        posing.CloseOnEscape();
+        if (renaming is not { } target)
+        {
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
+        var enter = ImGui.InputTextWithHint("##scene-rename-text", target.Hint, ref renameText, target.MaxLength, ImGuiInputTextFlags.EnterReturnsTrue);
+        if (ImGui.Button("Rename##scene-rename-apply") || enter)
+        {
+            problem = target.Apply(renameText);
+            ImGui.CloseCurrentPopup();
+        }
+        if (target.Clear is { } clear)
+        {
+            ImGui.SameLine();
+            if (ImGui.Button("Game's name##scene-rename-clear"))
+            {
+                problem = clear();
+                ImGui.CloseCurrentPopup();
+            }
+            if (target.ClearTip != null)
+                Ui.Tooltip(target.ClearTip);
+        }
+        ImGui.EndPopup();
+    }
+
+    private void DrawFolderDelete(SceneTree tree)
+    {
+        if (!ImGui.BeginPopup(FolderDeletePopup))
+            return;
+        posing.CloseOnEscape();
+        if (folderDeleting is not { } id || tree.Find(id) is not { } folder)
+        {
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+        var ours = tree.ItemsIn(id).Count(item => item.Deletable);
+        ImGui.TextUnformatted($"Delete the folder {folder.Name}?");
+        if (ImGui.Button("Keep its contents##scene-folder-keep"))
+        {
+            Apply(tree.Delete(id, false));
+            ImGui.CloseCurrentPopup();
+        }
+        Ui.Tooltip("What it holds moves to the top of its group, shown again if the folder hid it.");
+        ImGui.SameLine();
+        if (Ui.DangerButton(ours == 1 ? "Delete with 1 part##scene-folder-delete" : $"Delete with {ours} parts##scene-folder-delete"))
+        {
+            Apply(tree.Delete(id, true));
+            ImGui.CloseCurrentPopup();
+        }
+        Ui.Tooltip("Its folders go too, and the parts in it are deleted. Your character and the default camera stay, at the top.");
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel##scene-folder-cancel"))
+            ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
+    }
+
+    /// <summary>
+    /// The From the world picker: a search and the players and NPCs drawn around you a spawn can copy, nearest first, read every frame it is open;
+    /// a click spawns the copy where it stands.
+    /// </summary>
+    private void DrawWorldPicker()
+    {
+        if (!ImGui.BeginPopup(WorldPopup))
+            return;
+        posing.CloseOnEscape();
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextItemWidth(300 * scale);
+        Ui.SearchBox("##world-search", ref worldSearch, "Search by name or kind");
+        // Each name as shown (a player's hidden with the setting on), so the search never finds a hidden name.
+        var found = roster.WorldActors(worldSearch, shownNames: true);
+        if (ImGui.BeginChild("##world-list", new Vector2(300 * scale, 280 * scale)))
+        {
+            if (found.Count == 0)
+                Ui.Hint(worldSearch.Trim().Length == 0 ? "No other player or NPC is near you." : "Nothing matches the search.");
+            foreach (var actor in found)
+            {
+                var distance = actor.Distance is { } metres ? $"{metres:0.0} m" : "distance unknown";
+                if (ImGui.Selectable($"{actor.Name} ({WorldSources.Label(actor.Kind)}, {distance})##world-{actor.ObjectIndex}"))
+                {
+                    problem = roster.AddFromWorld(actor.ObjectIndex, actor.Address).Problem;
+                    ImGui.CloseCurrentPopup();
+                }
+                Ui.Tooltip("Click to spawn a copy where it stands.");
+            }
+        }
+        ImGui.EndChild();
+        ImGui.EndPopup();
+    }
+}

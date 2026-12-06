@@ -56,6 +56,7 @@ public sealed class Plugin : IDalamudPlugin
     private SceneSaver? scene;
     private SceneLoading? sceneLoad;
     private SceneLoadPanel? sceneLoadPanel;
+    private SceneWindow? sceneWindow;
     private BridgeTools? bridgeTools;
     private PoseIpc? ipc;
     private OtherPlugins? otherPlugins;
@@ -198,8 +199,8 @@ public sealed class Plugin : IDalamudPlugin
             framework.Update += scene.Tick;
             session.Tracker.ActorRemoved += scene.ActorRemoved;
             posingWindow.Scene = scene;
-            posingWindow.ScenePanel = new ScenePanel(session, roster, editor);
-            sceneLoad = new SceneLoading(session, editor, clientState, framework, posingWindow.ScenePanel.Actions);
+            var treeActions = new SceneTreeActions(session, roster);
+            sceneLoad = new SceneLoading(session, editor, clientState, framework, treeActions);
             framework.Update += sceneLoad.Tick;
             session.Tracker.ActorRemoved += sceneLoad.ActorRemoved;
             posingWindow.SceneLoad = sceneLoad;
@@ -221,6 +222,10 @@ public sealed class Plugin : IDalamudPlugin
                     references.Images) { OtherPlugins = otherPlugins, Reopen = reopen };
             windowSystem.AddWindow(overlay);
             windowSystem.AddWindow(reopen);
+            // The scene's tree beside the posing window (U2), drawn while that is open.
+            sceneWindow = new SceneWindow(posingWindow, session, roster, editor, treeActions, configuration, settings.Save, keys);
+            windowSystem.AddWindow(sceneWindow);
+            posingWindow.SceneWindow = sceneWindow;
             posingWindow.Import = import;
             detailsWindow.Import = import;
             browserWindow.Import = import;
@@ -254,7 +259,10 @@ public sealed class Plugin : IDalamudPlugin
             posingWindow.Scene = null;
             posingWindow.SceneLoad = null;
             posingWindow.SceneLoadPanel = null;
-            posingWindow.ScenePanel = null;
+            posingWindow.SceneWindow = null;
+            if (sceneWindow != null)
+                windowSystem.RemoveWindow(sceneWindow);
+            sceneWindow = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             posingWindow.Reopen = null;

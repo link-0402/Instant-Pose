@@ -47,6 +47,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Where the reopen button was last dragged to, in pixels from the game window's top left; null before the first drag.</summary>
     public Vector2? ReopenButtonPosition { get; set; }
 
+    /// <summary>Whether the Scene window (U2) is open beside the posing window; on by default, saved when it opens or closes.</summary>
+    public bool ShowSceneWindow { get; set; } = true;
+
     /// <summary>Named category presets: a name to the enabled categories' ids (Ktisis's presets, on Brio's categories).</summary>
     public Dictionary<string, List<string>> CategoryPresets { get; set; } = [];
 

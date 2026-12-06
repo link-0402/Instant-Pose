@@ -19,13 +19,16 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
-/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Props tab the props (<see cref="PropPanel"/>), the Lights tab the lights (<see cref="LightPanel"/>),
-/// the Camera tab the GPose camera (<see cref="CameraPanel"/>), the World tab the time, the weather and the environment sections (<see cref="WorldPanel"/>), the Scene tab one tree of them all with folders (<see cref="ScenePanel"/>). The settings have their own window (<see cref="SettingsWindow"/>), which the header's cog opens; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
+/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. Since U2 there are no tabs: the Scene window
+/// (<see cref="SceneWindow"/>) lists the scene and the body shows the editor of what is picked there (<see cref="Pick"/>): the actor's pose and
+/// sections (with its spawn's details and companion), a prop (<see cref="PropPanel"/>), a light or the world lights (<see cref="LightPanel"/>),
+/// the camera (<see cref="CameraPanel"/>), the world (<see cref="WorldPanel"/>), the actor presets (<see cref="PresetPanel"/>) or the scene file
+/// view (<see cref="SceneSaver"/>, <see cref="SceneLoadPanel"/>). The header opens the Scene window, the library, the reference images and the
+/// settings (<see cref="SettingsWindow"/>). Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
-    private static readonly string[] Tabs = ["Pose", "Actors", "Props", "Lights", "Camera", "World", "Scene", "Debug"];
-    private const int PoseTab = 0, ActorsTab = 1, PropsTab = 2, LightsTab = 3, CameraTab = 4, WorldTab = 5, SceneTab = 6, DebugTab = 7;
+    private const string ReferencesPopup = "reference-images";
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
@@ -40,12 +43,12 @@ internal sealed class PosingWindow : ToolWindow
 
     private readonly ShortcutKeys keys;
     private readonly ITextureProvider textures;
-    private readonly DebugView debug = new();
     private readonly CameraPanel camera = new();
     private readonly ExpressionPanel expressions = new();
     private readonly WorldPanel world;
     private readonly LightPanel lights;
-    private int tab;
+    // The header's reference images button was clicked: its popup opens in the content's scope.
+    private bool openReferences;
     private string search = string.Empty;
     private bool ballHovered;
 
@@ -57,18 +60,12 @@ internal sealed class PosingWindow : ToolWindow
     // The Hide player names setting and which actors were players when the picker's labels were made.
     private (bool Hide, long Players) actorNamesHidden;
 
-    // The Actors tab: the row whose name is being typed and the text, Delete all spawned waiting for its Yes, and the last action's problem.
-    private int renaming = -1;
-    private string renameText = string.Empty;
-    private bool confirmDeleteAll;
-    private string? actorsProblem;
-    // The companion picker: the row it is open for, its search and the entries the search finds, found again when the search changes.
-    private int companionRow = -1;
+    // The Spawn section: the last companion change's problem, and the companion picker's search and the entries it finds, found again when it changes.
+    private string? spawnProblem;
     private string companionSearch = string.Empty;
     private string? companionFoundFor;
     private CompanionEntry[] companionFound = [];
-    private string worldSearch = string.Empty;
-    // The Actors tab's presets under the list.
+    // The actor presets, shown when Presets is picked.
     private readonly PresetPanel presets;
 
     // The shown tree, made again when the body's partials change.
@@ -151,7 +148,17 @@ internal sealed class PosingWindow : ToolWindow
         lights = new LightPanel(textures, CloseOnEscape, keys);
         Size = new Vector2(640, 660);
         SizeCondition = ImGuiCond.FirstUseEver;
+        // Plugin adds the settings' cog after these.
+        HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Sitemap, "Scene", () => SceneWindow?.Toggle(), () => SceneWindow?.IsOpen == true));
+        HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Images, "Library", ToggleLibrary, () => Library?.IsOpen == true));
+        HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Image, "Reference images", () => openReferences = true));
     }
+
+    /// <summary>What the body shows: the kind of part picked in the Scene window (U2). The actor's pose by default.</summary>
+    public ScenePick Pick { get; set; } = ScenePick.Actor;
+
+    /// <summary>The Scene window, once the posing core has started.</summary>
+    public SceneWindow? SceneWindow { get; set; }
 
     /// <summary>The posing core's editor, once it has started.</summary>
     public PoseEditor? Editor { get; set; }
@@ -186,19 +193,16 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The MCDF file actions (the Bridge, and the folder the scene loader's Pick file... opens in); null until the posing core starts.</summary>
     public McdfFileActions? Mcdf { get; set; }
 
-    /// <summary>The World tab's Save scene; null until the posing core starts.</summary>
+    /// <summary>The scene Save and Save as (the Scene window's top row, the scene file view); null until the posing core starts.</summary>
     public SceneSaver? Scene { get; set; }
 
     /// <summary>The scene loader (P8.3a; its window is P8.3b); null until the posing core starts.</summary>
     public SceneLoading? SceneLoad { get; set; }
 
-    /// <summary>The World tab's Load scene (P8.3b); null until the posing core starts.</summary>
+    /// <summary>The scene Load (the Scene window's top row, the scene file view); null until the posing core starts.</summary>
     public SceneLoadPanel? SceneLoadPanel { get; set; }
 
-    /// <summary>The Scene tab's tree and folders (P8.4); null until the posing core starts.</summary>
-    public ScenePanel? ScenePanel { get; set; }
-
-    /// <summary>The reference images, which the World tab opens; null until the posing core starts.</summary>
+    /// <summary>The reference images, which the header's button opens; null until the posing core starts.</summary>
     public ReferenceImageWindows? References { get; set; }
 
     /// <summary>Instant Pose's own IPC (P8.6), whose switch the Settings window shows; null until the posing core starts.</summary>
@@ -213,19 +217,29 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>Whether a Bridge test holds the settings, so no change to them is saved (<see cref="SettingsHold{T}"/>).</summary>
     public Func<bool>? SettingsHeld { get; init; }
 
-    /// <summary>Opens the window on the Pose tab with the pose file panel shown (the Bridge tool).</summary>
-    /// <summary>Opens the window on the Scene tab, where a scene opened from the library shows its load options.</summary>
+    /// <summary>Opens the window and the Scene window on the scene file view, where a scene opened from the library shows its load options.</summary>
     public void ShowScene()
     {
         IsOpen = true;
-        tab = SceneTab;
+        if (SceneWindow != null)
+            SceneWindow.IsOpen = true;
+        Pick = ScenePick.SceneFile;
     }
 
+    /// <summary>Opens the window on the actor's pose with the pose file panel shown (the library, the Bridge tool).</summary>
     public void ShowImport()
     {
         IsOpen = true;
-        tab = PoseTab;
+        Pick = ScenePick.Actor;
         importShown = true;
+    }
+
+    private void ToggleLibrary()
+    {
+        if (Library is { IsOpen: true })
+            Library.IsOpen = false;
+        else
+            Library?.ShowPoses();
     }
 
     /// <summary>Whether the right pane shows the pose file panel.</summary>
@@ -243,10 +257,10 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>Why the posing core didn't start, if it didn't.</summary>
     public string? StartError { get; set; }
 
-    /// <summary>Whether the Lights tab is the one shown, so the overlay draws the lights rather than the bones.</summary>
-    public bool LightsShown => tab == LightsTab;
+    /// <summary>Whether a light or the world lights are picked, so the overlay draws the lights rather than the bones.</summary>
+    public bool LightsShown => Pick is ScenePick.Light or ScenePick.WorldLights;
 
-    /// <summary>The Lights tab, whose pick the overlay's lights follow and set.</summary>
+    /// <summary>The lights' editor, whose pick the overlay's lights follow and set.</summary>
     public LightPanel Lights => lights;
 
     /// <summary>Whether the left pane shows the bone map rather than the bone list.</summary>
@@ -307,15 +321,14 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
             return;
         }
-        // On the Pose, Actors, Props, Lights, World and Scene tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
-        // when that fires: it mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did
-        // one of those. The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
+        // Escape closes the open popup, and on the actor's pose runs the action bound to it (clearing the selection) when that fires: it
+        // mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did one of those. The
+        // game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
         var escapeDown = ShortcutKeys.Down(VirtualKey.ESCAPE);
-        var popupTab = tab is PoseTab or ActorsTab or PropsTab or LightsTab or WorldTab or SceneTab;
-        var guarded = popupTab && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
+        var guarded = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
                       (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
-                       tab == PoseTab && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
-        escapeHeld = popupTab && escapeDown && (escapeHeld || guarded);
+                       Pick == ScenePick.Actor && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
+        escapeHeld = escapeDown && (escapeHeld || guarded);
         RespectCloseHotkey = !(guarded || escapeHeld);
         if (!RespectCloseHotkey)
             keys.Withhold(VirtualKey.ESCAPE);
@@ -328,61 +341,111 @@ internal sealed class PosingWindow : ToolWindow
         // While Brio or Ktisis is loaded (p8-map decision 10): they pose the same bones and camera; nothing switches either off.
         if (OtherPlugins?.Banner is { } banner)
             Ui.Banner("posing-plugins", banner.Warning ? Severity.Warning : Severity.Info, banner.Text);
-        Ui.TabStrip("tabs", Tabs, ref tab);
-        ImGui.Spacing();
-        if (tab == ActorsTab)
+        var session = editor.Session;
+        Subtitle = PickedName(editor);
+        DrawReferences();
+        if (Pick == ScenePick.Actor)
         {
-            if (ImGui.BeginChild("actors", Vector2.Zero))
-                DrawActors(editor);
-            ImGui.EndChild();
+            DrawPose(editor);
             return;
         }
-        if (tab == PropsTab)
+        // The posed actor still moves on when its own goes, whatever shows.
+        editor.Refresh();
+        if (ImGui.BeginChild("picked", Vector2.Zero))
         {
-            if (ImGui.BeginChild("props", Vector2.Zero))
-                Props?.Draw(editor.Session, editor);
-            ImGui.EndChild();
-            return;
-        }
-        if (tab == LightsTab)
-        {
-            if (ImGui.BeginChild("lights", Vector2.Zero))
-                lights.Draw(editor.Session, Roster, editor);
-            ImGui.EndChild();
-            return;
-        }
-        if (tab == CameraTab)
-        {
-            if (ImGui.BeginChild("camera", Vector2.Zero))
-                camera.Draw(editor.Session, FreeKeys, editor.HotkeyTable, Roster, Cutscene, dialogs, editor);
-            ImGui.EndChild();
-            return;
-        }
-        if (tab == WorldTab)
-        {
-            if (ImGui.BeginChild("world", Vector2.Zero))
-                world.Draw(editor.Session, References, Scene, SceneLoadPanel, dialogs);
-            ImGui.EndChild();
-            return;
-        }
-        if (tab == SceneTab)
-        {
-            if (ImGui.BeginChild("scene", Vector2.Zero))
+            switch (Pick)
             {
-                Scene?.DrawLibrary(SceneLoadPanel, dialogs, () => Library?.ShowScenes());
-                ScenePanel?.Draw(Props, lights, () => tab = CameraTab);
+                case ScenePick.Prop:
+                    Props?.Draw(session, editor);
+                    break;
+                case ScenePick.Light:
+                    lights.Draw(session, Roster, editor);
+                    break;
+                case ScenePick.WorldLights:
+                    lights.DrawWorldLights(session);
+                    break;
+                case ScenePick.Camera:
+                    camera.Draw(session, FreeKeys, editor.HotkeyTable, Roster, Cutscene, dialogs, editor);
+                    break;
+                case ScenePick.World:
+                    world.Draw(session);
+                    break;
+                case ScenePick.Presets:
+                    // Presets are made and edited anywhere; they spawn only in GPose.
+                    if (Roster != null)
+                        presets.Draw(session, Roster);
+                    break;
+                case ScenePick.SceneFile:
+                    DrawSceneFile(session);
+                    break;
+                default:
+                    Ui.EmptyState(FontAwesomeIcon.Sitemap, "Nothing picked", "Pick a part in the Scene window.");
+                    break;
             }
-            ImGui.EndChild();
-            return;
         }
-        if (tab == DebugTab)
+        ImGui.EndChild();
+    }
+
+    /// <summary>The header's name for what is picked; null for nothing.</summary>
+    private string? PickedName(PoseEditor editor)
+    {
+        var session = editor.Session;
+        return Pick switch
         {
-            if (ImGui.BeginChild("debug", Vector2.Zero))
-                debug.Draw(editor.Session);
-            ImGui.EndChild();
+            ScenePick.Actor => editor.Actor is { } actor ? Roster?.Row(actor.ObjectIndex)?.Shown : null,
+            ScenePick.Prop => session.Props.Views.FirstOrDefault(view => view.Id == Props?.Picked)?.Label,
+            ScenePick.Light => lights.Picked is { } pick
+                ? pick.Id is { } id ? session.Lights.Views.FirstOrDefault(view => view.Id == id)?.Label : LightList.CameraLabel(pick.Camera!.Value)
+                : null,
+            ScenePick.Camera => session.Cameras.Current.Name,
+            ScenePick.World => "World",
+            ScenePick.WorldLights => "World lights",
+            ScenePick.Presets => "Actor presets",
+            ScenePick.SceneFile => "Scene file",
+            _ => null,
+        };
+    }
+
+    /// <summary>The scene file view: a Save as's capture and the load's options, progress and report; an empty state while there is none.</summary>
+    private void DrawSceneFile(PoseSession session)
+    {
+        var capture = Scene?.HasCapture == true;
+        var load = SceneLoadPanel?.HasContent == true;
+        if (!capture && !load)
+        {
+            Ui.EmptyState(FontAwesomeIcon.FileImport, "No scene file", "Save or load a scene with the buttons at the top of the Scene window.");
             return;
         }
-        DrawPose(editor);
+        if (!session.GPose.IsGPosing)
+            Ui.Banner("scene-file-gpose", Severity.Info, "Scenes need GPose.");
+        if (capture)
+            Scene!.DrawCapture(dialogs);
+        if (load)
+        {
+            if (capture)
+                ImGui.Spacing();
+            SceneLoadPanel!.Draw(dialogs);
+        }
+    }
+
+    /// <summary>The header's reference images popup, opened in the content's scope.</summary>
+    private void DrawReferences()
+    {
+        if (openReferences)
+        {
+            ImGui.OpenPopup(ReferencesPopup);
+            openReferences = false;
+        }
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextWindowSizeConstraints(new Vector2(320 * scale, 0), new Vector2(520 * scale, 600 * scale));
+        if (!ImGui.BeginPopup(ReferencesPopup))
+            return;
+        CloseOnEscape();
+        if (References is { } references)
+            references.DrawSection(dialogs);
+        else
+            Ui.Hint("The reference images start with the posing core.");
+        ImGui.EndPopup();
     }
 
     private void DrawPose(PoseEditor editor)
@@ -432,6 +495,7 @@ internal sealed class PosingWindow : ToolWindow
             else
             {
                 DrawActorSection(editor);
+                DrawSpawnSection(editor);
                 DrawGazeSection(editor);
                 expressions.Draw(editor);
                 DrawStatusSection(editor);
@@ -1620,283 +1684,50 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.EndPopup();
     }
 
-    // ---- Actors tab ----
+    // ---- Spawn ----
 
     /// <summary>
-    /// The actor list (p3-map section 3), a tab of its own because the Pose tab's panes are full (the actor picker there still switches
-    /// actors): New actor, a copy of your character, with its options; Add from the world, a copy of another player or an NPC
-    /// (<see cref="DrawWorldPicker"/>); the picked rows cloned or deleted together; Delete all spawned after
-    /// a Yes; then a row per tracked actor, you first, our spawns with their companions, every other actor marked not ours. A click poses the
-    /// row's actor, Ctrl or Shift picks rows. Each row hides or shows, renames in this list, moves to you or under the camera, clones, and,
-    /// ours only, deletes. The presets come under the list (<see cref="PresetPanel"/>), and outside GPose too.
+    /// The posed actor's spawn, when Instant Pose spawned it: where it came from (a preset, a copy from the world, its collection, its notes),
+    /// and its minion, mount or ornament (Brio's <c>CompanionWidget</c> and <c>CompanionSelector</c>, GPL-3.0): a button saying what it has out,
+    /// opening a picker with a search, None and every minion, mount and ornament by name; disabled, with why, where the rules don't allow it.
     /// </summary>
-    private void DrawActors(PoseEditor editor)
+    private void DrawSpawnSection(PoseEditor editor)
     {
-        if (Roster is not { } roster)
+        if (Roster is not { } roster || roster.Row(editor.ActorIndex) is not { Spawn: { } spawn } row)
             return;
-        // The actor posed, moved on when its own went, as on the Pose tab.
-        editor.Refresh();
+        if (!ImGui.CollapsingHeader("Spawn##spawn-section"))
+            return;
         var session = editor.Session;
-        if (!session.GPose.IsGPosing)
-        {
-            Ui.EmptyState(FontAwesomeIcon.Camera, "Not in GPose", "Enter GPose to spawn and manage actors.");
-            // Presets can be made and edited anywhere; they spawn only in GPose.
-            presets.Draw(session, roster);
-            return;
-        }
-        var rows = roster.Rows();
-        var you = rows.FirstOrDefault(row => row.Kind == ActorKind.Yours);
-        var newRefused = you == null ? "Your GPose character isn't tracked yet." : roster.Refusal(you, ActorAction.Clone);
-        if (Ui.PrimaryButton("New actor", FontAwesomeIcon.UserPlus, newRefused == null))
-            actorsProblem = roster.Clone(you!.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
-        Ui.Tooltip(newRefused ?? "Spawns a copy of your character. It isn't picked or targeted.");
-        ImGui.SameLine();
-        if (Ui.IconButton("spawn-options", FontAwesomeIcon.Cog, "Options for new actors and clones"))
-            ImGui.OpenPopup("spawn-options");
-        if (ImGui.BeginPopup("spawn-options"))
-        {
-            CloseOnEscape();
-            var reserve = roster.ReserveCompanion;
-            if (ImGui.Checkbox("Reserve a companion slot", ref reserve))
-                roster.ReserveCompanion = reserve;
-            Ui.Tooltip("Lets the copy take the source's companion, mount or ornament, and lets you give it one from its row.");
-            var copyPosition = roster.CopyPosition;
-            if (ImGui.Checkbox("Spawn where the source is drawn", ref copyPosition))
-                roster.CopyPosition = copyPosition;
-            Ui.Tooltip("Uses the drawn spot, which includes heels and seat offsets. Off: the source's own spot.");
-            ImGui.EndPopup();
-        }
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Globe, "Add from the world",
-                "Spawns a copy of another player or an NPC drawn around you, where it stands, without a companion slot. The original is left as it is."))
-        {
-            worldSearch = string.Empty;
-            ImGui.OpenPopup("world-actors");
-        }
-        DrawWorldPicker(roster);
-        ImGui.SameLine();
-        var picked = session.Picks.Count;
-        if (Ui.IconTextButton(FontAwesomeIcon.Clone, $"Clone picked ({picked})", "Clones each picked actor, with the options beside New actor.", enabled: picked > 0))
-            actorsProblem = roster.ClonePicked().Problem;
-        ImGui.SameLine();
-        var pickedOurs = roster.PickedOurs;
-        if (Ui.IconTextButton(FontAwesomeIcon.Trash, $"Delete picked ({pickedOurs})", "Deletes the picked actors Instant Pose spawned. Other actors are left alone.",
-                enabled: pickedOurs > 0))
-        {
-            roster.DeletePicked();
-            actorsProblem = null;
-        }
+        if (spawn.Preset != null)
+            Ui.Hint(session.Presets.Find(spawn.Preset.Value) is { } preset ? $"From the preset {preset.Name}" : "From a preset since deleted");
+        if (spawn.World is { } world)
+            Ui.HintWrapped($"Copied from {ShownNames.World(world.Name, world.Kind, world.ObjectIndex, roster.HidePlayerNames)} ({WorldSources.Label(world.Kind)})");
+        if (spawn.Collection != null)
+            Ui.HintWrapped($"Penumbra collection: {spawn.Collection}");
+        foreach (var note in spawn.Notes)
+            Ui.HintWrapped(note);
 
-        var spawned = session.Spawns.Count;
-        confirmDeleteAll &= spawned > 0;
-        if (confirmDeleteAll)
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Theme.Current.Palette.Warning, spawned == 1 ? "Delete the spawned actor?" : $"Delete all {spawned} spawned actors?");
-            ImGui.SameLine();
-            if (ImGui.Button("Yes##actors-delete-all"))
-            {
-                session.Spawns.DeleteAll();
-                confirmDeleteAll = false;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("No##actors-keep-all"))
-                confirmDeleteAll = false;
-        }
-        else
-        {
-            if (Ui.DangerButton("Delete all spawned", spawned > 0))
-                confirmDeleteAll = true;
-            Ui.Tooltip("Deletes every actor Instant Pose spawned, after a Yes. Other actors are left alone.");
-        }
-        if (actorsProblem != null)
-            Ui.Banner("actors-problem", Severity.Warning, actorsProblem);
-        Ui.HintWrapped("Click an actor to pose it. Ctrl+click or Shift+click picks several to clone or delete.");
-
-        DrawActorTable(editor, roster, rows);
-        ImGui.Spacing();
-        presets.Draw(session, roster);
-    }
-
-    /// <summary>
-    /// The Add from the world picker: a search and the actors from the world a spawn can copy (another player, a battle NPC or an event NPC,
-    /// drawn; <see cref="WorldSources"/>), nearest first, read again every frame it is open; a click spawns its copy. Ktisis's overworld list
-    /// (<c>Services/Game/ActorService.cs</c>, GPL-3.0), without its hover highlight.
-    /// </summary>
-    private void DrawWorldPicker(ActorRoster roster)
-    {
-        if (!ImGui.BeginPopup("world-actors"))
-            return;
-        CloseOnEscape();
-        if (ImGui.IsWindowAppearing())
-            ImGui.SetKeyboardFocusHere();
-        var scale = Theme.Current.Metrics.Scale;
-        ImGui.SetNextItemWidth(320 * scale);
-        Ui.SearchBox("##world-search", ref worldSearch, "Search by name or kind");
-        // Each name as shown (a player's hidden with the setting on), so the search never finds a hidden name.
-        var actors = roster.WorldActors(worldSearch, shownNames: true);
-        if (ImGui.BeginChild("##world-list", new Vector2(320 * scale, 300 * scale)))
-        {
-            if (actors.Count == 0)
-                Ui.Hint(worldSearch.Trim().Length == 0 ? "No other player or NPC is drawn around you." : "None matches the search.");
-            foreach (var actor in actors)
-            {
-                var name = actor.Name;
-                var distance = actor.Distance is { } metres ? $"{metres:0.0} m" : "distance unknown";
-                if (ImGui.Selectable($"{name} ({WorldSources.Label(actor.Kind)}, {distance})##world-{actor.ObjectIndex}"))
-                {
-                    actorsProblem = roster.AddFromWorld(actor.ObjectIndex, actor.Address).Problem;
-                    ImGui.CloseCurrentPopup();
-                }
-                Ui.Tooltip($"Object {actor.ObjectIndex}. Click to spawn a copy where it stands.");
-            }
-        }
-        ImGui.EndChild();
-        ImGui.EndPopup();
-    }
-
-    /// <summary>A row per tracked actor: its name, whose it is (and whether it is the GPose target), its buttons.</summary>
-    private void DrawActorTable(PoseEditor editor, ActorRoster roster, List<ActorRow> rows)
-    {
-        if (!ImGui.BeginTable("actor-list", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
-            return;
-        ImGui.TableSetupColumn("Actor", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Whose", ImGuiTableColumnFlags.WidthFixed);
-        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
-        var target = roster.TargetIndex;
-        foreach (var row in rows)
-        {
-            ImGui.PushID(row.Index);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            DrawActorName(editor, roster, row, rows);
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            Ui.Hint(row.Spawn is { Settled: false } ? "Being drawn" : ActorRules.Label(row.Kind));
-            if (row.Index == target)
-            {
-                ImGui.SameLine();
-                Ui.Icon(FontAwesomeIcon.Crosshairs, Theme.Current.Palette.Muted);
-                Ui.Tooltip("The GPose target");
-            }
-            ImGui.TableNextColumn();
-            DrawActorButtons(editor, roster, row);
-            ImGui.PopID();
-        }
-        ImGui.EndTable();
-    }
-
-    /// <summary>A row's name: marked while it is the actor posed, a click poses it (Ctrl or Shift picks it), its tooltip the game's name and its spawn's notes.</summary>
-    private void DrawActorName(PoseEditor editor, ActorRoster roster, ActorRow row, List<ActorRow> rows)
-    {
-        var p = Theme.Current.Palette;
-        var posing = row.Index == editor.ActorIndex;
-        ImGui.AlignTextToFramePadding();
-        Ui.Icon(FontAwesomeIcon.Child, posing ? p.Accent : p.Disabled);
-        if (posing)
-            Ui.Tooltip("The actor you pose");
-        ImGui.SameLine();
-        if (ImGui.Selectable($"{row.Shown}##actor-row", editor.Session.Picks.Contains(row.Id)))
-            actorsProblem = roster.Click(row, keys.Ctrl, keys.Shift, rows);
-        var tip = $"{row.GameShown}, object {row.Index}";
-        if (row.GameShown != row.GameName)
-            tip += "\nA player's name, hidden (Settings, Hide player names).";
-        if (row.Renamed)
-            tip += "\nRenamed in this list only; the game keeps its own name.";
-        if (row.Spawn is { } spawn)
-        {
-            if (spawn.Preset != null)
-                tip += editor.Session.Presets.Find(spawn.Preset.Value) is { } preset ? $"\nFrom the preset {preset.Name}" : "\nFrom a preset since deleted";
-            if (spawn.World is { } world)
-                tip += $"\nCopied from {ShownNames.World(world.Name, world.Kind, world.ObjectIndex, roster.HidePlayerNames)} " +
-                       $"({WorldSources.Label(world.Kind)}, object {world.ObjectIndex}) in the world";
-            if (spawn.Collection != null)
-                tip += $"\nPenumbra collection: {spawn.Collection}";
-            if (spawn.CompanionSlot)
-                tip += $"\nCompanion: {roster.Companions.Describe(spawn.Companions)}";
-            foreach (var note in spawn.Notes)
-                tip += "\n" + note;
-        }
-        Ui.Tooltip(tip + "\nClick to pose it. Ctrl+click or Shift+click picks it.");
-    }
-
-    /// <summary>A row's buttons: hide or show (the state the game draws now), rename, Move to you, Move to camera, clone, delete (ours only), companion (ours with a slot only).</summary>
-    private void DrawActorButtons(PoseEditor editor, ActorRoster roster, ActorRow row)
-    {
-        var hidden = row.Visible == false;
-        var refused = roster.Refusal(row, ActorAction.Hide);
-        if (Ui.IconButton("visible", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye,
-                refused ?? (hidden ? "Hidden. Click to show it." : "Shown. Click to hide it; a redraw shows it again."), refused == null))
-            actorsProblem = roster.SetVisible(row.Index, hidden);
-        ImGui.SameLine();
-        if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename it in this list. The game keeps its own name."))
-        {
-            renaming = row.Index;
-            // A hidden player's name isn't put in the box: it starts empty, with the hidden label as its hint.
-            renameText = row.Renamed || row.GameShown == row.GameName ? row.Name : string.Empty;
-            ImGui.OpenPopup("rename");
-        }
-        if (renaming == row.Index && ImGui.BeginPopup("rename"))
-        {
-            CloseOnEscape();
-            if (ImGui.IsWindowAppearing())
-                ImGui.SetKeyboardFocusHere();
-            ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
-            var enter = ImGui.InputTextWithHint("##rename-text", row.GameShown, ref renameText, ActorNames.MaxLength, ImGuiInputTextFlags.EnterReturnsTrue);
-            if (ImGui.Button("Rename##rename-apply") || enter)
-            {
-                actorsProblem = roster.Rename(row.Index, renameText);
-                ImGui.CloseCurrentPopup();
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("Game's name##rename-clear"))
-            {
-                actorsProblem = roster.Rename(row.Index, null);
-                ImGui.CloseCurrentPopup();
-            }
-            Ui.Tooltip($"Shows \"{row.GameShown}\" again.");
-            ImGui.EndPopup();
-        }
-        ImGui.SameLine();
-        refused = roster.Refusal(row, ActorAction.MoveToYou);
-        if (Ui.IconButton("move-to-you", FontAwesomeIcon.Magnet, refused ?? "Move to you: puts it where your character is drawn, facing your way.", refused == null))
-            actorsProblem = roster.MoveToYou(row.Index);
-        ImGui.SameLine();
-        refused = roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked;
-        if (Ui.IconButton("move-to-camera", FontAwesomeIcon.Video, refused ?? "Move to camera: puts it under the camera, at its own height. One undo step.", refused == null))
-            actorsProblem = roster.MoveToCamera(row.Index);
-        ImGui.SameLine();
-        refused = roster.Refusal(row, ActorAction.Clone);
-        if (Ui.IconButton("clone", FontAwesomeIcon.Clone, refused ?? "Clone: spawns a copy of it, with the options beside New actor.", refused == null))
-            actorsProblem = roster.Clone(row.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
-        ImGui.SameLine();
-        refused = roster.Refusal(row, ActorAction.Delete);
-        if (Ui.IconButton("delete", FontAwesomeIcon.Trash, refused ?? "Delete it.", refused == null, danger: true))
-            actorsProblem = roster.Delete(row.Index);
-        ImGui.SameLine();
-        DrawCompanionButton(roster, row);
-    }
-
-    /// <summary>
-    /// A row's minion, mount or ornament (Brio's <c>CompanionWidget</c> and <c>CompanionSelector</c>, GPL-3.0): a button whose tooltip says
-    /// what the actor has out, opening a picker with a search, None and every minion, mount and ornament by name. Disabled, with why, on a row
-    /// the rules don't allow (<see cref="ActorRules.CompanionRefusal"/>).
-    /// </summary>
-    private void DrawCompanionButton(ActorRoster roster, ActorRow row)
-    {
         var refused = roster.Refusal(row, ActorAction.Companion);
-        var spawn = row.Spawn;
-        var tip = refused ?? (spawn?.CompanionPending is { } pending
-            ? $"Setting up {roster.Companions.Describe(pending)}. Click to change."
-            : $"Companion: {roster.Companions.Describe(spawn?.Companions ?? default)}. Click to change.");
-        if (Ui.IconButton("companion", FontAwesomeIcon.Paw, tip, refused == null))
-        {
-            companionRow = row.Index;
-            companionSearch = string.Empty;
-            companionFoundFor = null;
-            ImGui.OpenPopup("companion");
-        }
-        if (companionRow != row.Index || !ImGui.BeginPopup("companion"))
+        Ui.Label("Companion", "A minion, mount or ornament. Needs a companion slot, reserved in the + menu of Actors when it spawned.");
+        var shown = spawn.CompanionPending is { } pending ? $"Setting up {roster.Companions.Describe(pending)}" : roster.Companions.Describe(spawn.Companions);
+        using (Ui.Disabled(refused != null))
+            if (ImGui.Button($"{shown}##companion-open"))
+            {
+                companionSearch = string.Empty;
+                companionFoundFor = null;
+                ImGui.OpenPopup("companion");
+            }
+        if (refused != null)
+            Ui.Tooltip(refused);
+        if (spawnProblem != null)
+            Ui.Banner("spawn-problem", Severity.Warning, spawnProblem);
+        DrawCompanionPicker(roster, row);
+        ImGui.Separator();
+    }
+
+    private void DrawCompanionPicker(ActorRoster roster, ActorRow row)
+    {
+        if (!ImGui.BeginPopup("companion"))
             return;
         CloseOnEscape();
         if (ImGui.IsWindowAppearing())
@@ -1912,19 +1743,19 @@ internal sealed class PosingWindow : ToolWindow
                 entry.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
                 CompanionCatalog.KindName(entry.Kind).Contains(search, StringComparison.OrdinalIgnoreCase))];
         }
-        var now = spawn?.Companions ?? default;
+        var now = row.Spawn?.Companions ?? default;
         if (ImGui.BeginChild("##companion-list", new Vector2(260 * scale, 300 * scale)))
         {
             if (ImGui.Selectable("None##companion-none", !now.Any))
             {
-                actorsProblem = roster.SetCompanion(row.Index, CompanionKind.None, 0);
+                spawnProblem = roster.SetCompanion(row.Index, CompanionKind.None, 0);
                 ImGui.CloseCurrentPopup();
             }
             foreach (var entry in companionFound)
             {
                 if (ImGui.Selectable($"{entry.Name} ({CompanionCatalog.KindName(entry.Kind)})##{entry.Kind}{entry.Id}", now.Id(entry.Kind) == entry.Id))
                 {
-                    actorsProblem = roster.SetCompanion(row.Index, entry.Kind, entry.Id);
+                    spawnProblem = roster.SetCompanion(row.Index, entry.Kind, entry.Id);
                     ImGui.CloseCurrentPopup();
                 }
             }

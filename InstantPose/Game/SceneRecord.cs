@@ -34,8 +34,11 @@ internal sealed record SceneLightEntry(Guid Id, LightRecord Light);
 /// </summary>
 internal sealed record SceneCameraEntry(Guid Id, CameraRecord Camera, Guid? Orbit = null, bool Current = false, Guid? Track = null);
 
-/// <summary>A folder of the scene tree (decision 5): its parent folder, and its children in order, items and folders by id.</summary>
-internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<Guid> Children);
+/// <summary>
+/// A folder of the scene tree (decision 5): its parent folder, its children in order, items and folders by id, and the group it holds (U2;
+/// null in older files, whose folders may hold several groups' parts: a load splits them, <see cref="SceneTree.Restore"/>).
+/// </summary>
+internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<Guid> Children, SceneGroup? Kind = null);
 
 /// <summary>
 /// A whole scene (p8-map section 4, rows 166 and 168-170): when it was saved (UTC), the territory and map it was saved in, its origin, its
@@ -339,6 +342,7 @@ internal static class SceneRecords
             {
                 ["Id"] = Id(folder.Id), ["Name"] = folder.Name.Trim(), ["Parent"] = folder.Parent is { } parent ? Id(parent) : null, ["Hidden"] = folder.Hidden,
                 ["Children"] = new JsonArray([.. folder.Children.Select(child => (JsonNode)Id(child))]),
+                ["Kind"] = folder.Kind?.ToString(),
             })]),
             ["Image"] = scene.Image,
         };
@@ -701,9 +705,14 @@ internal static class SceneRecords
                 throw new InvalidDataException("a folder isn't a JSON object");
             if (CameraRecords.Required(item, "Children") is not JsonArray children)
                 throw new InvalidDataException("a folder's Children isn't an array");
+            // Older files have no Kind; a name this version doesn't know counts as none, as the load works the group out from the children.
+            SceneGroup? kind = item["Kind"] is JsonValue named && named.TryGetValue<string>(out var text) && Enum.TryParse<SceneGroup>(text, false, out var group) &&
+                               Enum.IsDefined(group) && !char.IsDigit(text[0])
+                ? group
+                : null;
             folders.Add(new SceneFolder(IdOf(item, "Id"), CameraRecords.Required(item, "Name").GetValue<string>().Trim(),
                 Optional(item, "Parent") is { } parent ? GuidOf(parent) : null, CameraRecords.Required(item, "Hidden").GetValue<bool>(),
-                [.. children.Select(child => GuidOf(child ?? throw new InvalidDataException("a folder's Children holds a null")))]));
+                [.. children.Select(child => GuidOf(child ?? throw new InvalidDataException("a folder's Children holds a null")))], kind));
         }
         return folders;
     }

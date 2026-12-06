@@ -9,7 +9,8 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab's Load scene (p8-map row P8.3b, rows 167 and 170): a dialog picks an <c>.ipscene</c>, read off the framework thread
+/// Load scene (p8-map row P8.3b, rows 167 and 170; its button is on the Scene window's top row since U2, its options in the main window's
+/// scene file view): a dialog picks an <c>.ipscene</c>, read off the framework thread
 /// (<see cref="SceneLoading.ReadFile"/>), then its options are shown: the parts as checkboxes (your look off by default), Keep or Replace with
 /// the list of exactly what Replace would delete, Here or Where saved with the map line (the saved place and the one you are in, from the
 /// TerritoryType sheet, looked up once per territory, never in the draw; "Where saved" off in another territory, with why), and what the file
@@ -135,19 +136,22 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         return name;
     }
 
-    /// <summary>The Load scene button, beside Save scene: picks the file and starts reading it.</summary>
-    public void DrawButton(FileDialogManager dialogs)
+    /// <summary>The Load button on the Scene window's top row: picks the file and starts reading it. True on the frame it was clicked.</summary>
+    public bool DrawButton(FileDialogManager dialogs)
     {
         var refusal = Refusal;
-        if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Load scene...",
-                refusal ?? "Picks a scene file, then shows what it holds and how to load it: the parts, Keep or Replace, Here or Where saved.",
-                enabled: refusal == null))
-            dialogs.OpenFileDialog("Load a scene", $"Scene files{{{SceneRecords.Extension}}}", (ok, paths) =>
-            {
-                if (ok && paths.Count > 0)
-                    Read(paths[0]);
-            }, 1, null, false);
+        if (!Ui.IconButton("scene-load", FontAwesomeIcon.FolderOpen, refusal ?? "Load a scene file, then choose its parts and where it goes.", refusal == null))
+            return false;
+        dialogs.OpenFileDialog("Load a scene", $"Scene files{{{SceneRecords.Extension}}}", (ok, paths) =>
+        {
+            if (ok && paths.Count > 0)
+                Read(paths[0]);
+        }, 1, null, false);
+        return true;
     }
+
+    /// <summary>Whether <see cref="Draw"/> has anything to show: a file being read, a load running, a file's options, a report or a problem.</summary>
+    public bool HasContent => reading != null || Loader.Running || pending != null || reporting || Problem != null;
 
     /// <summary>
     /// The scene library's open (P8.5): reads the scene file at <paramref name="path"/>, whose options then show below the Scene section's

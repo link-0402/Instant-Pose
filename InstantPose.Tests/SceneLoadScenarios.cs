@@ -723,20 +723,27 @@ internal static class SceneLoadScenarios
                          items[TwoScene].Id == 203 && items[OneScene].Id == 202 && items[baseScene.Props[0].Id] == SceneItem.Prop(1) &&
                          items[baseScene.Lights[0].Id] == SceneItem.Light(1) && items[baseScene.Cameras[1].Id].Kind == SceneItemKind.Camera,
             "folders: the load hands over every part it made or posed by its scene id: You as 201, each spawn by its new index and address, the prop, light and cameras by their new ids" + rig.Log);
+        // An older scene's folders hold several groups' parts: "Group" is split into its cameras, actors, props and lights, "Inner" into its cameras and lights.
         var made = tree.Folders;
-        Assertions.Check(made.Count == 3 && made.All(folder => folder.Id != group && folder.Id != inner && folder.Id != others) && made[0].Name == "Group" && made[0].Hidden &&
-                         made[1] is { Name: "Inner", Parent: { } parent } && parent == made[0].Id && made[2].Name == "Others" && made[2].Parent == null,
-            "folders: made again with new ids, the inner one under its parent, names and hides kept");
-        Assertions.Check(tree.FolderOf(SceneItem.Actor(YouId, true)) == made[0].Id && tree.FolderOf(items[TwoScene]) == made[0].Id &&
-                         tree.FolderOf(SceneItem.Light(1)) == made[1].Id && tree.FolderOf(items[OneScene]) == made[2].Id,
-            "folders: each loaded part is in the folder the scene put it in");
+        var groups = made.Where(folder => folder.Name == "Group").ToList();
+        var inners = made.Where(folder => folder.Name == "Inner").ToList();
+        Assertions.Check(made.Count == 7 && made.All(folder => folder.Id != group && folder.Id != inner && folder.Id != others) &&
+                         groups.Select(folder => folder.Kind).SequenceEqual([SceneGroup.Cameras, SceneGroup.Actors, SceneGroup.Props, SceneGroup.Lights]) &&
+                         groups.All(folder => folder.Hidden && folder.Parent == null) && inners.Select(folder => folder.Kind).SequenceEqual([SceneGroup.Cameras, SceneGroup.Lights]) &&
+                         inners.All(piece => groups.Any(folder => folder.Id == piece.Parent && folder.Kind == piece.Kind)) &&
+                         made[^1] is { Name: "Others", Parent: null, Kind: SceneGroup.Actors },
+            "folders: made again with new ids, a folder holding several groups' parts split into one per group, each inner piece under its parent's, names and hides kept");
+        Assertions.Check(tree.FolderOf(SceneItem.Actor(YouId, true)) == groups[1].Id && tree.FolderOf(items[TwoScene]) == groups[1].Id &&
+                         tree.FolderOf(SceneItem.Prop(1)) == groups[2].Id && tree.FolderOf(SceneItem.Light(1)) == inners[1].Id &&
+                         tree.FolderOf(items[baseScene.Cameras[1].Id]) == inners[0].Id && tree.FolderOf(items[OneScene]) == made[^1].Id,
+            "folders: each loaded part is in its group's piece of the folder the scene put it in");
         Assertions.Check(rig.Game.FolderChange is { } change && change.Hide.Contains(SceneItem.Actor(YouId, true)) && change.Hide.Contains(SceneItem.Light(1)) &&
                          change.Hide.Contains(SceneItem.Prop(1)) && !change.Hide.Contains(items[OneScene]) && change.Delete.Count == 0,
             "folders: the hidden folder's hide carries down on load, through its inner folder (Brio's applied only at the toggle), and deletes nothing");
 
         // Poses alone: You's place in the folders isn't the scene's to change.
         var again = new Rig();
-        var (mine, _) = again.Game.Tree.Create("Holds you");
+        var (mine, _) = again.Game.Tree.Create("Holds you", SceneGroup.Actors);
         again.Game.Tree.Move(SceneNode.Of(SceneItem.Actor(YouId, true)), mine);
         again.Start(scene, new SceneLoadOptions(SceneParts.Poses));
         again.Run();
@@ -748,7 +755,7 @@ internal static class SceneLoadScenarios
 
         // Actors loaded with Keep: You moves out of the folder it was in into the scene's.
         var keep = new Rig();
-        var (yours, _) = keep.Game.Tree.Create("Holds you");
+        var (yours, _) = keep.Game.Tree.Create("Holds you", SceneGroup.Actors);
         keep.Game.Tree.Move(SceneNode.Of(SceneItem.Actor(YouId, true)), yours);
         keep.Start(scene, new SceneLoadOptions(SceneParts.Actors));
         keep.Run();

@@ -10,8 +10,8 @@ using CsLightFlags = FFXIVClientStructs.FFXIV.Client.Graphics.Render.LightFlags;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The Lights tab (P6.5b): the lights Instant Pose made and GPose's camera lights in one list, the picked one's editor below, as the Props tab
-/// lays out its props. The list is Ktisis's named light list (<c>Scene/Modules/Lights/LightModule.cs</c>, GPL-3.0): "Light N" for each light
+/// The lights' editor (P6.5b; since U2 the list is the Scene window's Lights group, <see cref="SceneWindow"/>, and the main window draws the
+/// picked light's editor or, for the World lights row, the import list): the lights Instant Pose made and GPose's camera lights. The list is Ktisis's named light list (<c>Scene/Modules/Lights/LightModule.cs</c>, GPL-3.0): "Light N" for each light
 /// made, made by shape at the camera with Brio's values (<see cref="LightDefaults"/>), turned off and on by its visibility, cloned and deleted
 /// from its row; "Camera light 1" to 3 for each slot that holds a light Instant Pose can follow, cloned from its row (it has no on and off
 /// here). The editor is Ktisis's light window (<c>Interface/Windows/Editors/LightWindow.cs</c>, GPL-3.0) with Brio's light editor's fields and
@@ -39,7 +39,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     // The world lights selected in the import list, by address.
     private readonly RowPicks<nint> worldPicks = new();
 
-    private static readonly uint[] Shapes = [(uint)LightShapeId.PointLight, (uint)LightShapeId.SpotLight, (uint)LightShapeId.FlatLight, (uint)LightShapeId.WorldLight];
+    internal static readonly uint[] Shapes = [(uint)LightShapeId.PointLight, (uint)LightShapeId.SpotLight, (uint)LightShapeId.FlatLight, (uint)LightShapeId.WorldLight];
     private static readonly string[] FalloffNames = ["Linear", "Quadratic", "Cubic"];
     private static readonly CsLightFlags[] LightFlagsShown = [CsLightFlags.SpecularHighlights, CsLightFlags.TimeAdjusted];
     private static readonly CsLightFlags[] ShadowFlagsShown = [CsLightFlags.DynamicShadows, CsLightFlags.CharacterShadows, CsLightFlags.ObjectShadows, CsLightFlags.SSAO_Omnishadows];
@@ -47,9 +47,8 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     /// <summary>A light in the list: one made (its id) or a camera light (its slot, 0 to 2).</summary>
     internal readonly record struct Pick(int? Id, int? Camera);
 
-    // The picked light, Delete all waiting for its Yes, and the last action's problem.
+    // The picked light and the last action's problem.
     private Pick? picked;
-    private bool confirmDeleteAll;
     private string? problem;
 
     // The place fields: the light's values while none is taken, held while one is (a turn read back as degrees would fight the drag).
@@ -69,14 +68,18 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private string? presetDeleting;
     private LightPresetActions? presets;
 
-    /// <summary>The picked light (the overlay's click sets it); the tab moves it to another light when this one is gone.</summary>
+    /// <summary>The picked light (the Scene window's and the overlay's clicks set it); null for none.</summary>
     public Pick? Picked
     {
         get => picked;
         set => picked = value;
     }
 
-    /// <param name="editor">The Pose tab, whose actor and primary bone a light attaches to (<see cref="BoneLinkRow"/>).</param>
+    /// <summary>
+    /// The picked light's editor, which the main window draws while a light is picked in the Scene window (U2), with the presets above it; the
+    /// list, Add and Delete all are the Scene window's Lights group. A pick that is gone is dropped: an empty state then.
+    /// </summary>
+    /// <param name="editor">The posed actor's editor, whose actor and primary bone a light attaches to (<see cref="BoneLinkRow"/>).</param>
     public void Draw(PoseSession session, ActorRoster? roster, PoseEditor? editor = null)
     {
         if (!session.GPose.IsGPosing)
@@ -85,114 +88,34 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         var lights = session.Lights;
-        var views = lights.Views;
-        var cameras = lights.CameraViews.Where(view => view.Address != 0).ToArray();
-
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted("Add");
-        foreach (var shape in Shapes)
-        {
-            ImGui.SameLine();
-            if (Ui.IconTextButton(FontAwesomeIcon.Plus, $"{ShapeName(shape)}##light-add-{shape}", $"Makes a {ShapeName(shape).ToLowerInvariant()} light at the camera, looking where it looks."))
-            {
-                var (made, why) = lights.Add(shape);
-                problem = why;
-                if (made != null)
-                    picked = new Pick(made.Id, null);
-            }
-        }
-        ImGui.SameLine();
-        confirmDeleteAll &= views.Count > 0;
-        if (confirmDeleteAll)
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Theme.Current.Palette.Warning, views.Count == 1 ? "Delete the light?" : $"Delete all {views.Count} lights?");
-            ImGui.SameLine();
-            if (ImGui.Button("Yes##lights-delete-all"))
-            {
-                lights.DeleteAll();
-                confirmDeleteAll = false;
-                problem = null;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("No##lights-keep-all"))
-                confirmDeleteAll = false;
-        }
-        else
-        {
-            if (Ui.DangerButton("Delete all lights", views.Count > 0))
-                confirmDeleteAll = true;
-            Ui.Tooltip("Deletes every light Instant Pose made, after a Yes. The camera lights stay.");
-        }
-        Ui.HintWrapped("Lights made here go when GPose ends. The camera lights are GPose's own; what you change on them goes back as GPose had it.");
         if (problem != null)
             Ui.Banner("lights-problem", Severity.Warning, problem);
-        if (session.LightGame.VirtualTable == 0)
-            Ui.HintWrapped("The camera lights show here once a light has been made or the world lights found: Instant Pose learns what a light looks like from those.");
-        // The pick before the import and presets headers, so Save offers the light picked now.
-        if (views.Count == 0 && cameras.Length == 0)
+        // The pick before the presets header, so Save offers the light picked now.
+        if (picked is { } pick && !Exists(lights, pick))
             picked = null;
-        else if (picked is not { } pick || !(pick.Id is { } id ? views.Any(view => view.Id == id) : cameras.Any(view => view.Index == pick.Camera)))
-            picked = views.Count > 0 ? new Pick(views[^1].Id, null) : new Pick(null, cameras[0].Index);
-        DrawImport(lights);
         if (roster != null)
             DrawPresets(session, presets ??= new LightPresetActions(session, new CameraPresetActions(session, roster)));
-
-        if (picked == null)
-        {
-            Ui.Hint("No lights yet.");
-            return;
-        }
-        DrawList(lights, views, cameras);
         if (picked is { } now)
             DrawEditor(session, now, editor);
+        else
+            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "No light picked", "Pick a light in the Scene window, or add one with the + on Lights.");
     }
 
-    /// <summary>A row per light: its name (a click picks it), on and off for one made, clone, delete for one made.</summary>
-    private void DrawList(LightList lights, IReadOnlyList<LightView> views, CameraLightView[] cameras)
+    /// <summary>Whether the light is still in the list: one made by its id, a camera light while its slot holds a light.</summary>
+    internal static bool Exists(LightList lights, Pick pick) =>
+        pick.Id is { } id ? lights.Views.Any(view => view.Id == id) : lights.CameraViews.Any(view => view.Index == pick.Camera && view.Address != 0);
+
+    /// <summary>The world lights' list (the Scene window's World lights row): the last walk's lights with their switches and imports.</summary>
+    public void DrawWorldLights(PoseSession session)
     {
-        if (!ImGui.BeginTable("light-list", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
+        if (!session.GPose.IsGPosing)
+        {
+            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "Not in GPose", "Enter GPose to find the zone's lights.");
             return;
-        ImGui.TableSetupColumn("Light", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
-        foreach (var view in views)
-        {
-            ImGui.PushID(view.Id);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            var imported = view.Imported ? view.Import != null ? " (imported)" : " (imported, original let go)" : string.Empty;
-            if (ImGui.Selectable($"{view.Label}{imported}{(view.Hidden ? " (off)" : string.Empty)}##light-row", picked == new Pick(view.Id, null)))
-                picked = new Pick(view.Id, null);
-            Ui.Tooltip(!view.Imported ? "Click to edit it."
-                : view.Import != null ? "A copy of a world light, which stays hidden while this copy lives; deleting it shows the original again. Click to edit it."
-                : "A copy of a world light Instant Pose no longer follows (that light went or moved), so nothing here shows it again. Click to edit it.");
-            ImGui.TableNextColumn();
-            if (Ui.IconButton("visible", view.Hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, view.Hidden ? "Off. Click to turn it on." : "On. Click to turn it off; its values stay."))
-                problem = lights.SetVisible(view.Id, view.Hidden);
-            ImGui.SameLine();
-            if (Ui.IconButton("clone", FontAwesomeIcon.Clone, "Clone: a new light with every value of this one, at its place and turn, turned on."))
-                Made(lights.Clone(view.Id));
-            ImGui.SameLine();
-            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, view.Import != null ? "Delete it; the world light it copies shows again." : "Delete it.", danger: true))
-                problem = lights.Delete(view.Id);
-            ImGui.PopID();
         }
-        foreach (var view in cameras)
-        {
-            ImGui.PushID($"camera-{view.Index}");
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            if (ImGui.Selectable($"{view.Label}{(view.Touched != LightFields.None ? " (changed)" : string.Empty)}##light-row", picked == new Pick(null, view.Index)))
-                picked = new Pick(null, view.Index);
-            Ui.Tooltip("GPose's own camera light. Click to edit it; what you change goes back when GPose ends.");
-            ImGui.TableNextColumn();
-            if (Ui.IconButton("clone", FontAwesomeIcon.Clone, "Clone: a new light with every value of this camera light, at its place and turn."))
-                Made(lights.CloneCamera(view.Index));
-            ImGui.PopID();
-        }
-        ImGui.EndTable();
+        if (problem != null)
+            Ui.Banner("lights-problem", Severity.Warning, problem);
+        DrawImport(session.Lights);
     }
 
     /// <summary>A light made here or by the overlay (cloned or imported): picked, or the problem shown.</summary>
@@ -304,8 +227,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     /// <summary>The world lights the last walk found (the button walks), nearest first, each with its distance, state, an off and on switch and an Import button.</summary>
     private void DrawImport(LightList lights)
     {
-        if (!ImGui.CollapsingHeader("Import world light##light-import"))
-            return;
+        Ui.SectionHeader("World lights");
         // The last walk is the list's: the exit and a zone change drop it, so the list shows only after a walk in this GPose session.
         var walked = lights.LastWalk != null;
         if (Ui.IconTextButton(FontAwesomeIcon.Sync, walked ? "Refresh##light-walk" : "Find world lights##light-walk",
