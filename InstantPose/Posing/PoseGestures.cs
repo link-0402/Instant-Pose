@@ -283,11 +283,14 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return true;
     }
 
-    /// <summary>
-    /// Sets the actor's face expression weights to 0 (row 89) inside the gesture or group open on it (a face or full import, a reset to the
-    /// reference pose of the face), so its undo step holds them. True when it had any.
-    /// </summary>
+    /// <summary>Sets the actor's face expression weights to 0 (row 89) inside the gesture or group open on it, so its undo step holds them. True when it had any.</summary>
     public bool ZeroExpressions(int objectIndex) => expressions?.Zero(objectIndex) == true;
+
+    /// <summary>
+    /// Sets the face expression weight of every face bone <paramref name="bones"/> picks (by name) to 0 inside the gesture or group open on the
+    /// actor (an import writing them, a reset to the reference pose of them), so its undo step holds it (row 89). True when the weights changed.
+    /// </summary>
+    public bool ExpressionsReplaced(int objectIndex, Func<string, bool> bones) => expressions?.Replaced(objectIndex, bones) == true;
 
     /// <summary>Gives the actor <paramref name="weights"/> inside the group open on it (a scene's pose, whose edits already hold the expression).</summary>
     public void SetExpressions(int objectIndex, ExpressionWeights? weights) => expressions?.Restore(objectIndex, weights);
@@ -332,20 +335,23 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
 
     /// <summary>
     /// Drops the actor's edits <paramref name="which"/> picks (a bone, the face, a partial or all of them, from
-    /// <see cref="PoseTargets"/>) as one undo step. The number dropped; nothing while a gesture is active. With <paramref name="zeroExpressions"/>
-    /// (a reset of the face) the face expression weights go to 0 in the same step, which a reset that drops nothing still makes when it zeroes some.
+    /// <see cref="PoseTargets"/>) as one undo step. The number dropped; nothing while a gesture is active. <paramref name="facePartial"/> is the
+    /// actor's face partial (null without one): the face expression weight of each of its bones <paramref name="which"/> picks goes to 0 in the
+    /// same step (row 89), which a reset that drops nothing still makes when it changes the weights.
     /// </summary>
-    public int Clear(int objectIndex, Func<BoneKey, bool> which, bool zeroExpressions = false)
+    public int Clear(int objectIndex, Func<BoneKey, bool> which, int? facePartial = null) =>
+        Active != null || !Yield() ? 0
+        : ClearWith(objectIndex, which, facePartial is { } face ? bone => which(new BoneKey(objectIndex, SkeletonSlot.Body, face, bone)) : null);
+
+    private int ClearWith(int objectIndex, Func<BoneKey, bool> which, Func<string, bool>? faceBones)
     {
-        if (Active != null || !Yield())
-            return 0;
         var before = store.Snapshot;
         var weights = expressions?.Get(objectIndex);
         var removed = store.ClearActor(objectIndex, which);
-        var zeroed = zeroExpressions && ZeroExpressions(objectIndex);
-        if (removed > 0 || zeroed)
+        var replaced = faceBones != null && ExpressionsReplaced(objectIndex, faceBones);
+        if (removed > 0 || replaced)
         {
-            history.Push(objectIndex, before, store.Snapshot, null, zeroed ? new WeightStep(weights, null) : null);
+            history.Push(objectIndex, before, store.Snapshot, null, replaced ? new WeightStep(weights, expressions?.Get(objectIndex)) : null);
             restoredFrame = captures.Frame;
         }
         return removed;
@@ -392,14 +398,17 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return true;
     }
 
-    /// <summary>Drops every actor's edits and expression weights, one undo step per actor. The number dropped; nothing while a gesture is active.</summary>
+    /// <summary>
+    /// Drops every actor's edits and expression weights, one undo step per actor, those with weights and no edits included. The number of edits
+    /// dropped; nothing while a gesture is active.
+    /// </summary>
     public int ClearAll()
     {
         if (Active != null || !Yield())
             return 0;
         var removed = 0;
-        foreach (var objectIndex in store.Snapshot.Select(edit => edit.Key.ObjectIndex).Distinct().ToArray())
-            removed += Clear(objectIndex, PoseTargets.WholeActor, zeroExpressions: true);
+        foreach (var objectIndex in store.Snapshot.Select(edit => edit.Key.ObjectIndex).Concat(expressions?.Actors ?? []).Distinct().ToArray())
+            removed += ClearWith(objectIndex, PoseTargets.WholeActor, _ => true);
         return removed;
     }
 

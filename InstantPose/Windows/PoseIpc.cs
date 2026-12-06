@@ -327,7 +327,7 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
             session.Models.SetPositionHook.State == HookState.Installed);
         keys.AddRange(plan.Slots.SelectMany(slot => Keys(actor, slot)));
         return new PoseLoadPlan(keys, (key, partial, current) => ImportChoice.Target(plan, key.Slot, partial, current),
-            ExpressionSliders.ImportZeroes(plan, actor.Body.Model));
+            ExpressionSliders.ImportWrites(plan, actor.Body.Model));
     }
 
     public ActorTransform? ModelNow(int objectIndex) =>

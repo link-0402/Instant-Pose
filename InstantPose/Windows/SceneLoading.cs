@@ -186,9 +186,15 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         string? problem = null;
         if (model is { } value && !session.Models.Set(actor, value))
             problem = "its model transform was refused (a scale near zero or not a number, or its model changed)";
-        // The saved face already holds the sliders' deltas: the weights come back with it, in the same step (none saved: 0).
-        if (plan != null && ExpressionSliders.ImportZeroes(plan, actor.Body.Model))
-            session.Gestures.SetExpressions(actor.ObjectIndex, expressions);
+        // The saved face already holds the sliders' deltas: the weights, each bone's included, come back with it in the same step. None saved:
+        // the face bones the pose writes hold no weight after, as any import's.
+        if (plan != null && ExpressionSliders.ImportWrites(plan, actor.Body.Model) is { Count: > 0 } written)
+        {
+            if (expressions != null)
+                session.Gestures.SetExpressions(actor.ObjectIndex, expressions);
+            else
+                session.Gestures.ExpressionsReplaced(actor.ObjectIndex, written.Contains);
+        }
         session.Gestures.EndGroup();
         return (false, problem);
     }

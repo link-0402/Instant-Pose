@@ -95,6 +95,11 @@ internal sealed partial class BridgeTools
             ["weights"] = new JsonObject(ExpressionData.Ids.Select((id, i) => KeyValuePair.Create(id, (JsonNode?)JsonValue.Create(weights[i])))),
             // Weights kept for another face (race or face byte changed since) read as 0 above.
             ["storedFor"] = stored is { } kept ? $"c{kept.RaceSexId:D4} face {kept.Face}" : null,
+            // The bones holding another weight than their slider's (locked during a move, or replaced by a reset or an import since).
+            ["bonesApart"] = stored is { Bones.IsEmpty: false } apart
+                ? new JsonObject(apart.Bones.GroupBy(pair => pair.Key.Slider).OrderBy(group => group.Key).Select(group => KeyValuePair.Create(ExpressionData.Ids[group.Key],
+                    (JsonNode?)new JsonObject(group.OrderBy(pair => pair.Key.Bone, StringComparer.Ordinal).Select(pair => KeyValuePair.Create(pair.Key.Bone, (JsonNode?)JsonValue.Create(pair.Value)))))))
+                : null,
             ["sliders"] = editor.Expressions is { } set
                 ? new JsonArray([.. set.Expressions.OrderBy(entry => entry.Priority).Select(entry => (JsonNode)new JsonObject
                 {

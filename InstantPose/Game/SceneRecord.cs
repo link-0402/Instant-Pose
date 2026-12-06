@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -379,16 +380,28 @@ internal static class SceneRecords
         };
     }
 
-    /// <summary>The weights' face and each slider above 0 by its id; null for none.</summary>
+    /// <summary>
+    /// The weights' face, each slider above 0 by its id and, when some bone holds another weight than its slider's, those bones' weights by slider
+    /// id and bone name (Bones); null for none.
+    /// </summary>
     private static JsonObject? WriteExpressions(ExpressionWeights? expressions)
     {
-        if (expressions == null || expressions.Weights.All(weight => weight == 0))
+        if (expressions == null || expressions.IsZero)
             return null;
         var weights = new JsonObject();
         for (var i = 0; i < ExpressionData.Ids.Length; i++)
             if (expressions.Weights[i] != 0)
                 weights[ExpressionData.Ids[i]] = expressions.Weights[i];
-        return new JsonObject { ["RaceSexId"] = expressions.RaceSexId, ["Face"] = expressions.Face, ["Weights"] = weights };
+        var node = new JsonObject { ["RaceSexId"] = expressions.RaceSexId, ["Face"] = expressions.Face, ["Weights"] = weights };
+        if (!expressions.Bones.IsEmpty)
+        {
+            var bones = new JsonObject();
+            foreach (var slider in expressions.Bones.GroupBy(pair => pair.Key.Slider).OrderBy(group => group.Key))
+                bones[ExpressionData.Ids[slider.Key]] = new JsonObject(slider.OrderBy(pair => pair.Key.Bone, StringComparer.Ordinal)
+                    .Select(pair => KeyValuePair.Create(pair.Key.Bone, (JsonNode?)JsonValue.Create(pair.Value))));
+            node["Bones"] = bones;
+        }
+        return node;
     }
 
     private static JsonObject? Write(PartnerLink? link) => link == null ? null : new JsonObject { ["Id"] = Id(link.Id), ["Name"] = link.Name };
@@ -603,21 +616,46 @@ internal static class SceneRecords
         return ActorProblem(actor) is { } problem ? throw new InvalidDataException(problem) : actor;
     }
 
-    /// <summary>The weights by slider id (an id not given is 0); an unknown id or a weight that isn't 0 to 1 throws.</summary>
+    /// <summary>
+    /// The weights by slider id (an id not given is 0), and the bones holding another weight by slider id and bone name (older files have no
+    /// Bones: every bone holds its slider's). An unknown id, a bone without a name or a weight that isn't 0 to 1 throws.
+    /// </summary>
     private static ExpressionWeights? ExpressionsOf(JsonObject node)
     {
         if (CameraRecords.Required(node, "Weights") is not JsonObject given)
             throw new InvalidDataException("Expressions' Weights isn't an object");
         var weights = new float[ExpressionData.Ids.Length];
         foreach (var (key, value) in given)
+            weights[SliderOf(key)] = WeightOf(value, key);
+        var bones = ImmutableDictionary.CreateBuilder<(int Slider, string Bone), float>();
+        switch (node["Bones"])
         {
-            var index = ExpressionData.IndexOf(key);
-            if (index < 0)
-                throw new InvalidDataException($"'{key}' isn't an expression slider");
-            var weight = CameraRecords.Finite((value ?? throw new InvalidDataException($"{key} is null")).GetValue<float>(), key);
-            weights[index] = weight is >= 0 and <= 1 ? weight : throw new InvalidDataException($"its {key} weight {weight} isn't 0 to 1");
+            case null:
+                break;
+            case JsonObject sliders:
+                foreach (var (key, value) in sliders)
+                {
+                    if (value is not JsonObject named)
+                        throw new InvalidDataException($"Expressions' Bones {key} isn't an object");
+                    var slider = SliderOf(key);
+                    foreach (var (bone, weight) in named)
+                        if ((bone.Length > 0 ? WeightOf(weight, $"{key} {bone}") : throw new InvalidDataException($"a {key} bone has no name")) is var held &&
+                            held != weights[slider])
+                            bones[(slider, bone)] = held;
+                }
+                break;
+            default:
+                throw new InvalidDataException("Expressions' Bones isn't an object or null");
         }
-        return ExpressionWeights.Of((ushort)Whole(node, "RaceSexId", 1, ushort.MaxValue), (byte)Whole(node, "Face", 0, byte.MaxValue), weights);
+        var (raceSexId, face) = ((ushort)Whole(node, "RaceSexId", 1, ushort.MaxValue), (byte)Whole(node, "Face", 0, byte.MaxValue));
+        return bones.Count == 0 ? ExpressionWeights.Of(raceSexId, face, weights) : new ExpressionWeights(raceSexId, face, [.. weights]) { Bones = bones.ToImmutable() };
+
+        static int SliderOf(string key) => ExpressionData.IndexOf(key) is var index and >= 0 ? index : throw new InvalidDataException($"'{key}' isn't an expression slider");
+
+        static float WeightOf(JsonNode? value, string what) =>
+            CameraRecords.Finite((value ?? throw new InvalidDataException($"{what} is null")).GetValue<float>(), what) is var weight and >= 0 and <= 1
+                ? weight
+                : throw new InvalidDataException($"its {what} weight {value} isn't 0 to 1");
     }
 
     /// <summary>The embedded pose; a bone the pose reader skips (not finite, more than 1000 m out, unreadable) leaves the actor out rather than vanishing.</summary>

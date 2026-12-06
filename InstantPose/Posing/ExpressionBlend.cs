@@ -10,8 +10,9 @@ namespace InstantPose.Posing;
 /// <c>from</c> to <c>to</c> takes <c>delta(from)</c> off each of its bones and puts <c>delta(to)</c> on, on the face partial's model pose, bone by bone
 /// in skeleton order: the move in the parent's frame as it stands then, the turn on the right of the bone's rotation, the scale on the bone
 /// alone; the bones below follow the move and turn (Havok's propagate). Ktisis keeps each bone's last delta (<c>Blend</c>); here it is
-/// <c>delta(from)</c>, the weight the actor's edits hold, so an undo that puts the weights back puts the last deltas back too. A gizmo edit
-/// made on the same bones in between stays: the slider only takes off its own delta. Pure; the offline tests compile this file.
+/// <c>delta(from)</c>, with <c>from</c> the weight that bone holds in the actor's edits (<see cref="ExpressionWeights.At"/>), so an undo that puts
+/// the weights back puts the last deltas back too. A gizmo edit made on the same bones in between stays: the slider only takes off its own
+/// delta. Pure; the offline tests compile this file.
 /// </summary>
 internal static class ExpressionBlend
 {
@@ -22,24 +23,25 @@ internal static class ExpressionBlend
         Vector3.Lerp(Vector3.One, target.Scale, weight));
 
     /// <summary>
-    /// <paramref name="pose"/> (the partial's model pose) with one expression's <paramref name="bones"/> moved from weight <paramref name="from"/>
-    /// to <paramref name="to"/>. A bone the partial lacks or <paramref name="locked"/> holds is left alone. The same weights hand back
-    /// <paramref name="pose"/> itself; otherwise a new array, every bone the expression doesn't reach copied as it was.
+    /// <paramref name="pose"/> (the partial's model pose) with one expression's <paramref name="bones"/> moved each from the weight it holds
+    /// (<paramref name="from"/>, by bone name) to <paramref name="to"/>. A bone the partial lacks, <paramref name="locked"/> holds or already at
+    /// <paramref name="to"/> is left alone. When every bone is, <paramref name="pose"/> itself comes back; otherwise a new array, every bone the
+    /// expression doesn't reach copied as it was.
     /// </summary>
-    public static MotionTransform[] Apply(PartialSkeleton partial, MotionTransform[] pose, ImmutableArray<ExpressionBone> bones, float from, float to,
-        Func<int, bool>? locked = null)
+    public static MotionTransform[] Apply(PartialSkeleton partial, MotionTransform[] pose, ImmutableArray<ExpressionBone> bones, Func<string, float> from,
+        float to, Func<int, bool>? locked = null)
     {
-        if (from == to)
+        var order = new List<(int Index, MotionTransform Target, float From)>(bones.Length);
+        foreach (var bone in bones)
+            if (from(bone.Bone) is var weight && weight != to && partial.IndexOf(bone.Bone) is var index and >= 0 && locked?.Invoke(index) != true)
+                order.Add((index, bone.Target, weight));
+        if (order.Count == 0)
             return pose;
         var target = (MotionTransform[])pose.Clone();
-        var order = new List<(int Index, MotionTransform Target)>(bones.Length);
-        foreach (var bone in bones)
-            if (partial.IndexOf(bone.Bone) is var index and >= 0 && locked?.Invoke(index) != true)
-                order.Add((index, bone.Target));
         order.Sort((a, b) => a.Index.CompareTo(b.Index));
-        foreach (var (b, delta) in order)
+        foreach (var (b, delta, weight) in order)
         {
-            var last = At(delta, from);
+            var last = At(delta, weight);
             var next = At(delta, to);
             var parent = partial.Bones[b].ParentIndex;
             var frame = parent < 0 ? Quaternion.Identity : Quaternion.Normalize(target[parent].Rotation);
@@ -56,17 +58,20 @@ internal static class ExpressionBlend
     }
 
     /// <summary>
-    /// <paramref name="pose"/> with every slider whose weight differs between <paramref name="from"/> and <paramref name="to"/> moved, in
-    /// <see cref="ExpressionData.Ids"/>' order, each on what the ones before left (Ktisis's reset to 0 goes the same way). Blink takes the bones of
-    /// the actor's face byte <paramref name="face"/> (<see cref="ExpressionEntry.For"/>).
+    /// <paramref name="pose"/> with every slider <paramref name="to"/> gives a weight moved to it, each bone from the weight it holds
+    /// (<paramref name="from"/>, by slider index and bone name), in <see cref="ExpressionData.Ids"/>' order, each on what the ones before left
+    /// (Ktisis's reset to 0 goes the same way). Blink takes the bones of the actor's face byte <paramref name="face"/> (<see cref="ExpressionEntry.For"/>).
     /// </summary>
-    public static MotionTransform[] Target(PartialSkeleton partial, MotionTransform[] pose, ExpressionSet set, byte face, ReadOnlySpan<float> from,
-        ReadOnlySpan<float> to, Func<int, bool>? locked = null)
+    public static MotionTransform[] Target(PartialSkeleton partial, MotionTransform[] pose, ExpressionSet set, byte face, Func<int, string, float> from,
+        IReadOnlyList<float?> to, Func<int, bool>? locked = null)
     {
         var target = pose;
         for (var e = 0; e < set.Expressions.Length; e++)
-            if (from[e] != to[e])
-                target = Apply(partial, target, set.Expressions[e].For(face), from[e], to[e], locked);
+            if (to[e] is { } weight)
+            {
+                var slider = e;
+                target = Apply(partial, target, set.Expressions[e].For(face), bone => from(slider, bone), weight, locked);
+            }
         return target;
     }
 
@@ -93,7 +98,7 @@ internal static class ExpressionBlend
 
 /// <summary>
 /// The sliders' rules around the blend: which partial they work on, when they are off and why, the gesture a slider drag sends through, and
-/// which other changes set the weights to 0 in their own undo step (row 89). Pure; the offline tests compile this file.
+/// which face bones other changes replace, whose weights go to 0 in their own undo step (row 89). Pure; the offline tests compile this file.
 /// </summary>
 internal static class ExpressionSliders
 {
@@ -124,26 +129,57 @@ internal static class ExpressionSliders
         return body.Partial(face) is { Description: not null } partial && OffsetConverter.Fits(partial) ? null : "The face's skeleton isn't read yet.";
     }
 
-    /// <summary>Whether an import with <paramref name="plan"/> sets the weights to 0: it takes the face partial (a face import, or a full one the face guard let through).</summary>
-    public static bool ImportZeroes(ImportPlan plan, Skeleton body) => FacePartial(body) is { } face && plan.Takes(face);
+    /// <summary>
+    /// The face partial's bones an import with <paramref name="plan"/> writes, whose weights go to 0 (row 89): when it takes the face (a face
+    /// import, or a full one the face guard let through) and some component, each bone of the file it chooses (by its categories, the selection
+    /// when one is asked for, the ears). Empty when it writes none. A component the import doesn't take keeps the expression's part of it.
+    /// </summary>
+    public static IReadOnlySet<string> ImportWrites(ImportPlan plan, Skeleton body)
+    {
+        var written = new HashSet<string>(StringComparer.Ordinal);
+        if (FacePartial(body) is not { } face || !plan.Takes(face) || body.Partial(face) is not { Description: not null } partial ||
+            !(plan.Options.Rotation || plan.Positions || plan.Options.Scale))
+            return written;
+        foreach (var bone in partial.Bones)
+            if (plan.File.Bones.ContainsKey(bone.Name) && plan.Chooses(bone))
+                written.Add(bone.Name);
+        return written;
+    }
 
-    /// <summary>Whether a reset to the reference pose on <paramref name="key"/> sets the weights to 0: it is on the body's face partial.</summary>
+    /// <summary>Whether a reset to the reference pose on <paramref name="key"/> replaces face bones (its bones' weights go to 0): it is on the body's face partial.</summary>
     public static bool ReferenceZeroes(PartialKey key, Skeleton body) => key.Slot == SkeletonSlot.Body && FacePartial(body) == key.Partial;
 
     /// <summary>
-    /// One update of a slider drag: the active gesture on the face partial gets the pose with the sliders moved from <paramref name="from"/> (the
-    /// weights when the drag began) to <paramref name="to"/>, and the actor's weights become <paramref name="to"/>. False, changing nothing, when no
-    /// gesture is on <paramref name="key"/> or it refuses the update.
+    /// <paramref name="pose"/> (the face partial's) with the weights <paramref name="weights"/> give each bone <paramref name="bones"/> picks taken
+    /// off, those bones alone: what a reset to the reference pose does first, so the expression's scale, which that reset keeps, goes too.
+    /// Nothing for weights made on another face than <paramref name="set"/>'s and <paramref name="face"/>.
     /// </summary>
-    public static bool Send(PoseGestures gestures, ExpressionStore store, PartialKey key, ExpressionSet set, byte face, float[] from, float[] to,
+    public static MotionTransform[] TakeOff(PartialSkeleton partial, MotionTransform[] pose, ExpressionSet set, byte face, ExpressionWeights? weights,
+        Func<int, bool> bones) =>
+        weights != null && weights.RaceSexId == set.RaceSexId && weights.Face == face
+            ? ExpressionBlend.Target(partial, pose, set, face, weights.At, Zero, b => !bones(b))
+            : pose;
+
+    // Every slider to 0.
+    private static readonly float?[] Zero = [.. ExpressionData.Ids.Select(_ => (float?)0)];
+
+    /// <summary>
+    /// One update of a slider drag: the active gesture on the face partial gets the pose with each slider <paramref name="to"/> gives a weight
+    /// moved to it, every bone from the weight it held when the drag began (the gesture's <see cref="PoseGesture.WeightsStart"/>; 0 for weights made
+    /// on another face), and the actor's weights become those (<see cref="ExpressionWeights.Moved"/>): a locked bone keeps the weight it held.
+    /// False, changing nothing, when no gesture is on <paramref name="key"/> or it refuses the update.
+    /// </summary>
+    public static bool Send(PoseGestures gestures, ExpressionStore store, PartialKey key, ExpressionSet set, byte face, IReadOnlyList<float?> to,
         Func<int, bool>? locked = null)
     {
         if (gestures.Active is not { } active || active.Key != key)
             return false;
         var partial = active.Partial;
-        if (!gestures.Update(key, pose => ExpressionBlend.Target(partial, pose, set, face, from, to, locked)))
+        var from = active.WeightsStart is { } start && start.RaceSexId == set.RaceSexId && start.Face == face ? start : null;
+        if (!gestures.Update(key, pose => ExpressionBlend.Target(partial, pose, set, face, (e, bone) => from?.At(e, bone) ?? 0, to, locked)))
             return false;
-        store.Restore(key.ObjectIndex, ExpressionWeights.Of(set.RaceSexId, face, to));
+        store.Restore(key.ObjectIndex,
+            ExpressionWeights.Moved(set, face, from, to, bone => partial.IndexOf(bone) is var index and >= 0 && locked?.Invoke(index) != true));
         return true;
     }
 }

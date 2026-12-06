@@ -75,13 +75,12 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     // A model transform change: the actor's model pose when it began.
     private ModelPose? modelBefore;
 
-    // An expression slider's drag: the face partial, the race's sliders and the face byte it blends with, the weights when it began and
-    // those it sends, and the face's locked bones.
+    // An expression slider's drag: the face partial, the race's sliders and the face byte it blends with, the weights it sends for the
+    // sliders it moved (null for the others), and the face's locked bones.
     private PartialKey expressionKey;
     private ExpressionSet? expressionSet;
     private byte expressionFace;
-    private float[] expressionFrom = [];
-    private float[] expressionTo = [];
+    private float?[] expressionTo = [];
     private Func<int, bool>? expressionLocked;
 
     // The overlay mode the overlay key turns back on.
@@ -1145,18 +1144,21 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         foreach (var name in Selection.Bones)
             if (model.FirstVisible(name) is { } bone)
                 keys.Add(new BoneKey(ActorIndex, Slot, bone.PartialIndex, name));
-        return Report("Reset bones", session.Gestures.Clear(ActorIndex, Locks.Except(keys.Contains)));
+        return Report("Reset bones", session.Gestures.Clear(ActorIndex, Locks.Except(keys.Contains), FaceIndex));
     }
 
-    // The resets keep the locked bones' edits. Those of the face set the expression weights to 0 in the same step (row 89).
+    // The resets keep the locked bones' edits. The face bones they drop hold no expression weight after, in the same step (row 89).
     public int ResetFace() =>
-        CanChange ? Report("Reset face", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.Face(Actor!.Body.Model)), zeroExpressions: true)) : 0;
+        CanChange ? Report("Reset face", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.Face(Actor!.Body.Model)), FaceIndex)) : 0;
 
     /// <summary>Drops the body partial's edits (face and hair keep theirs).</summary>
     public int ResetBody() =>
-        CanChange ? Report("Reset body", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.OnePartial(new PartialKey(ActorIndex, SkeletonSlot.Body, 0))))) : 0;
+        CanChange ? Report("Reset body", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.OnePartial(new PartialKey(ActorIndex, SkeletonSlot.Body, 0))), FaceIndex)) : 0;
 
-    public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.WholeActor), zeroExpressions: true)) : 0;
+    public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.WholeActor), FaceIndex)) : 0;
+
+    /// <summary>The chosen actor's face partial (the one with <c>j_f_face</c>), whose bones hold the expression weights; null without one.</summary>
+    private int? FaceIndex => Actor is { } actor ? ExpressionSliders.FacePartial(actor.Body.Model) : null;
 
     /// <summary>Whether the primary bone's partial has a reference pose to reset to.</summary>
     public bool CanResetToReference =>
@@ -1164,7 +1166,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>
     /// Puts the selected bones in the primary bone's partial at their reference local transforms, parents first: one gesture. On the face
-    /// partial it sets the expression weights to 0 in the same step (row 89, Ktisis's face reference pose).
+    /// partial those bones hold no expression weight after, in the same step (row 89, Ktisis's face reference pose); their expression comes off
+    /// first, so its scale, which the reset keeps, goes too.
     /// </summary>
     public bool ResetToReference()
     {
@@ -1172,9 +1175,14 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return false;
         var active = gesture!;
         var bones = gestureBones;
+        var body = Actor!.Body;
+        var face = ExpressionSliders.ReferenceZeroes(active.Key, body.Model) && session.ExpressionData.Sets.TryGetValue(body.RaceSexId, out var set)
+            ? set
+            : null;
+        var weights = active.WeightsStart;
         var sent = session.Gestures.Update(pose =>
         {
-            MotionTransform[]? target = pose;
+            MotionTransform[]? target = face != null ? ExpressionSliders.TakeOff(active.Partial, pose, face, body.Face, weights, bones.Contains) : pose;
             foreach (var bone in bones)
                 if (target != null)
                     target = PoseTargets.AtRest(active.Partial, target, bone);
@@ -1187,8 +1195,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             LastGesture = "Reset to reference: refused.";
             return false;
         }
-        if (ExpressionSliders.ReferenceZeroes(active.Key, Actor!.Body.Model))
-            session.Gestures.ZeroExpressions(ActorIndex);
+        if (ExpressionSliders.ReferenceZeroes(active.Key, body.Model))
+        {
+            var names = bones.Select(bone => active.Partial.Bones[bone].Name).ToHashSet(StringComparer.Ordinal);
+            session.Gestures.ExpressionsReplaced(ActorIndex, names.Contains);
+        }
         Finish();
         return true;
     }
@@ -1214,6 +1225,10 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>The chosen actor's weights for the face it has now, by <see cref="ExpressionData.Ids"/>; 0 each without an actor.</summary>
     public float[] ExpressionWeights() =>
         Actor is { } actor ? session.Expressions.For(ActorIndex, actor.Body.RaceSexId, actor.Body.Face) : new float[ExpressionData.Ids.Length];
+
+    /// <summary>Whether some face bone of the chosen actor holds an expression weight for the face it has now, under a slider at 0 too.</summary>
+    public bool ExpressionsHeld =>
+        Actor is { } actor && session.Expressions.Get(ActorIndex) is { } weights && weights.RaceSexId == actor.Body.RaceSexId && weights.Face == actor.Body.Face;
 
     /// <summary>The chosen actor's raw face byte, and the face Blink's bones come from (the first one when that byte isn't one of Blink's).</summary>
     public (byte Face, byte? Blink) ExpressionFace =>
@@ -1256,8 +1271,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         expressionKey = key;
         expressionSet = session.ExpressionData.Sets[body.RaceSexId];
         expressionFace = body.Face;
-        expressionFrom = session.Expressions.For(ActorIndex, body.RaceSexId, body.Face);
-        expressionTo = (float[])expressionFrom.Clone();
+        expressionTo = new float?[ExpressionData.Ids.Length];
         expressionLocked = LockedIn(SkeletonSlot.Body, gesture.Partial);
         ExpressionDragging = true;
         return true;
@@ -1265,7 +1279,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>
     /// The sliders <paramref name="sliders"/> (indices in <see cref="ExpressionData.Ids"/>; a linked pair is both sides) are at <paramref name="weight"/>
-    /// (0 to 1): every slider's move since the drag began is sent as one change. Locked face bones keep their pose.
+    /// (0 to 1): every slider's move since the drag began is sent as one change, each of its bones from the weight it holds (so bones a reset
+    /// or an import left at 0 catch up). Locked face bones keep their pose and their weight.
     /// </summary>
     public bool ExpressionMove(IReadOnlyList<int> sliders, float weight)
     {
@@ -1279,7 +1294,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         foreach (var slider in sliders)
             if ((uint)slider < (uint)expressionTo.Length)
                 expressionTo[slider] = Math.Clamp(weight, 0, 1);
-        return ExpressionSliders.Send(session.Gestures, session.Expressions, expressionKey, set, expressionFace, expressionFrom, expressionTo, expressionLocked);
+        return ExpressionSliders.Send(session.Gestures, session.Expressions, expressionKey, set, expressionFace, expressionTo, expressionLocked);
     }
 
     /// <summary>The slider was let go: the drag ends as one undo step, its weights with it.</summary>
@@ -1289,11 +1304,14 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             Finish();
     }
 
-    /// <summary>Every slider back to 0, each taking off its own delta (Ktisis's reset of the blends): one undo step. False when refused or all at 0.</summary>
+    /// <summary>
+    /// Every slider back to 0, each taking off its own delta (Ktisis's reset of the blends), from every unlocked bone that holds a weight, a slider
+    /// that shows 0 included: one undo step. False when refused or no bone holds a weight.
+    /// </summary>
     public bool ExpressionReset()
     {
         const string name = "Reset expressions";
-        if (!CanChange || ExpressionWeights().All(weight => weight == 0))
+        if (!CanChange || !ExpressionsHeld)
         {
             LastGesture = $"{name}: {(CanChange ? "every slider is at 0." : "finish the edit under way first.")}";
             return false;
@@ -1301,8 +1319,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         if (!ExpressionBegin())
             return false;
         gestureName = name;
-        Array.Clear(expressionTo);
-        if (!ExpressionSliders.Send(session.Gestures, session.Expressions, expressionKey, expressionSet!, expressionFace, expressionFrom, expressionTo, expressionLocked))
+        Array.Fill(expressionTo, (float?)0);
+        if (!ExpressionSliders.Send(session.Gestures, session.Expressions, expressionKey, expressionSet!, expressionFace, expressionTo, expressionLocked))
         {
             session.Gestures.Cancel();
             Forget();

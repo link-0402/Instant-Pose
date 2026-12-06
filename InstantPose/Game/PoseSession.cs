@@ -35,6 +35,7 @@ internal sealed class PoseSession : IDisposable
         this.data = data;
         this.hidePlayerNames = hidePlayerNames;
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
+        Expressions = new ExpressionStore(raceSexId => ExpressionData.Sets.GetValueOrDefault(raceSexId));
         History = new PoseHistory(Transforms, Expressions);
         Gestures = new PoseGestures(Edits, History, Captures, Transforms, Expressions);
         var hooks = new HookFactory(scanner, interop, log);
@@ -157,7 +158,7 @@ internal sealed class PoseSession : IDisposable
     public ModelTransformService Models { get; } = null!;
 
     /// <summary>The actors' face expression slider weights, beside their edits (p9-map rows 47 and 89). Framework thread only.</summary>
-    public ExpressionStore Expressions { get; } = new();
+    public ExpressionStore Expressions { get; }
 
     private (IReadOnlyDictionary<ushort, ExpressionSet> Sets, string? Problem)? expressionData;
 

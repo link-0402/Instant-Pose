@@ -38,7 +38,7 @@ internal sealed class ExpressionPanel
         Ui.Tooltip("Moving one side of a pair moves the other side to the same weight.");
         ImGui.SameLine();
         if (Ui.IconButton("expression-reset", FontAwesomeIcon.UndoAlt, "Reset: every slider back to 0, one undo step. Edits made on the face since stay.",
-                editor.CanChange && weights.Any(weight => weight != 0)))
+                editor.CanChange && editor.ExpressionsHeld))
             editor.ExpressionReset();
         var (face, blink) = editor.ExpressionFace;
         ImGui.SameLine();

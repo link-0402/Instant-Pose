@@ -28,6 +28,8 @@ internal static class IpcScenarios
 
     const int You = 201;
 
+    static readonly IReadOnlyDictionary<ushort, ExpressionSet> Expressions = ExpressionData.Load();
+
     const string SampleJson = """{"Bones":{"j_kosi":{"Position":"0, 1, 0","Rotation":"0, 0, 0, 1","Scale":"1, 1, 1"}}}""";
 
     sealed class FakeGame(ActorTransforms transforms) : IPoseApiGame
@@ -82,6 +84,7 @@ internal static class IpcScenarios
         public readonly EditStore Store = new();
         public readonly PoseCaptures Captures = new();
         public readonly ActorTransforms Transforms = new();
+        public readonly ExpressionStore Weights = new(raceSexId => Expressions.GetValueOrDefault(raceSexId));
         public readonly PoseHistory History;
         public readonly PoseGestures Gestures;
         public readonly FakeGame Game;
@@ -93,8 +96,8 @@ internal static class IpcScenarios
 
         public Rig()
         {
-            History = new PoseHistory(Transforms);
-            Gestures = new PoseGestures(Store, History, Captures, Transforms);
+            History = new PoseHistory(Transforms, Weights);
+            Gestures = new PoseGestures(Store, History, Captures, Transforms, Weights);
             Game = new FakeGame(Transforms) { Plan = TurnHand(0.4f) };
             Api = new PoseApi(Game, Gestures, History, Transforms, () => Enabled, Logged.Add);
         }
@@ -221,6 +224,20 @@ internal static class IpcScenarios
         Assertions.Check(Load(rig) == PoseApiCode.Failed && rig.Steps == 0, "no plan: Failed");
         rig.Game.Plan = new PoseLoadPlan([], (_, _, current) => current);
         Assertions.Check(Load(rig) == PoseApiCode.Failed && rig.Gestures.Group == null, "a plan with no partial: Failed");
+
+        // The face bones a load writes hold no expression weight after, in its step; the others keep theirs.
+        var face = new Rig();
+        face.Frame();
+        var smile = ExpressionData.IndexOf("SmileL");
+        var weights = ExpressionWeights.Of(801, 7, [.. ExpressionData.Ids.Select(id => id == "SmileL" ? 1f : 0f)]);
+        face.Weights.Restore(You, weights);
+        face.Game.Plan = TurnHand(0.4f) with { Face = new HashSet<string>(StringComparer.Ordinal) { "j_f_dlip_02_l" } };
+        Assertions.Check(Load(face) == PoseApiCode.Ok && face.Weights.Get(You) is { } after && after.At(smile, "j_f_dlip_02_l") == 0 && after.At(smile, "j_f_ulip_02_l") == 1 &&
+                         after.Weights[smile] == 1 && face.Steps == 1, "a load writing one face bone: it holds 0, the slider and its other bones 1, one step");
+        Assertions.Check(face.Gestures.Undo(You) && face.Weights.Get(You) == weights && face.Gestures.Redo(You) && face.Weights.Get(You)!.At(smile, "j_f_dlip_02_l") == 0,
+            "its undo brings the bone's weight back, its redo takes it again");
+        Assertions.Check(face.Api.ResetPose(You).IsOk && face.Weights.Get(You) == null && face.Gestures.Undo(You) && face.Weights.Get(You)!.At(smile, "j_f_dlip_02_l") == 0,
+            "the IPC reset takes every weight, its undo brings them back");
     }
 
     static void ResetIsOneUndoStep()

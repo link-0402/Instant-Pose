@@ -11,7 +11,8 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// P9.8b's face expression sliders: the embedded data and its reader, the blend against a transcription of Ktisis's <c>ApplyBlend</c>, a gizmo
-/// edit kept under a slider, the weights in undo and redo, the changes that set them to 0, and scenes keeping them.
+/// edit kept under a slider, the weights in undo and redo, the changes that set them to 0, and scenes keeping them. The weights per bone: a
+/// locked bone, and resets, imports and clear all on some of a slider's bones, each with its undo and redo, and scenes keeping them.
 /// </summary>
 internal static class ExpressionScenarios
 {
@@ -25,8 +26,14 @@ internal static class ExpressionScenarios
         Scenarios.Run(WeightsInUndoAndRedo);
         Scenarios.Run(ImportsZero);
         Scenarios.Run(ResetsZero);
+        Scenarios.Run(LockedBoneKeepsItsWeight);
+        Scenarios.Run(ResetsOnSomeBones);
+        Scenarios.Run(ResetToReferenceOnSomeBones);
+        Scenarios.Run(SelectedImportOnSomeBones);
+        Scenarios.Run(ClearAllWithoutEdits);
         Scenarios.Run(Refusals);
         Scenarios.Run(SceneKeepsWeights);
+        Scenarios.Run(SceneKeepsBoneWeights);
     }
 
     static readonly IReadOnlyDictionary<ushort, ExpressionSet> Data = ExpressionData.Load();
@@ -87,7 +94,8 @@ internal static class ExpressionScenarios
         public readonly MotionTransform[] Base;
         public readonly PoseCaptures Captures = new();
         public readonly EditStore Store = new();
-        public readonly ExpressionStore Weights = new();
+        public readonly ExpressionStore Weights = new(raceSexId => Data.GetValueOrDefault(raceSexId));
+        public readonly BoneLocks Locks = new();
         public readonly PoseHistory History;
         public readonly PoseGestures Gestures;
         public readonly ExpressionSet Set = Data[MiqoF];
@@ -110,22 +118,65 @@ internal static class ExpressionScenarios
 
         public float[] Now => Weights.For(Index, Set.RaceSexId, FaceByte);
 
-        /// <summary>One slider drag to <paramref name="to"/>, sent in <paramref name="steps"/> updates as a mouse would: true when it left a step.</summary>
+        /// <summary>One drag of every slider whose weight <paramref name="to"/> changes (<see cref="Drag(float?[], int)"/>).</summary>
         public bool Drag(float[] to, int steps = 3)
+        {
+            var now = Now;
+            return Drag(to.Select((weight, i) => weight != now[i] ? weight : (float?)null).ToArray(), steps);
+        }
+
+        /// <summary>
+        /// One slider drag of the sliders <paramref name="to"/> gives a weight, sent in <paramref name="steps"/> updates as a mouse would, the face's
+        /// locked bones held as the editor holds them: true when it left a step.
+        /// </summary>
+        public bool Drag(float?[] to, int steps = 3)
         {
             var from = Now;
             Assertions.Check(Gestures.Begin(FaceKey), "the slider's gesture begins");
+            var partial = Gestures.Active!.Partial;
             for (var s = 1; s <= steps; s++)
             {
-                var at = from.Select((weight, i) => weight + (to[i] - weight) * s / steps).ToArray();
+                var at = to.Select((weight, i) => weight is { } end ? from[i] + (end - from[i]) * s / steps : (float?)null).ToArray();
                 if (s == steps)
-                    at = (float[])to.Clone();
-                Assertions.Check(ExpressionSliders.Send(Gestures, Weights, FaceKey, Set, FaceByte, from, at), "the slider's update goes through");
+                    at = (float?[])to.Clone();
+                Assertions.Check(ExpressionSliders.Send(Gestures, Weights, FaceKey, Set, FaceByte, at, Locked(partial)), "the slider's update goes through");
                 Frame();
             }
             return Gestures.End();
         }
+
+        /// <summary>Whether bone <c>b</c> of the face partial is locked, as the editor's <c>LockedIn</c> asks.</summary>
+        public Func<int, bool> Locked(PartialSkeleton partial) => b => Locks.IsLocked(Key(partial.Bones[b].Name));
+
+        public BoneKey Key(string bone) => new(Index, SkeletonSlot.Body, FaceKey.Partial, bone);
+
+        /// <summary>
+        /// The face's bones in this frame: each one's place and turn under its parent, and its own scale (a slider's scale is the bone's alone, as
+        /// Havok's; the bones below don't take it).
+        /// </summary>
+        public MotionTransform[] Locals()
+        {
+            var model = Frame();
+            var locals = MotionMath.LocalSpace(Face.Description!, model);
+            for (var b = 0; b < locals.Length; b++)
+                locals[b] = locals[b] with { Scale = model[b].Scale };
+            return locals;
+        }
     }
+
+    /// <summary>The sliders named moved to their weights, the others left (null).</summary>
+    static float?[] Move(params (string Id, float Weight)[] set)
+    {
+        var to = new float?[ExpressionData.Ids.Length];
+        foreach (var (id, weight) in set)
+            to[Slider(id)] = weight;
+        return to;
+    }
+
+    /// <summary>The blend with every slider whose weight differs between <paramref name="from"/> and <paramref name="to"/> moved, every bone from its slider's.</summary>
+    static MotionTransform[] Blend(PartialSkeleton face, MotionTransform[] pose, ExpressionSet set, byte faceByte, float[] from, float[] to,
+        Func<int, bool>? locked = null) =>
+        ExpressionBlend.Target(face, pose, set, faceByte, (e, _) => from[e], to.Select((weight, e) => weight != from[e] ? weight : (float?)null).ToArray(), locked);
 
     static float[] Weights(params (string Id, float Weight)[] set)
     {
@@ -318,12 +369,12 @@ internal static class ExpressionScenarios
             foreach (var next in new[] { 0.5f, 1f, 0f })
             {
                 ktisis.ApplyBlend(model, id, next);
-                ours = ExpressionBlend.Target(face, ours, set, ProbeFace, Weights((id, weight)), Weights((id, next)));
+                ours = Blend(face, ours, set, ProbeFace, Weights((id, weight)), Weights((id, next)));
                 weight = next;
                 Assertions.Check(Near(ours, model), $"{id} at {next}: the pose is Ktisis's (first bone off: {PoseFixture.FirstDifference(ours, model)})");
             }
             Assertions.Check(Near(ours, basePose), $"{id} back at 0 leaves no residue");
-            Assertions.Check(PoseFixture.FirstDifference(ExpressionBlend.Target(face, basePose, set, ProbeFace, Weights((id, 0)), Weights((id, 1))), basePose) >= 0,
+            Assertions.Check(PoseFixture.FirstDifference(Blend(face, basePose, set, ProbeFace, Weights((id, 0)), Weights((id, 1))), basePose) >= 0,
                 $"{id} at 1 moves the face");
         }
         var mixed = Weights(("BrowUpL", 0.5f), ("SmileL", 0.7f), ("JawOpen", 1), ("BlinkR", 0.3f));
@@ -331,11 +382,11 @@ internal static class ExpressionScenarios
         var oracle = (MotionTransform[])basePose.Clone();
         foreach (var id in ExpressionData.Ids.Where(id => mixed[Slider(id)] != 0))
             both.ApplyBlend(oracle, id, mixed[Slider(id)]);
-        Assertions.Check(Near(ExpressionBlend.Target(face, basePose, set, ProbeFace, new float[mixed.Length], mixed), oracle),
+        Assertions.Check(Near(Blend(face, basePose, set, ProbeFace, new float[mixed.Length], mixed), oracle),
             "several sliders at once go in the data's order, as Ktisis's would one after the other");
-        Assertions.Check(ReferenceEquals(ExpressionBlend.Target(face, basePose, set, ProbeFace, mixed, mixed), basePose), "the same weights hand the pose back untouched");
+        Assertions.Check(ReferenceEquals(Blend(face, basePose, set, ProbeFace, mixed, mixed), basePose), "the same weights hand the pose back untouched");
         var blinkBones = set.Expressions[Slider("BlinkL")].For(ProbeFace).Select(bone => face.IndexOf(bone.Bone)).ToHashSet();
-        var locked = ExpressionBlend.Target(face, basePose, set, ProbeFace, Weights(), Weights(("BlinkL", 1)), blinkBones.Contains);
+        var locked = Blend(face, basePose, set, ProbeFace, Weights(), Weights(("BlinkL", 1)), blinkBones.Contains);
         Assertions.Check(Near(locked, basePose), "Blink's bones locked: the slider moves none of them");
     }
 
@@ -404,7 +455,7 @@ internal static class ExpressionScenarios
         rig.Frame();
         rig.Drag(Weights());
         Assertions.Check(Near(rig.Frame(), rig.Base), "after an undo the slider takes off the delta the undone-to weight left: no residue");
-        Assertions.Check(rig.Gestures.Begin(FaceKey) && ExpressionSliders.Send(rig.Gestures, rig.Weights, FaceKey, rig.Set, ProbeFace, rig.Now, Weights(("GrinR", 1))) &&
+        Assertions.Check(rig.Gestures.Begin(FaceKey) && ExpressionSliders.Send(rig.Gestures, rig.Weights, FaceKey, rig.Set, ProbeFace, Move(("GrinR", 1))) &&
                          rig.Gestures.Cancel() && rig.Weights.Get(rig.Index) == null && Near(rig.Frame(), rig.Base), "a cancelled drag puts the weights back with the edits");
     }
 
@@ -420,7 +471,7 @@ internal static class ExpressionScenarios
         var file = new PoseFile("Test", PoseFixture.Names.Select((name, b) => (name, bodyModel[b])).Concat(faceBones)
             .ToImmutableDictionary(bone => bone.Item1, bone => bone.Item2, StringComparer.Ordinal));
         bool Zeroes(ImportMode mode, Skeleton skeleton) =>
-            ExpressionSliders.ImportZeroes(ImportChoice.Plan(file, new ImportOptions { Mode = mode }, skeleton, [], Categories), skeleton);
+            ExpressionSliders.ImportWrites(ImportChoice.Plan(file, new ImportOptions { Mode = mode }, skeleton, [], Categories), skeleton).Count > 0;
         Assertions.Check(Zeroes(ImportMode.All, rig.Skeleton) && Zeroes(ImportMode.Face, rig.Skeleton), "a full import and a face import take the face: weights to 0");
         Assertions.Check(!Zeroes(ImportMode.Body, rig.Skeleton), "a body import leaves the weights");
         var old = SkeletonOf(PoseFixture.Partial(), FacePartial(dawntrail: false));
@@ -443,12 +494,11 @@ internal static class ExpressionScenarios
         var rig = new Rig();
         rig.Drag(Weights(("CheekRaiseL", 1)));
         var weights = rig.Weights.Get(rig.Index);
-        Assertions.Check(rig.Gestures.Clear(rig.Index, PoseTargets.OnePartial(FaceKey), zeroExpressions: true) > 0 && rig.Weights.Get(rig.Index) == null &&
+        Assertions.Check(rig.Gestures.Clear(rig.Index, PoseTargets.OnePartial(FaceKey), FaceKey.Partial) > 0 && rig.Weights.Get(rig.Index) == null &&
                          rig.History.UndoCount(rig.Index) == 2, "the face reset drops the face's edits and the weights in one step");
         Assertions.Check(rig.Gestures.Undo(rig.Index) && rig.Weights.Get(rig.Index) == weights, "its undo brings both back");
-        Assertions.Check(rig.Gestures.Clear(rig.Index, PoseTargets.OnePartial(FaceKey)) > 0 && rig.Weights.Get(rig.Index) == weights,
-            "a clear that isn't a face reset leaves the weights");
-        rig.Gestures.Undo(rig.Index);
+        Assertions.Check(rig.Gestures.Clear(rig.Index, PoseTargets.OnePartial(PoseFixture.Key), FaceKey.Partial) == 0 && rig.Weights.Get(rig.Index) == weights &&
+                         rig.History.UndoCount(rig.Index) == 1, "the body's reset leaves the weights");
         Assertions.Check(rig.Gestures.ResetActor(rig.Index) && rig.Weights.Get(rig.Index) == null, "the IPC's reset zeroes them");
         rig.Gestures.Undo(rig.Index);
         Assertions.Check(rig.Weights.Get(rig.Index) == weights && rig.Gestures.Replace(rig.Index, []) && rig.Weights.Get(rig.Index) == null,
@@ -458,6 +508,272 @@ internal static class ExpressionScenarios
         Assertions.Check(ExpressionSliders.ReferenceZeroes(FaceKey, rig.Skeleton) && !ExpressionSliders.ReferenceZeroes(PoseFixture.Key, rig.Skeleton) &&
                          !ExpressionSliders.ReferenceZeroes(FaceKey with { Slot = SkeletonSlot.MainHand }, rig.Skeleton),
             "reset to reference zeroes them on the body's face partial only");
+    }
+
+    // ---- Weights per bone: a change on some of a slider's bones ----
+
+    static bool NearLocals(MotionTransform[] a, MotionTransform[] b) => PoseFixture.FirstDifference(a, b) < 0;
+
+    static void LockedBoneKeepsItsWeight()
+    {
+        var rig = new Rig();
+        const string lid = "j_f_mabup_01_l";
+        var blink = Slider("BlinkL");
+        var bones = rig.Set.Expressions[blink].For(ProbeFace).Select(bone => bone.Bone).ToArray();
+        Assertions.Check(bones.Contains(lid) && bones.Length > 1, "Blink L moves the upper lid and other bones");
+        var lidIndex = rig.Face.IndexOf(lid);
+        var rest = rig.Locals();
+        rig.Locks.Set(rig.Key(lid), true);
+        Assertions.Check(rig.Drag(Move(("BlinkL", 1))), "Blink L to 1 with the lid locked");
+        var blinked = rig.Frame();
+        var held = rig.Weights.Get(rig.Index)!;
+        Assertions.Check(PoseFixture.Near(rig.Locals()[lidIndex], rest[lidIndex]) && rig.Now[blink] == 1 && held.At(blink, lid) == 0 &&
+                         bones.Where(bone => bone != lid).All(bone => held.At(blink, bone) == 1),
+            "the locked lid stays and holds 0; the slider and its other bones are at 1");
+        rig.Locks.Set(rig.Key(lid), false);
+        Assertions.Check(rig.Drag(Move(("BlinkL", 0))), "unlocked, Blink L back to 0");
+        Assertions.Check(Near(rig.Frame(), rig.Base) && rig.Weights.Get(rig.Index) == null, "the lid ends at rest, not opened past it; no weights left");
+        Assertions.Check(rig.Gestures.Undo(rig.Index) && Near(rig.Frame(), blinked) && ExpressionWeights.Same(rig.Weights.Get(rig.Index), held),
+            "undo: blinked, the lid holding 0");
+        Assertions.Check(rig.Gestures.Undo(rig.Index) && Near(rig.Frame(), rig.Base) && rig.Weights.Get(rig.Index) == null, "undo again: as it was");
+        Assertions.Check(rig.Gestures.Redo(rig.Index) && Near(rig.Frame(), blinked) && ExpressionWeights.Same(rig.Weights.Get(rig.Index), held),
+            "redo: the lid's 0 comes back with the blink");
+        Assertions.Check(rig.Gestures.Redo(rig.Index) && Near(rig.Frame(), rig.Base) && rig.Weights.Get(rig.Index) == null, "redo again: at rest");
+        rig.Gestures.Undo(rig.Index);
+        rig.Frame();
+        Assertions.Check(rig.Drag(Move(("BlinkL", 1))) && Near(rig.Frame(), Blend(rig.Face, rig.Base, rig.Set, ProbeFace, Weights(), Weights(("BlinkL", 1)))) &&
+                         rig.Weights.Get(rig.Index) is { Bones.IsEmpty: true }, "unlocked and taken to 1 again: the lid catches up, the whole blink on once");
+
+        // A bone apart keeps its own weight through moves it takes no part in, and a reset of it changes that weight alone.
+        var part = new Rig();
+        part.Drag(Move(("BlinkL", 0.5f)));
+        part.Locks.Set(part.Key(lid), true);
+        part.Drag(Move(("BlinkL", 1)));
+        Assertions.Check(part.Weights.Get(part.Index)!.At(blink, lid) == 0.5f, "locked at 0.5, the lid holds 0.5 under a slider at 1");
+        part.Drag(Move(("BlinkL", 0.8f)));
+        Assertions.Check(part.Weights.Get(part.Index)!.At(blink, lid) == 0.5f && part.Now[blink] == 0.8f, "moved again, still locked: the lid keeps 0.5, not its slider's 1");
+        part.Locks.Set(part.Key(lid), false);
+        part.Drag(Move(("JawOpen", 1)));
+        Assertions.Check(part.Weights.Get(part.Index)!.At(blink, lid) == 0.5f && part.Now[blink] == 0.8f, "another slider's move leaves the lid's 0.5 as it is");
+        part.Gestures.Clear(part.Index, part.Locks.Except(key => key == part.Key(lid)), FaceKey.Partial);
+        Assertions.Check(part.Weights.Get(part.Index) is { } lidReset && lidReset.At(blink, lid) == 0 && lidReset.Bones.Count == 1 && part.Now[blink] == 0.8f,
+            "Reset bones on the lid: it holds 0 now, the slider keeps 0.8");
+        Assertions.Check(part.Drag(Move(("BlinkL", 0))) && part.Drag(Move(("JawOpen", 0))) && Near(part.Frame(), part.Base) && part.Weights.Get(part.Index) == null,
+            "both sliders to 0: the face as it was");
+
+        // Every bone of the slider locked: the slider still shows where it was taken, and its bones keep 0.
+        var all = new Rig();
+        foreach (var bone in bones)
+            all.Locks.Set(all.Key(bone), true);
+        Assertions.Check(all.Drag(Move(("BlinkL", 1))) && all.Now[blink] == 1 && bones.All(bone => all.Weights.Get(all.Index)!.At(blink, bone) == 0),
+            "every bone locked: the slider shows 1, its bones hold 0");
+        Assertions.Check(Near(all.Frame(), all.Base), "every bone locked: the face doesn't move");
+        Assertions.Check(all.Gestures.Clear(all.Index, PoseTargets.OnePartial(PoseFixture.Key), FaceKey.Partial) == 0 && all.History.UndoCount(all.Index) == 1 &&
+                         all.Now[blink] == 1, "a reset that reaches none of its bones leaves the slider where it shows, and no step");
+    }
+
+    static void ResetsOnSomeBones()
+    {
+        var rig = new Rig();
+        var smile = Slider("SmileL");
+        var bones = rig.Set.Expressions[smile].For(ProbeFace).Select(bone => bone.Bone).ToArray();
+        // The lower lip's bones: Smile L moves both lips.
+        var lips = bones.Where(bone => bone.StartsWith("j_f_d", StringComparison.Ordinal)).ToHashSet();
+        Assertions.Check(lips.Count > 1 && lips.Count < bones.Length, $"Smile L moves {lips.Count} lower lip bones and others");
+        var lipKeys = lips.Select(rig.Key).ToHashSet();
+        rig.Drag(Move(("SmileL", 1)));
+        var smiled = rig.Frame();
+        var uniform = rig.Weights.Get(rig.Index);
+        // The editor's Reset bones: the selected bones' keys, the locked ones left out, the face partial given.
+        Assertions.Check(rig.Gestures.Clear(rig.Index, rig.Locks.Except(lipKeys.Contains), FaceKey.Partial) > 0 && rig.History.UndoCount(rig.Index) == 2,
+            "Reset bones on the lips: one step");
+        var reset = rig.Weights.Get(rig.Index)!;
+        var afterReset = rig.Frame();
+        Assertions.Check(rig.Now[smile] == 1 && lips.All(lip => reset.At(smile, lip) == 0) && bones.Except(lips).All(bone => reset.At(smile, bone) == 1),
+            "the reset lips hold 0; the slider and its other bones stay at 1");
+        Assertions.Check(rig.Drag(Move(("SmileL", 0))) && Near(rig.Frame(), rig.Base) && rig.Weights.Get(rig.Index) == null,
+            "Smile L to 0: the lips aren't pushed past rest, the face is as it was");
+        Assertions.Check(rig.Gestures.Undo(rig.Index) && Near(rig.Frame(), afterReset) && ExpressionWeights.Same(rig.Weights.Get(rig.Index), reset),
+            "undo the drag: the lips at rest, holding 0");
+        Assertions.Check(rig.Gestures.Undo(rig.Index) && Near(rig.Frame(), smiled) && rig.Weights.Get(rig.Index) == uniform, "undo the reset: the whole smile, every bone at 1");
+        Assertions.Check(rig.Gestures.Redo(rig.Index) && Near(rig.Frame(), afterReset) && ExpressionWeights.Same(rig.Weights.Get(rig.Index), reset), "redo the reset");
+        Assertions.Check(rig.Drag(Move(("SmileL", 1))) && Near(rig.Frame(), smiled) && rig.Weights.Get(rig.Index) is { Bones.IsEmpty: true },
+            "Smile L taken to 1 again: the lips catch up, the smile on once and not twice");
+
+        // A locked lip keeps its edit and its weight through the reset.
+        var locked = new Rig();
+        locked.Drag(Move(("SmileL", 1)));
+        var kept = lips.Order(StringComparer.Ordinal).First();
+        locked.Locks.Set(locked.Key(kept), true);
+        locked.Gestures.Clear(locked.Index, locked.Locks.Except(lipKeys.Contains), FaceKey.Partial);
+        var keptWeights = locked.Weights.Get(locked.Index)!;
+        Assertions.Check(keptWeights.At(smile, kept) == 1 && lips.Where(lip => lip != kept).All(lip => keptWeights.At(smile, lip) == 0), "a locked lip keeps its 1");
+        locked.Locks.Set(locked.Key(kept), false);
+        Assertions.Check(locked.Drag(Move(("SmileL", 0))) && Near(locked.Frame(), locked.Base), "unlocked, Smile L to 0: the face as it was");
+
+        // The face reset with one bone locked: the slider keeps its value; Reset all with nothing locked: the slider at 0 (row 89).
+        var face = new Rig();
+        face.Drag(Move(("SmileL", 1), ("JawOpen", 0.5f)));
+        var both = face.Weights.Get(face.Index);
+        var hold = bones.Except(lips).Except(face.Set.Expressions[Slider("JawOpen")].Bones.Select(bone => bone.Bone)).Order(StringComparer.Ordinal).First();
+        face.Locks.Set(face.Key(hold), true);
+        face.Gestures.Clear(face.Index, face.Locks.Except(PoseTargets.OnePartial(FaceKey)), FaceKey.Partial);
+        var partly = face.Weights.Get(face.Index)!;
+        Assertions.Check(face.Now[smile] == 1 && partly.At(smile, hold) == 1 && bones.Where(bone => bone != hold).All(bone => partly.At(smile, bone) == 0) &&
+                         face.Now[Slider("JawOpen")] == 0, "the face reset: Smile L keeps 1 on its locked bone and shows 1; the jaw, all of it reset, shows 0");
+        var faceReset = face.Frame();
+        Assertions.Check(face.Gestures.Undo(face.Index) && face.Weights.Get(face.Index) == both && face.Now[smile] == 1 && face.Now[Slider("JawOpen")] == 0.5f &&
+                         face.Gestures.Redo(face.Index) && ExpressionWeights.Same(face.Weights.Get(face.Index), partly) && Near(face.Frame(), faceReset),
+            "the face reset's undo brings every weight back, its redo the held bone's alone");
+        Assertions.Check(face.Gestures.Clear(face.Index, face.Locks.Except(PoseTargets.WholeActor), FaceKey.Partial) == 0 && face.History.UndoCount(face.Index) == 2,
+            "Reset all with the bone still locked drops nothing more and leaves no step");
+        face.Locks.Set(face.Key(hold), false);
+        Assertions.Check(face.Gestures.Clear(face.Index, face.Locks.Except(PoseTargets.WholeActor), FaceKey.Partial) > 0 && face.Weights.Get(face.Index) == null &&
+                         Near(face.Frame(), face.Base), "Reset all unlocked: no weights, the face at rest");
+        Assertions.Check(face.Gestures.Undo(face.Index) && ExpressionWeights.Same(face.Weights.Get(face.Index), partly) && Near(face.Frame(), faceReset),
+            "its undo brings the held bone's weight back");
+        Assertions.Check(face.Gestures.Redo(face.Index) && face.Weights.Get(face.Index) == null && Near(face.Frame(), face.Base), "its redo takes it again");
+    }
+
+    /// <summary>The editor's reset to the reference pose on the face's <paramref name="names"/>: their expression off, then at rest, their weights to 0, one step.</summary>
+    static bool ResetToReference(Rig rig, params string[] names)
+    {
+        if (!rig.Gestures.Begin(FaceKey))
+            return false;
+        var active = rig.Gestures.Active!;
+        var locked = rig.Locked(active.Partial);
+        var bones = names.Select(active.Partial.IndexOf).Where(bone => bone >= 0 && !locked(bone)).ToArray();
+        var weights = active.WeightsStart;
+        var sent = rig.Gestures.Update(pose =>
+        {
+            MotionTransform[]? target = ExpressionSliders.TakeOff(active.Partial, pose, rig.Set, rig.FaceByte, weights, bones.Contains);
+            foreach (var bone in bones)
+                if (target != null)
+                    target = PoseTargets.AtRest(active.Partial, target, bone);
+            return target;
+        });
+        if (!sent)
+        {
+            rig.Gestures.Cancel();
+            return false;
+        }
+        var replaced = bones.Select(bone => active.Partial.Bones[bone].Name).ToHashSet(StringComparer.Ordinal);
+        rig.Gestures.ExpressionsReplaced(rig.Index, replaced.Contains);
+        rig.Gestures.End();
+        rig.Frame();
+        return true;
+    }
+
+    static void ResetToReferenceOnSomeBones()
+    {
+        // Smile 1, a face bone the smile doesn't move to reference (the jaw's), Smile taken to 1 again: the smile's weights untouched, on once.
+        var rig = new Rig();
+        var smile = Slider("SmileL");
+        Assertions.Check(rig.Set.Expressions[smile].For(ProbeFace).All(bone => bone.Bone != "j_f_ago"), "Smile L doesn't move j_f_ago");
+        rig.Drag(Move(("SmileL", 1)));
+        var smiled = rig.Frame();
+        var uniform = rig.Weights.Get(rig.Index);
+        Assertions.Check(ResetToReference(rig, "j_f_ago") && rig.Weights.Get(rig.Index) == uniform, "j_f_ago to reference: the smile's weights stay as they were");
+        Assertions.Check(!rig.Drag(Move(("SmileL", 1))) && Near(rig.Frame(), smiled), "Smile L taken to 1 again: nothing to add, no step, the smile once and not twice");
+        // A bone of the smile to reference (a scaled one): it holds 0; taken to 1 again it catches up; to 0 the face is as it was.
+        const string lip = "j_f_dlip_02_l";
+        Assertions.Check(rig.Set.Expressions[smile].For(ProbeFace).Single(bone => bone.Bone == lip).Target.Scale != Vector3.One, "Smile L scales j_f_dlip_02_l");
+        Assertions.Check(ResetToReference(rig, lip) && rig.Weights.Get(rig.Index)!.At(smile, lip) == 0 && rig.Now[smile] == 1,
+            "j_f_dlip_02_l to reference: it holds 0, the slider keeps 1");
+        Assertions.Check(rig.Drag(Move(("SmileL", 1))) && Near(rig.Frame(), smiled), "Smile L taken to 1 again: the lip catches up, the smile once and not twice");
+        rig.Gestures.Undo(rig.Index);
+        rig.Frame();
+        Assertions.Check(rig.Drag(Move(("SmileL", 0))) && Near(rig.Frame(), rig.Base), "Smile L to 0 instead: the face as it was");
+
+        // A bone whose expression scales it: the reset keeps a bone's scale, so the expression comes off first.
+        var brow = new Rig();
+        var browUp = Slider("BrowUpL");
+        var mayu = brow.Face.IndexOf("j_f_mayu_l");
+        Assertions.Check(brow.Set.Expressions[browUp].Bones.Single(bone => bone.Bone == "j_f_mayu_l").Target.Scale != Vector3.One, "Brow up scales j_f_mayu_l");
+        var restLocals = brow.Locals();
+        brow.Drag(Move(("BrowUpL", 1)));
+        var browed = brow.Frame();
+        var weights = brow.Weights.Get(brow.Index);
+        Assertions.Check(ResetToReference(brow, "j_f_mayu_l") && PoseFixture.Near(brow.Locals()[mayu], restLocals[mayu]), "j_f_mayu_l at reference, its scale included");
+        var reset = brow.Weights.Get(brow.Index)!;
+        var afterReset = brow.Frame();
+        Assertions.Check(reset.At(browUp, "j_f_mayu_l") == 0 && brow.Now[browUp] == 1, "it holds 0, the slider 1");
+        Assertions.Check(brow.Drag(Move(("BrowUpL", 0))) && Near(brow.Frame(), brow.Base), "Brow up to 0: the face as it was, no scale left on the brow");
+        Assertions.Check(brow.Gestures.Undo(brow.Index) && brow.Gestures.Undo(brow.Index) && Near(brow.Frame(), browed) && brow.Weights.Get(brow.Index) == weights,
+            "undo twice: the brow up whole, every bone at 1");
+        Assertions.Check(brow.Gestures.Redo(brow.Index) && Near(brow.Frame(), afterReset) && ExpressionWeights.Same(brow.Weights.Get(brow.Index), reset), "redo the reset");
+        Assertions.Check(brow.Drag(Move(("BrowUpL", 1))) && Near(brow.Frame(), browed), "Brow up taken to 1 again: on once, its scale once");
+
+        // Every bone of a slider reset: the slider shows 0 (row 89).
+        var all = new Rig();
+        all.Drag(Move(("JawOpen", 1)));
+        Assertions.Check(ResetToReference(all, [.. all.Set.Expressions[Slider("JawOpen")].Bones.Select(bone => bone.Bone)]) && all.Weights.Get(all.Index) == null &&
+                         Near(all.Frame(), all.Base), "every bone of the jaw to reference: the slider at 0, the face at rest");
+    }
+
+    static void SelectedImportOnSomeBones()
+    {
+        var rig = new Rig();
+        var bodyModel = PoseFixture.Model(PoseFixture.Locals(5));
+        var at = new MotionTransform(bodyModel[PoseFixture.Head].Position + new Vector3(0.01f, 0.02f, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.5f), Vector3.One);
+        var faceBones = new[] { (ExpressionSliders.DawntrailFace, bodyModel[PoseFixture.Head]), ("j_f_mayu_l", at), ("j_f_mayu_r", at) };
+        var file = new PoseFile("Test", PoseFixture.Names.Select((name, b) => (name, bodyModel[b])).Concat(faceBones)
+            .ToImmutableDictionary(bone => bone.Item1, bone => bone.Item2, StringComparer.Ordinal));
+        ImportPlan Plan(ImportOptions options, params string[] selection) => ImportChoice.Plan(file, options, rig.Skeleton, selection, Categories);
+        var selected = Plan(new ImportOptions { SelectedBones = true, Scale = true }, "j_f_mayu_l");
+        Assertions.Check(ExpressionSliders.ImportWrites(selected, rig.Skeleton).SetEquals(["j_f_mayu_l"]), "a selected-bones import writes the selected face bone only");
+        Assertions.Check(ExpressionSliders.ImportWrites(Plan(new ImportOptions()), rig.Skeleton).IsSupersetOf(["j_f_mayu_l", "j_f_mayu_r"]),
+            "a full import writes every face bone of the file");
+        Assertions.Check(ExpressionSliders.ImportWrites(Plan(new ImportOptions { Rotation = false, Position = false }), rig.Skeleton).Count == 0,
+            "an import taking no component writes none");
+
+        var browUp = Slider("BrowUpL");
+        var mayu = rig.Face.IndexOf("j_f_mayu_l");
+        var rest = rig.Locals();
+        rig.Drag(Move(("BrowUpL", 1)));
+        var browed = rig.Frame();
+        var weights = rig.Weights.Get(rig.Index);
+        // The preview's Apply: the group's targets, then the bones the import writes to 0, in the same step.
+        Assertions.Check(rig.Gestures.BeginGroup([FaceKey]) && rig.Gestures.Update(FaceKey, pose => ImportChoice.Target(selected, rig.Gestures.Group!.Members[0].Partial, pose)) &&
+                         rig.Gestures.ExpressionsReplaced(rig.Index, ExpressionSliders.ImportWrites(selected, rig.Skeleton).Contains) && rig.Gestures.EndGroup(),
+            "the selected-bones import: one step");
+        var imported = rig.Locals();
+        var importedFrame = rig.Frame();
+        var after = rig.Weights.Get(rig.Index)!;
+        Assertions.Check(!PoseFixture.Near(imported[mayu], rest[mayu]) && after.At(browUp, "j_f_mayu_l") == 0 && rig.Now[browUp] == 1 &&
+                         rig.Set.Expressions[browUp].Bones.Where(bone => bone.Bone != "j_f_mayu_l").All(bone => after.At(browUp, bone.Bone) == 1),
+            "the imported brow holds 0; the slider and its other bones keep 1");
+        Assertions.Check(rig.Drag(Move(("BrowUpL", 0))), "Brow up to 0");
+        var final = rig.Locals();
+        Assertions.Check(PoseFixture.Near(final[mayu], imported[mayu]) && PoseFixture.FirstDifference(final, rest, mayu) < 0,
+            "the imported bone keeps the file's pose; every other bone is back at rest");
+        Assertions.Check(rig.Gestures.Undo(rig.Index) && Near(rig.Frame(), importedFrame) && rig.Gestures.Undo(rig.Index) && Near(rig.Frame(), browed) &&
+                         rig.Weights.Get(rig.Index) == weights, "undo twice: the brow up whole before the import");
+        Assertions.Check(rig.Gestures.Redo(rig.Index) && Near(rig.Frame(), importedFrame) && ExpressionWeights.Same(rig.Weights.Get(rig.Index), after), "redo the import");
+
+        // The review's case: a selected-bones import of body bones only writes no face bone and leaves the weights.
+        var body = Plan(new ImportOptions { SelectedBones = true }, PoseFixture.Names[PoseFixture.Hand]);
+        Assertions.Check(body.Takes(FaceKey.Partial) && ExpressionSliders.ImportWrites(body, rig.Skeleton).Count == 0, "a body bone selected: the import writes no face bone");
+        var before = rig.Weights.Get(rig.Index);
+        Assertions.Check(rig.Gestures.BeginGroup([FaceKey]) && rig.Gestures.Update(FaceKey, pose => ImportChoice.Target(body, rig.Gestures.Group!.Members[0].Partial, pose)) &&
+                         !rig.Gestures.ExpressionsReplaced(rig.Index, ExpressionSliders.ImportWrites(body, rig.Skeleton).Contains) && rig.Gestures.CancelGroup() &&
+                         rig.Weights.Get(rig.Index) == before, "through the group the weights stay as they were");
+    }
+
+    static void ClearAllWithoutEdits()
+    {
+        var rig = new Rig();
+        var other = rig.Index + 1;
+        var weights = ExpressionWeights.Of(MiqoF, ProbeFace, Weights(("JawOpen", 0.5f)));
+        rig.Weights.Restore(other, weights);
+        Assertions.Check(rig.Gestures.ClearAll() == 0 && rig.Weights.Get(other) == null && rig.History.UndoCount(other) == 1,
+            "clear all with no edits anywhere: the weights of an actor with none still go, as a step");
+        Assertions.Check(rig.Gestures.Undo(other) && rig.Weights.Get(other) == weights, "its undo brings them back");
+        Assertions.Check(rig.Gestures.Redo(other) && rig.Weights.Get(other) == null, "its redo takes them again");
+        rig.Gestures.Undo(other);
+        rig.Drag(Move(("SmileL", 1)));
+        Assertions.Check(rig.Gestures.ClearAll() > 0 && rig.Weights.Get(other) == null && rig.Weights.Get(rig.Index) == null && Near(rig.Frame(), rig.Base),
+            "clear all: the actor with edits and the one without both lose their weights");
     }
 
     static void Refusals()
@@ -489,6 +805,11 @@ internal static class ExpressionScenarios
         Assertions.Check(read.Scene is { } back && back.Actors[0].Expressions is { } weights && weights.RaceSexId == MiqoF && weights.Face == ProbeFace &&
                          weights.Weights.SequenceEqual(kept.Weights) && back.Actors[1].Expressions == null && read.LeftOut.Count == 0,
             "the weights and their face come back exactly; an actor without has none");
+        // Every bone at its slider's: written as 06ddca8 wrote it, without Bones, and such a file reads with every bone at its slider's weight.
+        Assertions.Check(JsonNode.Parse(bytes)!["Actors"]![0]!["Expressions"]!.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal)
+                             .SequenceEqual(["Face", "RaceSexId", "Weights"]) &&
+                         read.Scene!.Actors[0].Expressions is { Bones.IsEmpty: true } uniform && uniform.At(Slider("LipPucker"), "j_f_dlip_a") == 1,
+            "weights only: no Bones written, and read every bone holds its slider's weight");
 
         // An older scene: no Expressions key at all.
         var root = JsonNode.Parse(bytes)!.AsObject();
@@ -500,6 +821,51 @@ internal static class ExpressionScenarios
         Assertions.Check(LeftOut(bytes, "LipPucker", 1.5) && LeftOut(bytes, "Sneer", 0.5), "a weight past 1 or an unknown slider leaves the actor out, said");
         Assertions.Check(SceneRecords.Write(scene with { Actors = [scene.Actors[0] with { Expressions = kept with { Weights = [.. new float[19]] } }] }, out var bad) == null &&
                          bad != null, "weights that aren't one per slider aren't written");
+    }
+
+    static void SceneKeepsBoneWeights()
+    {
+        // A slider at 1 with one bone reset to 0, and a slider at 0 with one bone still at 1 (it was locked when the slider went back).
+        var kept = new ExpressionWeights(MiqoF, ProbeFace, [.. Weights(("SmileL", 1), ("BrowUpL", 0.25f))])
+        {
+            Bones = ImmutableDictionary<(int Slider, string Bone), float>.Empty.Add((Slider("SmileL"), "j_f_hana"), 0).Add((Slider("BlinkL"), "j_f_mabup_01_l"), 1),
+        };
+        Assertions.Check(!kept.IsZero && new ExpressionWeights(MiqoF, ProbeFace, [.. Weights()]) { Bones = kept.Bones.Remove((Slider("SmileL"), "j_f_hana")) } is { IsZero: false },
+            "a bone holding a weight under a slider at 0 isn't no weights");
+        var scene = new SceneRecord(new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc), 132, 2, new SceneOrigin(Vector3.Zero, 0),
+            [new SceneActor(Guid.NewGuid(), true, "Hero", Vector3.Zero, 0, null, null, null, Expressions: kept)], [], [], [], null, []);
+        var bytes = SceneRecords.Write(scene, out var problem)!;
+        Assertions.Check(problem == null, $"the scene is written ({problem})");
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read.Scene?.Actors[0].Expressions is { } back && ExpressionWeights.Same(back, kept) && back.At(Slider("SmileL"), "j_f_hana") == 0 &&
+                         back.At(Slider("SmileL"), "j_f_lip_l") == 1 && back.At(Slider("BlinkL"), "j_f_mabup_01_l") == 1 && back.At(Slider("BlinkL"), "j_f_mab_l") == 0 &&
+                         read.LeftOut.Count == 0, "every bone's weight comes back exactly");
+        var written = JsonNode.Parse(bytes)!["Actors"]![0]!["Expressions"]!;
+        Assertions.Check(written["Bones"]!.AsObject().Count == 2 && written["Bones"]!["SmileL"]!.AsObject().Count == 1, "only the bones apart from their slider are written");
+        // Only a slider at 0 with a bone apart: still written.
+        var only = kept with { Weights = [.. Weights()], Bones = kept.Bones.Remove((Slider("SmileL"), "j_f_hana")) };
+        Assertions.Check(SceneRecords.Read(SceneRecords.Write(scene with { Actors = [scene.Actors[0] with { Expressions = only }] }, out _)!).Scene?.Actors[0].Expressions is { } alone &&
+                         ExpressionWeights.Same(alone, only), "every slider at 0 with one bone apart is written and read back");
+
+        bool Edited(Action<JsonObject> edit, bool leftOut)
+        {
+            var root = JsonNode.Parse(bytes)!.AsObject();
+            edit(root["Actors"]![0]!["Expressions"]!.AsObject());
+            var again = SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
+            return again.Scene is { } edited && (leftOut ? edited.Actors.Count == 0 && again.LeftOut.Count == 1 : edited.Actors.Count == 1 && again.LeftOut.Count == 0);
+        }
+        Assertions.Check(Edited(node => node["Bones"]!["SmileL"]!["j_f_hana"] = 1.5, true) && Edited(node => node["Bones"]!["SmileL"]!["j_f_hana"] = -0.1, true) &&
+                         Edited(node => node["Bones"]!["SmileL"]!["j_f_hana"] = null, true) && Edited(node => node["Bones"]!["Sneer"] = new JsonObject { ["j_f_hana"] = 0 }, true) &&
+                         Edited(node => node["Bones"]!["SmileL"] = 0.5, true) && Edited(node => node["Bones"] = 3, true) &&
+                         Edited(node => node["Bones"]!["SmileL"]![""] = 0.5, true),
+            "a bone weight past 0 to 1, null, under an unknown slider, not under an object or without a name leaves the actor out, said");
+        Assertions.Check(Edited(node => node.Remove("Bones"), false) && Edited(node => node["Bones"] = null, false), "no Bones, or null: every bone at its slider's");
+        var atSlider = JsonNode.Parse(bytes)!.AsObject();
+        atSlider["Actors"]![0]!["Expressions"]!["Bones"]!["SmileL"]!["j_f_lip_l"] = 1;
+        Assertions.Check(SceneRecords.Read(Encoding.UTF8.GetBytes(atSlider.ToJsonString())).Scene?.Actors[0].Expressions is { } same && ExpressionWeights.Same(same, kept),
+            "a bone written at its slider's own weight reads as no exception");
+        Assertions.Check(SceneRecords.Write(scene with { Actors = [scene.Actors[0] with { Expressions = kept with { Bones = kept.Bones.SetItem((Slider("SmileL"), "j_f_hana"), 2) } }] },
+                             out var bad) == null && bad != null, "a bone weight past 1 isn't written");
     }
 
     static bool LeftOut(byte[] bytes, string id, double weight)
