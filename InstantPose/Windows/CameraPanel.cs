@@ -17,7 +17,7 @@ namespace InstantPose.Windows;
 /// Ktisis's camera window (<c>Interface/Windows/CameraWindow.cs</c>, GPL-3.0): angle and pan in degrees, distance, FoV offset in degrees, roll and
 /// portrait; the position offset and the fixed position behind a lock, as Ktisis's; lifted distance and pitch limits and collision; the orbit
 /// target (Ktisis's <c>DrawOrbitTarget</c>, here a pick of the tracked actors); the tracked bones (Ktisis's <c>DrawTracking</c>: aim at or follow
-/// the Pose tab's selected bones, <see cref="DrawTracking"/>). Each row has its reset, and Reset all puts the camera back as
+/// the Pose tab's selected bones, <see cref="DrawTracking"/>); the orthographic view and its height (row 104, the FoV row disabled while it is on). Each row has its reset, and Reset all puts the camera back as
 /// GPose began with it. The values are the game's, read every frame, so the game's own turns and zoom show; a drag writes each frame it changes.
 /// An edit on the default camera makes a new camera from the view and lands there; a locked camera shows its values and takes no edit. Not a
 /// pose edit: the camera has its own undo and redo (Brio's camera editor's two buttons, <c>CameraEditor.cs</c> lines 54 to 66; <see cref="CameraList.Undo"/>),
@@ -109,9 +109,13 @@ internal sealed class CameraPanel
             Edit(list, camera => camera.SetDistance(distance));
         var (zoomMin, zoomMax) = CameraMaths.ZoomRange(live.FoV);
         var zoom = live.Zoom * Degrees;
-        if (Row("FoV", $"Degrees added to the camera's field of view ({live.FoV * Degrees:0.#}° by the game).", CameraProperty.Zoom, list, control,
-                () => ImGui.SliderFloat("##camera-zoom", ref zoom, zoomMin * Degrees, zoomMax * Degrees, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
-            Edit(list, camera => camera.SetZoom(zoom / Degrees));
+        // An orthographic view has no field of view: its height is the zoom.
+        using (Ui.Disabled(setup.Ortho))
+        {
+            if (Row("FoV", $"Degrees added to the camera's field of view ({live.FoV * Degrees:0.#}° by the game).", CameraProperty.Zoom, list, control,
+                    () => ImGui.SliderFloat("##camera-zoom", ref zoom, zoomMin * Degrees, zoomMax * Degrees, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
+                Edit(list, camera => camera.SetZoom(zoom / Degrees));
+        }
         var roll = CameraMaths.UserRoll(live.Roll, setup.Portrait) * Degrees;
         if (Row("Roll", "Tilts the picture about the view, in degrees.", CameraProperty.Roll, list, control,
                 () => ImGui.SliderFloat("##camera-roll", ref roll, -180, 180, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
@@ -120,6 +124,20 @@ internal sealed class CameraPanel
         if (ImGui.Checkbox("Portrait##camera-portrait", ref portrait))
             Edit(list, camera => camera.SetPortrait(portrait));
         Ui.Tooltip("Turns the picture a quarter turn, for a tall shot.");
+        ImGui.SameLine();
+        var ortho = setup.Ortho;
+        if (ImGui.Checkbox("Orthographic##camera-ortho", ref ortho))
+            Edit(list, camera => camera.SetOrtho(ortho));
+        Ui.Tooltip("A flat view with no perspective, as a plan or an elevation shows it. On, it starts at the height the view shows now, so the picture doesn't jump. Off puts the game's view back.");
+        if (setup.Ortho)
+        {
+            var height = setup.OrthoHeight;
+            Ui.Label("Height", $"How many metres the picture shows from top to bottom, {CameraOrtho.MinHeight:0.#} to {CameraOrtho.MaxHeight:0}: the orthographic zoom.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##camera-ortho-height", ref height, CameraOrtho.MinHeight, CameraOrtho.MaxHeight, "%.2f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
+                Edit(list, camera => camera.SetOrtho(true, height));
+            Ui.HintWrapped("Orthographic: the FoV, the distance and the mouse wheel don't change the picture; the height does.");
+        }
 
         Ui.SectionHeader("Position");
         var offset = setup.Offset;

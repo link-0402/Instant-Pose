@@ -18,15 +18,17 @@ internal enum CameraProperty
     Collision,
     Orbit,
     Tracking,
+    Ortho,
 }
 
 /// <summary>
 /// What the user set on the game camera beyond its own fields: the position offset (Brio's) and fixed position (Ktisis's), the lifted
 /// distance and pitch limits, collision off, portrait (a quarter turn on the roll), the orbit target (Ktisis's: a tracked actor the camera
-/// turns about in place of the game's target) and the tracked bones (Ktisis's tracking, row 106). The default is nothing set.
+/// turns about in place of the game's target), the tracked bones (Ktisis's tracking, row 106) and the orthographic view with the height it
+/// shows in metres (Ktisis's, row 104; the height 0 while off). The default is nothing set.
 /// </summary>
 internal readonly record struct CameraSetup(Vector3 Offset, Vector3? Fixed, bool DelimitDistance, bool DelimitPitch, bool NoCollision, bool Portrait,
-    ActorId? Orbit = null, CameraTrack? Track = null);
+    ActorId? Orbit = null, CameraTrack? Track = null, bool Ortho = false, float OrthoHeight = 0);
 
 /// <summary>
 /// A camera's view as a camera switch saves and writes it: the angles (<c>DirH</c>, <c>DirV</c>), pan, distance, the FoV offset (the
@@ -40,16 +42,16 @@ internal readonly record struct CameraView(Vector2 Angle, Vector2 Pan, float Dis
 /// <summary>
 /// What the camera hooks' detours do, handed over whole so a detour reads one consistent plan: the camera they may change (the baseline's;
 /// 0 for none), where to put it, the pitch limits to hold before the game's update, collision off, the actor to orbit, the free camera
-/// flying it, the cutscene whose view the scene view hook writes, and the bones the camera aims at or follows. Each hook is on only while its
-/// plan needs it.
+/// flying it, the cutscene whose view the scene view hook writes, the bones the camera aims at or follows, and the orthographic height the
+/// update hook holds (null for the game's perspective). Each hook is on only while its plan needs it.
 /// </summary>
 internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision, ActorId? Orbit = null, FreeFlight? Flight = null,
-    CutsceneView? Cutscene = null, CameraTracking? Tracking = null)
+    CutsceneView? Cutscene = null, CameraTracking? Tracking = null, float? Ortho = null)
 {
     public static readonly CameraPlan None = new(0, Vector3.Zero, null, null, false);
 
-    /// <summary>The update hook: an offset, a fixed position, widened pitch limits, a free camera or tracked bones.</summary>
-    public bool NeedsUpdate => Camera != 0 && (Offset != Vector3.Zero || Fixed != null || Pitch != null || Flight != null || Tracking != null);
+    /// <summary>The update hook: an offset, a fixed position, widened pitch limits, a free camera, tracked bones or the orthographic view.</summary>
+    public bool NeedsUpdate => Camera != 0 && (Offset != Vector3.Zero || Fixed != null || Pitch != null || Flight != null || Tracking != null || Ortho != null);
 
     /// <summary>The collision hook: collision off.</summary>
     public bool NeedsCollision => Camera != 0 && NoCollision;
@@ -82,6 +84,41 @@ internal static class CameraOrbit
             return (0, false);
         var target = resolve(actor);
         return (target, target == 0);
+    }
+}
+
+/// <summary>
+/// The orthographic view (row 104; Ktisis's <c>EditorCamera</c> ortho switch, GPL-3.0, behaviour only): the render camera's <c>IsOrtho</c> and
+/// <c>OrthoHeight</c>, the full height the picture shows in metres. The game builds its projection from them every frame and never resets them,
+/// not even when GPose ends (the vault's probe of 2026-12-06), so only the baseline's put-back turns ours off. No game access: the offline
+/// tests compile this file.
+/// </summary>
+internal static class CameraOrtho
+{
+    /// <summary>The height slider's range, in metres.</summary>
+    public const float MinHeight = 0.2f, MaxHeight = 30;
+
+    public static float Clamp(float height) => Math.Clamp(height, MinHeight, MaxHeight);
+
+    /// <summary>
+    /// The height a perspective view of <paramref name="fov"/> (the camera's FoV with its offset, as the picture shows it) shows at
+    /// <paramref name="distance"/>: 2 × distance × tan(FoV / 2), held inside the slider's range, so turning ortho on keeps the framing.
+    /// </summary>
+    public static float Start(float distance, float fov) => Clamp(2 * distance * MathF.Tan(fov / 2));
+
+    /// <summary>
+    /// After the game's update of <paramref name="caller"/>: the plan's orthographic height written, ortho on, only for the plan's camera while
+    /// it is the active one, and only when either differs. Never writes ortho off (the control's put-back does, only when we turned it on).
+    /// Whether it wrote.
+    /// </summary>
+    public static bool After(CameraPlan plan, ICameraGame game, nint caller)
+    {
+        if (plan.Ortho is not { } height || plan.Camera == 0 || caller != plan.Camera || caller != game.ActiveCamera || game.Read(caller) is not { } now)
+            return false;
+        if (now.IsOrtho && now.OrthoHeight == height)
+            return false;
+        game.Write(caller, now with { IsOrtho = true, OrthoHeight = height }, CameraFields.Ortho);
+        return true;
     }
 }
 
@@ -165,7 +202,9 @@ internal static class CameraMaths
 /// it. Lifting the limits widens the baseline's, and putting them back writes the baseline's, never limits taken when they were lifted (Brio's
 /// leak, <c>VirtualCamera.cs</c> line 108). Collision off is the collision hook (Ktisis's <c>CameraModule.CameraCollideDetour</c>), the orbit
 /// target the orbit hook (Ktisis's <c>CameraTargetDetour</c>); the tracked bones (<see cref="SetTracking"/>) the update hook again, after the
-/// game's update (<see cref="CameraTracking"/>; the user's ruling of 2026-12-05: no hook of its own). A camera switch of the camera list writes a whole camera at once
+/// game's update (<see cref="CameraTracking"/>; the user's ruling of 2026-12-05: no hook of its own). The orthographic view (<see cref="SetOrtho"/>)
+/// is written at once and held by the update hook after the game's update (<see cref="CameraOrtho"/>), its two fields touched first like every
+/// other, so the put-back that ends it, a camera switch's and the restore at GPose end and on unload turn it off. A camera switch of the camera list writes a whole camera at once
 /// (<see cref="Load"/>), and a free camera flies it (<see cref="Fly"/>, a <see cref="FreeFlight"/> in the plan). While one flies, only the FoV
 /// offset, roll, portrait and the free camera's own values apply; the rest are refused. A cutscene (<see cref="CutscenePlayer"/>) plays over
 /// the camera through <see cref="StartCutscene"/>, <see cref="CutsceneFrame"/> and <see cref="EndCutscene"/>; meanwhile everything else is
@@ -255,6 +294,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         CameraProperty.Collision => Setup.NoCollision,
         CameraProperty.Orbit => Setup.Orbit != null,
         CameraProperty.Tracking => Setup.Track != null,
+        CameraProperty.Ortho => Setup.Ortho,
         _ => false,
     };
 
@@ -460,6 +500,44 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         return null;
     }
 
+    /// <summary>
+    /// The orthographic view on, showing <paramref name="height"/> metres from top to bottom (held inside <see cref="CameraOrtho"/>'s range), or
+    /// without one the height the view shows now (<see cref="CameraOrtho.Start"/>), so the framing doesn't jump; on already, no height keeps
+    /// its own. Written at once, touched first, and held by the update hook after the game's update. Off: the hook let go first, then the two
+    /// fields put back as the baseline holds them, only when we had written them, so another plugin's ortho isn't fought. Refused while a free
+    /// camera flies.
+    /// </summary>
+    public string? SetOrtho(bool on, float? height = null)
+    {
+        if (on && Flight != null)
+            return NotForFree;
+        if (height is { } given && !float.IsFinite(given))
+            return NotFinite;
+        if (Problem is { } why)
+            return why;
+        if (!on)
+        {
+            if (!Setup.Ortho)
+                return null;
+            Setup = Setup with { Ortho = false, OrthoHeight = 0 };
+            Sync();
+            baseline.PutBack(CameraFields.Ortho);
+            return null;
+        }
+        if (height == null && Setup.Ortho)
+            return null;
+        if (game.Read(game.ActiveCamera) is not { } now)
+            return Unreadable;
+        var target = CameraOrtho.Clamp(height ?? CameraOrtho.Start(now.Distance, now.FoV + now.Zoom));
+        if (Setup.Ortho && Setup.OrthoHeight == target)
+            return null;
+        if (Write(CameraFields.Ortho, values => values with { IsOrtho = true, OrthoHeight = target }) is { } refused)
+            return refused;
+        Setup = Setup with { Ortho = true, OrthoHeight = target };
+        Sync();
+        return null;
+    }
+
     /// <summary>Puts one property back as GPose began with it: the baseline's field, or the setting off. A free camera's FoV, roll and portrait only.</summary>
     public string? Reset(CameraProperty property) => Flight != null ? property switch
     {
@@ -484,6 +562,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         CameraProperty.Collision => SetCollision(true),
         CameraProperty.Orbit => Problem ?? SetOrbit(null),
         CameraProperty.Tracking => Problem ?? SetTracking(null),
+        CameraProperty.Ortho => SetOrtho(false),
         _ => throw new ArgumentOutOfRangeException(nameof(property)),
     };
 
@@ -525,10 +604,11 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     /// while lifted: Brio's leak); then the target's lifted limits, its view held inside the limits it now has (the roll with portrait's
     /// quarter turn on it), its collide distances touched when its collision is off, and one plan for the hooks. One write after the put-back.
     /// Its tracking is made anew, Follow keeping <paramref name="trackRest"/> (the offset the camera had when it was left; null takes a new one).
+    /// An orthographic target writes its height with the rest (held inside the slider's range); a perspective one leaves the put-back's.
     /// </summary>
     public string? Load(CameraSetup setup, CameraView view, Vector3? trackRest = null)
     {
-        if (!view.Finite || !CameraMaths.Finite(setup.Offset) || setup.Fixed is { } at && !CameraMaths.Finite(at))
+        if (!view.Finite || !CameraMaths.Finite(setup.Offset) || setup.Fixed is { } at && !CameraMaths.Finite(at) || setup.Ortho && !float.IsFinite(setup.OrthoHeight))
             return NotFinite;
         if (Problem is { } why)
             return why;
@@ -540,7 +620,9 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
             return Unreadable;
         var fields = CameraFields.DirH | CameraFields.DirV | CameraFields.Pan | CameraFields.Distance | CameraFields.Zoom | CameraFields.Roll |
                      (setup.DelimitDistance ? CameraFields.MinDistance | CameraFields.MaxDistance : CameraFields.None) |
-                     (setup.DelimitPitch ? CameraFields.DirVMin | CameraFields.DirVMax : CameraFields.None);
+                     (setup.DelimitPitch ? CameraFields.DirVMin | CameraFields.DirVMax : CameraFields.None) |
+                     (setup.Ortho ? CameraFields.Ortho : CameraFields.None);
+        setup = setup with { OrthoHeight = setup.Ortho ? CameraOrtho.Clamp(setup.OrthoHeight) : 0 };
         // The detour writes the collide distances while collision is off: touched here, so the restore covers them.
         if (!baseline.Touch(fields | (setup.NoCollision ? CameraFields.Collide : CameraFields.None)))
             return OtherCamera;
@@ -560,6 +642,8 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
             Distance = CameraMaths.Clamp(view.Distance, limits.MinDistance, limits.MaxDistance),
             Zoom = CameraMaths.Clamp(view.Zoom, zoomMin, zoomMax),
             Roll = CameraMaths.GameRoll(view.Roll, setup.Portrait),
+            IsOrtho = setup.Ortho || now.IsOrtho,
+            OrthoHeight = setup.Ortho ? setup.OrthoHeight : now.OrthoHeight,
         }, fields);
         Setup = setup;
         Flight = null;
@@ -766,7 +850,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     /// <summary>
     /// The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision, the
-    /// orbit, the free camera, the cutscene, the tracking (Aim or Follow on a game camera; the same one kept while nothing about it changed, and
+    /// orbit, the free camera, the cutscene, the orthographic height, the tracking (Aim or Follow on a game camera; the same one kept while nothing about it changed, and
     /// made anew with <paramref name="rest"/> for a camera switch, <paramref name="fresh"/>; a new one sampled at once). A free camera the plan no
     /// longer has lands once the hooks have let it go.
     /// </summary>
@@ -785,7 +869,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
                 tracking.Sample(bones);
         }
         Plan = new CameraPlan(camera, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
-            Setup.Orbit, Flight, cutscene, tracking);
+            Setup.Orbit, Flight, cutscene, tracking, camera != 0 && Setup.Ortho ? Setup.OrthoHeight : null);
         switches.Apply(Plan);
         if (landed != null && landed != Flight)
             landed.Land(game);

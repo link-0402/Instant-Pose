@@ -61,6 +61,8 @@ internal static class CameraScenarios
                 Pan = (fields & CameraFields.Pan) != 0 ? values.Pan : now.Pan,
                 Roll = (fields & CameraFields.Roll) != 0 ? values.Roll : now.Roll,
                 Collide = (fields & CameraFields.Collide) != 0 ? values.Collide : now.Collide,
+                IsOrtho = (fields & CameraFields.IsOrtho) != 0 ? values.IsOrtho : now.IsOrtho,
+                OrthoHeight = (fields & CameraFields.OrthoHeight) != 0 ? values.OrthoHeight : now.OrthoHeight,
             };
         }
 

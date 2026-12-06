@@ -35,6 +35,8 @@ internal readonly record struct CameraSaved(CameraSetup Setup, CameraView View, 
         var portrait = F(before.Setup.Portrait, after.Setup.Portrait, callBefore.Setup.Portrait, callAfter.Setup.Portrait);
         var orbit = F(before.Setup.Orbit, after.Setup.Orbit, callBefore.Setup.Orbit, callAfter.Setup.Orbit);
         var track = F(before.Setup.Track, after.Setup.Track, callBefore.Setup.Track, callAfter.Setup.Track);
+        var ortho = F(before.Setup.Ortho, after.Setup.Ortho, callBefore.Setup.Ortho, callAfter.Setup.Ortho);
+        var orthoHeight = F(before.Setup.OrthoHeight, after.Setup.OrthoHeight, callBefore.Setup.OrthoHeight, callAfter.Setup.OrthoHeight);
         var angle = F(before.View.Angle, after.View.Angle, callBefore.View.Angle, callAfter.View.Angle);
         var pan = F(before.View.Pan, after.View.Pan, callBefore.View.Pan, callAfter.View.Pan);
         var distance = F(before.View.Distance, after.View.Distance, callBefore.View.Distance, callAfter.View.Distance);
@@ -44,9 +46,11 @@ internal readonly record struct CameraSaved(CameraSetup Setup, CameraView View, 
         var speed = F(before.Free.Speed, after.Free.Speed, callBefore.Free.Speed, callAfter.Free.Speed);
         var move2D = F(before.Free.Move2D, after.Free.Move2D, callBefore.Free.Move2D, callAfter.Free.Move2D);
         var moves = F(before.Free.Moves, after.Free.Moves, callBefore.Free.Moves, callAfter.Free.Moves);
-        return (new CameraSaved(new CameraSetup(offset.Before, fixedAt.Before, delimitDistance.Before, delimitPitch.Before, noCollision.Before, portrait.Before, orbit.Before, track.Before),
+        return (new CameraSaved(new CameraSetup(offset.Before, fixedAt.Before, delimitDistance.Before, delimitPitch.Before, noCollision.Before, portrait.Before, orbit.Before, track.Before,
+                        ortho.Before, orthoHeight.Before),
                     new CameraView(angle.Before, pan.Before, distance.Before, zoom.Before, roll.Before), new FreeState(pose.Before, speed.Before, move2D.Before, moves.Before)),
-                new CameraSaved(new CameraSetup(offset.After, fixedAt.After, delimitDistance.After, delimitPitch.After, noCollision.After, portrait.After, orbit.After, track.After),
+                new CameraSaved(new CameraSetup(offset.After, fixedAt.After, delimitDistance.After, delimitPitch.After, noCollision.After, portrait.After, orbit.After, track.After,
+                        ortho.After, orthoHeight.After),
                     new CameraView(angle.After, pan.After, distance.After, zoom.After, roll.After), new FreeState(pose.After, speed.After, move2D.After, moves.After)));
     }
 }

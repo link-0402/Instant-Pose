@@ -27,7 +27,8 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// at them or moves it with them after the game's update (and after the offset), only on the framework thread, from the bones as sampled after
 /// the pose writer (<see cref="CameraTracking.Sample"/>): no bone or skeleton is read inside the update (Ktisis hooks the look-position
 /// function for this instead, on for every camera; row 106, the user's ruling of 2026-12-05). A tracked actor found gone is handed to the tick
-/// once (<see cref="TakeLostTrack"/>).</item>
+/// once (<see cref="TakeLostTrack"/>). With an orthographic height in the plan, <see cref="CameraOrtho.After"/> holds the render camera's
+/// ortho switch and height after the game's update (row 104, no hook of its own).</item>
 /// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
 /// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
 /// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
@@ -102,6 +103,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private long otherUpdates;
     private long orbitRedirects;
     private long orbitOffThread;
+    private long orthoWrites;
     // Set by the orbit and update detours on the framework thread, taken by the tick there.
     private ActorId? lostOrbit;
     private ActorId? lostTrack;
@@ -149,6 +151,9 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 
     /// <summary>The orbit hook's calls answered with the orbit target, and its calls off the framework thread (left to the game), while it is on.</summary>
     public (long Redirected, long OffThread) OrbitCalls => (Interlocked.Read(ref orbitRedirects), Interlocked.Read(ref orbitOffThread));
+
+    /// <summary>The update hook's writes of the orthographic view: each time it found the game's switch or height not the plan's.</summary>
+    public long OrthoWrites => Interlocked.Read(ref orthoWrites);
 
     /// <summary>The scans of the two hooked signatures, made at load.</summary>
     public SignatureScan SceneViewScan => sceneViewScan;
@@ -321,6 +326,9 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
             }
             if (ours)
                 current.Flight?.After(game, (nint)camera);
+            // The orthographic view held after the game's update; never written off here.
+            if (ours && CameraOrtho.After(current, game, (nint)camera))
+                Interlocked.Increment(ref orthoWrites);
             // The sample and the tracker are the framework thread's.
             if (ours && current.Tracking is { } tracking && OnFramework() &&
                 tracking.After(game, (nint)camera, bones) == CameraTrackStep.Gone)

@@ -52,8 +52,10 @@ internal sealed unsafe class CameraState : ICameraGame
             return null;
         var game = (ClientCamera*)camera;
         var layout = (CameraLayout*)camera;
+        var render = game->CameraBase.SceneCamera.RenderCamera;
         return new CameraValues(game->Distance, game->InterpDistance, game->MinDistance, game->MaxDistance, game->FoV,
-            game->DirH, game->DirV, game->DirVMin, game->DirVMax, layout->Zoom, layout->Pan, layout->Roll, layout->Collide);
+            game->DirH, game->DirV, game->DirVMin, game->DirVMax, layout->Zoom, layout->Pan, layout->Roll, layout->Collide,
+            render != null && render->IsOrtho, render != null ? render->OrthoHeight : 0);
     }
 
     public void Write(nint camera, CameraValues values, CameraFields fields)
@@ -88,6 +90,15 @@ internal sealed unsafe class CameraState : ICameraGame
             layout->Roll = values.Roll;
         if ((fields & CameraFields.Collide) != 0)
             layout->Collide = values.Collide;
+        // The render camera's two fields (ClientStructs' IsOrtho +0x200 and OrthoHeight +0x1FC, as the vault measured them): the game builds an
+        // orthographic projection from them on the next frame and never resets them.
+        var render = game->CameraBase.SceneCamera.RenderCamera;
+        if (render == null)
+            return;
+        if ((fields & CameraFields.IsOrtho) != 0)
+            render->IsOrtho = values.IsOrtho;
+        if ((fields & CameraFields.OrthoHeight) != 0)
+            render->OrthoHeight = values.OrthoHeight;
     }
 
     public CameraScene? ReadScene(nint camera)

@@ -221,7 +221,8 @@ internal static class SceneRecords
             return "It has an anchor: a scene places its cameras by its own origin.";
         if (record.Orbit != null)
             return "It orbits an actor by name: a scene keeps the orbit by the actor's id.";
-        if (!record.View.Finite || !CameraMaths.Finite(record.Setup.Offset) || record.Setup.Fixed is { } at && !CameraMaths.Finite(at))
+        if (!record.View.Finite || !CameraMaths.Finite(record.Setup.Offset) || record.Setup.Fixed is { } at && !CameraMaths.Finite(at) ||
+            record.Setup.Ortho && !float.IsFinite(record.Setup.OrthoHeight))
             return "Its view or setup isn't finite.";
         if (record.Kind == CameraKind.Free && (record.Free is not { } free || !FreeCameraMotion.Finite(free.Pose) || !float.IsFinite(free.Speed)))
             return "It is a free camera without a finite free part.";

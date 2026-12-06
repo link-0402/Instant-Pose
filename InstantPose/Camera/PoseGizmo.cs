@@ -32,11 +32,20 @@ internal static class PoseGizmo
         Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
 
     /// <summary>
+    /// Whether <paramref name="projection"/> is orthographic: its last element 1 (W stays 1), where the game's perspective has 0 there and -1
+    /// above it (the vault's measured layouts, P9.9). The gizmo's orthographic switch follows it.
+    /// </summary>
+    public static bool IsOrtho(Matrix4x4 projection) => projection.M44 != 0;
+
+    /// <summary>
     /// The camera's projection with an ordinary depth range for ImGuizmo. The game's runs reversed toward
-    /// an endless far plane; only the depth terms change (as in Brio).
+    /// an endless far plane; only the depth terms change (as in Brio). An orthographic one (<see cref="IsOrtho"/>), whose depth isn't reversed,
+    /// is left as it is.
     /// </summary>
     public static Matrix4x4 Projection(Matrix4x4 game, float near, float far)
     {
+        if (IsOrtho(game))
+            return game;
         game.M33 = -(far + near) / (far - near);
         game.M43 = -(2f * far * near) / (far - near);
         return game;

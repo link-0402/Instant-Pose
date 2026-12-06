@@ -34,7 +34,8 @@ internal sealed record CameraTrackLink(CameraTrackMode Mode, CameraOrbitLink? Ac
 /// One camera's saved fields as a plain record (rows 109 and 113 of the adoption plan; the user's ruling of 2026-12-03 for a JSON record rather
 /// than Brio's MessagePack of its whole camera object): its kind (Game or Free), name, the setup (offset, fixed position, lifted distance and
 /// pitch limits, collision off, portrait; <see cref="CameraSetup.Orbit"/> and <see cref="CameraSetup.Track"/> always null here, the orbit is
-/// <see cref="Orbit"/> and the tracked bones <see cref="Track"/>, an optional key that older files lack), the view (angle,
+/// <see cref="Orbit"/> and the tracked bones <see cref="Track"/>, an optional key that older files lack, as are the orthographic view and its
+/// height, P9.9's), the view (angle,
 /// pan, distance, FoV offset, the user's roll), and a free camera's pose, speed, Move2D and movement switch. The fixed position and the free
 /// pose's position are relative to <see cref="Anchor"/> (Brio's camera presets relative to the local player, <c>Services/PresetSystem.cs</c>;
 /// Ktisis's scene cameras relative to the actors, <c>Services/Data/SceneDataService.cs</c>); the offset is a move already and stays as it is.
@@ -112,6 +113,8 @@ internal static class CameraRecords
                 ["Actor"] = track.Actor is { } actor ? new JsonObject { ["You"] = actor.You, ["Name"] = actor.Name } : null,
                 ["Bones"] = new JsonArray([.. track.Bones.Select(bone => (JsonNode)bone)]),
             } : null,
+            ["Ortho"] = record.Setup.Ortho,
+            ["OrthoHeight"] = record.Setup.Ortho ? record.Setup.OrthoHeight : null,
         },
         ["View"] = new JsonObject
         {
@@ -188,9 +191,12 @@ internal static class CameraRecords
             }
             else if (setupNode["Track"] != null)
                 return Refuse("its tracking isn't an object", out problem);
+            // The orthographic view (P9.9): older files have neither key and read as perspective; on, the height must be there.
+            var ortho = setupNode["Ortho"]?.GetValue<bool>() ?? false;
             var setup = new CameraSetup(Vector3Of(setupNode, "Offset"), setupNode["Fixed"] != null ? Vector3Of(setupNode, "Fixed") : null,
                 Required(setupNode, "DelimitDistance").GetValue<bool>(), Required(setupNode, "DelimitPitch").GetValue<bool>(),
-                !Required(setupNode, "Collision").GetValue<bool>(), Required(setupNode, "Portrait").GetValue<bool>());
+                !Required(setupNode, "Collision").GetValue<bool>(), Required(setupNode, "Portrait").GetValue<bool>(),
+                Ortho: ortho, OrthoHeight: ortho ? Number(setupNode, "OrthoHeight") : 0);
             var viewNode = Required(root, "View");
             var view = new CameraView(Vector2Of(viewNode, "Angle"), Vector2Of(viewNode, "Pan"), Number(viewNode, "Distance"), Number(viewNode, "Zoom"), Number(viewNode, "Roll"));
             FreeState? free = null;

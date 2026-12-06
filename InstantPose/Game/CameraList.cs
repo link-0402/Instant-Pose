@@ -265,6 +265,7 @@ internal sealed class CameraList
         Set(from.Setup.NoCollision != to.Setup.NoCollision, () => control.SetCollision(!to.Setup.NoCollision));
         Set(from.Setup.Orbit != to.Setup.Orbit, () => control.SetOrbit(to.Setup.Orbit));
         Set(from.Setup.Track != to.Setup.Track, () => control.SetTracking(to.Setup.Track));
+        Set(from.Setup.Ortho != to.Setup.Ortho || from.Setup.OrthoHeight != to.Setup.OrthoHeight, () => control.SetOrtho(to.Setup.Ortho, to.Setup.OrthoHeight));
         return first;
     }
 

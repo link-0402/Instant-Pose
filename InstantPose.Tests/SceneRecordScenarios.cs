@@ -27,6 +27,31 @@ internal static class SceneRecordScenarios
         Scenarios.Run(Folders);
         Scenarios.Run(PropRecordAlone);
         Scenarios.Run(TrackedBones);
+        Scenarios.Run(OrthoView);
+    }
+
+    /// <summary>P9.9: a camera's orthographic view and height in a scene: the round trip, an older scene without the keys reading as perspective, a height that isn't finite refused.</summary>
+    static void OrthoView()
+    {
+        var scene = Scene();
+        var flat = scene with { Cameras = [scene.Cameras[0] with { Camera = GameRecord with { Setup = GameRecord.Setup with { Ortho = true, OrthoHeight = 4.25f } } }, scene.Cameras[1]] };
+        var bytes = Bytes(flat);
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read.Scene is { } back && read.LeftOut.Count == 0 && back.Cameras[0] == flat.Cameras[0] && back.Cameras[0].Camera.Setup is { Ortho: true, OrthoHeight: 4.25f } &&
+                         Bytes(back).AsSpan().SequenceEqual(bytes), $"ortho: the orthographic view and its height read back the same ({read.Problem})");
+
+        var old = JsonNode.Parse(Bytes(scene))!.AsObject();
+        foreach (var camera in old["Cameras"]!.AsArray())
+        {
+            camera!["Camera"]!["Setup"]!.AsObject().Remove("Ortho");
+            camera["Camera"]!["Setup"]!.AsObject().Remove("OrthoHeight");
+        }
+        var older = SceneRecords.Read(Encoding.UTF8.GetBytes(old.ToJsonString()));
+        Assertions.Check(older.Scene is { } before && older.LeftOut.Count == 0 && before.Cameras[0] == scene.Cameras[0] && !before.Cameras[0].Camera.Setup.Ortho,
+            "ortho: an older scene without the keys reads as perspective");
+
+        WriteRefused(flat with { Cameras = [flat.Cameras[0] with { Camera = GameRecord with { Setup = GameRecord.Setup with { Ortho = true, OrthoHeight = float.NaN } } }, scene.Cameras[1]] },
+            "an orthographic height that isn't finite");
     }
 
     /// <summary>P9.6: a camera's tracked bones kept by the actor's id: the round trip, gone with the actor left out, an older file without them, the write refusals.</summary>

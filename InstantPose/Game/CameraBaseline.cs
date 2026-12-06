@@ -20,18 +20,22 @@ internal enum CameraFields
     Pan = 1 << 10,
     Roll = 1 << 11,
     Collide = 1 << 12,
-    All = (1 << 13) - 1,
+    IsOrtho = 1 << 13,
+    OrthoHeight = 1 << 14,
+    Ortho = IsOrtho | OrthoHeight,
+    All = (1 << 15) - 1,
 }
 
 /// <summary>
 /// The game camera's values a camera feature may write: distance with its limits and the distance the game eases toward, the FoV, the angles
-/// (<c>DirH</c>, <c>DirV</c>) with the pitch limits, and four fields ClientStructs doesn't name (zoom, pan, roll, collide; see
-/// <c>CameraLayout</c> in <c>CameraState.cs</c>).
+/// (<c>DirH</c>, <c>DirV</c>) with the pitch limits, four fields ClientStructs doesn't name (zoom, pan, roll, collide; see
+/// <c>CameraLayout</c> in <c>CameraState.cs</c>), and its render camera's orthographic switch and height (P9.9; false and 0 without a render
+/// camera).
 /// </summary>
 internal readonly record struct CameraValues(
     float Distance, float InterpDistance, float MinDistance, float MaxDistance, float FoV,
     float DirH, float DirV, float DirVMin, float DirVMax,
-    float Zoom, Vector2 Pan, float Roll, Vector2 Collide);
+    float Zoom, Vector2 Pan, float Roll, Vector2 Collide, bool IsOrtho = false, float OrthoHeight = 0);
 
 /// <summary>The scene camera's view as the game's update leaves it: position, look-at and up (<c>SceneCamera</c>'s <c>Vector_1</c>).</summary>
 internal readonly record struct CameraScene(Vector3 Position, Vector3 LookAt, Vector3 Up);

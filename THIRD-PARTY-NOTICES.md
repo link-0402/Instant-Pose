@@ -556,6 +556,13 @@ Paths are relative to its `Ktisis/` folder.
   copied; the bones are saved in camera presets and scenes; an actor that goes takes the tracking off every camera. In
   `InstantPose/Game/CameraTracking.cs`, `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraHooks.cs` and
   `InstantPose/Windows/CameraPanel.cs`.
+- `Editor/Camera/Types/EditorCamera.cs` (`SetOrthographic`, lines 99 to 110) and `Services/Game/CameraService.cs` (line 56), behaviour
+  only: a camera's orthographic view by the render camera's ortho switch and height. Here the height starts at what the perspective view
+  shows, so nothing jumps (Ktisis's starts at a fixed zoom), it is held by the camera's update, already hooked, after the game's update,
+  only for the camera GPose began with while it is the active one, and turning it off puts back the game's own switch and height as GPose
+  found them, only when Instant Pose wrote them (Ktisis writes 10 back), also at GPose end and on unload; the gizmo goes orthographic with
+  the projection. In `InstantPose/Game/CameraControl.cs`, `InstantPose/Game/CameraState.cs`, `InstantPose/Game/CameraHooks.cs`,
+  `InstantPose/Camera/PoseGizmo.cs` and `InstantPose/Windows/CameraPanel.cs`.
 - `Data/Config/Sections/EditorConfig.cs` (`WorkcamSlowMulti`, line 37) and `Editor/Camera/Types/WorkCamera.cs` (line 69): the free camera's
   slower key, Ctrl, at a quarter of the speed, in `InstantPose/Game/FreeCamera.cs` and `InstantPose/Windows/Hotkeys.cs`.
 - `Data/Files/SceneFile.cs` (`CameraInfo`, lines 96 to 109) and `Services/Data/SceneDataService.cs` (lines 230 to 243): a camera's

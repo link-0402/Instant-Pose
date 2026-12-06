@@ -17,6 +17,7 @@ namespace InstantPose.Testing;
 /// P5.5 adds the camera's own undo and redo (each set and reset is one step) and the presets, whose changes go only to the store's unsaved copy,
 /// never the file. P5.6 adds xcp, the .xcp cutscene camera: load, play, pause, stop, seek, and sample (the keyframes at a time, no playback).
 /// P9.6 adds track, the tracked bones (row 106) set or cleared as the tab's row does, and their point, mode and last write in the reply.
+/// P9.9 adds ortho, the orthographic view (row 104) on, off or at a height, and the render camera's isOrtho and orthoHeight in the values.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -35,6 +36,7 @@ internal sealed partial class BridgeTools
         ["collision"] = CameraProperty.Collision,
         ["orbit"] = CameraProperty.Orbit,
         ["tracking"] = CameraProperty.Tracking,
+        ["ortho"] = CameraProperty.Ortho,
     };
 
     /// <summary>A free camera's own properties, which set takes on a free camera only.</summary>
@@ -164,6 +166,12 @@ internal sealed partial class BridgeTools
                 framework.DelayTicks(2).GetAwaiter().GetResult();
                 return OnFramework(() => CameraNode(scans, message));
             }
+            case "ortho":
+            {
+                var message = OnFramework(() => OrthoAction(arguments));
+                framework.DelayTicks(2).GetAwaiter().GetResult();
+                return OnFramework(() => CameraNode(scans, message));
+            }
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -278,8 +286,25 @@ internal sealed partial class BridgeTools
                 : session.Tracker.Find((int)CameraNumberOf(value)) is { } actor ? new ActorId(actor.ObjectIndex, actor.Address)
                 : throw new ArgumentException($"No tracked actor at index {value}.")),
             CameraProperty.Tracking => throw new ArgumentException("Set the tracked bones with action track."),
+            // true or false, or a height in metres (on).
+            CameraProperty.Ortho => value is JsonValue number && number.TryGetValue<float>(out var height) ? control.SetOrtho(true, height) : control.SetOrtho(CameraFlagOf(value)),
             _ => throw new ArgumentException($"Unknown property {property}."),
         };
+    }
+
+    /// <summary>
+    /// ortho: on (true or false; default true when a height is given) and height (metres, held inside 0.2..30; without it, on starts from the
+    /// height the view shows now). One undo step. The message; refused with why. Framework thread.
+    /// </summary>
+    private string OrthoAction(JsonObject arguments)
+    {
+        bool? on = arguments["on"] is JsonValue flag && flag.TryGetValue<bool>(out var given) ? given : null;
+        var height = CameraFloat(arguments, "height");
+        if (on == null && height == null)
+            throw new ArgumentException("Give on (true or false), height (metres), or both.");
+        CameraEdit(control => control.SetOrtho(on ?? true, height));
+        var setup = session.CameraControl.Setup;
+        return setup.Ortho ? $"The camera is orthographic, {Round(setup.OrthoHeight)} m high." : "The camera is perspective.";
     }
 
     /// <summary>
@@ -765,6 +790,8 @@ internal sealed partial class BridgeTools
                 ["portrait"] = setup.Portrait,
                 ["orbit"] = OrbitNode(setup.Orbit),
                 ["tracking"] = TrackNode(setup.Track),
+                ["ortho"] = setup.Ortho,
+                ["orthoHeight"] = setup.Ortho ? Finite(setup.OrthoHeight) : null,
                 ["roll"] = snapshot is { } rolled ? Finite(CameraMaths.UserRoll(rolled.Values.Roll, setup.Portrait)) : null,
                 ["zoomRange"] = snapshot is { } ranged ? Pair(new Vector2(CameraMaths.ZoomRange(ranged.Values.FoV).Min, CameraMaths.ZoomRange(ranged.Values.FoV).Max)) : null,
                 ["changed"] = new JsonArray([.. CameraProperties.Where(pair => control.Changed(pair.Value)).Select(pair => (JsonNode)pair.Key)]),
@@ -782,6 +809,9 @@ internal sealed partial class BridgeTools
                     ["orbitOn"] = hooks.OrbitOn,
                     ["flight"] = plan.Flight != null,
                     ["tracking"] = TrackingNode(plan.Tracking),
+                    // The height the update hook holds, and its writes (each one a frame it found the game's switch or height not the plan's).
+                    ["ortho"] = plan.Ortho is { } orthoHeight ? Finite(orthoHeight) : null,
+                    ["orthoWrites"] = hooks.OrthoWrites,
                     ["needsSceneView"] = plan.NeedsSceneView,
                     ["sceneViewOn"] = hooks.SceneViewOn,
                 },
@@ -846,7 +876,7 @@ internal sealed partial class BridgeTools
                 ["values"] = CameraValuesNode(values),
             } : null,
             ["touched"] = new JsonArray([.. Enum.GetValues<CameraFields>()
-                .Where(field => field is not (CameraFields.None or CameraFields.All) && (baseline.Touched & field) != 0)
+                .Where(field => field is not (CameraFields.None or CameraFields.Ortho or CameraFields.All) && (baseline.Touched & field) != 0)
                 .Select(field => (JsonNode)field.ToString())]),
             // The three candidates for the camera's update, against the active camera's vf 3 (open check 1).
             ["update"] = new JsonObject
@@ -925,6 +955,8 @@ internal sealed partial class BridgeTools
                 ["portrait"] = setup.Portrait,
                 ["orbit"] = OrbitNode(setup.Orbit),
                 ["tracking"] = TrackNode(setup.Track),
+                ["ortho"] = setup.Ortho,
+                ["orthoHeight"] = setup.Ortho ? Finite(setup.OrthoHeight) : null,
             } : null,
             ["view"] = saved is { View: var view } ? new JsonObject
             {
@@ -952,6 +984,9 @@ internal sealed partial class BridgeTools
         ["pan"] = Pair(values.Pan),
         ["roll"] = Finite(values.Roll),
         ["collide"] = Pair(values.Collide),
+        // The render camera's (P9.9).
+        ["isOrtho"] = values.IsOrtho,
+        ["orthoHeight"] = Finite(values.OrthoHeight),
     };
 
     private static JsonArray Pair(Vector2 value) => new(Finite(value.X), Finite(value.Y));

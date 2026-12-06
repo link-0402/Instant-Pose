@@ -217,7 +217,7 @@ internal sealed partial class PosingOverlay
         ImGuizmo.BeginFrame();
         ImGuizmo.SetDrawlist();
         ImGuizmo.SetRect(viewport.Pos.X, viewport.Pos.Y, viewport.Size.X, viewport.Size.Y);
-        ImGuizmo.SetOrthographic(false);
+        ImGuizmo.SetOrthographic(PoseGizmo.IsOrtho(projection));
         ImGuizmo.AllowAxisFlip(editor.AllowAxisFlip);
         ImGuizmo.Enable(free);
         var moved = snap is { } steps
