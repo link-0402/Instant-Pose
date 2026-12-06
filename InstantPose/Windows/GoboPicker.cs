@@ -44,7 +44,7 @@ internal sealed class GoboPicker(ITextureProvider textures, Action closeOnEscape
         }
         Ui.Tooltip(current == null
             ? enabled ? "No texture. Click to pick one." : "No texture."
-            : $"{catalog.Name(current)}\n{current}{(enabled ? "\nClick to pick another texture." : string.Empty)}");
+            : $"{catalog.Name(current)}\n{current}{(enabled ? "\nClick to pick another." : string.Empty)}");
         var style = ImGui.GetStyle();
         ImGui.SetNextWindowSizeConstraints(Vector2.Zero, new Vector2((option.X + style.ItemSpacing.X) * Columns + style.WindowPadding.X * 2 + style.ScrollbarSize,
             (option.Y + style.ItemSpacing.Y) * Rows + ImGui.GetFrameHeightWithSpacing() + style.WindowPadding.Y * 2));
@@ -69,7 +69,7 @@ internal sealed class GoboPicker(ITextureProvider textures, Action closeOnEscape
                 Ui.Tooltip($"{shown[i].Name}\n{shown[i].Path}");
             }
             if (shown.Length == 0)
-                Ui.Hint(existing.Length == 0 ? "None of the list's textures were found in the game." : "No texture matches the search.");
+                Ui.Hint(existing.Length == 0 ? "None of these textures are in the game files." : "No texture matches the search.");
             ImGui.EndPopup();
         }
         ImGui.SameLine();
@@ -79,7 +79,7 @@ internal sealed class GoboPicker(ITextureProvider textures, Action closeOnEscape
             if (ImGui.Button("Clear##gobo-clear") && enabled && current != null)
                 cleared = true;
         }
-        Ui.Tooltip("Takes the texture off the light.");
+        Ui.Tooltip("Remove the texture from the light.");
         ImGui.PopID();
         return (picked, cleared);
     }

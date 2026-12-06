@@ -151,7 +151,7 @@ internal sealed partial class PosingOverlay
             LightHovered = target.Label;
             // The game must not take the click as well.
             ImGui.SetNextFrameWantCaptureMouse(true);
-            ImGui.SetTooltip(target.Pick == picked ? target.Label : $"{target.Label}\nClick to edit it.");
+            ImGui.SetTooltip(target.Pick == picked ? target.Label : $"{target.Label}\nClick to edit.");
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 panel.Picked = target.Pick;
@@ -164,7 +164,7 @@ internal sealed partial class PosingOverlay
             var marker = markers[markerHover];
             LightHovered = $"marker 0x{marker.Light.Address:X}";
             ImGui.SetNextFrameWantCaptureMouse(true);
-            ImGui.SetTooltip($"Import world light\n{LightPanel.ShapeName(marker.Light.Values.LightShape)} light, {marker.Distance:0.0} m");
+            ImGui.SetTooltip($"{LightPanel.ShapeName(marker.Light.Values.LightShape)} world light, {marker.Distance:0.0} m\nClick to import.");
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 panel.Made(lights.Import(marker.Light.Address));

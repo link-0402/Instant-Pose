@@ -26,7 +26,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
         if (id is { } light)
         {
             if (session.Lights.Find(light) is not { } view)
-                return (null, $"There is no light {light}.");
+                return (null, "That light is gone.");
             read = session.Lights.Read(light);
             visible = !view.Hidden;
             gobo = view.Gobo;
@@ -37,10 +37,10 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
             visible = read?.Visible ?? false;
         }
         if (read is not { } now)
-            return (null, "The game no longer holds this light.");
+            return (null, "That light is gone.");
         var anchor = Anchor();
         var record = LightRecords.From(name.Trim(), now.Values, visible, anchor.Anchor, anchor.Spot, gobo);
-        return LightRecords.Problem(record) is { } why ? (null, $"The light can't be kept as a preset: {why}") : (record, null);
+        return LightRecords.Problem(record) is { } why ? (null, $"Couldn't save the light as a preset: {why}") : (record, null);
     }
 
     /// <summary>Saves the light as the preset <paramref name="name"/>, replacing one of that name, its position relative to the anchor now. The record, or why not.</summary>

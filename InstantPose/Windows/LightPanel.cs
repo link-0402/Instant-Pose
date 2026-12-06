@@ -15,12 +15,13 @@ namespace InstantPose.Windows;
 /// made, made by shape at the camera with Brio's values (<see cref="LightDefaults"/>), turned off and on by its visibility, cloned and deleted
 /// from its row; "Camera light 1" to 3 for each slot that holds a light Instant Pose can follow, cloned from its row (it has no on and off
 /// here). The editor is Ktisis's light window (<c>Interface/Windows/Editors/LightWindow.cs</c>, GPL-3.0) with Brio's light editor's fields and
-/// ranges (<c>UI/Controls/Editors/LightEditor.cs</c>, GPL-3.0): every <c>Render.Light</c> field by ClientStructs' names, grouped Light and
-/// Shadows, the flags as checkboxes by their names, the colour as plain HDR (Ktisis's, not Brio's <c>sqrt(colour / 6)</c>), only the fields
-/// the shape uses (<see cref="LightDefaults.Shown"/>), then the place and turn (degrees) with Move to camera (Brio's
-/// <c>LightLifetimeCapability.MoveToCamera</c>). Every value is the game's, read each frame; a change writes that one field through
-/// <see cref="LightList"/>, once per frame it changes, as the World tab's sections do. Each row's reset puts the field back to a new light's
-/// value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the camera lights go back as found.
+/// ranges (<c>UI/Controls/Editors/LightEditor.cs</c>, GPL-3.0): every <c>Render.Light</c> field, the colour as plain HDR (Ktisis's, not Brio's
+/// <c>sqrt(colour / 6)</c>), only the fields the shape uses (<see cref="LightDefaults.Shown"/>). Since U4 it reads top to bottom: the light's
+/// own fields and its texture, then the place and turn (degrees) with Move to camera (Brio's <c>LightLifetimeCapability.MoveToCamera</c>) and
+/// the bone link, then Shadows and Advanced (the flags no editor shows, effect unmeasured) folded. Every value is the game's, read each frame;
+/// a change writes that one field through <see cref="LightList"/>, once per frame it changes, as the World tab's sections do. Each row's reset
+/// puts the field back to a new light's value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the
+/// camera lights go back as found.
 /// Import world light (P6.6a, Ktisis's copy and hide, <c>Scene/Modules/Lights/LightModule.cs</c> <c>AddFromOverworld</c>, GPL-3.0, here from a
 /// list rather than its overlay markers): the zone's lights as a walk found them, on the button only, nearest the camera first, at most
 /// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes; each
@@ -41,8 +42,16 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
 
     internal static readonly uint[] Shapes = [(uint)LightShapeId.PointLight, (uint)LightShapeId.SpotLight, (uint)LightShapeId.FlatLight, (uint)LightShapeId.WorldLight];
     private static readonly string[] FalloffNames = ["Linear", "Quadratic", "Cubic"];
-    private static readonly CsLightFlags[] LightFlagsShown = [CsLightFlags.SpecularHighlights, CsLightFlags.TimeAdjusted];
-    private static readonly CsLightFlags[] ShadowFlagsShown = [CsLightFlags.DynamicShadows, CsLightFlags.CharacterShadows, CsLightFlags.ObjectShadows, CsLightFlags.SSAO_Omnishadows];
+    private static readonly CsLightFlags[] LightFlagsShown = [CsLightFlags.SpecularHighlights];
+    private static readonly CsLightFlags[] ShadowFlagsShown = [CsLightFlags.DynamicShadows, CsLightFlags.CharacterShadows, CsLightFlags.ObjectShadows];
+
+    // The flags neither Brio nor Ktisis shows: what they do isn't measured, so they sit folded under Advanced.
+    private static readonly CsLightFlags[] AdvancedFlagsShown = [CsLightFlags.TimeAdjusted, CsLightFlags.SSAO_Omnishadows];
+
+    private const string WorldHelp = "Import copies a world light into a light you can edit.\nThe original stays hidden until you delete the copy.\n"
+        + "The eye turns a world light off without a copy.\nLeaving GPose restores every world light.\n\n"
+        + "Ctrl+click a row to add it to the selection, Shift+click to select a range.\n"
+        + "Lights within 30 m of the camera show as triangles on screen: click one to import it.";
 
     /// <summary>A light in the list: one made (its id) or a camera light (its slot, 0 to 2).</summary>
     internal readonly record struct Pick(int? Id, int? Camera);
@@ -61,11 +70,10 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private LightValues live;
     private LightFields touched;
 
-    // The presets: the name typed for Save, the one being renamed and its new name, the one asked about before a delete.
+    // The presets: the name typed for Save, the one being renamed and its new name.
     private string presetName = string.Empty;
     private string? presetRenaming;
     private string presetRenameText = string.Empty;
-    private string? presetDeleting;
     private LightPresetActions? presets;
 
     /// <summary>The picked light (the Scene window's and the overlay's clicks set it); null for none.</summary>
@@ -76,15 +84,15 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     }
 
     /// <summary>
-    /// The picked light's editor, which the main window draws while a light is picked in the Scene window (U2), with the presets above it; the
-    /// list, Add and Delete all are the Scene window's Lights group. A pick that is gone is dropped: an empty state then.
+    /// The picked light's editor, which the main window draws while a light is picked in the Scene window (U2), with the presets above it (Load
+    /// needs no pick); the list, Add and Delete all are the Scene window's Lights group. A pick that is gone is dropped: an empty state then.
     /// </summary>
     /// <param name="editor">The posed actor's editor, whose actor and primary bone a light attaches to (<see cref="BoneLinkRow"/>).</param>
     public void Draw(PoseSession session, ActorRoster? roster, PoseEditor? editor = null)
     {
         if (!session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "Not in GPose", "Lights need GPose. The lights made here go when GPose ends; the camera lights go back as found.");
+            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "Not in GPose", "Enter GPose to add and edit lights.");
             return;
         }
         var lights = session.Lights;
@@ -98,7 +106,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         if (picked is { } now)
             DrawEditor(session, now, editor);
         else
-            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "No light picked", "Pick a light in the Scene window, or add one with the + on Lights.");
+            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "No light picked", "Pick a light in the Scene window, or add one with the + next to Lights.");
     }
 
     /// <summary>Whether the light is still in the list: one made by its id, a camera light while its slot holds a light.</summary>
@@ -129,7 +137,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     /// <summary>
     /// The presets (P6.7), as the Camera tab's: a name and Save (the picked light, every value, its place relative to the GPose target, else your
     /// GPose character; replacing a preset of that name), then a row per preset with Load (a new light at the same place relative to the
-    /// anchor now, picked), Rename and Delete (after a Yes). The file's problem, and a test's unsaved changes, show above.
+    /// anchor now, picked), Rename and Delete (confirmed). The file's problem, and a test's unsaved changes, show above.
     /// </summary>
     private void DrawPresets(PoseSession session, LightPresetActions actions)
     {
@@ -137,7 +145,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         if (!ImGui.CollapsingHeader($"Presets ({store.Presets.Count})###light-presets"))
             return;
         if (store.Unsaved)
-            Ui.Hint("A test's changes, not saved.");
+            Ui.Hint("Test changes, not saved.");
         if (store.Problem is { } stored)
             Ui.Banner("light-preset-store", Severity.Warning, stored);
         var lights = session.Lights;
@@ -146,10 +154,10 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
         var enter = ImGui.InputTextWithHint("##light-preset-name", "Preset name", ref presetName, LightPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
         ImGui.SameLine();
-        var refusal = source == null ? "Pick a light to save first." : LightPresetStore.NameProblem(presetName);
+        var refusal = source == null ? "Pick a light first." : LightPresetStore.NameProblem(presetName);
         var replaces = refusal == null && store.Find(presetName) != null;
         if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace##light-preset-save" : "Save##light-preset-save",
-                refusal ?? $"Saves {source} as {presetName.Trim()}{(replaces ? ", replacing the preset of that name" : "")}: every value, its place relative to the GPose target (else your GPose character), its turn as it is.",
+                refusal ?? $"{(replaces ? $"Replace the preset {presetName.Trim()} with {source}." : $"Save {source} as a preset.")}\nIts position is kept relative to the GPose target, or your character.",
                 enabled: refusal == null) || enter && refusal == null)
             problem = picked is { } chosen ? actions.Save(presetName, chosen.Id, chosen.Camera).Problem : null;
         var records = store.Presets;
@@ -157,20 +165,6 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         {
             Ui.Hint("No light presets yet.");
             return;
-        }
-        if (presetDeleting is { } doomed && store.Find(doomed) != null)
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Theme.Current.Palette.Warning, $"Delete the light preset {doomed}?");
-            ImGui.SameLine();
-            if (ImGui.Button("Yes##light-preset-delete"))
-            {
-                problem = store.Delete(doomed);
-                presetDeleting = null;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("No##light-preset-keep"))
-                presetDeleting = null;
         }
         if (!ImGui.BeginTable("light-presets", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
             return;
@@ -187,17 +181,17 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             Ui.Tooltip(record.Anchor switch
             {
                 CameraAnchor.Target => "Placed relative to the GPose target.",
-                CameraAnchor.You => "Placed relative to your GPose character.",
-                _ => "Placed in the world as it was saved.",
+                CameraAnchor.You => "Placed relative to your character.",
+                _ => "Placed where it was saved.",
             });
             ImGui.TableNextColumn();
-            if (Ui.IconButton("load", FontAwesomeIcon.FolderOpen, "Load it as a new light, placed relative to the GPose target (else your GPose character) as it was to its own."))
+            if (Ui.IconButton("load", FontAwesomeIcon.FolderOpen, "Load as a new light, placed relative to the GPose target or your character."))
             {
                 var (made, why, _) = actions.Load(record.Name);
                 Made((made, why));
             }
             ImGui.SameLine();
-            if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename it."))
+            if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename"))
             {
                 presetRenaming = record.Name;
                 presetRenameText = record.Name;
@@ -205,6 +199,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             }
             if (presetRenaming == record.Name && ImGui.BeginPopup("rename-light-preset"))
             {
+                closeOnEscape();
                 if (ImGui.IsWindowAppearing())
                     ImGui.SetKeyboardFocusHere();
                 ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
@@ -217,8 +212,10 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                 ImGui.EndPopup();
             }
             ImGui.SameLine();
-            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete it, after a Yes.", danger: true))
-                presetDeleting = record.Name;
+            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
+                ImGui.OpenPopup("delete-light-preset");
+            if (UiHelpers.ConfirmPopup("delete-light-preset", $"Delete the light preset {record.Name}?", "Delete", closeOnEscape))
+                problem = store.Delete(record.Name);
             ImGui.PopID();
         }
         ImGui.EndTable();
@@ -227,25 +224,26 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     /// <summary>The world lights the last walk found (the button walks), nearest first, each with its distance, state, an off and on switch and an Import button.</summary>
     private void DrawImport(LightList lights)
     {
-        Ui.SectionHeader("World lights");
         // The last walk is the list's: the exit and a zone change drop it, so the list shows only after a walk in this GPose session.
         var walked = lights.LastWalk != null;
-        if (Ui.IconTextButton(FontAwesomeIcon.Sync, walked ? "Refresh##light-walk" : "Find world lights##light-walk",
-                "Looks through the zone's objects for its lights, nearest the camera first."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Sync, walked ? "Refresh##light-walk" : "Find world lights##light-walk", "Search the zone for lights, nearest the camera first."))
         {
             problem = lights.WalkWorld().Problem;
             walked = lights.LastWalk != null;
         }
-        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again. The eye turns a light of the zone off without a copy; leaving GPose turns it back on. Click a row to select it, Ctrl+click to add or remove one, Shift+click for a run. The lights found within 30 m of the camera show as triangles on the screen: click one to import it.");
+        Ui.HelpTip(WorldHelp);
         if (!walked)
+        {
+            Ui.Hint("Find the zone's lights, then import one to edit a copy.");
             return;
+        }
         var found = lights.WorldLights;
         if (found.Count == 0)
         {
             Ui.Hint("No world lights found.");
             return;
         }
-        Ui.Hint(found.Count > LightList.WorldListCap ? $"{found.Count} found; the nearest {LightList.WorldListCap} shown." : $"{found.Count} found.");
+        Ui.Hint(found.Count > LightList.WorldListCap ? $"{found.Count} found, showing the nearest {LightList.WorldListCap}." : $"{found.Count} found.");
         var shown = found.Take(LightList.WorldListCap).Select(view => view.Address).ToArray();
         worldPicks.Prune(shown.Contains);
         DrawWorldSwitches(lights, found);
@@ -274,17 +272,19 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             var copy = lights.ImportedBy(view.Address);
             var off = lights.WorldOff.ContainsKey(view.Address);
             ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(copy != null ? $"hidden, as {copy.Label}" : off ? "off here" : view.Visible ? "on" : "off");
+            ImGui.TextUnformatted(copy != null ? $"imported ({copy.Label})" : off ? "turned off" : view.Visible ? "on" : "off");
             ImGui.TableNextColumn();
-            if (Ui.IconButton("switch", off || !view.Visible ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye,
-                    copy != null ? $"Hidden while its copy, {copy.Label}, lives."
-                    : off ? "Off here. Click to turn it back on."
-                    : view.Visible ? "On. Click to turn it off; leaving GPose turns it back on."
-                    : "Off in the zone itself; Instant Pose leaves it.",
-                    copy == null && (off || view.Visible)))
+            // Pressed while it shines; a click flips it (off here comes back on, on goes off), as the eye did.
+            var shining = copy == null && !off && view.Visible;
+            if (UiHelpers.IconToggle("switch", FontAwesomeIcon.Eye, ref shining,
+                    copy != null ? $"Hidden until you delete {copy.Label}."
+                    : off ? "Turned off. Click to turn it back on."
+                    : view.Visible ? "On. Click to turn it off until you leave GPose."
+                    : "Off in the zone itself.",
+                    copy == null && (off || view.Visible), ghost: true))
                 problem = lights.SetWorldOn(view.Address, off);
             ImGui.TableNextColumn();
-            if (Ui.IconButton("import", FontAwesomeIcon.FileImport, copy != null ? $"Imported already, as {copy.Label}." : "Import: a new light with every value of this one, which is hidden while the copy lives.",
+            if (Ui.IconButton("import", FontAwesomeIcon.FileImport, copy != null ? $"Already imported as {copy.Label}." : "Import as a light you can edit. The original stays hidden until you delete the copy.",
                     copy == null))
                 Made(lights.Import(view.Address));
             ImGui.PopID();
@@ -292,33 +292,32 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.EndTable();
     }
 
-    /// <summary>The selected rows' off and on, then every world light's: one fresh walk each (<see cref="LightList.SetWorldOnMany"/>).</summary>
+    /// <summary>The selected rows' off and on, then every world light's, a row each: one fresh walk each (<see cref="LightList.SetWorldOnMany"/>).</summary>
     private void DrawWorldSwitches(LightList lights, IReadOnlyList<WorldLightView> found)
     {
         var picks = worldPicks.Picked;
         var pickedOn = picks.Count(address => !lights.WorldOff.ContainsKey(address) && lights.ImportedBy(address) == null
             && found.Any(view => view.Address == address && view.Visible));
         var pickedOff = picks.Count(lights.WorldOff.ContainsKey);
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(picks.Count == 0 ? "Selected: none" : $"Selected: {picks.Count}");
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, $"Off ({pickedOn})##world-picked-off", "Turns the selected lights off, those that are on.", enabled: pickedOn > 0))
+        Ui.Label($"Selected ({picks.Count})");
+        if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, $"Turn off ({pickedOn})##world-picked-off", "Turn off the selected lights that are on.", enabled: pickedOn > 0))
             problem = lights.SetWorldOnMany(picks, false).Problem;
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"On ({pickedOff})##world-picked-on", "Turns the selected lights back on, those turned off here.", enabled: pickedOff > 0))
+        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"Turn on ({pickedOff})##world-picked-on", "Turn the selected lights back on.", enabled: pickedOff > 0))
             problem = lights.SetWorldOnMany(picks, true).Problem;
-        ImGui.SameLine();
-        ImGui.TextDisabled("|");
-        ImGui.SameLine();
         var anyOn = found.Any(view => view.Visible && !lights.WorldOff.ContainsKey(view.Address) && lights.ImportedBy(view.Address) == null);
-        if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, "All off##world-all-off", "Turns every light of the zone a fresh walk finds off, those that are on. Leaving GPose turns them back on.", enabled: anyOn))
+        Ui.Label("All lights");
+        if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, "Turn off##world-all-off", "Turn off every light in the zone. Leaving GPose turns them back on.", enabled: anyOn))
             problem = lights.SetWorldOnMany(null, false).Problem;
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"All on ({lights.WorldOff.Count})##world-all-on", "Turns every light turned off here back on.", enabled: lights.WorldOff.Count > 0))
+        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"Turn on ({lights.WorldOff.Count})##world-all-on", "Turn every light you turned off back on.", enabled: lights.WorldOff.Count > 0))
             problem = lights.SetWorldOnMany(null, true).Problem;
     }
 
-    /// <summary>The picked light's fields: Light, Shadows, then its place and turn, and for a light made its bone link.</summary>
+    /// <summary>
+    /// The picked light's fields: its own fields and texture, then the transform and for a light made its bone link, then Shadows and Advanced
+    /// folded. The folded headers sit outside the light's ID scope, so they stay open or shut as the pick changes.
+    /// </summary>
     private void DrawEditor(PoseSession session, Pick pick, PoseEditor? editor)
     {
         var lights = session.Lights;
@@ -326,82 +325,87 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         var camera = pick.Camera is { } index ? lights.CameraViews[index] : null;
         var read = pick.Id is { } light ? lights.Read(light) : lights.ReadCamera(pick.Camera!.Value);
         ImGui.Spacing();
-        var label = view?.Label ?? camera?.Label ?? string.Empty;
         if (read is not { } now)
         {
-            Ui.SectionHeader(label);
-            Ui.Hint("The game no longer holds this light.");
+            Ui.Hint("This light is gone.");
             return;
         }
         editing = pick;
         live = now.Values;
         touched = camera?.Touched ?? LightFields.None;
         var shape = live.LightShape;
-        Ui.SectionHeader(label, $"{ShapeName(shape)} light{(view?.Hidden == true ? ", off" : now.Visible ? string.Empty : ", not drawn")}");
+        var scope = pick.Id is { } key ? $"light-{key}" : $"camera-light-{pick.Camera}";
+        Ui.SectionHeader("Light", $"{ShapeName(shape)}{(view?.Hidden == true ? ", off" : now.Visible ? string.Empty : ", not shown")}");
         if (camera != null)
         {
-            if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Put it all back", "Puts every value changed here back as GPose had it.", enabled: touched != LightFields.None))
+            if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all##camera-light-reset", "Reset every value changed here to GPose's.", enabled: touched != LightFields.None))
                 problem = lights.RestoreCamera(camera.Index, LightFields.All);
-            Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu. Changes here go back when GPose ends, or with the resets.");
+            Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu. Changes reset when you leave GPose.");
         }
-        ImGui.PushID(pick.Id is { } key ? $"light-{key}" : $"camera-light-{pick.Camera}");
+        ImGui.PushID(scope);
         DrawLight(lights, shape);
         // A camera light is GPose's own: only a light made here takes a texture.
         if (pick.Id is { } own)
             DrawTexture(session, own, view?.Gobo, shape);
-        DrawShadows(lights);
         DrawPlace(lights, pick);
         // A camera light is GPose's own: only a light made here goes on a bone.
         if (pick.Id is { } made && BoneLinkRow.Draw(session, editor, BoneLinkTarget.Light(made)) is { } linkProblem)
             problem = linkProblem;
         ImGui.PopID();
+        if (ImGui.CollapsingHeader("Shadows###light-shadows"))
+        {
+            ImGui.PushID(scope);
+            DrawShadows(lights);
+            ImGui.PopID();
+        }
+        if (ImGui.CollapsingHeader("Advanced###light-advanced"))
+        {
+            ImGui.PushID(scope);
+            Ui.Hint("Effect unknown: these switches haven't been tested.");
+            Flags(lights, AdvancedFlagsShown);
+            ImGui.PopID();
+        }
     }
 
     private void DrawLight(LightList lights, uint shape)
     {
         var shown = LightDefaults.Shown(shape);
-        Ui.SectionHeader("Light");
-        Flags(lights, LightFlagsShown);
-        ImGui.SameLine();
-        if (Ui.IconButton("reset-flags", FontAwesomeIcon.Undo, ResetHelp("flags, the shadow ones too"), CanReset(LightFields.LightFlags)))
-            Reset(lights, LightFields.LightFlags);
-
-        if (PickRow("Shape", "LightShape. The light's shape: point (all round), spot (a cone), flat (an area) or world (one direction, like the sun).", LightFields.LightShape,
+        if (PickRow("Shape", "Point shines all round, spot in a cone, flat from an area, world in one direction like the sun.", LightFields.LightShape,
                 lights, () => Choice("##shape", ShapeName(shape) + (LightDefaults.Spawnable(shape) ? string.Empty : $" ({shape})"), Shapes.Select(ShapeName).ToArray(),
                     Array.IndexOf(Shapes, shape)) is { } index ? Shapes[index] : (uint?)null) is { } newShape)
             Write(lights, live with { LightShape = newShape }, LightFields.LightShape);
 
         var color = live.Color;
-        if (Row("Colour", "Color. The light's colour, plain HDR: a channel can go above 1 (a new light's is 20). Ctrl+click a box to type it.", LightFields.Color, lights,
+        if (Row("Colour", "Channels can go above 1 for a brighter light (a new light starts at 20).\nCtrl+click a box to type a value.", LightFields.Color, lights,
                 () => ImGui.ColorEdit3("##color", ref color, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr)))
             Write(lights, live with { Color = color }, LightFields.Color);
         var intensity = live.Intensity;
-        if (Row("Intensity", "Intensity. How bright the light is.", LightFields.Intensity, lights, () => ImGui.DragFloat("##intensity", ref intensity, .01f, 0, 100, "%.3f")))
+        if (Row("Intensity", null, LightFields.Intensity, lights, () => ImGui.DragFloat("##intensity", ref intensity, .01f, 0, 100, "%.3f")))
             Write(lights, live with { Intensity = intensity }, LightFields.Intensity);
 
         var falloffType = live.FalloffType;
-        if (PickRow("Falloff type", "FalloffType. How the light fades with distance.", LightFields.FalloffType, lights,
+        if (PickRow("Falloff type", "The curve the light fades along with distance.", LightFields.FalloffType, lights,
                 () => Choice("##falloff-type", falloffType < FalloffNames.Length ? FalloffNames[falloffType] : $"Type {falloffType}", FalloffNames, (int)Math.Min(falloffType, int.MaxValue)) is { } type ? (uint)type : (uint?)null) is { } newType)
             Write(lights, live with { FalloffType = newType }, LightFields.FalloffType);
         var falloff = live.FalloffFactor;
-        if (Row("Falloff", "FalloffFactor. How strongly the light fades with distance.", LightFields.FalloffFactor, lights, () => ImGui.DragFloat("##falloff", ref falloff, .01f, 0, 1000, "%.3f")))
+        if (Row("Falloff", "How quickly the light fades with distance.", LightFields.FalloffFactor, lights, () => ImGui.DragFloat("##falloff", ref falloff, .01f, 0, 1000, "%.3f")))
             Write(lights, live with { FalloffFactor = falloff }, LightFields.FalloffFactor);
         if ((shown & LightFields.Range) != 0)
         {
             var range = live.Range;
-            if (Row("Range", "Range. How far the light reaches, in metres.", LightFields.Range, lights, () => ImGui.DragFloat("##range", ref range, .1f, 0, 999, "%.2f")))
+            if (Row("Range", null, LightFields.Range, lights, () => ImGui.DragFloat("##range", ref range, .1f, 0, 999, "%.2f m")))
                 Write(lights, live with { Range = range }, LightFields.Range);
         }
         if ((shown & LightFields.SpotLightAngleDegrees) != 0)
         {
             var angle = live.SpotLightAngleDegrees;
-            if (Row("Spot angle", "SpotLightAngleDegrees. The spot's cone, in degrees.", LightFields.SpotLightAngleDegrees, lights, () => ImGui.SliderFloat("##spot-angle", ref angle, 0, 180, "%.1f°")))
+            if (Row("Spot angle", "How wide the cone is.", LightFields.SpotLightAngleDegrees, lights, () => ImGui.SliderFloat("##spot-angle", ref angle, 0, 180, "%.1f°")))
                 Write(lights, live with { SpotLightAngleDegrees = angle }, LightFields.SpotLightAngleDegrees);
         }
         if ((shown & LightFields.AngularFalloffDegrees) != 0)
         {
             var angular = live.AngularFalloffDegrees;
-            if (Row("Spot falloff", "AngularFalloffDegrees. How softly the spot's edge fades, in degrees.", LightFields.AngularFalloffDegrees, lights,
+            if (Row("Edge softness", "How gradually the cone's edge fades.", LightFields.AngularFalloffDegrees, lights,
                     () => ImGui.SliderFloat("##angular-falloff", ref angular, 0, 180, "%.1f°")))
                 Write(lights, live with { AngularFalloffDegrees = angular }, LightFields.AngularFalloffDegrees);
         }
@@ -409,10 +413,16 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         {
             // Brio's and Ktisis's editors both take this field as radians (ImGui's angle slider), whatever its ClientStructs name says.
             var skew = live.FlatLightSkewAngleDegrees;
-            if (Row("Skew", "FlatLightSkewAngleDegrees. Tilts the flat light's area about its two sides, shown in degrees (stored as Brio and Ktisis store it).",
+            if (Row("Skew", "Tilts the light's area along its two sides.",
                     LightFields.FlatLightSkewAngleDegrees, lights, () => SkewSliders(ref skew)))
                 Write(lights, live with { FlatLightSkewAngleDegrees = skew }, LightFields.FlatLightSkewAngleDegrees);
         }
+
+        // One reset for every flag: the shadow and advanced ones share the field.
+        Flags(lights, LightFlagsShown);
+        ImGui.SameLine();
+        if (Ui.IconButton("reset-flags", FontAwesomeIcon.Undo, ResetHelp("every switch, including Shadows and Advanced,"), CanReset(LightFields.LightFlags)))
+            Reset(lights, LightFields.LightFlags);
     }
 
     /// <summary>A light made's texture: the picker and Clear, enabled for a spot or flat light, then whether the game has loaded it.</summary>
@@ -420,7 +430,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     {
         var lights = session.Lights;
         var takes = GoboPaths.Takes(shape);
-        Ui.Label("Texture", "A texture the light shines through, like a slide in a projector (Ktisis's gobos, from housing items). Spot and flat lights only.");
+        Ui.Label("Texture", "An image the light shines through, like a projector slide. Spot and flat lights only.");
         var (picked, cleared) = gobos.Draw("gobo", gobo, takes, session.GoboSheet, session.GameFileExists);
         if (picked != null)
             problem = lights.SetGobo(id, picked);
@@ -437,10 +447,10 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         switch ((LightTextureState)read.State)
         {
             case LightTextureState.Loading:
-                Ui.Hint($"{name}: loading.");
+                Ui.Hint($"{name}: loading…");
                 break;
             case LightTextureState.Failed:
-                ImGui.TextColored(Theme.Current.Palette.Warning, $"{name}: the game couldn't load it.");
+                ImGui.TextColored(Theme.Current.Palette.Warning, $"Couldn't load {name}.");
                 break;
             case LightTextureState.Loaded:
                 Ui.Hint(name);
@@ -453,24 +463,23 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
 
     private void DrawShadows(LightList lights)
     {
-        Ui.SectionHeader("Shadows");
         Flags(lights, ShadowFlagsShown);
         var characterRange = live.CharacterShadowRange;
-        if (Row("Shadow range", "CharacterShadowRange. How far from the light characters cast shadows.", LightFields.CharacterShadowRange, lights,
+        if (Row("Shadow range", "How far from the light characters still cast shadows.", LightFields.CharacterShadowRange, lights,
                 () => ImGui.DragFloat("##character-shadow-range", ref characterRange, .1f, .001f, 1000, "%.2f")))
             Write(lights, live with { CharacterShadowRange = characterRange }, LightFields.CharacterShadowRange);
         var near = live.ShadowPlaneNear;
-        if (Row("Shadow near", "ShadowPlaneNear. Where the light's shadows begin.", LightFields.ShadowPlaneNear, lights, () => ImGui.DragFloat("##shadow-near", ref near, .01f, .001f, 1000, "%.3f")))
+        if (Row("Shadow near", "Distance from the light where shadows start.", LightFields.ShadowPlaneNear, lights, () => ImGui.DragFloat("##shadow-near", ref near, .01f, .001f, 1000, "%.3f")))
             Write(lights, live with { ShadowPlaneNear = near }, LightFields.ShadowPlaneNear);
         var far = live.ShadowPlaneFar;
-        if (Row("Shadow far", "ShadowPlaneFar. Where the light's shadows end.", LightFields.ShadowPlaneFar, lights, () => ImGui.DragFloat("##shadow-far", ref far, .01f, .001f, 1000, "%.3f")))
+        if (Row("Shadow far", "Distance from the light where shadows stop.", LightFields.ShadowPlaneFar, lights, () => ImGui.DragFloat("##shadow-far", ref far, .01f, .001f, 1000, "%.3f")))
             Write(lights, live with { ShadowPlaneFar = far }, LightFields.ShadowPlaneFar);
     }
 
     /// <summary>The place and turn (degrees in the world), held while a field is taken; Move to camera for a light made.</summary>
     private void DrawPlace(LightList lights, Pick pick)
     {
-        Ui.SectionHeader("Place");
+        Ui.SectionHeader("Transform");
         if (!placeHeld || placeFor != pick)
         {
             placeFor = pick;
@@ -478,14 +487,14 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             euler = BoneOffset.ToEuler(live.Rotation);
         }
         var taken = false;
-        if (Row("Position", "Position (the scene light's). Where the light is in the world.", LightFields.Position, lights, () =>
+        if (Row("Position", null, LightFields.Position, lights, () =>
             {
                 var changed = ImGui.DragFloat3("##position", ref position, .01f, 0, 0, "%.3f");
                 taken |= ImGui.IsItemActive();
                 return changed;
             }))
             Write(lights, live with { Position = position }, LightFields.Position);
-        if (Row("Rotation", "Rotation (the scene light's), shown as degrees about X, Y and Z in the world. A spot or flat light shines along its own +Z (Brio's axis; p6-map open check 9).", LightFields.Rotation, lights, () =>
+        if (Row("Rotation", "Degrees about the world's X, Y and Z. Spot and flat lights shine along their own +Z.", LightFields.Rotation, lights, () =>
             {
                 var changed = ImGui.DragFloat3("##rotation", ref euler, .5f, 0, 0, "%.1f°");
                 taken |= ImGui.IsItemActive();
@@ -493,11 +502,11 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             }))
             Write(lights, live with { Rotation = BoneOffset.FromEuler(euler) }, LightFields.Rotation);
         placeHeld = taken;
-        if (pick.Id is { } id && Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Puts it where the camera is, looking where the camera looks, as a new light is made."))
+        if (pick.Id is { } id && Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Put the light at the camera, facing where the camera looks."))
             problem = lights.MoveToCamera(id);
     }
 
-    /// <summary>The flags as checkboxes by ClientStructs' names, two to a line; a click flips that bit alone.</summary>
+    /// <summary>The flags as checkboxes by readable names, two to a line; a click flips that bit alone.</summary>
     private void Flags(LightList lights, CsLightFlags[] flags)
     {
         for (var i = 0; i < flags.Length; i++)
@@ -506,30 +515,33 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                 ImGui.SameLine();
             var bit = (uint)flags[i];
             var on = (live.LightFlags & bit) != 0;
-            if (ImGui.Checkbox($"{flags[i]}##flag-{bit}", ref on))
+            if (ImGui.Checkbox($"{FlagName(flags[i])}##flag-{bit}", ref on))
                 Write(lights, live with { LightFlags = on ? live.LightFlags | bit : live.LightFlags & ~bit }, LightFields.LightFlags);
-            Ui.Tooltip(FlagHelp(flags[i]));
+            if (FlagHelp(flags[i]) is { } help)
+                Ui.Tooltip(help);
         }
     }
 
     /// <summary>A labelled row: the widget, then its reset button, enabled while the field differs from what the reset gives. The widget's new value, or null.</summary>
-    private T? PickRow<T>(string label, string help, LightFields field, LightList lights, Func<T?> widget) where T : struct
+    private T? PickRow<T>(string label, string? help, LightFields field, LightList lights, Func<T?> widget) where T : struct
     {
         Ui.Label(label, help);
         ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X));
         var value = widget();
         ImGui.SameLine();
-        if (Ui.IconButton($"reset-{field}", FontAwesomeIcon.Undo, ResetHelp(label), CanReset(field)))
+        if (Ui.IconButton($"reset-{field}", FontAwesomeIcon.Undo, ResetHelp(), CanReset(field)))
             Reset(lights, field);
         return value;
     }
 
-    private bool Row(string label, string help, LightFields field, LightList lights, Func<bool> widget) =>
+    private bool Row(string label, string? help, LightFields field, LightList lights, Func<bool> widget) =>
         PickRow<bool>(label, help, field, lights, () => widget() ? true : null) == true;
 
-    private string ResetHelp(string what) => editing.Camera != null
-        ? $"Put the {what} back as GPose had it."
-        : LightDefaults.Resettable(live.LightShape) == LightFields.None ? "Nothing to reset." : $"Put the {what} back to a new {ShapeName(live.LightShape).ToLowerInvariant()} light's.";
+    /// <summary>The reset button's tooltip: the field (or <paramref name="what"/>) back to GPose's value for a camera light, else a new light's of its shape.</summary>
+    private string ResetHelp(string what = "") => editing.Camera != null
+        ? $"Reset {what}{(what.Length == 0 ? string.Empty : " ")}to GPose's value."
+        : LightDefaults.Resettable(live.LightShape) == LightFields.None ? "Nothing to reset."
+        : $"Reset {what}{(what.Length == 0 ? string.Empty : " ")}to a new {ShapeName(live.LightShape).ToLowerInvariant()} light's value.";
 
     /// <summary>A light made: the field has a new value for its shape and differs from it. A camera light: the field was changed here.</summary>
     private bool CanReset(LightFields field)
@@ -586,12 +598,22 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         _ => Enum.IsDefined((LightShapeId)shape) ? ((LightShapeId)shape).ToString() : $"Shape {shape}",
     };
 
-    private static string FlagHelp(CsLightFlags flag) => flag switch
+    /// <summary>A flag's checkbox text. Only the shown text: the enum and its bits are the game's.</summary>
+    private static string FlagName(CsLightFlags flag) => flag switch
     {
-        CsLightFlags.SpecularHighlights => "Shiny highlights on surfaces the light hits (Brio's Reflection).",
-        CsLightFlags.DynamicShadows => "Shadows that follow what moves (Brio's Dynamic).",
-        CsLightFlags.CharacterShadows => "Characters cast shadows from this light.",
-        CsLightFlags.ObjectShadows => "Objects cast shadows from this light.",
-        _ => "ClientStructs' name; neither Brio nor Ktisis shows it, so what it does isn't measured yet.",
+        CsLightFlags.SpecularHighlights => "Reflections",
+        CsLightFlags.DynamicShadows => "Dynamic shadows",
+        CsLightFlags.CharacterShadows => "Character shadows",
+        CsLightFlags.ObjectShadows => "Object shadows",
+        CsLightFlags.TimeAdjusted => "Time adjusted",
+        CsLightFlags.SSAO_Omnishadows => "SSAO omni-shadows",
+        _ => flag.ToString(),
+    };
+
+    private static string? FlagHelp(CsLightFlags flag) => flag switch
+    {
+        CsLightFlags.SpecularHighlights => "Shiny highlights on surfaces the light hits.",
+        CsLightFlags.DynamicShadows => "Shadows that follow moving things.",
+        _ => null,
     };
 }
