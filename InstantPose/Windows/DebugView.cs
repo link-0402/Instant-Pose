@@ -8,7 +8,7 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The posing window's Debug tab, the debug view of the posing core from P0: GPose state, every hook and what its detour
+/// The Settings window's Debug tab, the debug view of the posing core from P0: GPose state, every hook and what its detour
 /// saw, the tracked actors, the selected actor's skeletons and partials, and a camera check that marks its root bone on
 /// the screen. It draws only the session's managed snapshots, apart from reading the camera.
 /// </summary>
@@ -50,8 +50,8 @@ internal sealed class DebugView
         var on = session.GPose.IsGPosing;
         Ui.StatusDot("GPose", on ? p.Success : p.Muted, on ? "on" : "off");
         Ui.LabeledValue("Last change", session.GPose.LastChange);
-        Ui.LabeledValue("Tracked range", GPoseIndices.RangeText, "Brio tracks 201 to 439; Ktisis and the vault put the GPose copies at 201 to 242.");
-        Ui.LabeledValue("Indices seen", session.Tracker.SeenIndicesText, "Every index that has held a tracked actor since the plugin loaded.");
+        Ui.LabeledValue("Tracked range", GPoseIndices.RangeText, "The object indices searched for GPose actors.");
+        Ui.LabeledValue("Indices seen", session.Tracker.SeenIndicesText, "Every index that has held a tracked actor since loading.");
     }
 
     private void DrawHooks(PoseSession session)
@@ -77,7 +77,7 @@ internal sealed class DebugView
                 + $", {counts.ExtraCreates} further creates, {counts.OffThread} off-thread calls"
                 + (counts.Last is { } last ? $"; last: actor {last.ObjectIndex}, {ActorLook.Describe(last.Written)}{(last.HeadYielded ? ", head yielded" : string.Empty)}" : string.Empty);
         }
-        Ui.LabeledValue("Redraw overrides", overridesText, "The override table's actors and what the create hook replayed into their redraws (P7.2).");
+        Ui.LabeledValue("Redraw overrides", overridesText, "Actors with look overrides, and what was replayed into their redraws.");
     }
 
     /// <summary>The physics freeze and the edit store with what the writer did last frame.</summary>
@@ -249,7 +249,7 @@ internal sealed class DebugView
             Ui.LabeledValue("Camera at", $"{eye.X:F2}, {eye.Y:F2}, {eye.Z:F2}");
         if (!actor.RootValid)
         {
-            Ui.Hint("The root bone can't be read this frame.");
+            Ui.Hint("Can't read the root bone this frame.");
             return;
         }
         var world = RootCheck.World(actor);
@@ -260,7 +260,7 @@ internal sealed class DebugView
             Ui.Hint("The root is behind the camera.");
             return;
         }
-        Ui.LabeledValue("Root on screen", $"{screen.X:F0}, {screen.Y:F0}", "A ring marks it on the game screen; it should sit at the actor's feet.");
+        Ui.LabeledValue("Root on screen", $"{screen.X:F0}, {screen.Y:F0}", "A ring marks it in the game. It should sit at the actor's feet.");
         var scale = Theme.Current.Metrics.Scale;
         ImGui.GetForegroundDrawList().AddCircle(screen, 9 * scale, ImGui.GetColorU32(p.Accent), 0, 2 * scale);
     }
