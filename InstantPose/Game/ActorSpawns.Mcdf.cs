@@ -18,7 +18,7 @@ internal interface ISpawnTemporaryCollections
     AssignOutcome DeleteTemporary(Guid collection);
 }
 
-/// <summary>The MCDF file on our spawn: the file's name, its temporary collection and the folder its files were extracted into.</summary>
+/// <summary>The MCDF file on our spawn: the file's full path (its name when the load had none), its temporary collection and the folder its files were extracted into.</summary>
 internal sealed record McdfOnSpawn(string Source, Guid Collection, string Folder);
 
 internal sealed partial class ActorSpawns
@@ -60,7 +60,8 @@ internal sealed partial class ActorSpawns
             return (false, $"Penumbra couldn't make a temporary collection ({DescribeTemporary(created)}).");
         }
         // Kept from here: a failure below, a delete or an exit removes it by its id.
-        spawn.Mcdf = new McdfOnSpawn(load.Source, collection, load.Folder);
+        // The full path, so a scene capture can find the file and size it.
+        spawn.Mcdf = new McdfOnSpawn(load.FullPath ?? load.Source, collection, load.Folder);
         if (load.Redirects.Count > 0 &&
             temporaries.AddTemporaryMod(collection, McdfFilesTag, load.Redirects, string.Empty, McdfPriority) is { Status: not AssignStatus.Applied } filed)
             return Abandon(spawn, $"Penumbra refused the file's files ({DescribeTemporary(filed)}).");

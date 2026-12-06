@@ -26,10 +26,10 @@ internal sealed record McdfHeader(string Description, string Glamourer, string? 
 }
 
 /// <summary>
-/// An MCDF read and extracted: the file's name, its header, the folder its files went into (under <see cref="McdfFolders"/>), and Penumbra's
-/// redirects, each game path to an extracted file or, for a swap, to another game path.
+/// An MCDF read and extracted: the file's name, its header, the folder its files went into (under <see cref="McdfFolders"/>), Penumbra's
+/// redirects, each game path to an extracted file or, for a swap, to another game path, and the file's full path (null when not read from disk).
 /// </summary>
-internal sealed record McdfLoad(string Source, McdfHeader Header, string Folder, IReadOnlyDictionary<string, string> Redirects);
+internal sealed record McdfLoad(string Source, McdfHeader Header, string Folder, IReadOnlyDictionary<string, string> Redirects, string? FullPath = null);
 
 /// <summary>
 /// Mare's character data file (MCDF, by rootdarkarchon, MIT; see THIRD-PARTY-NOTICES.md), as Brio's <c>Services/MCDF/API/Data/MareCharaFileHeader.cs</c>
@@ -432,7 +432,7 @@ internal static class McdfFiles
             folder = folders.Create();
             problem = Extract(data, header, folder, token, out var redirects);
             if (problem == null)
-                return new McdfLoad(Path.GetFileName(path), header, folder, redirects);
+                return new McdfLoad(Path.GetFileName(path), header, folder, redirects, Path.GetFullPath(path));
         }
         catch (OperationCanceledException)
         {

@@ -149,7 +149,7 @@ internal sealed partial class AppearancePanel
                     problem = mcdf.Spawn(paths[0]);
             }, 1, mcdf.Folder, false);
         if (ours?.Mcdf is { } on)
-            Ui.Hint($"This spawn wears {on.Source}.");
+            Ui.Hint($"This spawn wears {Path.GetFileName(on.Source)}.");
         foreach (var entry in session.Mcdf.Pending)
             Ui.Hint($"Spawn {entry.Actor.ObjectIndex}: {entry.Load.Source} waits for it to be drawn...");
         if (mcdf.Status != null)

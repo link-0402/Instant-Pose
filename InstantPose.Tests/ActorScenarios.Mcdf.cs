@@ -122,6 +122,9 @@ internal static partial class ActorScenarios
         Settle(spawns);
         Assertions.Check(game.Calls.Count(call => call == "clear offset 202") == cleared + 1 && spawns.Views[0].Settled, "mcdf: then the offset is cleared again");
         Assertions.Check(!temporaries.Calls.Any(call => call.StartsWith("temp delete", StringComparison.Ordinal)), "mcdf: the collection is kept while the spawn lives");
+        var full = Path.Combine(Path.GetTempPath(), "look.mcdf");
+        spawns.ApplyMcdf(202, McdfLoadOf() with { FullPath = full });
+        Assertions.Check(spawns.Views[0].Mcdf?.Source == full, "mcdf: a file read from disk is kept by its full path, so a scene capture can size it");
         McdfCleanUp();
     }
 
