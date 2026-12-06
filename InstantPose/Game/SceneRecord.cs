@@ -94,11 +94,11 @@ internal static class SceneRecords
     public static string? Problem(SceneRecord scene)
     {
         if (!scene.Origin.IsValid || MathF.Abs(scene.Origin.Yaw) > MathF.PI)
-            return "Its origin isn't finite, or its yaw isn't -pi to pi.";
+            return "Its origin has an invalid position or rotation.";
         if (scene.Actors.Count > MaxActors)
             return $"It has more than {MaxActors} actors.";
         if (scene.Actors.Count(actor => actor.You) > 1)
-            return "It has more than one You.";
+            return "It has more than one entry for your character.";
         if (scene.Props.Count > PropSpawns.MaxProps)
             return $"It has more than {PropSpawns.MaxProps} props.";
         for (var i = 0; i < scene.Actors.Count; i++)
@@ -119,7 +119,7 @@ internal static class SceneRecords
         if (scene.Environment is { } environment && EnvironmentRecords.Problem(environment) is { } world)
             return $"Environment: {world}";
         if (scene.Image is { } image && ImageProblem(image) is { } picture)
-            return $"Image: {picture}";
+            return $"Thumbnail: {picture}";
         return IdProblem(scene) ?? FolderProblem(scene);
     }
 
@@ -131,15 +131,15 @@ internal static class SceneRecords
         if (actor.Name.Trim().Length > ActorNames.MaxLength)
             return $"Its name is longer than {ActorNames.MaxLength} characters.";
         if (!CameraMaths.Finite(actor.Spot) || !float.IsFinite(actor.Yaw) || MathF.Abs(actor.Yaw) > MathF.PI)
-            return "Its spot isn't finite, or its yaw isn't -pi to pi.";
+            return "It has an invalid position or rotation.";
         if (actor.Model is { } model && (!model.Original.IsValid || !model.Value.IsValid))
-            return "Its model transform isn't finite, has no turn or is scaled to nothing.";
+            return "Its model transform is invalid or scaled to zero.";
         if (actor.Pose is { } pose && PoseProblem(pose) is { } bones)
             return bones;
         if (actor.Look is { } look && LookProblem(look) is { } drawn)
             return drawn;
         if (actor.You && (actor.Companion != null || actor.Links != null))
-            return "You has a companion or plugin links: those are kept for spawns only.";
+            return "Your character has a companion or plugin links, which only spawned actors keep.";
         if (actor.Companion is { } companion && (companion.Kind is not (CompanionKind.Companion or CompanionKind.Mount or CompanionKind.Ornament) || companion.Id == 0))
             return "Its companion isn't a minion, mount or ornament with an id.";
         if (actor.Expressions is { } expressions && ExpressionWeights.Problem(expressions) is { } weights)
@@ -161,11 +161,11 @@ internal static class SceneRecords
         }
         catch (InvalidDataException e)
         {
-            return $"Its pose can't be written: {e.Message}";
+            return $"Couldn't save its pose: {e.Message}";
         }
     }
 
-    private const string PoseBoneSkipped = "Its pose has a bone that isn't finite or is more than 1000 m out.";
+    private const string PoseBoneSkipped = "Its pose has an invalid bone, or one more than 1000 m away.";
 
     private static readonly string[] PoseSlots = ["Bones", "MainHand", "OffHand", "Prop", "Ornament"];
 
@@ -180,7 +180,7 @@ internal static class SceneRecords
         }
         catch (ArgumentException)
         {
-            return "Its look holds a number that isn't finite.";
+            return "Its look has an invalid number.";
         }
     }
 
@@ -190,24 +190,24 @@ internal static class SceneRecords
             if (link != null && (link.Id == Guid.Empty || string.IsNullOrWhiteSpace(link.Name) || link.Name.Length > MaxText))
                 return $"Its {what} has no id, no name or a name longer than {MaxText} characters.";
         if (links.Glamourer != null && !IsBase64(links.Glamourer))
-            return "Its Glamourer state isn't base64.";
+            return "Its Glamourer state is damaged.";
         if (links.Mcdf is not { } mcdf)
             return null;
         if (string.IsNullOrWhiteSpace(mcdf.Name) || mcdf.Name != Path.GetFileName(mcdf.Name) || mcdf.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            return "Its MCDF isn't a file name alone: a scene keeps no paths.";
+            return "Its MCDF must be a file name without a folder.";
         if (!mcdf.Name.EndsWith(McdfFiles.Extension, StringComparison.OrdinalIgnoreCase))
             return $"Its MCDF's name doesn't end in {McdfFiles.Extension}.";
         if (mcdf.Size is <= 0 or > McdfFiles.MaxSourceBytes)
-            return $"Its MCDF's size {mcdf.Size} isn't 1 to {McdfFiles.MaxSourceBytes} bytes.";
+            return $"Its MCDF's size ({mcdf.Size} bytes) must be 1 to {McdfFiles.MaxSourceBytes} bytes.";
         return null;
     }
 
     internal static string? LightProblem(LightRecord light) =>
-        light.Anchor != CameraAnchor.None ? "It has an anchor: a scene places its lights by its own origin." : LightRecords.Problem(light);
+        light.Anchor != CameraAnchor.None ? "It's anchored to an actor; scene lights use the scene's origin instead." : LightRecords.Problem(light);
 
     /// <summary>Why a light's or prop's bone link can't be kept in a scene: it names an actor that isn't the scene's. Null for none.</summary>
     private static string? LinkProblem(BoneLinkRecord? link, HashSet<Guid> actors) =>
-        link != null && !actors.Contains(link.Actor) ? "It is attached to a bone of an actor that isn't in the scene." : null;
+        link != null && !actors.Contains(link.Actor) ? "It's attached to an actor that isn't in the scene." : null;
 
     /// <summary>Why the camera can't be kept in a scene, or null; its orbit is checked against <paramref name="actors"/> when given.</summary>
     internal static string? CameraProblem(SceneCameraEntry camera, HashSet<Guid>? actors)
@@ -218,36 +218,36 @@ internal static class SceneRecords
         if (string.IsNullOrWhiteSpace(record.Name))
             return "It has no name.";
         if (record.Anchor != CameraAnchor.None)
-            return "It has an anchor: a scene places its cameras by its own origin.";
+            return "It's anchored to an actor; scene cameras use the scene's origin instead.";
         if (record.Orbit != null)
-            return "It orbits an actor by name: a scene keeps the orbit by the actor's id.";
+            return "It orbits an actor by name; scene cameras need the actor's id.";
         if (!record.View.Finite || !CameraMaths.Finite(record.Setup.Offset) || record.Setup.Fixed is { } at && !CameraMaths.Finite(at) ||
             record.Setup.Ortho && !float.IsFinite(record.Setup.OrthoHeight))
-            return "Its view or setup isn't finite.";
+            return "Its view or settings are invalid.";
         if (record.Kind == CameraKind.Free && (record.Free is not { } free || !FreeCameraMotion.Finite(free.Pose) || !float.IsFinite(free.Speed)))
-            return "It is a free camera without a finite free part.";
+            return "Its free camera settings are missing or invalid.";
         if (camera.Orbit is { } orbit && (record.Kind != CameraKind.Game || orbit == Guid.Empty || actors != null && !actors.Contains(orbit)))
-            return "Its orbit target isn't an actor of the scene, or it is a free camera.";
+            return "It orbits an actor that isn't in the scene, or it's a free camera.";
         if (record.Track is { Actor: not null })
-            return "It tracks an actor's bones by name: a scene keeps them by the actor's id.";
+            return "It tracks bones by actor name; scene cameras need the actor's id.";
         if ((camera.Track == null) != (record.Track == null))
-            return "Its tracked bones and their actor don't come together.";
+            return "It has tracked bones without their actor, or an actor without bones.";
         if (camera.Track is { } tracked && (record.Kind != CameraKind.Game || tracked == Guid.Empty || actors != null && !actors.Contains(tracked)))
-            return "Its tracked bones' actor isn't an actor of the scene, or it is a free camera.";
+            return "It tracks bones of an actor that isn't in the scene, or it's a free camera.";
         return null;
     }
 
     private static string? ImageProblem(string image)
     {
         if (image.Length > (PoseFiles.MaximumImageBytes + 2) / 3 * 4)
-            return $"The picture is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
+            return $"The thumbnail is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
         try
         {
             return PoseFiles.ImageProblem(Convert.FromBase64String(image));
         }
         catch (FormatException)
         {
-            return "The picture isn't base64.";
+            return "The thumbnail is damaged.";
         }
     }
 
@@ -277,22 +277,22 @@ internal static class SceneRecords
         foreach (var folder in scene.Folders)
         {
             if (string.IsNullOrWhiteSpace(folder.Name) || folder.Name.Trim().Length > MaxText)
-                return $"Folder {folder.Id} has no name or one longer than {MaxText} characters.";
+                return $"Folder {folder.Id} has no name, or one longer than {MaxText} characters.";
             if (folder.Parent is { } parent)
             {
                 if (parent == folder.Id || !folders.TryGetValue(parent, out var above))
-                    return $"Folder '{folder.Name}' has a parent that isn't another folder of the scene.";
+                    return $"Folder '{folder.Name}' has a parent that isn't a folder in the scene.";
                 if (!above.Children.Contains(folder.Id))
-                    return $"Folder '{folder.Name}' isn't among its parent's children.";
+                    return $"Folder '{folder.Name}' is missing from its parent's children.";
             }
             foreach (var child in folder.Children)
             {
                 if (!items.Contains(child) && !folders.ContainsKey(child))
                     return $"Folder '{folder.Name}' lists {child}, which isn't in the scene.";
                 if (!listed.Add(child))
-                    return $"{child} is listed twice, in one folder or two.";
+                    return $"{child} is listed more than once.";
                 if (folders.TryGetValue(child, out var below) && below.Parent != folder.Id)
-                    return $"Folder '{folder.Name}' lists folder '{below.Name}', whose parent is another.";
+                    return $"Folder '{folder.Name}' lists folder '{below.Name}', which has a different parent.";
             }
         }
         foreach (var folder in scene.Folders)
@@ -300,7 +300,7 @@ internal static class SceneRecords
             var steps = 0;
             for (var at = folder.Parent; at is { } up; at = folders[up].Parent)
                 if (++steps > folders.Count)
-                    return $"Folder '{folder.Name}' is inside itself: its parents go round in a cycle.";
+                    return $"Folder '{folder.Name}' is inside itself.";
         }
         return null;
     }
@@ -460,10 +460,10 @@ internal static class SceneRecords
     private static SceneRead Parse(JsonObject root)
     {
         if (CameraRecords.Required(root, "TypeName").GetValue<string>() != TypeName)
-            return Refused("it isn't an Instant Pose scene");
+            return Refused("it isn't a scene file");
         var version = CameraRecords.Required(root, "Version").GetValue<int>();
         if (version != Version)
-            return Refused(version > Version ? $"it is version {version}, from a newer Instant Pose" : $"its version {version} isn't one this reads");
+            return Refused(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported");
         var saved = CameraRecords.Required(root, "Saved").GetValue<DateTimeOffset>().UtcDateTime;
         var territory = (uint)Whole(root, "Territory", 0, uint.MaxValue);
         var map = (uint)Whole(root, "Map", 0, uint.MaxValue);
@@ -478,11 +478,11 @@ internal static class SceneRecords
         var cameras = Parts(root, "Cameras", "Camera", ReadCamera, left, dropped);
         EnvironmentRecord? environment = null;
         if (Optional(root, "Environment") is { } world && (environment = EnvironmentRecords.Read(world, out var worldProblem)) == null)
-            left.Add($"The environment was left out: {worldProblem}");
+            left.Add($"Skipped the environment: {worldProblem}");
         var image = Optional(root, "Image")?.GetValue<string>();
         if (image != null && ImageProblem(image) is { } picture)
         {
-            left.Add($"The preview picture was left out: {picture}");
+            left.Add($"Skipped the thumbnail: {picture}");
             image = null;
         }
         var folders = ReadFolders(root);
@@ -496,14 +496,14 @@ internal static class SceneRecords
             if (cameras[i].Orbit is not { } orbit || !Gone(orbit))
                 continue;
             cameras[i] = cameras[i] with { Orbit = null };
-            left.Add($"Camera {i + 1} orbits an actor that was left out: it orbits nothing.");
+            left.Add($"Camera {i + 1} orbited a skipped actor, so it no longer orbits anything.");
         }
         for (var i = 0; i < cameras.Count; i++)
         {
             if (cameras[i].Track is not { } tracked || !Gone(tracked))
                 continue;
             cameras[i] = cameras[i] with { Track = null, Camera = cameras[i].Camera with { Track = null } };
-            left.Add($"Camera {i + 1} tracks bones of an actor that was left out: it tracks nothing.");
+            left.Add($"Camera {i + 1} tracked a skipped actor's bones, so it no longer tracks anything.");
         }
         // A light or prop attached to an actor left out stays, where it was saved, attached to nothing.
         for (var i = 0; i < props.Count; i++)
@@ -511,21 +511,21 @@ internal static class SceneRecords
             if (props[i].Prop.Link is not { } link || !Gone(link.Actor))
                 continue;
             props[i] = props[i] with { Prop = props[i].Prop with { Link = null } };
-            left.Add($"Prop {i + 1} is attached to an actor that was left out: it stays where it was saved, attached to nothing.");
+            left.Add($"Prop {i + 1} was attached to a skipped actor. It stays where it was saved, unattached.");
         }
         for (var i = 0; i < lights.Count; i++)
         {
             if (lights[i].Light.Link is not { } link || !Gone(link.Actor))
                 continue;
             lights[i] = lights[i] with { Light = lights[i].Light with { Link = null } };
-            left.Add($"Light {i + 1} is attached to an actor that was left out: it stays where it was saved, attached to nothing.");
+            left.Add($"Light {i + 1} was attached to a skipped actor. It stays where it was saved, unattached.");
         }
         for (var i = 0; i < folders.Count; i++)
         {
             if (!folders[i].Children.Any(Gone))
                 continue;
             folders[i] = folders[i] with { Children = [.. folders[i].Children.Where(child => !Gone(child))] };
-            left.Add($"Folder '{folders[i].Name}' held parts that were left out.");
+            left.Add($"Folder '{folders[i].Name}' had items that were skipped.");
         }
         var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image);
         return Problem(scene) is { } problem ? Refused(problem.TrimEnd('.')) : new SceneRead(scene, left, null);
@@ -554,7 +554,7 @@ internal static class SceneRecords
             {
                 if (id is { } known)
                     dropped.Add(known);
-                left.Add($"{what} {i + 1} was left out: {e.Message.TrimEnd('.')}.");
+                left.Add($"Skipped {what.ToLowerInvariant()} {i + 1}: {e.Message.TrimEnd('.')}.");
             }
         }
         return parts;

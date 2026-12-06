@@ -240,7 +240,7 @@ internal static class GoboScenarios
         list.SetGobo(spot.Id, Arch);
         g.Calls.Clear();
         Assertions.Check(list.SetGobo(spot.Id, "bg/a.dds") != null, "a path that isn't a texture: refused");
-        Assertions.Check(list.SetGobo(spot.Id, "bg/missing.tex") is { } missing && missing.Contains("no file", StringComparison.Ordinal), "a file the game lacks: refused");
+        Assertions.Check(list.SetGobo(spot.Id, "bg/missing.tex") is { } missing && missing.Contains("Game file not found", StringComparison.Ordinal), "a file the game lacks: refused");
         g.Unavailable = "Textures are off.";
         Assertions.Check(list.SetGobo(spot.Id, Disco) == "Textures are off.", "the texture functions not found: refused");
         g.Unavailable = null;
@@ -299,7 +299,7 @@ internal static class GoboScenarios
         Assertions.Check(plain is { Gobo: null } && !game.Textures.ContainsKey(plain.Address), "clone: a light without one makes a copy without one");
         game.Files.Remove(Disco);
         var (missing, why) = lights.Clone(light.Id);
-        Assertions.Check(missing is { Gobo: null } && why != null && why.Contains("no file", StringComparison.Ordinal),
+        Assertions.Check(missing is { Gobo: null } && why != null && why.Contains("Game file not found", StringComparison.Ordinal),
             "clone: a texture that can't be set leaves the copy made without it, with why, as a load does");
         Assertions.Check(game.Violations.Count == 0, "clone: no setter misuse");
     }
@@ -419,7 +419,7 @@ internal static class GoboScenarios
         }
         Assertions.Check(Refused("bg/a.dds") != null && Refused("") != null && Refused("bg/ä.tex") != null && Refused(5) != null && Refused(new JsonArray()) != null,
             "record: a texture that isn't a texture path, or isn't text, refused");
-        Assertions.Check(Refused(Arch, LightShapeId.PointLight)?.Contains("spot or a flat", StringComparison.Ordinal) == true && Refused(Arch, LightShapeId.WorldLight) != null,
+        Assertions.Check(Refused(Arch, LightShapeId.PointLight)?.Contains("Only spot and flat lights", StringComparison.Ordinal) == true && Refused(Arch, LightShapeId.WorldLight) != null,
             "record: a point or world light with a texture refused");
         Assertions.Check(Refused(Arch, LightShapeId.FlatLight) == null && Refused(null, LightShapeId.PointLight) == null, "record: a flat light with one, a point light without, read");
         Assertions.Check(LightRecords.Problem(record with { Values = spot with { LightShape = (uint)LightShapeId.PointLight } }) == GoboPaths.ShapeRefused,

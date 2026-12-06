@@ -36,15 +36,15 @@ internal static class SceneLoadChoices
 
     public static string Help(SceneParts part) => part switch
     {
-        SceneParts.Actors => "The scene's spawns, spawned again as copies of your GPose character and placed, with their companions, names and hidden state.",
-        SceneParts.Looks => "The spawns' looks (their .chara), put on with a redraw.",
-        SceneParts.YourLook => "Your GPose character's saved look, in memory only; it goes back when GPose ends. Off unless ticked.",
-        SceneParts.Links => "The spawns' Penumbra collection, Glamourer state or design, Customize+ profile and MCDF file. Only ever on the new spawns.",
-        SceneParts.Poses => "Every actor's pose and model transform, your GPose character's too, as one undo step each.",
-        SceneParts.Props => "The props, placed as saved.",
-        SceneParts.Lights => "The lights, with their saved labels, on or off as saved.",
-        SceneParts.Cameras => "The cameras; the scene's current one becomes current.",
-        SceneParts.Environment => "The time, weather, environment sections and water freeze the scene holds.",
+        SceneParts.Actors => "Spawn the scene's actors with their names, companions and hidden state.",
+        SceneParts.Looks => "Apply the spawned actors' saved looks.",
+        SceneParts.YourLook => "Apply your character's saved look until you leave GPose.",
+        SceneParts.Links => "Apply Penumbra, Glamourer, Customize+ and MCDF settings to the new spawned actors only.",
+        SceneParts.Poses => "Apply every actor's pose and model transform, including your character's.",
+        SceneParts.Props => "Place the saved props.",
+        SceneParts.Lights => "Add the saved lights, on or off as saved.",
+        SceneParts.Cameras => "Add the saved cameras and switch to the scene's active one.",
+        SceneParts.Environment => "Apply the saved time, weather, environment settings and water freeze.",
         _ => string.Empty,
     };
 
@@ -63,7 +63,7 @@ internal static class SceneLoadChoices
 
     /// <summary>The territory as "Place (territory N)", "territory N" when the sheet has no name for it, "no territory" for 0.</summary>
     public static string Place(uint territory, Func<uint, string?> placeName) =>
-        territory == 0 ? "no territory" : placeName(territory) is { Length: > 0 } name ? $"{name} (territory {territory})" : $"territory {territory}";
+        territory == 0 ? "no zone" : placeName(territory) is { Length: > 0 } name ? name : $"zone {territory}";
 
     /// <summary>The map line for the scene loaded in <paramref name="territoryNow"/>; "Where saved" is allowed as <see cref="ScenePlacement.WhereSavedAllowed"/> says.</summary>
     public static SceneMapLine MapLine(SceneRecord scene, uint territoryNow, Func<uint, string?> placeName)
@@ -73,8 +73,8 @@ internal static class SceneLoadChoices
         if (ScenePlacement.WhereSavedAllowed(scene, territoryNow))
             return new SceneMapLine(saved, now, true, null);
         var why = territoryNow == 0
-            ? "The territory you are in can't be read, so the scene can only be placed by your GPose character."
-            : $"\"Where saved\" works only in the territory the scene was saved in ({saved}); you are in {now}. It is placed by your GPose character instead.";
+            ? "Couldn't read the current zone, so the scene can only be placed around your character."
+            : $"\"Where saved\" only works in the zone the scene was saved in ({saved}), and you're in {now}. It's placed around your character instead.";
         return new SceneMapLine(saved, now, false, why);
     }
 
@@ -113,12 +113,12 @@ internal static class SceneLoadChoices
     /// <summary>What the stage does or waits for.</summary>
     public static string Doing(SceneLoadStage stage) => stage switch
     {
-        SceneLoadStage.Replacing => "deleting what Instant Pose made, waiting for the spawns to go",
-        SceneLoadStage.Spawning => "spawning the actors, waiting for them to be drawn",
-        SceneLoadStage.Linking => "the plugin links and MCDF files, waiting for their redraws",
-        SceneLoadStage.Looking => "the looks, waiting for their redraws",
-        SceneLoadStage.Posing => "the poses, waiting for their copies",
-        SceneLoadStage.Placing => "props, lights, cameras and the environment",
+        SceneLoadStage.Replacing => "deleting spawned actors, props, lights and cameras",
+        SceneLoadStage.Spawning => "spawning actors",
+        SceneLoadStage.Linking => "applying plugin links and MCDF files",
+        SceneLoadStage.Looking => "applying looks",
+        SceneLoadStage.Posing => "applying poses",
+        SceneLoadStage.Placing => "adding props, lights, cameras and the environment",
         _ => stage.ToString(),
     };
 

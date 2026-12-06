@@ -144,14 +144,14 @@ internal static class CutsceneScenarios
             Assertions.Check(path == null && problem != null && problem.Contains(word, StringComparison.OrdinalIgnoreCase), $"reader refuses {name}: {problem}");
         }
         Refused(good[..5], "too short", "a file shorter than the header");
-        Refused(Xcp(Keys(3), magic: "XCP2"), "not an XAT", "another magic");
+        Refused(Xcp(Keys(3), magic: "XCP2"), "isn't an XAT", "another magic");
         Refused(Xcp([], count: 0), "no keyframes", "a count of 0");
-        Refused(good[..^1], "cut short", "a file a byte short");
-        Refused(good[..^XcpReader.RecordSize], "cut short", "a file a whole keyframe short (Brio would read it)");
-        Refused(Xcp(Keys(3), count: uint.MaxValue), "cut short", "a count far past the file");
+        Refused(good[..^1], "incomplete", "a file a byte short");
+        Refused(good[..^XcpReader.RecordSize], "incomplete", "a file a whole keyframe short (Brio would read it)");
+        Refused(Xcp(Keys(3), count: uint.MaxValue), "incomplete", "a count far past the file");
         Refused([.. good, 0], "longer", "a file with a byte more than its header says");
-        Refused(Xcp([new CutsceneKey(new Vector3(float.NaN, 0, 0), Quaternion.Identity, 0.7f)]), "finite", "a position that isn't a number");
-        Refused(Xcp([new CutsceneKey(Vector3.Zero, Quaternion.Identity, float.PositiveInfinity)]), "finite", "an infinite FoV");
+        Refused(Xcp([new CutsceneKey(new Vector3(float.NaN, 0, 0), Quaternion.Identity, 0.7f)]), "invalid value", "a position that isn't a number");
+        Refused(Xcp([new CutsceneKey(Vector3.Zero, Quaternion.Identity, float.PositiveInfinity)]), "invalid value", "an infinite FoV");
         Refused(Xcp([new CutsceneKey(Vector3.Zero, new Quaternion(0, 0, 0, 0), 0.7f)]), "length 0", "a rotation of length 0");
     }
 
@@ -174,7 +174,7 @@ internal static class CutsceneScenarios
         Assertions.Check(closed, "file: closed after the read");
         File.Delete(file);
         var (missing, why) = XcpReader.ReadFile(file);
-        Assertions.Check(missing == null && why != null && why.Contains("can't be read"), $"file: a missing file refused: {why}");
+        Assertions.Check(missing == null && why != null && why.Contains("Couldn't read the file"), $"file: a missing file refused: {why}");
     }
 
     static void SamplerKeyframesExact()

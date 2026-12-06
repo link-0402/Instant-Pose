@@ -172,14 +172,14 @@ internal static class LivePoses
             }
         }
         if (names.Count == 0)
-            throw new InvalidDataException(bones.IsEmpty ? "The LivePose file has no adjustments." : "The LivePose file has no adjustments of the body Instant Pose can use.");
+            throw new InvalidDataException(bones.IsEmpty ? "The LivePose file has no adjustments." : "The LivePose file has no body adjustments that can be used.");
         var notes = new List<string>();
         if (ik.Count > 0)
-            notes.Add($"IK settings on {string.Join(", ", ik.Take(3))}{(ik.Count > 3 ? ", ..." : "")} are left out: a pose here has no IK.");
+            notes.Add($"IK settings on {string.Join(", ", ik.Take(3))}{(ik.Count > 3 ? ", ..." : "")} were skipped: poses here don't store IK.");
         if (slots > 0)
-            notes.Add($"{slots} {(slots == 1 ? "bone of the weapons or the prop is" : "bones of the weapons or the prop are")} left out: only the body is imported.");
+            notes.Add($"{slots} weapon or prop {(slots == 1 ? "bone was" : "bones were")} skipped: only the body is imported.");
         if (scales > 0)
-            notes.Add("A scale LivePose passes on to the bones below stays on its own bone here.");
+            notes.Add("Scales that LivePose passes on to child bones only apply to their own bone here.");
         return new ImportSource(SourceKind.LivePose, label, new PoseFile("LivePose", names.ToImmutable()) { TypeName = "Live Pose" })
         {
             Live = bones,

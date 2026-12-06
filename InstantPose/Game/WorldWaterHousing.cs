@@ -21,9 +21,9 @@ namespace InstantPose.Game;
 internal sealed class WorldWaterHousing(IWorldGame game, WorldBaseline baseline, Func<WorldPlan> plan, Action<WorldPlan> apply, Func<bool> gposing,
     Func<string?> waterProblem, Func<string?> ssaoProblem)
 {
-    public const string NotGPosing = "Enter GPose first: the water and the house can be changed only in GPose, and they go back when it ends.";
+    public const string NotGPosing = "Enter GPose to change the water or house lighting. They reset when you leave GPose.";
 
-    public const string NotInside = "Go inside a house first: the brightness and SSAO belong to a housing interior (a house, an apartment or a private chamber).";
+    public const string NotInside = "Go inside a house, apartment or private chamber to change its brightness and ambient occlusion.";
 
     /// <summary>The brightness range, both plugins' slider: the game's own levels run from 1 (brightest) down by 0.2 to 0.</summary>
     public const float MinBrightness = 0f, MaxBrightness = 1f;
@@ -73,7 +73,7 @@ internal sealed class WorldWaterHousing(IWorldGame game, WorldBaseline baseline,
         if (HousingProblem() is { } why)
             return why;
         if (!float.IsFinite(value) || value < MinBrightness || value > MaxBrightness)
-            return $"The brightness runs from {MinBrightness} to {MaxBrightness}, not {value}.";
+            return $"Brightness must be between {MinBrightness} and {MaxBrightness}.";
         if ((HousingTouched & WorldParts.Brightness) == 0 && !baseline.Touch(WorldParts.Brightness))
             return NotInside;
         game.WriteBrightness(value);

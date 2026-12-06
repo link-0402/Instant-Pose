@@ -36,9 +36,9 @@ internal static class PropRecords
         if (record.Label.Length > MaxLabel)
             return $"Its label is longer than {MaxLabel} characters.";
         if (record.Model.IsEmpty)
-            return "Its model set is 0, which is no model.";
+            return "It has no model.";
         if (!record.Transform.IsValid)
-            return "Its transform isn't finite, has no turn or is scaled to nothing.";
+            return "Its transform is invalid or scaled to zero.";
         return record.Link is { } link ? BoneLinkRecords.Problem(link) : null;
     }
 
@@ -64,7 +64,7 @@ internal static class PropRecords
                 return Refuse("it isn't a JSON object", out problem);
             var version = CameraRecords.Required(root, "Version").GetValue<int>();
             if (version != Version)
-                return Refuse(version > Version ? $"it is version {version}, from a newer Instant Pose" : $"its version {version} isn't one this reads", out problem);
+                return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
             var model = SceneRecords.Wholes(root, "Model", 3, ushort.MaxValue);
             var stains = SceneRecords.Wholes(root, "Stains", 2, byte.MaxValue);
             var record = new PropRecord(CameraRecords.Required(root, "Label").GetValue<string>().Trim(), new PropModel((ushort)model[0], (ushort)model[1], (ushort)model[2]),

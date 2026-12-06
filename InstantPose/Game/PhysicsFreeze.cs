@@ -63,7 +63,7 @@ internal sealed unsafe class PhysicsFreeze : IDisposable
         if (address == 0)
             return Detail;
         if (!gposing)
-            return "Enter GPose first.";
+            return "Enter GPose to freeze physics.";
         Refresh();
         if (State == FreezeState.On)
             return "Already frozen.";
@@ -80,7 +80,7 @@ internal sealed unsafe class PhysicsFreeze : IDisposable
     public string Disable(string reason)
     {
         if (State != FreezeState.On)
-            return "Not frozen by Instant Pose.";
+            return "Physics wasn't frozen here.";
         var site = Read();
         if (PhysicsSite.CanRevert(true, site))
         {

@@ -299,7 +299,7 @@ internal static class CameraRecordScenarios
             var original = File.ReadAllText(file);
             var partial = new CameraPresetStore(temp, warnings.Add);
             Assertions.Check(partial.Presets.Count == 1 && partial.Presets[0].Name == "Good" && warnings.Count == 1 && File.ReadAllText(file + ".bak") == original &&
-                             partial.Problem?.EndsWith($"kept as {CameraPresetStore.FileName}.bak.") == true,
+                             partial.Problem?.EndsWith($"backed up as {CameraPresetStore.FileName}.bak.") == true,
                 $"bad read: an unreadable preset and a repeated name are left out with one warning, the file kept as .bak ({partial.Problem})");
 
             File.WriteAllText(file, "not json");

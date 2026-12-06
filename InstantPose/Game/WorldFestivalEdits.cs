@@ -163,9 +163,9 @@ internal sealed class FestivalQueue(IWorldGame game, Action<string>? warn = null
 /// <param name="playerSpot">Your character's place on the ground (world X and Z), or null when it can't be read.</param>
 internal sealed class WorldFestivalEdits(IWorldGame game, WorldBaseline baseline, FestivalCatalog catalog, Func<bool> gposing, Func<Vector2?> playerSpot)
 {
-    public const string NotGPosing = "Enter GPose first: festivals can be changed only in GPose, and they go back when it ends.";
+    public const string NotGPosing = "Enter GPose to change festivals. They reset when you leave GPose.";
 
-    public const string Unreadable = "The festivals can't be read.";
+    public const string Unreadable = "Couldn't read the festivals.";
 
     public FestivalCatalog Catalog => catalog;
 
@@ -184,9 +184,9 @@ internal sealed class WorldFestivalEdits(IWorldGame game, WorldBaseline baseline
         if (!gposing())
             return NotGPosing;
         if (wanted.Count > FestivalSlots.Count)
-            return $"At most {FestivalSlots.Count} festivals can be on at once, not {wanted.Count}.";
+            return $"Up to {FestivalSlots.Count} festivals can be on at once.";
         if (wanted.Any(festival => festival.Id == 0))
-            return "Festival 0 is no festival.";
+            return "Pick a festival.";
         if (wanted.GroupBy(festival => festival.Id).FirstOrDefault(group => group.Count() > 1) is { } twice)
             return $"Festival {twice.Key} is listed twice.";
         if (Slots is not { } current)
@@ -196,8 +196,8 @@ internal sealed class WorldFestivalEdits(IWorldGame game, WorldBaseline baseline
         foreach (var id in added.Concat(rephased))
             if (!catalog.IsOffered(id))
                 return catalog.Find(id) is { Unsafe: true }
-                    ? $"{catalog.Name(id)} ({id}) is marked unsafe in Brio's list, so it isn't put on."
-                    : $"Festival {id} isn't in the festival list.";
+                    ? $"{catalog.Name(id)} ({id}) is marked unsafe, so it can't be turned on."
+                    : $"Festival {id} doesn't exist.";
         if (AreaProblem([.. added, .. removed, .. rephased]) is { } why)
             return why;
         if (added.Length + removed.Length + rephased.Length == 0)
@@ -224,7 +224,7 @@ internal sealed class WorldFestivalEdits(IWorldGame game, WorldBaseline baseline
             on[index] = new WorldFestival(id, newPhase);
         }
         else if (on.Count >= FestivalSlots.Count)
-            return $"Every festival slot is taken ({FestivalSlots.Count}); take one off first.";
+            return $"All {FestivalSlots.Count} festival slots are in use. Turn one off first.";
         else
             on.Add(new WorldFestival(id, phase ?? FestivalSlots.DefaultPhase));
         return Set(on);

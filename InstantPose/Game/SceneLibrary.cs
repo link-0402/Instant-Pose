@@ -52,7 +52,7 @@ internal static class SceneLibrary
 /// </summary>
 internal sealed class SceneTarget(Func<string, bool> readOnly)
 {
-    public const string NoTarget = "No scene was opened or saved yet: save one with a name in the scene library first.";
+    public const string NoTarget = "No scene is open yet. Save one with a name in the scene library first.";
 
     /// <summary>The file Save writes over, or null.</summary>
     public string? Current { get; private set; }

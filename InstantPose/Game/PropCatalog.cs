@@ -102,7 +102,7 @@ internal static class PropCatalog
         if (favourites.Contains(model.Value))
             return null;
         if (favourites.Count >= MaxFavourites)
-            return $"Favourites hold {MaxFavourites} props at most; remove one first.";
+            return $"You can have up to {MaxFavourites} favourite props. Remove one first.";
         favourites.Add(model.Value);
         return null;
     }

@@ -175,7 +175,7 @@ internal static class CharaFiles
         }
         var race = customize[ActorLook.Race];
         if (race == 0 && model == 0)
-            throw new InvalidDataException("its race and model are both 0 (or missing): it holds no character");
+            throw new InvalidDataException("it has no race or model, so it holds no character");
         var held = new Dictionary<HeldField, Vector4>();
         foreach (var (key, field) in ColourKeys)
             if (Value(props, key) is { } element)
@@ -621,7 +621,7 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
         if (resolved is not { } actor)
             return (null, refused);
         if (looks.Read(objectIndex) is not { } now)
-            return Done(actor, null, $"The look of actor {objectIndex} can't be read (isn't it drawn yet?).");
+            return Done(actor, null, "Couldn't read the actor's look. It may still be loading.");
         var (target, asked) = CharaApply.Target(now.Drawn, file, parts);
         var colours = CharaApply.Held(parts, file);
         if (asked == LookFields.None && colours.Count == 0 && !forceRedraw)
@@ -641,7 +641,7 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
             pending.Add(new CharaPending(actor, file, parts, CharaWait.Colours));
             return Done(actor, outcome, null);
         }
-        return Done(actor, outcome, holds.Set(objectIndex, colours) is { } why ? $"The look went on, its colours didn't: {why}" : null);
+        return Done(actor, outcome, holds.Set(objectIndex, colours) is { } why ? $"The look was applied, but not its colours: {why}" : null);
     }
 
     /// <summary>Queues the file for our spawn just made, applied once it has settled. Why not, or null.</summary>
@@ -666,13 +666,13 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
                 var settled = spawnSettled(entry.Actor);
                 if (settled == null)
                 {
-                    Drop(entry, $"Spawn {index} went before its .chara file was applied.");
+                    Drop(entry, "The actor was gone before its .chara file was applied.");
                     continue;
                 }
                 if (settled == false || looks.Resolve(index).Actor != entry.Actor || looks.Redrawing(index) != null || looks.Read(index) == null)
                 {
                     if (entry.Frames > MaxWaitFrames)
-                        Drop(entry, $"Spawn {index} wasn't ready in {MaxWaitFrames} frames: its .chara file wasn't applied.");
+                        Drop(entry, $"The actor wasn't ready within {MaxWaitFrames} frames, so its .chara file wasn't applied.");
                     continue;
                 }
                 pending.Remove(entry);
@@ -682,7 +682,7 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
             }
             if (holds.Resolve(index).Actor != entry.Actor)
             {
-                Drop(entry, $"Actor {index} changed or went before the .chara file's colours went on.");
+                Drop(entry, "The actor changed or was gone before the .chara file's colours were applied.");
                 continue;
             }
             var colours = CharaApply.Held(entry.Parts, entry.File);
@@ -691,13 +691,13 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
             if (looks.Redrawing(index) != null || holds.Read(index) is not { } read || (read.Readable & needed) != needed)
             {
                 if (entry.Frames > MaxWaitFrames)
-                    Drop(entry, $"Actor {index}'s colours weren't readable {MaxWaitFrames} frames after its redraw: the .chara file's colours weren't set.");
+                    Drop(entry, $"Couldn't read the actor's colours {MaxWaitFrames} frames after its redraw, so the .chara file's colours weren't applied.");
                 continue;
             }
             pending.Remove(entry);
             if (holds.Set(index, colours) is { } refused)
             {
-                Last = new CharaResult(entry.Actor, Last?.Actor == entry.Actor ? Last.Outcome : null, $"The look went on, its colours didn't: {refused}");
+                Last = new CharaResult(entry.Actor, Last?.Actor == entry.Actor ? Last.Outcome : null, $"The look was applied, but not its colours: {refused}");
                 warn?.Invoke($"Actor {index}: {Last.Problem}");
             }
         }

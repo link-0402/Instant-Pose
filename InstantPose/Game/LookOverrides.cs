@@ -220,10 +220,10 @@ internal static class LookFiles
         var id = DataId(tribe, sex);
         var faceId = customize[ActorLook.Face];
         if (face && !FaceExists(id, faceId, exists))
-            return $"Face {faceId} has no model for tribe {tribe}, sex {sex} (c{id:D4}): not written.";
+            return $"Face {faceId} doesn't exist for this tribe and sex, so it wasn't applied.";
         var hairId = customize[Hairstyle];
         if (hair && !HairExists(id, hairId, exists))
-            return $"Hairstyle {hairId} has no model for tribe {tribe}, sex {sex} (c{id:D4}): not written.";
+            return $"Hairstyle {hairId} doesn't exist for this tribe and sex, so it wasn't applied.";
         return null;
     }
 }

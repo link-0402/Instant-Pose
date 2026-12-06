@@ -174,14 +174,14 @@ internal static class PropScenarios
         game.InGPose = true;
         Assertions.Check(props.Add(new PropModel(0, 1, 1)).Problem == PropSpawns.NoModel, "refusals: model set 0");
         game.YourSpot = null;
-        Assertions.Check(props.Add(Apple).Problem is { } nowhere && nowhere.Contains("isn't there") && props.MoveToYou(prop.Id) is { } away && away.Contains("isn't there"),
+        Assertions.Check(props.Add(Apple).Problem is { } nowhere && nowhere.Contains("isn't loaded") && props.MoveToYou(prop.Id) is { } away && away.Contains("isn't loaded"),
             "refusals: no GPose character to place at");
         game.CameraSpot = null;
-        Assertions.Check(props.MoveToCamera(prop.Id) == "The camera can't be read.", "refusals: no camera");
-        Assertions.Check(props.SetTransform(prop.Id, prop.Transform with { Scale = Vector3.Zero }) is { } flat && flat.Contains("isn't usable") &&
+        Assertions.Check(props.MoveToCamera(prop.Id) == "Couldn't read the camera.", "refusals: no camera");
+        Assertions.Check(props.SetTransform(prop.Id, prop.Transform with { Scale = Vector3.Zero }) is { } flat && flat.Contains("Invalid transform") &&
                          props.SetTransform(prop.Id, prop.Transform with { Position = new Vector3(float.NaN) }) != null,
             "refusals: a flat scale or a value that isn't a number");
-        Assertions.Check(props.Delete(99) == "There is no prop 99." && props.Duplicate(99).Problem == "There is no prop 99." && props.Restain(99, 1, 1) != null,
+        Assertions.Check(props.Delete(99) == "Prop 99 doesn't exist." && props.Duplicate(99).Problem == "Prop 99 doesn't exist." && props.Restain(99, 1, 1) != null,
             "refusals: an unknown id");
         Assertions.Check(game.Calls.Count == 0 && props.Count == 1, "refusals: nothing was made or touched");
     }
@@ -282,10 +282,10 @@ internal static class PropScenarios
         Assertions.Check(game.Destroys.SequenceEqual([second.Address, first.Address]) && game.Live.Count == 0, "GPose end: destroyed newest first");
         game.Calls.Clear();
         props.Step();
-        Assertions.Check(props.SetHidden(first.Id, true) == PropSpawns.NotInGPose && props.Delete(first.Id) == $"There is no prop {first.Id}.",
+        Assertions.Check(props.SetHidden(first.Id, true) == PropSpawns.NotInGPose && props.Delete(first.Id) == $"Prop {first.Id} doesn't exist.",
             "after: the old ids are gone");
         game.InGPose = true;
-        Assertions.Check(props.SetHidden(first.Id, true) == $"There is no prop {first.Id}.", "after: in GPose again, still gone");
+        Assertions.Check(props.SetHidden(first.Id, true) == $"Prop {first.Id} doesn't exist.", "after: in GPose again, still gone");
         Assertions.Check(game.Calls.Count == 0 && game.Violations.Count == 0, "after: nothing touched after the destroy");
     }
 
@@ -442,7 +442,7 @@ internal static class PropScenarios
             "favourites: added once");
         for (ushort i = 1; favourites.Count < PropCatalog.MaxFavourites; i++)
             PropCatalog.SetFavourite(favourites, new PropModel(9002, i, 1), true);
-        Assertions.Check(PropCatalog.SetFavourite(favourites, Apple, true) is { } full && full.Contains("at most") && !favourites.Contains(Apple.Value),
+        Assertions.Check(PropCatalog.SetFavourite(favourites, Apple, true) is { } full && full.Contains("up to") && !favourites.Contains(Apple.Value),
             "favourites: past the cap a new one is refused");
         Assertions.Check(PropCatalog.SetFavourite(favourites, Meol, false) == null && !favourites.Contains(Meol.Value) && PropCatalog.SetFavourite(favourites, Apple, true) == null,
             "favourites: removed, which makes room");

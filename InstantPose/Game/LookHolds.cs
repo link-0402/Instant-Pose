@@ -320,7 +320,7 @@ internal sealed class LookHolds(IHeldGame game, Action<string>? warn = null)
         if (!game.InGPose)
             return (null, ActorAppearances.NotGPosing);
         if (game.Tracked(objectIndex) is not { } actor || !game.Exists(actor))
-            return (null, $"Object {objectIndex} isn't a tracked GPose actor.");
+            return (null, "The actor is gone.");
         return (actor, null);
     }
 
@@ -337,13 +337,13 @@ internal sealed class LookHolds(IHeldGame game, Action<string>? warn = null)
         if (resolved is not { } actor)
             return problem;
         if (values.Count == 0)
-            return "Give a value to set.";
+            return "Enter a value.";
         if (game.ReadHeld(actor) is not { } now)
-            return $"Actor {objectIndex} can't be read (isn't it drawn yet?).";
+            return "Couldn't read the actor. It may still be loading.";
         foreach (var (field, value) in values)
         {
             if (!HeldLayout.Finite(field, value))
-                return $"{HeldLayout.Label(field)}: {value} isn't a finite number in every part.";
+                return $"{HeldLayout.Label(field)}: {value} isn't a valid number.";
             if ((now.Readable & HeldLayout.Bit(field)) == 0)
                 return $"{HeldLayout.Label(field)} can't be set: {Unreadable(field, now)}.";
         }

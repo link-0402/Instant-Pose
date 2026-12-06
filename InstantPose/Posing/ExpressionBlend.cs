@@ -121,12 +121,12 @@ internal static class ExpressionSliders
     public static string? Refusal(bool human, ushort raceSexId, Skeleton body, IReadOnlyDictionary<ushort, ExpressionSet> data)
     {
         if (!human || raceSexId == 0)
-            return "Expressions work on a human character only.";
+            return "Expressions only work on human actors.";
         if (!data.ContainsKey(raceSexId))
-            return $"There are no expressions for this race and sex (c{raceSexId:D4}).";
+            return "There are no expressions for this race and sex.";
         if (FacePartial(body) is not { } face)
-            return "Expressions need a Dawntrail face (one with j_f_face); this face is an older one.";
-        return body.Partial(face) is { Description: not null } partial && OffsetConverter.Fits(partial) ? null : "The face's skeleton isn't read yet.";
+            return "Expressions need a Dawntrail face; this actor has an older face.";
+        return body.Partial(face) is { Description: not null } partial && OffsetConverter.Fits(partial) ? null : "The face isn't loaded yet.";
     }
 
     /// <summary>

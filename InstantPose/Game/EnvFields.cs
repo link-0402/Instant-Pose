@@ -41,7 +41,7 @@ internal sealed class EnvField
     private readonly EnvColor4Ref? color4;
     private readonly EnvTextureRef? texture;
 
-    private EnvField(WorldParts section, string name, string label, string help, EnvFieldKind kind, float min, float max, EnvTexture? textures,
+    private EnvField(WorldParts section, string name, string label, string? help, EnvFieldKind kind, float min, float max, EnvTexture? textures,
         EnvFloatRef? number = null, EnvColor3Ref? color3 = null, EnvColor4Ref? color4 = null, EnvTextureRef? texture = null)
     {
         Section = section;
@@ -64,7 +64,7 @@ internal sealed class EnvField
 
     public string Label { get; }
 
-    public string Help { get; }
+    public string? Help { get; }
 
     public EnvFieldKind Kind { get; }
 
@@ -77,19 +77,19 @@ internal sealed class EnvField
     /// <summary>How many numbers the field takes: four for RGBA, three for RGB, else one.</summary>
     public int Width => Kind switch { EnvFieldKind.Color4 => 4, EnvFieldKind.Color3 => 3, _ => 1 };
 
-    public static EnvField Float(WorldParts section, string name, string label, string help, float min, float max, EnvFloatRef field) =>
+    public static EnvField Float(WorldParts section, string name, string label, string? help, float min, float max, EnvFloatRef field) =>
         new(section, name, label, help, EnvFieldKind.Float, min, max, null, number: field);
 
-    public static EnvField Angle(WorldParts section, string name, string label, string help, float min, float max, EnvFloatRef field) =>
+    public static EnvField Angle(WorldParts section, string name, string label, string? help, float min, float max, EnvFloatRef field) =>
         new(section, name, label, help, EnvFieldKind.Angle, min, max, null, number: field);
 
-    public static EnvField Color3(WorldParts section, string name, string label, string help, EnvColor3Ref field) =>
+    public static EnvField Color3(WorldParts section, string name, string label, string? help, EnvColor3Ref field) =>
         new(section, name, label, help, EnvFieldKind.Color3, 0, 1, null, color3: field);
 
-    public static EnvField Color4(WorldParts section, string name, string label, string help, EnvColor4Ref field) =>
+    public static EnvField Color4(WorldParts section, string name, string label, string? help, EnvColor4Ref field) =>
         new(section, name, label, help, EnvFieldKind.Color4, 0, 1, null, color4: field);
 
-    public static EnvField Texture(WorldParts section, string name, string label, string help, EnvTexture textures, EnvTextureRef field) =>
+    public static EnvField Texture(WorldParts section, string name, string label, string? help, EnvTexture textures, EnvTextureRef field) =>
         new(section, name, label, help, EnvFieldKind.Texture, 0, EnvTextures.MaxId(textures), textures, texture: field);
 
     /// <summary>The field's numbers in <paramref name="state"/>.</summary>
@@ -163,55 +163,55 @@ internal static class EnvFields
 
     public static readonly IReadOnlyList<EnvField> All =
     [
-        EnvField.Texture(WorldParts.Sky, "skyId", "Sky", "The sky's texture by its id.", EnvTexture.Sky, (ref EnvLayout s) => ref s.SkyId),
+        EnvField.Texture(WorldParts.Sky, "skyId", "Sky", "The sky texture, by id.", EnvTexture.Sky, (ref EnvLayout s) => ref s.SkyId),
 
-        EnvField.Texture(WorldParts.Clouds, "cloudTexture", "Top", "The clouds' top texture by its id.", EnvTexture.Cloud, (ref EnvLayout s) => ref s.Clouds.CloudTexture),
-        EnvField.Texture(WorldParts.Clouds, "cloudSideTexture", "Side", "The clouds' side texture by its id.", EnvTexture.CloudSide, (ref EnvLayout s) => ref s.Clouds.CloudSideTexture),
-        EnvField.Color3(WorldParts.Clouds, "cloudColor", "Colour", "The clouds' colour.", (ref EnvLayout s) => ref s.Clouds.CloudColor),
+        EnvField.Texture(WorldParts.Clouds, "cloudTexture", "Top", "The top cloud texture, by id.", EnvTexture.Cloud, (ref EnvLayout s) => ref s.Clouds.CloudTexture),
+        EnvField.Texture(WorldParts.Clouds, "cloudSideTexture", "Side", "The side cloud texture, by id.", EnvTexture.CloudSide, (ref EnvLayout s) => ref s.Clouds.CloudSideTexture),
+        EnvField.Color3(WorldParts.Clouds, "cloudColor", "Colour", null, (ref EnvLayout s) => ref s.Clouds.CloudColor),
         EnvField.Color3(WorldParts.Clouds, "color2", "Shadow colour", "The colour of the clouds' shaded side.", (ref EnvLayout s) => ref s.Clouds.Color2),
         EnvField.Float(WorldParts.Clouds, "gradient", "Shadows", "How far the shadow reaches across the clouds.", 0, 2, (ref EnvLayout s) => ref s.Clouds.Gradient),
-        EnvField.Float(WorldParts.Clouds, "sideHeight", "Side height", "How high the side clouds reach.", 0, 2, (ref EnvLayout s) => ref s.Clouds.SideHeight),
+        EnvField.Float(WorldParts.Clouds, "sideHeight", "Side height", null, 0, 2, (ref EnvLayout s) => ref s.Clouds.SideHeight),
 
-        EnvField.Color3(WorldParts.Lighting, "sunLightColor", "Sunlight", "The sun's light colour.", (ref EnvLayout s) => ref s.Lighting.SunLightColor),
-        EnvField.Color3(WorldParts.Lighting, "moonLightColor", "Moonlight", "The moon's light colour.", (ref EnvLayout s) => ref s.Lighting.MoonLightColor),
-        EnvField.Color3(WorldParts.Lighting, "ambient", "Ambient", "The ambient light's colour.", (ref EnvLayout s) => ref s.Lighting.Ambient),
+        EnvField.Color3(WorldParts.Lighting, "sunLightColor", "Sunlight", null, (ref EnvLayout s) => ref s.Lighting.SunLightColor),
+        EnvField.Color3(WorldParts.Lighting, "moonLightColor", "Moonlight", null, (ref EnvLayout s) => ref s.Lighting.MoonLightColor),
+        EnvField.Color3(WorldParts.Lighting, "ambient", "Ambient", "The colour of the ambient light.", (ref EnvLayout s) => ref s.Lighting.Ambient),
         EnvField.Float(WorldParts.Lighting, "ambientSaturation", "Saturation", "The ambient light's saturation.", 0, 5, (ref EnvLayout s) => ref s.Lighting.AmbientSaturation),
-        EnvField.Float(WorldParts.Lighting, "temperature", "Temperature", "The ambient light's colour temperature: lower is warmer.", -2.5f, 2.5f, (ref EnvLayout s) => ref s.Lighting.Temperature),
+        EnvField.Float(WorldParts.Lighting, "temperature", "Temperature", "The ambient light's colour temperature. Lower is warmer.", -2.5f, 2.5f, (ref EnvLayout s) => ref s.Lighting.Temperature),
 
-        EnvField.Color4(WorldParts.Fog, "color", "Colour", "The fog's colour and alpha.", (ref EnvLayout s) => ref s.Fog.Color),
-        EnvField.Float(WorldParts.Fog, "distance", "Distance", "How far away the fog begins.", 0, 1000, (ref EnvLayout s) => ref s.Fog.Distance),
-        EnvField.Float(WorldParts.Fog, "thickness", "Thickness", "How thick the fog is.", 0, 50, (ref EnvLayout s) => ref s.Fog.Thickness),
-        EnvField.Float(WorldParts.Fog, "opacity", "Opacity", "How opaque the fog is.", 0, 10, (ref EnvLayout s) => ref s.Fog.Opacity),
+        EnvField.Color4(WorldParts.Fog, "color", "Colour", null, (ref EnvLayout s) => ref s.Fog.Color),
+        EnvField.Float(WorldParts.Fog, "distance", "Distance", "Where the fog begins.", 0, 1000, (ref EnvLayout s) => ref s.Fog.Distance),
+        EnvField.Float(WorldParts.Fog, "thickness", "Thickness", null, 0, 50, (ref EnvLayout s) => ref s.Fog.Thickness),
+        EnvField.Float(WorldParts.Fog, "opacity", "Opacity", null, 0, 10, (ref EnvLayout s) => ref s.Fog.Opacity),
         EnvField.Float(WorldParts.Fog, "skyVisibility", "Sky visibility", "How much of the sky and the sun shows through the fog.", 0, 1, (ref EnvLayout s) => ref s.Fog.SkyVisibility),
 
         EnvField.Float(WorldParts.Rain, "intensity", "Intensity", "How much rain falls.", 0, 1, (ref EnvLayout s) => ref s.Rainfall.Intensity),
         EnvField.Float(WorldParts.Rain, "size", "Thickness", "How thick the rain's lines are.", 0, 1, (ref EnvLayout s) => ref s.Rainfall.Size),
-        EnvField.Color4(WorldParts.Rain, "color", "Colour", "The rain's colour and alpha.", (ref EnvLayout s) => ref s.Rainfall.Color),
+        EnvField.Color4(WorldParts.Rain, "color", "Colour", null, (ref EnvLayout s) => ref s.Rainfall.Color),
         EnvField.Float(WorldParts.Rain, "weight", "Weight", "How heavily the rain falls.", 0, 10, (ref EnvLayout s) => ref s.Rainfall.Weight),
-        EnvField.Float(WorldParts.Rain, "scatter", "Scattering", "How much the rain scatters.", 0, 10, (ref EnvLayout s) => ref s.Rainfall.Scatter),
-        EnvField.Float(WorldParts.Rain, "raindrops", "Raindrops", "The raindrops on the ground.", 0, 1, (ref EnvLayout s) => ref s.Rainfall.Raindrops),
+        EnvField.Float(WorldParts.Rain, "scatter", "Scattering", null, 0, 10, (ref EnvLayout s) => ref s.Rainfall.Scatter),
+        EnvField.Float(WorldParts.Rain, "raindrops", "Raindrops", "Splashes on the ground.", 0, 1, (ref EnvLayout s) => ref s.Rainfall.Raindrops),
 
         EnvField.Float(WorldParts.Dust, "intensity", "Intensity", "How many particles (dust, snow, leaves) there are.", 0, 1, (ref EnvLayout s) => ref s.Dust.Intensity),
-        EnvField.Float(WorldParts.Dust, "size", "Size", "How big the particles are.", 0, 20, (ref EnvLayout s) => ref s.Dust.Size),
-        EnvField.Float(WorldParts.Dust, "glow", "Glow", "How much the particles glow.", 0, 10, (ref EnvLayout s) => ref s.Dust.Glow),
-        EnvField.Color4(WorldParts.Dust, "color", "Colour", "The particles' colour and alpha.", (ref EnvLayout s) => ref s.Dust.Color),
+        EnvField.Float(WorldParts.Dust, "size", "Size", "How big the particles (dust, snow, leaves) are.", 0, 20, (ref EnvLayout s) => ref s.Dust.Size),
+        EnvField.Float(WorldParts.Dust, "glow", "Glow", null, 0, 10, (ref EnvLayout s) => ref s.Dust.Glow),
+        EnvField.Color4(WorldParts.Dust, "color", "Colour", null, (ref EnvLayout s) => ref s.Dust.Color),
         EnvField.Float(WorldParts.Dust, "weight", "Weight", "How heavily the particles fall.", 0, 10, (ref EnvLayout s) => ref s.Dust.Weight),
-        EnvField.Float(WorldParts.Dust, "spread", "Spread", "How far the particles spread.", 0, 10, (ref EnvLayout s) => ref s.Dust.Spread),
-        EnvField.Float(WorldParts.Dust, "speed", "Speed", "How fast the particles move.", 0, 1, (ref EnvLayout s) => ref s.Dust.Speed),
-        EnvField.Float(WorldParts.Dust, "spin", "Spin", "How fast the particles spin.", 0.05f, 5, (ref EnvLayout s) => ref s.Dust.Spin),
-        EnvField.Texture(WorldParts.Dust, "textureId", "Texture", "The particles' texture by its id: 1 is snow.", EnvTexture.Dust, (ref EnvLayout s) => ref s.Dust.TextureId),
+        EnvField.Float(WorldParts.Dust, "spread", "Spread", null, 0, 10, (ref EnvLayout s) => ref s.Dust.Spread),
+        EnvField.Float(WorldParts.Dust, "speed", "Speed", null, 0, 1, (ref EnvLayout s) => ref s.Dust.Speed),
+        EnvField.Float(WorldParts.Dust, "spin", "Spin", null, 0.05f, 5, (ref EnvLayout s) => ref s.Dust.Spin),
+        EnvField.Texture(WorldParts.Dust, "textureId", "Texture", "The particle texture, by id. 1 is snow.", EnvTexture.Dust, (ref EnvLayout s) => ref s.Dust.TextureId),
 
         EnvField.Float(WorldParts.Stars, "stars", "Stars", "How many stars there are.", 0, 20, (ref EnvLayout s) => ref s.Stars.Stars),
-        EnvField.Float(WorldParts.Stars, "starIntensity", "Star intensity", "How bright the stars are.", 0, 2.5f, (ref EnvLayout s) => ref s.Stars.StarIntensity),
+        EnvField.Float(WorldParts.Stars, "starIntensity", "Star intensity", null, 0, 2.5f, (ref EnvLayout s) => ref s.Stars.StarIntensity),
         EnvField.Float(WorldParts.Stars, "constellations", "Constellations", "How many constellations there are.", 0, 10, (ref EnvLayout s) => ref s.Stars.Constellations),
-        EnvField.Float(WorldParts.Stars, "constellationIntensity", "Constellation intensity", "How bright the constellations are.", 0, 2.5f, (ref EnvLayout s) => ref s.Stars.ConstellationIntensity),
-        EnvField.Float(WorldParts.Stars, "galaxyIntensity", "Galaxy intensity", "How bright the galaxy is.", 0, 10, (ref EnvLayout s) => ref s.Stars.GalaxyIntensity),
-        EnvField.Color4(WorldParts.Stars, "moonColor", "Moon colour", "The moon's colour and alpha.", (ref EnvLayout s) => ref s.Stars.MoonColor),
-        EnvField.Float(WorldParts.Stars, "moonBrightness", "Moon brightness", "How bright the moon is.", 0, 1, (ref EnvLayout s) => ref s.Stars.MoonBrightness),
+        EnvField.Float(WorldParts.Stars, "constellationIntensity", "Constellation intensity", null, 0, 2.5f, (ref EnvLayout s) => ref s.Stars.ConstellationIntensity),
+        EnvField.Float(WorldParts.Stars, "galaxyIntensity", "Galaxy intensity", null, 0, 10, (ref EnvLayout s) => ref s.Stars.GalaxyIntensity),
+        EnvField.Color4(WorldParts.Stars, "moonColor", "Moon colour", null, (ref EnvLayout s) => ref s.Stars.MoonColor),
+        EnvField.Float(WorldParts.Stars, "moonBrightness", "Moon brightness", null, 0, 1, (ref EnvLayout s) => ref s.Stars.MoonBrightness),
 
-        EnvField.Angle(WorldParts.Wind, "direction", "Direction", "Where the wind blows to, in degrees.", -180, 180, (ref EnvLayout s) => ref s.Wind.Direction),
-        EnvField.Angle(WorldParts.Wind, "angle", "Angle", "The wind's tilt from level (0) to straight down (90), in degrees.", 0, 180, (ref EnvLayout s) => ref s.Wind.Angle),
-        EnvField.Float(WorldParts.Wind, "speed", "Speed", "How fast the wind blows (p6-map open check 5: Ktisis's range, Brio's runs -30 to 100).", 0, 1.5f, (ref EnvLayout s) => ref s.Wind.Speed),
+        EnvField.Angle(WorldParts.Wind, "direction", "Direction", "Where the wind blows to.", -180, 180, (ref EnvLayout s) => ref s.Wind.Direction),
+        EnvField.Angle(WorldParts.Wind, "angle", "Angle", "The wind's tilt, from level (0°) to straight down (90°).", 0, 180, (ref EnvLayout s) => ref s.Wind.Angle),
+        EnvField.Float(WorldParts.Wind, "speed", "Speed", "How fast the wind blows.", 0, 1.5f, (ref EnvLayout s) => ref s.Wind.Speed),
     ];
 
     /// <summary>The section's fields in the editor's order.</summary>

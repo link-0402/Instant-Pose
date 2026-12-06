@@ -214,11 +214,11 @@ internal static class SceneLoads
         if (whereSaved)
             return same
                 ? (ScenePlacement.OutOf(scene.Origin), null, null)
-                : (null, null, $"\"Where saved\" works only in the territory the scene was saved in ({scene.Territory}); this is {territoryNow}. Load it here instead.");
+                : (null, null, "\"Where saved\" only works in the zone the scene was saved in. Load it here instead.");
         if (!here.IsValid)
-            return (null, null, "Your GPose character's spot isn't finite, so the scene can't be placed by it.");
+            return (null, null, "Your character's position is invalid, so the scene can't be placed around it.");
         var warning = same ? null
-            : $"The scene was saved in territory {scene.Territory} and this is {territoryNow}: it is placed by your GPose character, and the ground here may be higher or lower.";
+            : "The scene was saved in another zone. It's placed around your character, and the ground here may be higher or lower.";
         return (ScenePlacement.OutOf(here), warning, null);
     }
 
@@ -244,8 +244,8 @@ internal static class SceneLoads
         {
             if (size(pick) is { } picked)
                 return new SceneMcdfCheck(SceneMcdfStatus.Picked, pick, null, picked == mcdf.Size ? null
-                    : $"the MCDF picked for it, {Path.GetFileName(pick)}, is {picked} bytes, not the {mcdf.Size} the scene saved for {mcdf.Name}; it is used anyway");
-            gone = $"the MCDF picked for it, {pick}, isn't there, so it is looked for beside the scene file";
+                    : $"the picked MCDF, {Path.GetFileName(pick)}, is {picked} bytes, but {mcdf.Name} was {mcdf.Size} bytes when saved; using it anyway");
+            gone = $"the picked MCDF, {pick}, is missing, so the one next to the scene file is used";
         }
         var (status, path, problem) = Beside(sceneFolder, mcdf, size);
         return new SceneMcdfCheck(pick == Ignore && path == null ? SceneMcdfStatus.Ignored : status, path, problem, gone);
@@ -260,12 +260,12 @@ internal static class SceneLoads
     private static (SceneMcdfStatus Status, string? Path, string? Problem) Beside(string? sceneFolder, SceneMcdf mcdf, Func<string, long?> size)
     {
         if (string.IsNullOrEmpty(sceneFolder))
-            return (SceneMcdfStatus.Missing, null, $"the scene's folder isn't known, so {mcdf.Name} can't be looked for");
+            return (SceneMcdfStatus.Missing, null, $"the scene's folder is unknown, so {mcdf.Name} can't be found");
         var path = Path.Combine(sceneFolder, mcdf.Name);
         return size(path) switch
         {
-            null => (SceneMcdfStatus.Missing, null, $"{mcdf.Name} isn't beside the scene file"),
-            var found when found != mcdf.Size => (SceneMcdfStatus.WrongSize, null, $"{mcdf.Name} beside the scene file is {found} bytes, not the {mcdf.Size} the scene saved"),
+            null => (SceneMcdfStatus.Missing, null, $"{mcdf.Name} isn't next to the scene file"),
+            var found when found != mcdf.Size => (SceneMcdfStatus.WrongSize, null, $"{mcdf.Name} next to the scene file is {found} bytes, but was {mcdf.Size} bytes when saved"),
             _ => (SceneMcdfStatus.Found, path, null),
         };
     }
@@ -342,7 +342,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
         public bool Ready => Live != null && Settled && !Failed;
 
-        public string Label => Live is { } live ? $"{Scene.Name} (object {live.ObjectIndex})" : Scene.Name;
+        public string Label => Scene.Name;
     }
 
     private readonly List<Entry> entries = [];
@@ -384,7 +384,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     public string? Start(SceneRead read, string? folder, SceneLoadOptions options, IReadOnlyDictionary<Guid, string>? picks = null)
     {
         if (Running)
-            return "A scene is loading already: cancel it first.";
+            return "A scene is already loading. Cancel it first.";
         if (read.Scene is not { } loading)
             return read.Problem ?? "There is no scene to load.";
         if (!game.InGPose)
@@ -392,9 +392,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (options.Parts == SceneParts.None)
             return "Pick at least one part of the scene to load.";
         if (game.You is not { } yours)
-            return "Your GPose character (object 201) isn't tracked and drawn: a scene is placed by it.";
+            return "Your character isn't loaded yet. Scenes are placed around it.";
         if (yours.Id.ObjectIndex != GPoseIndices.First)
-            return "Your GPose character isn't object 201.";
+            return "Your character isn't in its usual GPose slot, so the scene can't be placed.";
         var here = SceneCapture.Origin(new CaptureActor(yours.Id, ActorKind.Yours, string.Empty, null, yours.Place, yours.Model, false), yours.Place);
         var (placed, warned, refused) = SceneLoads.Frame(loading, options.WhereSaved, game.Territory, here);
         if (placed is not { } by)
@@ -453,7 +453,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (check.Path is not { } path)
             {
                 entry.McdfHandled = true;
-                left.Add($"{entry.Scene.Name}: its MCDF wasn't loaded ({check.Problem}); its .chara look is used instead.");
+                left.Add($"{entry.Scene.Name}: its MCDF wasn't loaded ({check.Problem}), so its .chara look is used instead.");
                 continue;
             }
             entry.McdfName = Path.GetFileName(path);
@@ -473,7 +473,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         }
         if (game.You?.Id != you)
         {
-            Stop("your GPose character changed or went");
+            Stop("your character changed or is gone");
             return;
         }
         if (game.Territory != territory)
@@ -508,7 +508,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         }
         catch (Exception e)
         {
-            Stop($"a step failed: {e.GetType().Name}: {e.Message}");
+            Stop($"something went wrong: {e.Message}");
         }
     }
 
@@ -539,15 +539,15 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             var props = game.DeleteProps();
             var lights = game.DeleteLights();
             var (cameras, kept) = game.DeleteCameras();
-            done.Add($"Replace: deleted Instant Pose's {Count(actors, "spawn")}, {Count(props, "prop")}, {Count(lights, "light")} and {Count(cameras, "camera")}; nothing else.");
+            done.Add($"Replace: deleted {Count(actors, "spawned actor")}, {Count(props, "prop")}, {Count(lights, "light")} and {Count(cameras, "camera")}.");
             if (kept != null)
-                left.Add($"Replace: Instant Pose's cameras weren't deleted: {kept.TrimEnd('.')}.");
+                left.Add($"Replace: the cameras weren't deleted: {kept.TrimEnd('.')}.");
         }
         if (deleted.All(actor => !game.Tracked(actor)))
             Next(SceneLoadStage.Spawning);
         else if (frames > ReplaceFrames)
         {
-            left.Add($"Replace: {deleted.Count(game.Tracked)} deleted spawns were still tracked after {ReplaceFrames} frames.");
+            left.Add($"Replace: {Count(deleted.Count(game.Tracked), "deleted actor")} still hadn't gone after {ReplaceFrames} frames.");
             Next(SceneLoadStage.Spawning);
         }
     }
@@ -561,7 +561,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         {
             if (View(entry) is not { } view)
             {
-                Fail(entry, "it went before it was drawn");
+                Fail(entry, "it was gone before it loaded");
                 continue;
             }
             if (view.Settled)
@@ -573,7 +573,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         else if (frames > SpawnFrames)
         {
             foreach (var entry in waiting)
-                Fail(entry, $"it wasn't drawn in {SpawnFrames} frames; it stays as it is, without the rest of the scene");
+                Fail(entry, $"it didn't load within {SpawnFrames} frames, so it stays as it is, without the rest of the scene");
             Next(SceneLoadStage.Linking);
         }
     }
@@ -594,13 +594,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         {
             spawns.Delete(actor.ObjectIndex);
             entry.Failed = true;
-            left.Add($"{entry.Scene.Name} wasn't spawned: it landed at object {actor.ObjectIndex}, outside GPose's actors.");
+            left.Add($"{entry.Scene.Name} wasn't spawned: it appeared outside GPose's actors.");
             return;
         }
         entry.Live = actor;
         live[entry.Scene.Id] = actor;
         items[entry.Scene.Id] = SceneItem.Actor(actor, false);
-        done.Add($"Spawned {entry.Scene.Name} as {view.Name} (object {actor.ObjectIndex}).");
+        done.Add($"Spawned {entry.Scene.Name} as {view.Name}.");
     }
 
     /// <summary>The spawn has settled: placed in the frame, given its companion and its saved name.</summary>
@@ -613,9 +613,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (entry.Scene.Companion is { } pick)
         {
             if (spawns.SetCompanion(actor.ObjectIndex, pick.Kind, pick.Id) is { } refused)
-                left.Add($"{entry.Label}: its {pick} wasn't set: {refused}");
+                left.Add($"{entry.Label}: couldn't add its {pick}: {refused}");
             else
-                done.Add($"{entry.Label}: its {pick} is out.");
+                done.Add($"{entry.Label}: added its {pick}.");
         }
         if (!SceneLoads.Fallback(entry.Scene.Name))
             game.Rename(actor, entry.Scene.Name);
@@ -641,19 +641,19 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (entry.Mcdf.Problem is { } unread)
             {
                 entry.Mcdf.Drop();
-                left.Add($"{entry.Label}: its MCDF {name} couldn't be read ({unread.TrimEnd('.')}); its .chara look is used instead.");
+                left.Add($"{entry.Label}: couldn't read its MCDF {name} ({unread.TrimEnd('.')}), so its .chara look is used instead.");
                 continue;
             }
             var (applied, why) = entry.Mcdf.Apply(entry.Live!.Value);
             entry.McdfApplied = applied;
             if (applied)
             {
-                done.Add($"{entry.Label}: its MCDF {name} is on{(why != null ? $" ({why.TrimEnd('.')})" : "")}.");
+                done.Add($"{entry.Label}: applied its MCDF {name}{(why != null ? $" ({why.TrimEnd('.')})" : "")}.");
                 if (entry.McdfNote is { } note)
                     done.Add($"{entry.Label}: {note}.");
             }
             else
-                left.Add($"{entry.Label}: its MCDF {name} didn't go on ({why?.TrimEnd('.')}); its .chara look is used instead.");
+                left.Add($"{entry.Label}: couldn't apply its MCDF {name} ({why?.TrimEnd('.')}), so its .chara look is used instead.");
         }
         var reading = entries.Any(entry => entry.Mcdf != null && !entry.McdfHandled);
         if (Wait(reading, Spawned(), LinkFrames, "the plugin links' redraws"))
@@ -662,7 +662,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             {
                 entry.McdfHandled = true;
                 entry.Mcdf!.Drop();
-                left.Add($"{entry.Label}: its MCDF wasn't read in {LinkFrames} frames; its .chara look is used instead.");
+                left.Add($"{entry.Label}: its MCDF took longer than {LinkFrames} frames to read, so its .chara look is used instead.");
             }
             Next(SceneLoadStage.Looking);
         }
@@ -682,7 +682,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         {
             Record(entry, spawns.ApplyState(actor.ObjectIndex, state), "its Glamourer state");
             if (links.Design is { } skipped)
-                left.Add($"{entry.Label}: its design \"{skipped.Name}\" wasn't applied: its saved Glamourer state holds its look.");
+                left.Add($"{entry.Label}: skipped its design \"{skipped.Name}\" because its saved Glamourer state already has its look.");
         }
         else if (links.Design is { } design)
             Record(entry, spawns.SetDesign(actor.ObjectIndex, design), $"its design \"{design.Name}\"");
@@ -715,13 +715,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     {
         if (frames == 1 && options.Takes(SceneParts.Actors))
             foreach (var entry in entries.Where(entry => entry.Ready && entry.Scene.Hidden))
-                Record(entry, game.SetHidden(entry.Live!.Value, true), "hidden");
+                Record(entry, game.SetHidden(entry.Live!.Value, true), "its hidden state");
         foreach (var entry in Posed())
         {
             var actor = entry.Live!.Value;
             if (!game.Tracked(actor))
             {
-                Fail(entry, "it went before its pose went on");
+                Fail(entry, "it was gone before its pose was applied");
                 continue;
             }
             if (!game.PoseReady(actor))
@@ -737,7 +737,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (waiting.Count > 0 && frames <= PoseFrames)
             return;
         foreach (var entry in waiting)
-            left.Add($"{entry.Label}: its pose wasn't applied: its pose copies weren't there in {PoseFrames} frames, or a gesture stayed open.");
+            left.Add($"{entry.Label}: its pose wasn't applied because the actor wasn't ready within {PoseFrames} frames, or an edit was still in progress.");
         game.StopWatching();
         Next(SceneLoadStage.Placing);
     }
@@ -772,17 +772,17 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             {
                 var orbit = SceneLoads.Orbit(entry.Orbit, live);
                 if (entry.Orbit != null && orbit == null)
-                    left.Add($"Camera '{entry.Camera.Name}' orbits an actor that wasn't loaded: it orbits the game's target.");
+                    left.Add($"Camera '{entry.Camera.Name}' orbited an actor that wasn't loaded, so it orbits the GPose target.");
                 var track = SceneLoads.Orbit(entry.Track, live);
                 if (entry.Track != null && track == null)
-                    left.Add($"Camera '{entry.Camera.Name}' tracks bones of an actor that wasn't loaded: it tracks nothing.");
+                    left.Add($"Camera '{entry.Camera.Name}' tracked an actor that wasn't loaded, so it no longer tracks anything.");
                 var (camera, why) = game.AddCamera(frame.Camera(entry.Camera), orbit, track);
                 if (camera is { } id)
                     items[entry.Id] = SceneItem.Camera(id);
                 Part(why, $"Camera '{entry.Camera.Name}'");
             }
             if (!loading.Cameras.Any(entry => entry.Current) && game.SelectCamera(0) is { } back)
-                left.Add($"The default camera couldn't be made current again: {back}");
+                left.Add($"Couldn't switch back to the default camera: {back}");
         }
         if (options.Takes(SceneParts.Environment) && loading.Environment is { } environment)
         {
@@ -810,7 +810,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (frames <= cap)
             return false;
         if (unsettled.Count > 0)
-            left.Add($"{string.Join(", ", unsettled.Select(entry => entry.Label))}: {what} didn't end in {cap} frames; the load went on.");
+            left.Add($"{string.Join(", ", unsettled.Select(entry => entry.Label))}: {what} took longer than {cap} frames, so the load went on.");
         return true;
     }
 
@@ -841,9 +841,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     private void Record(Entry entry, string? why, string what)
     {
         if (why == null)
-            done.Add($"{entry.Label}: {what} went on.");
+            done.Add($"{entry.Label}: applied {what}.");
         else
-            left.Add($"{entry.Label}: {what} didn't go on: {why.TrimEnd('.')}.");
+            left.Add($"{entry.Label}: couldn't apply {what}: {why.TrimEnd('.')}.");
     }
 
     /// <summary>The light or prop made attached to its saved bone, on the actor this load made or posed for the link's scene id; listed when that actor wasn't loaded.</summary>
@@ -853,19 +853,19 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             return;
         if (!live.TryGetValue(link.Actor, out var actor))
         {
-            left.Add($"{what} was attached to an actor that wasn't loaded: it stays where the scene put it, attached to nothing.");
+            left.Add($"{what} was attached to an actor that wasn't loaded. It stays where the scene put it, unattached.");
             return;
         }
         if (game.Attach(target, actor, link) is { } why)
-            left.Add($"{what} wasn't attached to {link.Bone} again: {why.TrimEnd('.')}.");
+            left.Add($"{what} couldn't be attached to {link.Bone}: {why.TrimEnd('.')}.");
         else
-            done.Add($"{what} follows {link.Bone} of object {actor.ObjectIndex} again.");
+            done.Add($"{what} is attached to {link.Bone} again.");
     }
 
     private void Part(string? why, string what)
     {
         if (why == null)
-            done.Add($"{what} is in.");
+            done.Add($"Loaded {what}.");
         else
             left.Add($"{what} wasn't loaded: {why.TrimEnd('.')}.");
     }
@@ -903,13 +903,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         catch (Exception e)
         {
             // The load itself is done: what went wrong with the folders is listed rather than lost after the last stage.
-            left.Add($"Folders: the scene's folders weren't made: {e.GetType().Name}: {e.Message.TrimEnd('.')}.");
+            left.Add($"Folders: couldn't create the scene's folders: {e.Message.TrimEnd('.')}.");
             return;
         }
         if (made > 0)
-            done.Add($"The Scene tab has the scene's {Count(made, "folder")} again.");
+            done.Add($"Restored the scene's {Count(made, "folder")} in the Scene tab.");
         if (made < loading.Folders.Count)
-            left.Add($"{Count(loading.Folders.Count - made, "folder")} of the scene's weren't made: nothing in them was loaded.");
+            left.Add($"Skipped {Count(loading.Folders.Count - made, "folder")}: nothing in them was loaded.");
         left.AddRange(problems.Select(problem => $"Folders: {problem.TrimEnd('.')}."));
     }
 
@@ -954,7 +954,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (Rest(stage) is { } rest)
                 left.Add($"{why}: {rest}");
         if (scene!.Folders.Count > 0)
-            left.Add($"{why}: the scene's folders weren't made in the Scene tab.");
+            left.Add($"{why}: the scene's folders weren't created in the Scene tab.");
     }
 
     /// <summary>What a stage not finished leaves undone, or null when it had nothing to do.</summary>
@@ -963,14 +963,14 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         var loading = scene!;
         return stage switch
         {
-            SceneLoadStage.Replacing when options.Replace => "the old spawns may not all have gone.",
+            SceneLoadStage.Replacing when options.Replace => "some old spawned actors may still be there.",
             SceneLoadStage.Spawning when entries.Any(entry => !entry.Scene.You && !entry.Settled && !entry.Failed) =>
-                "some actors weren't spawned or placed; those spawned stay.",
+                "some actors weren't spawned or placed; those already spawned stay.",
             SceneLoadStage.Linking when options.Takes(SceneParts.Links) && entries.Any(entry => !entry.Scene.You && entry.Scene.Links != null && !entry.Failed) =>
-                "the spawns' plugin links and MCDF files weren't all applied.",
-            SceneLoadStage.Looking when options.Takes(SceneParts.Looks) || options.Takes(SceneParts.YourLook) => "the looks weren't all applied.",
+                "some plugin links and MCDF files weren't applied.",
+            SceneLoadStage.Looking when options.Takes(SceneParts.Looks) || options.Takes(SceneParts.YourLook) => "some looks weren't applied.",
             SceneLoadStage.Posing when options.Takes(SceneParts.Poses) && entries.Any(entry => !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null)) =>
-                "the poses and model transforms weren't all applied.",
+                "some poses and model transforms weren't applied.",
             SceneLoadStage.Placing when Needed(SceneLoadStage.Placing) => "the props, lights, cameras and environment weren't loaded.",
             _ => null,
         };

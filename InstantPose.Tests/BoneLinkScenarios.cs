@@ -371,13 +371,13 @@ internal static class BoneLinkScenarios
         f.Links.Attach(BoneLinkTarget.Prop(prop), Two, Head);
         f.Links.ActorGone(One.ObjectIndex);
         Assertions.Check(f.Links.Count == 2 && f.Links.Find(BoneLinkTarget.Light(first)) == null && f.Links.Note is { } note &&
-                         note.Contains($"{Hand} of object 202, which is gone", StringComparison.Ordinal) && f.Warnings.Count == 1,
+                         note.Contains($"{Hand} on an actor that is gone", StringComparison.Ordinal) && f.Warnings.Count == 1,
             $"actor gone: its links are dropped with a note and a warning, the others kept ({f.Links.Note})");
         Assertions.Check(Near(f.LightAt(first).Position, new Vector3(2, 1, 0)), "actor gone: the light stays where it was");
         // Redrawn into another object at the same index, or no longer tracked: the step drops it.
         f.Game.Actors.Remove(Two);
         f.Links.Step();
-        Assertions.Check(f.Links.Count == 0 && f.Links.Note is { } untracked && untracked.Contains("is no longer tracked", StringComparison.Ordinal),
+        Assertions.Check(f.Links.Count == 0 && f.Links.Note is { } untracked && untracked.Contains("is no longer available", StringComparison.Ordinal),
             "actor gone: an actor no longer tracked at its index and address drops its links at the step, noted");
         f.Links.Detach(BoneLinkTarget.Light(second));
         Assertions.Check(f.Links.Note == null, "actor gone: the note goes with the next detach");
@@ -391,13 +391,13 @@ internal static class BoneLinkScenarios
         f.Game.InGPose = false;
         Assertions.Check(f.Links.Attach(target, One, Hand) == BoneLinkList.NotInGPose, "refused: outside GPose");
         f.Game.InGPose = true;
-        Assertions.Check(f.Links.Attach(BoneLinkTarget.Light(99), One, Hand) == "There is no light 99." &&
-                         f.Links.Attach(BoneLinkTarget.Prop(99), One, Hand) == "There is no prop 99.", "refused: a light or prop that isn't there");
-        Assertions.Check(f.Links.Attach(target, new ActorId(204, 0x4000), Hand) is { } untracked && untracked.Contains("isn't a tracked actor", StringComparison.Ordinal) &&
+        Assertions.Check(f.Links.Attach(BoneLinkTarget.Light(99), One, Hand) == "Light 99 doesn't exist." &&
+                         f.Links.Attach(BoneLinkTarget.Prop(99), One, Hand) == "Prop 99 doesn't exist.", "refused: a light or prop that isn't there");
+        Assertions.Check(f.Links.Attach(target, new ActorId(204, 0x4000), Hand) is { } untracked && untracked.Contains("The actor is gone", StringComparison.Ordinal) &&
                          f.Links.Attach(target, new ActorId(202, 0x9999), Hand) != null, "refused: an actor not tracked, or another object at its index");
         Assertions.Check(f.Links.Attach(target, One, "") != null && f.Links.Attach(target, One, "j te") != null && f.Links.Attach(target, One, new string('j', 65)) != null,
             "refused: a bone name empty, with a space or too long");
-        Assertions.Check(f.Links.Attach(target, One, "j_ude_b_l") is { } unread && unread.Contains("can't be read now", StringComparison.Ordinal),
+        Assertions.Check(f.Links.Attach(target, One, "j_ude_b_l") is { } unread && unread.Contains("Couldn't read the bone", StringComparison.Ordinal),
             "refused: a bone that doesn't read");
         Assertions.Check(f.Links.Count == 0 && f.Links.Restore(target, One, Hand, Vector3.Zero, default) != null &&
                          f.Links.Restore(target, One, Hand, new Vector3(float.NaN, 0, 0), Quaternion.Identity) != null && f.Links.Count == 0,
@@ -540,7 +540,7 @@ internal static class BoneLinkScenarios
         root["Actors"]![1]!["Name"] = new string('x', ActorNames.MaxLength + 1);
         var tampered = SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
         Assertions.Check(tampered is { Scene: { } kept, Problem: null } && kept.Actors.Count == 1 && kept.Lights.Count == 1 && kept.Lights[0].Light.Link == null &&
-                         kept.Props[0].Prop.Link != null && tampered.LeftOut.Any(item => item.StartsWith("Light 1 is attached to an actor that was left out", StringComparison.Ordinal)),
+                         kept.Props[0].Prop.Link != null && tampered.LeftOut.Any(item => item.StartsWith("Light 1 was attached to a skipped actor", StringComparison.Ordinal)),
             $"scene: a light attached to an actor left out is kept unattached, noted ({string.Join(" / ", tampered.LeftOut)})");
 
         var stranger = Linked with { Actor = new Guid("00000000-0000-0000-0000-0000000000ff") };

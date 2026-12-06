@@ -94,13 +94,13 @@ internal sealed class GazeRig
     public static string? Problem(SkeletonDescription? body)
     {
         if (body == null)
-            return "Gaze can't turn this actor: its skeleton's reference pose couldn't be read.";
+            return "Gaze doesn't work on this actor: its skeleton couldn't be read.";
         int back = Find(body, Back), neck = Find(body, Neck), head = Find(body, Head);
         string[] missing = [.. new[] { (Name: Back, At: back), (Name: Neck, At: neck), (Name: Head, At: head) }.Where(bone => bone.At < 0).Select(bone => bone.Name)];
         if (missing.Length > 0)
-            return $"Gaze can't turn this actor: its skeleton has no {string.Join(", ", missing)}.";
+            return $"Gaze doesn't work on this actor: it's missing {string.Join(", ", missing.Select(BoneNames.Readable))}.";
         if (!PinChains.IsBelow(body, head, neck) || !PinChains.IsBelow(body, neck, back))
-            return $"Gaze can't turn this actor: its {Head} doesn't hang from its {Neck} and {Back}.";
+            return "Gaze doesn't work on this actor: its head isn't attached to its neck and back.";
         return null;
     }
 
@@ -117,7 +117,7 @@ internal sealed class GazeRig
         // The turned bones are kept as bits of an int.
         if (path.Count > 31)
         {
-            problem = $"Gaze can't turn this actor: its {Head} hangs {path.Count} bones deep.";
+            problem = "Gaze doesn't work on this actor: its head bone is in an unexpected place.";
             return null;
         }
         var chain = Path(body!, path);
@@ -401,12 +401,12 @@ internal sealed class GazeEyes
     public static string? Problem(SkeletonDescription? partial)
     {
         if (partial == null)
-            return "Gaze can't turn this actor's eyes: their skeleton's reference pose couldn't be read.";
+            return "This actor's eyes can't be moved: its face couldn't be read.";
         var index = MotionMath.Index(partial);
         if (!index.TryGetValue(Left, out var left) || !index.TryGetValue(Right, out var right))
-            return $"Gaze can't turn this actor's eyes: its skeleton has no {Left} and {Right}.";
+            return "This actor's eyes can't be moved: it has no eye bones.";
         if (!index.TryGetValue(GazeRig.Head, out var head) || !PinChains.IsBelow(partial, left, head) || !PinChains.IsBelow(partial, right, head))
-            return $"Gaze can't turn this actor's eyes: they don't hang from a {GazeRig.Head}.";
+            return "This actor's eyes can't be moved: they aren't attached to its head.";
         return null;
     }
 
@@ -427,7 +427,7 @@ internal sealed class GazeEyes
         var chain = GazeRig.Path(partial!, bones);
         if (chain.Bones.Select((bone, i) => i == 0 ? bone.Parent >= 0 : bone.Parent < 0 || bone.Parent >= i).Any(wrong => wrong))
         {
-            problem = "Gaze can't turn this actor's eyes: their bones don't come after their parents.";
+            problem = "This actor's eyes can't be moved: its eye bones are out of order.";
             return null;
         }
         var rest = partial!.RestModel();

@@ -74,13 +74,13 @@ internal static class WorldLockScenarios
     static void OutsideZoneRefused()
     {
         var f = new Fixture();
-        Assertions.Check(f.Locks.SetWeather(8) is { } why && why.Contains("isn't one of this zone's weathers") && why.Contains("2, 3, 4, 7, 50"),
+        Assertions.Check(f.Locks.SetWeather(8) is { } why && why.Contains("isn't available in this zone") && why.Contains("2, 3, 4, 7, 50"),
             "zone list: a weather of the sheet outside the zone's list refused, the list named");
         Assertions.Check(!f.Locks.WeatherLocked && f.Plan == WorldPlan.None && f.Log.Count == 0, "zone list: nothing touched, planned or written");
         f.Game.Weather = f.Game.Weather!.Value with { Active = 8 };
         Assertions.Check(f.Locks.LockWeather() != null && !f.Locks.WeatherLocked, "zone list: locking a shown weather outside the list is refused too");
         f.Game.Zone = [];
-        Assertions.Check(f.Locks.SetWeather(2) is { } none && none.Contains("lists no weathers") && !f.Locks.WeatherLocked, "zone list: a zone with no list takes none");
+        Assertions.Check(f.Locks.SetWeather(2) is { } none && none.Contains("has no weathers") && !f.Locks.WeatherLocked, "zone list: a zone with no list takes none");
         f.Game.Zone = [2, 8];
         Assertions.Check(f.Locks.SetWeather(8) == null && f.Plan.Weather == 8, "zone list: in the list, held");
     }

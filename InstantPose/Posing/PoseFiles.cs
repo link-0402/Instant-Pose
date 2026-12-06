@@ -133,7 +133,7 @@ internal static class PoseFiles
         // Text that isn't UTF-8 inside a string throws InvalidOperationException from GetString, a bad number FormatException.
         catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException or ArgumentException)
         {
-            throw new InvalidDataException("The file is not a pose file.");
+            throw new InvalidDataException("The file isn't a pose file.");
         }
     }
 
@@ -149,7 +149,7 @@ internal static class PoseFiles
         }
         catch (JsonException)
         {
-            throw new InvalidDataException("The file is not a pose file.");
+            throw new InvalidDataException("The file isn't a pose file.");
         }
         using (document)
         {
@@ -316,13 +316,13 @@ internal static class PoseFiles
     public static string? ImageProblem(byte[] bytes)
     {
         if (bytes.Length == 0)
-            return "The picture is empty.";
+            return "The thumbnail is empty.";
         if (bytes.Length > MaximumImageBytes)
-            return $"The picture is larger than {MaximumImageBytes / (1024 * 1024)} MB.";
+            return $"The thumbnail is larger than {MaximumImageBytes / (1024 * 1024)} MB.";
         ReadOnlySpan<byte> png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
         var isPng = bytes.AsSpan().StartsWith(png);
         var isJpeg = bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
-        return isPng || isJpeg ? null : "The picture isn't a PNG or a JPEG.";
+        return isPng || isJpeg ? null : "The thumbnail isn't a PNG or JPEG.";
     }
 
     /// <summary>Brio's tags box: the text split at commas, each trimmed, empty and repeated ones left out.</summary>
@@ -357,7 +357,7 @@ internal static class PoseFiles
         var applied = metadata.ApplyTo(Parse(bytes));
         try
         {
-            var root = JsonNode.Parse(bytes.AsSpan(Bom(bytes)), null, ReadOptions) as JsonObject ?? throw new InvalidDataException("The file is not a pose file.");
+            var root = JsonNode.Parse(bytes.AsSpan(Bom(bytes)), null, ReadOptions) as JsonObject ?? throw new InvalidDataException("The file isn't a pose file.");
             // The object reads its fields here, the first time it is touched.
             Put(root, "Author", applied.Author);
             Put(root, "Version", applied.Version);
@@ -374,7 +374,7 @@ internal static class PoseFiles
         }
         catch (JsonException)
         {
-            throw new InvalidDataException("The file is not a pose file.");
+            throw new InvalidDataException("The file isn't a pose file.");
         }
         // A field written twice: which one each tool reads isn't sure, so the file isn't rewritten.
         catch (ArgumentException)
@@ -490,13 +490,13 @@ internal static class PoseFiles
     {
         name = name.Trim();
         if (name.Length == 0)
-            return "Type a name.";
+            return "Enter a name.";
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return "A name can't have \\ / : * ? \" < > |.";
         if (name.EndsWith('.'))
             return "A name can't end in a dot.";
         if (DeviceNames.Contains(name.Split('.')[0].TrimEnd(), StringComparer.OrdinalIgnoreCase))
-            return "Windows keeps that name.";
+            return "Windows reserves that name.";
         return null;
     }
 

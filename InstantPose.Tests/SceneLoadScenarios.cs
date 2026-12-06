@@ -127,7 +127,7 @@ internal static class SceneLoadScenarios
             "order: two spawns made, three actors posed (You and both spawns), each once" + Detail(calls));
         Assertions.Check(rig.Loader.Actors.Select(actor => actor.ObjectIndex).SequenceEqual([201, 202, 203]) && rig.Spawns.Count == 2,
             "order: the load lists 201 and its two new spawns; the old spawn is gone");
-        Assertions.Check(Has(report.Done, "Replace: deleted Instant Pose's 1 spawn, 2 props, 1 light and 2 cameras; nothing else") && Has(report.LeftOut, "design \"Red dress\" wasn't applied: its saved Glamourer state"),
+        Assertions.Check(Has(report.Done, "Replace: deleted 1 spawned actor, 2 props, 1 light and 2 cameras.") && Has(report.LeftOut, "skipped its design \"Red dress\" because its saved Glamourer state"),
             $"order: the report says what Replace deleted, and the design the Glamourer state won over ({string.Join(" / ", report.LeftOut)})");
         Assertions.Check(!calls.Contains("look 201 redraw=False") && !calls.Any(call => call.StartsWith("look 202", StringComparison.Ordinal)),
             "order: your look isn't applied unless ticked, and a spawn whose MCDF went on keeps it, not its .chara" + Detail(calls));
@@ -168,7 +168,7 @@ internal static class SceneLoadScenarios
         var mounted = new Rig();
         mounted.Start(scene with { Actors = [scene.Actors[0], scene.Actors[1] with { Companion = new CompanionPick(CompanionKind.Mount, 12) }] });
         mounted.Run();
-        Assertions.Check(mounted.Calls.Contains("companion setup 202 Mount 12") && Has(mounted.Loader.Report.Done, "is out") &&
+        Assertions.Check(mounted.Calls.Contains("companion setup 202 Mount 12") && Has(mounted.Loader.Report.Done, "Actor 2: added its") &&
                          mounted.Calls.IndexOf("companion setup 202 Mount 12") > mounted.Calls.IndexOf("place 202"),
             "companion: a spawn saved with one gets a companion slot and, once placed, its companion" + mounted.Log);
     }
@@ -239,7 +239,7 @@ internal static class SceneLoadScenarios
         rig.Start(Scene());
         rig.RunUntil(() => rig.Loader.Stage == SceneLoadStage.Linking);
         var linking = rig.RunUntil(() => rig.Loader.Stage != SceneLoadStage.Linking, SceneLoader.LinkFrames + 50);
-        Assertions.Check(linking == SceneLoader.LinkFrames + 1 && Has(rig.Loader.Report.LeftOut, "Bard (object 203): the plugin links' redraws didn't end in 3600 frames"),
+        Assertions.Check(linking == SceneLoader.LinkFrames + 1 && Has(rig.Loader.Report.LeftOut, "Bard: the plugin links' redraws took longer than 3600 frames"),
             $"cap: a redraw that never ends lets the links' stage go on after {SceneLoader.LinkFrames} frames, listed ({linking})");
         var looking = rig.RunUntil(() => rig.Loader.Stage != SceneLoadStage.Looking, SceneLoader.LookFrames + 50);
         Assertions.Check(looking == SceneLoader.LookFrames + 1 && rig.Loader.Stage == SceneLoadStage.Posing, $"cap: the looks' wait too ({looking})");
@@ -251,14 +251,14 @@ internal static class SceneLoadScenarios
         poses.Start(Scene());
         poses.RunUntil(() => poses.Loader.Stage == SceneLoadStage.Posing);
         var posing = poses.RunUntil(() => poses.Loader.Stage != SceneLoadStage.Posing, 500);
-        Assertions.Check(posing == SceneLoader.PoseFrames + 1 && !poses.Calls.Contains("pose 202") && Has(poses.Loader.Report.LeftOut, "Actor 2 (object 202): its pose wasn't applied"),
+        Assertions.Check(posing == SceneLoader.PoseFrames + 1 && !poses.Calls.Contains("pose 202") && Has(poses.Loader.Report.LeftOut, "Actor 2: its pose wasn't applied"),
             $"cap: a pose whose copies never come is listed after {SceneLoader.PoseFrames} frames ({posing})");
 
         var reading = new Rig();
         reading.Game.ReadsDone = false;
         reading.Start(Scene());
         reading.Run();
-        Assertions.Check(reading.Game.Reads.Single().Drops > 0 && Has(reading.Loader.Report.LeftOut, "its MCDF wasn't read in 3600 frames") && reading.Calls.Contains("look 202 redraw=True"),
+        Assertions.Check(reading.Game.Reads.Single().Drops > 0 && Has(reading.Loader.Report.LeftOut, "its MCDF took longer than 3600 frames to read") && reading.Calls.Contains("look 202 redraw=True"),
             "cap: an MCDF read that never ends is dropped after the links' cap, and the spawn takes its .chara look");
 
         var undrawn = new Rig();
@@ -266,7 +266,7 @@ internal static class SceneLoadScenarios
         undrawn.Frozen = true;
         undrawn.Start(Scene());
         var spawning = undrawn.RunUntil(() => undrawn.Loader.Stage != SceneLoadStage.Spawning, SceneLoader.SpawnFrames + 50);
-        Assertions.Check(spawning == SceneLoader.SpawnFrames + 1 && Has(undrawn.Loader.Report.LeftOut, "wasn't drawn in 1500 frames") && !undrawn.Calls.Any(call => call.StartsWith("place", StringComparison.Ordinal)),
+        Assertions.Check(spawning == SceneLoader.SpawnFrames + 1 && Has(undrawn.Loader.Report.LeftOut, "didn't load within 1500 frames") && !undrawn.Calls.Any(call => call.StartsWith("place", StringComparison.Ordinal)),
             $"cap: spawns not drawn in {SceneLoader.SpawnFrames} frames are listed and get nothing more ({spawning})");
         undrawn.Run();
         Assertions.Check(undrawn.Loader.Report.Stage == SceneLoadStage.Done && undrawn.Calls.Contains("pose 201") && !undrawn.Calls.Any(call => call is "pose 202" or "collection 202 Duo"),
@@ -279,7 +279,7 @@ internal static class SceneLoadScenarios
         gone.Ticks(1);
         gone.Spawner.Slots.Remove(2);
         gone.Run();
-        Assertions.Check(Has(gone.Loader.Report.LeftOut, "Actor 2 (object 202): it went before it was drawn") && !gone.Calls.Any(call => call is "place 202" or "pose 202" or "collection 202 Duo" or "mcdf apply 202") && gone.Game.Reads.Single().Drops > 0 &&
+        Assertions.Check(Has(gone.Loader.Report.LeftOut, "Actor 2: it was gone before it loaded") && !gone.Calls.Any(call => call is "place 202" or "pose 202" or "collection 202 Duo" or "mcdf apply 202") && gone.Game.Reads.Single().Drops > 0 &&
                          gone.Calls.Contains("pose 203") && gone.Loader.Report.Stage == SceneLoadStage.Done,
             "gone: a spawn that goes before it settles is listed and gets nothing more; the other goes on" + gone.Log);
 
@@ -288,7 +288,7 @@ internal static class SceneLoadScenarios
         lingering.Game.Lingering.Add(202);
         lingering.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
         var replacing = lingering.RunUntil(() => lingering.Loader.Stage != SceneLoadStage.Replacing, 500);
-        Assertions.Check(replacing == SceneLoader.ReplaceFrames + 1 && Has(lingering.Loader.Report.LeftOut, "1 deleted spawns were still tracked"),
+        Assertions.Check(replacing == SceneLoader.ReplaceFrames + 1 && Has(lingering.Loader.Report.LeftOut, "1 deleted actor still hadn't gone"),
             $"cap: Replace waits for the deleted spawns to leave the tracker, at most {SceneLoader.ReplaceFrames} frames ({replacing})");
         var waited = new Rig();
         waited.SpawnOld();
@@ -350,7 +350,7 @@ internal static class SceneLoadScenarios
         refused.Game.CamerasRefused = "A cutscene plays.";
         refused.Start(Scene(), SceneLoadOptions.Default with { Replace = true });
         refused.Run();
-        Assertions.Check(Has(refused.Loader.Report.LeftOut, "Replace: Instant Pose's cameras weren't deleted: A cutscene plays") &&
+        Assertions.Check(Has(refused.Loader.Report.LeftOut, "Replace: the cameras weren't deleted: A cutscene plays") &&
                          Has(refused.Loader.Report.Done, "1 light and 0 cameras") && refused.Loader.Report.Stage == SceneLoadStage.Done,
             "replace: cameras that can't go are listed with why, and the load goes on" + refused.Log);
 
@@ -367,9 +367,9 @@ internal static class SceneLoadScenarios
         var rig = new Rig();
         rig.Game.Territory = Elsewhere;
         var refused = rig.Start(Scene(), SceneLoadOptions.Default with { WhereSaved = true });
-        Assertions.Check(refused != null && refused.Contains("territory", StringComparison.Ordinal) && !rig.Loader.Running && rig.Calls.Count == 0,
+        Assertions.Check(refused != null && refused.Contains("zone", StringComparison.Ordinal) && !rig.Loader.Running && rig.Calls.Count == 0,
             $"where saved: refused in another territory, before any call ({refused})");
-        Assertions.Check(rig.Start(Scene()) == null && rig.Loader.Report.Warning is { } warning && warning.Contains("133", StringComparison.Ordinal),
+        Assertions.Check(rig.Start(Scene()) == null && rig.Loader.Report.Warning is { } warning && warning.Contains("another zone", StringComparison.Ordinal),
             "here: another territory loads with a warning");
         rig.Run();
         Assertions.Check(rig.Loader.Report is { Stage: SceneLoadStage.Done, Warning: not null }, "here: the warning stays on the report");
@@ -395,7 +395,7 @@ internal static class SceneLoadScenarios
                          rig.Calls.IndexOf("attach prop 1 201 j_kao") == rig.Calls.IndexOf("prop Sword") + 1 &&
                          rig.Calls.IndexOf("attach light 1 202 j_te_r") == rig.Calls.IndexOf("light Key") + 1,
             "bone links: each light and prop made is attached right away to the actor loaded for its scene id" + rig.Log);
-        Assertions.Check(Has(rig.Loader.Report.Done, "Light 'Key' follows j_te_r of object 202 again") && Has(rig.Loader.Report.Done, "Prop 'Sword' follows j_kao of object 201 again"),
+        Assertions.Check(Has(rig.Loader.Report.Done, "Light 'Key' is attached to j_te_r again") && Has(rig.Loader.Report.Done, "Prop 'Sword' is attached to j_kao again"),
             $"bone links: the report says what follows which bone ({string.Join(" / ", rig.Loader.Report.Done)})");
 
         // Without the actors part the spawn isn't loaded: the light stays where the scene put it, listed; You's prop still attaches.
@@ -410,7 +410,7 @@ internal static class SceneLoadScenarios
         refused.Game.AttachRefused = "it isn't tracked any more";
         refused.Start(scene);
         refused.Run();
-        Assertions.Check(Has(refused.Loader.Report.LeftOut, "Light 'Key' wasn't attached to j_te_r again: it isn't tracked any more") && refused.Loader.Report.Stage == SceneLoadStage.Done,
+        Assertions.Check(Has(refused.Loader.Report.LeftOut, "Light 'Key' couldn't be attached to j_te_r: it isn't tracked any more") && refused.Loader.Report.Stage == SceneLoadStage.Done,
             "bone links: an attach the game refuses is listed and the load goes on");
     }
 
@@ -432,8 +432,8 @@ internal static class SceneLoadScenarios
         rig.Run();
         Assertions.Check(rig.Calls.Contains("camera Close orbit=202 track=202") && rig.Calls.Contains("camera Wide orbit=201") && rig.Calls.Contains("camera Lost orbit=none"),
             "track: a camera tracks the bones of the actor loaded for its scene id; an unknown id tracks none" + rig.Log);
-        Assertions.Check(Has(rig.Loader.Report.LeftOut, "Camera 'Lost' tracks bones of an actor that wasn't loaded") &&
-                         !Has(rig.Loader.Report.LeftOut, "Camera 'Close' tracks"), "track: one with no actor is listed, the other isn't");
+        Assertions.Check(Has(rig.Loader.Report.LeftOut, "Camera 'Lost' tracked an actor that wasn't loaded") &&
+                         !Has(rig.Loader.Report.LeftOut, "Camera 'Close' tracked"), "track: one with no actor is listed, the other isn't");
     }
 
     static void OrbitRemap()    {
@@ -442,7 +442,7 @@ internal static class SceneLoadScenarios
         rig.Run();
         Assertions.Check(rig.Calls.Contains("camera Close orbit=202") && rig.Calls.Contains("camera Wide orbit=201") && rig.Calls.Contains("camera Lost orbit=none"),
             "orbit: a camera orbits the actor loaded for its scene id; You's goes to 201; an unknown id orbits none" + rig.Log);
-        Assertions.Check(Has(rig.Loader.Report.LeftOut, "Camera 'Lost' orbits an actor that wasn't loaded"), "orbit: one with no actor is listed");
+        Assertions.Check(Has(rig.Loader.Report.LeftOut, "Camera 'Lost' orbited an actor that wasn't loaded"), "orbit: one with no actor is listed");
         Assertions.Check(rig.Calls.FindLastIndex(call => call.StartsWith("camera", StringComparison.Ordinal)) == rig.Calls.IndexOf("camera Close orbit=202") &&
                          !rig.Calls.Any(call => call.StartsWith("select", StringComparison.Ordinal)),
             "cameras: the scene's current camera is loaded last, so it stays current");
@@ -469,7 +469,7 @@ internal static class SceneLoadScenarios
         right.Start(Scene());
         right.Run();
         Assertions.Check(right.Game.Reads.Single().Path == Path.Combine(Folder, "one.mcdf") && right.Calls.Contains("mcdf apply 202") && !right.Calls.Contains("look 202 redraw=True") &&
-                         Has(right.Loader.Report.Done, "its MCDF one.mcdf is on") && Has(right.Loader.Report.Done, "its look comes from its MCDF file"),
+                         Has(right.Loader.Report.Done, "applied its MCDF one.mcdf") && Has(right.Loader.Report.Done, "its look comes from its MCDF file"),
             "mcdf: a file of the saved name and size beside the scene goes on, and its look is the MCDF's" + right.Log);
 
         var late = new Rig();
@@ -487,14 +487,14 @@ internal static class SceneLoadScenarios
         wrong.Game.Sizes[Path.Combine(Folder, "one.mcdf")] = 100;
         wrong.Start(Scene());
         wrong.Run();
-        Assertions.Check(wrong.Game.Reads.Count == 0 && wrong.Calls.Contains("look 202 redraw=True") && Has(wrong.Loader.Report.LeftOut, "is 100 bytes, not the 4096"),
+        Assertions.Check(wrong.Game.Reads.Count == 0 && wrong.Calls.Contains("look 202 redraw=True") && Has(wrong.Loader.Report.LeftOut, "is 100 bytes, but was 4096 bytes when saved"),
             "mcdf: another size isn't read; the spawn takes its .chara look, listed");
 
         var missing = new Rig();
         missing.Game.Sizes.Clear();
         missing.Start(Scene());
         missing.Run();
-        Assertions.Check(missing.Game.Reads.Count == 0 && missing.Calls.Contains("look 202 redraw=True") && Has(missing.Loader.Report.LeftOut, "one.mcdf isn't beside the scene file"),
+        Assertions.Check(missing.Game.Reads.Count == 0 && missing.Calls.Contains("look 202 redraw=True") && Has(missing.Loader.Report.LeftOut, "one.mcdf isn't next to the scene file"),
             "mcdf: a missing file: the .chara look, listed");
 
         var unread = new Rig();
@@ -502,20 +502,20 @@ internal static class SceneLoadScenarios
         unread.Start(Scene());
         unread.Run();
         Assertions.Check(unread.Game.Reads.Single().Drops > 0 && !unread.Calls.Contains("mcdf apply 202") && unread.Calls.Contains("look 202 redraw=True") &&
-                         Has(unread.Loader.Report.LeftOut, "couldn't be read (The file is damaged)"),
+                         Has(unread.Loader.Report.LeftOut, "couldn't read its MCDF one.mcdf (The file is damaged)"),
             "mcdf: a read that fails is dropped; the .chara look, listed");
 
         var refused = new Rig();
         refused.Game.ApplyFails = true;
         refused.Start(Scene());
         refused.Run();
-        Assertions.Check(refused.Calls.Contains("mcdf apply 202") && refused.Calls.Contains("look 202 redraw=True") && Has(refused.Loader.Report.LeftOut, "didn't go on"),
+        Assertions.Check(refused.Calls.Contains("mcdf apply 202") && refused.Calls.Contains("look 202 redraw=True") && Has(refused.Loader.Report.LeftOut, "couldn't apply its MCDF"),
             "mcdf: one that doesn't go on: the .chara look, listed");
 
         var noFolder = new Rig();
         noFolder.Start(Scene(), folder: null);
         noFolder.Run();
-        Assertions.Check(noFolder.Game.Reads.Count == 0 && Has(noFolder.Loader.Report.LeftOut, "folder isn't known"), "mcdf: no folder, no look-up");
+        Assertions.Check(noFolder.Game.Reads.Count == 0 && Has(noFolder.Loader.Report.LeftOut, "folder is unknown"), "mcdf: no folder, no look-up");
 
         var noLinks = new Rig();
         noLinks.Start(Scene(), SceneLoadOptions.Default with { Parts = SceneLoadOptions.Default.Parts & ~SceneParts.Links });
@@ -535,30 +535,30 @@ internal static class SceneLoadScenarios
 
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, null, Disk(10, null)) == new SceneMcdfCheck(SceneMcdfStatus.Found, beside, null, null),
             "mcdf check: the saved name and size beside the scene is found, its path read");
-        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, null, Disk(null, 10)) == new SceneMcdfCheck(SceneMcdfStatus.Missing, null, "a.mcdf isn't beside the scene file", null) &&
-                         SceneLoads.McdfCheck(null, mcdf, null, Disk(10, null)) is { Status: SceneMcdfStatus.Missing, Path: null, Problem: { } unknown } && unknown.Contains("folder isn't known", StringComparison.Ordinal),
+        Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, null, Disk(null, 10)) == new SceneMcdfCheck(SceneMcdfStatus.Missing, null, "a.mcdf isn't next to the scene file", null) &&
+                         SceneLoads.McdfCheck(null, mcdf, null, Disk(10, null)) is { Status: SceneMcdfStatus.Missing, Path: null, Problem: { } unknown } && unknown.Contains("folder is unknown", StringComparison.Ordinal),
             "mcdf check: nothing beside the scene, or no folder to look in, is missing");
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, null, Disk(11, null)) ==
-                         new SceneMcdfCheck(SceneMcdfStatus.WrongSize, null, "a.mcdf beside the scene file is 11 bytes, not the 10 the scene saved", null),
+                         new SceneMcdfCheck(SceneMcdfStatus.WrongSize, null, "a.mcdf next to the scene file is 11 bytes, but was 10 bytes when saved", null),
             "mcdf check: another size beside the scene is the wrong size, not read");
-        Assertions.Check(SceneLoads.McdfPath(Folder, mcdf, Disk(11, null)) == (null, "a.mcdf beside the scene file is 11 bytes, not the 10 the scene saved") &&
+        Assertions.Check(SceneLoads.McdfPath(Folder, mcdf, Disk(11, null)) == (null, "a.mcdf next to the scene file is 11 bytes, but was 10 bytes when saved") &&
                          SceneLoads.McdfPath(Folder, mcdf, Disk(10, null)) == (beside, null),
             "mcdf path: unchanged by the picks");
 
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(null, 10)) == new SceneMcdfCheck(SceneMcdfStatus.Picked, Moved, null, null),
             "mcdf check: a pick that is there, of the saved size, is read with no note");
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(null, 99)) is { Status: SceneMcdfStatus.Picked, Path: Moved, Note: { } note } &&
-                         note == "the MCDF picked for it, renamed.mcdf, is 99 bytes, not the 10 the scene saved for a.mcdf; it is used anyway",
+                         note == "the picked MCDF, renamed.mcdf, is 99 bytes, but a.mcdf was 10 bytes when saved; using it anyway",
             "mcdf check: a pick of another size is still read, the size noted");
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(10, 99)).Path == Moved && SceneLoads.McdfCheck(null, mcdf, Moved, Disk(null, 10)).Status == SceneMcdfStatus.Picked,
             "mcdf check: a pick wins over the file found beside, and needs no scene folder");
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(10, null)) is { Status: SceneMcdfStatus.Found, Path: { } path, Note: { } gone } && path == beside &&
-                         gone.Contains("isn't there", StringComparison.Ordinal) &&
+                         gone.Contains("is missing", StringComparison.Ordinal) &&
                          SceneLoads.McdfCheck(Folder, mcdf, Moved, Disk(null, null)) is { Status: SceneMcdfStatus.Missing, Note: not null },
             "mcdf check: a pick that isn't there is noted, and the file beside looked for");
 
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, SceneLoads.Ignore, Disk(null, null)) ==
-                         new SceneMcdfCheck(SceneMcdfStatus.Ignored, null, "a.mcdf isn't beside the scene file", null) &&
+                         new SceneMcdfCheck(SceneMcdfStatus.Ignored, null, "a.mcdf isn't next to the scene file", null) &&
                          SceneLoads.McdfCheck(Folder, mcdf, SceneLoads.Ignore, Disk(11, null)).Status == SceneMcdfStatus.Ignored,
             "mcdf check: an ignored one missing or of another size is ignored, with today's reason");
         Assertions.Check(SceneLoads.McdfCheck(Folder, mcdf, SceneLoads.Ignore, Disk(10, null)) == new SceneMcdfCheck(SceneMcdfStatus.Found, beside, null, null),
@@ -583,8 +583,8 @@ internal static class SceneLoadScenarios
         moved.Start(Scene(), picks: pick);
         moved.Run();
         Assertions.Check(moved.Game.Reads.Single().Path == Moved && moved.Calls.Contains("mcdf apply 202") && !moved.Calls.Contains("look 202 redraw=True") &&
-                         Has(moved.Loader.Report.Done, "Actor 2 (object 202): its MCDF renamed.mcdf is on") && !Has(moved.Loader.Report.LeftOut, "MCDF") &&
-                         !Has(moved.Loader.Report.Done, "picked for it"),
+                         Has(moved.Loader.Report.Done, "Actor 2: applied its MCDF renamed.mcdf") && !Has(moved.Loader.Report.LeftOut, "MCDF") &&
+                         !Has(moved.Loader.Report.Done, "picked MCDF"),
             "pick: a moved file picked from another folder is read and goes on, named in the report; no size note at the saved size" + moved.Log);
 
         var over = new Rig();
@@ -598,8 +598,8 @@ internal static class SceneLoadScenarios
         other.Game.Sizes[Moved] = 100;
         other.Start(Scene(), picks: pick);
         other.Run();
-        const string sizeNote = "Actor 2 (object 202): the MCDF picked for it, renamed.mcdf, is 100 bytes, not the 4096 the scene saved for one.mcdf; it is used anyway.";
-        var on = other.Loader.Report.Done.ToList().FindIndex(line => line.StartsWith("Actor 2 (object 202): its MCDF renamed.mcdf is on", StringComparison.Ordinal));
+        const string sizeNote = "Actor 2: the picked MCDF, renamed.mcdf, is 100 bytes, but one.mcdf was 4096 bytes when saved; using it anyway.";
+        var on = other.Loader.Report.Done.ToList().FindIndex(line => line.StartsWith("Actor 2: applied its MCDF renamed.mcdf", StringComparison.Ordinal));
         Assertions.Check(other.Game.Reads.Single().Path == Moved && other.Calls.Contains("mcdf apply 202") && on >= 0 &&
                          other.Loader.Report.Done.ToList().IndexOf(sizeNote) == on + 1,
             "pick: another size skips the size check and is noted in the report, right after the line saying it is on" + other.Log);
@@ -610,8 +610,8 @@ internal static class SceneLoadScenarios
         unreadable.Game.ReadProblem = "The file is damaged.";
         unreadable.Start(Scene(), picks: pick);
         unreadable.Run();
-        Assertions.Check(Has(unreadable.Loader.Report.LeftOut, "its MCDF renamed.mcdf couldn't be read") && !Has(unreadable.Loader.Report.Done, "used anyway") &&
-                         !Has(unreadable.Loader.Report.LeftOut, "used anyway") && unreadable.Calls.Contains("look 202 redraw=True"),
+        Assertions.Check(Has(unreadable.Loader.Report.LeftOut, "couldn't read its MCDF renamed.mcdf") && !Has(unreadable.Loader.Report.Done, "using it anyway") &&
+                         !Has(unreadable.Loader.Report.LeftOut, "using it anyway") && unreadable.Calls.Contains("look 202 redraw=True"),
             "pick: one of another size that can't be read says so, with no note that it is used" + unreadable.Log);
 
         var none = new Rig();
@@ -630,14 +630,14 @@ internal static class SceneLoadScenarios
         gone.Start(Scene(), picks: pick);
         gone.Run();
         Assertions.Check(gone.Game.Reads.Single().Path == beside && gone.Calls.Contains("mcdf apply 202") &&
-                         Has(gone.Loader.Report.LeftOut, $"Actor 2: the MCDF picked for it, {Moved}, isn't there, so it is looked for beside the scene file."),
+                         Has(gone.Loader.Report.LeftOut, $"Actor 2: the picked MCDF, {Moved}, is missing, so the one next to the scene file is used."),
             "pick gone: listed, and the file beside the scene is read");
         var lost = new Rig();
         lost.Game.Sizes.Clear();
         lost.Start(Scene(), picks: pick);
         lost.Run();
-        Assertions.Check(lost.Game.Reads.Count == 0 && lost.Calls.Contains("look 202 redraw=True") && Has(lost.Loader.Report.LeftOut, "isn't there") &&
-                         lost.Loader.Report.LeftOut.Contains("Actor 2: its MCDF wasn't loaded (one.mcdf isn't beside the scene file); its .chara look is used instead."),
+        Assertions.Check(lost.Game.Reads.Count == 0 && lost.Calls.Contains("look 202 redraw=True") && Has(lost.Loader.Report.LeftOut, "is missing") &&
+                         lost.Loader.Report.LeftOut.Contains("Actor 2: its MCDF wasn't loaded (one.mcdf isn't next to the scene file), so its .chara look is used instead."),
             "pick gone, nothing beside: the .chara look with today's line");
 
         var ignored = new Rig();
@@ -645,7 +645,7 @@ internal static class SceneLoadScenarios
         ignored.Start(Scene(), picks: new Dictionary<Guid, string> { [OneScene] = SceneLoads.Ignore });
         ignored.Run();
         Assertions.Check(ignored.Game.Reads.Count == 0 && ignored.Calls.Contains("look 202 redraw=True") && !Has(ignored.Loader.Report.LeftOut, "picked") &&
-                         ignored.Loader.Report.LeftOut.Contains("Actor 2: its MCDF wasn't loaded (one.mcdf isn't beside the scene file); its .chara look is used instead."),
+                         ignored.Loader.Report.LeftOut.Contains("Actor 2: its MCDF wasn't loaded (one.mcdf isn't next to the scene file), so its .chara look is used instead."),
             "ignored: the .chara look with today's line, no read");
         var turnedUp = new Rig();
         turnedUp.Start(Scene(), picks: new Dictionary<Guid, string> { [OneScene] = SceneLoads.Ignore });
@@ -664,7 +664,7 @@ internal static class SceneLoadScenarios
         noFolder.Game.Sizes[Moved] = 4096;
         noFolder.Start(Scene(), folder: null, picks: pick);
         noFolder.Run();
-        Assertions.Check(noFolder.Game.Reads.Single().Path == Moved && !Has(noFolder.Loader.Report.LeftOut, "folder isn't known"),
+        Assertions.Check(noFolder.Game.Reads.Single().Path == Moved && !Has(noFolder.Loader.Report.LeftOut, "folder is unknown"),
             "pick: works with no scene folder");
 
         var noLinks = new Rig();
@@ -693,7 +693,7 @@ internal static class SceneLoadScenarios
         var scene = Scene() with { Folders = [new SceneFolder(Guid.NewGuid(), "Group", null, false, [])] };
         folders.Start(scene, leftOut: ["From the file: a part was left out."]);
         folders.Run();
-        Assertions.Check(folders.Loader.Report.LeftOut[0] == "From the file: a part was left out." && Has(folders.Loader.Report.Done, "scene's 1 folder again") &&
+        Assertions.Check(folders.Loader.Report.LeftOut[0] == "From the file: a part was left out." && Has(folders.Loader.Report.Done, "Restored the scene's 1 folder") &&
                          folders.Game.Tree.Count == 1 && folders.Calls[^1] == "folders 1",
             "report: the file's own left-out list comes first, and the scene's empty folder is made again, last" + folders.Log);
     }
@@ -744,7 +744,7 @@ internal static class SceneLoadScenarios
         Assertions.Check(second.Count == 1 && second.FolderOf(SceneItem.Actor(YouId, true)) == mine && again.Game.FolderItems.Count == 0 &&
                          again.Game.FolderChange is { Hide.Count: 0 },
             "folders: poses alone hand over no part, so no folder is made and You stays in the folder it was in, not hidden by the scene's");
-        Assertions.Check(Has(again.Loader.Report.LeftOut, "3 folders of the scene's weren't made"), "folders: the report lists the folders not made" + again.Log);
+        Assertions.Check(Has(again.Loader.Report.LeftOut, "Skipped 3 folders"), "folders: the report lists the folders not made" + again.Log);
 
         // Actors loaded with Keep: You moves out of the folder it was in into the scene's.
         var keep = new Rig();
@@ -762,7 +762,7 @@ internal static class SceneLoadScenarios
         cancelled.Ticks(3);
         cancelled.Loader.Cancel();
         Assertions.Check(cancelled.Game.Tree.Count == 0 && !cancelled.Calls.Any(call => call.StartsWith("folders", StringComparison.Ordinal)) &&
-                         Has(cancelled.Loader.Report.LeftOut, "the scene's folders weren't made"),
+                         Has(cancelled.Loader.Report.LeftOut, "the scene's folders weren't created"),
             "folders: a cancelled load makes no folder and says so" + cancelled.Log);
     }
 
@@ -772,7 +772,7 @@ internal static class SceneLoadScenarios
                  {
                      ("GPose ended", rig => rig.Game.InGPose = false),
                      ("the zone changed", rig => rig.Game.Territory = Elsewhere),
-                     ("your GPose character changed or went", rig => rig.Game.You = null),
+                     ("your character changed or is gone", rig => rig.Game.You = null),
                  })
         {
             var rig = new Rig();
@@ -799,7 +799,7 @@ internal static class SceneLoadScenarios
         throws.Game.ThrowOnProp = true;
         throws.Start(Scene());
         throws.Run();
-        Assertions.Check(throws.Loader.Report is { Stage: SceneLoadStage.Stopped } thrown && thrown.Problem!.Contains("a step failed", StringComparison.Ordinal),
+        Assertions.Check(throws.Loader.Report is { Stage: SceneLoadStage.Stopped } thrown && thrown.Problem!.Contains("something went wrong", StringComparison.Ordinal),
             "exit: a step that throws stops the load, said why");
     }
 
@@ -815,12 +815,12 @@ internal static class SceneLoadScenarios
         rig.Game.You = null;
         Assertions.Check(rig.Start(Scene()) != null, "refused: your GPose character not drawn");
         rig.Game.You = you!.Value with { Id = new ActorId(200, 0x1000) };
-        Assertions.Check(rig.Start(Scene()) is { } not201 && not201.Contains("201", StringComparison.Ordinal), "refused: the character isn't object 201");
+        Assertions.Check(rig.Start(Scene()) is { } not201 && not201.Contains("usual GPose slot", StringComparison.Ordinal), "refused: the character isn't object 201");
         rig.Game.You = you.Value with { Place = new ActorPlace(new Vector3(float.NaN), Vector3.Zero, 0) };
         Assertions.Check(rig.Start(Scene()) != null, "refused: a spot that isn't finite");
         Assertions.Check(rig.Calls.Count == 0 && !rig.Loader.Running, "refused: no call made by a refusal");
         rig.Game.You = you;
-        Assertions.Check(rig.Start(Scene()) == null && rig.Start(Scene()) is { } twice && twice.Contains("loading already", StringComparison.Ordinal), "refused: a second load while one runs");
+        Assertions.Check(rig.Start(Scene()) == null && rig.Start(Scene()) is { } twice && twice.Contains("already loading", StringComparison.Ordinal), "refused: a second load while one runs");
     }
 
     static void NeverBelow201()

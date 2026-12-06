@@ -56,11 +56,11 @@ internal sealed unsafe class PropGame(IObjectTable objects, Func<bool> gposing, 
     {
         var world = World.Instance();
         if (world == null)
-            return (0, "The game's world isn't there.");
+            return (0, "The game world isn't ready.");
         var info = Info(model, stain0, stain1);
         var weapon = Weapon.Create(&info);
         if (weapon == null)
-            return (0, $"The game couldn't make the model {model}.");
+            return (0, $"Couldn't create model {model}.");
         var address = (nint)weapon;
         made[address] = *(nint*)weapon;
         children = null;
@@ -80,7 +80,7 @@ internal sealed unsafe class PropGame(IObjectTable objects, Func<bool> gposing, 
             log.Warning(e, $"Prop create failed: {model}");
             made.Remove(address);
             Free(weapon);
-            return (0, $"The game couldn't place the model {model}.");
+            return (0, $"Couldn't place model {model}.");
         }
     }
 

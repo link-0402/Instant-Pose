@@ -371,7 +371,7 @@ internal static class CameraTrackScenarios
         Assertions.Check(list.OrbitGone(Alice.ObjectIndex) == 2, "gone: the camera tracking her and the one orbiting her");
         Assertions.Check(control.Setup.Track == null && a.Setup.Track == null && hooks.Plan.Tracking == null && !hooks.UpdateOn, "gone: the current one's tracking at once, the hook off");
         Assertions.Check(b.Setup.Orbit == null && b.Setup.Track?.Actor == Bob, "gone: Bob's tracking stays on the other camera");
-        Assertions.Check(list.Note is { } note && note.Contains($"{a.Name} tracks no bones") && note.Contains($"{b.Name} orbits"), "gone: the note names both");
+        Assertions.Check(list.Note is { } note && note.Contains($"{a.Name} no longer tracks bones") && note.Contains($"{b.Name} orbits"), "gone: the note names both");
         Assertions.Check(list.Undo() == null && control.Setup.Track == null && list.Undo() == null && control.Setup.Track == null,
             "gone: no undo step brings the actor's tracking back");
     }

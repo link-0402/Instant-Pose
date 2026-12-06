@@ -173,9 +173,9 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 
     /// <summary>Why a cutscene can't play: the scene view hook unavailable or the matrix load not found.</summary>
     public string? CutsceneProblem =>
-        SceneViewHook.State == HookState.Unavailable ? $"The camera's scene view hook is unavailable ({SceneViewHook.Reason}): a cutscene can't play."
-        : sceneViewHook == null || sceneViewHook.IsDisposed ? "The camera's scene view hook isn't made: a cutscene can't play."
-        : MatrixLoadProblem is { } why ? $"The camera's matrix load wasn't found ({why}): a cutscene can't play."
+        SceneViewHook.State == HookState.Unavailable ? "Cutscene playback is unavailable."
+        : sceneViewHook == null || sceneViewHook.IsDisposed ? "Cutscene playback isn't ready yet."
+        : MatrixLoadProblem != null ? "Cutscene playback is unavailable."
         : null;
 
     /// <summary>The report-only scans; the first call scans (a pass over the game's code each), on whatever thread asks.</summary>
@@ -196,9 +196,9 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 
     /// <summary>Why a free camera can't fly: the update hook unavailable, not made yet, or made at another update than the active camera's.</summary>
     public string? FlightProblem =>
-        UpdateHook.State == HookState.Unavailable ? $"The camera's update hook is unavailable ({UpdateHook.Reason}): a free camera can't fly."
-        : updateHook == null || updateHook.IsDisposed ? "The camera's update hook isn't made yet: a free camera can't fly."
-        : CameraState.ActiveUpdate() != HookedUpdate ? "The active camera's update isn't the one hooked: a free camera can't fly."
+        UpdateHook.State == HookState.Unavailable ? "The free camera is unavailable."
+        : updateHook == null || updateHook.IsDisposed ? "The free camera isn't ready yet."
+        : CameraState.ActiveUpdate() != HookedUpdate ? "Another camera is active, so the free camera can't fly."
         : null;
 
     /// <summary>

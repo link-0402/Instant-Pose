@@ -102,26 +102,26 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         string? refused = null;
         var source = worldAddress == 0 ? SourceAt(sourceIndex) : WorldAt(sourceIndex, worldAddress, out refused);
         if (source == null)
-            return (null, refused ?? $"Object {sourceIndex} isn't a loaded GPose actor.");
+            return (null, refused ?? "That actor isn't loaded in GPose.");
 
         SpawnedActor actor;
         try
         {
             var manager = ClientObjectManager.Instance();
             if (manager == null)
-                return (null, "Could not create the actor.");
+                return (null, "Couldn't create the actor.");
             var slot = manager->CreateBattleCharacter(param: (byte)(reserveCompanion ? 1 : 0));
             if (slot == NoSlot)
                 return (null, "No free actor slots.");
             var made = manager->GetObjectByIndex((ushort)slot);
             if (made == null)
-                return (null, "Could not create the actor.");
+                return (null, "Couldn't create the actor.");
             actor = new SpawnedActor(slot, made->GameObject.ObjectIndex, (nint)made);
         }
         catch (Exception e)
         {
             log.Warning(e, "Actor spawn failed: create");
-            return (null, "Could not create the actor.");
+            return (null, "Couldn't create the actor.");
         }
 
         var step = "copy";
@@ -177,7 +177,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
                 }
             }
             Delete(actor);
-            return (null, $"Could not spawn the actor ({step}).");
+            return (null, "Couldn't spawn the actor.");
         }
     }
 

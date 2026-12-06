@@ -34,12 +34,12 @@ internal static class BoneCategories
     // Brio's names (Resources/Embedded/Language/en.json, bone_categories).
     private static readonly Dictionary<string, string> Names = new(StringComparer.Ordinal)
     {
-        ["headCategory"] = "Head Bones", ["bodyCategory"] = "Body Bones", ["ivcsCategory"] = "IVCS Bones", ["otherCategory"] = "Other Bones",
+        ["headCategory"] = "Head bones", ["bodyCategory"] = "Body bones", ["ivcsCategory"] = "IVCS bones", ["otherCategory"] = "Other bones",
         ["body"] = "Body", ["head"] = "Head", ["hair"] = "Hair", ["face"] = "Face", ["eyes"] = "Eyes", ["lips"] = "Lips", ["jaw"] = "Jaw",
-        ["legs"] = "Legs", ["tail"] = "Tail", ["ears"] = "Ears", ["handsLeft"] = "Right Arm", ["handsRight"] = "Left Arm",
-        ["ivcsHandsRight"] = "IVCS Right Arm", ["ivcsHandsLeft"] = "IVCS Left Arm", ["ivcsPenis"] = "IVCS Penis", ["ivcsVagina"] = "IVCS Vagina",
-        ["ivcsAbdomen"] = "IVCS Breast & Abdomen", ["ivcsLegs"] = "IVCS Legs & Feet", ["ivcsButt"] = "IVCS Butt", ["clothing"] = "Clothes",
-        ["weapon"] = "Weapons", ["ex"] = "Dawntrail Other", ["legacy"] = "Legacy", ["other"] = "Other",
+        ["legs"] = "Legs", ["tail"] = "Tail", ["ears"] = "Ears", ["handsLeft"] = "Right arm", ["handsRight"] = "Left arm",
+        ["ivcsHandsRight"] = "IVCS right arm", ["ivcsHandsLeft"] = "IVCS left arm", ["ivcsPenis"] = "IVCS penis", ["ivcsVagina"] = "IVCS vagina",
+        ["ivcsAbdomen"] = "IVCS chest and abdomen", ["ivcsLegs"] = "IVCS legs and feet", ["ivcsButt"] = "IVCS butt", ["clothing"] = "Clothes",
+        ["weapon"] = "Weapons", ["ex"] = "Dawntrail extras", ["legacy"] = "Legacy", ["other"] = "Other",
     };
 
     /// <summary>The categories embedded in the assembly that compiled this file.</summary>

@@ -44,9 +44,9 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
     {
         var character = CharacterAt(objectIndex);
         if (character == null)
-            return $"Object {objectIndex} isn't a tracked actor.";
+            return "The actor is gone.";
         if (character->GameObject.DrawObject == null)
-            return "The actor isn't drawn yet.";
+            return "The actor is still loading.";
         if (hidden.TryGetValue(objectIndex, out var was) && !Hid(character, was))
             hidden.Remove(objectIndex);
         character->GameObject.DrawObject->IsVisible = visible;
@@ -110,7 +110,7 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
         var character = CharacterAt(objectIndex);
         if (character == null || character->GameObject.DrawObject == null)
         {
-            problem = character == null ? $"Object {objectIndex} isn't a tracked actor." : "The actor isn't drawn yet.";
+            problem = character == null ? "The actor is gone." : "The actor is still loading.";
             return null;
         }
         var drawnYou = you->GameObject.DrawObject;
@@ -135,10 +135,10 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
     public string? PlaceAt(int objectIndex, Vector3 spot, float yaw)
     {
         if (!GPoseIndices.InRange(objectIndex))
-            return $"Object {objectIndex} isn't a GPose actor.";
+            return "That isn't a GPose actor.";
         var character = CharacterAt(objectIndex);
         if (character == null || character->GameObject.DrawObject == null)
-            return character == null ? $"Object {objectIndex} isn't a tracked actor." : "The actor isn't drawn yet.";
+            return character == null ? "The actor is gone." : "The actor is still loading.";
         var drawn = character->GameObject.DrawObject;
         character->GameObject.DrawOffset = default;
         character->GameObject.Position = spot;

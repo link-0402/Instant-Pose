@@ -40,7 +40,7 @@ internal static class EnvironmentRecords
 {
     public const int Version = 1;
 
-    public const string NotGPosing = "Enter GPose first: an environment can be applied only in GPose, and it goes back when GPose ends.";
+    public const string NotGPosing = "Enter GPose to apply an environment. It resets when you leave GPose.";
 
     private static readonly JsonSerializerOptions TextOptions = new() { WriteIndented = true };
 
@@ -94,7 +94,7 @@ internal static class EnvironmentRecords
                     return $"{name}: {why}";
             }
             if (fields.FirstOrDefault(field => section.Fields.Count(given => given.Name == field.Name) != 1) is { } missing)
-                return $"{name} needs every one of its fields once: {missing.Name} is missing or repeated.";
+                return $"{name}: {missing.Name} is missing or listed twice.";
         }
         return null;
     }
@@ -134,7 +134,7 @@ internal static class EnvironmentRecords
                 return Refuse("it isn't a JSON object", out problem);
             var version = CameraRecords.Required(root, "Version").GetValue<int>();
             if (version != Version)
-                return Refuse(version > Version ? $"it is version {version}, from a newer Instant Pose" : $"its version {version} isn't one this reads", out problem);
+                return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
             EnvironmentTime? time = null;
             if (Present(root, "Time") is JsonObject held)
                 time = new EnvironmentTime(CameraRecords.Required(held, "Minute").GetValue<int>(), CameraRecords.Required(held, "Day").GetValue<int>());
@@ -199,7 +199,7 @@ internal static class EnvironmentRecords
     public static EnvironmentApplied Apply(EnvironmentRecord record, bool gposing, WorldLocks locks, WorldSectionEdits sections, WorldWaterHousing water)
     {
         if (Problem(record) is { } bad)
-            return new EnvironmentApplied(WorldParts.None, [$"The environment record isn't sound: {bad}"]);
+            return new EnvironmentApplied(WorldParts.None, [$"The environment data is invalid: {bad}"]);
         if (!record.HoldsAnything)
             return new EnvironmentApplied(WorldParts.None, []);
         if (!gposing)

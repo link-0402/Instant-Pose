@@ -324,7 +324,7 @@ internal static class CustomizeScenarios
         Check(game.Calls.SequenceEqual(["UpdateCustomize 201", "SetAlpha 201"]), "Revert's calls: the customize and the alpha, nothing else");
         Check(game.Actors[You].Drawn.Equals(first), "The look as first touched");
         Check(looks.Baseline.Find(You) == null, "The baseline forgotten");
-        Check(looks.Revert(You).Problem is { } again && again.Contains("no change"), "A second revert: nothing to revert");
+        Check(looks.Revert(You).Problem is { } again && again.Contains("no look changes to revert"), "A second revert: nothing to revert");
         var (_, looks2) = Make();
         looks2.Set(You, With(first, CustomizeIndex.Hairstyle, 9), LookBits.CustomizeByte(CustomizeIndex.Hairstyle));
         looks2.Set(You, first, LookBits.CustomizeByte(CustomizeIndex.Hairstyle));
@@ -357,7 +357,7 @@ internal static class CustomizeScenarios
         Check(problem == null && outcome is { Redrawing: true } && outcome.RedrawCause == LookBits.CustomizeByte(ActorLook.Face), "Revert: a redraw for the face");
         Check(looks.Overrides.Find(You) == null && looks.Overrides.Count == 0, "The override dropped first, so the redraw replays none of ours");
         Check(game.Calls.SequenceEqual(["WriteData 201", "DisableDraw 201"]), "DrawData written, then disabled; the hat waits");
-        Check(looks.Set(You, first, LookBits.CustomizeByte(CustomizeIndex.Hairstyle)).Problem is { } busy && busy.Contains("under way"), "A set waits for the revert's redraw");
+        Check(looks.Set(You, first, LookBits.CustomizeByte(CustomizeIndex.Hairstyle)).Problem is { } busy && busy.Contains("redrawing"), "A set waits for the revert's redraw");
         Settle(looks);
         Check(looks.Redrawing(You) == null && actor.Drawn.Customize[ActorLook.Face] == 1 && !actor.Data.HatHidden && game.Count("SetHatHidden 201 False") == 1,
             "Drawn again as first touched, the hat shown after the redraw");
@@ -402,24 +402,24 @@ internal static class CustomizeScenarios
     {
         var (game, looks) = Make();
         var first = game.Actors[You].Drawn;
-        Check(looks.Revert(You).Problem is { } none && none.Contains("no change"), "No change made: nothing to revert");
+        Check(looks.Revert(You).Problem is { } none && none.Contains("no look changes to revert"), "No change made: nothing to revert");
         looks.Set(You, With(first, CustomizeIndex.Hairstyle, 9), LookBits.CustomizeByte(CustomizeIndex.Hairstyle));
         game.Calls.Clear();
         foreach (var index in new[] { 0, 200, 440 })
-            Check(looks.Revert(index).Problem is { } outside && outside.Contains("isn't a GPose actor"), $"Object {index}: refused");
+            Check(looks.Revert(index).Problem is { } outside && outside.Contains("Only GPose actors"), $"Object {index}: refused");
         game.InGPose = false;
         Check(looks.Revert(You).Problem == ActorAppearances.NotGPosing, "Out of GPose: refused");
         game.InGPose = true;
         game.Add(You, YourAddress + 0x8000);
-        Check(looks.Revert(You).Problem is { } other && other.Contains("no change"), "Another actor at the index: not the baseline's, refused");
+        Check(looks.Revert(You).Problem is { } other && other.Contains("no look changes to revert"), "Another actor at the index: not the baseline's, refused");
         Check(game.Calls.Count == 0, "No game call for any refusal");
         var (game2, looks2) = Make();
         looks2.Set(You, With(first, ActorLook.Face, 3), LookBits.CustomizeByte(ActorLook.Face));
         game2.Calls.Clear();
-        Check(looks2.Revert(You).Problem is { } busy && busy.Contains("under way") && game2.Calls.Count == 0 && looks2.Baseline.Count == 1,
+        Check(looks2.Revert(You).Problem is { } busy && busy.Contains("redrawing") && game2.Calls.Count == 0 && looks2.Baseline.Count == 1,
             "A redraw under way: refused, the baseline kept");
         Settle(looks2);
         game2.Untracked.Add(You);
-        Check(looks2.Revert(You).Problem is { } untracked && untracked.Contains("tracked"), "No longer tracked: refused");
+        Check(looks2.Revert(You).Problem is { } untracked && untracked.Contains("The actor is gone"), "No longer tracked: refused");
     }
 }

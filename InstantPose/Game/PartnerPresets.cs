@@ -15,7 +15,7 @@ internal static class PartnerNames
     public const string Taken = "Name is taken";
     public const string Yours = "Use a name other than your character's";
     public const string FirstLast = "Use a first and last name";
-    public const string Reserved = "Pose One to Pose Ninetynine are kept for new actors and clones";
+    public const string Reserved = "\"Pose One\" to \"Pose Ninetynine\" are reserved for spawned actors";
 
     /// <summary>
     /// Whether <paramref name="name"/> is shaped like a player's name, which Penumbra needs to tell actors apart: two parts split by one
@@ -119,12 +119,12 @@ internal sealed class PartnerPresetStore
                     skipped++;
             }
             if (skipped > 0)
-                Unread($"Some saved presets couldn't be read and were left out ({skipped})");
+                Unread($"Some presets couldn't be read and were skipped ({skipped})");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
             saved = [];
-            Unread($"The saved presets couldn't be read ({e.Message})");
+            Unread($"The presets couldn't be read ({e.Message})");
         }
     }
 
@@ -143,9 +143,9 @@ internal sealed class PartnerPresetStore
     {
         backupOwed = true;
         if (Backup() is not { } copy)
-            Problem = $"{why}, and it couldn't be backed up: nothing is saved over it, and changes last until the plugin unloads.";
+            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
         else
-            Problem = copy == path ? $"{why}; the file is gone since." : $"{why}; the file is kept as {Path.GetFileName(copy)}.";
+            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
         warn?.Invoke(Problem);
     }
 
@@ -218,19 +218,19 @@ internal sealed class PartnerPresetStore
         try
         {
             if (!File.Exists(file))
-                return (0, [], "Instant Edit has no presets file.");
+                return (0, [], "No Instant Edit presets file found.");
             (read, unreadable) = ReadFile(file);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
-            return (0, [], $"Instant Edit's presets couldn't be read: {e.Message}");
+            return (0, [], $"Couldn't read the Instant Edit presets: {e.Message}");
         }
         var skipped = Enumerable.Repeat("A preset couldn't be read", unreadable).ToList();
         var added = new List<PartnerPreset>();
         foreach (var preset in read)
         {
             if (saved.Concat(added).Any(item => item.Id == preset.Id))
-                skipped.Add($"{preset.Name}: already here");
+                skipped.Add($"{preset.Name}: already exists");
             else if (PartnerNames.Problem(preset.Name, saved.Concat(added), preset.Id, playerName) is { } why)
                 skipped.Add($"{preset.Name}: {why}");
             else
@@ -263,7 +263,7 @@ internal sealed class PartnerPresetStore
             return;
         if (backupOwed && Backup() == null)
         {
-            Problem = "The presets file couldn't be read or backed up: nothing is saved over it, and changes last until the plugin unloads.";
+            Problem = "The presets file couldn't be read or backed up, so changes won't be saved this session.";
             warn?.Invoke(Problem);
             return;
         }

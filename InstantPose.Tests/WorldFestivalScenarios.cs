@@ -147,7 +147,7 @@ internal static class WorldFestivalScenarios
         Assertions.Check(Catalog.Search("Starlight").All(entry => entry.Id != StarlightUnsafe) && Catalog.Search("Unknown").Count() == 0, "unsafe: hidden from the search");
         Assertions.Check(Catalog.Name(257).EndsWith("(unsafe)", StringComparison.Ordinal) && Catalog.Name(147) == "Festival 147", "unsafe: named as such, an unlisted one by its id");
         var f = new Fixture();
-        Assertions.Check(f.Edits.Add(StarlightUnsafe) is { } why && why.Contains("unsafe") && f.Edits.Add(999) is { } unlisted && unlisted.Contains("isn't in"),
+        Assertions.Check(f.Edits.Add(StarlightUnsafe) is { } why && why.Contains("unsafe") && f.Edits.Add(999) is { } unlisted && unlisted.Contains("doesn't exist"),
             "unsafe: putting on an unsafe or unlisted festival is refused");
         Assertions.Check(f.Game.Log.Count == 0 && !f.Edits.Changed, "unsafe: nothing touched or sent");
         Assertions.Check(f.Edits.Add(256, 3) != null, "unsafe: an unlisted festival the game has on can't be given a phase either");

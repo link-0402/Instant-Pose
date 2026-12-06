@@ -69,7 +69,7 @@ internal static class SceneRecordScenarios
         Actor(root, 1)["Links"]!["Mcdf"]!["Name"] = @"C:\Users\Someone\char.mcdf";
         var dropped = SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
         Assertions.Check(dropped.Scene is { } left && left.Cameras.Count == 2 && left.Cameras[0].Track == null && left.Cameras[0].Camera.Track == null &&
-                         dropped.LeftOut.Any(line => line.Contains("tracks bones of an actor that was left out", StringComparison.Ordinal)),
+                         dropped.LeftOut.Any(line => line.Contains("tracked a skipped actor's bones", StringComparison.Ordinal)),
             "tracked: with the actor left out the camera stays and tracks nothing, listed");
 
         var old = JsonNode.Parse(Bytes(scene))!.AsObject();
@@ -465,10 +465,10 @@ internal static class SceneRecordScenarios
         Assertions.Check(FolderProblem() == null && FolderProblem(new SceneFolder(a, "Empty", null, false, [])) == null, "folders: none, or an empty one, pass");
         Assertions.Check(FolderProblem(new SceneFolder(a, "A", b, false, [])) != null, "folders: a parent that isn't a folder is refused");
         Assertions.Check(FolderProblem(new SceneFolder(a, "A", a, false, [a])) != null, "folders: a folder its own parent is refused");
-        Assertions.Check(FolderProblem(new SceneFolder(a, "A", b, false, [b]), new SceneFolder(b, "B", a, false, [a])) is { } cycle && cycle.Contains("cycle"),
+        Assertions.Check(FolderProblem(new SceneFolder(a, "A", b, false, [b]), new SceneFolder(b, "B", a, false, [a])) is { } cycle && cycle.Contains("inside itself"),
             "folders: two folders each other's parent are refused as a cycle");
         Assertions.Check(FolderProblem(new SceneFolder(a, "A", c, false, [b]), new SceneFolder(b, "B", a, false, [c]), new SceneFolder(c, "C", b, false, [a])) is { } ring &&
-                         ring.Contains("cycle"), "folders: a ring of three is refused as a cycle");
+                         ring.Contains("inside itself"), "folders: a ring of three is refused as a cycle");
         Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [Guid.NewGuid()])) != null, "folders: a child that isn't in the scene is refused");
         Assertions.Check(FolderProblem(new SceneFolder(a, "A", null, false, [Spawn]), new SceneFolder(b, "B", null, false, [Spawn])) != null,
             "folders: an item in two folders is refused");

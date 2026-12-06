@@ -257,7 +257,7 @@ internal static class IkScenarios
     {
         var (skeleton, _, _) = Setup();
         var hara = PoseIk.Choose(skeleton, "n_hara", true);
-        Assertions.Check(hara.Ik && hara.IkEnabled && !hara.Drags && hara.Tip.Contains("whole character"), "the body turns with IK but doesn't drag");
+        Assertions.Check(hara.Ik && hara.IkEnabled && !hara.Drags && hara.Tip.Contains("whole actor"), "the body turns with IK but doesn't drag");
         Assertions.Check(!PoseIk.Choose(skeleton, "n_root", true).Drags, "the root doesn't drag");
         Assertions.Check(PoseIk.Choose(skeleton, "j_kosi", true) is { Drags: true, Holds: DragHold.Hips, Bends: false }, "the hips drag and hold");
         Assertions.Check(PoseIk.Choose(skeleton, "j_kao", true) is { Drags: true, Holds: DragHold.Head }, "the head drags and holds");

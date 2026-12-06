@@ -248,7 +248,7 @@ internal static class OverrideScenarios
         var exists = Files();
         var midlander = Look().Customize;
         Check(LookFiles.Problem(midlander, Bytes(ActorLook.Face), 0, exists) == null, "A Midlander woman's face 1: there");
-        Check(LookFiles.Problem(With(Look(), ActorLook.Face, 9).Customize, Bytes(ActorLook.Face), 0, exists) is { } nine && nine.Contains("Face 9") && nine.Contains("c0201"),
+        Check(LookFiles.Problem(With(Look(), ActorLook.Face, 9).Customize, Bytes(ActorLook.Face), 0, exists) is { } nine && nine.Contains("Face 9") && nine.Contains("doesn't exist for this tribe and sex"),
             "Face 9: refused, the folder named");
         var highlander = With(Look(), ActorLook.Tribe, 2).Customize;
         Check(LookFiles.Problem(highlander, Bytes(ActorLook.Tribe), 0, exists) == null, "A Highlander woman's face 1: there through f0101 (the game's faces are 1 to 4)");
@@ -256,7 +256,7 @@ internal static class OverrideScenarios
         Check(LookFiles.Problem(With(With(Look(), ActorLook.Tribe, 2), ActorLook.Face, 5).Customize, Bytes(ActorLook.Face), 0, exists) != null,
             "A Highlander's face 5: neither f0005 nor f0105, refused");
         var hrothgar = With(With(Look(), ActorLook.Race, LookSanitizer.Hrothgar), ActorLook.Tribe, 13);
-        Check(LookFiles.Problem(hrothgar.Customize, Bytes(ActorLook.Race, ActorLook.Tribe), 0, exists) is { } woman && woman.Contains("c1601"),
+        Check(LookFiles.Problem(hrothgar.Customize, Bytes(ActorLook.Race, ActorLook.Tribe), 0, exists) is { } woman && woman.Contains("doesn't exist for this tribe and sex"),
             "A Hrothgar woman with face 1: refused (her faces are 5 to 8)");
         var fitted = With(With(hrothgar, ActorLook.Face, 5), LookFiles.Hairstyle, 9).Customize;
         Check(LookFiles.Problem(fitted, Bytes(ActorLook.Race, ActorLook.Tribe, ActorLook.Face, LookFiles.Hairstyle), 0, exists) == null,

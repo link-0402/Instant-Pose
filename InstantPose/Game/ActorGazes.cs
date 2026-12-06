@@ -100,7 +100,7 @@ internal sealed class ActorGazes(IGazeGame game)
         if (!game.InGPose)
             return "Gaze works in GPose only.";
         if (!game.Tracked(actor))
-            return $"Object {actor.ObjectIndex} isn't a tracked actor.";
+            return "The actor is gone.";
         return game.Refusal(actor, parts);
     }
 
@@ -110,9 +110,9 @@ internal sealed class ActorGazes(IGazeGame game)
         if (Refusal(actor, gaze.Parts) is { } refused)
             return refused;
         if ((gaze.Parts & ~GazeParts.All) != 0 || !Enum.IsDefined(gaze.Mode))
-            return "That isn't a gaze Instant Pose knows.";
+            return "Unknown gaze settings.";
         if (gaze.Mode == GazeMode.Position && !(float.IsFinite(gaze.Position.X) && float.IsFinite(gaze.Position.Y) && float.IsFinite(gaze.Position.Z)))
-            return "The spot to look at isn't a number.";
+            return "The point to look at is invalid.";
         if (gaze.Mode == GazeMode.Actor)
         {
             if (gaze.Target is not { } target)
@@ -120,7 +120,7 @@ internal sealed class ActorGazes(IGazeGame game)
             if (target.ObjectIndex == actor.ObjectIndex)
                 return "An actor can't look at itself.";
             if (!game.Tracked(target))
-                return $"Object {target.ObjectIndex} isn't a tracked actor.";
+                return "The actor to look at is gone.";
         }
         if (Get(actor) == gaze)
             return null;

@@ -286,7 +286,7 @@ internal static class HeldScenarios
         game.Add(200, 0x2000);
         game.Add(440, 0x3000);
         foreach (var index in new[] { 0, 200, 440 })
-            Check(holds.Set(index, One(HeldField.CharacterTint, White)) is { } why && why.Contains("isn't a GPose actor", StringComparison.Ordinal),
+            Check(holds.Set(index, One(HeldField.CharacterTint, White)) is { } why && why.Contains("Only GPose actors", StringComparison.Ordinal),
                 $"201 guard: object {index} refused");
         Check(holds.Release(200, HeldFields.All) != null, "201 guard: a release on object 200 refused");
         game.Untracked.Add(You);

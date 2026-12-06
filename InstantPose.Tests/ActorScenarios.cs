@@ -234,7 +234,7 @@ internal static partial class ActorScenarios
         var (made, _) = failing.Clone(201, false, true);
         Settle(failing);
         looks.ForgetAnswer = new LinkOutcome(LinkStatus.Failed, 9);
-        Assertions.Check(failing.DropLook(202, made!.Actor.Address) is { } why && why.Contains("couldn't drop") && failing.Views[0].Glamourer
+        Assertions.Check(failing.DropLook(202, made!.Actor.Address) is { } why && why.Contains("couldn't clear the copied look") && failing.Views[0].Glamourer
                          && failing.CarriesLook(202, made.Actor.Address),
             "drop: a failure is said, the look still counted as on");
     }
@@ -826,7 +826,7 @@ internal static partial class ActorScenarios
             spawns.Step();
         Assertions.Check(!game.Calls.Contains("draw 202"), "draw timeout: not drawn while the game isn't ready");
         spawns.Step();
-        Assertions.Check(game.Calls.Contains("draw 202") && spawns.Views[0].Notes.Any(note => note.Contains("drawn anyway")),
+        Assertions.Check(game.Calls.Contains("draw 202") && spawns.Views[0].Notes.Any(note => note.Contains("shown anyway")),
             "draw timeout: drawn anyway after the wait, with a note");
     }
 
@@ -982,11 +982,11 @@ internal static partial class ActorScenarios
         var (spawns, _, collections, _) = Make();
         collections.Parents[202] = 201;
         var (spawned, _) = spawns.Clone(201, false, true);
-        Assertions.Check(collections.Calls.Count == 0 && spawned!.Notes.Any(note => note.Contains("object 201's identity")),
+        Assertions.Check(collections.Calls.Count == 0 && spawned!.Notes.Any(note => note.Contains("links the actor to another actor")),
             "parent: a spawn Penumbra ties to another object gets no assignment, which would land on that object's");
         collections.Parents[203] = int.MinValue;
         var (unknown, _) = spawns.Clone(201, false, true);
-        Assertions.Check(collections.Calls.Count == 0 && unknown!.Notes.Any(note => note.Contains("couldn't say")), "parent: an unknown parent gets none either");
+        Assertions.Check(collections.Calls.Count == 0 && unknown!.Notes.Any(note => note.Contains("couldn't identify")), "parent: an unknown parent gets none either");
         collections.Parents[204] = -1;
         spawns.Clone(201, false, true);
         Assertions.Check(collections.Calls.SequenceEqual(["assign 204 Users create=True delete=True"]), "parent: no parent (-1) is the spawn's own identity");
@@ -1010,7 +1010,7 @@ internal static partial class ActorScenarios
         var (spawns, game, _, _) = Make();
         game.GuardProblem = "signature not found";
         var (spawned, problem) = spawns.Clone(201, false, true);
-        Assertions.Check(spawned == null && problem!.Contains("HeightScaleUpdate") && problem.Contains("signature not found") && game.Calls.Count == 0,
+        Assertions.Check(spawned == null && problem!.Contains("a safety check didn't load") && game.Calls.Count == 0,
             "guard: without the HeightScaleUpdate hook no spawn is made, and why is said");
     }
 
@@ -1020,7 +1020,7 @@ internal static partial class ActorScenarios
         game.InGPose = false;
         Assertions.Check(spawns.Clone(201, false, true).Problem == ActorSpawns.NotInGPose && game.Calls.Count == 0, "GPose: no spawn outside it");
         game.InGPose = true;
-        Assertions.Check(spawns.Clone(205, false, true).Problem is { } why && why.Contains("205") && game.Calls.Count == 0, "source: an untracked index is refused");
+        Assertions.Check(spawns.Clone(205, false, true).Problem is { } why && why.Contains("isn't loaded in GPose") && game.Calls.Count == 0, "source: an untracked index is refused");
     }
 
     static void MarksForget()
@@ -1088,7 +1088,7 @@ internal static partial class ActorScenarios
         store.Own("Pose One", Users, Old);
         collections.Assigned[202] = new CollectionInfo(true, Users, "Users");
         var (spawned, _) = spawns.Clone(201, false, true);
-        Assertions.Check(spawned is { Name: "Pose One", Collection: "Users" } && collections.Calls.Count == 0 && spawned.Notes.Any(note => note.Contains("Took over")),
+        Assertions.Check(spawned is { Name: "Pose One", Collection: "Users" } && collections.Calls.Count == 0 && spawned.Notes.Any(note => note.Contains("Reused the collection assignment")),
             "leftover: the respawn of the name takes the assignment over, already the source's, with no call");
         spawns.Delete(202);
         Assertions.Check(collections.Calls.SequenceEqual(["assign 202 Old create=False delete=False"]) && store.Owned("Pose One") == null,
@@ -1321,7 +1321,7 @@ internal static partial class ActorScenarios
             stuck.Step();
         Assertions.Check(!gameTwo.Calls.Contains("clear offset 202"), "redraw: not cleared while the wait lasts");
         stuck.Step();
-        Assertions.Check(gameTwo.Calls.Contains("clear offset 202") && stuck.Views[0].Settled && stuck.Views[0].Notes.Any(note => note.Contains("clear its draw offset")),
+        Assertions.Check(gameTwo.Calls.Contains("clear offset 202") && stuck.Views[0].Settled && stuck.Views[0].Notes.Any(note => note.Contains("clear its height offset")),
             "redraw: never drawn again, the offset is cleared after the wait, with a note");
     }
 
@@ -1382,7 +1382,7 @@ internal static partial class ActorScenarios
         var (spawns, _, _, _) = MakeLooked();
         looks.ReadAnswer = new LinkOutcome(LinkStatus.Locked, 6);
         var (spawned, _) = spawns.Clone(201, false, true);
-        Assertions.Check(spawned!.Notes.Any(note => note.Contains("locks the source's Glamourer state")), "refused: a source locked by another plugin is said");
+        Assertions.Check(spawned!.Notes.Any(note => note.Contains("has locked the source's Glamourer state")), "refused: a source locked by another plugin is said");
         Settle(spawns);
         Assertions.Check(!looks.Calls.Any(call => call.StartsWith("glamourer apply")) && spawns.Views[0] is { Glamourer: false, CustomizePlus: true },
             "refused: no state to apply, the profile still is");
@@ -1490,14 +1490,14 @@ internal static partial class ActorScenarios
         Assertions.Check(ActorRules.CompanionRefusal(ActorKind.Ours, false) == ActorRules.NoCompanionSlot &&
                          ActorRules.CompanionRefusal(ActorKind.Yours, true) == ActorRules.NotOursCompanion &&
                          ActorRules.CompanionRefusal(ActorKind.NotOurs, true) == ActorRules.NotOursCompanion &&
-                         ActorRules.CompanionRefusal(ActorKind.OursCompanion, true) is { } itself && itself.Contains("companion itself"),
+                         ActorRules.CompanionRefusal(ActorKind.OursCompanion, true) is { } itself && itself.Contains("This is a companion"),
             "companion rules: refused for a spawn without a slot, your copy, another tool's actor and a companion");
 
         var (spawns, game, collections, _) = Make();
         collections.Available = false;
         spawns.Clone(201, false, true);
         spawns.Clone(201, true, true);
-        Assertions.Check(spawns.SetCompanion(203, CompanionKind.Mount, 5) == "Still being drawn." && Setups(game.Calls).Length == 0,
+        Assertions.Check(spawns.SetCompanion(203, CompanionKind.Mount, 5) == "The actor is still loading." && Setups(game.Calls).Length == 0,
             "companion rules: a spawn still being drawn is refused");
         Settle(spawns);
         Assertions.Check(spawns.SetCompanion(201, CompanionKind.Mount, 5) == ActorRules.NotOursCompanion &&
@@ -1615,7 +1615,7 @@ internal static partial class ActorScenarios
         Assertions.Check(ViewAt(unseen, 202).CompanionPending != null, "failed: the setup is waited for");
         before = order.Count;
         unseen.Step();
-        Assertions.Check(ViewAt(unseen, 202) is { CompanionPending: null, Companions.Any: false } view && view.Notes.Any(note => note.Contains("didn't set up")) &&
+        Assertions.Check(ViewAt(unseen, 202) is { CompanionPending: null, Companions.Any: false } view && view.Notes.Any(note => note.Contains("Couldn't add its")) &&
                          Setups(order.Skip(before)).Length == 0,
             "failed: a setup the game never shows is given up with a note and nothing to destroy" + Detail(order.Skip(before)));
 
@@ -1627,7 +1627,7 @@ internal static partial class ActorScenarios
         before = order.Count;
         unready.Step();
         Assertions.Check(Setups(order.Skip(before)).Length == 0 &&
-                         ViewAt(unready, 202) is { CompanionPending: null, Companions.Ornament: 2 } shown && shown.Notes.Any(note => note.Contains("stays out undrawn")) &&
+                         ViewAt(unready, 202) is { CompanionPending: null, Companions.Ornament: 2 } shown && shown.Notes.Any(note => note.Contains("stays hidden")) &&
                          !unreadyGame.Calls.Contains("companion draw 202"),
             "failed: one that reads back but is never ready to draw stays out with a note, as Brio leaves it" + Detail(order.Skip(before)));
 
@@ -1800,7 +1800,7 @@ internal static partial class ActorScenarios
         Assertions.Check(spawns.AddWorld(Npc.ObjectIndex).Problem == ActorSpawns.NotInGPose && order.Count == 0, "world refused: not outside GPose");
         game.InGPose = true;
         game.GuardProblem = "signature not found";
-        Assertions.Check(spawns.AddWorld(Npc.ObjectIndex).Problem!.Contains("HeightScaleUpdate") && order.Count == 0, "world refused: not without the guard hook");
+        Assertions.Check(spawns.AddWorld(Npc.ObjectIndex).Problem!.Contains("a safety check didn't load") && order.Count == 0, "world refused: not without the guard hook");
         game.GuardProblem = null;
         Assertions.Check(spawns.AddWorld(Npc.ObjectIndex, 0x7008).Problem == WorldSources.Replaced(12) && order.Count == 0 && spawns.Count == 0,
             "world refused: an index that holds another object than the address given makes no spawn");

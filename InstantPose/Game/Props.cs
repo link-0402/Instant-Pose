@@ -86,8 +86,8 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
     public const int MaxProps = 50;
 
     public const string NotInGPose = "Enter GPose to place a prop.";
-    public const string NoModel = "Pick a model: model set 0 is no model.";
-    public const string Full = "Instant Pose has placed as many props as it allows; delete one first.";
+    public const string NoModel = "Pick a model.";
+    public const string Full = "You've reached the prop limit. Delete a prop first.";
 
     private readonly List<Prop> props = [];
     private int nextId = 1;
@@ -126,7 +126,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         if (model.IsEmpty)
             return (null, NoModel);
         if (game.YourSpot is not { } spot)
-            return (null, "Your GPose character isn't there to place the prop at.");
+            return (null, "Your character isn't loaded, so the prop can't be placed.");
         return Make(model, stain0, stain1, new ActorTransform(spot, Quaternion.Identity, Vector3.One), label);
     }
 
@@ -152,10 +152,10 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         }
         catch (Exception e)
         {
-            (address, problem) = (0, $"The game's create failed: {e.GetType().Name}: {e.Message}");
+            (address, problem) = (0, $"Couldn't create the prop: {e.Message}");
         }
         if (address == 0)
-            return (null, problem ?? $"The game couldn't make the model {model}.");
+            return (null, problem ?? $"Couldn't create model {model}.");
         var prop = new Prop(nextId++, string.IsNullOrWhiteSpace(label) ? $"Model {model}" : label.Trim(), model, stain0, stain1, transform, address);
         props.Add(prop);
         return (View(prop), null);
@@ -182,11 +182,11 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         if (!game.InGPose)
             return NotInGPose;
         if (!transform.IsValid)
-            return "That transform isn't usable: a value isn't a number, the turn is zero or a scale is next to nothing.";
+            return "Invalid transform: a value isn't a number, or the rotation or scale is zero.";
         if (Live(id, out var problem) is not { } prop)
             return problem;
         transform = transform.Normalized();
-        if (!Call(prop, () => game.SetTransform(prop.Address, transform), "the move", out problem))
+        if (!Call(prop, () => game.SetTransform(prop.Address, transform), "move it", out problem))
             return problem;
         prop.Transform = transform;
         return null;
@@ -199,7 +199,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
             return NotInGPose;
         if (Live(id, out var problem) is not { } prop)
             return problem;
-        if (!Call(prop, () => game.SetHidden(prop.Address, hidden), hidden ? "the hide" : "the show", out problem))
+        if (!Call(prop, () => game.SetHidden(prop.Address, hidden), hidden ? "hide it" : "show it", out problem))
             return problem;
         prop.Hidden = hidden;
         return null;
@@ -211,7 +211,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         if (Get(id) is not { } prop)
             return Unknown(id);
         if (game.YourSpot is not { } spot)
-            return "Your GPose character isn't there.";
+            return "Your character isn't loaded.";
         return SetTransform(id, prop.Transform with { Position = spot });
     }
 
@@ -221,7 +221,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         if (Get(id) is not { } prop)
             return Unknown(id);
         if (game.CameraSpot is not { } eye)
-            return "The camera can't be read.";
+            return "Couldn't read the camera.";
         return SetTransform(id, prop.Transform with { Position = ActorRules.UnderCamera(prop.Transform.Position, eye) });
     }
 
@@ -275,7 +275,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
             if (!prop.Dirty)
                 continue;
             prop.Dirty = false;
-            if (!Call(prop, () => game.Reload(prop.Address, prop.Model, prop.Stain0, prop.Stain1, prop.Transform, prop.Hidden), "the restain", out var problem))
+            if (!Call(prop, () => game.Reload(prop.Address, prop.Model, prop.Stain0, prop.Stain1, prop.Transform, prop.Hidden), "change its dye", out var problem))
             {
                 warn?.Invoke($"Prop {prop.Id} ({prop.Label}): {problem}; it was destroyed.");
                 if (props.Contains(prop))
@@ -296,7 +296,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         if (game.Alive(prop.Address))
             return prop;
         Lose(prop, "the game no longer holds it");
-        problem = $"Prop {id} is gone: the game no longer holds it.";
+        problem = $"{prop.Label} is gone.";
         return null;
     }
 
@@ -311,12 +311,12 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
         }
         catch (Exception e)
         {
-            problem = $"{what} failed: {e.GetType().Name}: {e.Message}";
+            problem = $"Couldn't {what}: {e.Message}";
             warn?.Invoke($"Prop {prop.Id} ({prop.Label}): {problem}");
             return false;
         }
-        Lose(prop, $"the game no longer held it at {what}");
-        problem = $"Prop {prop.Id} is gone: the game no longer holds it.";
+        Lose(prop, $"the game no longer held it (tried to {what})");
+        problem = $"{prop.Label} is gone.";
         return false;
     }
 
@@ -343,7 +343,7 @@ internal sealed class PropSpawns(IPropGame game, Action<string>? warn = null)
 
     private Prop? Get(int id) => props.FirstOrDefault(prop => prop.Id == id);
 
-    private static string Unknown(int id) => $"There is no prop {id}.";
+    private static string Unknown(int id) => $"Prop {id} doesn't exist.";
 
     private static PropView View(Prop prop) =>
         new(prop.Id, prop.Label, prop.Model, prop.Stain0, prop.Stain1, prop.Transform, prop.Hidden, prop.Address, prop.Dirty);

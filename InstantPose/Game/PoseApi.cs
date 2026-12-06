@@ -246,7 +246,7 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
             return Failed("The model transform was refused: the actor's draw object can't be read or changed this frame.");
         var after = transforms.Get(objectIndex);
         if (ActorTransforms.SameValue(before, after))
-            return Ok("The actor stands so already: no undo step.");
+            return Ok("The actor already has this transform: no undo step.");
         history.PushModel(objectIndex, before, after);
         return Ok("The model transform was set: one undo step.");
     }, failure => failure);

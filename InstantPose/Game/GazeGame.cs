@@ -19,15 +19,15 @@ internal sealed class GazeGame(ActorTracker tracker, PoseWriter writer, Func<boo
     public string? Refusal(ActorId actor, GazeParts parts)
     {
         if (tracker.FindAddress(actor.Address) is not { } pose || pose.ObjectIndex != actor.ObjectIndex)
-            return $"Object {actor.ObjectIndex} isn't a tracked actor.";
+            return "The actor is gone.";
         var model = pose.Body.Model;
         if (model.Partial(0) is not { Bones.Length: > 0 } body)
-            return "The actor's skeleton can't be read this frame.";
+            return "Couldn't read the actor's skeleton. Try again.";
         if (GazeRig.Problem(body.Description) is { } problem)
             return problem;
         if ((parts & GazeParts.Eyes) == 0)
             return null;
-        return GazeEyes.In(model) is { } eyes ? GazeEyes.Problem(eyes.Description) : $"Gaze can't turn this actor's eyes: its skeleton has no {GazeEyes.Left} and {GazeEyes.Right}.";
+        return GazeEyes.In(model) is { } eyes ? GazeEyes.Problem(eyes.Description) : "This actor's eyes can't be moved: it has no eye bones.";
     }
 
     public Vector3? CameraPosition => GameCamera.Read() is { } camera ? GameCamera.Position(camera.View) : null;

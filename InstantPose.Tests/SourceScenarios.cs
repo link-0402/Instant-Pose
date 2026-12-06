@@ -432,7 +432,7 @@ internal static class SourceScenarios
         Assertions.Check(target.SequenceEqual(rest), "bones the skeleton lacks, IK stacks, another partial's and empty stacks change nothing");
         Assertions.Check(plan.Missing == 1 && plan.Notes.Any(note => note.Contains("iv_nothere", StringComparison.Ordinal)) &&
                          plan.Notes.Any(note => note.Contains("IK", StringComparison.Ordinal) && note.Contains("j_kubi", StringComparison.Ordinal)) &&
-                         plan.Notes.Any(note => note.Contains("weapons", StringComparison.Ordinal)),
+                         plan.Notes.Any(note => note.Contains("weapon or prop", StringComparison.Ordinal)),
             "the missing bone, the IK setting and the weapon's adjustment are named in the notes");
         Assertions.Check(!plan.OtherProportions && plan.Positions && !plan.FaceGuarded, "adjustments say nothing of proportions: positions on by default");
         Assertions.Reject(() => LivePoses.Source("x", [Bone("j_kubi", 0, Stack(ik: true))]), "a file with only IK settings has nothing to import");

@@ -25,14 +25,14 @@ internal sealed class McdfFileActions(PoseSession session, ActorRoster roster, I
 
     /// <summary>Reads the file and puts it on our spawn at the index while it still holds <paramref name="address"/>. Why it couldn't start, or null.</summary>
     public string? Apply(int objectIndex, nint address, string path) =>
-        Start(path, load => ApplyLoaded(objectIndex, address, load) is { } why ? why : $"{load.Source} is on spawn {objectIndex}; it redraws once Penumbra has the files.");
+        Start(path, load => ApplyLoaded(objectIndex, address, load) is { } why ? why : $"Applied {load.Source}. The actor redraws once Penumbra has the files.");
 
     /// <summary>Reads the file, then spawns a copy of your GPose character that takes it once it has settled. Why it couldn't start, or null.</summary>
     public string? Spawn(string path) =>
         Start(path, load =>
         {
             var (spawned, why) = SpawnLoaded(load);
-            return spawned != null ? $"Spawned actor {spawned.Actor.ObjectIndex}; {load.Source} goes on once it is drawn." : why;
+            return spawned != null ? $"Spawned an actor. {load.Source} is applied once it loads." : why;
         });
 
     /// <summary>
@@ -44,7 +44,7 @@ internal sealed class McdfFileActions(PoseSession session, ActorRoster roster, I
         if (!session.Spawns.Views.Any(view => view.Actor.ObjectIndex == objectIndex && view.Actor.Address == address))
         {
             session.McdfFolders.Drop(load.Folder);
-            return $"Actor {objectIndex} isn't the spawn of Instant Pose's it was: an MCDF file goes only on Instant Pose's spawns.";
+            return "That actor has changed. MCDF files can only be loaded onto spawned actors.";
         }
         var (applied, problem) = session.Links.ApplyMcdf(objectIndex, load);
         session.Mcdf.Record(new McdfResult(new LookActor(objectIndex, address), load.Source, applied, problem));
@@ -60,9 +60,9 @@ internal sealed class McdfFileActions(PoseSession session, ActorRoster roster, I
         string? problem = null;
         SpawnView? spawned = null;
         if (!session.GPose.IsGPosing)
-            problem = "Spawning needs GPose.";
+            problem = ActorSpawns.NotInGPose;
         else if (roster.Rows().FirstOrDefault(row => row.Kind == ActorKind.Yours) is not { } you)
-            problem = "Your GPose character isn't tracked.";
+            problem = "Your character isn't loaded yet.";
         else if (roster.Refusal(you, ActorAction.Clone) is { } refused)
             problem = refused;
         else
@@ -70,7 +70,7 @@ internal sealed class McdfFileActions(PoseSession session, ActorRoster roster, I
         if (spawned == null)
         {
             session.McdfFolders.Drop(load.Folder);
-            return (null, problem ?? "Could not spawn the actor.");
+            return (null, problem ?? "Couldn't spawn the actor.");
         }
         session.Mcdf.Queue(new LookActor(spawned.Actor.ObjectIndex, spawned.Actor.Address), load);
         return (spawned, null);
@@ -83,7 +83,7 @@ internal sealed class McdfFileActions(PoseSession session, ActorRoster roster, I
             return "An MCDF file is still being read.";
         Folder = Path.GetDirectoryName(path);
         var name = Path.GetFileName(path);
-        Status = $"Reading {name}...";
+        Status = $"Reading {name}…";
         var stopping = session.McdfStopping;
         reading = Task.Run(async () =>
         {

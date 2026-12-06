@@ -60,8 +60,8 @@ internal sealed record ImportSource(SourceKind Kind, string Label, PoseFile File
     /// <summary>Why some options are fixed for this source, or null when none is.</summary>
     public string? Forced => Kind switch
     {
-        SourceKind.Cmp => "A .cmp file holds turns only, no positions: it imports rotations only.",
-        SourceKind.Builtin => "The A-pose and the T-pose import as Brio imports them: rotations only, on the body.",
+        SourceKind.Cmp => "A .cmp file has no positions, so only rotations are imported.",
+        SourceKind.Builtin => "The A-pose and T-pose import body rotations only.",
         _ => null,
     };
 }
@@ -132,8 +132,8 @@ internal static class ImportPresets
     public static string? Problem(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
-            return "Give the preset a name.";
-        return IsBuiltIn(name) ? "That name is a built-in preset's." : null;
+            return "Enter a preset name.";
+        return IsBuiltIn(name) ? "A built-in preset already has that name." : null;
     }
 
     /// <summary>Every preset's name: the built-ins first, then the saved ones sorted.</summary>
@@ -160,14 +160,14 @@ internal static class ImportPresets
         if (IsBuiltIn(from))
             return "A built-in preset can't be renamed.";
         if (!presets.TryGetValue(from, out var options))
-            return "There is no such preset.";
+            return "That preset doesn't exist.";
         if (Problem(to) is { } problem)
             return problem;
         to = to.Trim();
         if (to == from)
             return null;
         if (presets.ContainsKey(to))
-            return "A preset has that name already.";
+            return "Another preset has this name.";
         presets.Remove(from);
         presets[to] = options;
         return null;

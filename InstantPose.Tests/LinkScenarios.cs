@@ -59,10 +59,10 @@ internal static class LinkScenarios
         Check(rig.Links.SetDesign(Other, Suit) == PluginSwitches.Off(LinkPlugin.Glamourer) && rig.Links.SetDesign(You, Suit) == PluginSwitches.Off(LinkPlugin.Glamourer) &&
               rig.Links.SetProfile(Other, Tall) == PluginSwitches.Off(LinkPlugin.CustomizePlus) &&
               rig.Links.SetToggles(Other, Look(true), LookFields.HatHidden) == PluginSwitches.Off(LinkPlugin.Glamourer) &&
-              rig.Links.SetRoute(You, LookRoute.Plugins) == "Glamourer is switched off in Settings: the toggles stay on memory.",
+              rig.Links.SetRoute(You, LookRoute.Plugins) == "Glamourer is switched off in Settings, so the toggles stay on memory.",
             "switched off: every new change refused, saying why");
         Check(rig.Order.Count == 0 && rig.Links.RouteOf(You) == LookRoute.Memory, "switched off: no call" + Detail(rig.Order));
-        Check(switches.LastRefusal(LinkPlugin.Glamourer)?.Text == "Glamourer is switched off in Settings: the toggles stay on memory." &&
+        Check(switches.LastRefusal(LinkPlugin.Glamourer)?.Text == "Glamourer is switched off in Settings, so the toggles stay on memory." &&
               switches.LastRefusal(LinkPlugin.CustomizePlus)?.Text == PluginSwitches.Off(LinkPlugin.CustomizePlus) && switches.LastRefusal(LinkPlugin.Penumbra) == null,
             "switched off: the last refusal kept per plugin");
         Check(rig.Links.SetDesign(Other, null) == null && rig.Order.SequenceEqual(["glamourer restore 202 T0"]), "switched off: a design's back to before still puts back" + Detail(rig.Order));
@@ -263,13 +263,13 @@ internal static class LinkScenarios
         var rig = Make();
         foreach (var index in new[] { 0, 1, 200, 440, 500 })
         {
-            Check(rig.Links.Resolve(index).Problem is { } why && why.Contains("isn't a GPose actor"), $"guard: object {index} is outside 201 to 439");
+            Check(rig.Links.Resolve(index).Problem is { } why && why.Contains("Only GPose actors"), $"guard: object {index} is outside 201 to 439");
             Check(rig.Links.SetDesign(index, Dress) != null && rig.Links.SetProfile(index, Tall) != null && rig.Links.SetCollection(index, Dress) != null &&
                   rig.Links.SetToggles(index, Look(true), LookFields.HatHidden) != null && rig.Links.SetRoute(index, LookRoute.Plugins) != null &&
                   rig.Links.Revert(index) != null,
                 $"guard: every change on object {index} refused");
         }
-        Check(rig.Links.SetDesign(205, Dress) is { } untracked && untracked.Contains("tracked"), "guard: an untracked index refused");
+        Check(rig.Links.SetDesign(205, Dress) is { } untracked && untracked.Contains("The actor is gone"), "guard: an untracked index refused");
         rig.Game.InGPose = false;
         Check(rig.Links.SetDesign(You, Dress) == ActorLinks.NotGPosing, "guard: out of GPose refused");
         Check(rig.Order.Count == 0 && rig.Links.Records.Count == 0, "guard: no call, no record" + Detail(rig.Order));
@@ -372,7 +372,7 @@ internal static class LinkScenarios
     {
         var rig = Make();
         rig.Looks.ReadAnswer = new LinkOutcome(LinkStatus.Locked, 6);
-        Check(rig.Links.SetDesign(You, Dress) is { } locked && locked.Contains("locks") && rig.Order.SequenceEqual(["glamourer read 201"]),
+        Check(rig.Links.SetDesign(You, Dress) is { } locked && locked.Contains("has locked") && rig.Order.SequenceEqual(["glamourer read 201"]),
             "locked: refused after the read, no apply");
         rig.Looks.ReadAnswer = new LinkOutcome(LinkStatus.Failed, 2);
         Check(rig.Links.SetToggles(You, Look(true), LookFields.HatHidden) is { } unread && unread.Contains("couldn't read") && !rig.Order.Any(call => call.Contains("meta")),
@@ -420,7 +420,7 @@ internal static class LinkScenarios
         rig.Order.Clear();
         Check(rig.Links.SetProfile(Other, null) == null && rig.Order.SequenceEqual(["profile remove t2"]) && rig.Links.Records.Count == 0,
             "profile: none removes ours" + Detail(rig.Order));
-        Check(rig.Links.SetProfile(Other, null) is { } nothing && nothing.Contains("nothing"), "profile: none again has nothing to put back");
+        Check(rig.Links.SetProfile(Other, null) is { } nothing && nothing.Contains("There's no"), "profile: none again has nothing to put back");
     }
 
     static void ExitOrder()
@@ -455,7 +455,7 @@ internal static class LinkScenarios
         rig.Links.SetDesign(You, Dress);
         rig.Game.Actors[You] = 0x7000;
         rig.Order.Clear();
-        Check(rig.Links.Revert(You) is { } none && none.Contains("nothing") && rig.Order.Count == 0, "changed: another actor at the index has nothing to revert");
+        Check(rig.Links.Revert(You) is { } none && none.Contains("There's no") && rig.Order.Count == 0, "changed: another actor at the index has nothing to revert");
         Check(rig.Links.SetRoute(You, LookRoute.Plugins) == null && rig.Links.RouteOf(You) == LookRoute.Plugins, "changed: the new actor's route");
         rig.Game.Actors[You] = 0x8000;
         Check(rig.Links.RouteOf(You) == LookRoute.Memory, "changed: a route isn't inherited by the next actor at the index");
@@ -488,7 +488,7 @@ internal static class LinkScenarios
         rig.Profiles.Available = false;
         rig.Order.Clear();
         Check(rig.Links.Exit(LookExit.GPoseEnded) == 2 && rig.Order.Count == 0 && rig.Links.Records.Count == 0, "gone: no call, records dropped");
-        Check(rig.Warnings.Count(warning => warning.Contains("isn't loaded, or its version changed")) == 2, "gone: one warning per plugin" + Detail(rig.Warnings));
+        Check(rig.Warnings.Count(warning => warning.Contains("isn't loaded or its version changed")) == 2, "gone: one warning per plugin" + Detail(rig.Warnings));
 
         var removed = Make();
         removed.Links.SetProfile(You, Tall);
@@ -539,7 +539,7 @@ internal static class LinkScenarios
         Check(rig.Links.Revert(You, LinkPlugin.Glamourer) == null && rig.Order.SequenceEqual(["glamourer restore 201 S0"]) &&
               rig.Links.Records is [{ Plugin: LinkPlugin.CustomizePlus }],
             "revert: Glamourer only, Customize+ kept" + Detail(rig.Order));
-        Check(rig.Links.SetDesign(You, null) is { } nothing && nothing.Contains("nothing") && rig.Order.Count == 1, "revert: none with nothing left");
+        Check(rig.Links.SetDesign(You, null) is { } nothing && nothing.Contains("There's no") && rig.Order.Count == 1, "revert: none with nothing left");
     }
 
     static void RouteGating()
@@ -555,7 +555,7 @@ internal static class LinkScenarios
         rig.Looks.Available = true;
         Check(rig.Links.SetRoute(You, LookRoute.Plugins) == null && rig.Links.RouteOf(You) == LookRoute.Plugins, "route: switched to plugins");
         rig.Links.SetToggles(You, Look(true), LookFields.HatHidden);
-        Check(rig.Links.SetRoute(You, LookRoute.Memory) is { } held && held.Contains("put Glamourer back") && rig.Links.RouteOf(You) == LookRoute.Plugins,
+        Check(rig.Links.SetRoute(You, LookRoute.Memory) is { } held && held.Contains("Restore Glamourer first") && rig.Links.RouteOf(You) == LookRoute.Plugins,
             "route: back to memory refused while Glamourer holds the route's toggles");
         rig.Links.Revert(You);
         Check(rig.Links.SetRoute(You, LookRoute.Memory) == null && rig.Links.RouteOf(You) == LookRoute.Memory, "route: back to memory once put back");

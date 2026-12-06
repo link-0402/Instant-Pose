@@ -45,7 +45,7 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
     /// <summary>Whether the time hook on 0xE15700 holds the time too (p6-map open check 2): off, the game's own flag holds it.</summary>
     public const bool TimeByHook = false;
 
-    public const string NotGPosing = "Enter GPose first: the time and weather can be set only in GPose, and they go back when it ends.";
+    public const string NotGPosing = "Enter GPose to set the time and weather. They reset when you leave GPose.";
 
     /// <summary>Whether the time is locked.</summary>
     public bool TimeLocked => (baseline.Touched & WorldParts.Time) != 0;
@@ -66,7 +66,7 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
             return NotGPosing;
         if (TimeLocked)
             return null;
-        return game.ReadShownTime() is { } shown ? SetTime(shown) : "The Eorzea clock can't be read.";
+        return game.ReadShownTime() is { } shown ? SetTime(shown) : "Couldn't read the Eorzea time.";
     }
 
     /// <summary>Locks the time at <paramref name="time"/> (Eorzea seconds); null, or why not.</summary>
@@ -75,7 +75,7 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
         if (!gposing())
             return NotGPosing;
         if (!TimeLocked && !baseline.Touch(WorldParts.Time))
-            return "The time override can't be read.";
+            return "Couldn't read the time override.";
         // In the plan for the report and the time hook, which holds it only with TimeByHook on.
         apply(plan() with { Time = time });
         game.WriteTime(new WorldTime(time, true));
@@ -103,7 +103,7 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
             return NotGPosing;
         if (WeatherLocked)
             return null;
-        return game.ReadWeather() is { } weather ? SetWeather(weather.Active) : "The weather can't be read.";
+        return game.ReadWeather() is { } weather ? SetWeather(weather.Active) : "Couldn't read the weather.";
     }
 
     /// <summary>Holds <paramref name="id"/>, a row of the Weather sheet in the zone's list; null, or why not.</summary>
@@ -112,16 +112,16 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
         if (!gposing())
             return NotGPosing;
         if (id == 0)
-            return "Weather 0 is no weather.";
+            return "Pick a weather.";
         if (!knownWeather(id))
-            return $"Weather {id} isn't in the Weather sheet.";
+            return $"Weather {id} doesn't exist.";
         // Measured in game 2026-12-04 (Empyreum): a weather outside the zone's list went to 0 after a few seconds and the screen went black.
         if (game.ReadZoneWeathers() is var zone && !zone.Contains(id))
             return zone.Length == 0
-                ? $"This zone lists no weathers, so weather {id} can't be held: one outside a zone's list can turn the screen black."
-                : $"Weather {id} isn't one of this zone's weathers ({string.Join(", ", zone)}): one outside the list can turn the screen black.";
+                ? $"This zone has no weathers to pick from. Weather outside a zone's list can turn the screen black."
+                : $"Weather {id} isn't available in this zone ({string.Join(", ", zone)}). Weather outside a zone's list can turn the screen black.";
         if (!WeatherLocked && !baseline.Touch(WorldParts.Weather))
-            return "The weather can't be read.";
+            return "Couldn't read the weather.";
         apply(plan() with { Weather = id });
         return null;
     }
@@ -139,5 +139,5 @@ internal sealed class WorldLocks(IWorldGame game, WorldBaseline baseline, Func<W
 
     private long? Base() => HeldTime ?? game.ReadShownTime();
 
-    private string? BaseProblem() => gposing() ? "The Eorzea clock can't be read." : NotGPosing;
+    private string? BaseProblem() => gposing() ? "Couldn't read the Eorzea time." : NotGPosing;
 }

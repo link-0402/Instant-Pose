@@ -127,10 +127,10 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
         if (!LightDefaults.Spawnable(values.LightShape))
             return (0, LightDefaults.ShapeRefused(values.LightShape));
         if (SceneLight.Addresses.Create.Value == 0)
-            return (0, "ClientStructs didn't find the game's light create.");
+            return (0, "Couldn't create the light: the game function for it wasn't found.");
         var light = SceneLight.Create((CsLightShape)values.LightShape, default(CStringPointer), null);
         if (light == null)
-            return (0, "The game couldn't make the light.");
+            return (0, "Couldn't create the light.");
         var address = (nint)light;
         // A light the game just handed over: its typed pointer is read directly.
         var table = *(nint*)light;
@@ -150,7 +150,7 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
         {
             log.Warning($"A new light's virtual table +0x{table - hooks.ModuleBase:X} isn't the one learned, +0x{VirtualTable - hooks.ModuleBase:X}; freed.");
             Free(light);
-            return (0, "The game made a light Instant Pose doesn't recognise; it was freed.");
+            return (0, "The game created an unexpected kind of light, so it was removed.");
         }
         made.Add(address);
         try
@@ -170,7 +170,7 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
             log.Warning(e, $"Light create failed: shape {values.LightShape}");
             made.Remove(address);
             Free(light);
-            return (0, "The game couldn't set the new light up.");
+            return (0, "Couldn't set up the new light.");
         }
     }
 
@@ -297,18 +297,18 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     {
         var controller = Controller();
         if (controller == null)
-            return "The GPose controller isn't there.";
+            return "GPose isn't ready yet.";
         switch (method)
         {
             case CameraLightMethod.Disable:
                 if (EventGPoseController.Addresses.DisableCameraLight.Value == 0)
-                    return "ClientStructs didn't find DisableCameraLight.";
+                    return "Camera lights can't be turned off: the game function for it wasn't found.";
                 controller->DisableCameraLight((uint)index);
                 return null;
             case CameraLightMethod.Toggle:
                 var scan = ToggleScan;
                 if (scan.Offset is not { } offset)
-                    return $"The camera light toggle wasn't found ({scan.Problem ?? $"its signature matches {scan.Matches} places"}).";
+                    return "Camera lights can't be turned off: the game function for it wasn't found.";
                 ((delegate* unmanaged<EventGPoseController*, uint, byte>)(hooks.ModuleBase + offset))(controller, (uint)index);
                 return null;
             default:
@@ -409,11 +409,11 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
 
     public string? TextureUnavailable =>
         Unavailable(TextureScan, "the scene light's texture setter") ?? Unavailable(CategoryScan, "the texture path's category")
-        ?? (ResourceHandle.Addresses.DecRef.Value == 0 ? "Textures are off: ClientStructs didn't find ResourceHandle.DecRef, so an old texture couldn't be let go." : null);
+        ?? (ResourceHandle.Addresses.DecRef.Value == 0 ? "Light textures are unavailable: a game function they need wasn't found." : null);
 
     private static string? Unavailable(SignatureScan scan, string what) => scan.Matches == 1 && scan.Offset != null
         ? null
-        : $"Textures are off: {what} wasn't found exactly once ({scan.Problem ?? $"its signature matches {scan.Matches} places"}).";
+        : "Light textures are unavailable: a game function they need wasn't found.";
 
     /// <summary>
     /// Ktisis's <c>UpdateSceneLightTexture</c>: the path's resource category, then the setter with it and the path (ASCII, NUL ended). Only
@@ -424,7 +424,7 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     public string? SetTexture(nint address, string path)
     {
         if (!Alive(address))
-            return "The light isn't one Instant Pose made, or it is gone.";
+            return "That light wasn't added here, or it's gone.";
         if (GoboPaths.Problem(path) is { } bad)
             return bad;
         if (TextureUnavailable is { } unavailable)
@@ -432,11 +432,11 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
         var light = (SceneLight*)address;
         var render = light->RenderLight;
         if (render == null)
-            return "The light has no render light.";
+            return "This light can't take a texture.";
         if (!GoboPaths.Takes((uint)render->LightShape))
             return GoboPaths.ShapeRefused;
         if (light->ProjectedTexture != null || render->ProjectedTexture != null)
-            return "The light still holds a texture: it is released first.";
+            return "The light still has a texture. Remove it first.";
         var text = Encoding.ASCII.GetBytes(path + "\0");
         uint category = 0;
         byte returned;
@@ -447,7 +447,7 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
         }
         // What the setter returns isn't measured (Ktisis ignores it): the handle it keeps says whether it took the path.
         if (light->ProjectedTexture == null)
-            return $"The game's texture setter kept no texture (it returned {returned}).";
+            return $"The game didn't keep the texture (code {returned}).";
         if (UpdateRenderAfterTexture && light->LoadState == (byte)LightTextureState.Loading)
             light->UpdateRender();
         return null;

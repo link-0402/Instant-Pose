@@ -37,19 +37,19 @@ internal static class SceneLoadWindowScenarios
     static void WhereSavedGating()
     {
         var same = SceneLoadChoices.MapLine(Scene(Limsa), Limsa, Names);
-        Assertions.Check(same is { Same: true, WhereSavedRefusal: null, Saved: "Limsa Lominsa Upper Decks (territory 128)", Now: "Limsa Lominsa Upper Decks (territory 128)" },
+        Assertions.Check(same is { Same: true, WhereSavedRefusal: null, Saved: "Limsa Lominsa Upper Decks", Now: "Limsa Lominsa Upper Decks" },
             $"map line: in the saved territory \"Where saved\" is offered, both places named ({same})");
         var other = SceneLoadChoices.MapLine(Scene(Limsa), Gridania, Names);
-        Assertions.Check(other is { Same: false, Saved: "Limsa Lominsa Upper Decks (territory 128)", Now: "New Gridania (territory 132)" } &&
-                         other.WhereSavedRefusal is { } why && why.Contains("Limsa Lominsa Upper Decks (territory 128)", StringComparison.Ordinal) &&
-                         why.Contains("New Gridania (territory 132)", StringComparison.Ordinal),
+        Assertions.Check(other is { Same: false, Saved: "Limsa Lominsa Upper Decks", Now: "New Gridania" } &&
+                         other.WhereSavedRefusal is { } why && why.Contains("Limsa Lominsa Upper Decks", StringComparison.Ordinal) &&
+                         why.Contains("New Gridania", StringComparison.Ordinal),
             $"map line: in another territory \"Where saved\" is off, the reason naming both places ({other.WhereSavedRefusal})");
         var unknown = SceneLoadChoices.MapLine(Scene(999), 999, Names);
-        Assertions.Check(unknown is { Same: true, Saved: "territory 999" }, "map line: a territory the sheet doesn't name shows its id");
+        Assertions.Check(unknown is { Same: true, Saved: "zone 999" }, "map line: a territory the sheet doesn't name shows its id");
         var nowhere = SceneLoadChoices.MapLine(Scene(0), 0, Names);
-        Assertions.Check(nowhere is { Same: false, Now: "no territory" } && nowhere.WhereSavedRefusal is { } zero && zero.Contains("can't be read", StringComparison.Ordinal),
+        Assertions.Check(nowhere is { Same: false, Now: "no zone" } && nowhere.WhereSavedRefusal is { } zero && zero.Contains("Couldn't read the current zone", StringComparison.Ordinal),
             "map line: territory 0 never allows \"Where saved\"");
-        Assertions.Check(SceneLoadChoices.Place(Gridania, _ => "") == "territory 132" && SceneLoadChoices.Place(0, Names) == "no territory",
+        Assertions.Check(SceneLoadChoices.Place(Gridania, _ => "") == "zone 132" && SceneLoadChoices.Place(0, Names) == "no zone",
             "place: an empty name shows the id");
         var asked = new List<uint>();
         SceneLoadChoices.MapLine(Scene(Limsa), Gridania, territory =>

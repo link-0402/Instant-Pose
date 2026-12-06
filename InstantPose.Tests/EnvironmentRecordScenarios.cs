@@ -312,7 +312,7 @@ internal static class EnvironmentRecordScenarios
         var fog = Full().Sections.Single(section => section.Section == WorldParts.Fog);
         var applied = f.Paste(new EnvironmentRecord(new EnvironmentTime(600, 3), 8, [fog], true));
         Assertions.Check(applied.Applied == (WorldParts.Time | WorldParts.Fog | WorldParts.Water) && applied.Notes.Count == 1 &&
-                         applied.Notes[0].StartsWith("Weather:", StringComparison.Ordinal) && applied.Notes[0].Contains("isn't one of this zone's weathers"),
+                         applied.Notes[0].StartsWith("Weather:", StringComparison.Ordinal) && applied.Notes[0].Contains("isn't available in this zone"),
             "apply: a weather outside this zone's list is refused alone, with a note; the time, the fog and the water are set");
         Assertions.Check(!f.Locks.WeatherLocked && f.Plan.Weather == null && f.Locks.TimeLocked && f.Water.WaterFrozen &&
                          SameBits(f.Now with { Time = null, WaterFrozen = false }, new EnvironmentRecord(null, null, [fog], false)),

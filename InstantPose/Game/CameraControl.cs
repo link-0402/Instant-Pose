@@ -214,14 +214,14 @@ internal static class CameraMaths
 /// <param name="bones">The tracked bones, sampled once when a tracking is made, so the camera's first update has a point; none in tests that don't track.</param>
 internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, ICameraSwitches switches, ICameraBones? bones = null)
 {
-    public const string NoBaseline = "The camera can be changed in GPose only, once the game's camera is there.";
-    public const string OtherCamera = "The active camera isn't the one GPose began with: Instant Pose leaves it alone.";
-    public const string Unreadable = "The camera can't be read.";
-    public const string NotFinite = "Give finite numbers.";
-    public const string NotForFree = "A free camera flies from its own position: this doesn't apply to it.";
-    public const string NotFlying = "Only a free camera has this.";
-    public const string CutscenePlaying = "A cutscene plays on the camera: stop it first.";
-    public const string CutsceneForFree = "A free camera flies: leave it before playing a cutscene.";
+    public const string NoBaseline = "Enter GPose to change the camera.";
+    public const string OtherCamera = "Another camera is active, so it's left alone.";
+    public const string Unreadable = "Couldn't read the camera.";
+    public const string NotFinite = "Enter valid numbers.";
+    public const string NotForFree = "This doesn't apply to a free camera.";
+    public const string NotFlying = "Only free cameras have this.";
+    public const string CutscenePlaying = "A cutscene is playing. Stop it first.";
+    public const string CutsceneForFree = "Exit the free camera before playing a cutscene.";
 
     private CutsceneView? cutscene;
     // The camera's FoV offset before the cutscene first wrote one, and whether a camera feature had touched it then; null until that write.
@@ -490,7 +490,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         if (track != null && Flight != null)
             return NotForFree;
         if (track != null && CameraTrack.Problem(track.Mode, track.Bones) is { } bad)
-            return $"The camera can't track that: {bad}.";
+            return $"Can't track those bones: {bad}.";
         if (track != null && Problem is { } why)
             return why;
         if (track == Setup.Track)

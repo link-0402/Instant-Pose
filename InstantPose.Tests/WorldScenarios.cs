@@ -24,9 +24,9 @@ internal static class WorldScenarios
         int[] outside = [0, 200, GPoseIndices.First, 242, GPoseIndices.Last];
         Assertions.Check(inWorld.All(WorldSources.InWorld) && !outside.Any(WorldSources.InWorld),
             "ranges: 1 to 199 and past the GPose range are the world's; 0 (you), 200 and 201 to 439 aren't");
-        Assertions.Check(WorldSources.Refusal(0, true, WorldKind.Pc, true) == WorldSources.You && WorldSources.You.Contains("201"),
+        Assertions.Check(WorldSources.Refusal(0, true, WorldKind.Pc, true) == WorldSources.You && WorldSources.You.Contains("GPose copy"),
             "ranges: object 0 is you, whose GPose copy is 201");
-        Assertions.Check(outside.Skip(1).All(index => WorldSources.Refusal(index, true, WorldKind.Pc, true) is { } why && why.Contains("GPose range") && why.Contains($"{index}")),
+        Assertions.Check(outside.Skip(1).All(index => WorldSources.Refusal(index, true, WorldKind.Pc, true) is { } why && why.Contains("GPose actor")),
             "ranges: 200 to 439 are refused as the GPose range, cloned from their rows");
         Assertions.Check(inWorld.All(index => WorldSources.Refusal(index, true, WorldKind.BattleNpc, true) == null), "ranges: a drawn battle NPC anywhere in the world qualifies");
     }
@@ -35,18 +35,18 @@ internal static class WorldScenarios
     {
         Assertions.Check(new[] { WorldKind.Pc, WorldKind.BattleNpc, WorldKind.EventNpc }.All(kind => WorldSources.Refusal(12, true, kind, true) == null),
             "kinds: players, battle NPCs and event NPCs are copied");
-        Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Other, true) is { } other && other.Contains("isn't a player character"),
+        Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Other, true) is { } other && other.Contains("Only players, battle NPCs and event NPCs"),
             "kinds: any other kind is refused");
-        Assertions.Check(WorldSources.Refusal(12, false, WorldKind.EventNpc, true) is { } notCharacter && notCharacter.Contains("isn't a player character"),
+        Assertions.Check(WorldSources.Refusal(12, false, WorldKind.EventNpc, true) is { } notCharacter && notCharacter.Contains("Only players, battle NPCs and event NPCs"),
             "kinds: an object that isn't a character is refused, whatever its kind");
         Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Companion, true) is { } minion && minion.Contains("minion") && minion.Contains("from its row") &&
                          WorldSources.Refusal(12, true, WorldKind.Mount, true) is { } mount && mount.Contains("mount"),
             "kinds: minions and mounts are refused, pointing to a spawn's companion slot");
-        Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Pc, false) == "Object 12 isn't drawn.", "drawn: an actor not drawn is refused");
-        Assertions.Check(WorldSources.Refusal(300, true, WorldKind.Pc, false)!.Contains("GPose range") &&
+        Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Pc, false) == "That actor isn't loaded.", "drawn: an actor not drawn is refused");
+        Assertions.Check(WorldSources.Refusal(300, true, WorldKind.Pc, false)!.Contains("GPose actor") &&
                          WorldSources.Refusal(12, true, WorldKind.Mount, false)!.Contains("mount"),
             "order: the range is checked first, then the kind, then whether it is drawn");
-        Assertions.Check(WorldSources.Replaced(12).Contains("12") && WorldSources.Empty(12).Contains("12") && WorldSources.Replaced(12) != WorldSources.Empty(12),
+        Assertions.Check(WorldSources.Replaced(12).Contains("changed") && WorldSources.Empty(12).Contains("gone") && WorldSources.Replaced(12) != WorldSources.Empty(12),
             "refusals: another object at the index and nothing there are told apart");
     }
 

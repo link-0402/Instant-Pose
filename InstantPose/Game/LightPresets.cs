@@ -20,10 +20,10 @@ internal sealed class LightPresetStore
     public const string FileName = "LightPresets.json";
     public const int Version = 1;
     public const int MaxName = 32;
-    public const string NoName = "Give the preset a name.";
+    public const string NoName = "Enter a preset name.";
     public const string Taken = "Another preset has this name.";
-    public const string NoPreset = "There is no such preset.";
-    public static readonly string TooLong = $"A preset's name is {MaxName} characters at most.";
+    public const string NoPreset = "That preset doesn't exist.";
+    public static readonly string TooLong = $"Preset names can be up to {MaxName} characters.";
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -59,12 +59,12 @@ internal sealed class LightPresetStore
                     skipped++;
             }
             if (skipped > 0)
-                Unread($"Some saved light presets couldn't be read and were left out ({skipped})");
+                Unread($"Some light presets couldn't be read and were skipped ({skipped})");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
         {
             saved = [];
-            Unread($"The saved light presets couldn't be read ({e.Message})");
+            Unread($"The light presets couldn't be read ({e.Message})");
         }
     }
 
@@ -163,9 +163,9 @@ internal sealed class LightPresetStore
     {
         backupOwed = true;
         if (Backup() is not { } copy)
-            Problem = $"{why}, and it couldn't be backed up: nothing is saved over it, and changes last until the plugin unloads.";
+            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
         else
-            Problem = copy == path ? $"{why}; the file is gone since." : $"{why}; the file is kept as {Path.GetFileName(copy)}.";
+            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
         warn?.Invoke(Problem);
     }
 
@@ -176,7 +176,7 @@ internal sealed class LightPresetStore
             return;
         if (backupOwed && Backup() == null)
         {
-            Problem = "The light presets file couldn't be read or backed up: nothing is saved over it, and changes last until the plugin unloads.";
+            Problem = "The light presets file couldn't be read or backed up, so changes won't be saved this session.";
             warn?.Invoke(Problem);
             return;
         }

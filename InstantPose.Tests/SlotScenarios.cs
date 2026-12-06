@@ -204,7 +204,7 @@ internal static class SlotScenarios
 
         var on = rig.Plan(file, new ImportOptions { Weapons = true, Prop = true, Ornament = true });
         Assertions.Check(on.Slots.SequenceEqual([SkeletonSlot.MainHand]), "the main hand, which the file has and the actor has out, is taken");
-        Assertions.Check(on.Notes.Count(note => note.Contains("prop", StringComparison.Ordinal) && note.Contains("left out", StringComparison.Ordinal)) == 1,
+        Assertions.Check(on.Notes.Count(note => note.Contains("prop", StringComparison.Ordinal) && note.Contains("skipped", StringComparison.Ordinal)) == 1,
             "the file's prop, which the actor hasn't out, is noted and left out");
         Assertions.Check(!on.Notes.Any(note => note.Contains("off hand", StringComparison.Ordinal) || note.Contains("ornament", StringComparison.Ordinal)),
             "slots the file doesn't pose aren't mentioned");
@@ -221,7 +221,7 @@ internal static class SlotScenarios
 
         var face = rig.Plan(file, new ImportOptions { Weapons = true, Mode = ImportMode.Face });
         var selected = rig.Plan(file, new ImportOptions { Weapons = true, SelectedBones = true });
-        Assertions.Check(face.Slots.Count == 0 && face.Notes.Any(note => note.Contains("face import", StringComparison.Ordinal)) &&
+        Assertions.Check(face.Slots.Count == 0 && face.Notes.Any(note => note.Contains("Face imports", StringComparison.Ordinal)) &&
                          selected.Slots.Count == 0 && selected.Notes.Any(note => note.Contains("selected bones", StringComparison.Ordinal)),
             "a face import and an import of the selected bones leave the weapons out, and say so");
         var body = rig.Plan(file, new ImportOptions { Weapons = true, Mode = ImportMode.Body, LeftOut = ["weapon", "ex"] });
@@ -315,7 +315,7 @@ internal static class SlotScenarios
         var none = rig.Plan(file with { ModelDifference = null }, new ImportOptions { ModelTransform = true });
         Assertions.Check(none.ModelDifference == null && none.Notes.Any(note => note.Contains("no actor transform", StringComparison.Ordinal)), "a file without one: noted");
         var hookless = rig.Plan(file, new ImportOptions { ModelTransform = true }, transformable: false);
-        Assertions.Check(hookless.ModelDifference == null && hookless.Notes.Any(note => note.Contains("SetPosition", StringComparison.Ordinal)),
+        Assertions.Check(hookless.ModelDifference == null && hookless.Notes.Any(note => note.Contains("transform can't be set", StringComparison.Ordinal)),
             "without the SetPosition hook the transform isn't taken, and that is said");
     }
 

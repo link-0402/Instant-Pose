@@ -145,7 +145,7 @@ internal static class CameraRecords
                 return Refuse("it isn't a JSON object", out problem);
             var version = Required(root, "Version").GetValue<int>();
             if (version != Version)
-                return Refuse(version > Version ? $"it is version {version}, from a newer Instant Pose" : $"its version {version} isn't one this reads", out problem);
+                return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
             CameraKind? kind = Required(root, "Kind").GetValue<string>() switch
             {
                 "Game" => CameraKind.Game,

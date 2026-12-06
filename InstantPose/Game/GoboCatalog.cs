@@ -18,7 +18,7 @@ internal static class GoboPaths
     /// <summary>Whether a light of the shape takes a texture: spot and flat only.</summary>
     public static bool Takes(uint shape) => shape is (uint)LightShapeId.SpotLight or (uint)LightShapeId.FlatLight;
 
-    public const string ShapeRefused = "Only a spot or a flat light takes a texture.";
+    public const string ShapeRefused = "Only spot and flat lights can have a texture.";
 
     /// <summary>Why the path can't be a light's texture, or null.</summary>
     public static string? Problem(string? path)
@@ -28,7 +28,7 @@ internal static class GoboPaths
         if (path.Length > MaxLength)
             return $"The texture path is longer than {MaxLength} characters.";
         if (path.Any(c => c is < ' ' or > '~'))
-            return "The texture path isn't plain ASCII (or holds a NUL or a control character).";
+            return "The texture path has characters that aren't allowed.";
         if (path.Trim().Length != path.Length)
             return "The texture path starts or ends with a space.";
         if (!path.EndsWith(".tex", StringComparison.OrdinalIgnoreCase))
