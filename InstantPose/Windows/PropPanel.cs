@@ -214,7 +214,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     /// <summary>
     /// The catalog popup: a search, the favourites and the props placed last in folded sections, the whole list under a clipper (only the rows
     /// in view are drawn) with each row's favourite star, and model ids typed by hand in a folded section. The list gives up the height an open
-    /// section takes, so the popup stays about 450 px tall. A click places the prop at your character and picks it. Whether one was placed.
+    /// section takes (each shows three rows), so the popup stays under about 480 px with every section open. Favourites start open when there
+    /// are any. A click places the prop at your character and picks it. Whether one was placed.
     /// </summary>
     public bool DrawCatalog(PoseSession session)
     {
@@ -240,10 +241,10 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         }
         var listHeight = 300 * scale;
         listHeight -= QuickList(session, $"Favourites ({config.PropFavourites.Count})###prop-favourites", config.PropFavourites,
-            "No favourites yet. Click a star to add one.");
+            "No favourites yet. Click a star to add one.", openFirst: true);
         listHeight -= QuickList(session, $"Placed last ({config.PropRecents.Count})###prop-recents", config.PropRecents, "Nothing placed yet.");
         Ui.Hint($"{found.Length} of {entries.Count}");
-        if (ImGui.BeginChild("##prop-catalog-list", new Vector2(360 * scale, Math.Max(140 * scale, listHeight))))
+        if (ImGui.BeginChild("##prop-catalog-list", new Vector2(360 * scale, Math.Max(120 * scale, listHeight))))
         {
             var clipper = ImGui.ImGuiListClipper();
             try
@@ -302,18 +303,18 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     /// The favourites or the recents as a folded section: when open, a short scrolling box of them by the catalog's name (the ids when it has
     /// none), each placed with a click. The height the open section takes from the catalog list (0 while folded).
     /// </summary>
-    private float QuickList(PoseSession session, string title, List<ulong> models, string empty)
+    private float QuickList(PoseSession session, string title, List<ulong> models, string empty, bool openFirst = false)
     {
         var top = ImGui.GetCursorPosY();
-        if (!ImGui.CollapsingHeader(title))
+        if (!ImGui.CollapsingHeader(title, openFirst && models.Count > 0 ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
             return 0;
         var scale = Theme.Current.Metrics.Scale;
         if (models.Count == 0)
             Ui.Hint(empty);
         else
         {
-            // Five rows show, the rest scroll.
-            var rows = Math.Min(models.Count, 5);
+            // Three rows show, the rest scroll.
+            var rows = Math.Min(models.Count, 3);
             if (ImGui.BeginChild($"{title}-list", new Vector2(360 * scale, rows * ImGui.GetFrameHeightWithSpacing())))
                 foreach (var value in models.ToArray())
                 {
@@ -360,7 +361,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     }
 
     private static string StainName(PoseSession session, byte id) =>
-        id == 0 ? "None" : session.PropSheets.Stain(id) is { } stain ? stain.Name : $"Stain {id}";
+        id == 0 ? "None" : session.PropSheets.Stain(id) is { } stain ? stain.Name : $"Dye {id}";
 
     /// <summary>A stain's colour (0xRRGGBB) as ImGui takes it; none is clear.</summary>
     private static Vector4 Colour(uint rgb, bool any) =>

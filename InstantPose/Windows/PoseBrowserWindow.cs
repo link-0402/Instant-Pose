@@ -903,6 +903,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             var newest = config.PoseLibraryNewestFirst;
             if (ImGui.BeginCombo("##library-sort", newest ? "Newest first" : "By name"))
             {
+                posing.CloseOnEscape();
                 if (ImGui.Selectable("By name", !newest))
                     Sort(false);
                 if (ImGui.Selectable("Newest first", newest))
