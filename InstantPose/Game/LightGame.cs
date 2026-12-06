@@ -83,8 +83,9 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
 
     /// <summary>
     /// Whether a texture set calls the light's <c>UpdateRender</c> (vtable slot 4, which hands a loaded texture to the render light) once,
-    /// right after, while the texture is still loading. Whether the game runs it on a light made here by itself is a P9.7 in-game check; the
-    /// Bridge can switch this off to find out.
+    /// right after, while the texture is still loading (Brio's, after its setter); the light list then calls it each tick until the texture
+    /// has loaded (<c>LightList.PollGobos</c>). Whether the game runs it on a light made here by itself is a P9.7 in-game check; the Bridge can
+    /// switch both off for one light to find out.
     /// </summary>
     public bool UpdateRenderAfterTexture { get; set; } = true;
 
@@ -417,7 +418,8 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     /// <summary>
     /// Ktisis's <c>UpdateSceneLightTexture</c>: the path's resource category, then the setter with it and the path (ASCII, NUL ended). Only
     /// on a spot or flat light this game made that holds no texture (the setter would leak the old one). The setter leaves the state loading;
-    /// while it still is, <see cref="UpdateRenderAfterTexture"/> calls the light's <c>UpdateRender</c> once, never each frame.
+    /// while it still is, <see cref="UpdateRenderAfterTexture"/> calls the light's <c>UpdateRender</c> once here (the light list's tick goes on
+    /// calling it while the state reads loading).
     /// </summary>
     public string? SetTexture(nint address, string path)
     {
@@ -454,7 +456,10 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     /// <summary>
     /// Lets go of the light's texture as ClientStructs' <c>ProjectedTexture</c> remark asks: both pointers cleared first (so nothing reads a
     /// texture being let go), the state marked as holding none, then the scene light's handle and the render light's texture each released
-    /// once. Nothing to do when it holds neither.
+    /// once. Nothing to do when it holds neither. Each release balances a reference the game took (offline, 7.58.1.9524): the handle the
+    /// setter's load returned, and the render light's texture, which <c>UpdateRender</c> IncRefs (<c>Texture</c> vf 2, 0x424030) before it
+    /// stores it at +0x120. A delete after a clear releases neither again: <c>CleanupRender</c> (0x422D00) releases +0x98 only when it holds
+    /// one, and the render light's own cleanup (0x26B0F0) +0x120 likewise.
     /// </summary>
     public bool ClearTexture(nint address)
     {
@@ -479,8 +484,11 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
         return true;
     }
 
-    /// <summary>The light's <c>UpdateRender</c> (vtable slot 4), called once for the Bridge's in-game check; false when it isn't a light this game made.</summary>
-    public bool UpdateRenderOnce(nint address)
+    /// <summary>
+    /// The light's <c>UpdateRender</c> (vtable slot 4), for the light list's texture poll and the Bridge's in-game check; false when it isn't a
+    /// light this game made.
+    /// </summary>
+    public bool UpdateRender(nint address)
     {
         if (!Alive(address))
             return false;

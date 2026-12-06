@@ -1,17 +1,22 @@
 using System.Numerics;
 using InstantPose.Posing;
+using ClientCamera = FFXIVClientStructs.FFXIV.Client.Game.Camera;
 
 namespace InstantPose.Game;
 
 /// <summary>
 /// The game side of <see cref="BoneLinkList"/> and of the camera's tracked bones (<see cref="ICameraBones"/>, row 106): GPose, whether an actor
 /// is still tracked at its index and address, and a body bone read live through the pose writer
-/// (<see cref="PoseWriter.ReadLive(BoneKey, out MotionTransform, out MotionTransform)"/>) with its skeleton's place, as <see cref="GazeGame"/>
-/// reads the eyes. The bone is found by name in the body skeleton as the tracker last read it, on every call. No hook and no game call.
-/// Framework thread only.
+/// (<see cref="PoseWriter.ReadLive(BoneKey, out MotionTransform, out MotionTransform)"/>, which reads the Havok pose) with its skeleton's place,
+/// as <see cref="GazeGame"/> reads the eyes. The bone is found by name in the body skeleton as the tracker last read it, on every call. The
+/// actor the camera orbits is asked once a tick (<see cref="AskOrbit"/>, the camera's <c>GetCameraTargetObject</c>, called, never hooked here)
+/// and its place read from its render skeleton's transform alone. No hook. Framework thread only, never inside the camera's update.
 /// </summary>
-internal sealed class BoneLinkGame(ActorTracker tracker, PoseWriter writer, Func<bool> gposing) : IBoneLinkGame, ICameraBones
+internal sealed unsafe class BoneLinkGame(ActorTracker tracker, PoseWriter writer, Func<bool> gposing) : IBoneLinkGame, ICameraBones
 {
+    // The active camera and the tracked actor it orbited at the last tick; null when it orbited none that is tracked.
+    private (nint Camera, ActorId Actor)? orbit;
+
     public bool InGPose => gposing();
 
     public bool Tracked(ActorId actor) => tracker.Resolve(actor) != 0;
@@ -20,6 +25,28 @@ internal sealed class BoneLinkGame(ActorTracker tracker, PoseWriter writer, Func
 
     public (Vector3 Bone, Vector3 Root)? Read(ActorId actor, string bone) =>
         Live(actor, bone) is { } live && CameraMaths.Finite(live.Root) ? (live.Bone.Position, live.Root) : null;
+
+    public (ActorId Actor, Vector3 Root)? Orbited(nint camera)
+    {
+        if (orbit is not { } known || known.Camera != camera || tracker.Resolve(known.Actor) == 0)
+            return null;
+        return writer.ReadPlace(known.Actor.ObjectIndex, SkeletonSlot.Body, out var place) && CameraMaths.Finite(place.Position) ? (known.Actor, place.Position) : null;
+    }
+
+    /// <summary>
+    /// Once a tick in GPose while a camera follows bones: the actor <paramref name="camera"/> (the baseline's; 0 asks nothing) orbits, asked
+    /// through its <c>GetCameraTargetObject</c> (vf 18; the orbit hook answers for its target while it is on, and counts the call) only while
+    /// it is the active camera, kept when the tracker has it at its index and address.
+    /// </summary>
+    public void AskOrbit(nint camera)
+    {
+        orbit = null;
+        if (camera == 0 || camera != CameraState.ActiveAddress())
+            return;
+        var target = ((ClientCamera*)camera)->GetCameraTargetObject();
+        if (target != null && tracker.FindAddress((nint)target) is { } actor)
+            orbit = (camera, new ActorId(actor.ObjectIndex, actor.Address));
+    }
 
     private (WorldPlace Bone, Vector3 Root)? Live(ActorId actor, string bone)
     {

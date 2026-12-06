@@ -213,13 +213,13 @@ internal sealed partial class BridgeTools
                     game.UpdateRenderAfterTexture = updateRender;
                     try
                     {
-                        Refuse(session.Lights.SetGobo(id, path));
+                        Refuse(session.Lights.SetGobo(id, path, updateRender));
                     }
                     finally
                     {
                         game.UpdateRenderAfterTexture = before;
                     }
-                    return $"Light {id}: texture {path} set ({(updateRender ? "UpdateRender called once if still loading" : "no UpdateRender call")}).";
+                    return $"Light {id}: texture {path} set ({(updateRender ? "UpdateRender called once if still loading, then each tick until it isn't" : "no UpdateRender call, now or on the ticks")}).";
                 });
                 return LightsChange(arguments, message, id, null);
             }
@@ -239,7 +239,7 @@ internal sealed partial class BridgeTools
                 var message = OnFramework(() =>
                 {
                     var view = session.Lights.Find(id) ?? throw new ArgumentException($"There is no light {id}.");
-                    if (!session.LightGame.UpdateRenderOnce(view.Address))
+                    if (!session.LightGame.UpdateRender(view.Address))
                         throw new ArgumentException($"Light {id} isn't one the game still holds.");
                     return $"Light {id}: UpdateRender (vtable slot 4) called once.";
                 });

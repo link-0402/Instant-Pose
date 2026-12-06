@@ -334,6 +334,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         public ISceneFileRead? Mcdf;
         // The name of the file read: the saved one, or the picked file's.
         public string? McdfName;
+        // The picked file's other size, noted once the file is on.
+        public string? McdfNote;
         public bool McdfHandled;
         public bool McdfApplied;
         public bool Posed;
@@ -431,7 +433,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
 
     /// <summary>
     /// The MCDF files of the spawns, the picked one or else the one beside the scene file, read off the framework thread from the start, so
-    /// they are there by the links. A picked file of another size is noted; a pick that isn't there is listed and the file beside looked for.
+    /// they are there by the links. A picked file of another size is noted once it is on (<see cref="Linking"/>); a pick that isn't there is
+    /// listed and the file beside looked for.
     /// </summary>
     private void StartReads(string? folder, IReadOnlyDictionary<Guid, string>? picks)
     {
@@ -443,8 +446,10 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (entry.Scene.Links?.Mcdf is not { } mcdf)
                 continue;
             var check = SceneLoads.McdfCheck(folder, mcdf, picks?.GetValueOrDefault(entry.Scene.Id), game.FileSize);
-            if (check.Note is { } note)
-                (check.Status == SceneMcdfStatus.Picked ? done : left).Add($"{entry.Scene.Name}: {note}.");
+            if (check.Status == SceneMcdfStatus.Picked)
+                entry.McdfNote = check.Note;
+            else if (check.Note is { } note)
+                left.Add($"{entry.Scene.Name}: {note}.");
             if (check.Path is not { } path)
             {
                 entry.McdfHandled = true;
@@ -642,7 +647,11 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             var (applied, why) = entry.Mcdf.Apply(entry.Live!.Value);
             entry.McdfApplied = applied;
             if (applied)
+            {
                 done.Add($"{entry.Label}: its MCDF {name} is on{(why != null ? $" ({why.TrimEnd('.')})" : "")}.");
+                if (entry.McdfNote is { } note)
+                    done.Add($"{entry.Label}: {note}.");
+            }
             else
                 left.Add($"{entry.Label}: its MCDF {name} didn't go on ({why?.TrimEnd('.')}); its .chara look is used instead.");
         }

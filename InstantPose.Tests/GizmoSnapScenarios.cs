@@ -17,6 +17,7 @@ internal static class GizmoSnapScenarios
         Scenarios.Run(SnapSteps);
         Scenarios.Run(SnapOff);
         Scenarios.Run(CombinedSnapsMove);
+        Scenarios.Run(DropWithShiftOnly);
         Scenarios.Run(WorldToModelRoundTrip);
         Scenarios.Run(WorldToModelRefused);
     }
@@ -50,6 +51,16 @@ internal static class GizmoSnapScenarios
     {
         Assertions.Check(Is(GizmoSnap.Values(GizmoOperation.Universal, true, false, true), .1f), "move and turn together: the move's 0.1 steps");
         Assertions.Check(Is(GizmoSnap.Values(GizmoOperation.Universal, true, true, true), .01f), "and with Shift the move's 0.01");
+    }
+
+    static void DropWithShiftOnly()
+    {
+        Assertions.Check(GizmoSnap.Drops(ctrl: false, shift: true, holdSnap: true, raySnap: true), "Shift drops onto the world");
+        Assertions.Check(!GizmoSnap.Drops(ctrl: true, shift: true, holdSnap: true, raySnap: true) && Is(GizmoSnap.Values(GizmoOperation.Translate, true, true, true), .01f),
+            "Ctrl+Shift with the hold snap on snaps to 0.01 and doesn't drop");
+        Assertions.Check(GizmoSnap.Drops(ctrl: true, shift: true, holdSnap: false, raySnap: true), "Ctrl+Shift with the hold snap off still drops (Ctrl snaps nothing then)");
+        Assertions.Check(!GizmoSnap.Drops(false, false, true, true) && !GizmoSnap.Drops(true, false, true, true) && !GizmoSnap.Drops(false, true, true, false),
+            "no drop without Shift, or with the ray snap off");
     }
 
     static void WorldToModelRoundTrip()

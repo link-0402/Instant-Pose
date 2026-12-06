@@ -309,6 +309,12 @@ internal interface ILightGame
 
     /// <summary>The texture of a light this game made as the game holds it now, or null when it isn't alive.</summary>
     LightTextureRead? ReadTexture(nint address);
+
+    /// <summary>
+    /// Calls the light's <c>UpdateRender</c> (vtable slot 4), which hands a loaded texture to the render light (taking its own reference on it)
+    /// and moves the state on; false when it isn't a light this game made.
+    /// </summary>
+    bool UpdateRender(nint address) => false;
 }
 
 /// <summary>
@@ -342,12 +348,18 @@ internal sealed record CameraLightView(int Index, string Label, nint Address, ni
 /// takes a texture (P9.7, Ktisis's gobos, <c>Scene/Modules/Lights/LightModule.cs</c> <c>UpdateSceneLightTexture</c>, GPL-3.0): checked
 /// whole first (the path, the shape, the file), then any texture it holds released before the new one is set, as the game's setter never
 /// releases one (Ktisis leaks the render light's on a remove; Brio refuses a replace); a shape change to point or world drops it first.
+/// While a texture set here still loads, each tick calls the light's <c>UpdateRender</c> (<see cref="PollGobos"/>), as Brio does on its
+/// lights every frame, so the loaded texture reaches the render light.
 /// No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
-internal sealed class LightList(ILightGame game, Action<string>? warn = null)
+/// <param name="clock">Milliseconds, for the texture poll's bound; <see cref="Environment.TickCount64"/> without it.</param>
+internal sealed class LightList(ILightGame game, Action<string>? warn = null, Func<long>? clock = null)
 {
     /// <summary>GPose's camera light slots.</summary>
     public const int CameraSlots = 3;
+
+    /// <summary>How long, in milliseconds, the tick asks the game to hand over a texture still loading before it gives up.</summary>
+    public const long GoboPollLimit = 10_000;
 
     /// <summary>The most world lights the Lights tab lists, nearest first.</summary>
     public const int WorldListCap = 50;
@@ -358,6 +370,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
 
     private readonly List<Light> lights = [];
     private readonly Baseline?[] baselines = new Baseline?[CameraSlots];
+    private readonly Func<long> clock = clock ?? (() => Environment.TickCount64);
     private int nextId = 1;
 
     private sealed record Light(int Id, string Label, nint Address)
@@ -373,6 +386,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
 
         /// <summary>The texture path given by <see cref="SetGobo"/>; null for none.</summary>
         public string? Gobo { get; set; }
+
+        /// <summary>The clock when <see cref="PollGobos"/> began asking the game to hand its texture over; null when it doesn't.</summary>
+        public long? GoboPolling { get; set; }
     }
 
     /// <summary>A camera light's values when Instant Pose first changed it, and the fields changed since.</summary>
@@ -493,7 +509,8 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
 
     /// <summary>
     /// Makes a new light with every field of the light (flags, falloff type and skew included), at its place and turn, switched on whatever
-    /// the source's state. The light, or null with why not.
+    /// the source's state, and given the source's texture (<see cref="SetGobo"/>) when it has one. The light, or null with why not; a light
+    /// made whose texture failed comes with that problem, as <see cref="Load"/>'s does.
     /// </summary>
     public (LightView? Light, string? Problem) Clone(int id)
     {
@@ -503,7 +520,11 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
             return (null, Unknown(id));
         if (!game.Alive(light.Address) || game.Read(light.Address) is not { } read)
             return (null, Gone(light));
-        return Make(read.Values, LightFields.All);
+        var (made, problem) = Make(read.Values, LightFields.All);
+        if (made == null || light.Gobo is not { } gobo)
+            return (made, problem);
+        var texture = SetGobo(made.Id, gobo);
+        return (Find(made.Id), texture);
     }
 
     /// <summary>
@@ -627,9 +648,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
     /// Gives a spot or flat light made here the texture at the path (a game file, <see cref="GoboPaths"/>). Everything is checked before the
     /// game is changed: the path, the light, its shape, whether textures can be set at all, the file. Then the texture it holds, if any, is
     /// released (<see cref="ILightGame.ClearTexture"/>) and only then the new one set, as the game's setter never lets an old one go. The game
-    /// loads it in the background (<see cref="ReadGobo"/> tells when it has). Why not, or null.
+    /// loads it in the background (<see cref="ReadGobo"/> tells when it has); with <paramref name="poll"/> each tick hands it over once loaded
+    /// (<see cref="PollGobos"/>; the Bridge turns it off to see what the game does by itself). Why not, or null.
     /// </summary>
-    public string? SetGobo(int id, string path)
+    public string? SetGobo(int id, string path, bool poll = true)
     {
         if (!game.InGPose)
             return NotInGPose;
@@ -651,9 +673,11 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
             if (Holds(light) && !game.ClearTexture(light.Address))
                 return Gone(light);
             light.Gobo = null;
+            light.GoboPolling = null;
             if (game.SetTexture(light.Address, path) is { } refused)
                 return $"{what}: {refused}";
             light.Gobo = path;
+            light.GoboPolling = poll ? clock() : null;
             return null;
         }
         catch (Exception e)
@@ -685,7 +709,40 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
             return problem;
         }
         light.Gobo = null;
+        light.GoboPolling = null;
         return null;
+    }
+
+    /// <summary>
+    /// Each tick in GPose: a light whose texture was set here and still reads loading has its <c>UpdateRender</c> called
+    /// (<see cref="ILightGame.UpdateRender"/>), which hands the texture to the render light once the game has loaded it, as Brio calls it on its
+    /// lights every frame. Only while the state reads loading (on a light holding none the call would mark it loaded): once it reads anything
+    /// else the poll stops; after <see cref="GoboPollLimit"/> it stops with a warning, as does a call that throws.
+    /// </summary>
+    private void PollGobos()
+    {
+        foreach (var light in lights)
+        {
+            if (light.GoboPolling is not { } since)
+                continue;
+            try
+            {
+                if (game.ReadTexture(light.Address) is not { State: (byte)LightTextureState.Loading })
+                    light.GoboPolling = null;
+                else if (clock() - since > GoboPollLimit)
+                {
+                    light.GoboPolling = null;
+                    warn?.Invoke($"Light {light.Id} ({light.Label}): its texture {light.Gobo} still loads after {GoboPollLimit / 1000} s; Instant Pose stops handing it to the light.");
+                }
+                else
+                    game.UpdateRender(light.Address);
+            }
+            catch (Exception e)
+            {
+                light.GoboPolling = null;
+                warn?.Invoke($"Light {light.Id} ({light.Label}): handing its texture over failed: {e.GetType().Name}: {e.Message}");
+            }
+        }
     }
 
     /// <summary>The texture of a light made here as the game holds it now; null when it is gone or unknown.</summary>
@@ -891,8 +948,8 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
 
     /// <summary>
     /// Each frame. Out of GPose, runs <see cref="Exit"/> for anything left (the GPose-end exit may not have run). In GPose, forgets lights gone by
-    /// themselves (an imported one's original shown again as a delete would), drops the baseline of a slot that no longer holds its light, and
-    /// keeps the imported originals hidden (<see cref="KeepOriginalsHidden"/>).
+    /// themselves (an imported one's original shown again as a delete would), drops the baseline of a slot that no longer holds its light,
+    /// keeps the imported originals hidden (<see cref="KeepOriginalsHidden"/>) and hands loaded textures over (<see cref="PollGobos"/>).
     /// </summary>
     public void Step()
     {
@@ -909,6 +966,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null)
             if (baselines[index] is { } baseline && game.CameraSlot(index) != baseline.Address)
                 baselines[index] = null;
         KeepOriginalsHidden();
+        PollGobos();
     }
 
     /// <summary>A walk of the world, with our lights and the camera lights left out, nearest the camera first; kept as <see cref="WorldLights"/>. A walk that throws finds nothing.</summary>

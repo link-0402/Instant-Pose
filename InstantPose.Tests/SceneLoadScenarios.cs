@@ -598,9 +598,21 @@ internal static class SceneLoadScenarios
         other.Game.Sizes[Moved] = 100;
         other.Start(Scene(), picks: pick);
         other.Run();
-        Assertions.Check(other.Game.Reads.Single().Path == Moved && other.Calls.Contains("mcdf apply 202") &&
-                         other.Loader.Report.Done.Contains("Actor 2: the MCDF picked for it, renamed.mcdf, is 100 bytes, not the 4096 the scene saved for one.mcdf; it is used anyway."),
-            "pick: another size skips the size check and is noted in the report" + other.Log);
+        const string sizeNote = "Actor 2 (object 202): the MCDF picked for it, renamed.mcdf, is 100 bytes, not the 4096 the scene saved for one.mcdf; it is used anyway.";
+        var on = other.Loader.Report.Done.ToList().FindIndex(line => line.StartsWith("Actor 2 (object 202): its MCDF renamed.mcdf is on", StringComparison.Ordinal));
+        Assertions.Check(other.Game.Reads.Single().Path == Moved && other.Calls.Contains("mcdf apply 202") && on >= 0 &&
+                         other.Loader.Report.Done.ToList().IndexOf(sizeNote) == on + 1,
+            "pick: another size skips the size check and is noted in the report, right after the line saying it is on" + other.Log);
+
+        var unreadable = new Rig();
+        unreadable.Game.Sizes.Clear();
+        unreadable.Game.Sizes[Moved] = 100;
+        unreadable.Game.ReadProblem = "The file is damaged.";
+        unreadable.Start(Scene(), picks: pick);
+        unreadable.Run();
+        Assertions.Check(Has(unreadable.Loader.Report.LeftOut, "its MCDF renamed.mcdf couldn't be read") && !Has(unreadable.Loader.Report.Done, "used anyway") &&
+                         !Has(unreadable.Loader.Report.LeftOut, "used anyway") && unreadable.Calls.Contains("look 202 redraw=True"),
+            "pick: one of another size that can't be read says so, with no note that it is used" + unreadable.Log);
 
         var none = new Rig();
         none.Start(Scene());

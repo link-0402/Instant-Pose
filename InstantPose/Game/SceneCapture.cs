@@ -352,6 +352,16 @@ internal static class SceneFiles
             ? $"A scene file's name ends in {SceneRecords.Extension}."
             : CharaFiles.ExportPathProblem(path, root);
 
+    /// <summary>
+    /// Why the Bridge may not hand a scene load <paramref name="pick"/> as an MCDF file, or null: "" (ignore it), or a full path to a
+    /// <c>.mcdf</c> under <paramref name="root"/> (the system's temp folder), as <see cref="TestPathProblem"/> holds the scene file.
+    /// </summary>
+    public static string? TestPickProblem(string pick, string root) =>
+        pick == SceneLoads.Ignore ? null
+        : !Path.IsPathFullyQualified(pick) ? $"An MCDF pick is a full path; {pick} isn't one."
+        : !string.Equals(Path.GetExtension(pick), McdfFiles.Extension, StringComparison.OrdinalIgnoreCase) ? $"An MCDF file's name ends in {McdfFiles.Extension}."
+        : CharaFiles.ExportPathProblem(pick, root);
+
     /// <summary>Writes the scene to <paramref name="path"/>, checked by reading it back first; its size in <paramref name="bytes"/>. Why not, or null.</summary>
     public static string? Save(string path, SceneRecord scene, out int bytes)
     {

@@ -485,6 +485,26 @@ internal sealed unsafe partial class PoseWriter(ActorTracker tracker, EditStore 
     }
 
     /// <summary>
+    /// Where one actor's slot skeleton stands in the world (its render skeleton's transform, <see cref="ReadLive(BoneKey, out MotionTransform, out MotionTransform)"/>'s
+    /// place), through the same checks as the writes; no pose is read. Framework thread only.
+    /// </summary>
+    public bool ReadPlace(int objectIndex, SkeletonSlot slotKind, out MotionTransform place)
+    {
+        place = MotionTransform.Identity;
+        var actor = tracker.Find(objectIndex);
+        var character = actor != null ? tracker.Validate(actor) : null;
+        if (character == null)
+            return false;
+        var slot = actor!.Slots[(int)slotKind];
+        var chara = ActorPose.ResolveSlot(character, slotKind);
+        if (chara == null || (nint)chara != slot.DrawObject || (nint)chara->Skeleton != slot.RenderSkeleton || chara->Skeleton == null)
+            return false;
+        var world = chara->Skeleton->Transform;
+        place = new MotionTransform(world.Position, world.Rotation, world.Scale);
+        return true;
+    }
+
+    /// <summary>
     /// Every partial of one actor's slot read live into <paramref name="into"/>, through the same checks as the writes,
     /// and where its skeleton stands. False, with <paramref name="into"/> cleared, when the slot isn't as the tracker last
     /// saw it. Framework thread only (the posing window and the overlay read at draw time).

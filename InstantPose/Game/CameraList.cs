@@ -34,6 +34,9 @@ internal sealed class VirtualCamera(int id, CameraKind kind, string name)
 
     public CameraView View { get; set; }
 
+    /// <summary>Follow's offset when the camera was left (<see cref="CameraControl.TrackRest"/>), so its framing comes back with it; null for none.</summary>
+    public Vector3? TrackRest { get; set; }
+
     /// <summary>A free camera's pose, speed, Move2D and movement switch; unused for the other kinds.</summary>
     public FreeState Free { get; set; }
 }
@@ -304,13 +307,14 @@ internal sealed class CameraList
             return why;
         if (Saved(source) is not { } saved)
             return CameraControl.Unreadable;
-        return Add(source.Kind, saved.Setup, saved.View, SavedFree(source), $"{source.Name} copy");
+        var rest = source == Current && !source.Locked ? control.TrackRest : source.TrackRest;
+        return Add(source.Kind, saved.Setup, saved.View, SavedFree(source), $"{source.Name} copy", rest);
     }
 
     /// <summary>
     /// Makes a camera current: the camera left saved from the game camera (unless locked; the default saves nothing; a free camera its flight
-    /// too), then the next one written or flown, or everything put back for the default. Nothing changes when the switch is refused. A gesture
-    /// open ends first.
+    /// too; Follow's offset with it), then the next one written (with its own Follow offset) or flown, or everything put back for the default.
+    /// Nothing changes when the switch is refused. A gesture open ends first.
     /// </summary>
     public string? Select(int id)
     {
@@ -329,12 +333,13 @@ internal sealed class CameraList
                 Current.Free = flight.State;
             Current.Setup = control.Setup;
             Current.View = view;
+            Current.TrackRest = control.TrackRest;
         }
         var refused = target.Kind switch
         {
             CameraKind.Default => control.ToDefault(),
             CameraKind.Free => control.Fly(target.Setup, target.View, target.Free, target.Locked),
-            _ => control.Load(target.Setup, target.View),
+            _ => control.Load(target.Setup, target.View, target.TrackRest),
         };
         if (refused != null)
             return refused;
@@ -422,6 +427,7 @@ internal sealed class CameraList
                 camera.Free = flight.State;
             camera.Setup = control.Setup;
             camera.View = view;
+            camera.TrackRest = control.TrackRest;
         }
         camera.Locked = locked;
         // A locked free camera neither moves nor turns.
@@ -491,11 +497,11 @@ internal sealed class CameraList
         ground = 0;
     }
 
-    private string? Add(CameraKind kind, CameraSetup setup, CameraView view, FreeState free, string? name)
+    private string? Add(CameraKind kind, CameraSetup setup, CameraView view, FreeState free, string? name, Vector3? trackRest = null)
     {
         var id = nextId;
         name ??= $"{(kind == CameraKind.Free ? "Free camera" : "Camera")} {id}";
-        var camera = new VirtualCamera(id, kind, name.Length > MaxName ? name[..MaxName] : name) { Setup = setup, View = view, Free = free };
+        var camera = new VirtualCamera(id, kind, name.Length > MaxName ? name[..MaxName] : name) { Setup = setup, View = view, Free = free, TrackRest = trackRest };
         cameras.Add(camera);
         if (Select(id) is { } why)
         {

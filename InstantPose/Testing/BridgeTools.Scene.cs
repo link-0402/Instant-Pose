@@ -220,7 +220,8 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// The MCDF picks from the arguments (P9.4): picks, an object of scene actor (its id, or its saved name when only one spawn with an MCDF
-    /// has it) to the MCDF file's full path, or "" to ignore it. Only a spawn with an MCDF can be named. Null without picks.
+    /// has it) to the MCDF file's full path, a <c>.mcdf</c> under the temp folder as the scene file is (<see cref="SceneFiles.TestPickProblem"/>),
+    /// or "" to ignore it. Only a spawn with an MCDF can be named. Null without picks.
     /// </summary>
     private static Dictionary<Guid, string>? ScenePicksOf(JsonObject arguments, SceneRecord scene)
     {
@@ -231,6 +232,10 @@ internal sealed partial class BridgeTools
         foreach (var (key, value) in given)
         {
             var pick = value is JsonValue text && text.TryGetValue<string>(out var path) ? path : throw new ArgumentException($"picks: '{key}' needs a path, or \"\" to ignore it.");
+            if (SceneFiles.TestPickProblem(pick, Path.GetTempPath()) is { } outside)
+                throw new ArgumentException($"picks: '{key}': {outside}");
+            if (pick != SceneLoads.Ignore)
+                pick = Path.GetFullPath(pick);
             var matches = Guid.TryParse(key, out var id) ? named.Where(actor => actor.Id == id).ToList() : named.Where(actor => actor.Name == key).ToList();
             picks[matches.Count switch
             {

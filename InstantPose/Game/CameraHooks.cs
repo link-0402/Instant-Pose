@@ -24,9 +24,10 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// <c>CameraService.CameraUpdateDetour</c>, which never checks the camera it is given). With a free camera in the plan, its
 /// <see cref="FreeFlight.Before"/> and <see cref="FreeFlight.After"/> run around the game's update instead (Instant Edit's
 /// <c>FreeCamera.Detour</c>), each checking the camera again. With tracked bones in the plan, <see cref="CameraTracking.After"/> aims the camera
-/// at them or moves it with them after the game's update (and after the offset), only on the framework thread, where the bones are read
-/// (Ktisis hooks the look-position function for this instead, on for every camera; row 106, the user's ruling of 2026-12-05). A tracked actor
-/// found gone is handed to the tick once (<see cref="TakeLostTrack"/>).</item>
+/// at them or moves it with them after the game's update (and after the offset), only on the framework thread, from the bones as sampled after
+/// the pose writer (<see cref="CameraTracking.Sample"/>): no bone or skeleton is read inside the update (Ktisis hooks the look-position
+/// function for this instead, on for every camera; row 106, the user's ruling of 2026-12-05). A tracked actor found gone is handed to the tick
+/// once (<see cref="TakeLostTrack"/>).</item>
 /// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
 /// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
 /// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
@@ -109,7 +110,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 
     /// <param name="game">The game camera's fields and scene view, which a free camera reads and writes in the update detour.</param>
     /// <param name="resolve">The tracked actor's address while it is still at its index and address, else 0 (<c>ActorTracker.Resolve</c>). Framework thread.</param>
-    /// <param name="bones">The tracked bones' live world positions, read in the update detour. Framework thread.</param>
+    /// <param name="bones">Whether the tracked actor is still there, asked in the update detour (its bones are sampled after the pose writer). Framework thread.</param>
     public CameraHooks(HookFactory hooks, ICameraGame game, Func<ActorId, nint> resolve, ICameraBones bones, IPluginLog log)
     {
         this.hooks = hooks;
@@ -320,7 +321,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
             }
             if (ours)
                 current.Flight?.After(game, (nint)camera);
-            // The bones are the framework thread's to read.
+            // The sample and the tracker are the framework thread's.
             if (ours && current.Tracking is { } tracking && OnFramework() &&
                 tracking.After(game, (nint)camera, bones) == CameraTrackStep.Gone)
                 lostTrack = tracking.Track.Actor;

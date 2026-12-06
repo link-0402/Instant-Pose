@@ -191,7 +191,8 @@ internal sealed partial class PosingOverlay
     /// <summary>
     /// The translate and rotate gizmo on the picked light, in the world's axes. The first frame ImGuizmo uses it begins a drag; each frame it
     /// moves writes the fields it changed; letting go ends it. No gizmo while the light's centre is behind the camera (a new light sits at it).
-    /// Ctrl snaps the move to steps (<see cref="GizmoSnap"/>); Shift on a frame whose change is a move alone drops the light onto the world surface
+    /// Ctrl snaps the move to steps (<see cref="GizmoSnap"/>); Shift (not Ctrl+Shift with the hold snap on, <see cref="GizmoSnap.Drops"/>) on a
+    /// frame whose change is a move alone drops the light onto the world surface
     /// under the mouse, so a turn, or a frame the mouse stood still, never jumps it there. Where the ray hits nothing the light stays as dragged.
     /// </summary>
     private void DrawLightGizmo(LightList lights, LightPanel panel, LightTarget? target, Matrix4x4 view, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
@@ -244,7 +245,7 @@ internal sealed partial class PosingOverlay
         }
         lightDrag = light.Pick;
         // Before it is held, so ImGuizmo goes on from the dropped place.
-        if (editor.AllowRaySnap && keys.Shift && LightShapes.Moved(light.Values, shown, matrix).Fields == LightFields.Position &&
+        if (GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) && LightShapes.Moved(light.Values, shown, matrix).Fields == LightFields.Position &&
             worldAt(ImGui.GetMousePos()) is { } hit)
             matrix.Translation = hit;
         lightHeld = matrix;

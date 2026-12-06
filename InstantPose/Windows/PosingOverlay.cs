@@ -246,7 +246,8 @@ internal sealed partial class PosingOverlay : Window
     /// character's. A drag begins a gesture on the first frame ImGuizmo uses it and sends the change from where it began
     /// each frame it moves (Brio feeds the moved matrix back in, as <see cref="PoseEditor.GizmoMatrix"/> does); letting go
     /// ends it as one undo step. While the mouse is over its handles it takes the click, and the dots under it don't. Ctrl snaps the drag to
-    /// steps; Shift during a move (the Translate gizmo only) drops it onto the world surface under the mouse, <paramref name="world"/> taking the
+    /// steps; Shift during a move (the Translate gizmo only; not Ctrl+Shift with the hold snap on, the finer steps) drops it onto the world
+    /// surface under the mouse (<see cref="GizmoSnap.Drops"/>), <paramref name="world"/> taking the
     /// hit back into model space, so with IK a hand reaches for it. Where the ray hits nothing the gizmo stays as dragged.
     /// </summary>
     private void DrawGizmo(Matrix4x4 world, Matrix4x4 modelView, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
@@ -317,7 +318,7 @@ internal sealed partial class PosingOverlay : Window
             return;
         }
         // The ray snap puts the gizmo as it shows on the hit; the dot offset comes off below as after any drag.
-        if (chosen == GizmoOperation.Translate && editor.AllowRaySnap && keys.Shift && worldAt(ImGui.GetMousePos()) is { } hit &&
+        if (chosen == GizmoOperation.Translate && GizmoSnap.Drops(keys.Ctrl, keys.Shift, editor.AllowHoldSnap, editor.AllowRaySnap) && worldAt(ImGui.GetMousePos()) is { } hit &&
             PoseGizmo.ToModel(hit, world) is { } dropped)
             matrix.Translation = dropped;
         if (moved || matrix != shown)

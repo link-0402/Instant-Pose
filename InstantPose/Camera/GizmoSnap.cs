@@ -25,4 +25,10 @@ internal static class GizmoSnap
         var step = operation == GizmoOperation.Rotate ? TurnStep : MoveStep;
         return new Vector3(shift ? step * Fine : step);
     }
+
+    /// <summary>
+    /// Whether a move drag drops onto the world surface under the mouse (the ray snap, <paramref name="raySnap"/> its setting): Shift held,
+    /// but not with Ctrl while the hold snap is on, where Shift makes the steps finer instead (<see cref="Values"/>).
+    /// </summary>
+    public static bool Drops(bool ctrl, bool shift, bool holdSnap, bool raySnap) => raySnap && shift && !(ctrl && holdSnap);
 }

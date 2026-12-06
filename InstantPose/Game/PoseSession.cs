@@ -24,6 +24,8 @@ internal sealed class PoseSession : IDisposable
     private readonly IDataManager data;
     private readonly Func<bool> hidePlayerNames;
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
+    // The bones the lights, props and camera tracking read, and the actor the camera orbits, asked each tick.
+    private readonly BoneLinkGame? boneLinkGame;
 
     public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
         IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, Func<int> cameraUndoSize, Func<LinkPlugin, bool> pluginAllowed, IPluginLog log)
@@ -87,18 +89,23 @@ internal sealed class PoseSession : IDisposable
             Props = new PropSpawns(PropGame, message => log.Warning(message));
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
             // The bones read live: the lights and props on bones and the camera's tracked bones.
-            var boneGame = new BoneLinkGame(Tracker, Writer, () => GPose.IsGPosing);
+            var boneGame = boneLinkGame = new BoneLinkGame(Tracker, Writer, () => GPose.IsGPosing);
             CameraHooks = new CameraHooks(hooks, CameraState, Tracker.Resolve, boneGame, log);
-            CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks);
+            CameraControl = new CameraControl(CameraState, CameraBaseline, CameraHooks, boneGame);
             Cameras = new CameraList(CameraControl, cameraUndoSize);
             Cutscene = new CutscenePlayer(CameraControl);
             // A light is made where the camera is: the free camera's pose while one flies, else the view's eye and direction.
             LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, data.FileExists, hooks, log);
             Lights = new LightList(LightGame, message => log.Warning(message));
             GoboSheet = LoadGobos(log);
-            // The lights and props on bones follow them right after each frame's bone writes.
+            // The lights and props on bones follow them right after each frame's bone writes; the camera's tracked bones are read there
+            // too, for its update hook, which reads no bone itself.
             BoneLinks = new BoneLinkList(boneGame, Lights, Props, message => log.Warning(message));
-            Writer.AfterWrite = BoneLinks.Step;
+            Writer.AfterWrite = () =>
+            {
+                BoneLinks.Step();
+                CameraControl.Plan.Tracking?.Sample(boneGame);
+            };
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightPresets = new LightPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
@@ -404,6 +411,11 @@ internal sealed class PoseSession : IDisposable
             {
                 CameraBaseline.Take();
                 CameraHooks.Prepare();
+                // The actor the camera orbits, for Follow's sample after this frame's bone writes: asked only while a camera (the current one
+                // or a saved one, so a switch back finds it) follows bones.
+                var follows = CameraControl.Setup.Track?.Mode == CameraTrackMode.Follow ||
+                              Cameras.Cameras.Any(camera => camera.Setup.Track?.Mode == CameraTrackMode.Follow);
+                boneLinkGame?.AskOrbit(follows ? CameraBaseline.Address : 0);
                 // Before the game's update: this frame's cutscene view, for the scene view hook.
                 Cutscene.Tick(framework.UpdateDelta.TotalSeconds);
             }

@@ -332,13 +332,17 @@ internal sealed partial class BridgeTools
         ["bones"] = new JsonArray([.. tracked.Bones.Select(bone => (JsonNode)bone)]),
     } : null;
 
-    /// <summary>The tracking the update hook runs: the point at the camera's last update, whether that update wrote, and its writes so far; null without.</summary>
+    /// <summary>
+    /// The tracking the update hook runs: the point at the camera's last update, whether that update wrote, its writes so far and Follow's
+    /// offset kept (rest); null without.
+    /// </summary>
     private static JsonObject? TrackingNode(CameraTracking? tracking) => tracking is { } live ? new JsonObject
     {
         ["mode"] = live.Track.Mode.ToString(),
         ["point"] = live.Point is { } point ? Vector(point) : null,
         ["wrote"] = live.Wrote,
         ["writes"] = live.Writes,
+        ["rest"] = live.Rest is { } rest ? Vector(rest) : null,
     } : null;
 
     /// <summary>One free camera property set through the camera control. Why not, or null. Framework thread.</summary>

@@ -424,6 +424,17 @@ internal static class SceneCaptureScenarios
         Assertions.Check(SceneFiles.TestPathProblem(@"C:\Windows\Scene.ipscene", temp) != null && SceneFiles.TestPathProblem(Path.Combine(temp, "..", "Scene.ipscene"), temp) != null &&
                          SceneFiles.TestPathProblem("", temp) != null,
             "save path: outside the temp folder, climbing out of it, or no path, is refused");
+
+        // The Bridge's MCDF picks (P9.4) under the same rule.
+        Assertions.Check(SceneFiles.TestPickProblem(Path.Combine(temp, "p94", "Moved.MCDF"), temp) == null && SceneFiles.TestPickProblem(SceneLoads.Ignore, temp) == null,
+            "mcdf pick: a .mcdf under the temp folder, or \"\" to ignore it, is taken");
+        Assertions.Check(SceneFiles.TestPickProblem("Moved.mcdf", temp) is { } relative && relative.Contains("full path", StringComparison.Ordinal) &&
+                         SceneFiles.TestPickProblem(@"p94\Moved.mcdf", temp) != null && SceneFiles.TestPickProblem(@"\Moved.mcdf", temp) != null,
+            "mcdf pick: a path that isn't full is refused, whatever the folder it runs from");
+        Assertions.Check(SceneFiles.TestPickProblem(@"C:\Windows\Moved.mcdf", temp) != null && SceneFiles.TestPickProblem(Path.Combine(temp, "..", "Moved.mcdf"), temp) != null &&
+                         SceneFiles.TestPickProblem(Path.Combine(temp, "Moved.chara"), temp) != null && SceneFiles.TestPickProblem(Path.Combine(temp, "Scene.ipscene"), temp) != null &&
+                         SceneFiles.TestPickProblem(" ", temp) != null,
+            "mcdf pick: outside the temp folder, climbing out of it, another kind of file, or blank, is refused");
     }
 
     static void AtomicWrite()

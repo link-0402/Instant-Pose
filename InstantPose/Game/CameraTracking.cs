@@ -35,7 +35,10 @@ internal sealed record CameraTrack(CameraTrackMode Mode, ActorId Actor, IReadOnl
         : null;
 }
 
-/// <summary>The game side of tracking: whether the actor is still tracked, and a body bone's live world position with its skeleton's. Framework thread only.</summary>
+/// <summary>
+/// The game side of tracking: whether the actor is still tracked, a body bone's live world position with its skeleton's, and the actor the
+/// camera orbits with its skeleton's place. Framework thread only.
+/// </summary>
 internal interface ICameraBones
 {
     /// <summary>Whether the tracker still has the actor at its index and address.</summary>
@@ -43,6 +46,12 @@ internal interface ICameraBones
 
     /// <summary>The body bone's world position and its skeleton's (the actor's place), as last drawn; null when it can't be read now.</summary>
     (Vector3 Bone, Vector3 Root)? Read(ActorId actor, string bone);
+
+    /// <summary>
+    /// The tracked actor the camera orbits (the game's own answer, asked on the tick) and where its body skeleton stands, as <see cref="Read"/>'s
+    /// root; null when it orbits nothing, an actor not tracked, or its skeleton can't be read now.
+    /// </summary>
+    (ActorId Actor, Vector3 Root)? Orbited(nint camera);
 }
 
 /// <summary>What one camera update's tracking did.</summary>
@@ -70,6 +79,9 @@ internal static class CameraTrackMaths
 {
     /// <summary>A point closer than this to the camera gives no direction to look along: Aim writes nothing.</summary>
     public const float MinAim = 1e-3f;
+
+    /// <summary>A look along the camera's up vector closer than this (the cosine between them) gives no view to roll by: Aim writes nothing.</summary>
+    public const float MaxAimUp = 0.9999f;
 
     /// <summary>The average of the finite points, or null when there is none.</summary>
     public static Vector3? Average(IEnumerable<Vector3?> points)
@@ -102,9 +114,18 @@ internal static class CameraTrackMaths
         return Average(points) is { } point && Average(roots) is { } root ? (point, root) : null;
     }
 
-    /// <summary>The view looking at <paramref name="point"/> from where it is; null when the point is at the camera or the result isn't finite.</summary>
-    public static CameraScene? Aim(CameraScene scene, Vector3 point) =>
-        CameraMaths.Finite(point) && CameraMaths.Finite(scene.Position) && Vector3.Distance(scene.Position, point) >= MinAim ? scene with { LookAt = point } : null;
+    /// <summary>
+    /// The view looking at <paramref name="point"/> from where it is, the game's up vector kept; null when the point is at the camera, straight
+    /// above or below it along that up vector (or the up vector is no direction), or the result isn't finite.
+    /// </summary>
+    public static CameraScene? Aim(CameraScene scene, Vector3 point)
+    {
+        if (!CameraMaths.Finite(point) || !CameraMaths.Finite(scene.Position) || !(Vector3.Distance(scene.Position, point) >= MinAim))
+            return null;
+        var up = scene.Up.Length();
+        var along = Vector3.Dot(Vector3.Normalize(point - scene.Position), scene.Up) / up;
+        return MathF.Abs(along) <= MaxAimUp ? scene with { LookAt = point } : null;
+    }
 
     /// <summary>The view moved by <paramref name="shift"/>, its look-at as far, so it keeps looking the same way; null when not finite.</summary>
     public static CameraScene? Follow(CameraScene scene, Vector3 shift)
@@ -116,21 +137,27 @@ internal static class CameraTrackMaths
 
 /// <summary>
 /// A camera's tracking as the camera update hook runs it, in the <see cref="CameraPlan"/> (made by the camera control while a game camera tracks
-/// in Aim or Follow; kept while the tracking stays the same). After the game's update of the camera, while it is the active one: Aim puts the
-/// look-at on the tracked point; Follow moves the camera and its look-at by how far the point has moved from its skeleton's place since tracking
-/// began (so turning it on moves nothing, and the game's own follow of the actor isn't counted twice). The game works the view out again from its
-/// angles and distance every frame, so nothing builds up, and a frame with no bone read writes nothing (no shift). No game access: the offline
-/// tests compile this file. Framework thread only.
+/// in Aim or Follow; kept while the tracking stays the same). The bones are read after the pose writer (<see cref="Sample"/>, from its
+/// <c>AfterWrite</c> and when the control makes the tracking), never inside the camera's update. After the game's update of the camera, while it
+/// is the active one, the hook uses the last sample: Aim puts the look-at on the tracked point; Follow moves the camera and its look-at by how
+/// far the point has moved from the place of the actor the camera orbits since tracking began (so turning it on moves nothing, the game's own
+/// orbit of that actor isn't counted twice, and moving the tracked actor as a whole moves the camera with it unless it is the one orbited). The
+/// game works the view out again from its angles and distance every frame, so nothing builds up, and a frame with no bone read writes nothing
+/// (no shift). No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
-internal sealed class CameraTracking(nint camera, CameraTrack track)
+/// <param name="rest">Follow's offset kept from before (a camera switched back to, <see cref="CameraList"/>); null takes it at the first read.</param>
+internal sealed class CameraTracking(nint camera, CameraTrack track, Vector3? rest = null)
 {
-    // Follow: the point's offset from its skeleton's place the first time it read.
-    private Vector3? rest;
+    // The last sample: the tracked point and Follow's reference (the orbited actor's place), each null when it didn't read.
+    private (Vector3? Point, Vector3? Reference)? sample;
 
     /// <summary>The camera tracking: the baseline's.</summary>
     public nint Camera { get; } = camera;
 
     public CameraTrack Track { get; } = track;
+
+    /// <summary>Follow's offset of the point from the orbited actor's place when tracking began; null until it first read.</summary>
+    public Vector3? Rest { get; private set; } = rest;
 
     /// <summary>The tracked point at the last update of the camera, or null when no bone read then.</summary>
     public Vector3? Point { get; private set; }
@@ -139,6 +166,24 @@ internal sealed class CameraTracking(nint camera, CameraTrack track)
     public bool Wrote { get; private set; }
 
     public long Writes { get; private set; }
+
+    /// <summary>
+    /// Reads the tracked point and, for Follow, the place it is kept relative to, for the next updates of the camera: the orbited actor's
+    /// skeleton place, or the tracked bones' own when the camera orbits the tracked actor (as before). Nothing read (a redraw, no orbited actor
+    /// that is tracked) leaves the sample empty, so the updates write nothing. After the pose writer, on the framework thread.
+    /// </summary>
+    public void Sample(ICameraBones bones)
+    {
+        if (CameraTrackMaths.Read(Track, bones) is not { } read)
+        {
+            sample = (null, null);
+            return;
+        }
+        Vector3? reference = null;
+        if (Track.Mode == CameraTrackMode.Follow && bones.Orbited(Camera) is { } orbited)
+            reference = orbited.Actor == Track.Actor ? read.Root : CameraMaths.Finite(orbited.Root) ? orbited.Root : null;
+        sample = (read.Point, reference);
+    }
 
     /// <summary>After the game's update of <paramref name="caller"/>: its view aimed or moved, written only for the camera tracking while it is the active one.</summary>
     public CameraTrackStep After(ICameraGame game, nint caller, ICameraBones bones)
@@ -149,16 +194,15 @@ internal sealed class CameraTracking(nint camera, CameraTrack track)
         Point = null;
         if (!bones.Tracked(Track.Actor))
             return CameraTrackStep.Gone;
-        if (CameraTrackMaths.Read(Track, bones) is not { } read)
+        if (sample is not { Point: { } point } now)
             return CameraTrackStep.Unread;
-        Point = read.Point;
+        Point = point;
         if (game.ReadScene(caller) is not { } scene)
             return CameraTrackStep.Unread;
-        var offset = read.Point - read.Root;
         var next = Track.Mode switch
         {
-            CameraTrackMode.Aim => CameraTrackMaths.Aim(scene, read.Point),
-            CameraTrackMode.Follow => CameraTrackMaths.Follow(scene, offset - (rest ??= offset)),
+            CameraTrackMode.Aim => CameraTrackMaths.Aim(scene, point),
+            CameraTrackMode.Follow when now.Reference is { } reference => CameraTrackMaths.Follow(scene, point - reference - (Rest ??= point - reference)),
             _ => null,
         };
         if (next is not { } view)

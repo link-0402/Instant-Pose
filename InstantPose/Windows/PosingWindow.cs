@@ -655,7 +655,7 @@ internal sealed class PosingWindow : ToolWindow
         var raySnap = editor.AllowRaySnap;
         if (ImGui.Checkbox("Shift drops", ref raySnap))
             editor.AllowRaySnap = raySnap;
-        Ui.Tooltip("Hold Shift while moving the gizmo to drop the bone or light onto the ground or wall under the mouse, as Ktisis does. A bone drops only with the Move gizmo; with IK on a hand or foot reaches for it.");
+        Ui.Tooltip("Hold Shift while moving the gizmo to drop the bone or light onto the ground or wall under the mouse, as Ktisis does. A bone drops only with the Move gizmo; with IK on a hand or foot reaches for it. With Ctrl snaps on, Ctrl+Shift snaps finer instead of dropping.");
 
         if (ImGui.Button("Select"))
             ImGui.OpenPopup("select-menu");

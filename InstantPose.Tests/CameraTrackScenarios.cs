@@ -11,7 +11,9 @@ namespace InstantPose.Tests;
 /// gives nothing, never NaN), Aim and Follow after the game's update (Follow moving nothing at first and counting the actor's own move once),
 /// nothing written for another camera, an unread frame, a point at the camera or an actor gone; the plan turning the update hook on only for
 /// Aim and Follow and keeping the same tracking while it doesn't change; the free camera's refusal; an actor gone taking it off every camera
-/// and every undo step; undo and redo; the records, old files without it, and its refusals.
+/// and every undo step; undo and redo; the records, old files without it, and its refusals. The P9 review's fixes: the update reads only the
+/// sample taken after the writer; Aim writes nothing looking straight up or down; Follow keeps to the orbited actor's place (the tracked
+/// actor's own when it is the one orbited); Follow's offset comes back with a camera switched back to.
 /// </summary>
 internal static class CameraTrackScenarios
 {
@@ -20,6 +22,10 @@ internal static class CameraTrackScenarios
         Scenarios.Run(AverageSkipsUnread);
         Scenarios.Run(AimAndFollow);
         Scenarios.Run(NothingWritten);
+        Scenarios.Run(SampledNotInUpdate);
+        Scenarios.Run(AimStraightUp);
+        Scenarios.Run(FollowOrbitTarget);
+        Scenarios.Run(RestAcrossSwitches);
         Scenarios.Run(PlanAndRefusals);
         Scenarios.Run(GoneAndUndo);
         Scenarios.Run(ListRecordAndLoad);
@@ -33,15 +39,33 @@ internal static class CameraTrackScenarios
 
     private static bool Near(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < Tolerance;
 
-    /// <summary>Bones by actor and name, each a world position and its skeleton's; a bone missing doesn't read.</summary>
+    /// <summary>
+    /// Bones by actor and name, each a world position and its skeleton's; a bone missing doesn't read. The camera orbits Alice unless
+    /// <see cref="Orbit"/> says otherwise (her root then is the bones' own). Every bone read is counted.
+    /// </summary>
     private sealed class FakeBones : ICameraBones
     {
         public readonly Dictionary<string, (Vector3 Bone, Vector3 Root)> Bones = [];
         public bool Gone;
+        public (ActorId Actor, Vector3 Root)? Orbit = (Alice, new Vector3(float.NaN));
+        public int Reads;
 
         public bool Tracked(ActorId actor) => !Gone && actor == Alice;
 
-        public (Vector3 Bone, Vector3 Root)? Read(ActorId actor, string bone) => Tracked(actor) && Bones.TryGetValue(bone, out var read) ? read : null;
+        public (Vector3 Bone, Vector3 Root)? Read(ActorId actor, string bone)
+        {
+            Reads++;
+            return Tracked(actor) && Bones.TryGetValue(bone, out var read) ? read : null;
+        }
+
+        public (ActorId Actor, Vector3 Root)? Orbited(nint camera) => camera == GPoseCamera ? Orbit : null;
+    }
+
+    /// <summary>One frame: the bones sampled after the writer, then the camera's update.</summary>
+    private static CameraTrackStep Frame(CameraTracking tracking, FakeGame game, nint caller, FakeBones bones)
+    {
+        tracking.Sample(bones);
+        return tracking.After(game, caller, bones);
     }
 
     private sealed class FakeHooks : ICameraSwitches
@@ -94,7 +118,7 @@ internal static class CameraTrackScenarios
         bones.Bones["j_kao"] = (new Vector3(1, 1.5f, 0), new Vector3(0, 0, 0));
         var before = game.Scenes[GPoseCamera];
         var aim = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Aim, "j_kao"));
-        Assertions.Check(aim.After(game, GPoseCamera, bones) == CameraTrackStep.Wrote && game.Scenes[GPoseCamera] is var aimed &&
+        Assertions.Check(Frame(aim, game, GPoseCamera, bones) == CameraTrackStep.Wrote && game.Scenes[GPoseCamera] is var aimed &&
                          Near(aimed.LookAt, new Vector3(1, 1.5f, 0)) && aimed.Position == before.Position && aimed.Up == before.Up,
             "aim: the look-at is the tracked point, the camera stays where the game put it");
         Assertions.Check(aim.Wrote && aim.Writes == 1 && aim.Point is { } point && Near(point, new Vector3(1, 1.5f, 0)), "aim: it says it wrote, and the point");
@@ -102,20 +126,20 @@ internal static class CameraTrackScenarios
         game = new FakeGame();
         before = game.Scenes[GPoseCamera];
         var follow = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Follow, "j_kao"));
-        follow.After(game, GPoseCamera, bones);
+        Frame(follow, game, GPoseCamera, bones);
         Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position) && Near(game.Scenes[GPoseCamera].LookAt, before.LookAt),
             "follow: turning it on moves nothing");
         // The game puts the camera back each frame from its angles and distance.
         game.Scenes[GPoseCamera] = before;
         bones.Bones["j_kao"] = (new Vector3(1.5f, 1.25f, 0.5f), new Vector3(0, 0, 0));
-        follow.After(game, GPoseCamera, bones);
+        Frame(follow, game, GPoseCamera, bones);
         var shift = new Vector3(0.5f, -0.25f, 0.5f);
         Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position + shift) && Near(game.Scenes[GPoseCamera].LookAt, before.LookAt + shift),
             "follow: the camera and its look-at move as far as the bones moved on the actor");
         // The actor moves as a whole: the game's own orbit already follows it, so the tracking adds nothing.
         game.Scenes[GPoseCamera] = before;
         bones.Bones["j_kao"] = (new Vector3(3, 1.5f, 2), new Vector3(2, 0, 2));
-        follow.After(game, GPoseCamera, bones);
+        Frame(follow, game, GPoseCamera, bones);
         Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position) && Near(game.Scenes[GPoseCamera].LookAt, before.LookAt),
             "follow: the actor's own move isn't counted twice");
         Assertions.Check(CameraTrackMaths.Follow(before, new Vector3(float.NaN, 0, 0)) == null, "follow: a shift that isn't finite gives nothing");
@@ -127,35 +151,158 @@ internal static class CameraTrackScenarios
         var bones = new FakeBones();
         bones.Bones["j_kao"] = (new Vector3(0, 1.6f, -2), new Vector3(0, 0, 0));
         var follow = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Follow, "j_kao"));
-        follow.After(game, GPoseCamera, bones);
+        Frame(follow, game, GPoseCamera, bones);
         var before = game.Scenes[GPoseCamera];
         game.SceneWrites.Clear();
 
-        Assertions.Check(follow.After(game, OtherCamera, bones) == CameraTrackStep.Other && game.SceneWrites.Count == 0, "other: another camera sharing the update isn't touched");
+        Assertions.Check(Frame(follow, game, OtherCamera, bones) == CameraTrackStep.Other && game.SceneWrites.Count == 0, "other: another camera sharing the update isn't touched");
         game.ActiveCamera = OtherCamera;
-        Assertions.Check(follow.After(game, GPoseCamera, bones) == CameraTrackStep.Other && game.SceneWrites.Count == 0, "other: the camera while it isn't the active one isn't touched");
+        Assertions.Check(Frame(follow, game, GPoseCamera, bones) == CameraTrackStep.Other && game.SceneWrites.Count == 0, "other: the camera while it isn't the active one isn't touched");
         game.ActiveCamera = GPoseCamera;
 
         bones.Bones.Clear();
-        Assertions.Check(follow.After(game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0 && !follow.Wrote && follow.Point == null,
+        Assertions.Check(Frame(follow, game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0 && !follow.Wrote && follow.Point == null,
             "unread: no bone reads (a redraw): nothing written, no shift, no point");
         bones.Bones["j_kao"] = (new Vector3(1, 1.6f, -2), new Vector3(0, 0, 0));
-        follow.After(game, GPoseCamera, bones);
+        Frame(follow, game, GPoseCamera, bones);
         Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position + Vector3.UnitX), "unread: once it reads again it follows from where tracking began");
 
         game.Scenes[GPoseCamera] = before;
         game.SceneWrites.Clear();
         bones.Bones["j_kao"] = (before.Position, Vector3.Zero);
         var aim = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Aim, "j_kao"));
-        Assertions.Check(aim.After(game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0,
+        Assertions.Check(Frame(aim, game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0,
             "aim: a point at the camera gives no direction: nothing written");
         bones.Bones["j_kao"] = (before.Position + new Vector3(0, 0, CameraTrackMaths.MinAim * 2), Vector3.Zero);
-        Assertions.Check(aim.After(game, GPoseCamera, bones) == CameraTrackStep.Wrote, "aim: a point just past the limit is aimed at");
+        Assertions.Check(Frame(aim, game, GPoseCamera, bones) == CameraTrackStep.Wrote, "aim: a point just past the limit is aimed at");
 
         game.SceneWrites.Clear();
         bones.Gone = true;
-        Assertions.Check(aim.After(game, GPoseCamera, bones) == CameraTrackStep.Gone && game.SceneWrites.Count == 0 && !aim.Wrote,
+        Assertions.Check(Frame(aim, game, GPoseCamera, bones) == CameraTrackStep.Gone && game.SceneWrites.Count == 0 && !aim.Wrote,
             "gone: an actor no longer tracked writes nothing and is reported");
+    }
+
+    static void SampledNotInUpdate()
+    {
+        var game = new FakeGame();
+        var bones = new FakeBones();
+        bones.Bones["j_kao"] = (new Vector3(1, 1.5f, 0), Vector3.Zero);
+        var aim = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Aim, "j_kao"));
+        Assertions.Check(aim.After(game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0, "sample: before any sample the update writes nothing");
+        aim.Sample(bones);
+        var reads = bones.Reads;
+        Assertions.Check(aim.After(game, GPoseCamera, bones) == CameraTrackStep.Wrote && bones.Reads == reads && Near(game.Scenes[GPoseCamera].LookAt, new Vector3(1, 1.5f, 0)),
+            "sample: the update aims at the point sampled after the writer, reading no bone itself");
+        bones.Bones["j_kao"] = (new Vector3(2, 1.5f, 0), Vector3.Zero);
+        aim.After(game, GPoseCamera, bones);
+        Assertions.Check(Near(game.Scenes[GPoseCamera].LookAt, new Vector3(1, 1.5f, 0)) && bones.Reads == reads, "sample: a bone moved since shows at the next sample, not before");
+        bones.Bones.Clear();
+        aim.Sample(bones);
+        game.SceneWrites.Clear();
+        Assertions.Check(aim.After(game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0 && aim.Point == null,
+            "sample: one that reads nothing leaves nothing for the update (no stale point)");
+    }
+
+    static void AimStraightUp()
+    {
+        var scene = new CameraScene(new Vector3(0, 1.6f, -6), new Vector3(0, 1.6f, 0), Vector3.UnitY);
+        Assertions.Check(CameraTrackMaths.Aim(scene, scene.Position + new Vector3(0, 5, 0)) == null && CameraTrackMaths.Aim(scene, scene.Position - new Vector3(0, 3, 0)) == null,
+            "aim: a point straight above or below the camera, along its up vector, writes nothing");
+        Assertions.Check(CameraTrackMaths.Aim(scene, scene.Position + new Vector3(0.01f, 5, 0)) == null, "aim: one within the limit of straight up writes nothing");
+        Assertions.Check(CameraTrackMaths.Aim(scene, scene.Position + new Vector3(0.1f, 5, 0)) is { } steep && steep.Up == Vector3.UnitY,
+            "aim: a steep look short of the limit is aimed at, the game's up kept");
+        Assertions.Check(CameraTrackMaths.Aim(scene with { Up = new Vector3(0, 2, 0) }, scene.Position + new Vector3(0.01f, 5, 0)) == null &&
+                         CameraTrackMaths.Aim(scene with { Up = new Vector3(0, 2, 0) }, scene.Position + new Vector3(0.1f, 5, 0)) != null,
+            "aim: the limit is the same for an up vector that isn't one long");
+        Assertions.Check(CameraTrackMaths.Aim(scene with { Up = Vector3.Zero }, new Vector3(1, 1.5f, 0)) == null &&
+                         CameraTrackMaths.Aim(scene with { Up = new Vector3(float.NaN, 1, 0) }, new Vector3(1, 1.5f, 0)) == null,
+            "aim: an up vector that is no direction writes nothing");
+    }
+
+    static void FollowOrbitTarget()
+    {
+        var game = new FakeGame();
+        var bones = new FakeBones { Orbit = (Bob, new Vector3(5, 0, 5)) };
+        bones.Bones["j_kao"] = (new Vector3(1, 1.5f, 0), Vector3.Zero);
+        var before = game.Scenes[GPoseCamera];
+        var follow = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Follow, "j_kao"));
+        Frame(follow, game, GPoseCamera, bones);
+        Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position), "orbit: turning it on moves nothing");
+        game.Scenes[GPoseCamera] = before;
+        // Alice, tracked, moved as a whole (the Actor tab); the camera orbits Bob, so the game's orbit doesn't follow her.
+        bones.Bones["j_kao"] = (new Vector3(3, 1.5f, 2), new Vector3(2, 0, 2));
+        Frame(follow, game, GPoseCamera, bones);
+        Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position + new Vector3(2, 0, 2)) && Near(game.Scenes[GPoseCamera].LookAt, before.LookAt + new Vector3(2, 0, 2)),
+            "orbit: the tracked actor moved as a whole, not the one orbited: the camera moves with her");
+        game.Scenes[GPoseCamera] = before with { Position = before.Position + Vector3.UnitX, LookAt = before.LookAt + Vector3.UnitX };
+        bones.Orbit = (Bob, new Vector3(6, 0, 5));
+        Frame(follow, game, GPoseCamera, bones);
+        Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position + new Vector3(2, 0, 2)),
+            "orbit: the orbited actor's own move, which the game's orbit already applies, is taken off once");
+
+        var same = new FakeGame();
+        var mine = new FakeBones();
+        mine.Bones["j_kao"] = (new Vector3(1, 1.5f, 0), Vector3.Zero);
+        var sameBefore = same.Scenes[GPoseCamera];
+        var own = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Follow, "j_kao"));
+        Frame(own, same, GPoseCamera, mine);
+        same.Scenes[GPoseCamera] = sameBefore;
+        mine.Bones["j_kao"] = (new Vector3(3, 1.5f, 2), new Vector3(2, 0, 2));
+        Frame(own, same, GPoseCamera, mine);
+        Assertions.Check(same.Scenes[GPoseCamera] == sameBefore, "orbit: the tracked actor is the one orbited: her whole move isn't counted twice (her own root, as before)");
+
+        game.Scenes[GPoseCamera] = before;
+        game.SceneWrites.Clear();
+        bones.Orbit = null;
+        Assertions.Check(Frame(follow, game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0 && follow.Point != null,
+            "orbit: no tracked actor orbited: Follow writes nothing that frame");
+        bones.Orbit = (Bob, new Vector3(float.NaN, 0, 0));
+        Assertions.Check(Frame(follow, game, GPoseCamera, bones) == CameraTrackStep.Unread && game.SceneWrites.Count == 0, "orbit: an orbited place that isn't finite: nothing written");
+        var aim = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Aim, "j_kao"));
+        bones.Orbit = null;
+        Assertions.Check(Frame(aim, game, GPoseCamera, bones) == CameraTrackStep.Wrote, "orbit: Aim needs no orbited actor");
+    }
+
+    static void RestAcrossSwitches()
+    {
+        var game = new FakeGame();
+        var baseline = new CameraBaseline(game);
+        baseline.Take();
+        var hooks = new FakeHooks();
+        var bones = new FakeBones();
+        bones.Bones["j_kao"] = (new Vector3(1, 1.5f, 0), Vector3.Zero);
+        var control = new CameraControl(game, baseline, hooks, bones);
+        var list = new CameraList(control);
+        var before = game.Scenes[GPoseCamera];
+
+        // The game's update: its own view again, then the tracking.
+        CameraScene Update(bool sample = true)
+        {
+            game.Scenes[GPoseCamera] = before;
+            if (sample)
+                hooks.Plan.Tracking!.Sample(bones);
+            hooks.Plan.Tracking!.After(game, GPoseCamera, bones);
+            return game.Scenes[GPoseCamera];
+        }
+
+        list.Edit(camera => camera.SetTracking(Track(CameraTrackMode.Follow, "j_kao")));
+        var a = list.Current;
+        Update();
+        bones.Bones["j_kao"] = (new Vector3(1.5f, 1.5f, 0), Vector3.Zero);
+        var shift = new Vector3(0.5f, 0, 0);
+        Assertions.Check(Near(Update().Position, before.Position + shift), "rest: Follow shifts as the bone moved on camera A");
+        list.Create();
+        Assertions.Check(list.Current != a && hooks.Plan.Tracking == null && a.TrackRest is { } kept && Near(kept, new Vector3(1, 1.5f, 0)),
+            "rest: a switch to another camera saves A's offset with it");
+        list.Select(a.Id);
+        Assertions.Check(Near(Update(sample: false).Position, before.Position + shift),
+            "rest: switched back, A keeps its framing from the first update (sampled when made, its offset kept)");
+        list.Select(0);
+        list.Select(a.Id);
+        Assertions.Check(Near(Update().Position, before.Position + shift), "rest: through the default camera too");
+        list.Edit(camera => camera.SetTracking(null));
+        list.Edit(camera => camera.SetTracking(Track(CameraTrackMode.Follow, "j_kao")));
+        Assertions.Check(Near(Update().Position, before.Position), "rest: tracking turned off and on takes a new offset");
     }
 
     static void PlanAndRefusals()

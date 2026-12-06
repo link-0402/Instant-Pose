@@ -172,7 +172,8 @@ internal static class CameraMaths
 /// refused (<see cref="Problem"/>), so no camera, preset or step takes the cutscene's FoV as its own. Every change hands the hooks a new
 /// <see cref="CameraPlan"/>, so each is on only while needed. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
-internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, ICameraSwitches switches)
+/// <param name="bones">The tracked bones, sampled once when a tracking is made, so the camera's first update has a point; none in tests that don't track.</param>
+internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, ICameraSwitches switches, ICameraBones? bones = null)
 {
     public const string NoBaseline = "The camera can be changed in GPose only, once the game's camera is there.";
     public const string OtherCamera = "The active camera isn't the one GPose began with: Instant Pose leaves it alone.";
@@ -199,6 +200,9 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     /// <summary>The plan last handed to the hooks.</summary>
     public CameraPlan Plan { get; private set; } = CameraPlan.None;
+
+    /// <summary>Follow's offset kept by the tracking now (<see cref="CameraTracking.Rest"/>), which a camera switch saves with the camera left; null without.</summary>
+    public Vector3? TrackRest => tracking?.Rest;
 
     /// <summary>Why nothing can be set now, or null: no baseline, another camera, or a cutscene playing.</summary>
     public string? Problem => BaseProblem ?? (cutscene != null ? CutscenePlaying : null);
@@ -520,8 +524,9 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     /// Every touched field goes back to the baseline's first (so a limit the target doesn't lift is the one GPose began with, never one taken
     /// while lifted: Brio's leak); then the target's lifted limits, its view held inside the limits it now has (the roll with portrait's
     /// quarter turn on it), its collide distances touched when its collision is off, and one plan for the hooks. One write after the put-back.
+    /// Its tracking is made anew, Follow keeping <paramref name="trackRest"/> (the offset the camera had when it was left; null takes a new one).
     /// </summary>
-    public string? Load(CameraSetup setup, CameraView view)
+    public string? Load(CameraSetup setup, CameraView view, Vector3? trackRest = null)
     {
         if (!view.Finite || !CameraMaths.Finite(setup.Offset) || setup.Fixed is { } at && !CameraMaths.Finite(at))
             return NotFinite;
@@ -558,7 +563,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         }, fields);
         Setup = setup;
         Flight = null;
-        Sync();
+        Sync(true, trackRest);
         return null;
     }
 
@@ -761,10 +766,11 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     /// <summary>
     /// The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision, the
-    /// orbit, the free camera, the cutscene, the tracking (Aim or Follow on a game camera; the same one kept while nothing about it changed). A
-    /// free camera the plan no longer has lands once the hooks have let it go.
+    /// orbit, the free camera, the cutscene, the tracking (Aim or Follow on a game camera; the same one kept while nothing about it changed, and
+    /// made anew with <paramref name="rest"/> for a camera switch, <paramref name="fresh"/>; a new one sampled at once). A free camera the plan no
+    /// longer has lands once the hooks have let it go.
     /// </summary>
-    private void Sync()
+    private void Sync(bool fresh = false, Vector3? rest = null)
     {
         var landed = Plan.Flight;
         var camera = baseline.Taken ? baseline.Address : 0;
@@ -772,8 +778,12 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         var track = camera != 0 && Setup.Track is { Mode: not CameraTrackMode.None } wanted ? wanted : null;
         if (track == null)
             tracking = null;
-        else if (tracking == null || tracking.Camera != camera || tracking.Track != track)
-            tracking = new CameraTracking(camera, track);
+        else if (fresh || tracking == null || tracking.Camera != camera || tracking.Track != track)
+        {
+            tracking = new CameraTracking(camera, track, rest);
+            if (bones != null)
+                tracking.Sample(bones);
+        }
         Plan = new CameraPlan(camera, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
             Setup.Orbit, Flight, cutscene, tracking);
         switches.Apply(Plan);

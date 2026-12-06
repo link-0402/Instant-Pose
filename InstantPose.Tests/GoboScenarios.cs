@@ -25,6 +25,10 @@ internal static class GoboScenarios
         Scenarios.Run(RefusalsTouchNothing);
         Scenarios.Run(ShapeChangeReleases);
         Scenarios.Run(LoadGivesTexture);
+        Scenarios.Run(CloneKeepsIt);
+        Scenarios.Run(PollHandsItOver);
+        Scenarios.Run(PollBounded);
+        Scenarios.Run(PollStops);
         Scenarios.Run(RecordsCarryIt);
         Scenarios.Run(PresetsKeepIt);
     }
@@ -124,6 +128,29 @@ internal static class GoboScenarios
         public LightTextureRead? ReadTexture(nint address) => Live.ContainsKey(address)
             ? new LightTextureRead(Textures.ContainsKey(address) ? 0x5000 : 0, States.GetValueOrDefault(address, (byte)LightTextureState.None), 0)
             : null;
+
+        /// <summary>The <c>UpdateRender</c> calls per light; the texture reads <see cref="LoadedState"/> once a light has had <see cref="LoadsAfter"/>.</summary>
+        public readonly Dictionary<nint, int> Updates = [];
+        public int LoadsAfter = int.MaxValue;
+        public byte LoadedState = (byte)LightTextureState.Loaded;
+        public bool ThrowUpdate;
+
+        public bool UpdateRender(nint address)
+        {
+            if (!Live.ContainsKey(address))
+            {
+                Violations.Add("UpdateRender on a light that isn't there");
+                return false;
+            }
+            if (ThrowUpdate)
+                throw new InvalidOperationException("update failed");
+            if (States.GetValueOrDefault(address) != (byte)LightTextureState.Loading)
+                Violations.Add("UpdateRender on a light whose texture isn't loading");
+            Updates[address] = Updates.GetValueOrDefault(address) + 1;
+            if (Updates[address] >= LoadsAfter)
+                States[address] = LoadedState;
+            return true;
+        }
     }
 
     private static (FakeGame Game, LightList Lights, LightView Light) Spot(uint shape = (uint)LightShapeId.SpotLight)
@@ -259,6 +286,115 @@ internal static class GoboScenarios
         var (point, refused) = lights.Load(LightDefaults.For((uint)LightShapeId.PointLight)!.Value, true, null, Arch);
         Assertions.Check(point != null && refused == GoboPaths.ShapeRefused && !game.Textures.ContainsKey(point.Address), "load: a point light given a texture is made without it");
         Assertions.Check(game.Violations.Count == 0, "load: no setter misuse");
+    }
+
+    static void CloneKeepsIt()
+    {
+        var (game, lights, light) = Spot();
+        lights.SetGobo(light.Id, Disco);
+        var (copy, problem) = lights.Clone(light.Id);
+        Assertions.Check(problem == null && copy is { Gobo: Disco } && copy.Address != light.Address && game.Textures[copy.Address] == Disco && game.Textures[light.Address] == Disco,
+            "clone: the copy gets the source's texture, the source keeps its own");
+        var (plain, _) = lights.Clone(lights.Add((uint)LightShapeId.SpotLight).Light!.Id);
+        Assertions.Check(plain is { Gobo: null } && !game.Textures.ContainsKey(plain.Address), "clone: a light without one makes a copy without one");
+        game.Files.Remove(Disco);
+        var (missing, why) = lights.Clone(light.Id);
+        Assertions.Check(missing is { Gobo: null } && why != null && why.Contains("no file", StringComparison.Ordinal),
+            "clone: a texture that can't be set leaves the copy made without it, with why, as a load does");
+        Assertions.Check(game.Violations.Count == 0, "clone: no setter misuse");
+    }
+
+    /// <summary>A spot light with a texture set at time 0, on a list whose clock the test moves.</summary>
+    private static (FakeGame Game, LightList Lights, LightView Light, List<string> Warnings, Action<long> At) Polled(bool poll = true)
+    {
+        var game = new FakeGame();
+        var warnings = new List<string>();
+        long now = 0;
+        var lights = new LightList(game, warnings.Add, () => now);
+        var light = lights.Add((uint)LightShapeId.SpotLight).Light!;
+        lights.SetGobo(light.Id, Arch, poll);
+        return (game, lights, light, warnings, time => now = time);
+    }
+
+    static void PollHandsItOver()
+    {
+        var (game, lights, light, warnings, at) = Polled();
+        game.LoadsAfter = 3;
+        for (var tick = 1; tick <= 6; tick++)
+        {
+            at(tick * 16);
+            lights.Step();
+        }
+        Assertions.Check(game.Updates.GetValueOrDefault(light.Address) == 3 && lights.ReadGobo(light.Id)?.State == (byte)LightTextureState.Loaded,
+            $"poll: UpdateRender each tick while loading, none once loaded ({game.Updates.GetValueOrDefault(light.Address)})");
+        Assertions.Check(warnings.Count == 0 && game.Violations.Count == 0, $"poll: no warning, never on a light not loading ({string.Join(", ", game.Violations)})");
+
+        var (failing, failLights, failed, _, failAt) = Polled();
+        failing.LoadsAfter = 1;
+        failing.LoadedState = (byte)LightTextureState.Failed;
+        for (var tick = 1; tick <= 4; tick++)
+        {
+            failAt(tick);
+            failLights.Step();
+        }
+        Assertions.Check(failing.Updates.GetValueOrDefault(failed.Address) == 1, "poll: stops once the state reads failed");
+
+        var (quiet, quietLights, unpolled, _, quietAt) = Polled(poll: false);
+        quietAt(100);
+        quietLights.Step();
+        Assertions.Check(!quiet.Updates.ContainsKey(unpolled.Address) && quietLights.Find(unpolled.Id)?.Gobo == Arch, "poll off (the Bridge's check): the texture is set, no UpdateRender");
+    }
+
+    static void PollBounded()
+    {
+        var (game, lights, light, warnings, at) = Polled();
+        at(LightList.GoboPollLimit);
+        lights.Step();
+        Assertions.Check(game.Updates.GetValueOrDefault(light.Address) == 1 && warnings.Count == 0, "bound: still asked at the limit");
+        at(LightList.GoboPollLimit + 1);
+        lights.Step();
+        at(LightList.GoboPollLimit + 500);
+        lights.Step();
+        Assertions.Check(game.Updates.GetValueOrDefault(light.Address) == 1, "bound: past the limit no more calls");
+        Assertions.Check(warnings.Count == 1 && warnings[0].Contains("still loads after 10 s", StringComparison.Ordinal) && warnings[0].Contains(Arch, StringComparison.Ordinal),
+            $"bound: one warning naming the texture ({string.Join(" | ", warnings)})");
+        Assertions.Check(lights.Find(light.Id)?.Gobo == Arch && game.Textures[light.Address] == Arch, "bound: the texture is kept as set");
+        lights.SetGobo(light.Id, Disco);
+        at(LightList.GoboPollLimit + 600);
+        lights.Step();
+        Assertions.Check(game.Updates.GetValueOrDefault(light.Address) == 2, "bound: a new texture starts its own poll");
+    }
+
+    static void PollStops()
+    {
+        var (game, lights, light, _, at) = Polled();
+        lights.ClearGobo(light.Id);
+        // The fake leaves a cleared light holding none; the call would mark it loaded.
+        at(10);
+        lights.Step();
+        Assertions.Check(!game.Updates.ContainsKey(light.Address) && game.Violations.Count == 0, "stops: a clear ends it");
+
+        var (thrown, thrownLights, broken, warnings, thrownAt) = Polled();
+        thrown.ThrowUpdate = true;
+        thrownAt(10);
+        thrownLights.Step();
+        thrown.ThrowUpdate = false;
+        thrownAt(20);
+        thrownLights.Step();
+        Assertions.Check(!thrown.Updates.ContainsKey(broken.Address) && warnings.Count == 1 && warnings[0].Contains("update failed", StringComparison.Ordinal),
+            "stops: a call that throws ends it with a warning");
+
+        var (outside, outsideLights, left, _, outsideAt) = Polled();
+        outside.InGPose = false;
+        outsideAt(10);
+        outsideLights.Step();
+        Assertions.Check(!outside.Updates.ContainsKey(left.Address) && outsideLights.Count == 0, "stops: out of GPose the lights go, nothing asked");
+
+        var (gone, goneLights, lost, _, goneAt) = Polled();
+        gone.Live.Remove(lost.Address);
+        goneAt(10);
+        goneLights.Step();
+        Assertions.Check(gone.Violations.Count == 0 && goneLights.Count == 0, "stops: a light gone by itself is never asked");
     }
 
     static void RecordsCarryIt()
