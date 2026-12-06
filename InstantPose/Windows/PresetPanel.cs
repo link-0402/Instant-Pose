@@ -6,9 +6,9 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The Actors tab's presets, after Instant Edit's actor list (<c>Ui/Timeline/ActorList.cs</c>: the + popup's presets, its editor and
+/// The actor presets view of the main window, after Instant Edit's actor list (<c>Ui/Timeline/ActorList.cs</c>: the + popup's presets, its editor and
 /// pickers): New preset; a row per preset with its links in the tooltip (one gone from its loaded plugin's list marked missing), Spawn (in
-/// GPose, with the New actor's options) or Delete its actor while it is spawned, Edit, and Delete after a Yes. The editor is a popup with the
+/// GPose, with the New actor's options) or Despawn while it is spawned, Edit, and Delete, confirmed in a popup. The editor is a popup with the
 /// name and the collection, design and profile pickers, each with a search and None, disabled while its plugin isn't loaded. The plugins'
 /// lists are read when the editor opens and every two seconds while presets show (Instant Edit's <c>ReadLists</c>), never every frame.
 /// Editing works outside GPose too; only spawning needs it. While a Bridge test's unsaved copy shows, the editor opens on the saved preset,
@@ -18,6 +18,7 @@ namespace InstantPose.Windows;
 internal sealed class PresetPanel(Action closeOnEscape)
 {
     private const string EditPopup = "preset-edit";
+    private const string DeletePopup = "preset-delete";
     private const double ListsEvery = 2;
     // A player name has 21 characters at most (PartnerNames.IsPlayerName).
     private const int MaxName = 21;
@@ -26,8 +27,9 @@ internal sealed class PresetPanel(Action closeOnEscape)
     private bool penumbra, glamourer, customizePlus;
     private IReadOnlyList<PartnerLink> collections = [], designs = [], profiles = [];
 
-    // The preset whose Delete waits for its Yes, and the last action's problem.
+    // The preset whose Delete waits for its confirmation (opened on the next draw), and the last action's problem.
     private Guid? confirming;
+    private bool openConfirm;
     private string? problem;
 
     // The last import's outcome and why each preset it left out was.
@@ -36,6 +38,7 @@ internal sealed class PresetPanel(Action closeOnEscape)
 
     // The editor: open on the next draw, the preset's id (a new one for a new preset), the fields and the save's refusal.
     private bool openEditor;
+    private bool editNew;
     private Guid editId;
     private string editName = string.Empty;
     private PartnerLink? editCollection, editDesign, editProfile;
@@ -48,18 +51,14 @@ internal sealed class PresetPanel(Action closeOnEscape)
     {
         var inGPose = session.GPose.IsGPosing;
         var presets = session.Presets.Presets;
-        Ui.SectionHeader("Presets", "Actors with their own collection, design and profile");
-        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "New preset", "Make a preset: a name, and a collection, design and profile, each optional."))
+        Ui.SectionHeader("Actor presets", "Actors with their own collection, design and profile");
+        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "New preset"))
             Edit(session.Presets, null);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.FileImport, "Import from Instant Edit",
-                "Add Instant Edit's partner presets whose name isn't used here. Instant Edit's file is only read."))
+        if (Ui.IconTextButton(FontAwesomeIcon.FileImport, "Import from Instant Edit", "Adds Instant Edit's presets whose names aren't used here. Its file isn't changed."))
             Import(roster);
         if (session.Presets.Unsaved)
-        {
-            ImGui.SameLine();
-            Ui.Hint("A test's changes, not saved.");
-        }
+            Ui.Hint("Test changes, not saved.");
         if (imported != null)
         {
             Ui.Hint(imported);
@@ -74,24 +73,8 @@ internal sealed class PresetPanel(Action closeOnEscape)
             ReadLists(session);
 
         if (presets.Count == 0)
-            Ui.Hint("No presets yet.");
-        else if (confirming is { } id && session.Presets.Find(id) is { } doomed)
-        {
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Theme.Current.Palette.Warning, $"Delete the preset {doomed.Name}?");
-            ImGui.SameLine();
-            if (ImGui.Button("Yes##preset-delete"))
-            {
-                roster.DeletePreset(id);
-                confirming = null;
-                problem = null;
-            }
-            ImGui.SameLine();
-            if (ImGui.Button("No##preset-keep"))
-                confirming = null;
-        }
-
-        if (presets.Count > 0 && ImGui.BeginTable("preset-list", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
+            Ui.EmptyState(FontAwesomeIcon.Users, "No actor presets", "Make one with New preset. Presets spawn in GPose.");
+        else if (ImGui.BeginTable("preset-list", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
         {
             ImGui.TableSetupColumn("Preset", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
@@ -107,7 +90,7 @@ internal sealed class PresetPanel(Action closeOnEscape)
                 if (spawned != null)
                 {
                     ImGui.SameLine();
-                    Ui.Hint(spawned.Settled ? $"Spawned, object {spawned.Actor.ObjectIndex}" : "Being drawn");
+                    Ui.Hint(spawned.Settled ? "Spawned" : "Spawning…");
                 }
                 ImGui.TableNextColumn();
                 DrawButtons(session, roster, preset, spawned, inGPose);
@@ -115,27 +98,53 @@ internal sealed class PresetPanel(Action closeOnEscape)
             }
             ImGui.EndTable();
         }
+        DrawDelete(session, roster);
         DrawEditor(session, roster);
     }
 
-    /// <summary>A preset's buttons: Spawn, or Delete its actor while it is spawned; Edit; Delete, which asks first.</summary>
+    /// <summary>A preset's buttons: Spawn, or Despawn while it is spawned; Edit; Delete, which asks first.</summary>
     private void DrawButtons(PoseSession session, ActorRoster roster, PartnerPreset preset, SpawnView? spawned, bool inGPose)
     {
         if (spawned != null)
         {
             // Straight to the spawns: one still being drawn may not be in the actor list yet.
-            if (Ui.IconButton("despawn", FontAwesomeIcon.UserMinus, "Delete its actor. The preset stays."))
+            if (Ui.IconButton("despawn", FontAwesomeIcon.UserMinus, "Despawn. The preset stays."))
                 problem = session.Spawns.Delete(spawned.Actor.ObjectIndex);
         }
-        else if (Ui.IconButton("spawn", FontAwesomeIcon.UserPlus, inGPose ? "Spawn it, with the options beside New actor. It isn't picked or targeted." : ActorSpawns.NotInGPose,
+        else if (Ui.IconButton("spawn", FontAwesomeIcon.UserPlus, inGPose ? "Spawn, with the New actor options. It isn't picked or targeted." : ActorSpawns.NotInGPose,
                      inGPose))
             problem = roster.SpawnPreset(preset.Id).Problem;
         ImGui.SameLine();
-        if (Ui.IconButton("edit", FontAwesomeIcon.Pen, spawned != null ? "Edit it. Its actor keeps its look until it is spawned again." : "Edit it."))
+        if (Ui.IconButton("edit", FontAwesomeIcon.Pen, spawned != null ? "Edit. The spawned actor keeps its look until it's spawned again." : "Edit"))
             Edit(session.Presets, preset);
         ImGui.SameLine();
-        if (Ui.IconButton("delete", FontAwesomeIcon.Trash, spawned != null ? "Delete the preset and its actor, after a Yes." : "Delete the preset, after a Yes.", danger: true))
+        if (Ui.IconButton("delete", FontAwesomeIcon.Trash, spawned != null ? "Delete the preset and its actor" : "Delete the preset", danger: true))
+        {
             confirming = preset.Id;
+            openConfirm = true;
+        }
+    }
+
+    /// <summary>The Delete confirmation, opened at the panel's level (not in a row's ID scope); a preset gone meanwhile is dropped.</summary>
+    private void DrawDelete(PoseSession session, ActorRoster roster)
+    {
+        if (openConfirm)
+        {
+            openConfirm = false;
+            ImGui.OpenPopup(DeletePopup);
+        }
+        if (confirming is not { } id || session.Presets.Find(id) is not { } doomed)
+        {
+            confirming = null;
+            return;
+        }
+        var question = session.Spawns.PresetSpawn(id) != null ? $"Delete the preset {doomed.Name} and its actor?" : $"Delete the preset {doomed.Name}?";
+        if (UiHelpers.ConfirmPopup(DeletePopup, question, "Delete", closeOnEscape))
+        {
+            roster.DeletePreset(id);
+            confirming = null;
+            problem = null;
+        }
     }
 
     /// <summary>The tooltip: the preset's links, each marked when its plugin isn't loaded or it is gone from the plugin's list, then its actor's notes.</summary>
@@ -150,7 +159,7 @@ internal sealed class PresetPanel(Action closeOnEscape)
         if (spawned != null)
         {
             if (spawned.Collection != null)
-                lines.Add($"Penumbra collection now: {spawned.Collection}");
+                lines.Add($"Current collection: {spawned.Collection}");
             lines.AddRange(spawned.Notes);
         }
         return string.Join("\n", lines);
@@ -184,7 +193,7 @@ internal sealed class PresetPanel(Action closeOnEscape)
     {
         var (count, skipped, why) = roster.ImportFromInstantEdit();
         problem = why;
-        imported = why == null ? $"Imported {count}, skipped {skipped.Count}." : null;
+        imported = why == null ? skipped.Count > 0 ? $"Imported {count}, skipped {skipped.Count}." : $"Imported {count}." : null;
         skippedWhy = string.Join("\n", skipped);
     }
 
@@ -199,6 +208,7 @@ internal sealed class PresetPanel(Action closeOnEscape)
             problem = PartnerPresetStore.TestPreset;
             return;
         }
+        editNew = preset == null;
         editId = preset?.Id ?? Guid.NewGuid();
         editName = preset?.Name ?? string.Empty;
         editCollection = preset?.Collection;
@@ -228,14 +238,20 @@ internal sealed class PresetPanel(Action closeOnEscape)
         var scale = Theme.Current.Metrics.Scale;
         var labels = Math.Max(ImGui.CalcTextSize("Collection").X, Math.Max(ImGui.CalcTextSize("Design").X, ImGui.CalcTextSize("Profile").X)) + 8 * scale;
         var field = 220 * scale;
+        Ui.SectionHeader(editNew ? "New preset" : "Edit preset");
+        var left = ImGui.GetCursorPosX();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(Theme.Current.Palette.Muted, "Name");
+        ImGui.SameLine(left + labels);
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
-        ImGui.SetNextItemWidth(labels + field);
-        ImGui.InputTextWithHint("##preset-name", "First and last name", ref editName, MaxName);
-        Ui.Tooltip("A player's name: two words, each starting with a capital. Not your own character's name.");
+        ImGui.SetNextItemWidth(field);
+        ImGui.InputTextWithHint("##preset-name", "First Last", ref editName, MaxName);
+        Ui.Tooltip("A player-style name: two words, each capitalised. Not your own character's name.");
         Picker("Collection", "##preset-collection", "Search collections", "Penumbra", penumbra, collections, ref editCollection, ref collectionSearch, labels, field);
         Picker("Design", "##preset-design", "Search designs", "Glamourer", glamourer, designs, ref editDesign, ref designSearch, labels, field);
         Picker("Profile", "##preset-profile", "Search profiles", "Customize+", customizePlus, profiles, ref editProfile, ref profileSearch, labels, field);
+        ImGui.Spacing();
         if (Ui.PrimaryButton("Save##preset-save", FontAwesomeIcon.Save))
         {
             editError = roster.SavePreset(new PartnerPreset(editId, editName, editCollection, editDesign, editProfile));
@@ -246,7 +262,12 @@ internal sealed class PresetPanel(Action closeOnEscape)
         if (ImGui.Button("Cancel##preset-cancel"))
             ImGui.CloseCurrentPopup();
         if (editError != null)
-            Ui.HintWrapped(editError);
+        {
+            // Wrapped to the fields' width: the popup sizes itself to its widest line.
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + labels + field);
+            ImGui.TextColored(Theme.Current.Palette.Warning, editError);
+            ImGui.PopTextWrapPos();
+        }
         ImGui.EndPopup();
     }
 
@@ -287,6 +308,6 @@ internal sealed class PresetPanel(Action closeOnEscape)
         }
         ImGui.EndDisabled();
         if (!available)
-            Ui.Tooltip($"{plugin} isn't loaded, or its version isn't supported.");
+            Ui.Tooltip($"{plugin} isn't loaded, or this version isn't supported.");
     }
 }

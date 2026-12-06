@@ -53,12 +53,12 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         try
         {
             if (new FileInfo(path).Length > SceneRecords.MaximumBytes)
-                return new SceneRead(null, [], $"The scene can't be read: it is larger than {SceneRecords.MaximumBytes / (1024 * 1024)} MB.");
+                return new SceneRead(null, [], $"Couldn't read the scene: it's larger than {SceneRecords.MaximumBytes / (1024 * 1024)} MB.");
             return SceneRecords.Read(File.ReadAllBytes(path));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return new SceneRead(null, [], $"The scene can't be opened: {e.Message}");
+            return new SceneRead(null, [], $"Couldn't open the scene: {e.Message}");
         }
     }
 
@@ -67,15 +67,15 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     /// <summary>A tracked actor went: its watches are forgotten without unwatching, so the next actor at its index starts afresh.</summary>
     public void ActorRemoved(int objectIndex) => watched.RemoveWhere(key => key.ObjectIndex == objectIndex);
 
-    private void OnTerritoryChanged(uint territory) => framework.RunOnFrameworkThread(() => Loader.Stop($"the zone changed to {territory}"));
+    private void OnTerritoryChanged(uint territory) => framework.RunOnFrameworkThread(() => Loader.Stop("you changed zone"));
 
-    private void OnLogout(int type, int code) => framework.RunOnFrameworkThread(() => Loader.Stop("logout"));
+    private void OnLogout(int type, int code) => framework.RunOnFrameworkThread(() => Loader.Stop("you logged out"));
 
     public void Dispose()
     {
         clientState.TerritoryChanged -= OnTerritoryChanged;
         clientState.Logout -= OnLogout;
-        Loader.Stop("the plugin unloads");
+        Loader.Stop("the plugin was unloaded");
         StopWatching();
     }
 
@@ -138,7 +138,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         if (actor.ObjectIndex != GPoseIndices.First && Ours(actor) is { } refused)
             return refused;
         if (!Tracked(actor))
-            return "it isn't tracked any more";
+            return "the actor is gone";
         return session.Charas.Apply(actor.ObjectIndex, look, NpcParts.All, redraw).Problem;
     }
 
@@ -156,7 +156,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     public (bool Retry, string? Problem) ApplyPose(ActorId id, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null)
     {
         if (Actor(id) is not { } actor)
-            return (false, "it isn't tracked any more");
+            return (false, "the actor is gone");
         // A drag or a group that doesn't yield finishes first; an import's preview yields to this, as to any tool.
         if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false })
             return (true, null);
@@ -185,7 +185,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
             }
         string? problem = null;
         if (model is { } value && !session.Models.Set(actor, value))
-            problem = "its model transform was refused (a scale near zero or not a number, or its model changed)";
+            problem = "its model transform was refused: invalid scale, or its model changed";
         // The saved face already holds the sliders' deltas: the weights, each bone's included, come back with it in the same step. None saved:
         // the face bones the pose writes hold no weight after, as any import's.
         if (plan != null && ExpressionSliders.ImportWrites(plan, actor.Body.Model) is { Count: > 0 } written)
@@ -201,7 +201,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public string? SetHidden(ActorId actor, bool hidden) =>
         actor.ObjectIndex != GPoseIndices.First && Ours(actor) is { } refused ? refused
-        : !Tracked(actor) ? "it isn't tracked any more"
+        : !Tracked(actor) ? "the actor is gone"
         : session.Actions.SetVisible(actor.ObjectIndex, !hidden);
 
     public void StopWatching()
@@ -226,7 +226,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     }
 
     public string? Attach(BoneLinkTarget target, ActorId actor, BoneLinkRecord link) =>
-        !Tracked(actor) ? "it isn't tracked any more" : session.BoneLinks.Restore(target, actor, link.Bone, link.Offset, link.Turn);
+        !Tracked(actor) ? "the actor is gone" : session.BoneLinks.Restore(target, actor, link.Bone, link.Offset, link.Turn);
 
     public (int? Camera, string? Problem) AddCamera(CameraRecord camera, ActorId? orbit, ActorId? track)
     {
@@ -253,8 +253,8 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     /// <summary>Why the actor isn't Instant Pose's own spawn, still at its index with its address; null when it is.</summary>
     private string? Ours(ActorId actor) =>
         !GPoseIndices.InRange(actor.ObjectIndex) || !session.Spawns.Views.Any(view => view.Actor.ObjectIndex == actor.ObjectIndex && view.Actor.Address == actor.Address)
-            ? $"object {actor.ObjectIndex} isn't a spawn of Instant Pose's"
-            : !Tracked(actor) ? "it isn't tracked any more" : null;
+            ? "it isn't a spawned actor"
+            : !Tracked(actor) ? "the actor is gone" : null;
 
     private ActorPose? Actor(ActorId id) => Tracked(id) ? session.Tracker.Find(id.ObjectIndex) : null;
 
@@ -308,13 +308,13 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         public bool Done => reading.IsCompleted;
 
         public string? Problem => !reading.IsCompleted ? null
-            : !reading.IsCompletedSuccessfully ? $"the read failed: {reading.Exception?.InnerException?.Message}"
-            : reading.Result.Load == null ? reading.Result.Problem ?? "it can't be read" : null;
+            : !reading.IsCompletedSuccessfully ? $"couldn't read it: {reading.Exception?.InnerException?.Message}"
+            : reading.Result.Load == null ? reading.Result.Problem ?? "couldn't read it" : null;
 
         public (bool Applied, string? Problem) Apply(ActorId spawn)
         {
             if (!reading.IsCompletedSuccessfully || reading.Result.Load is not { } load)
-                return (false, Problem ?? "it isn't read yet");
+                return (false, Problem ?? "it's still being read");
             lock (gate)
             {
                 if (dropped || taken)

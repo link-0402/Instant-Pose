@@ -15,7 +15,7 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
     public int Index => Id.ObjectIndex;
 
     /// <summary>Why the actor can't be shown, hidden or moved yet, or null: a spawn of ours still being drawn, or no draw object.</summary>
-    public string? NotReady => Spawn is { Settled: false } ? "Still being drawn." : Visible == null ? "The actor isn't drawn." : null;
+    public string? NotReady => Spawn is { Settled: false } ? "Still spawning." : Visible == null ? "The actor isn't drawn right now." : null;
 }
 
 /// <summary>
@@ -205,7 +205,7 @@ internal sealed class ActorRoster : IDisposable
         if (Find(objectIndex, ActorAction.MoveToCamera, out _) is { } problem)
             return problem;
         if (GameCamera.Read() is not { } camera || GameCamera.Position(camera.View) is not { } eye)
-            return "The camera can't be read.";
+            return "Couldn't read the camera.";
         return editor.ModelMove(objectIndex, now => now with { Position = ActorRules.UnderCamera(now.Position, eye) }, "Move to camera");
     }
 
@@ -247,7 +247,7 @@ internal sealed class ActorRoster : IDisposable
 
     /// <summary>Spawns the preset with the New actor's options. The spawn isn't picked and doesn't become the GPose target.</summary>
     public (SpawnView? Spawned, string? Problem) SpawnPreset(Guid id) =>
-        session.Presets.Find(id) is { } preset ? session.Spawns.SpawnPreset(preset, ReserveCompanion, CopyPosition) : (null, "There is no such preset.");
+        session.Presets.Find(id) is { } preset ? session.Spawns.SpawnPreset(preset, ReserveCompanion, CopyPosition) : (null, "That preset is gone.");
 
     /// <summary>
     /// Keeps the preset (a new one or an edit of one by its id), saved with <paramref name="persist"/>, else in the Bridge tool's unsaved copy.
@@ -273,7 +273,7 @@ internal sealed class ActorRoster : IDisposable
     public (int Imported, IReadOnlyList<string> Skipped, string? Problem) ImportFromInstantEdit() =>
         session.Presets.InstantEditPath is { } file
             ? session.Presets.Import(file, session.Spawner.PlayerName)
-            : (0, [], "Instant Pose has no config folder to find Instant Edit's beside.");
+            : (0, [], "Couldn't find Instant Edit's settings folder.");
 
     /// <summary>Clones every picked actor with the New actor's options: how many, and the first problem.</summary>
     public (int Done, string? Problem) ClonePicked()
@@ -313,7 +313,7 @@ internal sealed class ActorRoster : IDisposable
         session.Picks.Click(row.Id, ctrl, shift, [.. shown.Select(other => other.Id)]);
         if (ctrl || shift)
             return null;
-        return editor.PickActor(row.Index) ? null : "Finish the edit under way first.";
+        return editor.PickActor(row.Index) ? null : "Finish the current edit first.";
     }
 
     /// <summary>Each framework tick, after the session's: the GPose target and the posed actor kept together as the two settings say.</summary>
@@ -367,7 +367,7 @@ internal sealed class ActorRoster : IDisposable
     {
         row = Row(objectIndex);
         if (row == null)
-            return $"Object {objectIndex} isn't a tracked actor.";
+            return "The actor is gone.";
         return Refusal(row, action);
     }
 

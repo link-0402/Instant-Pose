@@ -17,8 +17,8 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class ExportDetailsWindow : ToolWindow
 {
-    private const string ExportTitle = "Save the pose with details###instantpose-export-details";
-    private const string EditTitle = "Edit the pose's details###instantpose-export-details";
+    private const string ExportTitle = "Save pose with details###instantpose-export-details";
+    private const string EditTitle = "Edit pose details###instantpose-export-details";
 
     private readonly ITextureProvider textures;
     private readonly FileDialogManager dialogs = new();
@@ -109,23 +109,23 @@ internal sealed class ExportDetailsWindow : ToolWindow
             import.KeepWatching();
         else
         {
-            Ui.EmptyState(FontAwesomeIcon.Child, "The posing core hasn't started.");
+            Ui.EmptyState(FontAwesomeIcon.Child, "Loading…");
             return;
         }
         if (editing != null)
-            Ui.Hint(Path.GetFileName(editing));
+            Ui.SectionHeader(Path.GetFileName(editing));
         Ui.Label("Author");
         ImGui.InputText("##author", ref author, 128);
         Ui.Label("Version");
         ImGui.InputText("##version", ref version, 64);
-        Ui.Label("Tags", "Separated by commas.");
-        ImGui.InputText("##tags", ref tags, 512);
+        Ui.Label("Tags");
+        ImGui.InputTextWithHint("##tags", "Separated by commas", ref tags, 512);
         Ui.Label("Description");
         ImGui.InputTextMultiline("##description", ref description, 4096, new Vector2(-1, 80 * Theme.Current.Metrics.Scale));
 
-        Ui.Label("Picture", $"A PNG or JPEG of up to {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB, saved in the file as Brio saves one.");
-        if (ImGui.Button(image == null ? "Add a picture" : "Replace the picture"))
-            dialogs.OpenFileDialog("Pick a picture", "Pictures{.png,.jpg,.jpeg}", (ok, paths) =>
+        Ui.Label("Thumbnail", $"A PNG or JPEG up to {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB, saved in the pose file.");
+        if (ImGui.Button(image == null ? "Add…##details-thumbnail" : "Replace…##details-thumbnail"))
+            dialogs.OpenFileDialog("Choose a thumbnail", "Images{.png,.jpg,.jpeg}", (ok, paths) =>
             {
                 if (ok && paths.Count > 0)
                     Pick(paths[0]);
@@ -133,16 +133,21 @@ internal sealed class ExportDetailsWindow : ToolWindow
         if (image != null)
         {
             ImGui.SameLine();
-            if (ImGui.Button("Remove the picture"))
+            if (ImGui.Button("Remove##details-thumbnail-remove"))
                 (image, imagePath) = (null, null);
+            if (imagePath == null)
+            {
+                ImGui.SameLine();
+                Ui.Hint("The file's current one.");
+            }
         }
         if (imagePath != null && textures.GetFromFile(imagePath).GetWrapOrEmpty() is { Width: > 0 } wrap)
         {
+            // Under the buttons, in the value column.
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Theme.Current.Metrics.PropertyGutter);
             var width = Math.Min(ImGui.GetContentRegionAvail().X, 240 * Theme.Current.Metrics.Scale);
             ImGui.Image(wrap.Handle, new Vector2(width, width * wrap.Height / wrap.Width));
         }
-        else if (image != null && imagePath == null)
-            Ui.Hint("The file's own picture stays.");
 
         ImGui.Spacing();
         var metadata = new PoseMetadata(author, version, description, PoseFiles.SplitTags(tags), image);
@@ -150,7 +155,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
         {
             if (Ui.PrimaryButton("Save details", FontAwesomeIcon.Save, writing == null))
                 Write(path, metadata);
-            Ui.Tooltip("Saves these details into the file; its pose stays as it is.");
+            Ui.Tooltip("The pose itself doesn't change.");
             if (writing != null)
             {
                 ImGui.SameLine();
@@ -161,7 +166,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
         {
             var import = Import!;
             var previewing = import.Previewing || import.Pending;
-            if (Ui.PrimaryButton("Save", FontAwesomeIcon.Save, !previewing))
+            if (Ui.PrimaryButton("Save…", FontAwesomeIcon.Save, !previewing))
                 dialogs.SaveFileDialog("Save the pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
                 {
                     if (!ok)
@@ -170,7 +175,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
                     if (problem == null)
                         IsOpen = false;
                 }, import.Folder, false);
-            Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Saves the actor's pose as it shows now, with these details.");
+            Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Save the actor's current pose with these details.");
         }
         if (problem != null)
             Ui.Banner("details-error", Severity.Error, problem);
@@ -192,13 +197,13 @@ internal sealed class ExportDetailsWindow : ToolWindow
             }
             else
             {
-                problem = $"The pose couldn't be read: {read.Exception?.InnerException?.Message}";
+                problem = $"Couldn't read the pose: {read.Exception?.InnerException?.Message}";
                 unreadable = true;
             }
         }
         if (reading != null)
         {
-            Ui.Hint("Reading the pose...");
+            Ui.Hint("Reading the pose…");
             return false;
         }
         if (unreadable)
@@ -226,7 +231,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
                 IsOpen = false;
             return null;
         }
-        problem = $"The details of {Path.GetFileName(written.Path)} weren't saved: {written.Task.Exception?.InnerException?.Message}";
+        problem = $"Couldn't save the details of {Path.GetFileName(written.Path)}: {written.Task.Exception?.InnerException?.Message}";
         IsOpen = true;
         return problem;
     }
@@ -250,7 +255,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
         {
             if (new FileInfo(path).Length > PoseFiles.MaximumImageBytes)
             {
-                problem = $"The picture is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
+                problem = $"The image is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
                 return;
             }
             var bytes = File.ReadAllBytes(path);
@@ -260,7 +265,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            problem = $"The picture couldn't be read: {e.Message}";
+            problem = $"Couldn't read the image: {e.Message}";
         }
     }
 }

@@ -17,7 +17,7 @@ namespace InstantPose.Windows;
 /// itself left out at save. The options are remembered (<see cref="SceneLoadChoices"/>); a remembered "Where saved" stays remembered but loads
 /// "Here" where it isn't allowed. While a load runs: its stage, frames and cap, with Cancel; after it, the loader's report until closed.
 /// A load started from a file makes it the scene Save writes over (<see cref="SceneTarget"/>, P8.5). With the plugin links on, each spawn's
-/// MCDF is listed as found beside the scene, missing or of another size, with Pick file... and Ignore for one not found (P9.4, p9-map row 171,
+/// MCDF is listed as found beside the scene, missing or of another size, with Choose… and Skip for one not found (P9.4, p9-map row 171,
 /// after Ktisis's <c>SceneMCDFModal</c> but before the load rather than mid-load); the picks go to the loader. Framework thread only, but for
 /// the file read, which runs on a task.
 /// </summary>
@@ -95,8 +95,8 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
     /// <summary>Why a scene file can't be picked now, or null.</summary>
     public string? Refusal =>
         !session.GPose.IsGPosing ? "Enter GPose to load a scene."
-        : Loader.Running ? "A scene is loading: cancel it or wait for it."
-        : reading != null ? "A scene file is being read."
+        : Loader.Running ? "A scene is loading. Wait for it or cancel it."
+        : reading != null ? "Still reading a scene file."
         : null;
 
     /// <summary>Once a tick: the file read taken once done, the map line made again when the territory changed; the options dropped when GPose ends.</summary>
@@ -105,7 +105,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         if (reading is { IsCompleted: true } done)
         {
             reading = null;
-            var read = done.IsCompletedSuccessfully ? done.Result : new SceneRead(null, [], $"The scene can't be read: {done.Exception?.InnerException?.Message}");
+            var read = done.IsCompletedSuccessfully ? done.Result : new SceneRead(null, [], $"Couldn't read the scene: {done.Exception?.InnerException?.Message}");
             Problem = read.Problem;
             if (read.Scene is { } scene)
             {
@@ -140,7 +140,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
     public bool DrawButton(FileDialogManager dialogs)
     {
         var refusal = Refusal;
-        if (!Ui.IconButton("scene-load", FontAwesomeIcon.FolderOpen, refusal ?? "Load a scene file, then choose its parts and where it goes.", refusal == null))
+        if (!Ui.IconButton("scene-load", FontAwesomeIcon.FolderOpen, refusal ?? "Load a scene file", refusal == null))
             return false;
         dialogs.OpenFileDialog("Load a scene", $"Scene files{{{SceneRecords.Extension}}}", (ok, paths) =>
         {
@@ -185,7 +185,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         {
             Ui.Spinner();
             ImGui.SameLine();
-            Ui.Hint($"Reading {Path.GetFileName(readingPath)}...");
+            Ui.Hint($"Reading {Path.GetFileName(readingPath)}…");
         }
         if (Loader.Running)
             DrawProgress();
@@ -201,65 +201,76 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
     {
         var scene = open.Scene;
         var spawns = scene.Actors.Count(actor => !actor.You);
-        Ui.HintWrapped($"{open.Name}, saved {scene.Saved.ToLocalTime():g}: {(scene.Actors.Any(actor => actor.You) ? "you, " : "")}{Count(spawns, "spawn")}, " +
+        Ui.SectionHeader("Load scene", open.Name);
+        Ui.HintWrapped($"Saved {scene.Saved.ToLocalTime():g}. Holds {(scene.Actors.Any(actor => actor.You) ? "your character, " : "")}{Count(spawns, "spawned actor")}, " +
                        $"{Count(scene.Props.Count, "prop")}, {Count(scene.Lights.Count, "light")}, {Count(scene.Cameras.Count, "camera")}" +
-                       $"{(scene.Environment != null ? ", the environment" : "")}.");
+                       $"{(scene.Environment != null ? " and the world settings" : "")}.");
         var remembered = Remembered;
 
-        Ui.Label("Load", "The parts of the scene to load; remembered for the next load.");
+        ImGui.Spacing();
+        Ui.SectionHeader("Parts", "remembered for next time");
         var parts = remembered.Parts;
-        for (var i = 0; i < SceneLoadChoices.Each.Length; i++)
+        // Three columns, so the boxes line up however long each name is.
+        if (ImGui.BeginTable("scene-parts", 3))
         {
-            var part = SceneLoadChoices.Each[i];
-            if (i % 3 != 0)
-                ImGui.SameLine();
-            var on = (parts & part) != 0;
-            if (ImGui.Checkbox($"{SceneLoadChoices.Name(part)}##scene-part-{part}", ref on))
-                parts = on ? parts | part : parts & ~part;
-            Ui.Tooltip(SceneLoadChoices.Help(part));
+            foreach (var part in SceneLoadChoices.Each)
+            {
+                ImGui.TableNextColumn();
+                var on = (parts & part) != 0;
+                if (ImGui.Checkbox($"{SceneLoadChoices.Name(part)}##scene-part-{part}", ref on))
+                    parts = on ? parts | part : parts & ~part;
+                Ui.Tooltip(SceneLoadChoices.Help(part));
+            }
+            ImGui.EndTable();
         }
 
-        Ui.Label("What is there", "Keep adds the scene to what is there. Replace first deletes what Instant Pose made, and nothing else.");
+        ImGui.Spacing();
+        Ui.SectionHeader("What's here now");
         var replace = remembered.Replace;
-        if (ImGui.RadioButton("Keep##scene-keep", !replace))
+        if (ImGui.RadioButton("Keep it##scene-keep", !replace))
             replace = false;
+        Ui.Tooltip("Add the scene to what's already here.");
         ImGui.SameLine();
-        if (ImGui.RadioButton("Replace##scene-replace", replace))
+        if (ImGui.RadioButton("Replace it##scene-replace", replace))
             replace = true;
-        // Each spawn by the name the lists show (Hide player names applied).
-        var doomed = SceneLoadChoices.ReplaceList(session.Spawns.Views.Select(view =>
-                session.Tracker.Find(view.Actor.ObjectIndex) is { } actor && actor.Address == view.Actor.Address
-                    ? session.ShownName(actor)
-                    : session.Names.Get(new ActorId(view.Actor.ObjectIndex, view.Actor.Address)) ?? view.Name),
-            session.Props.Views.Select(view => view.Label), session.Lights.Views.Select(view => view.Label), session.Cameras.Cameras);
-        if (doomed.Count == 0)
-            Ui.HintWrapped("Replace would delete nothing: Instant Pose has made no spawn, prop, light or camera.");
-        else
+        Ui.Tooltip("Delete what you added first. Your character, the default camera, camera lights and other plugins' actors stay.");
+        if (replace)
         {
-            Ui.HintWrapped("Replace would delete (never your GPose character, the default camera, the camera lights or other plugins' actors):");
-            foreach (var line in doomed)
-                Ui.HintWrapped($"- {line}");
+            // Each spawn by the name the lists show (Hide player names applied).
+            var doomed = SceneLoadChoices.ReplaceList(session.Spawns.Views.Select(view =>
+                    session.Tracker.Find(view.Actor.ObjectIndex) is { } actor && actor.Address == view.Actor.Address
+                        ? session.ShownName(actor)
+                        : session.Names.Get(new ActorId(view.Actor.ObjectIndex, view.Actor.Address)) ?? view.Name),
+                session.Props.Views.Select(view => view.Label), session.Lights.Views.Select(view => view.Label), session.Cameras.Cameras);
+            if (doomed.Count == 0)
+                Ui.Hint("Nothing to delete: no spawned actors, props, lights or cameras.");
+            else
+            {
+                Ui.Hint("Deletes:");
+                foreach (var line in doomed)
+                    Ui.HintWrapped($"- {line}");
+            }
         }
 
-        Ui.Label("Place", "Here places the scene by your GPose character now, turned with it. Where saved puts it back where it was, only in the territory it was saved in.");
+        ImGui.Spacing();
+        Ui.SectionHeader("Position");
         var map = open.Map;
         Ui.StatusDot("Saved in", map.Same ? Theme.Current.Palette.Success : Theme.Current.Palette.Warning, map.Saved);
-        Ui.StatusDot("You are in", map.Same ? Theme.Current.Palette.Success : Theme.Current.Palette.Warning, map.Now);
+        Ui.StatusDot("You're in", map.Same ? Theme.Current.Palette.Success : Theme.Current.Palette.Warning, map.Now);
         var whereSaved = remembered.WhereSaved;
         var shown = SceneLoadChoices.Effective(remembered, map.Same).WhereSaved;
-        if (ImGui.RadioButton("Here##scene-here", !shown))
+        if (ImGui.RadioButton("Around you##scene-here", !shown))
             whereSaved = false;
+        Ui.Tooltip("Place the scene around your character, turned to face your way.");
         ImGui.SameLine();
         using (Ui.Disabled(!map.Same))
         {
             if (ImGui.RadioButton("Where saved##scene-where-saved", shown))
                 whereSaved = true;
         }
+        Ui.Tooltip(map.WhereSavedRefusal ?? "Put everything back where it was saved. Only in the zone it was saved in.");
         if (map.WhereSavedRefusal is { } why)
-        {
-            Ui.Tooltip(why);
             Ui.HintWrapped(why);
-        }
 
         Remembered = new SceneLoadOptions(parts, replace, whereSaved);
 
@@ -267,13 +278,12 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         if ((parts & (SceneParts.Actors | SceneParts.Links)) == (SceneParts.Actors | SceneParts.Links) && open.Mcdf.Checks.Count > 0)
             DrawMcdfs(open, dialogs);
 
-        if (open.Read.LeftOut.Count > 0)
-        {
-            Ui.Hint("Left out when the scene was saved:");
+        // What the file itself left out at save: worth a look, rarely long, folded.
+        if (open.Read.LeftOut.Count > 0 && ImGui.CollapsingHeader($"Not in the file ({open.Read.LeftOut.Count})###scene-file-left-out"))
             foreach (var item in open.Read.LeftOut)
                 Ui.HintWrapped($"- {item}");
-        }
 
+        ImGui.Spacing();
         var options = SceneLoadChoices.Effective(Remembered, map.Same);
         if (Ui.PrimaryButton("Load", FontAwesomeIcon.FileImport, options.Parts != SceneParts.None))
         {
@@ -286,7 +296,8 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
                 target.Set(open.FullPath);
             }
         }
-        Ui.Tooltip(options.Parts == SceneParts.None ? "Tick at least one part." : "Loads the scene with the options above. A load can be cancelled; what is done by then stays.");
+        if (options.Parts == SceneParts.None)
+            Ui.Tooltip("Tick at least one part.");
         ImGui.SameLine();
         if (ImGui.Button("Cancel##scene-load-cancel"))
         {
@@ -296,14 +307,15 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
     }
 
     /// <summary>
-    /// Each spawn's MCDF: found, missing or another size beside the scene, picked or ignored. One not found gets Pick file... (the MCDF filter,
-    /// from the folder last picked from, else the last MCDF read's, else the scene's) and Ignore; a choice can be taken back. A cancelled
+    /// Each spawn's MCDF: found, missing or another size beside the scene, picked or ignored. One not found gets Choose… (the MCDF filter,
+    /// from the folder last picked from, else the last MCDF read's, else the scene's) and Skip; Reset takes a choice back. A cancelled
     /// dialog changes nothing: the spawn then takes its .chara look, as without a pick.
     /// </summary>
     private void DrawMcdfs(Pending open, FileDialogManager dialogs)
     {
-        Ui.Label("MCDF files", "Each spawn's MCDF file is looked for beside the scene file by its name and size. Pick the file for one that isn't there, "
-                               + "or ignore it: the spawn then takes its .chara look.");
+        ImGui.Spacing();
+        Ui.SectionHeader("MCDF files");
+        Ui.HintWrapped("Looked for beside the scene file. An actor without one gets its .chara look.");
         var palette = Theme.Current.Palette;
         var choices = open.Mcdf;
         foreach (var (actor, check) in choices.Checks)
@@ -312,11 +324,11 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             // The value kept short, so the buttons beside it stay in view; the whole reason in the tooltip.
             var (colour, value, tooltip) = check.Status switch
             {
-                SceneMcdfStatus.Found => (palette.Success, $"{mcdf.Name}, found", "Found beside the scene file with the size the scene saved."),
-                SceneMcdfStatus.Picked => (check.Note == null ? palette.Success : palette.Warning, $"{Path.GetFileName(check.Path)}, picked",
+                SceneMcdfStatus.Found => (palette.Success, $"{mcdf.Name}, found", "Found beside the scene file, the size it was saved with."),
+                SceneMcdfStatus.Picked => (check.Note == null ? palette.Success : palette.Warning, $"{Path.GetFileName(check.Path)}, chosen",
                     $"{check.Path}{(check.Note != null ? $"\n{check.Note}." : "")}"),
-                SceneMcdfStatus.Ignored => (palette.Muted, $"{mcdf.Name}, ignored", $"{check.Problem}: its .chara look is used."),
-                SceneMcdfStatus.WrongSize => (palette.Warning, $"{mcdf.Name}, another size", $"{check.Problem}."),
+                SceneMcdfStatus.Ignored => (palette.Muted, $"{mcdf.Name}, skipped", $"{check.Problem}. The actor gets its .chara look."),
+                SceneMcdfStatus.WrongSize => (palette.Warning, $"{mcdf.Name}, wrong size", $"{check.Problem}."),
                 _ => (palette.Warning, $"{mcdf.Name}, missing", $"{check.Problem}."),
             };
             Ui.StatusDot(actor.Name, colour, value, tooltip);
@@ -324,26 +336,26 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             if (check.Status is SceneMcdfStatus.Missing or SceneMcdfStatus.WrongSize)
             {
                 ImGui.SameLine();
-                if (ImGui.Button($"Pick file...##scene-mcdf-pick-{id}"))
-                    dialogs.OpenFileDialog($"Pick the MCDF file for {actor.Name} ({mcdf.Name})", McdfFilter, (ok, paths) =>
+                if (ImGui.Button($"Choose…##scene-mcdf-pick-{id}"))
+                    dialogs.OpenFileDialog($"Choose the MCDF file for {actor.Name} ({mcdf.Name})", McdfFilter, (ok, paths) =>
                     {
                         if (!ok || paths.Count == 0)
                             return;
                         pickFolder = Path.GetDirectoryName(paths[0]);
                         choices.Set(id, paths[0]);
                     }, 1, pickFolder ?? mcdfFolder() ?? open.Folder, false);
-                Ui.Tooltip($"Pick the file to read for {actor.Name} instead of {mcdf.Name} beside the scene; its name and size don't have to match.");
+                Ui.Tooltip("Choose the file to use instead. Its name and size don't have to match.");
                 ImGui.SameLine();
-                if (ImGui.Button($"Ignore##scene-mcdf-ignore-{id}"))
+                if (ImGui.Button($"Skip##scene-mcdf-ignore-{id}"))
                     choices.Set(id, SceneLoads.Ignore);
-                Ui.Tooltip("Load without it: the spawn takes its .chara look.");
+                Ui.Tooltip("Load without it. The actor gets its .chara look.");
             }
             else if (check.Status is SceneMcdfStatus.Picked or SceneMcdfStatus.Ignored)
             {
                 ImGui.SameLine();
-                if (ImGui.Button($"Undo##scene-mcdf-undo-{id}"))
+                if (ImGui.Button($"Reset##scene-mcdf-undo-{id}"))
                     choices.Set(id, null);
-                Ui.Tooltip("Takes the choice back: the file is looked for beside the scene again.");
+                Ui.Tooltip("Look for the file beside the scene again.");
             }
         }
     }
@@ -357,9 +369,9 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         Ui.HintWrapped($"Loading the scene. {SceneLoadChoices.Progress(stage, frames)}");
         if (SceneLoadChoices.Cap(stage) is { } cap)
             ImGui.ProgressBar(Math.Clamp(frames / (float)cap, 0, 1), new Vector2(-1, 0), $"{frames} / {cap} frames");
-        if (ImGui.Button("Cancel the load##scene-load-stop"))
+        if (ImGui.Button("Cancel##scene-load-stop"))
             Loader.Cancel();
-        Ui.Tooltip("Stops the load: what is done stays, the rest is listed.");
+        Ui.Tooltip("Stop here. What's loaded so far stays.");
     }
 
     private void DrawReport()
@@ -368,10 +380,10 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         switch (report.Stage)
         {
             case SceneLoadStage.Done:
-                Ui.Banner("scene-load-done", Severity.Success, "The scene is loaded.");
+                Ui.Banner("scene-load-done", Severity.Success, "Scene loaded.");
                 break;
             case SceneLoadStage.Cancelled:
-                Ui.Banner("scene-load-cancelled", Severity.Info, "The load was cancelled: what was done stays.");
+                Ui.Banner("scene-load-cancelled", Severity.Info, "Load cancelled. What was loaded stays.");
                 break;
             case SceneLoadStage.Stopped:
                 Ui.Banner("scene-load-stopped", Severity.Error, report.Problem ?? "The load stopped.");
@@ -381,20 +393,20 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         }
         if (report.Warning is { } warning)
             Ui.Banner("scene-load-warning", Severity.Warning, warning);
-        if (report.Done.Count > 0)
-        {
-            Ui.Hint("Done:");
-            foreach (var item in report.Done)
-                Ui.HintWrapped($"- {item}");
-        }
+        // What wasn't loaded stays in view; what was, and the stages, fold away.
         if (report.LeftOut.Count > 0)
         {
-            Ui.Hint("Left out:");
+            Ui.Hint("Not loaded:");
             foreach (var item in report.LeftOut)
                 Ui.HintWrapped($"- {item}");
         }
-        if (report.Stages.Count > 0)
-            Ui.HintWrapped($"Stages: {string.Join(", ", report.Stages.Select(stage => $"{stage.Stage} {stage.Frames} frames"))}.");
+        if ((report.Done.Count > 0 || report.Stages.Count > 0) && ImGui.CollapsingHeader($"Loaded ({report.Done.Count})###scene-load-done-list"))
+        {
+            foreach (var item in report.Done)
+                Ui.HintWrapped($"- {item}");
+            if (report.Stages.Count > 0)
+                Ui.HintWrapped($"Stages: {string.Join(", ", report.Stages.Select(stage => $"{stage.Stage} {stage.Frames} frames"))}.");
+        }
         if (ImGui.Button("Close##scene-load-report"))
             reporting = false;
     }

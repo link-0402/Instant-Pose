@@ -14,7 +14,7 @@ internal sealed record SceneRow(SceneItem Item, string Label, bool? Hidden);
 /// </summary>
 internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
 {
-    public const string Gone = "It isn't there any more.";
+    public const string Gone = "It's gone.";
 
     /// <summary>Your GPose character and our spawns in the actor list's order, then the props, lights and cameras in theirs.</summary>
     public List<SceneRow> Rows()
@@ -46,7 +46,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
     {
         SceneItemKind.Prop => session.Props.SetHidden(item.Id, hidden),
         SceneItemKind.Light => session.Lights.SetVisible(item.Id, !hidden),
-        SceneItemKind.Camera => "A camera draws nothing to hide.",
+        SceneItemKind.Camera => "Cameras can't be hidden.",
         _ => Actor(item) ?? roster.SetVisible(item.Id, !hidden),
     };
 
@@ -54,7 +54,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
     public string? Delete(SceneItem item)
     {
         if (!item.Deletable)
-            return item.Kind == SceneItemKind.You ? "Your GPose character is never deleted." : "The default camera is never deleted.";
+            return item.Kind == SceneItemKind.You ? "Your character can't be deleted." : "The default camera can't be deleted.";
         return item.Kind switch
         {
             SceneItemKind.Prop => session.Props.Delete(item.Id),
@@ -95,7 +95,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         SceneItemKind.Prop => session.Props.Find(item.Id)?.Label ?? $"Prop {item.Id}",
         SceneItemKind.Light => session.Lights.Find(item.Id)?.Label ?? $"Light {item.Id}",
         SceneItemKind.Camera => session.Cameras.Find(item.Id)?.Name ?? $"Camera {item.Id}",
-        _ => roster.Row(item.Id)?.Shown ?? $"Object {item.Id}",
+        _ => roster.Row(item.Id)?.Shown ?? $"Actor {item.Id}",
     };
 
     /// <summary>Why the actor isn't the one at its index and address any more, or null.</summary>

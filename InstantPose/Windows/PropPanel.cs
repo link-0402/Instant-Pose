@@ -12,9 +12,10 @@ namespace InstantPose.Windows;
 /// catalog and world object widget (<c>UI/Windows/CatalogWindow.cs</c>, <c>UI/Widgets/WorldObjects/WorldObjectWidget.cs</c>, GPL-3.0). The
 /// Scene window's Props group (U2) lists them (hide, duplicate, delete, Delete all) and its + opens the catalog: a search over the weapons and
 /// tools of the Item sheet and Anamnesis's prop list (a list clipper; the list is large), the favourites and the props placed last (kept in the
-/// configuration), and model ids typed by hand. The main window draws the picked prop's place, turn (degrees) and scale as value fields (no undo
-/// step: not a pose edit, as in Brio), with Move to you, Move to camera and its two stains from the Stain sheet. Props go when GPose ends.
-/// A prop can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it, its own scale kept.
+/// configuration, each a folded section), and model ids typed by hand (folded too). The main window draws the picked prop's position, rotation
+/// (degrees) and scale as value fields (no undo step: not a pose edit, as in Brio), the scale's uniform toggle at its row's end, Move to you and
+/// Move to camera, the bone link, then its two dyes from the Stain sheet. Props go when GPose ends.
+/// A prop can be attached to the posed actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it, its own scale kept.
 /// </summary>
 internal sealed class PropPanel(Configuration config, Action save, Action closeOnEscape)
 {
@@ -83,7 +84,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     {
         if (!session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.Cube, "Not in GPose", "Enter GPose to place props. They go when GPose ends.");
+            Ui.EmptyState(FontAwesomeIcon.Cube, "Not in GPose", "Enter GPose to place props. They're removed when you leave.");
             return;
         }
         if (session.PropSheets.Problem is { } sheets)
@@ -93,7 +94,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         if (session.Props.Views.FirstOrDefault(view => view.Id == picked) is { } prop)
             DrawEditor(session, prop, editor);
         else
-            Ui.EmptyState(FontAwesomeIcon.Cube, "No prop picked", "Pick a prop in the Scene window, or add one with the + on Props.");
+            Ui.EmptyState(FontAwesomeIcon.Cube, "No prop picked", "Pick a prop in the Scene window, or add one with + on Props.");
     }
 
     /// <summary>Opens the catalog popup (Add prop), drawn by <see cref="DrawCatalog"/> in the same window and ID scope.</summary>
@@ -104,11 +105,11 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         ImGui.OpenPopup(CatalogPopup);
     }
 
-    /// <summary>The picked prop's fields, placement buttons, bone link and stains.</summary>
+    /// <summary>The picked prop's transform with Move to you and Move to camera, its bone link, then its two dyes.</summary>
     private void DrawEditor(PoseSession session, PropView prop, PoseEditor? editor)
     {
-        ImGui.Spacing();
-        Ui.SectionHeader(prop.Label, $"Model {prop.Model}");
+        Ui.Hint($"Model {prop.Model}");
+        Ui.SectionHeader("Transform");
         if (!fieldsHeld || fieldsFor != prop.Id)
         {
             fieldsFor = prop.Id;
@@ -118,13 +119,15 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         }
         var taken = false;
         var changed = false;
-        Ui.Label("Position", "Where the prop is in the world.");
+        Ui.Label("Position");
         changed |= ImGui.DragFloat3("##prop-position", ref position, .01f, 0, 0, "%.3f");
         taken |= ImGui.IsItemActive();
-        Ui.Label("Rotation", "Degrees about X, Y and Z in the world.");
+        Ui.Label("Rotation");
         changed |= ImGui.DragFloat3("##prop-rotation", ref euler, .5f, 0, 0, "%.1f°");
         taken |= ImGui.IsItemActive();
-        Ui.Label("Scale", "One size for all three axes, or each axis on its own.");
+        // The scale field leaves room for the uniform toggle at the row's end.
+        Ui.Label("Scale");
+        ImGui.SetNextItemWidth(Math.Max(60 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X));
         if (uniform)
         {
             var size = scale.X;
@@ -137,7 +140,9 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         else
             changed |= ImGui.DragFloat3("##prop-scale", ref scale, .005f, ActorTransform.MinScale, 100, "%.3f");
         taken |= ImGui.IsItemActive();
-        if (ImGui.Checkbox("Same on all axes##prop-uniform", ref uniform) && uniform && scale != new Vector3(scale.X))
+        ImGui.SameLine();
+        if (UiHelpers.IconToggle("##prop-uniform", FontAwesomeIcon.Link, ref uniform, uniform ? "Same scale on all axes. Click to scale each axis." : "Each axis scales on its own. Click to link them.")
+            && uniform && scale != new Vector3(scale.X))
         {
             scale = new Vector3(scale.X);
             changed = true;
@@ -146,21 +151,23 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         if (changed)
             problem = session.Props.SetTransform(prop.Id, new ActorTransform(position, BoneOffset.FromEuler(euler), scale));
 
-        if (Ui.IconTextButton(FontAwesomeIcon.Magnet, "Move to you", "Puts it where your character is drawn, its turn and scale kept."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Magnet, "Move to you", "Rotation and scale stay as they are."))
             problem = session.Props.MoveToYou(prop.Id);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Puts it under the camera, at its own height, its turn and scale kept."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Moves it under the camera at its own height. Rotation and scale stay."))
             problem = session.Props.MoveToCamera(prop.Id);
+
+        ImGui.Spacing();
         if (BoneLinkRow.Draw(session, editor, BoneLinkTarget.Prop(prop.Id)) is { } linkProblem)
             problem = linkProblem;
 
-        Ui.Label("Stains", "The model's two dye channels. A change builds the model again on the next frame.");
+        ImGui.Spacing();
+        Ui.SectionHeader("Dyes");
         for (var channel = 0; channel < 2; channel++)
         {
-            if (channel == 1)
-                ImGui.SameLine();
             var id = channel == 0 ? prop.Stain0 : prop.Stain1;
             var stain = session.PropSheets.Stain(id);
+            Ui.Label(channel == 0 ? "Dye 1" : "Dye 2");
             ImGui.ColorButton($"##prop-stain-swatch-{channel}", Colour(stain?.Color ?? 0, id != 0), ImGuiColorEditFlags.NoTooltip);
             ImGui.SameLine();
             if (ImGui.Button($"{StainName(session, id)}##prop-stain-{channel}"))
@@ -169,7 +176,6 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
                 stainSearch = string.Empty;
                 ImGui.OpenPopup(StainPopup);
             }
-            Ui.Tooltip(channel == 0 ? "The first dye channel." : "The second dye channel.");
         }
         DrawStainPicker(session, prop);
     }
@@ -184,9 +190,9 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             ImGui.SetKeyboardFocusHere();
         var scale = Theme.Current.Metrics.Scale;
         ImGui.SetNextItemWidth(240 * scale);
-        Ui.SearchBox("##prop-stain-search", ref stainSearch, "Search stains");
+        Ui.SearchBox("##prop-stain-search", ref stainSearch, "Search dyes");
         if (session.PropSheets.Load() == null)
-            Ui.Hint("Reading the stains...");
+            Ui.Hint("Loading…");
         if (ImGui.BeginChild("##prop-stain-list", new Vector2(240 * scale, 280 * scale)))
         {
             var now = stainChannel == 0 ? prop.Stain0 : prop.Stain1;
@@ -206,8 +212,9 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     }
 
     /// <summary>
-    /// The catalog popup: a search, the favourites and the props placed last, the whole list under a clipper (only the rows in view are drawn),
-    /// each with its favourite star, and model ids typed by hand. A click places the prop at your character and picks it. Whether one was placed.
+    /// The catalog popup: a search, the favourites and the props placed last in folded sections, the whole list under a clipper (only the rows
+    /// in view are drawn) with each row's favourite star, and model ids typed by hand in a folded section. The list gives up the height an open
+    /// section takes, so the popup stays about 450 px tall. A click places the prop at your character and picks it. Whether one was placed.
     /// </summary>
     public bool DrawCatalog(PoseSession session)
     {
@@ -218,31 +225,25 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         var scale = Theme.Current.Metrics.Scale;
         if (session.PropSheets.Load() is not { } entries)
         {
-            Ui.Hint("Reading the catalog...");
+            Ui.Hint("Loading the catalog…");
             ImGui.EndPopup();
             return false;
         }
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
         ImGui.SetNextItemWidth(360 * scale);
-        Ui.SearchBox("##prop-search", ref search, "Search by name or ids (9001, 269)");
+        Ui.SearchBox("##prop-search", ref search, "Search by name or model id (9001, 269)");
         if (foundFor != (search, entries.Count))
         {
             foundFor = (search, entries.Count);
             found = [.. PropCatalog.Search(entries, search)];
         }
-        if (config.PropFavourites.Count + config.PropRecents.Count > 0)
-        {
-            // Up to 52 rows: held to a short scrolling box so the catalog stays on the popup.
-            if (ImGui.BeginChild("##prop-quick", new Vector2(360 * scale, 140 * scale)))
-            {
-                QuickList(session, "Favourites", config.PropFavourites);
-                QuickList(session, "Placed last", config.PropRecents);
-            }
-            ImGui.EndChild();
-        }
+        var listHeight = 300 * scale;
+        listHeight -= QuickList(session, $"Favourites ({config.PropFavourites.Count})###prop-favourites", config.PropFavourites,
+            "No favourites yet. Click a star to add one.");
+        listHeight -= QuickList(session, $"Placed last ({config.PropRecents.Count})###prop-recents", config.PropRecents, "Nothing placed yet.");
         Ui.Hint($"{found.Length} of {entries.Count}");
-        if (ImGui.BeginChild("##prop-catalog-list", new Vector2(360 * scale, 300 * scale)))
+        if (ImGui.BeginChild("##prop-catalog-list", new Vector2(360 * scale, Math.Max(140 * scale, listHeight))))
         {
             var clipper = ImGui.ImGuiListClipper();
             try
@@ -260,22 +261,28 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         }
         ImGui.EndChild();
 
-        Ui.Label("Model ids", "A weapon model's set, secondary id and variant, as a modding tool shows them.");
-        var width = 70 * scale;
-        ImGui.SetNextItemWidth(width);
-        ImGui.InputInt("##prop-set", ref typedSet, 0, 0);
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(width);
-        ImGui.InputInt("##prop-secondary", ref typedSecondary, 0, 0);
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(width);
-        ImGui.InputInt("##prop-variant", ref typedVariant, 0, 0);
-        ImGui.SameLine();
-        var typed = (uint)typedSet <= ushort.MaxValue && (uint)typedSecondary <= ushort.MaxValue && (uint)typedVariant <= ushort.MaxValue && typedSet > 0;
-        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Place##prop-typed", typed ? "Place this model." : "Each id is 0 to 65535, and the set isn't 0.", enabled: typed))
+        if (ImGui.CollapsingHeader("Model ids###prop-typed-ids"))
         {
-            Placed(Place(session, new PropModel((ushort)typedSet, (ushort)typedSecondary, (ushort)typedVariant)));
-            ImGui.CloseCurrentPopup();
+            var width = 70 * scale;
+            ImGui.SetNextItemWidth(width);
+            ImGui.InputInt("##prop-set", ref typedSet, 0, 0);
+            Ui.Tooltip("Set");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(width);
+            ImGui.InputInt("##prop-secondary", ref typedSecondary, 0, 0);
+            Ui.Tooltip("Secondary id");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(width);
+            ImGui.InputInt("##prop-variant", ref typedVariant, 0, 0);
+            Ui.Tooltip("Variant");
+            ImGui.SameLine();
+            var typed = (uint)typedSet <= ushort.MaxValue && (uint)typedSecondary <= ushort.MaxValue && (uint)typedVariant <= ushort.MaxValue && typedSet > 0;
+            if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Place##prop-typed", typed ? null : "Each id is 0 to 65535, and the set can't be 0.", enabled: typed))
+            {
+                Placed(Place(session, new PropModel((ushort)typedSet, (ushort)typedSecondary, (ushort)typedVariant)));
+                ImGui.CloseCurrentPopup();
+            }
+            Ui.Hint("A weapon model's set, secondary id and variant.");
         }
         ImGui.EndPopup();
         return placedNow;
@@ -291,28 +298,42 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         placedNow = true;
     }
 
-    /// <summary>The favourites or the recents, by the catalog's name (the ids when it has none), each placed with a click.</summary>
-    private void QuickList(PoseSession session, string title, List<ulong> models)
+    /// <summary>
+    /// The favourites or the recents as a folded section: when open, a short scrolling box of them by the catalog's name (the ids when it has
+    /// none), each placed with a click. The height the open section takes from the catalog list (0 while folded).
+    /// </summary>
+    private float QuickList(PoseSession session, string title, List<ulong> models, string empty)
     {
+        var top = ImGui.GetCursorPosY();
+        if (!ImGui.CollapsingHeader(title))
+            return 0;
+        var scale = Theme.Current.Metrics.Scale;
         if (models.Count == 0)
-            return;
-        Ui.Muted(title);
-        foreach (var value in models.ToArray())
+            Ui.Hint(empty);
+        else
         {
-            var model = PropModel.FromValue(value);
-            var name = session.PropSheets.Find(model)?.Name ?? $"Model {model}";
-            ImGui.PushID($"{title}{value}");
-            Star(model);
-            ImGui.SameLine();
-            if (ImGui.Selectable($"{name}##quick"))
-            {
-                Placed(Place(session, model));
-                ImGui.CloseCurrentPopup();
-            }
-            Ui.Tooltip($"Model {model}. Click to place it.");
-            ImGui.PopID();
+            // Five rows show, the rest scroll.
+            var rows = Math.Min(models.Count, 5);
+            if (ImGui.BeginChild($"{title}-list", new Vector2(360 * scale, rows * ImGui.GetFrameHeightWithSpacing())))
+                foreach (var value in models.ToArray())
+                {
+                    var model = PropModel.FromValue(value);
+                    var name = session.PropSheets.Find(model)?.Name ?? $"Model {model}";
+                    ImGui.PushID($"{title}{value}");
+                    Star(model);
+                    ImGui.SameLine();
+                    if (ImGui.Selectable($"{name}##quick"))
+                    {
+                        Placed(Place(session, model));
+                        ImGui.CloseCurrentPopup();
+                    }
+                    Ui.Tooltip($"Model {model}");
+                    ImGui.PopID();
+                }
+            ImGui.EndChild();
         }
-        ImGui.Separator();
+        // What the open section adds beyond its folded header.
+        return ImGui.GetCursorPosY() - top - ImGui.GetFrameHeightWithSpacing();
     }
 
     private void CatalogRow(PoseSession session, PropEntry entry, int row)
@@ -325,23 +346,17 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             Placed(Place(session, entry.Model, label: entry.Name));
             ImGui.CloseCurrentPopup();
         }
-        var from = entry.Source == PropSource.Item ? $"Item {entry.ItemId}" : "Anamnesis's prop list";
-        Ui.Tooltip($"Model {entry.Model} ({from})" + (entry.Description is { } description ? $"\n{description}" : string.Empty) + "\nClick to place it.");
+        var from = entry.Source == PropSource.Item ? $"Item {entry.ItemId}" : "From the prop list";
+        Ui.Tooltip(entry.Description is { } description ? $"{from}\n{description}" : from);
         ImGui.PopID();
     }
 
-    /// <summary>
-    /// The favourite star: on a filled button for a favourite, bare otherwise (the ghost button draws its glyph in its own colour, so a pushed
-    /// text colour wouldn't show); a click adds or removes it.
-    /// </summary>
+    /// <summary>The favourite star: pressed for a favourite (<see cref="UiHelpers.IconToggle"/>), bare otherwise; a click adds or removes it.</summary>
     private void Star(PropModel model)
     {
         var favourite = config.PropFavourites.Contains(model.Value);
-        var clicked = favourite
-            ? Ui.IconButton("star", FontAwesomeIcon.Star, "Remove from the favourites.")
-            : Ui.GhostIconButton("star", FontAwesomeIcon.Star, "Add to the favourites.");
-        if (clicked)
-            problem = SetFavourite(model, !favourite);
+        if (UiHelpers.IconToggle("star", FontAwesomeIcon.Star, ref favourite, favourite ? "Remove from favourites" : "Add to favourites", ghost: true))
+            problem = SetFavourite(model, favourite);
     }
 
     private static string StainName(PoseSession session, byte id) =>

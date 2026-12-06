@@ -60,7 +60,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     public string? Refusal =>
         !session.GPose.IsGPosing ? "Enter GPose to save a scene."
         : import.Previewing || import.Pending ? "Apply or cancel the pose preview first."
-        : session.Gestures.Active != null || session.Gestures.Group != null ? "A gesture is open."
+        : session.Gestures.Active != null || session.Gestures.Group != null ? "Finish the current edit first."
         : null;
 
     /// <summary>Starts a capture, which the ticks finish; why not in <see cref="Problem"/>.</summary>
@@ -83,7 +83,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     /// </summary>
     public string? SaveTo(string path, bool keep)
     {
-        if ((Busy ? "A scene is being saved." : Refusal) is { } refused)
+        if ((Busy ? "Still saving the scene." : Refusal) is { } refused)
             return refused;
         Start();
         if (Problem != null)
@@ -198,10 +198,10 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         if (writing is not { IsCompleted: true } done)
             return;
         writing = null;
-        Problem = done.IsCompletedSuccessfully ? done.Result : $"The scene can't be saved: {done.Exception?.InnerException?.Message}";
+        Problem = done.IsCompletedSuccessfully ? done.Result : $"Couldn't save the scene: {done.Exception?.InnerException?.Message}";
         if (Problem != null)
             return;
-        Message = $"Saved {writingName}.{(leftOut > 0 ? $" {leftOut} {(leftOut == 1 ? "part was" : "parts were")} left out; Save as lists them." : "")}";
+        Message = $"Saved {writingName}.{(leftOut > 0 ? $" {leftOut} {(leftOut == 1 ? "part" : "parts")} left out; Save as lists them." : "")}";
         leftOut = 0;
         target.Set(writingPath);
         Saves++;
@@ -217,13 +217,13 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     public bool DrawButtons(SceneLoadPanel? load, FileDialogManager dialogs, Action openLibrary)
     {
         var current = target.Current;
-        var why = target.SaveProblem ?? (Busy ? "A scene is being saved." : Refusal);
-        if (Ui.IconButton("scene-save", FontAwesomeIcon.Save, why ?? $"Save over {Path.GetFileNameWithoutExtension(current)}, keeping its thumbnail.", why == null))
+        var why = target.SaveProblem ?? (Busy ? "Still saving the scene." : Refusal);
+        if (Ui.IconButton("scene-save", FontAwesomeIcon.Save, why ?? $"Save over {Path.GetFileNameWithoutExtension(current)}. Its thumbnail stays.", why == null))
             Problem = SaveCurrent();
         ImGui.SameLine();
         var refusal = Refusal;
         var show = false;
-        if (Ui.IconButton("scene-save-as", FontAwesomeIcon.FileExport, refusal ?? "Save as a new file. Shows what the scene leaves out first.",
+        if (Ui.IconButton("scene-save-as", FontAwesomeIcon.FileExport, refusal ?? "Save as a new file. Shows what won't be saved first.",
                 refusal == null && !Capturing && writing == null))
         {
             Start();
@@ -235,7 +235,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             show |= load.DrawButton(dialogs);
         }
         ImGui.SameLine();
-        if (Ui.IconButton("scene-library", FontAwesomeIcon.Images, "Scene library: saved scenes and autosaves."))
+        if (Ui.IconButton("scene-library", FontAwesomeIcon.Images, "Scene library"))
             openLibrary();
         ImGui.SameLine();
         if (Busy)
@@ -274,39 +274,37 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         }
         if (Captured is { } captured)
         {
-            Ui.SectionHeader("Save scene", "Your character, spawned actors, props, lights, cameras and the world");
+            Ui.SectionHeader("Save scene as");
             if (captured.Scene != null)
-                Ui.HintWrapped($"Captured: {captured.Summary}.");
-            if (captured.LeftOut.Count > 0)
-            {
-                Ui.Hint("Left out:");
+                Ui.HintWrapped($"Holds {captured.Summary}.");
+            // What won't be saved, open at first: worth reading before the save.
+            if (captured.LeftOut.Count > 0 && ImGui.CollapsingHeader($"Won't be saved ({captured.LeftOut.Count})###scene-save-left-out", ImGuiTreeNodeFlags.DefaultOpen))
                 foreach (var item in captured.LeftOut)
                     Ui.HintWrapped($"- {item}");
-            }
             if (captured.Scene != null)
             {
-                if (ImGui.Button(image == null ? "Add a picture" : "Replace the picture"))
-                    dialogs.OpenFileDialog("Pick a picture", "Pictures{.png,.jpg,.jpeg}", (ok, paths) =>
+                Ui.Label("Thumbnail", $"A PNG or JPEG up to {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB, shown in the scene library.");
+                if (ImGui.Button(image == null ? "Add…##scene-thumbnail" : "Replace…##scene-thumbnail"))
+                    dialogs.OpenFileDialog("Choose a thumbnail", "Images{.png,.jpg,.jpeg}", (ok, paths) =>
                     {
                         if (ok && paths.Count > 0)
                             Pick(paths[0]);
                     }, 1, null, false);
-                Ui.Tooltip($"A PNG or JPEG of up to {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB, kept in the scene file as its preview.");
                 if (imageName != null)
                 {
                     ImGui.SameLine();
                     Ui.Hint(imageName);
                     ImGui.SameLine();
-                    if (ImGui.Button("Remove the picture"))
+                    if (ImGui.Button("Remove##scene-thumbnail-remove"))
                         (image, imageName) = (null, null);
                 }
-                if (Ui.PrimaryButton("Save as...", FontAwesomeIcon.Save, writing == null))
+                ImGui.Spacing();
+                if (Ui.PrimaryButton("Save as…", FontAwesomeIcon.Save, writing == null))
                     dialogs.SaveFileDialog("Save the scene", "Scene files{.ipscene}", "Scene", SceneRecords.Extension, (ok, path) =>
                     {
                         if (ok && Captured?.Scene is { } chosen)
                             Save(path, chosen, false);
                     }, null, false);
-                Ui.Tooltip("Picks the file and writes the scene captured above.");
                 ImGui.SameLine();
             }
             if (ImGui.Button("Cancel##scene-cancel"))
@@ -327,7 +325,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         {
             if (new FileInfo(path).Length > PoseFiles.MaximumImageBytes)
             {
-                Problem = $"The picture is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
+                Problem = $"The image is larger than {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB.";
                 return;
             }
             var bytes = File.ReadAllBytes(path);
@@ -337,7 +335,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Problem = $"The picture couldn't be read: {e.Message}";
+            Problem = $"Couldn't read the image: {e.Message}";
         }
     }
 

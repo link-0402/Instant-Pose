@@ -141,7 +141,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         {
             log.Error(error, "The pose autosave failed.");
             StopCapture();
-            Message = $"The autosave failed: {error.Message}";
+            Message = $"Autosave failed: {error.Message}";
         }
     }
 
@@ -153,12 +153,12 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     public string? Start(bool force, bool testing = false)
     {
         if (Busy)
-            return "An autosave is under way.";
+            return "An autosave is running.";
         if (!session.GPose.IsGPosing)
             return "Not in GPose.";
         // A drag or a preview under way: its edits aren't the pose's yet. The autosave runs once it ends.
         if (session.Gestures.Active != null || session.Gestures.Group != null)
-            return "A gesture or a preview is open.";
+            return "Finish the current edit or preview first.";
         marks.Keep(session.Tracker.Actors.Select(actor => actor.ObjectIndex));
         var snapshot = session.Edits.Snapshot;
         var due = session.Tracker.Actors.Where(actor =>
@@ -168,7 +168,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             return force ? AutoSaveMarks.Edited(edits, model) : marks.Due(actor.ObjectIndex, edits, model);
         }).Select(actor => actor.ObjectIndex).ToArray();
         if (due.Length == 0)
-            return "No actor's pose changed since the last autosave.";
+            return "No pose changed since the last autosave.";
         capturing = due;
         captureTicks = 0;
         test = testing;
@@ -198,7 +198,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     }
 
     /// <summary>Why this autosave takes no scene now, or null (<see cref="PoseAutoSaves.SceneSkipped"/>).</summary>
-    private string? SceneSkipped() => Scene is not { } scene ? "the scene capture hasn't started" : PoseAutoSaves.SceneSkipped(SceneLoader?.Running == true, scene.Refusal);
+    private string? SceneSkipped() => Scene is not { } scene ? "scene saving hasn't started yet" : PoseAutoSaves.SceneSkipped(SceneLoader?.Running == true, scene.Refusal);
 
     /// <summary>Builds the poses once every actor is copied (or after a while, without the ones that aren't), then writes them on a task.</summary>
     private void Capture()
@@ -207,7 +207,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         if (session.Gestures.Active != null || session.Gestures.Group != null)
         {
             StopCapture();
-            Message = "An autosave was put off: a gesture or a preview began.";
+            Message = "Autosave postponed: an edit or preview started.";
             return;
         }
         Watch();
@@ -246,13 +246,13 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             catch (Exception error)
             {
                 log.Error(error, "The autosave's scene capture failed.");
-                skipped = $"the capture failed: {error.Message}";
+                skipped = $"couldn't read the scene: {error.Message}";
             }
         }
         StopCapture();
         if (poses.Count == 0)
         {
-            Message = "The autosave found no pose copied; it tries again next time.";
+            Message = "Autosave found no pose to save. It tries again next time.";
             return;
         }
         var keep = test ? (int?)null : Keep;
@@ -280,7 +280,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             LastFolder = folder;
             if (sceneProblem != null)
                 log.Warning($"The autosave's scene wasn't written: {sceneProblem}");
-            var scene = sceneProblem != null ? $" (the scene wasn't written: {sceneProblem})"
+            var scene = sceneProblem != null ? $" (scene not saved: {sceneProblem})"
                 : writingSkipped != null ? $" (no scene: {writingSkipped})"
                 : " and the scene";
             Message = $"{(writingTest ? "Test autosave: saved" : "Autosaved")} {writingCount} {(writingCount == 1 ? "pose" : "poses")}{scene} at {DateTime.Now:HH:mm:ss}.";
@@ -292,7 +292,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             // Nothing was kept: the next autosave saves every edited actor again.
             if (!writingTest)
                 marks.Clear();
-            Message = $"The autosave couldn't write: {error?.Message}";
+            Message = $"Autosave failed: {error?.Message}";
         }
     }
 
