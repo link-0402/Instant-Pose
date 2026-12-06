@@ -48,8 +48,9 @@ internal interface ICameraBones
     (Vector3 Bone, Vector3 Root)? Read(ActorId actor, string bone);
 
     /// <summary>
-    /// The tracked actor the camera orbits (the game's own answer, asked on the tick) and where its body skeleton stands, as <see cref="Read"/>'s
-    /// root; null when it orbits nothing, an actor not tracked, or its skeleton can't be read now.
+    /// The tracked actor the camera orbits (the game's own answer, asked on the tick) and its game object's position, the place the game's orbit
+    /// follows (a walk moves it, an Actor-tab move of the drawn skeleton doesn't); null when it orbits nothing, an actor not tracked, or the place
+    /// isn't finite.
     /// </summary>
     (ActorId Actor, Vector3 Root)? Orbited(nint camera);
 }
@@ -168,9 +169,10 @@ internal sealed class CameraTracking(nint camera, CameraTrack track, Vector3? re
     public long Writes { get; private set; }
 
     /// <summary>
-    /// Reads the tracked point and, for Follow, the place it is kept relative to, for the next updates of the camera: the orbited actor's
-    /// skeleton place, or the tracked bones' own when the camera orbits the tracked actor (as before). Nothing read (a redraw, no orbited actor
-    /// that is tracked) leaves the sample empty, so the updates write nothing. After the pose writer, on the framework thread.
+    /// Reads the tracked point and, for Follow, the place it is kept relative to, for the next updates of the camera: the orbited actor's game
+    /// object position, which the game's orbit already follows, whether or not it is the tracked actor. So a walk isn't counted twice, and an
+    /// Actor-tab move (the drawn skeleton only) is followed. Nothing read (a redraw, no orbited actor that is tracked) leaves the sample empty, so
+    /// the updates write nothing. After the pose writer, on the framework thread.
     /// </summary>
     public void Sample(ICameraBones bones)
     {
@@ -180,8 +182,8 @@ internal sealed class CameraTracking(nint camera, CameraTrack track, Vector3? re
             return;
         }
         Vector3? reference = null;
-        if (Track.Mode == CameraTrackMode.Follow && bones.Orbited(Camera) is { } orbited)
-            reference = orbited.Actor == Track.Actor ? read.Root : CameraMaths.Finite(orbited.Root) ? orbited.Root : null;
+        if (Track.Mode == CameraTrackMode.Follow && bones.Orbited(Camera) is { } orbited && CameraMaths.Finite(orbited.Root))
+            reference = orbited.Root;
         sample = (read.Point, reference);
     }
 

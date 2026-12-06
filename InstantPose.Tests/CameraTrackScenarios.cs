@@ -40,14 +40,14 @@ internal static class CameraTrackScenarios
     private static bool Near(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < Tolerance;
 
     /// <summary>
-    /// Bones by actor and name, each a world position and its skeleton's; a bone missing doesn't read. The camera orbits Alice unless
-    /// <see cref="Orbit"/> says otherwise (her root then is the bones' own). Every bone read is counted.
+    /// Bones by actor and name, each a world position and its skeleton's; a bone missing doesn't read. The camera orbits Alice, her game
+    /// object standing at the origin, unless <see cref="Orbit"/> says otherwise. Every bone read is counted.
     /// </summary>
     private sealed class FakeBones : ICameraBones
     {
         public readonly Dictionary<string, (Vector3 Bone, Vector3 Root)> Bones = [];
         public bool Gone;
-        public (ActorId Actor, Vector3 Root)? Orbit = (Alice, new Vector3(float.NaN));
+        public (ActorId Actor, Vector3 Root)? Orbit = (Alice, Vector3.Zero);
         public int Reads;
 
         public bool Tracked(ActorId actor) => !Gone && actor == Alice;
@@ -136,9 +136,10 @@ internal static class CameraTrackScenarios
         var shift = new Vector3(0.5f, -0.25f, 0.5f);
         Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position + shift) && Near(game.Scenes[GPoseCamera].LookAt, before.LookAt + shift),
             "follow: the camera and its look-at move as far as the bones moved on the actor");
-        // The actor moves as a whole: the game's own orbit already follows it, so the tracking adds nothing.
+        // The actor walks as a whole (its game object too): the game's own orbit already follows it, so the tracking adds nothing.
         game.Scenes[GPoseCamera] = before;
         bones.Bones["j_kao"] = (new Vector3(3, 1.5f, 2), new Vector3(2, 0, 2));
+        bones.Orbit = (Alice, new Vector3(2, 0, 2));
         Frame(follow, game, GPoseCamera, bones);
         Assertions.Check(Near(game.Scenes[GPoseCamera].Position, before.Position) && Near(game.Scenes[GPoseCamera].LookAt, before.LookAt),
             "follow: the actor's own move isn't counted twice");
@@ -241,15 +242,22 @@ internal static class CameraTrackScenarios
             "orbit: the orbited actor's own move, which the game's orbit already applies, is taken off once");
 
         var same = new FakeGame();
-        var mine = new FakeBones();
+        var mine = new FakeBones { Orbit = (Alice, Vector3.Zero) };
         mine.Bones["j_kao"] = (new Vector3(1, 1.5f, 0), Vector3.Zero);
         var sameBefore = same.Scenes[GPoseCamera];
         var own = new CameraTracking(GPoseCamera, Track(CameraTrackMode.Follow, "j_kao"));
         Frame(own, same, GPoseCamera, mine);
         same.Scenes[GPoseCamera] = sameBefore;
+        // She walks: her game object moves with her, and the game's orbit follows it.
         mine.Bones["j_kao"] = (new Vector3(3, 1.5f, 2), new Vector3(2, 0, 2));
+        mine.Orbit = (Alice, new Vector3(2, 0, 2));
         Frame(own, same, GPoseCamera, mine);
-        Assertions.Check(same.Scenes[GPoseCamera] == sameBefore, "orbit: the tracked actor is the one orbited: her whole move isn't counted twice (her own root, as before)");
+        Assertions.Check(same.Scenes[GPoseCamera] == sameBefore, "orbit: the tracked actor is the one orbited and walks: her move isn't counted twice");
+        // The Actor tab moves only her drawn skeleton: the game's orbit stays, so the camera moves with her.
+        mine.Bones["j_kao"] = (new Vector3(4, 1.5f, 2), new Vector3(3, 0, 2));
+        Frame(own, same, GPoseCamera, mine);
+        Assertions.Check(Near(same.Scenes[GPoseCamera].Position, sameBefore.Position + Vector3.UnitX),
+            "orbit: the orbited actor moved by the Actor tab (her game object stays): the camera moves with her");
 
         game.Scenes[GPoseCamera] = before;
         game.SceneWrites.Clear();

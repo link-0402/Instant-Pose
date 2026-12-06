@@ -10,7 +10,7 @@ namespace InstantPose.Game;
 /// (<see cref="PoseWriter.ReadLive(BoneKey, out MotionTransform, out MotionTransform)"/>, which reads the Havok pose) with its skeleton's place,
 /// as <see cref="GazeGame"/> reads the eyes. The bone is found by name in the body skeleton as the tracker last read it, on every call. The
 /// actor the camera orbits is asked once a tick (<see cref="AskOrbit"/>, the camera's <c>GetCameraTargetObject</c>, called, never hooked here)
-/// and its place read from its render skeleton's transform alone. No hook. Framework thread only, never inside the camera's update.
+/// and its game object's position read, the place the game's orbit follows. No hook. Framework thread only, never inside the camera's update.
 /// </summary>
 internal sealed unsafe class BoneLinkGame(ActorTracker tracker, PoseWriter writer, Func<bool> gposing) : IBoneLinkGame, ICameraBones
 {
@@ -28,9 +28,14 @@ internal sealed unsafe class BoneLinkGame(ActorTracker tracker, PoseWriter write
 
     public (ActorId Actor, Vector3 Root)? Orbited(nint camera)
     {
-        if (orbit is not { } known || known.Camera != camera || tracker.Resolve(known.Actor) == 0)
+        if (orbit is not { } known || known.Camera != camera)
             return null;
-        return writer.ReadPlace(known.Actor.ObjectIndex, SkeletonSlot.Body, out var place) && CameraMaths.Finite(place.Position) ? (known.Actor, place.Position) : null;
+        var address = tracker.Resolve(known.Actor);
+        if (address == 0)
+            return null;
+        // The game object's position: what the game's orbit follows (an Actor-tab move shifts only the drawn skeleton; measured in the P9 round).
+        Vector3 position = ((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)address)->Position;
+        return CameraMaths.Finite(position) ? (known.Actor, position) : null;
     }
 
     /// <summary>
