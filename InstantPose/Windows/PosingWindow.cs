@@ -148,7 +148,7 @@ internal sealed class PosingWindow : ToolWindow
         this.textures = textures;
         presets = new PresetPanel(CloseOnEscape);
         world = new WorldPanel(textures, CloseOnEscape);
-        lights = new LightPanel(textures, CloseOnEscape);
+        lights = new LightPanel(textures, CloseOnEscape, keys);
         Size = new Vector2(640, 660);
         SizeCondition = ImGuiCond.FirstUseEver;
     }

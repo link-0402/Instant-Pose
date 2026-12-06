@@ -32,9 +32,12 @@ namespace InstantPose.Windows;
 /// A light made can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it. A spot or flat light
 /// made takes a texture from Ktisis's list (P9.7, <see cref="GoboPicker"/>), shown loading or failed as the game reports it.
 /// </summary>
-internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape)
+internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape, ShortcutKeys keys)
 {
     private readonly GoboPicker gobos = new(textures, closeOnEscape);
+
+    // The world lights selected in the import list, by address.
+    private readonly RowPicks<nint> worldPicks = new();
 
     private static readonly uint[] Shapes = [(uint)LightShapeId.PointLight, (uint)LightShapeId.SpotLight, (uint)LightShapeId.FlatLight, (uint)LightShapeId.WorldLight];
     private static readonly string[] FalloffNames = ["Linear", "Quadratic", "Cubic"];
@@ -311,7 +314,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             problem = lights.WalkWorld().Problem;
             walked = lights.LastWalk != null;
         }
-        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again. The eye turns a light of the zone off without a copy; leaving GPose turns it back on. The lights found within 30 m of the camera show as triangles on the screen: click one to import it.");
+        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again. The eye turns a light of the zone off without a copy; leaving GPose turns it back on. Click a row to select it, Ctrl+click to add or remove one, Shift+click for a run. The lights found within 30 m of the camera show as triangles on the screen: click one to import it.");
         if (!walked)
             return;
         var found = lights.WorldLights;
@@ -321,7 +324,10 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         Ui.Hint(found.Count > LightList.WorldListCap ? $"{found.Count} found; the nearest {LightList.WorldListCap} shown." : $"{found.Count} found.");
-        if (!ImGui.BeginTable("world-light-list", 5,ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY,
+        var shown = found.Take(LightList.WorldListCap).Select(view => view.Address).ToArray();
+        worldPicks.Prune(shown.Contains);
+        DrawWorldSwitches(lights, found);
+        if (!ImGui.BeginTable("world-light-list", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY,
                 new Vector2(0, MathF.Min(found.Count, 8) * ImGui.GetFrameHeightWithSpacing() + ImGui.GetFrameHeight())))
             return;
         ImGui.TableSetupScrollFreeze(0, 1);
@@ -336,13 +342,16 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             ImGui.PushID($"world-{view.Address:X}");
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted($"{ShapeName(view.Values.LightShape)} light");
+            if (ImGui.Selectable($"{ShapeName(view.Values.LightShape)} light##world-row", worldPicks.Contains(view.Address),
+                    ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap, new Vector2(0, ImGui.GetFrameHeight())))
+                worldPicks.Click(view.Address, keys.Ctrl, keys.Shift, shown);
             ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(view.Distance is { } distance ? $"{distance:0.0} m" : "?");
             ImGui.TableNextColumn();
             var copy = lights.ImportedBy(view.Address);
             var off = lights.WorldOff.ContainsKey(view.Address);
+            ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(copy != null ? $"hidden, as {copy.Label}" : off ? "off here" : view.Visible ? "on" : "off");
             ImGui.TableNextColumn();
             if (Ui.IconButton("switch", off || !view.Visible ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye,
@@ -359,6 +368,32 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             ImGui.PopID();
         }
         ImGui.EndTable();
+    }
+
+    /// <summary>The selected rows' off and on, then every world light's: one fresh walk each (<see cref="LightList.SetWorldOnMany"/>).</summary>
+    private void DrawWorldSwitches(LightList lights, IReadOnlyList<WorldLightView> found)
+    {
+        var picks = worldPicks.Picked;
+        var pickedOn = picks.Count(address => !lights.WorldOff.ContainsKey(address) && lights.ImportedBy(address) == null
+            && found.Any(view => view.Address == address && view.Visible));
+        var pickedOff = picks.Count(lights.WorldOff.ContainsKey);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(picks.Count == 0 ? "Selected: none" : $"Selected: {picks.Count}");
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, $"Off ({pickedOn})##world-picked-off", "Turns the selected lights off, those that are on.", enabled: pickedOn > 0))
+            problem = lights.SetWorldOnMany(picks, false).Problem;
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"On ({pickedOff})##world-picked-on", "Turns the selected lights back on, those turned off here.", enabled: pickedOff > 0))
+            problem = lights.SetWorldOnMany(picks, true).Problem;
+        ImGui.SameLine();
+        ImGui.TextDisabled("|");
+        ImGui.SameLine();
+        var anyOn = found.Any(view => view.Visible && !lights.WorldOff.ContainsKey(view.Address) && lights.ImportedBy(view.Address) == null);
+        if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, "All off##world-all-off", "Turns every light of the zone a fresh walk finds off, those that are on. Leaving GPose turns them back on.", enabled: anyOn))
+            problem = lights.SetWorldOnMany(null, false).Problem;
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"All on ({lights.WorldOff.Count})##world-all-on", "Turns every light turned off here back on.", enabled: lights.WorldOff.Count > 0))
+            problem = lights.SetWorldOnMany(null, true).Problem;
     }
 
     /// <summary>The picked light's fields: Light, Shadows, then its place and turn, and for a light made its bone link.</summary>

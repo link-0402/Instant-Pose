@@ -69,6 +69,8 @@ internal static class LightScenarios
         Scenarios.Run(WorldOffLetGo);
         Scenarios.Run(WorldOffExit);
         Scenarios.Run(ImportTakesOverWorldOff);
+        Scenarios.Run(WorldOffMany);
+        Scenarios.Run(WorldRowPicks);
     }
 
     private static readonly FreePose Pose = new(new Vector3(1, 2, 3), 0.7f, -0.3f);
@@ -1320,5 +1322,64 @@ internal static class LightScenarios
         f.Lights.Delete(copy.Id);
         Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(lamp, true), $"destroy 0x{copy.Address:X}"]) && !f.Game.Hidden.Contains(lamp), "deleting the copy turns it back on");
         Assertions.Check(f.Game.Violations.Count == 0, "nothing but a world light written");
+    }
+
+    static void WorldOffMany()
+    {
+        var f = new Fixture();
+        var a = f.Game.WorldOn(WorldValues with { Position = new Vector3(1, 2, 4) });
+        var b = f.Game.WorldOn(WorldValues with { Position = new Vector3(1, 2, 5) });
+        var c = f.Game.WorldOn(WorldValues with { Position = new Vector3(1, 2, 6) });
+        var dark = f.Game.WorldOn(WorldValues with { Position = new Vector3(1, 2, 7) }, visible: false);
+        var imported = f.Game.WorldOn(WorldValues with { Position = new Vector3(1, 2, 8) });
+        f.Lights.Import(imported);
+
+        // The selected: one walk, each hidden once, the zone's dark one and unknown addresses skipped.
+        var start = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.SetWorldOnMany([a, b, b, dark, 0x7777], false) == (2, null), "two turned off");
+        Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(a, false), Shown(b, false)]), "after one walk, nearest first, each once");
+        Assertions.Check(f.Lights.WorldOff.Keys.Order().SequenceEqual(new[] { a, b }.Order()) && !f.Game.Touched(dark), "remembered; the zone's dark one untouched");
+        Assertions.Check(f.Lights.SetWorldOnMany([a, dark], false) is (0, { } none) && none.Contains("None", StringComparison.Ordinal), "nothing left to do: a problem");
+
+        // All off: every light the walk finds that is on, not those hidden by a copy.
+        start = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.SetWorldOnMany(null, false) == (1, null), "all off: only c was left on");
+        Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(c, false)]) && !f.Lights.WorldOff.ContainsKey(imported), "the copy's original left to its copy");
+
+        // On: the selected that were turned off here, then all.
+        start = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.SetWorldOnMany([a, dark, imported], true) == (1, null), "only a was ours to turn on");
+        Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(a, true)]), "after one walk");
+        start = f.Game.Calls.Count;
+        Assertions.Check(f.Lights.SetWorldOnMany(null, true) == (2, null) && f.Lights.WorldOff.Count == 0, "all on: b and c");
+        Assertions.Check(f.Game.Calls.Skip(start).Count(call => call == "walk") == 1 && f.Game.Hidden.SetEquals([dark, imported]), "one walk; only the zone's dark one and the imported original stay hidden");
+        Assertions.Check(f.Lights.SetWorldOnMany(null, true) is (0, not null), "nothing turned off: a problem");
+
+        f.Game.InGPose = false;
+        var walks = f.Game.Walks;
+        Assertions.Check(f.Lights.SetWorldOnMany(null, false) == (0, LightList.NotInGPose) && f.Game.Walks == walks, "outside GPose: refused, no walk");
+        Assertions.Check(f.Game.Violations.Count == 0, "nothing but a world light written");
+    }
+
+    static void WorldRowPicks()
+    {
+        nint[] order = [0x10, 0x20, 0x30, 0x40];
+        var picks = new RowPicks<nint>();
+        picks.Click(0x20, false, false, order);
+        Assertions.Check(picks.Picked.SequenceEqual([(nint)0x20]), "a click picks one");
+        picks.Click(0x40, true, false, order);
+        Assertions.Check(picks.Picked.SequenceEqual([(nint)0x20, 0x40]) && picks.Anchor == 0x40, "Ctrl+click adds, and anchors");
+        picks.Click(0x20, true, false, order);
+        Assertions.Check(picks.Picked.SequenceEqual([(nint)0x40]), "Ctrl+click on a picked row removes it");
+        picks.Click(0x10, false, true, order);
+        Assertions.Check(picks.Picked.SequenceEqual([(nint)0x10, 0x20]) && picks.Anchor == 0x20, "Shift+click picks only the run from the anchor, the anchor kept");
+        picks.Click(0x30, false, false, order);
+        picks.Click(0x40, true, true, order);
+        Assertions.Check(picks.Picked.SequenceEqual([(nint)0x30, 0x40]), "Ctrl+Shift adds the run");
+        Assertions.Check(picks.Prune(row => row != 0x30) == 1 && picks.Picked.SequenceEqual([(nint)0x40]) && picks.Anchor == 0, "a row gone is dropped, and the anchor with it");
+        picks.Click(0x20, false, true, order);
+        Assertions.Check(picks.Picked.SequenceEqual([(nint)0x20]), "Shift+click with no anchor picks one");
+        picks.Clear();
+        Assertions.Check(picks.Count == 0, "cleared");
     }
 }

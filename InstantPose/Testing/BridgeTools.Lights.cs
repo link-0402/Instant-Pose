@@ -145,18 +145,32 @@ internal sealed partial class BridgeTools
             }
             case "world_visible":
             {
-                var address = AddressArgument(arguments, "address");
-                if (address == 0)
-                    throw new ArgumentException("world_visible: give address, a world light's as world gives it.");
                 var visible = arguments["visible"] is JsonValue value && value.TryGetValue<bool>(out var flag)
                     ? flag
                     : throw new ArgumentException("world_visible: give visible, true (back on) or false (off).");
-                var message = OnFramework(() =>
+                var all = arguments["all"] is JsonValue allValue && allValue.TryGetValue<bool>(out var allFlag) && allFlag;
+                var many = arguments["addresses"] is JsonArray list
+                    ? list.Select(item => AddressArgument(new JsonObject { ["addresses"] = item?.DeepClone() }, "addresses")).ToArray()
+                    : null;
+                if (all || many != null)
+                {
+                    var message = OnFramework(() =>
+                    {
+                        var (done, why) = session.Lights.SetWorldOnMany(all ? null : many, visible);
+                        Refuse(why);
+                        return $"{done} world {(done == 1 ? "light" : "lights")} turned {(visible ? "back on" : "off")}.";
+                    });
+                    return LightsChange(arguments, message, null, null);
+                }
+                var address = AddressArgument(arguments, "address");
+                if (address == 0)
+                    throw new ArgumentException("world_visible: give address (a world light's as world gives it), addresses, or all true.");
+                var single = OnFramework(() =>
                 {
                     Refuse(session.Lights.SetWorldOn(address, visible));
                     return $"The world light at {Hex(address)}: turned {(visible ? "back on" : "off")}.";
                 });
-                return LightsChange(arguments, message, null, null);
+                return LightsChange(arguments, single, null, null);
             }
             case "preset_list":
                 return OnFramework(() => LightPresetsNode(null));

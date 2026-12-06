@@ -494,11 +494,44 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             return NotFound;
         if (!found.Visible)
             return "That world light is off in the zone itself; Instant Pose leaves it.";
-        if (!SetOriginal(WorldLabel(address), address, false))
-            return "The world light couldn't be turned off.";
-        worldOff[address] = new WorldLightOff(found.Values.Position, 0);
-        MarkSeen(address, false);
-        return null;
+        return HideWorld(found) ? null : "The world light couldn't be turned off.";
+    }
+
+    /// <summary>
+    /// <see cref="SetWorldOn"/> for several world lights at once, with one fresh walk: <paramref name="addresses"/>, or null for all (off: every
+    /// light the walk finds; on: every one turned off here). Lights the walk doesn't find, off in the zone, hidden by a copy, or already as asked
+    /// are skipped. How many changed, and a problem only when none could.
+    /// </summary>
+    public (int Done, string? Problem) SetWorldOnMany(IEnumerable<nint>? addresses, bool on)
+    {
+        if (!game.InGPose)
+            return (0, NotInGPose);
+        if (on)
+        {
+            var off = (addresses ?? worldOff.Keys).Where(worldOff.ContainsKey).Distinct().ToArray();
+            if (off.Length == 0)
+                return (0, "None of them is turned off here.");
+            var shown = ShowWorldOff(off);
+            return (shown, shown == 0 ? "None of them could be turned back on: a fresh walk no longer finds them there, or the game refused." : null);
+        }
+        var found = Walk();
+        var asked = addresses?.ToHashSet();
+        var done = 0;
+        foreach (var view in found)
+            if ((asked == null || asked.Contains(view.Address)) && view.Visible && !worldOff.ContainsKey(view.Address) && ImportedBy(view.Address) == null
+                && HideWorld(view))
+                done++;
+        return (done, done == 0 ? "None of them could be turned off: they are off already, hidden by a copy, or no longer found." : null);
+    }
+
+    /// <summary>Hides a world light the walk found and remembers it as turned off here; false when the game refused.</summary>
+    private bool HideWorld(WorldLightView found)
+    {
+        if (!SetOriginal(WorldLabel(found.Address), found.Address, false))
+            return false;
+        worldOff[found.Address] = new WorldLightOff(found.Values.Position, 0);
+        MarkSeen(found.Address, false);
+        return true;
     }
 
     private static string WorldLabel(nint address) => $"The world light at 0x{address:X}";
