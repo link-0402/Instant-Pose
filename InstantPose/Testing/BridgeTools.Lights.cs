@@ -16,8 +16,8 @@ namespace InstantPose.Testing;
 /// ClientStructs' names, its virtual table check, <c>ObjectFlags</c>, visibility and parent (p6-map open check 9), and <c>GroupPoseModule</c>'s
 /// two flags, read only (open check 10); a light made, set, cloned, moved to the camera, turned off or on, deleted, a camera light set or turned
 /// off through the same <see cref="LightList"/> the Lights tab uses; probe reads a light's render values and visibility over some frames (open
-/// check 12). World lights (P6.6a): world walks the world (read only, open check 11), import copies one and hides it, and get reports each
-/// import with its original's state. Presets (P6.7, through <see cref="LightPresetActions"/> as the tab): saved, deleted only in the store's
+/// check 12). World lights (P6.6a): world walks the world (read only, open check 11), import copies one and hides it, world_visible turns one
+/// off without a copy or back on, and get reports each import with its original's state and each world light turned off. Presets (P6.7, through <see cref="LightPresetActions"/> as the tab): saved, deleted only in the store's
 /// unsaved copy (release_settings drops it, so a test never writes <c>LightPresets.json</c>), loaded as a new light; record gives a light's
 /// record, read only. attach and detach (P9.5) put a light on an actor's bone or take it off; each light reports its link. Textures (P9.7):
 /// gobo_set gives a light made a texture through the same <see cref="LightList.SetGobo"/> the tab uses (update_render false skips the one
@@ -142,6 +142,21 @@ internal sealed partial class BridgeTools
                     return light ?? throw new ArgumentException(why);
                 });
                 return LightsChange(arguments, $"Made light {made.Id} ({made.Label}), a copy of the world light at {Hex(address)}, which is hidden.", made.Id, null);
+            }
+            case "world_visible":
+            {
+                var address = AddressArgument(arguments, "address");
+                if (address == 0)
+                    throw new ArgumentException("world_visible: give address, a world light's as world gives it.");
+                var visible = arguments["visible"] is JsonValue value && value.TryGetValue<bool>(out var flag)
+                    ? flag
+                    : throw new ArgumentException("world_visible: give visible, true (back on) or false (off).");
+                var message = OnFramework(() =>
+                {
+                    Refuse(session.Lights.SetWorldOn(address, visible));
+                    return $"The world light at {Hex(address)}: turned {(visible ? "back on" : "off")}.";
+                });
+                return LightsChange(arguments, message, null, null);
             }
             case "preset_list":
                 return OnFramework(() => LightPresetsNode(null));
@@ -331,6 +346,13 @@ internal sealed partial class BridgeTools
             ["groupPose"] = GroupPoseNode(),
             ["lights"] = new JsonArray([.. session.Lights.Views.Select(view => (JsonNode)LightNode(view, full))]),
             ["cameraLights"] = new JsonArray([.. session.Lights.CameraViews.Select(view => (JsonNode)CameraLightNode(view, full))]),
+            ["worldOff"] = new JsonArray([.. session.Lights.WorldOff.Select(pair => (JsonNode)new JsonObject
+            {
+                ["address"] = Hex(pair.Key),
+                ["position"] = Vector(pair.Value.Position),
+                ["rehides"] = pair.Value.Rehides,
+                ["visibleNow"] = game.Read(pair.Key)?.Visible,
+            })]),
         };
         if (!full)
             return node;
@@ -456,6 +478,7 @@ internal sealed partial class BridgeTools
                 ["range"] = Finite(view.Values.Range),
                 ["visible"] = view.Visible,
                 ["importedBy"] = session.Lights.ImportedBy(view.Address)?.Id,
+                ["offHere"] = session.Lights.WorldOff.ContainsKey(view.Address),
             })]),
         };
     }

@@ -162,6 +162,9 @@ internal sealed record WorldLightView(nint Address, LightValues Values, bool Vis
 /// </summary>
 internal sealed record LightImport(nint Original, Vector3 Position, bool WasVisible, int Rehides);
 
+/// <summary>A world light turned off here without a copy (<see cref="LightList.SetWorldOn"/>): its position then, what says it is still the same light, and how many times the tick found it visible again and hid it.</summary>
+internal sealed record WorldLightOff(Vector3 Position, int Rehides);
+
 /// <summary>
 /// A new light's values per shape, Brio's (<c>Game/World/LightingService.cs</c>, <c>SpawnGameLight</c>, lines 292 to 318, GPL-3.0): specular
 /// highlights (Brio's <c>Reflection</c>), colour 20, intensity 1, quadratic falloff 1, spot angle 45 degrees, angular falloff 0.5 degrees, no flat
@@ -342,8 +345,10 @@ internal sealed record CameraLightView(int Index, string Label, nint Address, ni
 /// hidden by its visibility. While the copy lives the tick keeps the original hidden, writing only when it reads visible again and only while
 /// its address still holds a light at the position recorded at import; otherwise the original is let go, never written again. When the copy
 /// goes (deleted, gone by itself, the exit) the original is shown again only if a fresh walk still finds a light at that address and position,
-/// and only if it was visible when copied. On unload in GPose the camera lights' baselines go back first (when GPose has ended they are dropped unwritten, the
-/// game having taken its camera lights down), then the imported originals are shown again (also after GPose has ended: they are the zone's),
+/// and only if it was visible when copied. A world light can also be turned off without a copy (<see cref="SetWorldOn"/>): hidden the same
+/// way, kept hidden by the tick under the same checks, and shown again by its own switch or the exit after a fresh walk finds it at its place.
+/// On unload in GPose the camera lights' baselines go back first (when GPose has ended they are dropped unwritten, the
+/// game having taken its camera lights down), then the imported originals and the world lights turned off are shown again (also after GPose has ended: they are the zone's),
 /// then every light made is destroyed, newest first; a zone change and logout forget all of it with no game call. A spot or flat light made
 /// takes a texture (P9.7, Ktisis's gobos, <c>Scene/Modules/Lights/LightModule.cs</c> <c>UpdateSceneLightTexture</c>, GPL-3.0): checked
 /// whole first (the path, the shape, the file), then any texture it holds released before the new one is set, as the game's setter never
@@ -370,6 +375,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     private readonly List<Light> lights = [];
     private readonly Baseline?[] baselines = new Baseline?[CameraSlots];
+    private readonly Dictionary<nint, WorldLightOff> worldOff = [];
     private readonly Func<long> clock = clock ?? (() => Environment.TickCount64);
     private int nextId = 1;
 
@@ -419,6 +425,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// <summary>The light made from the world light at the address while it keeps that one hidden, or null.</summary>
     public LightView? ImportedBy(nint original) => lights.FirstOrDefault(light => light.Import?.Original == original) is { } copy ? View(copy) : null;
 
+    /// <summary>The world lights turned off here without a copy, by address.</summary>
+    public IReadOnlyDictionary<nint, WorldLightOff> WorldOff => worldOff;
+
     /// <summary>
     /// The lights found that aren't excluded (ours and the camera lights), once each, nearest <paramref name="from"/> first (a light whose
     /// distance can't be told last), then by address.
@@ -438,7 +447,8 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// <summary>
     /// Makes a new light, "World light N", with every field of the world light at the address (found again by a fresh walk; flags, falloff type,
     /// skew, place and turn included, checked as a clone's are), then hides the original by its visibility. The same world light isn't imported
-    /// twice while its copy lives. A hide that fails deletes the copy. The light, or null with why not.
+    /// twice while its copy lives. A hide that fails deletes the copy. One turned off here (<see cref="SetWorldOn"/>) is hidden already: the
+    /// copy takes it over as visible when copied, so the copy's going shows it again. The light, or null with why not.
     /// </summary>
     public (LightView? Light, string? Problem) Import(nint address)
     {
@@ -452,19 +462,56 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (made == null)
             return (null, problem);
         var light = Get(made.Id)!;
-        if (found.Visible && !SetOriginal(light, address, false))
+        var visible = worldOff.Remove(address) || found.Visible;
+        if (found.Visible && !SetOriginal(light.Label + ": the world light it was copied from", address, false))
         {
             Destroy(light);
             return (null, "The world light couldn't be hidden, so its copy was deleted.");
         }
-        light.Import = new LightImport(address, found.Values.Position, found.Visible, 0);
+        light.Import = new LightImport(address, found.Values.Position, visible, 0);
         return (View(light), null);
     }
 
     /// <summary>
+    /// Turns a world light off or back on without a copy (GPose only). Off: found again by a fresh walk, refused when it is off in the zone
+    /// already (Instant Pose turns on only what it turned off) or a copy keeps it hidden, then hidden by its visibility and remembered with its
+    /// place; the tick keeps it hidden as an imported original. On: only one turned off here, shown again after a fresh walk finds it at that
+    /// place; forgotten either way. Why not, or null.
+    /// </summary>
+    public string? SetWorldOn(nint address, bool on)
+    {
+        if (!game.InGPose)
+            return NotInGPose;
+        if (ImportedBy(address) is { } copy)
+            return $"That world light is hidden while its copy, {copy.Label}, lives: delete the copy to show it again.";
+        if (on)
+            return !worldOff.ContainsKey(address) ? "Instant Pose didn't turn that world light off."
+                : ShowWorldOff([address]) == 1 ? null
+                : "The world light couldn't be turned back on: a fresh walk no longer finds it there, or the game refused.";
+        if (worldOff.ContainsKey(address))
+            return null;
+        if (Walk().FirstOrDefault(view => view.Address == address) is not { } found)
+            return NotFound;
+        if (!found.Visible)
+            return "That world light is off in the zone itself; Instant Pose leaves it.";
+        if (!SetOriginal(WorldLabel(address), address, false))
+            return "The world light couldn't be turned off.";
+        worldOff[address] = new WorldLightOff(found.Values.Position, 0);
+        MarkSeen(address, false);
+        return null;
+    }
+
+    private static string WorldLabel(nint address) => $"The world light at 0x{address:X}";
+
+    /// <summary>The last walk's entry for the address, with the visibility just written, so the list shows it until the next walk.</summary>
+    private void MarkSeen(nint address, bool visible) =>
+        WorldLights = [.. WorldLights.Select(view => view.Address == address ? view with { Visible = visible } : view)];
+
+    /// <summary>
     /// Once a tick in GPose (p6-map open check 11 decides whether it is needed): each imported original kept hidden while its copy lives. It is
     /// written only when it reads visible again, and only while its address still holds a light (the virtual table) at the position recorded
-    /// at import; when that fails it is let go with a warning and never written again (its address may hold another light by now).
+    /// at import; when that fails it is let go with a warning and never written again (its address may hold another light by now). The world
+    /// lights turned off here (<see cref="SetWorldOn"/>) the same, checked against the place recorded when turned off.
     /// </summary>
     public void KeepOriginalsHidden()
     {
@@ -480,10 +527,25 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             }
             if (!now.Visible)
                 continue;
-            if (SetOriginal(light, import.Original, false))
+            if (SetOriginal(light.Label + ": the world light it was copied from", import.Original, false))
                 light.Import = import with { Rehides = import.Rehides + 1 };
             else
                 light.Import = null;
+        }
+        foreach (var (address, off) in worldOff.ToArray())
+        {
+            if (game.Read(address) is not { } now || now.Values.Position != off.Position)
+            {
+                worldOff.Remove(address);
+                warn?.Invoke($"{WorldLabel(address)}, turned off here, is gone, or another light has its address; it is let go and won't be turned on again.");
+                continue;
+            }
+            if (!now.Visible)
+                continue;
+            if (SetOriginal(WorldLabel(address), address, false))
+                worldOff[address] = off with { Rehides = off.Rehides + 1 };
+            else
+                worldOff.Remove(address);
         }
     }
 
@@ -811,8 +873,41 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
                 warn?.Invoke($"{light.Label}: a fresh walk no longer finds the world light it was copied from; it is left as it is.");
                 continue;
             }
-            if (import.WasVisible && SetOriginal(light, import.Original, true))
+            if (import.WasVisible && SetOriginal(light.Label + ": the world light it was copied from", import.Original, true))
                 shown++;
+        }
+        return shown;
+    }
+
+    /// <summary>
+    /// Shows the world lights turned off here at the addresses again, as <see cref="ShowOriginals"/> does: after one fresh walk, only those it
+    /// finds at the place recorded; every one forgotten, written or not; none written while the game shuts down. How many were shown.
+    /// </summary>
+    private int ShowWorldOff(IEnumerable<nint> which)
+    {
+        var pending = which.Where(worldOff.ContainsKey).Select(address => (Address: address, Off: worldOff[address])).ToArray();
+        if (pending.Length == 0)
+            return 0;
+        foreach (var (address, _) in pending)
+            worldOff.Remove(address);
+        if (game.Unloading)
+        {
+            warn?.Invoke($"The game is shutting down: {pending.Length} world {(pending.Length == 1 ? "light" : "lights")} turned off here {(pending.Length == 1 ? "was" : "were")} left to it.");
+            return 0;
+        }
+        var found = Walk();
+        var shown = 0;
+        foreach (var (address, off) in pending)
+        {
+            if (found.FirstOrDefault(view => view.Address == address) is not { } now || now.Values.Position != off.Position)
+            {
+                warn?.Invoke($"{WorldLabel(address)}, turned off here: a fresh walk no longer finds it; it is left as it is.");
+                continue;
+            }
+            if (!SetOriginal(WorldLabel(address), address, true))
+                continue;
+            MarkSeen(address, true);
+            shown++;
         }
         return shown;
     }
@@ -926,21 +1021,22 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     /// <summary>
     /// GPose ended or the plugin unloads: the camera lights' baselines back first (before anything can free a light), then the imported
-    /// originals shown again (Ktisis's order: the original back, then the copy deleted, so both are never off at once), then every light made
-    /// destroyed; the last walk is dropped. How many of each.
+    /// originals shown again (Ktisis's order: the original back, then the copy deleted, so both are never off at once), then the world lights
+    /// turned off here, then every light made destroyed; the last walk is dropped. How many of each (Shown counts both kinds of world light).
     /// </summary>
     public (int Restored, int Shown, int Destroyed) Exit()
     {
-        var result = (RestoreCameraLights(), ShowOriginals(lights), DeleteAll());
+        var result = (RestoreCameraLights(), ShowOriginals(lights) + ShowWorldOff([.. worldOff.Keys]), DeleteAll());
         DropWalk();
         return result;
     }
 
-    /// <summary>A zone change or logout: every light made, every import, every camera light baseline and the last walk forgotten with no game call. How many lights.</summary>
+    /// <summary>A zone change or logout: every light made, every import, every world light turned off, every camera light baseline and the last walk forgotten with no game call. How many lights.</summary>
     public int Forget()
     {
         var count = lights.Count;
         lights.Clear();
+        worldOff.Clear();
         Array.Clear(baselines);
         DropWalk();
         return count;
@@ -949,13 +1045,13 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// <summary>
     /// Each frame. Out of GPose, runs <see cref="Exit"/> for anything left (the GPose-end exit may not have run). In GPose, forgets lights gone by
     /// themselves (an imported one's original shown again as a delete would), drops the baseline of a slot that no longer holds its light,
-    /// keeps the imported originals hidden (<see cref="KeepOriginalsHidden"/>) and hands loaded textures over (<see cref="PollGobos"/>).
+    /// keeps the imported originals and the world lights turned off hidden (<see cref="KeepOriginalsHidden"/>) and hands loaded textures over (<see cref="PollGobos"/>).
     /// </summary>
     public void Step()
     {
         if (!game.InGPose)
         {
-            if (lights.Count > 0 || baselines.Any(baseline => baseline != null))
+            if (lights.Count > 0 || worldOff.Count > 0 || baselines.Any(baseline => baseline != null))
                 Exit();
             return;
         }
@@ -997,19 +1093,19 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         LastWalk = null;
     }
 
-    /// <summary>Shows or hides the world light a light was imported from; false with a warning when the game refused or threw.</summary>
-    private bool SetOriginal(Light light, nint original, bool visible)
+    /// <summary>Shows or hides a world light (<paramref name="subject"/> names it in a warning); false with a warning when the game refused or threw.</summary>
+    private bool SetOriginal(string subject, nint original, bool visible)
     {
         var what = visible ? "shown again" : "hidden";
         try
         {
             if (game.SetWorldVisible(original, visible))
                 return true;
-            warn?.Invoke($"{light.Label}: the world light it was copied from isn't a light any more; it wasn't {what}.");
+            warn?.Invoke($"{subject} isn't a light any more; it wasn't {what}.");
         }
         catch (Exception e)
         {
-            warn?.Invoke($"{light.Label}: the world light it was copied from couldn't be {what}: {e.GetType().Name}: {e.Message}");
+            warn?.Invoke($"{subject} couldn't be {what}: {e.GetType().Name}: {e.Message}");
         }
         return false;
     }

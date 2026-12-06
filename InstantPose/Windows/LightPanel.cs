@@ -23,7 +23,8 @@ namespace InstantPose.Windows;
 /// value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the camera lights go back as found.
 /// Import world light (P6.6a, Ktisis's copy and hide, <c>Scene/Modules/Lights/LightModule.cs</c> <c>AddFromOverworld</c>, GPL-3.0, here from a
 /// list rather than its overlay markers): the zone's lights as a walk found them, on the button only, nearest the camera first, at most
-/// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes.
+/// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes; each
+/// row's eye turns that world light off without a copy, and back on (<see cref="LightList.SetWorldOn"/>).
 /// The overlay (P6.6b, <see cref="PosingOverlay"/>) shows the lights while this tab does: a click on a light's shape picks it here, a click on a
 /// world light's marker imports it as the Import button does, and its gizmo writes the place and turn as the Place fields do.
 /// Presets (P6.7, <see cref="LightPresetActions"/>): the picked light saved by name into <c>LightPresets.json</c>, its place relative to the
@@ -297,7 +298,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.EndTable();
     }
 
-    /// <summary>The world lights the last walk found (the button walks), nearest first, each with its distance, state and an Import button.</summary>
+    /// <summary>The world lights the last walk found (the button walks), nearest first, each with its distance, state, an off and on switch and an Import button.</summary>
     private void DrawImport(LightList lights)
     {
         if (!ImGui.CollapsingHeader("Import world light##light-import"))
@@ -310,7 +311,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             problem = lights.WalkWorld().Problem;
             walked = lights.LastWalk != null;
         }
-        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again. The lights found within 30 m of the camera show as triangles on the screen: click one to import it.");
+        Ui.HintWrapped("Import copies a light of the zone into a new light you can edit and hides the original while the copy lives. Deleting the copy or leaving GPose shows the original again. The eye turns a light of the zone off without a copy; leaving GPose turns it back on. The lights found within 30 m of the camera show as triangles on the screen: click one to import it.");
         if (!walked)
             return;
         var found = lights.WorldLights;
@@ -320,13 +321,14 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         Ui.Hint(found.Count > LightList.WorldListCap ? $"{found.Count} found; the nearest {LightList.WorldListCap} shown." : $"{found.Count} found.");
-        if (!ImGui.BeginTable("world-light-list", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY,
+        if (!ImGui.BeginTable("world-light-list", 5,ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY,
                 new Vector2(0, MathF.Min(found.Count, 8) * ImGui.GetFrameHeightWithSpacing() + ImGui.GetFrameHeight())))
             return;
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Light", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Distance", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableSetupColumn("State", ImGuiTableColumnFlags.WidthFixed);
+        ImGui.TableSetupColumn("##switch", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableSetupColumn("##import", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableHeadersRow();
         foreach (var view in found.Take(LightList.WorldListCap))
@@ -340,7 +342,16 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             ImGui.TextUnformatted(view.Distance is { } distance ? $"{distance:0.0} m" : "?");
             ImGui.TableNextColumn();
             var copy = lights.ImportedBy(view.Address);
-            ImGui.TextUnformatted(copy != null ? $"hidden, as {copy.Label}" : view.Visible ? "on" : "off");
+            var off = lights.WorldOff.ContainsKey(view.Address);
+            ImGui.TextUnformatted(copy != null ? $"hidden, as {copy.Label}" : off ? "off here" : view.Visible ? "on" : "off");
+            ImGui.TableNextColumn();
+            if (Ui.IconButton("switch", off || !view.Visible ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye,
+                    copy != null ? $"Hidden while its copy, {copy.Label}, lives."
+                    : off ? "Off here. Click to turn it back on."
+                    : view.Visible ? "On. Click to turn it off; leaving GPose turns it back on."
+                    : "Off in the zone itself; Instant Pose leaves it.",
+                    copy == null && (off || view.Visible)))
+                problem = lights.SetWorldOn(view.Address, off);
             ImGui.TableNextColumn();
             if (Ui.IconButton("import", FontAwesomeIcon.FileImport, copy != null ? $"Imported already, as {copy.Label}." : "Import: a new light with every value of this one, which is hidden while the copy lives.",
                     copy == null))
