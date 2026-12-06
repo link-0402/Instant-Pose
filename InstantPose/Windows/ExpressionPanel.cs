@@ -27,7 +27,7 @@ internal sealed class ExpressionPanel
             return;
         if (editor.ExpressionRefusal is { } refused)
         {
-            Ui.HintWrapped($"Expression sliders are off: {refused}");
+            Ui.HintWrapped($"Sliders unavailable: {refused}");
             ImGui.Separator();
             return;
         }
@@ -35,15 +35,15 @@ internal sealed class ExpressionPanel
         var weights = editor.ExpressionWeights();
 
         ImGui.Checkbox("Link L/R##expression-link", ref link);
-        Ui.Tooltip("Moving one side of a pair moves the other side to the same weight.");
+        Ui.Tooltip("Move both sides of a pair together.");
         ImGui.SameLine();
-        if (Ui.IconButton("expression-reset", FontAwesomeIcon.UndoAlt, "Reset: every slider back to 0, one undo step. Edits made on the face since stay.",
+        if (Ui.IconButton("expression-reset", FontAwesomeIcon.UndoAlt, "Reset every slider to 0. Other face edits stay.",
                 editor.CanChange && editor.ExpressionsHeld))
             editor.ExpressionReset();
         var (face, blink) = editor.ExpressionFace;
         ImGui.SameLine();
-        Ui.Hint(blink == face ? $"Face {face}" : $"Face {face}, Blink of face {blink}");
-        Ui.Tooltip("The face byte of the character's customize data. Blink's bones differ per face; a face the data doesn't list takes the first one's.");
+        Ui.Hint(blink == face ? $"Face {face}" : $"Face {face} (blinks as face {blink})");
+        Ui.Tooltip("The actor's face type. Faces without their own blink use the first face's.");
 
         var spacing = ImGui.GetStyle().ItemInnerSpacing.X;
         var drawn = new HashSet<string>(StringComparer.Ordinal);

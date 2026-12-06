@@ -123,6 +123,6 @@ internal sealed class ReopenButton : Window
             dragged = null;
         }
         if (dragged == null)
-            Ui.Tooltip("Instant Pose: click to open the posing window, drag to move this button.");
+            Ui.Tooltip("Show or hide the posing window. Drag to move this button.");
     }
 }

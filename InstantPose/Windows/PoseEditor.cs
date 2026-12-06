@@ -240,7 +240,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                     Drags = false,
                     Bends = false,
                     Holds = DragHold.None,
-                    Tip = $"{BoneNames.Readable(wanted.Primary!)} is locked: the gizmo, the ball and the fields leave it alone. Unlock it to pose it.",
+                    Tip = $"{BoneNames.Readable(wanted.Primary!)} is locked. Unlock it to pose it.",
                 };
             if (choice.Drags && Locks.Count > 0 && wanted.Skeleton is { } skeleton && PrimaryBone is { } bone &&
                 IkDrag.LockedIn(skeleton, bone.Name, Holds, Selection.Bones, LockedIn(Slot, bone.PartialIndex, skeleton)) is { } held)
@@ -248,7 +248,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 {
                     Drags = false,
                     Bends = false,
-                    Tip = $"{BoneNames.Readable(held)} is locked, and this drag would bend it: the gizmo moves the bone alone. Unlock it" +
+                    Tip = $"{BoneNames.Readable(held)} is locked and this drag would bend it, so the gizmo moves the bone alone. Unlock it" +
                           (choice.Holds != DragHold.None ? " or untick it." : "."),
                 };
             return choice;
@@ -794,7 +794,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return false;
         if (!session.Gestures.Begin(new PartialKey(ActorIndex, SkeletonSlot.Body, partialIndex)))
         {
-            LastGesture = $"{name}: the body's pose isn't copied yet.";
+            LastGesture = $"{name}: the pose isn't ready yet.";
             return false;
         }
         gesture = session.Gestures.Active!;
@@ -833,7 +833,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var partial = gesture!.Partial;
         var locked = LockedIn(SkeletonSlot.Body, partial);
         var physics = PoseMirror.PhysicsDriven(Filter.Categories);
-        return SendOnce(pose => PoseMirror.Flipped(partial, pose, b => locked(b) || physics(partial.Bones[b].Name)), "refused, the body has no reference pose");
+        return SendOnce(pose => PoseMirror.Flipped(partial, pose, b => locked(b) || physics(partial.Bones[b].Name)), "the body has no rest pose");
     }
 
     /// <summary>
@@ -857,7 +857,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                             turns[bone] = turn;
         }
         return SendOnce(pose => turns.Count > 0 ? PoseTargets.WithLocalTurns(partial, pose, turns) : null,
-            "refused: no such shape, no free finger bones for that hand, or no reference pose");
+            "no unlocked finger bones on that hand, or no rest pose");
     }
 
     /// <summary>
@@ -872,7 +872,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         const string name = "Natural joints";
         if (!CanChange || Drag != null || BallDragging || FieldEditing)
         {
-            LastGesture = $"{name}: finish the edit under way first.";
+            LastGesture = $"{name}: finish the current edit first.";
             return null;
         }
         var selected = Slot == SkeletonSlot.Body && Selection.Count > 0 ? Selection.Bones : null;
@@ -885,10 +885,10 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             Enumerable.Range(0, bodySkeleton.Bones.Length).Any(b => NaturalPose.Takes(bodySkeleton, b, bodyScope, bodyLocked)))
             keys.Add(new PartialKey(ActorIndex, SkeletonSlot.Body, 0));
         if (keys.Count == 0)
-            return LastGesture = selected != null ? $"{name}: no selected bone has a range." : $"{name}: nothing past its range.";
+            return LastGesture = selected != null ? $"{name}: no selected bone has a natural range." : $"{name}: nothing is past its range.";
         if (!session.Gestures.BeginGroup(keys))
         {
-            LastGesture = $"{name}: the body's pose isn't copied yet.";
+            LastGesture = $"{name}: the pose isn't ready yet.";
             return null;
         }
         var pulled = new List<(string Bone, float Excess)>();
@@ -913,13 +913,13 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         if (!sent || pulled.Count == 0)
         {
             session.Gestures.CancelGroup();
-            LastGesture = sent ? $"{name}: nothing past its range." : $"{name}: refused, the body's pose changed or has no reference pose.";
+            LastGesture = sent ? $"{name}: nothing is past its range." : $"{name}: couldn't apply, the pose changed or has no rest pose.";
             return sent ? LastGesture : null;
         }
         session.Gestures.EndGroup();
         var worst = pulled.MaxBy(bone => bone.Excess);
-        return LastGesture = $"{name}: {pulled.Count} joint{(pulled.Count == 1 ? string.Empty : "s")} pulled back, the most {BoneNames.Readable(worst.Bone)} " +
-                             $"by {worst.Excess:0.#}°; one undo step.";
+        return LastGesture = $"{name}: straightened {pulled.Count} joint{(pulled.Count == 1 ? string.Empty : "s")}, most of all {BoneNames.Readable(worst.Bone)} " +
+                             $"({worst.Excess:0.#}°).";
     }
 
     /// <summary>
@@ -996,7 +996,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private void Finish()
     {
         if (Editing)
-            LastGesture = session.Gestures.End() ? $"{gestureName}: one undo step." : $"{gestureName}: nothing changed.";
+            LastGesture = session.Gestures.End() ? $"{gestureName}: done." : $"{gestureName}: nothing changed.";
         // A limb's drag shaped the pose with its Bend; kept, the next drag would turn that pose by as much again.
         if (ikDrag?.Reached == true)
             DragBend = 0;
@@ -1067,7 +1067,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     public bool BallBegin()
     {
-        if (BallDragging || PrimaryTransform() is not { } primary || !Start("Ball", ikTurn: Choice.Ik))
+        if (BallDragging || PrimaryTransform() is not { } primary || !Start("Rotation ball", ikTurn: Choice.Ik))
             return false;
         ballTotal = Quaternion.Identity;
         ballBone = primary.Rotation;
@@ -1106,7 +1106,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>A value field was taken: the bone's place now is what the fields' changes are measured from.</summary>
     public bool FieldBegin()
     {
-        if (FieldEditing || PrimaryTransform() is not { } primary || !Start("Values"))
+        if (FieldEditing || PrimaryTransform() is not { } primary || !Start("Fields"))
             return false;
         fieldStart = primary;
         fieldStartEuler = BoneOffset.ToEuler(primary.Rotation);
@@ -1171,7 +1171,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// </summary>
     public bool ResetToReference()
     {
-        if (!CanResetToReference || !Start("Reset to reference"))
+        if (!CanResetToReference || !Start("Reset to rest pose"))
             return false;
         var active = gesture!;
         var bones = gestureBones;
@@ -1192,7 +1192,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         {
             session.Gestures.Cancel();
             Forget();
-            LastGesture = "Reset to reference: refused.";
+            LastGesture = "Reset to rest pose: couldn't apply.";
             return false;
         }
         if (ExpressionSliders.ReferenceZeroes(active.Key, body.Model))
@@ -1212,7 +1212,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         get
         {
             if (Actor is not { } actor)
-                return "No actor is chosen.";
+                return "No actor selected.";
             var data = session.ExpressionData;
             return data.Problem ?? ExpressionSliders.Refusal(actor.Body.IsHuman, actor.Body.RaceSexId, actor.Body.Model, data.Sets);
         }
@@ -1259,7 +1259,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var key = new PartialKey(ActorIndex, SkeletonSlot.Body, ExpressionSliders.FacePartial(body.Model)!.Value);
         if (!session.Gestures.Begin(key))
         {
-            LastGesture = $"{name}: the face's pose isn't copied yet.";
+            LastGesture = $"{name}: the face isn't ready yet.";
             return false;
         }
         gesture = session.Gestures.Active!;
@@ -1313,7 +1313,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         const string name = "Reset expressions";
         if (!CanChange || !ExpressionsHeld)
         {
-            LastGesture = $"{name}: {(CanChange ? "every slider is at 0." : "finish the edit under way first.")}";
+            LastGesture = $"{name}: {(CanChange ? "every slider is at 0." : "finish the current edit first.")}";
             return false;
         }
         if (!ExpressionBegin())
@@ -1324,7 +1324,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         {
             session.Gestures.Cancel();
             Forget();
-            LastGesture = $"{name}: refused, the face's pose changed.";
+            LastGesture = $"{name}: couldn't apply, the face changed.";
             return false;
         }
         Finish();
@@ -1381,7 +1381,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return;
         }
         session.History.PushModel(ActorIndex, modelBefore, after);
-        LastGesture = "Actor: one undo step.";
+        LastGesture = "Actor moved.";
     }
 
     /// <summary>Puts the actor back where the game had it before its first model change (Brio's <c>ResetTransform</c>), one undo step.</summary>
@@ -1392,14 +1392,14 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return false;
         session.Transforms.Reset(ActorIndex);
         session.History.PushModel(ActorIndex, before, null);
-        LastGesture = "Actor reset: one undo step.";
+        LastGesture = "Actor transform reset.";
         return true;
     }
 
     /// <summary>Why a whole-actor move from the actor list can't run now, or null: GPose, and no gesture, group or field change under way.</summary>
     public string? ModelBlocked =>
         !session.GPose.IsGPosing ? "Enter GPose first." :
-        ModelEditing || FieldEditing || session.Gestures.Active != null || session.Gestures.Group is not (null or { Yields: true }) ? "Finish the edit under way first." : null;
+        ModelEditing || FieldEditing || session.Gestures.Active != null || session.Gestures.Group is not (null or { Yields: true }) ? "Finish the current edit first." : null;
 
     /// <summary>
     /// Moves any tracked actor's model transform from where it shows now to <paramref name="move"/>'s result, as one undo step on that actor,
@@ -1411,15 +1411,15 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         if (ModelBlocked is { } blocked)
             return blocked;
         if (session.Tracker.Find(objectIndex) is not { } actor)
-            return $"Object {objectIndex} isn't a tracked actor.";
+            return "That actor is gone.";
         // An import's preview is cancelled first: the step mustn't land inside it.
         if (!session.Gestures.Yield())
-            return "Finish the edit under way first.";
+            return "Finish the current edit first.";
         var before = session.Transforms.Get(objectIndex);
         if ((before?.Value ?? session.Transforms.Waiting(objectIndex) ?? session.Models.Read(actor)) is not { } now)
-            return "The actor's place can't be read this frame.";
+            return "Can't read the actor's position right now.";
         if (!session.Models.Set(actor, move(now)))
-            return "The place was refused: not finite, or the actor's draw object changed.";
+            return "Couldn't move the actor: invalid position, or its model changed.";
         Pushed(objectIndex, before, name);
         return null;
     }
@@ -1428,7 +1428,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// Gets ready for a whole-actor change made outside the model fields (Move to you): why it can't run now (<see cref="ModelBlocked"/>), or
     /// null with an import's preview cancelled, so the preview's restore can't undo what comes next.
     /// </summary>
-    public string? ModelYield() => ModelBlocked ?? (session.Gestures.Yield() ? null : "Finish the edit under way first.");
+    public string? ModelYield() => ModelBlocked ?? (session.Gestures.Yield() ? null : "Finish the current edit first.");
 
     /// <summary>
     /// The game was given the actor's new place (Move to you, after <see cref="ModelYield"/>): an override of Instant Pose's on it goes there
@@ -1454,7 +1454,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return;
         }
         session.History.PushModel(objectIndex, before, after);
-        LastGesture = $"{name}: one undo step.";
+        LastGesture = $"{name}: done.";
     }
 
     // ---- Hotkeys ----
@@ -1579,7 +1579,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     private int Report(string name, int removed)
     {
-        LastGesture = removed > 0 ? $"{name}: {removed} edits dropped, one undo step." : $"{name}: nothing to drop.";
+        LastGesture = removed > 0 ? $"{name}: {removed} {(removed == 1 ? "edit" : "edits")} removed." : $"{name}: nothing to reset.";
         return removed;
     }
 

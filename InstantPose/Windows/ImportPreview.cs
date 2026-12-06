@@ -131,7 +131,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             var notes = new List<string>();
             if (droppedSlots.Count > 0)
                 notes.Add($"The {string.Join(" and ", droppedSlots.Order().Select(slot => SlotChoice.Label(slot).ToLowerInvariant()))} " +
-                          $"{(droppedSlots.Count == 1 ? "isn't" : "aren't")} copied, so the preview leaves {(droppedSlots.Count == 1 ? "it" : "them")} out.");
+                          $"{(droppedSlots.Count == 1 ? "isn't" : "aren't")} ready, so the preview skips {(droppedSlots.Count == 1 ? "it" : "them")}.");
             if (reapplied && modelLeftOut && !Options.ModelTransform)
                 notes.Add("The actor transform isn't applied again.");
             return notes.Count > 0 ? string.Join(" ", notes) : null;
@@ -454,14 +454,14 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             return false;
         if (dirty)
         {
-            Message = "The preview isn't up to date yet; apply again in a moment.";
+            Message = "The preview is still updating. Apply again in a moment.";
             return false;
         }
         // The face bones an import writes hold no expression weight after, in its step (row 89): its edits replace those the sliders made.
         if (Plan is { } plan && session.Tracker.Find(previewActor) is { } actor && ExpressionSliders.ImportWrites(plan, actor.Body.Model) is { Count: > 0 } written)
             session.Gestures.ExpressionsReplaced(previewActor, written.Contains);
         var changed = session.Gestures.EndGroup();
-        Message = changed ? "Imported: one undo step." : "Imported: nothing changed.";
+        Message = changed ? "Pose applied." : "Applied. Nothing changed.";
         if (Source != null)
             session.LastImports[previewActor] = (Source, Options);
         group = null;
@@ -507,13 +507,13 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (copyActor == objectIndex)
         {
             StopCopy();
-            Error = "The actor's pose couldn't be copied: it went.";
+            Error = "Couldn't copy the pose: the actor is gone.";
         }
         if (group != null && previewActor == objectIndex || pending && editor.ActorIndex == objectIndex)
         {
             // The session already ended the group, its edits gone with the actor's. GPose's end drops every actor.
             Cancel(null);
-            Message = session.GPose.IsGPosing ? "Cancelled: the actor went." : "Cancelled: GPose ended.";
+            Message = session.GPose.IsGPosing ? "Cancelled: the actor is gone." : "Cancelled: GPose ended.";
         }
     }
 
@@ -576,7 +576,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             log.Error(error, "The pose import failed.");
             Cancel(null);
             StopCopy();
-            Message = $"The import failed: {error.Message}";
+            Message = $"Import failed: {error.Message}";
         }
     }
 
@@ -598,12 +598,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                 continue;
             var capture = session.Captures.Latest(member.Key);
             if (capture != null && capture.Partial != member.Partial)
-                return "Cancelled: the character changed.";
+                return "Cancelled: the actor changed.";
             copied &= capture != null;
         }
         uncopied = copied ? 0 : uncopied + 1;
         if (uncopied > UncopiedFrames)
-            return "Cancelled: the pose stopped being copied.";
+            return "Cancelled: lost track of the actor's pose.";
         return null;
     }
 
@@ -662,7 +662,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (!shown || actor == null || !session.GPose.IsGPosing)
         {
             StopCopy();
-            Error = "The actor's pose couldn't be copied: it went, or the panel closed.";
+            Error = "Couldn't copy the pose: the actor is gone or the panel closed.";
             return;
         }
         if (Bones(actor, out _) is { } bones)
@@ -674,7 +674,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (++copyTicks > CopyFrames)
         {
             StopCopy();
-            Error = "The actor's pose couldn't be copied.";
+            Error = "Couldn't copy the actor's pose.";
         }
     }
 
@@ -727,7 +727,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (keys.Count == 0)
         {
             pending = false;
-            Message = "This character has no pose to import onto.";
+            Message = "This actor has no pose to import onto.";
             return;
         }
         if (keys.Any(key => session.Captures.Latest(key) == null))
@@ -763,7 +763,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         {
             session.Gestures.CancelGroup();
             group = null;
-            Message = "The import was refused.";
+            Message = "Couldn't apply the import.";
             return;
         }
         Apply();
@@ -828,7 +828,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (modelStart is not { } start)
         {
             session.Gestures.RestoreGroupModel();
-            ModelProblem = "The actor's place couldn't be read when the preview began, so it stays where it is.";
+            ModelProblem = "Couldn't read the actor's position, so it isn't moved.";
             return;
         }
         // A difference of none (within Brio's tolerance) sets nothing: no override, no undo step.
@@ -840,7 +840,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (!session.Models.Set(actor, moved))
         {
             session.Gestures.RestoreGroupModel();
-            ModelProblem = "The file's actor transform was refused (a scale near zero or not a number, or the actor's model changed), so the actor stays where it is.";
+            ModelProblem = "Couldn't apply the file's actor transform: invalid scale, or the actor's model changed.";
         }
     }
 
@@ -878,12 +878,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             return false;
         if (session.Gestures.Active != null || editor.ModelEditing)
         {
-            Message = "Finish the edit under way first.";
+            Message = "Finish the current edit first.";
             return false;
         }
         Cancel(null);
         var changed = session.Gestures.Replace(actor.ObjectIndex, stash);
-        Message = changed ? "Loaded the stash: one undo step." : "The stash holds the edits the actor has.";
+        Message = changed ? "Stash restored." : "The stash matches the current edits.";
         return changed;
     }
 
@@ -896,7 +896,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     private ImmutableDictionary<string, MotionTransform>? Bones(ActorPose actor, out string? problem)
     {
         var bones = Copied(actor, SkeletonSlot.Body);
-        problem = bones == null ? "The pose isn't copied yet; try again." : bones.Count == 0 ? "The actor has no pose to save." : null;
+        problem = bones == null ? "The pose isn't ready yet. Try again." : bones.Count == 0 ? "The actor has no pose to save." : null;
         return problem == null ? bones : null;
     }
 
@@ -984,7 +984,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             else
                 uncopied.Add(SlotChoice.Label(slot).ToLowerInvariant());
         }
-        ExportNote = uncopied.Count > 0 ? $"The {string.Join(" and ", uncopied)} wasn't copied, so the file leaves it out." : null;
+        ExportNote = uncopied.Count > 0 ? $"The {string.Join(" and ", uncopied)} wasn't ready, so it isn't in the file." : null;
         return file;
     }
 
@@ -1010,7 +1010,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
         {
-            return $"The pose wasn't saved: {e.Message}";
+            return $"Couldn't save the pose: {e.Message}";
         }
         if (remember && System.IO.Path.GetDirectoryName(path) is { Length: > 0 } folder && folder != config.PoseFolder)
         {

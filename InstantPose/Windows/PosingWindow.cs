@@ -16,9 +16,11 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 
 /// <summary>
 /// The posing window, laid out after Instant Edit's Bones window (<c>Ui/BonesWindow.cs</c>, <c>Ui/Timeline/BonesPanel.cs</c>
-/// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
-/// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
-/// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
+/// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo and redo on top, then a wrapping row of the pose's actions (Reset, Mirror
+/// pose, Natural joints, Hands, Pose file) and the overlay and selection row; the bone map (Brio's art, the body's pictures or the face's)
+/// or the bone list with its search on the left; on the right the gizmo's choices, then the primary bone's rotation ball and value fields,
+/// then folded sections for the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>), face expression, status effects
+/// (<see cref="ActorStatuses"/>) and spawn; the last action's report under both. A slot picker poses a weapon, the prop or the ornament instead of the body. The
 /// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. Since U2 there are no tabs: the Scene window
 /// (<see cref="SceneWindow"/>) lists the scene and the body shows the editor of what is picked there (<see cref="Pick"/>): the actor's pose and
 /// sections (with its spawn's details and companion), a prop (<see cref="PropPanel"/>), a light or the world lights (<see cref="LightPanel"/>),
@@ -29,17 +31,21 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 internal sealed class PosingWindow : ToolWindow
 {
     private const string ReferencesPopup = "reference-images";
-    private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
-    private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
+    private static readonly string[] OperationNames = ["Move", "Rotate", "Scale", "Move + rotate"];
+    private static readonly string[] AxesNames = ["Bone axes", "Actor axes"];
+    private static readonly string[] AxesTips = ["The ball and gizmo use the bone's own axes.", "The ball and gizmo use the actor's axes."];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
-    private static readonly string[] PageNames = ["Map", "All bones"];
-    private static readonly string[] MapPageNames = ["Body", "Face"];
+    private static readonly string[] OverlayTips = ["Hide the dots and the gizmo.", "Show the gizmo and the selected bones' dots.", "Show the gizmo and every bone's dot."];
+    // The left pane's one strip: the map's body and face, then the bone list.
+    private static readonly string[] BoneViewNames = ["Body", "Face", "All bones"];
     private static readonly string LockGlyph = FontAwesomeIcon.Lock.ToIconString();
     private static readonly string[] HandSideNames = ["Left", "Right", "Both"];
     private static readonly string[] HandShapeNames = [.. HandShapes.Order.Select(id => HandShapes.BuiltIn[id].Name)];
     private static readonly string[] ImportModeNames = ["All", "Body", "Face"];
     private static readonly string[] ImportBoneNames = ["Whole pose", "Selected bones"];
-    private static readonly string[] GazeModeNames = ["Game's", "Camera", "Position", "Actor"];
+    private static readonly string[] ImportBoneTips = ["Import every bone.", "Import only the selected bones. Each keeps its pose relative to an unselected parent."];
+    private static readonly string[] GazeModeNames = ["Off", "Camera", "Position", "Actor"];
+    private static readonly string[] GazeModeTips = ["No gaze: the game's pose.", "Follow the camera.", "Look at a point in the world.", "Look at another actor."];
 
     private readonly ShortcutKeys keys;
     private readonly ITextureProvider textures;
@@ -318,7 +324,7 @@ internal sealed class PosingWindow : ToolWindow
         var editor = Editor;
         if (editor == null)
         {
-            Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
+            Ui.EmptyState(FontAwesomeIcon.Child, "Loading…");
             return;
         }
         // Escape closes the open popup, and on the actor's pose runs the action bound to it (clearing the selection) when that fires: it
@@ -379,7 +385,7 @@ internal sealed class PosingWindow : ToolWindow
                     DrawSceneFile(session);
                     break;
                 default:
-                    Ui.EmptyState(FontAwesomeIcon.Sitemap, "Nothing picked", "Pick a part in the Scene window.");
+                    Ui.EmptyState(FontAwesomeIcon.Sitemap, "Nothing picked", "Pick an item in the Scene window.");
                     break;
             }
         }
@@ -444,7 +450,7 @@ internal sealed class PosingWindow : ToolWindow
         if (References is { } references)
             references.DrawSection(dialogs);
         else
-            Ui.Hint("The reference images start with the posing core.");
+            Ui.Hint("Loading…");
         ImGui.EndPopup();
     }
 
@@ -454,31 +460,44 @@ internal sealed class PosingWindow : ToolWindow
         HandleKeys(editor);
         if (!editor.Session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.Camera, "Not in GPose", "Enter GPose to pose a character.");
+            Ui.EmptyState(FontAwesomeIcon.Camera, "Not in GPose", "Enter GPose to pose an actor.");
             return;
         }
         if (editor.Actor is not { } actor)
         {
-            Ui.EmptyState(FontAwesomeIcon.User, "No actors", "No GPose actor is tracked yet.");
+            Ui.EmptyState(FontAwesomeIcon.User, "No actors", "No GPose actors found yet.");
             return;
         }
         DrawTop(editor, actor);
         DrawTools(editor);
         ImGui.Spacing();
 
-        // As Instant Edit's Bones panel: the editor takes about a third, the map or the list the rest.
+        // The editor takes a bit over a third, never narrower than the gizmo's row; the map or the list the rest. The last action's report sits
+        // under both, on one line.
         var scale = Theme.Current.Metrics.Scale;
         var available = ImGui.GetContentRegionAvail();
-        var panelWidth = Math.Clamp(available.X * .34f, 250 * scale, 340 * scale);
-        var listWidth = MathF.Max(160 * scale, available.X - panelWidth - ImGui.GetStyle().ItemSpacing.X);
-        if (ImGui.BeginChild("bones", new Vector2(listWidth, 0), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        var style = ImGui.GetStyle();
+        var gizmoRow = style.ScrollbarSize;
+        foreach (var name in OperationNames)
+            gizmoRow += ImGui.CalcTextSize(name).X + style.FramePadding.X * 2;
+        var panelWidth = MathF.Max(Math.Clamp(available.X * .42f, 280 * scale, 360 * scale), gizmoRow);
+        var listWidth = MathF.Max(160 * scale, available.X - panelWidth - style.ItemSpacing.X);
+        var status = editor.LastGesture;
+        var reserve = status != null ? ImGui.GetTextLineHeightWithSpacing() : 0;
+        if (ImGui.BeginChild("bones", new Vector2(listWidth, -reserve), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             // The map is the body's: another slot shows its bone list.
             if (editor.Slot != SkeletonSlot.Body)
                 DrawList(editor);
             else
             {
-                Ui.TabStrip("page", PageNames, ref page);
+                var view = page == 1 ? 2 : mapPage;
+                if (Ui.TabStrip("bone-view", BoneViewNames, ref view))
+                {
+                    page = view == 2 ? 1 : 0;
+                    if (view < 2)
+                        mapPage = view;
+                }
                 if (page == 0)
                     DrawMap(editor, actor);
                 else
@@ -488,37 +507,52 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.EndChild();
         ImGui.SameLine();
         // The wheel turns the ball; it mustn't scroll the panel too.
-        if (ImGui.BeginChild("editor", Vector2.Zero, false, ballHovered || RotationBall.Dragging ? ImGuiWindowFlags.NoScrollWithMouse : ImGuiWindowFlags.None))
+        if (ImGui.BeginChild("editor", new Vector2(0, -reserve), false, ballHovered || RotationBall.Dragging ? ImGuiWindowFlags.NoScrollWithMouse : ImGuiWindowFlags.None))
         {
             if (importShown && Import is { } import)
+            {
+                ballHovered = false;
                 DrawImport(editor, import);
+            }
             else
             {
+                // The bone editor first, so the actor's folded sections never push it out of view.
+                DrawEditor(editor);
+                ImGui.Spacing();
                 DrawActorSection(editor);
-                DrawSpawnSection(editor);
                 DrawGazeSection(editor);
                 expressions.Draw(editor);
                 DrawStatusSection(editor);
-                DrawEditor(editor);
+                DrawSpawnSection(editor);
             }
         }
         ImGui.EndChild();
+        if (status != null)
+            StatusLine(status);
     }
 
     // ---- Top rows ----
 
+    /// <summary>
+    /// The top rows: the actor and slot pickers with undo and redo, then the pose's actions (the Reset menu, Mirror pose, Natural joints, the
+    /// Hands menu and the Pose file toggle), wrapping onto another row when the window is narrow.
+    /// </summary>
     private void DrawTop(PoseEditor editor, ActorPose actor)
     {
-        DrawActorPicker(editor, actor, "The GPose actor to pose.");
+        var scale = Theme.Current.Metrics.Scale;
+        var style = ImGui.GetStyle();
+        var slotWidth = 110 * scale;
+        var undoRedo = 2 * (ImGui.GetFrameHeight() + style.ItemSpacing.X);
+        DrawActorPicker(editor, actor, Math.Clamp(ImGui.GetContentRegionAvail().X - slotWidth - undoRedo - style.ItemSpacing.X, 120 * scale, 220 * scale));
 
         ImGui.SameLine();
         var slots = editor.OfferedSlots;
         var slotIndex = Array.IndexOf(slots, editor.Slot);
-        ImGui.SetNextItemWidth(110 * Theme.Current.Metrics.Scale);
+        ImGui.SetNextItemWidth(slotWidth);
         using (Ui.Disabled(editor.Session.Gestures.Active != null || slots.Length < 2))
             if (Ui.Combo("##slot", ref slotIndex, [.. slots.Select(SlotChoice.Label)]) && (uint)slotIndex < (uint)slots.Length)
                 editor.SelectSlot(slots[slotIndex]);
-        Ui.Tooltip("Which skeleton to pose: the body, or the weapon, prop or ornament the actor has out.");
+        Ui.Tooltip("Pose the body, or a weapon, prop or ornament the actor has out.");
 
         ImGui.SameLine();
         if (Ui.IconButton("undo", FontAwesomeIcon.Undo, $"Undo ({KeyText(editor, HotkeyAction.Undo)})", editor.CanChange && editor.UndoCount > 0))
@@ -527,57 +561,60 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.IconButton("redo", FontAwesomeIcon.Redo, $"Redo ({KeyText(editor, HotkeyAction.Redo)} or {KeyText(editor, HotkeyAction.RedoAlternate)})",
                 editor.CanChange && editor.RedoCount > 0))
             editor.Redo();
-        ImGui.SameLine();
-        if (Ui.IconButton("reset", FontAwesomeIcon.Eraser, "Reset", editor.CanChange))
+
+        if (MenuButton("Reset##reset-open", editor.CanChange))
             ImGui.OpenPopup("reset-menu");
-        if (ImGui.BeginPopup("reset-menu"))
-        {
-            CloseOnEscape();
-            var selected = editor.Selection.Count > 0;
-            if (ImGui.MenuItem("Selected bones", false, selected))
-                editor.ResetBones();
-            if (ImGui.MenuItem("Selected bones to reference pose", false, selected && editor.CanResetToReference))
-                editor.ResetToReference();
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip("Puts the selected bones in the primary bone's part at the skeleton's reference pose, as one undo step.");
-            ImGui.Separator();
-            if (ImGui.MenuItem("Face"))
-                editor.ResetFace();
-            if (ImGui.MenuItem("Body"))
-                editor.ResetBody();
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("The body's bones; the face and hair keep their edits.");
-            if (ImGui.MenuItem("Everything"))
-                editor.ResetAll();
-            ImGui.EndPopup();
-        }
-        ImGui.SameLine();
-        if (Ui.IconButton("mirror-pose", FontAwesomeIcon.ArrowsAltH, "Mirror the pose: left and right swap, mirrored across the character's middle (the body; the face and hair keep theirs). One undo step.",
-                editor.CanChange))
-            editor.MirrorPose();
-        ImGui.SameLine();
-        if (Ui.IconButton("natural-joints", FontAwesomeIcon.Bone,
-                "Natural joints: every joint turned past a human's range goes back to its edge, and the bones below it follow. The selected bones, or " +
-                "with none selected the whole body but the wrists and fingers. Locked bones keep their pose. One undo step.",
-                editor.CanChange))
-            editor.NaturalJoints();
-        ImGui.SameLine();
-        if (Ui.IconButton("hands", FontAwesomeIcon.HandPaper, "Hand shapes", editor.CanChange))
+        DrawResetMenu(editor);
+        SameLineIfFits(ButtonWidth("Mirror pose"));
+        using (Ui.Disabled(!editor.CanChange))
+            if (ImGui.Button("Mirror pose##mirror-pose"))
+                editor.MirrorPose();
+        Ui.Tooltip("Swap left and right. The face and hair keep their edits.");
+        SameLineIfFits(ButtonWidth("Natural joints"));
+        using (Ui.Disabled(!editor.CanChange))
+            if (ImGui.Button("Natural joints##natural-joints"))
+                editor.NaturalJoints();
+        Ui.Tooltip("Straighten joints bent past a natural range. Uses the selected bones, or the body minus hands.");
+        SameLineIfFits(MenuButtonWidth("Hands"));
+        if (MenuButton("Hands##hands-open", editor.CanChange))
             ImGui.OpenPopup("hand-menu");
         DrawHandMenu(editor);
-        ImGui.SameLine();
-        if (Ui.IconButton("pose-file", FontAwesomeIcon.FileImport, importShown ? "Close the pose file panel" : "Import a pose file, or save the pose to one",
-                Import != null))
-            ImportShown = !importShown;
-        if (editor.LastGesture is { } last)
-        {
-            ImGui.SameLine();
-            Ui.Hint(last);
-        }
+        SameLineIfFits(ButtonWidth("Pose file"));
+        var poseFile = importShown;
+        if (Ui.ToggleButton("Pose file##pose-file", ref poseFile, Import != null))
+            ImportShown = poseFile;
+        Ui.Tooltip("Open, import or save pose files.");
     }
 
-    /// <summary>The Pose tab's actor picker: the tracked GPose actors by name and index.</summary>
-    private void DrawActorPicker(PoseEditor editor, ActorPose actor, string tooltip)
+    /// <summary>The Reset menu: the selected bones (to the game's pose or the rest pose), the face, the body or everything.</summary>
+    private void DrawResetMenu(PoseEditor editor)
+    {
+        if (!ImGui.BeginPopup("reset-menu"))
+            return;
+        CloseOnEscape();
+        var selected = editor.Selection.Count > 0;
+        if (ImGui.MenuItem("Selected bones", false, selected))
+            editor.ResetBones();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(selected ? "Remove your edits from the selected bones." : "Select bones first.");
+        if (ImGui.MenuItem("Selected bones to rest pose", false, selected && editor.CanResetToReference))
+            editor.ResetToReference();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(selected ? "Set the selected bones to the skeleton's rest pose." : "Select bones first.");
+        ImGui.Separator();
+        if (ImGui.MenuItem("Face"))
+            editor.ResetFace();
+        if (ImGui.MenuItem("Body"))
+            editor.ResetBody();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("The face and hair keep their edits.");
+        if (ImGui.MenuItem("Everything"))
+            editor.ResetAll();
+        ImGui.EndPopup();
+    }
+
+    /// <summary>The actor picker: the tracked GPose actors by name and index.</summary>
+    private void DrawActorPicker(PoseEditor editor, ActorPose actor, float width)
     {
         var session = editor.Session;
         var actors = session.Tracker.Actors;
@@ -596,11 +633,12 @@ internal sealed class PosingWindow : ToolWindow
             actorNamesHidden = hidden;
         }
         var index = Array.IndexOf(actorIndices, actor.ObjectIndex);
-        ImGui.SetNextItemWidth(220 * Theme.Current.Metrics.Scale);
+        ImGui.SetNextItemWidth(width);
         using (Ui.Disabled(editor.Editing))
             if (Ui.Combo("##actor", ref index, actorLabels) && (uint)index < (uint)actorIndices.Length)
                 editor.PickActor(actorIndices[index]);
-        Ui.Tooltip(tooltip);
+        if (editor.Editing)
+            Ui.Tooltip("Finish the current edit first.");
     }
 
     /// <summary>
@@ -618,43 +656,33 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Label("Shape");
         ImGui.SetNextItemWidth(180 * scale);
         Ui.Combo("##hand-shape", ref handShape, HandShapeNames);
-        Ui.Label("Curl", "Close the fingers more, or open them. Ctrl+click to type.");
+        Ui.Label("Curl", "Bend the fingers in or out. Ctrl+click to type a value.");
         ImGui.SetNextItemWidth(180 * scale);
         ImGui.SliderInt("##hand-curl", ref handCurl, -100, 100, "%d%%");
-        Ui.Label("Spread", "Spread the fingers apart, or bring them together. Ctrl+click to type.");
+        Ui.Label("Spread", "Spread the fingers apart or together. Ctrl+click to type a value.");
         ImGui.SetNextItemWidth(180 * scale);
         ImGui.SliderInt("##hand-spread", ref handSpread, (int)(HandShapes.MinSpread * 100), 100, "%d%%");
         if (ImGui.Button("Apply##hand-apply"))
             editor.ApplyHandShape(handSide switch { 0 => MotionSide.Left, 1 => MotionSide.Right, _ => null },
                 new HandShape(HandShapes.Order[handShape], Math.Clamp(handCurl, -100, 100) / 100f, Math.Clamp(handSpread, -100, 100) / 100f));
-        Ui.Tooltip("Sets the fingers to the shape, as one undo step. Locked finger bones keep their pose.");
+        Ui.Tooltip("Locked finger bones keep their pose.");
         ImGui.EndPopup();
     }
 
+    /// <summary>The overlay and selection row: the overlay mode, the Select and Filter menus, Only moved and the selection's count; it wraps when narrow.</summary>
     private void DrawTools(PoseEditor editor)
     {
         var overlay = (int)editor.OverlayMode;
-        Ui.Hint("Bones on the character");
+        Ui.Hint("Overlay");
+        Ui.Tooltip("The dots and gizmo drawn on the actor.");
         ImGui.SameLine();
+        var overlayStart = ImGui.GetCursorScreenPos();
         if (Ui.TabStrip("overlay", OverlayNames, ref overlay))
             editor.OverlayMode = (BoneOverlayMode)overlay;
-        ImGui.SameLine();
-        var flip = editor.AllowAxisFlip;
-        if (ImGui.Checkbox("Flip gizmo axes", ref flip))
-            editor.AllowAxisFlip = flip;
-        Ui.Tooltip("Lets the gizmo turn an axis toward the camera, as Brio does.");
-        ImGui.SameLine();
-        var holdSnap = editor.AllowHoldSnap;
-        if (ImGui.Checkbox("Ctrl snaps", ref holdSnap))
-            editor.AllowHoldSnap = holdSnap;
-        Ui.Tooltip("Hold Ctrl while dragging the gizmo to turn in 5° steps and move or scale in 0.1 steps; Ctrl+Shift for 0.5° and 0.01. The Move + turn gizmo and a light's snap only their move.");
-        ImGui.SameLine();
-        var raySnap = editor.AllowRaySnap;
-        if (ImGui.Checkbox("Shift drops", ref raySnap))
-            editor.AllowRaySnap = raySnap;
-        Ui.Tooltip("Hold Shift while moving the gizmo to drop the bone or light onto the ground or wall under the mouse, as Ktisis does. A bone drops only with the Move gizmo; with IK on a hand or foot reaches for it. With Ctrl snaps on, Ctrl+Shift snaps finer instead of dropping.");
+        SegmentTips(overlayStart, OverlayNames, OverlayTips);
 
-        if (ImGui.Button("Select"))
+        SameLineIfFits(MenuButtonWidth("Select"));
+        if (MenuButton("Select##select-open"))
             ImGui.OpenPopup("select-menu");
         if (ImGui.BeginPopup("select-menu"))
         {
@@ -663,7 +691,7 @@ internal sealed class PosingWindow : ToolWindow
             var primary = editor.PrimaryBone;
             if (ImGui.MenuItem(add ? "Add siblings" : "Siblings", false, primary != null))
                 editor.SelectSiblings(primary!, add);
-            if (ImGui.MenuItem(add ? "Add descendants" : "Descendants", false, primary != null))
+            if (ImGui.MenuItem(add ? "Add child bones" : "Child bones", false, primary != null))
                 editor.SelectDescendants(primary!, add);
             // Instant Edit's groups, each only when the body has a shown bone of it.
             var groups = editor.Groups();
@@ -675,20 +703,20 @@ internal sealed class PosingWindow : ToolWindow
             ImGui.Separator();
             if (ImGui.MenuItem("Clear selection", false, editor.Selection.Count > 0))
                 editor.ClearSelection();
-            Ui.Hint("Ctrl adds them to the selection.");
+            Ui.Hint("Hold Ctrl to add to the selection.");
             ImGui.EndPopup();
         }
-        ImGui.SameLine();
-        if (ImGui.Button("Filter"))
+        SameLineIfFits(MenuButtonWidth("Filter"));
+        if (MenuButton("Filter##filter-open"))
             ImGui.OpenPopup("filter-menu");
-        Ui.Tooltip("Which bone categories the list and the dots on the character show, and saved sets of them.");
+        Ui.Tooltip("Bone categories shown in the list and on the actor.");
         DrawFilterMenu(editor);
-        ImGui.SameLine();
+        var style = ImGui.GetStyle();
+        SameLineIfFits(ImGui.GetFrameHeight() + style.ItemInnerSpacing.X + ImGui.CalcTextSize("Only moved").X);
         var onlyMoved = editor.OnlyMoved;
-        if (ImGui.Checkbox("Only moved bones", ref onlyMoved))
+        if (ImGui.Checkbox("Only moved##only-moved", ref onlyMoved))
             editor.OnlyMoved = onlyMoved;
-        Ui.Tooltip("The list and the dots on the character show only the bones you moved (by more than 0.5°, 0.5 mm or 0.5 % scale, as Instant Edit counts them), and the selected ones.");
-        ImGui.SameLine();
+        Ui.Tooltip("Show only the bones you moved, and the selected ones.");
         if (editor.Selection.Count != selectionShown)
         {
             selectionShown = editor.Selection.Count;
@@ -699,8 +727,108 @@ internal sealed class PosingWindow : ToolWindow
                 _ => $"{selectionShown} bones selected",
             };
         }
+        SameLineIfFits(ImGui.CalcTextSize(selectionText).X + style.ItemSpacing.X + ImGui.GetFontSize());
         Ui.Hint(selectionText);
-        Ui.HelpTip("Click a bone to pick it, Ctrl+click to add or remove it, Shift+click to pick it with every bone below it.");
+        Ui.HelpTip("Click a bone to select it. Ctrl+click adds or removes it, Shift+click adds its child bones.");
+    }
+
+    // ---- Row helpers ----
+
+    /// <summary>The next item on the same row when <paramref name="width"/> fits in what is left of it, else at the start of the next row.</summary>
+    private static void SameLineIfFits(float width)
+    {
+        ImGui.SameLine();
+        if (ImGui.GetContentRegionAvail().X < width)
+            ImGui.NewLine();
+    }
+
+    /// <summary>The width of an <c>ImGui.Button</c> showing <paramref name="label"/>.</summary>
+    private static float ButtonWidth(string label) => ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2;
+
+    /// <summary>The width of a <see cref="MenuButton"/> showing <paramref name="label"/>.</summary>
+    private static float MenuButtonWidth(string label)
+    {
+        float caret;
+        using (Fonts.Icons())
+            caret = ImGui.CalcTextSize(FontAwesomeIcon.CaretDown.ToIconString()).X;
+        return ButtonWidth(label) + ImGui.GetStyle().ItemInnerSpacing.X + caret;
+    }
+
+    /// <summary>A button that opens a menu: its label, then a caret on the right. True on the frame it was clicked.</summary>
+    private static bool MenuButton(string label, bool enabled = true)
+    {
+        var hash = label.IndexOf("##", StringComparison.Ordinal);
+        var text = hash >= 0 ? label[..hash] : label;
+        bool clicked;
+        using (Style.Override().Var(ImGuiStyleVar.ButtonTextAlign, new Vector2(0, .5f)))
+        using (Ui.Disabled(!enabled))
+            clicked = ImGui.Button(label, new Vector2(MenuButtonWidth(text), 0));
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var p = Theme.Current.Palette;
+        var caret = FontAwesomeIcon.CaretDown.ToIconString();
+        using (Fonts.Icons())
+        {
+            var size = ImGui.CalcTextSize(caret);
+            ImGui.GetWindowDrawList().AddText(new Vector2(max.X - ImGui.GetStyle().FramePadding.X - size.X, (min.Y + max.Y - size.Y) / 2),
+                ImGui.GetColorU32(enabled ? p.Text : p.Disabled), caret);
+        }
+        return clicked;
+    }
+
+    /// <summary>
+    /// Tooltips for each segment of the <see cref="Ui.TabStrip"/> just drawn from <paramref name="start"/>, sized as it sizes them: a tooltip
+    /// after the strip reaches only its last segment.
+    /// </summary>
+    private static void SegmentTips(Vector2 start, string[] items, string[] tips)
+    {
+        if (!ImGui.IsWindowHovered())
+            return;
+        var mouse = ImGui.GetMousePos();
+        if (mouse.Y < start.Y || mouse.Y >= start.Y + ImGui.GetFrameHeight())
+            return;
+        var padding = ImGui.GetStyle().FramePadding.X * 2;
+        var x = start.X;
+        for (var i = 0; i < items.Length; i++)
+        {
+            var width = ImGui.CalcTextSize(items[i]).X + padding;
+            if (mouse.X >= x && mouse.X < x + width)
+            {
+                ShowTip(tips[i]);
+                return;
+            }
+            x += width;
+        }
+    }
+
+    /// <summary>A tooltip in <see cref="Ui.Tooltip"/>'s look, shown now.</summary>
+    private static void ShowTip(string text)
+    {
+        var p = Theme.Current.Palette;
+        using var _ = Style.Override()
+            .Colour(ImGuiCol.PopupBg, p.Tooltip)
+            .Colour(ImGuiCol.Border, p.TooltipBorder)
+            .Colour(ImGuiCol.Text, p.Text)
+            .Var(ImGuiStyleVar.WindowPadding, Theme.Current.Metrics.WindowPadding);
+        ImGui.BeginTooltip();
+        ImGui.TextUnformatted(text);
+        ImGui.EndTooltip();
+    }
+
+    /// <summary>The last action's report on one line, cut with an ellipsis when it doesn't fit (the whole of it on hover).</summary>
+    private static void StatusLine(string text)
+    {
+        var available = ImGui.GetContentRegionAvail().X;
+        if (ImGui.CalcTextSize(text).X <= available)
+        {
+            Ui.Hint(text);
+            return;
+        }
+        var cut = text.Length;
+        while (cut > 0 && ImGui.CalcTextSize(text[..cut] + "…").X > available)
+            cut--;
+        Ui.Hint(text[..cut] + "…");
+        Ui.Tooltip(text);
     }
 
     // ---- Bone list ----
@@ -715,14 +843,15 @@ internal sealed class PosingWindow : ToolWindow
             return;
         CloseOnEscape();
         var filter = editor.Filter;
-        if (Ui.IconButton("filter-all", FontAwesomeIcon.Check, "Show every category"))
+        if (Ui.IconButton("filter-all", FontAwesomeIcon.Check, "Show all"))
             filter.All(true);
         ImGui.SameLine();
-        if (Ui.IconButton("filter-none", FontAwesomeIcon.Minus, "Hide every category"))
+        if (Ui.IconButton("filter-none", FontAwesomeIcon.Minus, "Hide all"))
             filter.All(false);
         ImGui.SameLine();
-        if (Ui.IconButton("filter-reset", FontAwesomeIcon.Undo, "Back to the start: everything but Dawntrail other, weapons, clothes, legacy and other, as Brio's overlay"))
+        if (Ui.IconButton("filter-reset", FontAwesomeIcon.UndoAlt, "Reset to the default categories"))
             filter.Reset();
+        Ui.HelpTip("Right-click a category to show only that one.");
         foreach (var category in filter.Categories)
         {
             if (!filter.Offered(category))
@@ -753,25 +882,27 @@ internal sealed class PosingWindow : ToolWindow
         var nsfw = editor.ShowNsfw;
         if (ImGui.Checkbox("Show NSFW bones", ref nsfw))
             editor.ShowNsfw = nsfw;
-        Ui.Tooltip("The IVCS penis, vagina and butt categories, as Ktisis's switch. Needs IVCS or a skeleton like it.");
+        Ui.Tooltip("Adds the IVCS genital and butt categories. Needs an IVCS skeleton.");
 
         ImGui.Separator();
-        Ui.Label("Presets", "Saved sets of shown categories. Applying one shows exactly its categories.");
+        Ui.Label("Presets", "Filter presets: saved sets of categories.");
         var names = CategoryPresets.Names(editor.Presets);
         presetIndex = Math.Clamp(presetIndex, 0, Math.Max(0, names.Length - 1));
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
         using (Ui.Disabled(names.Length == 0))
             Ui.Combo("##preset", ref presetIndex, names.Length == 0 ? ["No presets"] : names);
         ImGui.SameLine();
-        if (Ui.IconButton("preset-apply", FontAwesomeIcon.Check, "Apply the preset", names.Length > 0))
+        if (Ui.IconButton("preset-apply", FontAwesomeIcon.Check, "Apply preset", names.Length > 0))
             editor.ApplyPreset(names[presetIndex]);
         ImGui.SameLine();
-        if (Ui.IconButton("preset-delete", FontAwesomeIcon.Trash, "Delete the preset", names.Length > 0, danger: true))
+        if (Ui.IconButton("preset-delete", FontAwesomeIcon.Trash, "Delete preset", names.Length > 0, danger: true))
+            ImGui.OpenPopup("filter-preset-delete");
+        if (names.Length > 0 && UiHelpers.ConfirmPopup("filter-preset-delete", $"Delete the filter preset {names[presetIndex]}?", "Delete", CloseOnEscape))
             editor.DeletePreset(names[presetIndex]);
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
-        ImGui.InputTextWithHint("##preset-name", "New preset's name", ref presetName, 64);
+        ImGui.InputTextWithHint("##preset-name", "Preset name", ref presetName, 64);
         ImGui.SameLine();
-        if (Ui.IconButton("preset-save", FontAwesomeIcon.Save, "Save the categories shown now as this preset (replacing one of that name)",
+        if (Ui.IconButton("preset-save", FontAwesomeIcon.Save, "Save the shown categories as a preset. Replaces one with the same name.",
                 CategoryPresets.Problem(presetName) == null))
         {
             var saved = editor.SavePreset(presetName);
@@ -793,7 +924,6 @@ internal sealed class PosingWindow : ToolWindow
     /// </summary>
     private void DrawMap(PoseEditor editor, ActorPose actor)
     {
-        Ui.TabStrip("map-page", MapPageNames, ref mapPage);
         var model = actor.Body.Model;
         var scale = Theme.Current.Metrics.Scale;
         var p = Theme.Current.Palette;
@@ -861,7 +991,7 @@ internal sealed class PosingWindow : ToolWindow
         if (mapSpots.Count == 0)
         {
             ImGui.SetCursorScreenPos(origin + new Vector2(8 * scale));
-            Ui.HintWrapped(model.Partial(0) is { Bones.Length: > 0 } ? "This skeleton has none of the map's bones. Pick them under All bones." : "The skeleton is still being read.");
+            Ui.HintWrapped(model.Partial(0) is { Bones.Length: > 0 } ? "This skeleton has no map bones. Use All bones instead." : "Loading the skeleton…");
         }
 
         for (var i = 0; i < mapSpots.Count; i++)
@@ -933,7 +1063,7 @@ internal sealed class PosingWindow : ToolWindow
             return;
         }
         if (roots.Count == 0)
-            Ui.Hint(editor.OnlyMoved && model.Partial(0) is { Bones.Length: > 0 } ? "No moved bone to show. Untick Only moved bones to see the others." : "The skeleton is still being read.");
+            Ui.HintWrapped(editor.OnlyMoved && model.Partial(0) is { Bones.Length: > 0 } ? "No moved bones. Untick Only moved to see the rest." : "Loading the skeleton…");
         else if (search.Length > 0)
         {
             if (!string.Equals(search, hitsFor, StringComparison.Ordinal))
@@ -943,7 +1073,7 @@ internal sealed class PosingWindow : ToolWindow
                 Row(editor, bone, ImGui.Selectable(Label(bone), editor.Selection.Contains(bone.Name)));
             }
             if (hits.Count == 0)
-                Ui.Hint("No bone matches.");
+                Ui.Hint("No matching bones.");
         }
         else
         {
@@ -1004,16 +1134,16 @@ internal sealed class PosingWindow : ToolWindow
             editor.SelectSiblings(bone, false);
         if (ImGui.MenuItem("Add siblings"))
             editor.SelectSiblings(bone, true);
-        if (ImGui.MenuItem("Select descendants"))
+        if (ImGui.MenuItem("Select child bones"))
             editor.SelectDescendants(bone, false);
-        if (ImGui.MenuItem("Add descendants"))
+        if (ImGui.MenuItem("Add child bones"))
             editor.SelectDescendants(bone, true);
         ImGui.Separator();
         var locked = editor.IsLocked(bone);
         if (ImGui.MenuItem(locked ? "Unlock" : "Lock"))
             editor.SetLock(bone, !locked);
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("A locked bone keeps its own pose: the gizmo, the ball and the fields leave it alone, edits of several bones and the resets skip it, and IK doesn't bend it. It still follows its parent.");
+            ImGui.SetTooltip("Locked bones ignore the gizmo, resets and IK, but still follow their parent.");
     }
 
     /// <summary>
@@ -1101,93 +1231,99 @@ internal sealed class PosingWindow : ToolWindow
 
     // ---- Bone editor ----
 
+    /// <summary>
+    /// The bone editor: the gizmo's operation, axes, IK and Pivot always; with a bone selected, its name, lock and mirror mode, then the
+    /// rotation ball (sized so the fields under it stay in view) and the value fields.
+    /// </summary>
     private void DrawEditor(PoseEditor editor)
     {
+        ballHovered = false;
+        Ui.SectionHeader("Gizmo");
+        var operation = (int)editor.Operation;
+        if (Ui.TabStrip("operation", OperationNames, ref operation))
+            editor.Operation = (GizmoOperation)operation;
+        var axesStart = ImGui.GetCursorScreenPos();
+        var axes = (int)editor.Axes;
+        if (Ui.TabStrip("axes", AxesNames, ref axes))
+            editor.Axes = (GizmoAxes)axes;
+        SegmentTips(axesStart, AxesNames, AxesTips);
+        DrawIk(editor);
+
+        ImGui.Spacing();
         if (editor.PrimaryBone is not { } bone)
         {
-            Ui.HintWrapped("Pick a bone in the list or on the character.");
+            Ui.HintWrapped("Select a bone in the list, on the map or on the actor.");
             return;
         }
         Ui.SectionHeader(BoneNames.Readable(bone.Name), bone.Name);
         var locked = editor.PrimaryLocked;
-        if (Ui.IconButton("lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
-                locked ? "Unlock the bone." : "Lock the bone: the gizmo, the ball and the fields leave it alone, edits of several bones and the resets skip it, and IK doesn't bend it."))
-            editor.SetLock(bone, !locked);
+        if (UiHelpers.IconToggle("lock", FontAwesomeIcon.Lock, ref locked,
+                "Lock this bone. Locked bones ignore the gizmo, resets and IK, but still follow their parent."))
+            editor.SetLock(bone, locked);
         ImGui.SameLine();
         DrawMirrorMode(editor, bone);
-        if (locked)
-        {
-            ImGui.SameLine();
-            Ui.Hint("Locked");
-        }
         if (editor.FaceCameraTurnsHead)
-            Ui.Banner("face-camera", Severity.Warning, "GPose's Face Camera is on: the game turns the head and neck after Instant Pose, so their edits don't show.");
+            Ui.Banner("face-camera", Severity.Warning, "Face Camera is on in GPose, so head and neck edits don't show.");
         if (editor.SpansPartials)
-            Ui.HintWrapped("The selection spans the body and the face or hair: an edit changes only the selected bones in the primary bone's part.");
+            Ui.HintWrapped("The selection mixes body and face or hair bones. Only those in the active bone's group change.");
         if (editor.PrimaryTransform() is not { } transform)
         {
-            Ui.Hint("The bone can't be read this frame.");
+            Ui.Hint("Can't read this bone right now.");
             return;
         }
-
-        var axes = (int)editor.Axes;
-        if (Ui.TabStrip("axes", AxesNames, ref axes))
-            editor.Axes = (GizmoAxes)axes;
-        Ui.Tooltip("Whose axes the ball's rings and the gizmo use: the bone's own, or the character's.");
         using (Ui.Disabled(locked))
             DrawBall(editor, transform);
-
-        var operation = (int)editor.Operation;
-        Ui.Label("Gizmo");
-        if (Ui.TabStrip("operation", OperationNames, ref operation))
-            editor.Operation = (GizmoOperation)operation;
-        DrawIk(editor);
-        var pivot = editor.Pivot;
-        if (ImGui.Checkbox("Pivot##gizmo-pivot", ref pivot))
-            editor.Pivot = pivot;
-        Ui.Tooltip("With several bones selected, a turn turns them together about the primary bone, as one piece, without IK. Off, each turns about itself.");
         ImGui.Spacing();
         using (Ui.Disabled(locked))
             DrawFields(editor, transform);
     }
 
     /// <summary>
-    /// Brio's mirror mode button (<c>UI/Controls/Editors/PosingEditorCommon.cs</c>, <c>DrawMirrorModeSelect</c>): it shows the primary
+    /// Brio's mirror mode button (<c>UI/Controls/Editors/PosingEditorCommon.cs</c>, <c>DrawMirrorModeSelect</c>): it names the primary
     /// bone's mode and a click (or its hotkey, Ctrl+M by default) moves it on, None, Copy, Mirror; greyed for a bone without a twin.
     /// </summary>
     private static void DrawMirrorMode(PoseEditor editor, Bone bone)
     {
         var mode = editor.MirrorModeOf(bone);
-        var icon = mode switch { MirrorMode.Copy => FontAwesomeIcon.Link, MirrorMode.Mirror => FontAwesomeIcon.YinYang, _ => FontAwesomeIcon.Unlink };
+        var twin = editor.HasTwin(bone);
+        var word = mode switch { MirrorMode.Copy => "Copy", MirrorMode.Mirror => "Mirrored", _ => "Off" };
         var key = KeyText(editor, HotkeyAction.CycleMirrorMode);
-        var tip = mode switch
+        var tip = !twin ? "This bone has no matching bone on the other side." : mode switch
         {
-            MirrorMode.Copy => $"Mirror mode: Copy. An edit to this bone gives its twin the same turn in its own axes (an IK drag: the same move, solved for the twin). Click or {key} for Mirror.",
-            MirrorMode.Mirror => $"Mirror mode: Mirror. An edit to this bone gives its twin the change mirrored across the body (an IK drag: the mirrored move, solved for the twin). Click or {key} for none.",
-            _ => $"Mirror mode: none. Click or {key} to give this bone's edits to its twin on the other side too.",
+            MirrorMode.Copy => $"Edits copy to the matching bone on the other side, in its own axes. Click or {key} to mirror them instead.",
+            MirrorMode.Mirror => $"Edits mirror to the matching bone across the body. Click or {key} to turn this off.",
+            _ => $"Edits stay on this bone. Click or {key} to copy them to the matching bone on the other side.",
         };
-        if (Ui.IconButton("mirror-mode", icon, editor.HasTwin(bone) ? tip : "This bone has no twin on the other side.", editor.HasTwin(bone)))
-            editor.CycleMirrorMode();
+        using (Ui.Disabled(!twin))
+            if (ImGui.Button($"Mirror: {word}##mirror-mode"))
+                editor.CycleMirrorMode();
+        Ui.Tooltip(tip);
     }
 
     /// <summary>
-    /// The IK row, after Instant Edit's gizmo row (<c>Ui/Timeline/BoneEditor.cs</c>, <c>DrawGizmoChoice</c>): the IK box with its tip, the
-    /// Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot.
+    /// The IK row, after Instant Edit's gizmo row (<c>Ui/Timeline/BoneEditor.cs</c>, <c>DrawGizmoChoice</c>): the IK box with its tip and the
+    /// Pivot box, the Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot.
+    /// With no bone selected the IK box shows and sets the IK setting itself.
     /// </summary>
     private void DrawIk(PoseEditor editor)
     {
         var choice = editor.Choice;
-        using (Ui.Disabled(!choice.IkEnabled))
+        var none = editor.PrimaryBone == null;
+        using (Ui.Disabled(!none && !choice.IkEnabled))
         {
-            var ik = choice.Ik;
+            var ik = none ? editor.Ik : choice.Ik;
             if (ImGui.Checkbox("IK##gizmo-ik", ref ik))
                 editor.Ik = ik;
         }
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(choice.Tip);
+            ImGui.SetTooltip(none ? "Bend the limb or body to follow the gizmo." : choice.Tip);
+        ImGui.SameLine();
+        var pivot = editor.Pivot;
+        if (ImGui.Checkbox("Pivot##gizmo-pivot", ref pivot))
+            editor.Pivot = pivot;
+        Ui.Tooltip("Rotate several selected bones as one piece around the active bone, without IK. Off, each rotates in place.");
         if (choice.Ik && !editor.MotionFrozen)
-            Ui.HintWrapped("The game's motion is running: IK solves and held hands and feet hold against the pose at the drag's start. " +
-                           "Freeze motion in GPose for a still pose.");
+            Ui.HintWrapped("Motion is running, so IK works from the pose at the drag's start. Freeze motion for a still pose.");
         if (editor.PrimarySkeleton is not { } skeleton || editor.PrimaryBone is not { } bone)
             return;
         if (choice.Holds != DragHold.None)
@@ -1199,7 +1335,7 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
         if (ImGui.SliderFloat("##drag-bend", ref bend, -180, 180, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
             editor.DragBend = Math.Clamp(bend, -180, 180);
-        Ui.Tooltip("Turns the knee or elbow around the line to the aim as you drag. Ctrl+click to type.");
+        Ui.Tooltip("Rotates the knee or elbow around the limb while you drag. Ctrl+click to type a value.");
     }
 
     /// <summary>
@@ -1214,10 +1350,10 @@ internal sealed class PosingWindow : ToolWindow
         if (bones.Length > 0)
         {
             Ui.Label("Hold", !head
-                ? "Ticked bones stay put while you drag the hips. Select a bone, then Ctrl+click the hips to add it."
+                ? "Ticked bones stay in place while you drag the hips. Select a bone, then Ctrl+click the hips to add it."
                 : end == PinChains.Head
-                    ? "Ticked bones stay put while you drag the head. Select a bone, then Ctrl+click the head to add it."
-                    : "Ticked bones stay put while you drag the back. Select a bone, then Ctrl+click the back bone to add it.");
+                    ? "Ticked bones stay in place while you drag the head. Select a bone, then Ctrl+click the head to add it."
+                    : "Ticked bones stay in place while you drag the back. Select a bone, then Ctrl+click the back bone to add it.");
             var start = ImGui.GetCursorPosX();
             for (var i = 0; i < bones.Length; i++)
             {
@@ -1240,7 +1376,7 @@ internal sealed class PosingWindow : ToolWindow
             }
         }
         if (!any)
-            Ui.HintWrapped(!head ? "Nothing holds; the hips move alone." : end == PinChains.Head ? "Nothing holds; the whole body follows the head." : "Nothing holds; the whole body follows the back.");
+            Ui.HintWrapped(!head ? "Nothing is held, so the hips move alone." : end == PinChains.Head ? "Nothing is held, so the whole body follows the head." : "Nothing is held, so the whole body follows the back.");
     }
 
     private void DrawBall(PoseEditor editor, MotionTransform transform)
@@ -1248,7 +1384,11 @@ internal sealed class PosingWindow : ToolWindow
         ballHovered = false;
         if (editor.Live() is not { } live || GameCamera.Read() is not { } camera || GameCamera.ViewRotation(camera.View) is not { } view)
             return;
-        var size = MathF.Min(ImGui.GetContentRegionAvail().X, 220 * Theme.Current.Metrics.Scale);
+        // At most 200 px, and short enough that the three fields under it stay in the pane's view (but never under 120 px).
+        var scale = Theme.Current.Metrics.Scale;
+        var available = ImGui.GetContentRegionAvail();
+        var fields = 3 * ImGui.GetFrameHeightWithSpacing() + 2 * ImGui.GetStyle().ItemSpacing.Y;
+        var size = MathF.Min(MathF.Min(available.X, 200 * scale), MathF.Max(120 * scale, available.Y - fields));
         // The rings stand in the world as the bone (or the character) does.
         var frame = Quaternion.Normalize(live.Rotation * editor.BallFrame(transform));
         var result = RotationBall.Draw("##ball", size, frame, view);
@@ -1265,7 +1405,7 @@ internal sealed class PosingWindow : ToolWindow
         }
         if (result.Ended)
             editor.BallEnd();
-        Ui.Tooltip("Drag a ring or turn the wheel over it to turn the bone; Shift turns finer, a right click locks the ring.");
+        Ui.Tooltip("Drag a ring or scroll over it to rotate the bone. Shift for finer steps, right-click to lock a ring.");
     }
 
     /// <summary>
@@ -1282,7 +1422,7 @@ internal sealed class PosingWindow : ToolWindow
         }
         Ui.Label("Position");
         Field(editor, ImGui.DragFloat3("##position", ref fieldPosition, .001f, 0, 0, "%.4f"));
-        Ui.Label("Rotation", "Degrees about X, Y and Z in the character's model space.");
+        Ui.Label("Rotation", "Degrees around X, Y and Z, in the actor's axes.");
         Field(editor, ImGui.DragFloat3("##rotation", ref fieldEuler, .1f, 0, 0, "%.2f°"));
         Ui.Label("Scale");
         Field(editor, ImGui.DragFloat3("##scale", ref fieldScale, .001f, 0, 0, "%.4f"));
@@ -1358,29 +1498,29 @@ internal sealed class PosingWindow : ToolWindow
     /// </summary>
     private void DrawActorSection(PoseEditor editor)
     {
-        if (!ImGui.CollapsingHeader("Actor##actor-section"))
+        if (!ImGui.CollapsingHeader("Actor transform##actor-section"))
             return;
         if (!editor.ModelEditing)
         {
             if (editor.ModelNow() is not { } now)
             {
-                Ui.Hint("The actor's place can't be read this frame.");
+                Ui.Hint("Can't read the actor's position right now.");
                 return;
             }
             actorPosition = now.Position;
             actorEuler = BoneOffset.ToEuler(now.Rotation);
             actorScale = now.Scale;
         }
-        Ui.Label("Position", "Where the whole actor stands in the world.");
+        Ui.Label("Position", "The whole actor's position in the world.");
         ModelField(editor, ImGui.DragFloat3("##actor-position", ref actorPosition, .01f, 0, 0, "%.3f"));
-        Ui.Label("Rotation", "Degrees about X, Y and Z in the world.");
+        Ui.Label("Rotation", "Degrees around X, Y and Z, in world axes.");
         ModelField(editor, ImGui.DragFloat3("##actor-rotation", ref actorEuler, .5f, 0, 0, "%.1f°"));
         Ui.Label("Scale");
         ModelField(editor, ImGui.DragFloat3("##actor-scale", ref actorScale, .005f, ActorTransform.MinScale, 100, "%.3f"));
-        if (Ui.IconButton("actor-reset", FontAwesomeIcon.Undo, "Put the actor back where the game had it, as one undo step.", editor.CanChange && editor.ModelSet))
+        if (Ui.IconButton("actor-reset", FontAwesomeIcon.UndoAlt, "Reset to where the game placed the actor.", editor.CanChange && editor.ModelSet))
             editor.ModelReset();
         ImGui.SameLine();
-        Ui.Hint(editor.ModelSet ? "Moved by Instant Pose" : "Where the game has it");
+        Ui.Hint(editor.ModelSet ? "Moved" : "Not moved");
         ImGui.Separator();
     }
 
@@ -1430,19 +1570,20 @@ internal sealed class PosingWindow : ToolWindow
         }
         var gaze = gazes.Get(id) ?? new ActorGaze(GazeParts.None, GazeMode.None);
 
-        Ui.Label("Follow", "Which parts follow the gaze. The others keep the pose the game and your edits give them.");
+        Ui.Label("Follow", "The parts that turn toward the target.");
         // The boxes wrap under each other at the label's gutter when the pane is too narrow for the row.
         var gutter = ImGui.GetCursorPosX();
-        GazePart(gazes, id, gaze, GazeParts.Eyes, "Eyes", "The eyes turn toward the gaze, up to 30° from where the head faces.");
+        GazePart(gazes, id, gaze, GazeParts.Eyes, "Eyes", "Turn up to 30° from where the head faces.");
         GazeNextBox(gutter, "Head");
-        GazePart(gazes, id, gaze, GazeParts.Head, "Head", "The neck and head turn toward the gaze, within a neck's natural range.");
+        GazePart(gazes, id, gaze, GazeParts.Head, "Head", "Turn the neck and head, within a natural range.");
         GazeNextBox(gutter, "Body");
-        GazePart(gazes, id, gaze, GazeParts.Body, "Body", "The upper back turns toward the gaze, sideways only and a little, as the game's own look-at does; the shoulders and arms go with it.");
+        GazePart(gazes, id, gaze, GazeParts.Body, "Body", "Turn the upper back a little sideways. The shoulders and arms follow.");
 
         var mode = (int)gaze.Mode;
+        var modeStart = ImGui.GetCursorScreenPos();
         if (Ui.TabStrip("gaze-mode", GazeModeNames, ref mode))
             SetGaze(gazes, id, WithMode(session, id, gaze, (GazeMode)mode));
-        Ui.Tooltip("Game's: no gaze, the pose as the game gives it. Camera: follows the camera. Position: a spot in the world. Actor: another actor's eyes.");
+        SegmentTips(modeStart, GazeModeNames, GazeModeTips);
 
         switch (gaze.Mode)
         {
@@ -1455,16 +1596,16 @@ internal sealed class PosingWindow : ToolWindow
                 ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
                 if (ImGui.DragFloat3("##gaze-position", ref position, .01f, 0, 0, "%.2f"))
                     SetGaze(gazes, id, gaze with { Position = position });
-                Ui.Tooltip("The spot to look at, in the world.");
-                if (Ui.IconButton("gaze-at-camera", FontAwesomeIcon.Video, "Put the spot where the camera is now.", session.Gaze.CameraPosition != null))
+                Ui.Tooltip("The world position to look at.");
+                if (Ui.IconButton("gaze-at-camera", FontAwesomeIcon.Video, "Look at where the camera is now.", session.Gaze.CameraPosition != null))
                     SetGaze(gazes, id, gaze with { Position = session.Gaze.CameraPosition ?? gaze.Position });
                 ImGui.SameLine();
-                if (Ui.IconButton("gaze-ahead", FontAwesomeIcon.LocationArrow, "Put the spot a metre ahead of the actor's eyes, where it faces."))
+                if (Ui.IconButton("gaze-ahead", FontAwesomeIcon.LocationArrow, "Look at a point 1 m ahead of the actor."))
                 {
                     if (session.Gaze.Ahead(id) is { } ahead)
                         SetGaze(gazes, id, gaze with { Position = ahead });
                     else
-                        gazeProblem = "The actor's eyes can't be read this frame.";
+                        gazeProblem = "Can't read the actor's eyes right now.";
                 }
                 break;
             }
@@ -1476,14 +1617,14 @@ internal sealed class PosingWindow : ToolWindow
         if (gaze.Active && gazes.AimOf(id) == null)
             Ui.HintWrapped(gaze.Mode switch
             {
-                GazeMode.Camera => "The camera can't be read this frame; nothing is turned meanwhile.",
-                GazeMode.Actor => "The actor it looks at can't be read this frame; nothing is turned meanwhile.",
-                _ => "Waiting for the next frame.",
+                GazeMode.Camera => "Can't read the camera right now, so the gaze waits.",
+                GazeMode.Actor => "Can't read the target actor right now, so the gaze waits.",
+                _ => "Waiting…",
             });
         if (gaze.Active && GazeRules.Overlap(gaze.Parts, session.Edits.Snapshot, actor.ObjectIndex) is { Length: > 0 } overlap)
-            Ui.HintWrapped($"Edited bones the gaze also turns: {string.Join(", ", overlap.Select(BoneNames.Readable))}. The gaze turns them first and the edits add on top.");
+            Ui.HintWrapped($"The gaze also turns these edited bones: {string.Join(", ", overlap.Select(BoneNames.Readable))}. Your edits add on top.");
 
-        if (Ui.IconButton("gaze-clear", FontAwesomeIcon.Eraser, "Clear: the eyes, head and body go back to the pose the game and your edits give them.", gazes.Get(id) != null))
+        if (Ui.IconButton("gaze-clear", FontAwesomeIcon.Eraser, "Stop the gaze. The eyes, head and body return to their pose.", gazes.Get(id) != null))
         {
             gazes.Clear(id);
             gazeProblem = null;
@@ -1546,7 +1687,7 @@ internal sealed class PosingWindow : ToolWindow
         using (Ui.Disabled(others.Count == 0))
             if (Ui.Combo("##gaze-target", ref index, labels) && (uint)index < (uint)others.Count)
                 SetGaze(gazes, id, gaze with { Target = new ActorId(others[index].ObjectIndex, others[index].Address) });
-        Ui.Tooltip(others.Count == 0 ? "No other actor is tracked." : "The actor to look at: between its eyes, or its head, or its eye height when neither can be read.");
+        Ui.Tooltip(others.Count == 0 ? "No other actors." : "The actor to look at, between its eyes.");
     }
 
     private void SetGaze(ActorGazes gazes, ActorId id, ActorGaze gaze) => gazeProblem = gazes.Set(id, gaze);
@@ -1585,7 +1726,7 @@ internal sealed class PosingWindow : ToolWindow
 
         var list = statuses.List(id);
         if (list == null)
-            Ui.Hint("The actor's statuses can't be read this frame.");
+            Ui.Hint("Can't read the actor's status effects right now.");
         else if (list.Count == 0)
             Ui.Hint("No status effects.");
         else
@@ -1593,12 +1734,12 @@ internal sealed class PosingWindow : ToolWindow
             {
                 var name = statuses.Name(status.Id);
                 if (Ui.IconButton($"status-remove-{status.Slot}", FontAwesomeIcon.Times,
-                        added ? $"Remove {name}." : $"Remove {name}. Instant Pose didn't add it, so it isn't put back."))
+                        added ? $"Remove {name}." : $"Remove {name}. It wasn't added here, so it won't be restored."))
                     statusProblem = statuses.Remove(id, status.Id, status.Slot);
                 ImGui.SameLine();
                 ImGui.TextUnformatted($"{name} ({status.Id})");
-                Ui.Tooltip(added ? "Added here: it comes off with Clear, when GPose ends and when the plugin unloads."
-                    : "The game's or another tool's: Instant Pose never takes it off by itself.");
+                Ui.Tooltip(added ? "Added here. Removed by Clear, when GPose ends, or when the plugin unloads."
+                    : "From the game or another tool. Never removed automatically.");
                 if (added)
                 {
                     ImGui.SameLine();
@@ -1606,7 +1747,7 @@ internal sealed class PosingWindow : ToolWindow
                 }
             }
 
-        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add##status-add", "Pick a status effect to add. Local only: nobody else sees it."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add##status-add", "Only you see added status effects."))
         {
             statusSearch = string.Empty;
             statusFoundFor = null;
@@ -1614,7 +1755,7 @@ internal sealed class PosingWindow : ToolWindow
         }
         ImGui.SameLine();
         var ours = statuses.Ours(id).Count;
-        if (Ui.IconButton("status-clear", FontAwesomeIcon.Eraser, "Clear: take off the status effects Instant Pose added to this actor.", ours > 0))
+        if (Ui.IconButton("status-clear", FontAwesomeIcon.Eraser, "Remove the status effects added here.", ours > 0))
         {
             statuses.RemoveOurs(id);
             statusProblem = null;
@@ -1639,23 +1780,23 @@ internal sealed class PosingWindow : ToolWindow
         var scale = Theme.Current.Metrics.Scale;
         if (session.StatusSheet.Load() is not { } rows)
         {
-            Ui.Hint("Reading the status list...");
+            Ui.Hint("Loading…");
             ImGui.EndPopup();
             return;
         }
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
         ImGui.SetNextItemWidth(260 * scale);
-        Ui.SearchBox("##status-search", ref statusSearch, "Search by name or id");
-        ImGui.Checkbox("A visual effect only##status-vfx", ref statusVfxOnly);
-        Ui.Tooltip("Brio's filter: only the status effects that show something on the actor.");
+        Ui.SearchBox("##status-search", ref statusSearch, "Search by name or ID");
+        ImGui.Checkbox("Visible effects only##status-vfx", ref statusVfxOnly);
+        Ui.Tooltip("Only effects that show something on the actor.");
         if (statusFoundFor != (statusSearch, statusVfxOnly, rows.Count))
         {
             statusFoundFor = (statusSearch, statusVfxOnly, rows.Count);
             statusFound = [.. StatusCatalog.Search(rows, statusSearch, statusVfxOnly)];
         }
         if (session.StatusSheet.Problem is { } problem)
-            Ui.HintWrapped($"The Status sheet couldn't be read: {problem}");
+            Ui.HintWrapped($"Couldn't read the status list: {problem}");
         if (ImGui.BeginChild("##status-list", new Vector2(260 * scale, 300 * scale)))
         {
             // The sheet has thousands of rows: only the ones in view are drawn.
@@ -1695,11 +1836,11 @@ internal sealed class PosingWindow : ToolWindow
     {
         if (Roster is not { } roster || roster.Row(editor.ActorIndex) is not { Spawn: { } spawn } row)
             return;
-        if (!ImGui.CollapsingHeader("Spawn##spawn-section"))
+        if (!ImGui.CollapsingHeader("Spawned actor##spawn-section"))
             return;
         var session = editor.Session;
         if (spawn.Preset != null)
-            Ui.Hint(session.Presets.Find(spawn.Preset.Value) is { } preset ? $"From the preset {preset.Name}" : "From a preset since deleted");
+            Ui.Hint(session.Presets.Find(spawn.Preset.Value) is { } preset ? $"From the preset {preset.Name}" : "From a deleted preset");
         if (spawn.World is { } world)
             Ui.HintWrapped($"Copied from {ShownNames.World(world.Name, world.Kind, world.ObjectIndex, roster.HidePlayerNames)} ({WorldSources.Label(world.Kind)})");
         if (spawn.Collection != null)
@@ -1708,7 +1849,7 @@ internal sealed class PosingWindow : ToolWindow
             Ui.HintWrapped(note);
 
         var refused = roster.Refusal(row, ActorAction.Companion);
-        Ui.Label("Companion", "A minion, mount or ornament. Needs a companion slot, reserved in the + menu of Actors when it spawned.");
+        Ui.Label("Companion", "A minion, mount or ornament. Needs Reserve a companion slot on when the actor is spawned.");
         var shown = spawn.CompanionPending is { } pending ? $"Setting up {roster.Companions.Describe(pending)}" : roster.Companions.Describe(spawn.Companions);
         using (Ui.Disabled(refused != null))
             if (ImGui.Button($"{shown}##companion-open"))
@@ -1777,38 +1918,73 @@ internal sealed class PosingWindow : ToolWindow
     private void DrawImport(PoseEditor editor, ImportPreview import)
     {
         import.Seen();
-        Ui.SectionHeader("Pose file", import.Label);
+        if (Ui.IconTextButton(FontAwesomeIcon.Times, "Close##import-close", "Back to the bone editor. An open preview is cancelled."))
+        {
+            ImportShown = false;
+            return;
+        }
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        Ui.SectionHeader("Pose file");
+        if (import.Label is { } label)
+            Ui.HintWrapped(label);
+
+        // The preview's Apply and Cancel first, so they stay in view.
+        if (import.Previewing)
+        {
+            if (Ui.PrimaryButton("Apply", FontAwesomeIcon.Check))
+                import.Apply();
+            Ui.Tooltip("Keep the imported pose.");
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel##import-cancel"))
+                import.Cancel();
+            Ui.Tooltip("Return to the pose from before the preview.");
+        }
+        else if (import.File != null && !import.Pending)
+        {
+            if (ImGui.Button("Preview again"))
+                import.Restart();
+            Ui.Tooltip("Show the file's pose on the actor again.");
+        }
+        if (import.Message is { } message)
+            Ui.HintWrapped(message);
+
+        ImGui.Spacing();
+        var style = ImGui.GetStyle();
         if (Ui.PrimaryButton("Open", FontAwesomeIcon.FolderOpen, !import.Loading))
-            dialogs.OpenFileDialog("Open a pose", "Poses{.pose,.cmp,.livepose},Pose files{.pose},CMTool poses{.cmp},LivePose files{.livepose}", (ok, paths) =>
+            dialogs.OpenFileDialog("Open pose", "Poses{.pose,.cmp,.livepose},Pose files{.pose},CMTool poses{.cmp},LivePose files{.livepose}", (ok, paths) =>
             {
                 if (ok && paths.Count > 0)
                     import.Load(paths[0]);
             }, 1, import.Folder, false);
-        Ui.Tooltip("Pick a .pose file (Brio, Ktisis or Anamnesis), a .cmp (CMTool) or a .livepose (Instant Edit). Its pose shows on the actor until you apply or cancel it.");
-        ImGui.SameLine();
-        if (Ui.IconButton("import-library", FontAwesomeIcon.Images, "The pose library: your pose folders as pictures, the favourites and the autosaves", Library != null))
+        Ui.Tooltip("Open a .pose (Brio, Ktisis or Anamnesis), .cmp or .livepose file. It previews until you apply or cancel.");
+        SameLineIfFits(ImGui.GetFrameHeight());
+        if (Ui.IconButton("import-library", FontAwesomeIcon.Images, "Pose library", Library != null))
             Library!.ShowPoses();
-        ImGui.SameLine();
-        if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Import the pose on the clipboard (Brio's copy, or a .pose file's text)", !import.Loading))
+        SameLineIfFits(ImGui.GetFrameHeight());
+        if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Paste a pose from the clipboard, copied from Brio or as .pose text.", !import.Loading))
             import.Paste(ImGui.GetClipboardText() ?? string.Empty);
-        ImGui.SameLine();
-        if (Ui.IconButton("import-reapply", FontAwesomeIcon.Redo, "Import the actor's last applied pose again, with the options it had (the actor isn't moved again)", !import.Loading && import.CanReapply))
+        SameLineIfFits(ImGui.GetFrameHeight());
+        if (Ui.IconButton("import-reapply", FontAwesomeIcon.History, "Import this actor's last pose again, with the same options. The actor isn't moved again.",
+                !import.Loading && import.CanReapply))
             import.Reapply();
-        ImGui.SameLine();
-        if (ImGui.Button("A-pose") && !import.Loading)
-            import.LoadBuiltIn(BuiltInPoses.APose);
-        Ui.Tooltip("Brio's A-pose: rotations only, on the body.");
-        ImGui.SameLine();
-        if (ImGui.Button("T-pose") && !import.Loading)
-            import.LoadBuiltIn(BuiltInPoses.TPose);
-        Ui.Tooltip("Brio's T-pose: rotations only, on the body.");
-        ImGui.SameLine();
+        SameLineIfFits(ButtonWidth("A-pose"));
         using (Ui.Disabled(import.Loading))
-            if (ImGui.Button("From actor"))
-                ImGui.OpenPopup("import-actor");
-        Ui.Tooltip("Another GPose actor's pose as it shows now.");
+            if (ImGui.Button("A-pose"))
+                import.LoadBuiltIn(BuiltInPoses.APose);
+        Ui.Tooltip("A built-in A-pose: rotations only, body only.");
+        SameLineIfFits(ButtonWidth("T-pose"));
+        using (Ui.Disabled(import.Loading))
+            if (ImGui.Button("T-pose"))
+                import.LoadBuiltIn(BuiltInPoses.TPose);
+        Ui.Tooltip("A built-in T-pose: rotations only, body only.");
+        SameLineIfFits(MenuButtonWidth("From actor"));
+        if (MenuButton("From actor##import-actor-open", !import.Loading))
+            ImGui.OpenPopup("import-actor");
+        Ui.Tooltip("Copy another actor's current pose.");
         if (ImGui.BeginPopup("import-actor"))
         {
+            CloseOnEscape();
             var any = false;
             for (var i = 0; i < actorIndices.Length; i++)
             {
@@ -1819,12 +1995,12 @@ internal sealed class PosingWindow : ToolWindow
                     import.LoadActor(actorIndices[i]);
             }
             if (!any)
-                Ui.Hint("No other actor.");
+                Ui.Hint("No other actors.");
             ImGui.EndPopup();
         }
 
         if (import.Loading)
-            Ui.Hint("Reading the pose...");
+            Ui.Hint("Loading…");
         else if (import.Error is { } error)
             Ui.Banner("import-error", Severity.Error, error);
         else if (import.File is { } file)
@@ -1836,7 +2012,7 @@ internal sealed class PosingWindow : ToolWindow
                 fileText = $"{file.Bones.Count} bones{(slots.Length > 0 ? $", with the {string.Join(", ", slots)}" : "")}" +
                            $"{(file.Tool.Length > 0 ? $", saved by {file.Tool}" : "")}";
             }
-            Ui.Hint(fileText);
+            Ui.HintWrapped(fileText);
         }
         if (import.Plan is { } plan)
             foreach (var note in plan.Notes)
@@ -1846,58 +2022,40 @@ internal sealed class PosingWindow : ToolWindow
         if (import.ModelProblem is { } modelProblem)
             Ui.HintWrapped(modelProblem);
 
-        if (import.Previewing)
-        {
-            if (Ui.PrimaryButton("Apply", FontAwesomeIcon.Check))
-                import.Apply();
-            Ui.Tooltip("Keeps the imported pose, as one undo step.");
-            ImGui.SameLine();
-            if (ImGui.Button("Cancel##import-cancel"))
-                import.Cancel();
-            Ui.Tooltip("Puts the pose back as it was.");
-        }
-        else if (import.File != null && !import.Pending)
-        {
-            if (ImGui.Button("Preview again"))
-                import.Restart();
-            Ui.Tooltip("Shows the source's pose on the actor again, to apply or cancel.");
-        }
-        if (import.Message is { } message)
-            Ui.Hint(message);
-
         ImGui.Spacing();
         DrawImportOptions(editor, import);
         ImGui.Spacing();
         DrawImportPresets(import);
 
         ImGui.Spacing();
-        Ui.SectionHeader("Stash", "The actor's edits, kept until GPose ends");
+        Ui.SectionHeader("Stash", "Kept until GPose ends");
         var previewing = import.Previewing || import.Pending;
-        if (ImGui.Button("To stash") && !previewing)
-            import.StashEdits();
-        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Keeps the actor's edits as they are now.");
-        ImGui.SameLine();
+        using (Ui.Disabled(previewing))
+            if (ImGui.Button("Stash edits"))
+                import.StashEdits();
+        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Keep the actor's current edits for later.");
+        SameLineIfFits(ButtonWidth("Restore stash"));
         using (Ui.Disabled(!import.HasStash))
-            if (ImGui.Button("Load from stash"))
+            if (ImGui.Button("Restore stash"))
                 import.LoadStash();
-        Ui.Tooltip("Gives the actor the stashed edits back, as one undo step.");
+        Ui.Tooltip("Replace the actor's edits with the stashed ones.");
 
         ImGui.Spacing();
-        Ui.SectionHeader("Save", "The actor's pose as it shows now");
-        if (Ui.PrimaryButton("Save pose", FontAwesomeIcon.Save, !previewing))
-            dialogs.SaveFileDialog("Save the pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
+        Ui.SectionHeader("Save pose");
+        if (Ui.PrimaryButton("Save", FontAwesomeIcon.Save, !previewing))
+            dialogs.SaveFileDialog("Save pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
             {
                 if (ok)
                     exportProblem = import.Export(file);
             }, import.Folder, false);
-        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Saves the body, face and hair as Brio saves a pose, so Brio, Ktisis and Anamnesis open it.");
-        ImGui.SameLine();
+        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Save a .pose file that Brio, Ktisis and Anamnesis can open.");
+        SameLineIfFits(ButtonWidth("With details…"));
         using (Ui.Disabled(previewing || Details == null))
-            if (ImGui.Button("Save with details..."))
+            if (ImGui.Button("With details…"))
                 Details!.ShowExport();
-        Ui.Tooltip("Saves the pose with an author, a version, tags, a description and a picture, as Brio's export with metadata.");
-        ImGui.SameLine();
-        if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, "Copy the pose to the clipboard, for Brio or another Instant Pose", !previewing))
+        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Save with an author, version, tags, description and thumbnail.");
+        SameLineIfFits(ImGui.GetFrameHeight() + style.ItemSpacing.X);
+        if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, previewing ? "Apply or cancel the preview first." : "Copy the pose to the clipboard. Brio can paste it too.", !previewing))
         {
             if (import.ClipboardText(out var problem) is { } text)
                 ImGui.SetClipboardText(text);
@@ -1907,10 +2065,10 @@ internal sealed class PosingWindow : ToolWindow
             Ui.Banner("export-error", Severity.Error, exportProblem);
     }
 
-    /// <summary>The importer presets: the built-in ones and the saved, to apply, save the options as, rename and delete.</summary>
+    /// <summary>The importer presets: the built-in ones and the saved, to apply, save the options as, rename and delete (asked first).</summary>
     private void DrawImportPresets(ImportPreview import)
     {
-        Ui.SectionHeader("Presets", "Named sets of import options");
+        Ui.SectionHeader("Import presets");
         var names = ImportPresets.Names(import.Presets);
         importPresetIndex = Math.Clamp(importPresetIndex, 0, names.Length - 1);
         var picked = names[importPresetIndex];
@@ -1918,16 +2076,18 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
         Ui.Combo("##import-preset", ref importPresetIndex, names);
         ImGui.SameLine();
-        if (Ui.IconButton("import-preset-apply", FontAwesomeIcon.Check, "Apply the preset's options"))
+        if (Ui.IconButton("import-preset-apply", FontAwesomeIcon.Check, "Apply preset"))
             import.ApplyPreset(picked);
         ImGui.SameLine();
-        if (Ui.IconButton("import-preset-delete", FontAwesomeIcon.Trash, builtIn ? "A built-in preset can't be deleted" : "Delete the preset", !builtIn, danger: true))
+        if (Ui.IconButton("import-preset-delete", FontAwesomeIcon.Trash, builtIn ? "Built-in presets can't be deleted." : "Delete preset", !builtIn, danger: true))
+            ImGui.OpenPopup("import-preset-delete-confirm");
+        if (!builtIn && UiHelpers.ConfirmPopup("import-preset-delete-confirm", $"Delete the import preset {picked}?", "Delete", CloseOnEscape))
             import.DeletePreset(picked);
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
-        ImGui.InputTextWithHint("##import-preset-name", "Preset's name", ref importPresetName, 64);
+        ImGui.InputTextWithHint("##import-preset-name", "Preset name", ref importPresetName, 64);
         var nameProblem = ImportPresets.Problem(importPresetName);
         ImGui.SameLine();
-        if (Ui.IconButton("import-preset-save", FontAwesomeIcon.Save, "Save the options as this preset (replacing one of that name)", nameProblem == null))
+        if (Ui.IconButton("import-preset-save", FontAwesomeIcon.Save, "Save the options as a preset. Replaces one with the same name.", nameProblem == null))
         {
             var saved = import.SavePreset(importPresetName);
             importPresetIndex = Array.IndexOf(ImportPresets.Names(import.Presets), saved);
@@ -1935,7 +2095,7 @@ internal sealed class PosingWindow : ToolWindow
             importPresetProblem = null;
         }
         ImGui.SameLine();
-        if (Ui.IconButton("import-preset-rename", FontAwesomeIcon.Edit, builtIn ? "A built-in preset can't be renamed" : "Rename the picked preset to this name",
+        if (Ui.IconButton("import-preset-rename", FontAwesomeIcon.Edit, builtIn ? "Built-in presets can't be renamed." : "Rename the chosen preset to this name.",
                 !builtIn && nameProblem == null))
         {
             importPresetProblem = import.RenamePreset(picked, importPresetName);
@@ -1946,17 +2106,19 @@ internal sealed class PosingWindow : ToolWindow
             }
         }
         if (importPresetProblem != null)
-            Ui.Hint(importPresetProblem);
+            Ui.HintWrapped(importPresetProblem);
     }
 
     /// <summary>The import's options; a change makes new options, which the preview takes at once.</summary>
     private static void DrawImportOptions(PoseEditor editor, ImportPreview import)
     {
-        Ui.SectionHeader("Import", "What the file gives the actor");
+        Ui.SectionHeader("Import options");
         if (import.Reapplied)
-            Ui.HintWrapped("The last import's options, for this import only: changes here aren't saved.");
+            Ui.HintWrapped("Using the last import's options. Changes here aren't saved.");
         var options = import.Options;
         var next = options;
+        var style = ImGui.GetStyle();
+        float BoxWidth(string label) => ImGui.GetFrameHeight() + style.ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
         // A source that fixes some options (a .cmp, the A-pose and the T-pose) shows the ones it runs with, unchangeable, and says why.
         var forced = import.Source?.Forced;
         var shown = import.Source?.Effective(options) ?? options;
@@ -1965,19 +2127,19 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (ImGui.Checkbox("Rotation", ref rotation))
                 next = next with { Rotation = rotation };
-            ImGui.SameLine();
+            SameLineIfFits(BoxWidth("Position"));
             if (ImGui.Checkbox("Position", ref position))
                 next = next with { Position = position };
             Ui.Tooltip(forced ?? (options.Position == null
-                ? "Automatic: on unless the pose is from a different body shape."
-                : "Set by hand. The wand beside it goes back to automatic."));
+                ? "Automatic: on unless the pose comes from a different body type."
+                : "Set by hand. Click the wand to go back to automatic."));
             if (options.Position != null && forced == null)
             {
                 ImGui.SameLine();
-                if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Automatic: on unless the pose is from a different body shape"))
+                if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Back to automatic: on unless the pose comes from a different body type."))
                     next = next with { Position = null };
             }
-            ImGui.SameLine();
+            SameLineIfFits(BoxWidth("Scale"));
             if (ImGui.Checkbox("Scale", ref scale))
                 next = next with { Scale = scale };
         }
@@ -1985,32 +2147,33 @@ internal sealed class PosingWindow : ToolWindow
             Ui.HintWrapped(forced);
 
         var mode = (int)shown.Mode;
-        Ui.Label("Parts", "The face is the face and the hair; the body is everything else.");
+        Ui.Label("Parts", "Face includes the hair. Body is everything else.");
         using (Ui.Disabled(import.Source?.Kind == SourceKind.Builtin))
             if (Ui.TabStrip("import-mode", ImportModeNames, ref mode))
                 next = next with { Mode = (ImportMode)mode };
         var bones = options.SelectedBones ? 1 : 0;
-        Ui.Label("Bones", "The whole pose, or only the selected bones: a selected bone under one that isn't takes its pose relative to its parent.");
+        var bonesStart = ImGui.GetCursorScreenPos();
         if (Ui.TabStrip("import-bones", ImportBoneNames, ref bones))
             next = next with { SelectedBones = bones == 1 };
+        SegmentTips(bonesStart, ImportBoneNames, ImportBoneTips);
         if (options.SelectedBones)
         {
             bool descendants = options.Descendants, anchors = options.Anchors;
-            if (ImGui.Checkbox("With the bones below them", ref descendants))
+            if (ImGui.Checkbox("Include child bones", ref descendants))
                 next = next with { Descendants = descendants };
             if (ImGui.Checkbox("Anchor groups", ref anchors))
                 next = next with { Anchors = anchors };
-            Ui.Tooltip("The top bone of each selected group keeps its place and only turns.");
+            Ui.Tooltip("The top bone of each selected group keeps its position and only rotates.");
         }
         bool ears = options.ExcludeEars, guard = options.FaceGuard, onOpen = options.ApplyOnSelect;
-        if (ImGui.Checkbox("Leave out the ears", ref ears))
+        if (ImGui.Checkbox("Exclude ears", ref ears))
             next = next with { ExcludeEars = ears };
         if (ImGui.Checkbox("Face guard", ref guard))
             next = next with { FaceGuard = guard };
-        Ui.Tooltip("When the file's face and the actor's are made differently (one has a Dawntrail face), the face and the head are left out.");
+        Ui.Tooltip("Exclude the face and head when only one of the file and the actor has a Dawntrail face.");
         if (ImGui.CollapsingHeader("Categories##import-categories"))
         {
-            Ui.Hint("Unticked categories are left out.");
+            Ui.Hint("Unticked categories are excluded.");
             foreach (var category in editor.Filter.Categories)
             {
                 if (category.IsGroup || !editor.Filter.Offered(category))
@@ -2026,23 +2189,24 @@ internal sealed class PosingWindow : ToolWindow
         bool weapons = shown.Weapons, prop = shown.Prop, ornament = shown.Ornament, transform = shown.ModelTransform;
         using (Ui.Disabled(forced != null))
         {
-            Ui.Label("Weapons and props", "The file's weapons, prop and ornament go to the actor's, when it has them out.");
+            Ui.SectionHeader("Weapons and props");
+            Ui.Tooltip("Applied to the actor's own when it has them out.");
             if (ImGui.Checkbox("Weapons", ref weapons))
                 next = next with { Weapons = weapons };
-            Ui.Tooltip("The main hand's and the off hand's weapons, together.");
-            ImGui.SameLine();
+            Ui.Tooltip("Main hand and off hand together.");
+            SameLineIfFits(BoxWidth("Prop"));
             if (ImGui.Checkbox("Prop", ref prop))
                 next = next with { Prop = prop };
-            ImGui.SameLine();
+            SameLineIfFits(BoxWidth("Ornament"));
             if (ImGui.Checkbox("Ornament", ref ornament))
                 next = next with { Ornament = ornament };
-            if (ImGui.Checkbox("Apply the file's actor transform", ref transform))
+            if (ImGui.Checkbox("Apply actor transform", ref transform))
                 next = next with { ModelTransform = transform };
-            Ui.Tooltip("Moves, turns and scales the actor by as much as the file's actor was moved, from where it stands now (Brio's import transform). Part of the same undo step.");
+            Ui.Tooltip("Move, rotate and scale the actor by as much as the file's actor was moved.");
         }
         if (ImGui.Checkbox("Apply on open", ref onOpen))
             next = next with { ApplyOnSelect = onOpen };
-        Ui.Tooltip("A file picked is applied at once, as one undo step, without the preview.");
+        Ui.Tooltip("Apply files as soon as they're opened, without a preview.");
         if (next != options)
             import.SetOptions(next);
     }
