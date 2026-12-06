@@ -42,7 +42,7 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            problem = $"The .chara file can't be opened: {e.Message}";
+            problem = $"Couldn't open the .chara file: {e.Message}";
             return null;
         }
     }
@@ -51,7 +51,7 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
     public string? Apply(int objectIndex, nint address, CharaFile file, NpcParts parts)
     {
         if (session.Appearances.Resolve(objectIndex).Actor is { } actor && actor.Address != address)
-            return $"Actor {objectIndex} changed before the file went on.";
+            return "The actor changed before the file was applied.";
         return session.Charas.Apply(objectIndex, file, parts).Problem;
     }
 
@@ -62,11 +62,11 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
     public (SpawnView? Spawned, string? Problem) Spawn(CharaFile file, NpcParts parts)
     {
         if (!session.GPose.IsGPosing)
-            return (null, "Spawning needs GPose.");
+            return (null, ActorSpawns.NotInGPose);
         if (CharaApply.Mask(parts, file) == LookFields.None && CharaApply.Held(parts, file).Count == 0)
             return (null, $"The file has none of {NpcApply.Describe(parts)}.");
         if (roster.Rows().FirstOrDefault(row => row.Kind == ActorKind.Yours) is not { } you)
-            return (null, "Your GPose character isn't tracked.");
+            return (null, "Your character isn't loaded yet.");
         if (roster.Refusal(you, ActorAction.Clone) is { } refused)
             return (null, refused);
         var (spawned, problem) = roster.Clone(you.Index, roster.ReserveCompanion, roster.CopyPosition);
@@ -87,17 +87,17 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
         var (resolved, refused) = appearances.Resolve(objectIndex);
         if (resolved is not { } actor)
         {
-            problem = refused ?? $"Actor {objectIndex} isn't tracked.";
+            problem = refused ?? "The actor is gone.";
             return null;
         }
         if (appearances.Redrawing(objectIndex) != null)
         {
-            problem = $"Actor {objectIndex} is being redrawn; save once it is drawn.";
+            problem = "The actor is redrawing. Save again once it's done.";
             return null;
         }
         if (appearances.Read(objectIndex) is not { } read)
         {
-            problem = $"The look of actor {objectIndex} can't be read (isn't it drawn yet?).";
+            problem = "Couldn't read the actor's look. It may still be loading.";
             return null;
         }
         var colours = new Dictionary<HeldField, Vector4>();
@@ -123,17 +123,17 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
         catch (ArgumentException e)
         {
             // A number JSON can't hold (a transparency that isn't finite).
-            return $"Not saved: the look can't be written ({e.Message}).";
+            return $"Not saved: couldn't write the look ({e.Message}).";
         }
         if (CharaFiles.Read(Encoding.UTF8.GetBytes(text), out var unreadable) == null)
-            return $"Not saved: the file written would not read back. {unreadable}";
+            return $"Not saved: the file wouldn't load back correctly. {unreadable}";
         try
         {
             File.WriteAllText(path, text, new UTF8Encoding(false));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return $"The .chara file can't be saved: {e.Message}";
+            return $"Couldn't save the .chara file: {e.Message}";
         }
         if (remember)
             Remember(path);

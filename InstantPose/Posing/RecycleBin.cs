@@ -74,6 +74,6 @@ internal static partial class RecycleBin
         if (aborted)
             throw new OperationCanceledException("The file was kept.");
         if (result != 0 || File.Exists(full))
-            throw new IOException($"The file could not be moved to the Recycle Bin (error {result}).");
+            throw new IOException($"Couldn't move the file to the Recycle Bin (error {result}).");
     }
 }

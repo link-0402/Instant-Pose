@@ -158,9 +158,9 @@ internal static class McdfScenarios
     /// <summary>The magic, the version and the header length, each refused with why, before anything is allocated for the header.</summary>
     static void HeaderRefusals()
     {
-        Refused([], "doesn't start with MCDF", "header: an empty stream");
-        Refused([.. "MCDX"u8, 1, 1, 0, 0, 0, (byte)'{'], "doesn't start with MCDF", "header: the wrong magic");
-        Refused([.. "MCD"u8], "doesn't start with MCDF", "header: three bytes");
+        Refused([], "isn't an MCDF file", "header: an empty stream");
+        Refused([.. "MCDX"u8, 1, 1, 0, 0, 0, (byte)'{'], "isn't an MCDF file", "header: the wrong magic");
+        Refused([.. "MCD"u8], "isn't an MCDF file", "header: three bytes");
         Refused([.. "MCDF"u8], "ends before its version", "header: ends before the version");
         Refused(Raw(2, "{}"), "version is 2", "header: version 2");
         Refused(Raw(0, "{}"), "version is 0", "header: version 0");
@@ -169,8 +169,8 @@ internal static class McdfScenarios
         Refused(Head(1, 0), "header length 0", "header: length 0");
         Refused(Head(1, -1), "header length -1", "header: length -1");
         Refused(Head(1, int.MinValue), "isn't valid", "header: the lowest length");
-        Refused(Head(1, McdfFiles.MaxHeaderBytes + 1), "more than the 16 MB", "header: one byte over 16 MB");
-        Refused(Head(1, int.MaxValue), "more than the 16 MB", "header: the largest length");
+        Refused(Head(1, McdfFiles.MaxHeaderBytes + 1), "larger than 16 MB", "header: one byte over 16 MB");
+        Refused(Head(1, int.MaxValue), "larger than 16 MB", "header: the largest length");
         Refused(Head(1, McdfFiles.MaxHeaderBytes), "ends inside its header (0 of 16777216 bytes)", "header: exactly 16 MB is read (and found missing)");
         Refused([.. Head(1, 10), .. "{}"u8], "ends inside its header (2 of 10 bytes)", "header: the JSON cut short");
         Refused([.. Head(1, 3), .. "{}"u8], "ends inside its header (2 of 3 bytes)", "header: the JSON a byte short");
@@ -185,8 +185,8 @@ internal static class McdfScenarios
     {
         Accepted(Json(FileJson(length: "0")), "length: 0 accepted");
         Accepted(Json(FileJson(length: McdfFiles.MaxFileBytes.ToString())), "length: exactly 1 GB accepted");
-        Refused(Json(FileJson(length: (McdfFiles.MaxFileBytes + 1).ToString())), "more than the 1 GB", "length: one byte over 1 GB");
-        Refused(Json(FileJson(length: long.MaxValue.ToString())), "more than the 1 GB", "length: the largest");
+        Refused(Json(FileJson(length: (McdfFiles.MaxFileBytes + 1).ToString())), "larger than 1 GB", "length: one byte over 1 GB");
+        Refused(Json(FileJson(length: long.MaxValue.ToString())), "larger than 1 GB", "length: the largest");
         Refused(Json(FileJson(length: "-1")), "length -1 is negative", "length: -1");
         Refused(Json(FileJson(length: long.MinValue.ToString())), "is negative", "length: the lowest");
         Refused(Json(FileJson(length: "1.5")), "no whole-number Length", "length: a fraction");
@@ -195,7 +195,7 @@ internal static class McdfScenarios
         Refused(Json("""{ "GamePaths": [], "Hash": "x" }"""), "File 1 has no whole-number Length", "length: missing");
         var gigabyte = McdfFiles.MaxFileBytes.ToString();
         Accepted(Json(string.Join(",", Enumerable.Repeat(FileJson(length: gigabyte), 8))), "length: exactly 8 GB in all accepted");
-        Refused(Json(string.Join(",", [.. Enumerable.Repeat(FileJson(length: gigabyte), 8), FileJson(length: "1")])), "add up to more than the 8 GB",
+        Refused(Json(string.Join(",", [.. Enumerable.Repeat(FileJson(length: gigabyte), 8), FileJson(length: "1")])), "add up to more than 8 GB",
             "length: one byte over 8 GB in all");
     }
 
@@ -204,13 +204,13 @@ internal static class McdfScenarios
     {
         var file = FileJson(paths: "", length: "0");
         Accepted(Json(string.Join(",", Enumerable.Repeat(file, McdfFiles.MaxFiles))), "count: exactly 20000 files accepted");
-        Refused(Json(string.Join(",", Enumerable.Repeat(file, McdfFiles.MaxFiles + 1))), "20001 files, more than the 20000", "count: 20001 files");
+        Refused(Json(string.Join(",", Enumerable.Repeat(file, McdfFiles.MaxFiles + 1))), "20001 files; the limit is 20000", "count: 20001 files");
         var swap = """{ "GamePaths": [], "FileSwapPath": "chara/a.tex" }""";
         Accepted(Json(swaps: string.Join(",", Enumerable.Repeat(swap, McdfFiles.MaxSwaps))), "count: exactly 20000 swaps accepted");
-        Refused(Json(swaps: string.Join(",", Enumerable.Repeat(swap, McdfFiles.MaxSwaps + 1))), "20001 swaps, more than the 20000", "count: 20001 swaps");
+        Refused(Json(swaps: string.Join(",", Enumerable.Repeat(swap, McdfFiles.MaxSwaps + 1))), "20001 swaps; the limit is 20000", "count: 20001 swaps");
         string Paths(int count) => string.Join(",", Enumerable.Range(0, count).Select(i => $"\"chara/{i}.tex\""));
         Accepted(Json(FileJson(paths: Paths(McdfFiles.MaxPathsPerEntry))), "count: exactly 1000 paths to a file accepted");
-        Refused(Json(FileJson(paths: Paths(McdfFiles.MaxPathsPerEntry + 1))), "1001 game paths in file 1, more than the 1000", "count: 1001 paths to a file");
+        Refused(Json(FileJson(paths: Paths(McdfFiles.MaxPathsPerEntry + 1))), "1001 game paths in file 1; the limit is 1000", "count: 1001 paths to a file");
         Refused(Json(swaps: $$"""{ "GamePaths": [ {{Paths(McdfFiles.MaxPathsPerEntry + 1)}} ], "FileSwapPath": "chara/a.tex" }"""), "game paths in swap 1",
             "count: 1001 paths to a swap");
     }
@@ -463,9 +463,9 @@ internal static class McdfScenarios
         Expect(noise, "", "noise");
         var stopped = new CancellationTokenSource();
         stopped.Cancel();
-        Expect(compressed, "was stopped", "a stopped read", stopped.Token);
+        Expect(compressed, "was cancelled", "a stopped read", stopped.Token);
         var inspected = McdfFiles.Inspect(Path.Combine(parent, "missing.mcdf"), out var problem, out _);
-        Check(inspected == null && problem != null && problem.Contains("can't be read", StringComparison.Ordinal), "compressed refused: a missing file");
+        Check(inspected == null && problem != null && problem.Contains("Couldn't read the MCDF file", StringComparison.Ordinal), "compressed refused: a missing file");
         CleanUp(folders);
     }
 

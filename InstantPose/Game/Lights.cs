@@ -85,9 +85,9 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
         if (Take(fields, LightFields.LightShape) && !LightDefaults.Spawnable(LightShape))
             return LightDefaults.ShapeRefused(LightShape);
         if (Take(fields, LightFields.LightFlags) && (LightFlags & ~KnownFlags) != 0)
-            return $"LightFlags {LightFlags} has a bit ClientStructs doesn't name (1 to 32).";
+            return $"Unknown light flags ({LightFlags}).";
         if (Take(fields, LightFields.FalloffType) && FalloffType > 2)
-            return $"FalloffType {FalloffType} isn't linear (0), quadratic (1) or cubic (2).";
+            return $"Falloff type {FalloffType} must be linear (0), quadratic (1) or cubic (2).";
         if (Take(fields, LightFields.Color) && !Finite(Color.X, Color.Y, Color.Z)
             || Take(fields, LightFields.Intensity) && !float.IsFinite(Intensity)
             || Take(fields, LightFields.ShadowPlaneNear) && !float.IsFinite(ShadowPlaneNear)
@@ -99,9 +99,9 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
             || Take(fields, LightFields.Range) && !float.IsFinite(Range)
             || Take(fields, LightFields.CharacterShadowRange) && !float.IsFinite(CharacterShadowRange)
             || Take(fields, LightFields.Position) && !Finite(Position.X, Position.Y, Position.Z))
-            return "Give finite numbers.";
+            return "Enter valid numbers.";
         if (Take(fields, LightFields.Rotation) && !(Finite(Rotation.X, Rotation.Y, Rotation.Z, Rotation.W) && Rotation.LengthSquared() > 1e-12f))
-            return "The turn isn't usable: a value isn't a number or it is zero.";
+            return "The rotation is invalid.";
         return null;
     }
 
@@ -183,8 +183,8 @@ internal static class LightDefaults
     public static bool Spawnable(uint shape) => shape is >= (uint)LightShapeId.WorldLight and <= (uint)LightShapeId.FlatLight;
 
     public static string ShapeRefused(uint shape) => shape is (uint)LightShapeId.Line or (uint)LightShapeId.Specular
-        ? $"Shape {shape} ({(LightShapeId)shape}) waits for p6-map open check 12: only world (1), point (2), spot (3) and flat (4) lights for now."
-        : $"Shape {shape} isn't a light shape: world (1), point (2), spot (3) or flat (4).";
+        ? $"{(LightShapeId)shape} lights aren't supported yet. Use a world, point, spot or flat light."
+        : $"Unknown light shape {shape}. Use a world, point, spot or flat light.";
 
     /// <summary>The shape's new values at the origin, unturned; null for a shape that isn't made.</summary>
     public static LightValues? For(uint shape) => Spawnable(shape)
@@ -370,8 +370,8 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     public const int WorldListCap = 50;
 
     public const string NotInGPose = "Enter GPose to change lights.";
-    public const string NoCamera = "The camera can't be read: no GPose camera yet, or a cutscene plays.";
-    public const string NotFound = "The world walk doesn't find a light there (any more): refresh the list.";
+    public const string NoCamera = "Couldn't read the camera. It may not be ready yet, or a cutscene is playing.";
+    public const string NotFound = "That world light is gone. Refresh the list.";
 
     private readonly List<Light> lights = [];
     private readonly Baseline?[] baselines = new Baseline?[CameraSlots];
@@ -455,7 +455,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (!game.InGPose)
             return (null, NotInGPose);
         if (ImportedBy(address) is { } copy)
-            return (null, $"That world light is imported already, as {copy.Label}: delete the copy to import it again.");
+            return (null, $"That world light is already imported as {copy.Label}. Delete the copy to import it again.");
         if (Walk().FirstOrDefault(view => view.Address == address) is not { } found)
             return (null, NotFound);
         var (made, problem) = Make(found.Values, LightFields.All, imported: true);
@@ -483,18 +483,18 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (!game.InGPose)
             return NotInGPose;
         if (ImportedBy(address) is { } copy)
-            return $"That world light is hidden while its copy, {copy.Label}, lives: delete the copy to show it again.";
+            return $"That world light is hidden while its copy, {copy.Label}, exists. Delete the copy to show it again.";
         if (on)
-            return !worldOff.ContainsKey(address) ? "Instant Pose didn't turn that world light off."
+            return !worldOff.ContainsKey(address) ? "That world light wasn't turned off here."
                 : ShowWorldOff([address]) == 1 ? null
-                : "The world light couldn't be turned back on: a fresh walk no longer finds it there, or the game refused.";
+                : "Couldn't turn the world light back on: it's gone, or the game refused.";
         if (worldOff.ContainsKey(address))
             return null;
         if (Walk().FirstOrDefault(view => view.Address == address) is not { } found)
             return NotFound;
         if (!found.Visible)
-            return "That world light is off in the zone itself; Instant Pose leaves it.";
-        return HideWorld(found) ? null : "The world light couldn't be turned off.";
+            return "That world light is already off in this zone.";
+        return HideWorld(found) ? null : "Couldn't turn the world light off.";
     }
 
     /// <summary>
@@ -510,9 +510,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         {
             var off = (addresses ?? worldOff.Keys).Where(worldOff.ContainsKey).Distinct().ToArray();
             if (off.Length == 0)
-                return (0, "None of them is turned off here.");
+                return (0, "None of them were turned off here.");
             var shown = ShowWorldOff(off);
-            return (shown, shown == 0 ? "None of them could be turned back on: a fresh walk no longer finds them there, or the game refused." : null);
+            return (shown, shown == 0 ? "Couldn't turn any of them back on: they're gone, or the game refused." : null);
         }
         var found = Walk();
         var asked = addresses?.ToHashSet();
@@ -521,7 +521,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             if ((asked == null || asked.Contains(view.Address)) && view.Visible && !worldOff.ContainsKey(view.Address) && ImportedBy(view.Address) == null
                 && HideWorld(view))
                 done++;
-        return (done, done == 0 ? "None of them could be turned off: they are off already, hidden by a copy, or no longer found." : null);
+        return (done, done == 0 ? "Couldn't turn any of them off: they're already off, hidden by a copy, or gone." : null);
     }
 
     /// <summary>Hides a world light the walk found and remembers it as turned off here; false when the game refused.</summary>
@@ -672,7 +672,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (game.Alive(light.Address) && (fields & LightFields.LightShape) != 0 && !GoboPaths.Takes(values.LightShape) && light.Gobo != null
             && ClearGobo(id) is { } dropped)
             return dropped;
-        if (game.Alive(light.Address) && Write(light.Address, values, fields, $"Light {id} ({light.Label})", out problem))
+        if (game.Alive(light.Address) && Write(light.Address, values, fields, light.Label, out problem))
             return null;
         if (problem != null)
             return problem;
@@ -696,7 +696,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             return LightDefaults.ShapeRefused(shape);
         var reset = fields & LightDefaults.Resettable(shape);
         if (reset == LightFields.None)
-            return "Nothing to reset: a light's shape, place and turn have no new value, nor a world light's range.";
+            return "Nothing to reset: shape, position and rotation have no default, nor does a world light's range.";
         return Set(id, defaults, reset);
     }
 
@@ -729,7 +729,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         }
         catch (Exception e)
         {
-            var problem = $"Light {id} ({light.Label}): turning it {(visible ? "on" : "off")} failed: {e.GetType().Name}: {e.Message}";
+            var problem = $"Couldn't turn {light.Label} {(visible ? "on" : "off")}: {e.Message}";
             warn?.Invoke(problem);
             return problem;
         }
@@ -758,13 +758,13 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
             return Gone(light);
         if (!GoboPaths.Takes(read.Values.LightShape))
             return GoboPaths.ShapeRefused;
-        var what = $"Light {id} ({light.Label})";
+        var what = light.Label;
         try
         {
             if (game.TextureUnavailable is { } unavailable)
                 return unavailable;
             if (!game.FileExists(path))
-                return $"The game has no file {path}.";
+                return $"Game file not found: {path}";
             if (Holds(light) && !game.ClearTexture(light.Address))
                 return Gone(light);
             light.Gobo = null;
@@ -777,7 +777,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         }
         catch (Exception e)
         {
-            var problem = $"{what}: the texture failed: {e.GetType().Name}: {e.Message}";
+            var problem = $"{what}: couldn't set the texture: {e.Message}";
             warn?.Invoke(problem);
             return problem;
         }
@@ -799,7 +799,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         }
         catch (Exception e)
         {
-            var problem = $"Light {id} ({light.Label}): releasing the texture failed: {e.GetType().Name}: {e.Message}";
+            var problem = $"{light.Label}: couldn't remove the texture: {e.Message}";
             warn?.Invoke(problem);
             return problem;
         }
@@ -989,7 +989,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         }
         catch (Exception e)
         {
-            return $"Turning {CameraLabel(index)} off failed: {e.GetType().Name}: {e.Message}";
+            return $"Couldn't turn {CameraLabel(index)} off: {e.Message}";
         }
     }
 
@@ -1005,11 +1005,11 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if ((uint)index >= CameraSlots)
             return UnknownSlot(index);
         if (baselines[index] is not { } baseline || (baseline.Touched & fields) == LightFields.None)
-            return $"{CameraLabel(index)}: Instant Pose changed nothing there to put back.";
+            return $"{CameraLabel(index)} has no changes to reset.";
         if (game.CameraSlot(index) != baseline.Address)
         {
             baselines[index] = null;
-            return $"{CameraLabel(index)}: the slot no longer holds the light Instant Pose changed; nothing put back.";
+            return $"{CameraLabel(index)} is now a different light, so nothing was reset.";
         }
         var back = baseline.Touched & fields;
         if (!Write(baseline.Address, baseline.Found, back, CameraLabel(index), out var problem))
@@ -1159,10 +1159,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         }
         catch (Exception e)
         {
-            (address, problem) = (0, $"The game's create failed: {e.GetType().Name}: {e.Message}");
+            (address, problem) = (0, $"Couldn't create the light: {e.Message}");
         }
         if (address == 0)
-            return (null, problem ?? "The game couldn't make the light.");
+            return (null, problem ?? "Couldn't create the light.");
         var id = nextId++;
         var light = new Light(id, label is { Length: > 0 } ? label : $"{(imported ? "World light" : "Light")} {id}", address) { Imported = imported };
         lights.Add(light);
@@ -1173,7 +1173,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     private string Gone(Light light)
     {
         Lose(light, "the game no longer holds it");
-        return $"Light {light.Id} is gone: the game no longer holds it.";
+        return $"{light.Label} is gone.";
     }
 
     /// <summary>Runs the game's write: false with no problem when the address no longer holds a light, false with why when it threw (reported).</summary>
@@ -1186,7 +1186,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         }
         catch (Exception e)
         {
-            problem = $"{what}: the write failed: {e.GetType().Name}: {e.Message}";
+            problem = $"{what}: couldn't apply the change: {e.Message}";
             warn?.Invoke(problem);
             return false;
         }
@@ -1219,12 +1219,12 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     private Light? Get(int id) => lights.FirstOrDefault(light => light.Id == id);
 
-    private static string Unknown(int id) => $"There is no light {id}.";
+    private static string Unknown(int id) => $"Light {id} doesn't exist.";
 
-    private static string UnknownSlot(int index) => $"There is no camera light {index + 1}: they are 1 to {CameraSlots}.";
+    private static string UnknownSlot(int index) => $"Camera light {index + 1} doesn't exist. There are {CameraSlots}.";
 
     private static string NotOn(int index) =>
-        $"{CameraLabel(index)} isn't on, or Instant Pose can't see it yet (it knows the light virtual table only once it has made a light).";
+        $"{CameraLabel(index)} isn't on, or can't be detected until a light has been added.";
 
     private static LightView View(Light light) => new(light.Id, light.Label, light.Address, light.Hidden, light.Imported, light.Import, light.Gobo);
 }

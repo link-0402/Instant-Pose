@@ -64,18 +64,18 @@ internal sealed partial class ActorSpawns
         spawn.Mcdf = new McdfOnSpawn(load.FullPath ?? load.Source, collection, load.Folder);
         if (load.Redirects.Count > 0 &&
             temporaries.AddTemporaryMod(collection, McdfFilesTag, load.Redirects, string.Empty, McdfPriority) is { Status: not AssignStatus.Applied } filed)
-            return Abandon(spawn, $"Penumbra refused the file's files ({DescribeTemporary(filed)}).");
+            return Abandon(spawn, $"Penumbra refused the MCDF's files ({DescribeTemporary(filed)}).");
         if (load.Header.Manipulations.Length > 0 &&
             temporaries.AddTemporaryMod(collection, McdfMetaTag, NoPaths, load.Header.Manipulations, McdfPriority) is { Status: not AssignStatus.Applied } meta)
-            return Abandon(spawn, $"Penumbra refused the file's meta changes ({DescribeTemporary(meta)}).");
+            return Abandon(spawn, $"Penumbra refused the MCDF's meta changes ({DescribeTemporary(meta)}).");
         if (temporaries.AssignTemporary(collection, objectIndex) is { Status: not AssignStatus.Applied } assigned)
-            return Abandon(spawn, $"Penumbra couldn't put the temporary collection on the spawn ({DescribeTemporary(assigned)}).");
+            return Abandon(spawn, $"Penumbra couldn't assign the temporary collection to the actor ({DescribeTemporary(assigned)}).");
 
         var left = new List<string>();
         if (load.Header.Glamourer.Length > 0)
         {
             if (!looks.Available)
-                left.Add("Glamourer isn't loaded, or its version isn't supported: the file's Glamourer look wasn't applied.");
+                left.Add("Glamourer isn't loaded or its version isn't supported, so the file's Glamourer look wasn't applied.");
             else if (switches?.Refused(LinkPlugin.Glamourer, "the file's Glamourer look wasn't applied.") is { } off)
                 left.Add(off);
             else
@@ -99,7 +99,7 @@ internal sealed partial class ActorSpawns
         if (load.Header.CustomizePlus is { } profile)
         {
             if (!profiles.Available)
-                left.Add("Customize+ isn't loaded, or its version isn't supported: the file's profile wasn't applied.");
+                left.Add("Customize+ isn't loaded or its version isn't supported, so the file's profile wasn't applied.");
             else if (switches?.Refused(LinkPlugin.CustomizePlus, "the file's profile wasn't applied.") is { } off)
                 left.Add(off);
             else
@@ -133,16 +133,16 @@ internal sealed partial class ActorSpawns
         if (temporaries == null || folders == null)
             return "MCDF files aren't set up.";
         if (!game.InGPose)
-            return "MCDF files go on spawns only in GPose.";
+            return "Enter GPose to load an MCDF file.";
         if (Find(objectIndex) is not { } spawn)
-            return $"Object {objectIndex} isn't an actor Instant Pose spawned: an MCDF file goes only on Instant Pose's spawns.";
+            return "MCDF files can only be loaded onto spawned actors.";
         if (!game.Exists(spawn.Actor))
-            return $"Spawn {spawn.Name} is no longer there.";
+            return $"{spawn.Name} is gone.";
         if (LinkRefused(spawn, temporaries.Available, LinkPlugin.Penumbra, true) is { } refused)
             return refused;
         var parent = collections.ParentOf(objectIndex);
         return parent != objectIndex && parent != -1
-            ? "Penumbra ties this spawn to another object's identity, so the file's collection would land on that object."
+            ? "Penumbra links this actor to another actor, so the file's collection would affect that one instead."
             : null;
     }
 

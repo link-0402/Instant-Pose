@@ -278,10 +278,10 @@ internal static class LightScenarios
         foreach (var shape in new uint[] { 0, 5, 6, 7 })
         {
             Assertions.Check(LightDefaults.For(shape) == null && !LightDefaults.Spawnable(shape), $"shape {shape}: not made");
-            Assertions.Check(LightDefaults.ShapeRefused(shape).Contains($"Shape {shape}", StringComparison.Ordinal), $"shape {shape}: the refusal names it");
+            Assertions.Check(LightDefaults.ShapeRefused(shape).Contains(shape is 5 or 6 ? $"{(LightShapeId)shape} lights" : $"light shape {shape}", StringComparison.Ordinal), $"shape {shape}: the refusal names it");
         }
-        Assertions.Check(LightDefaults.ShapeRefused(5).Contains("check 12", StringComparison.Ordinal), "Line waits for check 12");
-        Assertions.Check(LightDefaults.ShapeRefused(6).Contains("check 12", StringComparison.Ordinal), "Specular waits for check 12");
+        Assertions.Check(LightDefaults.ShapeRefused(5).Contains("Line lights aren't supported yet", StringComparison.Ordinal), "Line waits for check 12");
+        Assertions.Check(LightDefaults.ShapeRefused(6).Contains("Specular lights aren't supported yet", StringComparison.Ordinal), "Specular waits for check 12");
     }
 
     static void AimLooksForward()
@@ -356,19 +356,19 @@ internal static class LightScenarios
         Assertions.Check(f.Game.Live[light.Address].Intensity == 7f && f.Game.Live[light.Address].Range == 99f, "the fields written");
         Assertions.Check(f.Game.Live[light.Address].Color == new Vector3(20f), "the rest kept");
         var calls = f.Game.Calls.Count;
-        Assertions.Check(f.Lights.Set(light.Id, Edit with { Range = float.NaN }, LightFields.Range) == "Give finite numbers.", "not finite: refused");
+        Assertions.Check(f.Lights.Set(light.Id, Edit with { Range = float.NaN }, LightFields.Range) == "Enter valid numbers.", "not finite: refused");
         Assertions.Check(f.Lights.Set(light.Id, Edit with { Range = float.NaN }, LightFields.Color) == null, "a field not given isn't checked");
         calls++;
         Assertions.Check(f.Lights.Set(light.Id, Edit with { LightShape = 5 }, LightFields.LightShape) == LightDefaults.ShapeRefused(5), "shape 5: refused");
         Assertions.Check(f.Lights.Set(light.Id, Edit with { LightShape = 6 }, LightFields.LightShape) == LightDefaults.ShapeRefused(6), "shape 6: refused");
-        Assertions.Check(f.Lights.Set(light.Id, Edit with { LightFlags = 64 }, LightFields.LightFlags) is { } flag && flag.Contains("LightFlags", StringComparison.Ordinal), "an unnamed flag: refused");
-        Assertions.Check(f.Lights.Set(light.Id, Edit with { FalloffType = 3 }, LightFields.FalloffType) is { } falloff && falloff.Contains("FalloffType", StringComparison.Ordinal), "falloff type 3: refused");
-        Assertions.Check(f.Lights.Set(light.Id, Edit with { Rotation = default }, LightFields.Rotation) is { } turn && turn.Contains("turn", StringComparison.Ordinal), "a zero turn: refused");
-        Assertions.Check(f.Lights.Set(light.Id, Edit with { Position = new Vector3(float.PositiveInfinity) }, LightFields.Position) == "Give finite numbers.", "an infinite position: refused");
-        Assertions.Check(f.Lights.Set(light.Id, Edit with { FlatLightSkewAngleDegrees = new Vector2(0, float.NaN) }, LightFields.FlatLightSkewAngleDegrees) == "Give finite numbers.", "a skew that isn't finite: refused");
-        Assertions.Check(f.Lights.Set(light.Id, Edit with { Color = new Vector3(0, float.NaN, 0) }, LightFields.Color) == "Give finite numbers.", "a colour that isn't finite: refused");
+        Assertions.Check(f.Lights.Set(light.Id, Edit with { LightFlags = 64 }, LightFields.LightFlags) is { } flag && flag.Contains("light flags", StringComparison.Ordinal), "an unnamed flag: refused");
+        Assertions.Check(f.Lights.Set(light.Id, Edit with { FalloffType = 3 }, LightFields.FalloffType) is { } falloff && falloff.Contains("Falloff type", StringComparison.Ordinal), "falloff type 3: refused");
+        Assertions.Check(f.Lights.Set(light.Id, Edit with { Rotation = default }, LightFields.Rotation) is { } turn && turn.Contains("rotation", StringComparison.Ordinal), "a zero turn: refused");
+        Assertions.Check(f.Lights.Set(light.Id, Edit with { Position = new Vector3(float.PositiveInfinity) }, LightFields.Position) == "Enter valid numbers.", "an infinite position: refused");
+        Assertions.Check(f.Lights.Set(light.Id, Edit with { FlatLightSkewAngleDegrees = new Vector2(0, float.NaN) }, LightFields.FlatLightSkewAngleDegrees) == "Enter valid numbers.", "a skew that isn't finite: refused");
+        Assertions.Check(f.Lights.Set(light.Id, Edit with { Color = new Vector3(0, float.NaN, 0) }, LightFields.Color) == "Enter valid numbers.", "a colour that isn't finite: refused");
         Assertions.Check(f.Game.Calls.Count == calls, "no write for a refusal");
-        Assertions.Check(f.Lights.Set(99, Edit, LightFields.Range) == "There is no light 99.", "an unknown id");
+        Assertions.Check(f.Lights.Set(99, Edit, LightFields.Range) == "Light 99 doesn't exist.", "an unknown id");
         f.Game.InGPose = false;
         Assertions.Check(f.Lights.Set(light.Id, Edit, LightFields.Range) == LightList.NotInGPose, "outside GPose: refused");
         Assertions.Check(f.Game.Calls.Count == calls, "still no write");
@@ -395,7 +395,7 @@ internal static class LightScenarios
         Assertions.Check(f.Lights.Delete(first.Id) == null, "delete is taken");
         Assertions.Check(f.Game.Calls.Count(call => call == $"destroy 0x{first.Address:X}") == 1, "destroyed once");
         Assertions.Check(f.Lights.Find(first.Id) == null && f.Lights.Find(second.Id) != null, "only that light gone");
-        Assertions.Check(f.Lights.Delete(first.Id) == "There is no light 1.", "a second delete: unknown");
+        Assertions.Check(f.Lights.Delete(first.Id) == "Light 1 doesn't exist.", "a second delete: unknown");
         Assertions.Check(f.Game.Calls.Count(call => call.StartsWith("destroy", StringComparison.Ordinal)) == 1, "no second destroy");
         Assertions.Check(f.Add().Id == 3, "ids aren't used again");
         Assertions.Check(f.Game.Violations.Count == 0, "nothing but our lights destroyed");
@@ -412,7 +412,7 @@ internal static class LightScenarios
         Assertions.Check(f.Lights.Find(gone.Id) == null && f.Lights.Count == 2, "the step forgets a light gone by itself");
         Assertions.Check(f.Warnings.Any(warning => warning.Contains("Light 1", StringComparison.Ordinal)), "and says so");
         f.Game.Vanish(other.Address);
-        Assertions.Check(f.Lights.Set(other.Id, Edit, LightFields.Range) == "Light 3 is gone: the game no longer holds it.", "a set on one gone: refused");
+        Assertions.Check(f.Lights.Set(other.Id, Edit, LightFields.Range) == "Light 3 is gone.", "a set on one gone: refused");
         Assertions.Check(f.Lights.Find(other.Id) == null, "and it is forgotten");
         Assertions.Check(f.Lights.Read(other.Id) == null, "nothing read for it");
         f.Lights.DeleteAll();
@@ -579,10 +579,10 @@ internal static class LightScenarios
     {
         var f = new Fixture();
         Assertions.Check(f.Lights.SetCamera(0, Edit, LightFields.Range) is { } empty && empty.Contains("isn't on", StringComparison.Ordinal), "an empty slot: refused");
-        Assertions.Check(f.Lights.SetCamera(-1, Edit, LightFields.Range) is { } low && low.Contains("1 to 3", StringComparison.Ordinal), "slot -1: refused");
-        Assertions.Check(f.Lights.SetCamera(3, Edit, LightFields.Range) is { } high && high.Contains("1 to 3", StringComparison.Ordinal), "slot 3: refused");
+        Assertions.Check(f.Lights.SetCamera(-1, Edit, LightFields.Range) is { } low && low.Contains("There are 3", StringComparison.Ordinal), "slot -1: refused");
+        Assertions.Check(f.Lights.SetCamera(3, Edit, LightFields.Range) is { } high && high.Contains("There are 3", StringComparison.Ordinal), "slot 3: refused");
         f.Game.CameraOn(0, GPoseLight);
-        Assertions.Check(f.Lights.SetCamera(0, Edit with { Range = float.NaN }, LightFields.Range) == "Give finite numbers.", "not finite: refused");
+        Assertions.Check(f.Lights.SetCamera(0, Edit with { Range = float.NaN }, LightFields.Range) == "Enter valid numbers.", "not finite: refused");
         Assertions.Check(f.Lights.SetCamera(0, Edit with { LightShape = 6 }, LightFields.LightShape) == LightDefaults.ShapeRefused(6), "shape 6: refused");
         Assertions.Check(f.Lights.CameraViews[0].BaselineAddress == 0, "no baseline taken by a refusal");
         f.Game.InGPose = false;
@@ -686,18 +686,18 @@ internal static class LightScenarios
     static void CloneRefusals()
     {
         var f = new Fixture();
-        Assertions.Check(f.Lights.Clone(1).Problem == "There is no light 1.", "an unknown id");
+        Assertions.Check(f.Lights.Clone(1).Problem == "Light 1 doesn't exist.", "an unknown id");
         Assertions.Check(f.Lights.CloneCamera(0).Problem is { } empty && empty.Contains("isn't on", StringComparison.Ordinal), "an empty slot");
-        Assertions.Check(f.Lights.CloneCamera(3).Problem is { } high && high.Contains("1 to 3", StringComparison.Ordinal), "slot 4");
-        Assertions.Check(f.Lights.CloneCamera(-1).Problem is { } low && low.Contains("1 to 3", StringComparison.Ordinal), "slot 0");
+        Assertions.Check(f.Lights.CloneCamera(3).Problem is { } high && high.Contains("There are 3", StringComparison.Ordinal), "slot 4");
+        Assertions.Check(f.Lights.CloneCamera(-1).Problem is { } low && low.Contains("There are 3", StringComparison.Ordinal), "slot 0");
         f.Game.CameraOn(1, GPoseLight with { LightShape = 6 });
         Assertions.Check(f.Lights.CloneCamera(1).Problem == LightDefaults.ShapeRefused(6), "a camera light of shape 6");
         f.Game.CameraOn(2, GPoseLight with { LightFlags = 64 });
-        Assertions.Check(f.Lights.CloneCamera(2).Problem is { } flags && flags.Contains("LightFlags", StringComparison.Ordinal), "a camera light with an unnamed flag");
+        Assertions.Check(f.Lights.CloneCamera(2).Problem is { } flags && flags.Contains("light flags", StringComparison.Ordinal), "a camera light with an unnamed flag");
         Assertions.Check(Creates(f.Game) == 0, "nothing made by a refusal");
         var light = f.Add();
         f.Game.Vanish(light.Address);
-        Assertions.Check(f.Lights.Clone(light.Id).Problem == "Light 1 is gone: the game no longer holds it.", "a source gone by itself");
+        Assertions.Check(f.Lights.Clone(light.Id).Problem == "Light 1 is gone.", "a source gone by itself");
         Assertions.Check(f.Lights.Find(light.Id) == null, "is forgotten");
         f.Game.CameraOn(0, GPoseLight);
         f.Game.InGPose = false;
@@ -729,7 +729,7 @@ internal static class LightScenarios
         f.Game.CameraPose = new FreePose(new Vector3(float.NaN), 0, 0);
         Assertions.Check(f.Lights.MoveToCamera(light.Id) == LightList.NoCamera, "a camera pose that isn't finite: refused");
         f.Game.CameraPose = pose;
-        Assertions.Check(f.Lights.MoveToCamera(9) == "There is no light 9.", "an unknown id");
+        Assertions.Check(f.Lights.MoveToCamera(9) == "Light 9 doesn't exist.", "an unknown id");
         f.Game.InGPose = false;
         Assertions.Check(f.Lights.MoveToCamera(light.Id) == LightList.NotInGPose, "outside GPose: refused");
         Assertions.Check(f.Game.Calls.Count == calls, "no write for a refusal");
@@ -761,9 +761,9 @@ internal static class LightScenarios
         g.Game.InGPose = false;
         Assertions.Check(g.Lights.SetVisible(gone.Id, false) == LightList.NotInGPose, "outside GPose: refused");
         g.Game.InGPose = true;
-        Assertions.Check(g.Lights.SetVisible(9, false) == "There is no light 9.", "an unknown id");
+        Assertions.Check(g.Lights.SetVisible(9, false) == "Light 9 doesn't exist.", "an unknown id");
         g.Game.Vanish(gone.Address);
-        Assertions.Check(g.Lights.SetVisible(gone.Id, false) == "Light 1 is gone: the game no longer holds it.", "a light gone by itself");
+        Assertions.Check(g.Lights.SetVisible(gone.Id, false) == "Light 1 is gone.", "a light gone by itself");
         Assertions.Check(g.Lights.Count == 0, "is forgotten");
         Assertions.Check(!g.Game.Calls.Any(call => call.StartsWith("visible", StringComparison.Ordinal)), "no visibility written for a refusal");
         Assertions.Check(f.Game.Violations.Count + g.Game.Violations.Count == 0, "nothing but our lights touched");
@@ -795,9 +795,9 @@ internal static class LightScenarios
         f.Lights.Set(point.Id, Source, LightFields.LightShape | LightFields.Range);
         Assertions.Check(f.Lights.Reset(point.Id, LightFields.Range) == null && f.Game.Live[point.Address].Range == 15f, "the range of the shape it has now (spot, 15)");
 
-        Assertions.Check(f.Lights.Reset(9, LightFields.Range) == "There is no light 9.", "an unknown id");
+        Assertions.Check(f.Lights.Reset(9, LightFields.Range) == "Light 9 doesn't exist.", "an unknown id");
         f.Game.Vanish(point.Address);
-        Assertions.Check(f.Lights.Reset(point.Id, LightFields.Range) == $"Light {point.Id} is gone: the game no longer holds it.", "a light gone by itself");
+        Assertions.Check(f.Lights.Reset(point.Id, LightFields.Range) == $"Light {point.Id} is gone.", "a light gone by itself");
         f.Game.InGPose = false;
         Assertions.Check(f.Lights.Reset(spot.Id, LightFields.Range) == LightList.NotInGPose, "outside GPose: refused");
         Assertions.Check(f.Game.Violations.Count == 0, "nothing but a light touched");
@@ -814,7 +814,7 @@ internal static class LightScenarios
         Assertions.Check(f.Lights.CameraViews[0] is { Touched: var left, BaselineAddress: var kept } && left == (LightFields.Intensity | LightFields.Color) && kept == camera,
             "the baseline keeps the rest");
         var calls = f.Game.Calls.Count;
-        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.Range) is { } again && again.Contains("changed nothing", StringComparison.Ordinal), "the range again: nothing to put back");
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.Range) is { } again && again.Contains("has no changes to reset", StringComparison.Ordinal), "the range again: nothing to put back");
         Assertions.Check(f.Lights.RestoreCamera(0, LightFields.Position) is not null, "a field never changed: nothing to put back");
         Assertions.Check(f.Game.Calls.Count == calls, "nothing written for those");
         Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) == null, "the rest put back");
@@ -838,11 +838,11 @@ internal static class LightScenarios
         Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) == LightList.NotInGPose, "outside GPose: refused");
         Assertions.Check(f.Game.Calls.Count == calls && f.Lights.CameraViews[0].BaselineAddress == old, "nothing written, the baseline left for the exit");
         f.Game.InGPose = true;
-        Assertions.Check(f.Lights.RestoreCamera(3, LightFields.All) is { } high && high.Contains("1 to 3", StringComparison.Ordinal), "slot 4");
-        Assertions.Check(f.Lights.RestoreCamera(2, LightFields.All) is { } never && never.Contains("changed nothing", StringComparison.Ordinal), "a slot never changed");
+        Assertions.Check(f.Lights.RestoreCamera(3, LightFields.All) is { } high && high.Contains("There are 3", StringComparison.Ordinal), "slot 4");
+        Assertions.Check(f.Lights.RestoreCamera(2, LightFields.All) is { } never && never.Contains("has no changes to reset", StringComparison.Ordinal), "a slot never changed");
         f.Game.Vanish(old);
         var rebuilt = f.Game.CameraOn(0, GPoseLight with { Range = 7 });
-        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) is { } other && other.Contains("no longer holds", StringComparison.Ordinal), "another light in the slot: refused");
+        Assertions.Check(f.Lights.RestoreCamera(0, LightFields.All) is { } other && other.Contains("is now a different light", StringComparison.Ordinal), "another light in the slot: refused");
         Assertions.Check(f.Game.Calls.Count == calls && f.Game.Live[rebuilt].Range == 7, "neither light written");
         Assertions.Check(f.Lights.CameraViews[0].BaselineAddress == 0, "the old light's baseline dropped");
 
@@ -967,7 +967,7 @@ internal static class LightScenarios
         var line = f.Game.WorldOn(WorldValues with { LightShape = 6 });
         Assertions.Check(f.Lights.Import(line).Problem == LightDefaults.ShapeRefused(6), "a world light of shape 6: refused as a clone is");
         var flagged = f.Game.WorldOn(WorldValues with { LightFlags = 64 });
-        Assertions.Check(f.Lights.Import(flagged).Problem is { } flags && flags.Contains("LightFlags", StringComparison.Ordinal), "an unnamed flag: refused");
+        Assertions.Check(f.Lights.Import(flagged).Problem is { } flags && flags.Contains("light flags", StringComparison.Ordinal), "an unnamed flag: refused");
         Assertions.Check(Creates(f.Game) == creates, "nothing made by a refusal");
         Assertions.Check(!f.Game.Hidden.Contains(line) && !f.Game.Hidden.Contains(flagged) && !f.Game.Touched(line) && !f.Game.Touched(flagged), "and nothing hidden");
         f.Game.InGPose = false;
@@ -1198,7 +1198,7 @@ internal static class LightScenarios
         Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(lamp, true)]), "after a fresh walk, shown");
         Assertions.Check(!f.Game.Hidden.Contains(lamp) && f.Lights.WorldOff.Count == 0, "on, and forgotten");
         Assertions.Check(f.Lights.WorldLights.Single(view => view.Address == lamp).Visible, "the list shows it on");
-        Assertions.Check(f.Lights.SetWorldOn(lamp, true) is { } twice && twice.Contains("didn't turn", StringComparison.Ordinal), "on again: refused, it isn't ours to turn on");
+        Assertions.Check(f.Lights.SetWorldOn(lamp, true) is { } twice && twice.Contains("wasn't turned off here", StringComparison.Ordinal), "on again: refused, it isn't ours to turn on");
         Assertions.Check(f.Game.Violations.Count == 0, "nothing but a world light written");
     }
 
@@ -1206,7 +1206,7 @@ internal static class LightScenarios
     {
         var f = new Fixture();
         var dark = f.Game.WorldOn(WorldValues, visible: false);
-        Assertions.Check(f.Lights.SetWorldOn(dark, false) is { } zone && zone.Contains("zone itself", StringComparison.Ordinal) && !f.Game.Touched(dark), "off in the zone: refused, not written");
+        Assertions.Check(f.Lights.SetWorldOn(dark, false) is { } zone && zone.Contains("already off in this zone", StringComparison.Ordinal) && !f.Game.Touched(dark), "off in the zone: refused, not written");
         Assertions.Check(f.Lights.SetWorldOn(dark, true) is not null && !f.Game.Touched(dark), "and never turned on");
         var ours = f.Add();
         var camera = f.Game.CameraOn(0, GPoseLight);
@@ -1339,7 +1339,7 @@ internal static class LightScenarios
         Assertions.Check(f.Lights.SetWorldOnMany([a, b, b, dark, 0x7777], false) == (2, null), "two turned off");
         Assertions.Check(f.Game.Calls.Skip(start).SequenceEqual(["walk", Shown(a, false), Shown(b, false)]), "after one walk, nearest first, each once");
         Assertions.Check(f.Lights.WorldOff.Keys.Order().SequenceEqual(new[] { a, b }.Order()) && !f.Game.Touched(dark), "remembered; the zone's dark one untouched");
-        Assertions.Check(f.Lights.SetWorldOnMany([a, dark], false) is (0, { } none) && none.Contains("None", StringComparison.Ordinal), "nothing left to do: a problem");
+        Assertions.Check(f.Lights.SetWorldOnMany([a, dark], false) is (0, { } none) && none.Contains("Couldn't turn any of them off", StringComparison.Ordinal), "nothing left to do: a problem");
 
         // All off: every light the walk finds that is on, not those hidden by a copy.
         start = f.Game.Calls.Count;

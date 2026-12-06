@@ -135,7 +135,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// <summary>Frames a redraw stage waits (Brio's 100 tries): then the actor is enabled anyway, or the wait for its draw object ends.</summary>
     public const int MaxWaitFrames = 100;
 
-    public const string NotGPosing = "Appearance changes work only in GPose.";
+    public const string NotGPosing = "Look changes only work in GPose.";
 
     // The parts set by their own game call, in place, by a set or a put back.
     private const LookFields Direct = LookFields.Weapons | LookFields.Glasses | LookFields.Toggles | LookFields.Alpha;
@@ -165,7 +165,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// <summary>Why an object index is never written (outside the GPose actors), or null.</summary>
     public static string? OutOfRange(int objectIndex) => GPoseIndices.InRange(objectIndex)
         ? null
-        : $"Object {objectIndex} isn't a GPose actor ({GPoseIndices.RangeText}): Instant Pose never changes the look of your real character or the world.";
+        : "Only GPose actors' looks can be changed, never your real character or others in the world.";
 
     /// <summary>The guard for a set: the tracked GPose actor at the index, in GPose; or why not.</summary>
     public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
@@ -175,7 +175,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if (!game.InGPose)
             return (null, NotGPosing);
         if (game.Tracked(objectIndex) is not { } actor || !game.Exists(actor))
-            return (null, $"Object {objectIndex} isn't a tracked GPose actor.");
+            return (null, "The actor is gone.");
         return (actor, null);
     }
 
@@ -193,15 +193,15 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if (resolved is not { } actor)
             return (null, problem);
         if (redraws.ContainsKey(objectIndex))
-            return (null, $"A redraw of actor {objectIndex} is under way; try again once it is drawn.");
+            return (null, "The actor is redrawing. Try again in a moment.");
         if (target.Problem is { } bad)
             return (null, $"The look can't be written: {bad}.");
         if ((asked & LookFields.Alpha) != 0 && (!float.IsFinite(target.Alpha) || target.Alpha is < 0 or > 1))
-            return (null, $"Alpha {target.Alpha} isn't 0 to 1.");
+            return (null, $"Transparency {target.Alpha} must be 0 to 1.");
         if ((asked & LookFields.ModelId) != 0 && target.ModelId < 0)
-            return (null, $"Model id {target.ModelId} isn't 0 or more.");
+            return (null, $"Model id {target.ModelId} can't be negative.");
         if (game.Read(actor) is not { } now)
-            return (null, $"The look of actor {objectIndex} can't be read (isn't it drawn yet?).");
+            return (null, "Couldn't read the actor's look. It may still be loading.");
         var customize = (byte[])target.Customize.Clone();
         if (LookSanitizer.Sanitize(customize, asked) is { } unfit)
             return (null, unfit);
@@ -277,11 +277,11 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if (resolved is not { } actor)
             return (null, problem);
         if (redraws.ContainsKey(objectIndex))
-            return (null, $"A redraw of actor {objectIndex} is under way; try again once it is drawn.");
+            return (null, "The actor is redrawing. Try again in a moment.");
         if (Baseline.Find(objectIndex) is not { } baseline || baseline.Actor != actor)
-            return (null, $"Actor {objectIndex} has no change of Instant Pose's to revert.");
+            return (null, "This actor has no look changes to revert.");
         if (game.Read(actor) is not { } now)
-            return (null, $"The look of actor {objectIndex} can't be read (isn't it drawn yet?).");
+            return (null, "Couldn't read the actor's look. It may still be loading.");
         Overrides.Remove(objectIndex);
         Baseline.Forget(objectIndex);
         var (drawn, data) = baseline.Targets(now);

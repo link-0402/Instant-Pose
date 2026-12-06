@@ -194,7 +194,7 @@ internal static class GazeScenarios
 
         // The target can't be one that is gone.
         game.Actors.Remove(Spawn);
-        Assertions.Check(gazes.Set(You, new ActorGaze(GazeParts.Head, GazeMode.Actor, Target: Spawn)) is { } why && why.Contains("202"),
+        Assertions.Check(gazes.Set(You, new ActorGaze(GazeParts.Head, GazeMode.Actor, Target: Spawn)) is { } why && why.Contains("The actor to look at is gone"),
             "a gaze at an actor that isn't tracked is refused");
     }
 
@@ -273,7 +273,7 @@ internal static class GazeScenarios
         game.NotDrawn.Add(Brio);
         Assertions.Check(gazes.Set(Brio, new ActorGaze(GazeParts.Head, GazeMode.Camera)) == "Not a valid character now.", "the game's refusal comes back as is");
         Assertions.Check(gazes.Set(Spawn, new ActorGaze(GazeParts.Head, GazeMode.Actor, Target: Brio)) == null, "but such an actor can be looked at");
-        Assertions.Check(gazes.Set(new ActorId(250, 0x5000), new ActorGaze(GazeParts.Head, GazeMode.Camera)) is { } untracked && untracked.Contains("250"),
+        Assertions.Check(gazes.Set(new ActorId(250, 0x5000), new ActorGaze(GazeParts.Head, GazeMode.Camera)) is { } untracked && untracked.Contains("The actor is gone"),
             "an actor that isn't tracked is refused");
         Assertions.Check(gazes.Set(You, new ActorGaze(GazeParts.Head, GazeMode.Actor)) == "Pick the actor to look at.", "an actor gaze needs its actor");
         Assertions.Check(gazes.Set(You, new ActorGaze(GazeParts.Head, GazeMode.Actor, Target: You)) == "An actor can't look at itself.", "an actor can't look at itself");
@@ -485,7 +485,7 @@ internal static class GazeScenarios
 
     static void RigProblems()
     {
-        Assertions.Check(GazeRig.Problem(null) is { } none && none.Contains("reference pose"), "no reference pose: refused, saying so");
+        Assertions.Check(GazeRig.Problem(null) is { } none && none.Contains("skeleton couldn't be read"), "no reference pose: refused, saying so");
         var (skeleton, _, _, rig) = Body();
         Assertions.Check(GazeRig.Problem(skeleton) == null, "the body has the back, neck and head");
         Assertions.Check(rig.Chain.Bones.Select(bone => bone.Name).ToArray() is ["n_root", "n_hara", "j_sebo_a", "j_sebo_b", "j_sebo_c", "j_kubi", "j_kao"],
@@ -495,7 +495,7 @@ internal static class GazeScenarios
         var noNeck = skeleton with { Bones = [.. skeleton.Bones.Select(bone => bone.Name == "j_kubi" ? bone with { Name = "j_kubi_x" } : bone)] };
         Assertions.Check(GazeRig.Problem(noNeck) is { } why && why.Contains("j_kubi") && GazeRig.Build(noNeck, out _) == null,
             "a skeleton without the neck is refused, naming it, and builds no rig");
-        Assertions.Check(GazeEyes.Problem(skeleton) is { } eyes && eyes.Contains("j_f_eye_l"), "a skeleton without eyes can't turn them, saying why");
+        Assertions.Check(GazeEyes.Problem(skeleton) is { } eyes && eyes.Contains("no eye bones"), "a skeleton without eyes can't turn them, saying why");
     }
 
     static void HeadTurnsToTheSide()

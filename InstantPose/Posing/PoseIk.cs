@@ -34,10 +34,10 @@ internal sealed record IkReport(string Solver, int End, string EndName, string[]
 internal static class PoseIk
 {
     /// <summary>Why a part without a reference pose has no IK: every solver measures from it.</summary>
-    public const string NoReference = "This part's skeleton has no reference pose, so IK can't solve it.";
+    public const string NoReference = "IK doesn't work on this part of the skeleton: it has no rest pose.";
 
     /// <summary>The tip while the IK box is off.</summary>
-    public const string OffTip = "IK is off: the gizmo and the ball move and turn the selected bones alone. Tick the box to bend the limb or the body with them.";
+    public const string OffTip = "IK is off: the gizmo and ball move only the selected bones. Turn IK on to bend the limb or body with them.";
 
     /// <summary>The hands and the wrist helpers that follow their roll.</summary>
     public static readonly (string Hand, string Helper)[] WristHelpers = [("j_te_l", "n_hte_l"), ("j_te_r", "n_hte_r")];
@@ -56,11 +56,11 @@ internal static class PoseIk
         if (!index.TryGetValue(primary, out var bone))
             return NoReference;
         if (primary == PinChains.Body)
-            return "The body moves the whole character. Select the hips to drag them.";
+            return "The body bone moves the whole actor. Select the hips to drag them.";
         if (skeleton.Bones[bone].Parent < 0)
             return FaceSkeleton(skeleton)
                 ? $"Nothing above {BoneNames.Readable(primary)} can bend to drag it."
-                : "The root moves the whole character. Select the hips to drag them.";
+                : "The root moves the whole actor. Select the hips to drag them.";
         if (primary == PinChains.Hips || HeadDrag(skeleton, primary))
             return null;
         return PinChains.DragChain(skeleton, index, primary).Shape == PinChainShape.None

@@ -117,7 +117,7 @@ internal sealed class PoseSession : IDisposable
             // The SSAO function is found by the hooks' scan, after the state the baseline reads was made.
             WorldState.SsaoFunction = WorldHooks.SsaoAddress;
             WorldWaterHousing = new WorldWaterHousing(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing,
-                () => WorldHooks.WaterHook.State == HookState.Unavailable ? $"The water update hook is unavailable ({WorldHooks.WaterHook.Reason}), so the water can't be frozen." : null,
+                () => WorldHooks.WaterHook.State == HookState.Unavailable ? "Freezing the water is unavailable." : null,
                 () => WorldHooks.SsaoProblem);
             FestivalSheet = LoadFestivals(log);
             // Brio's area rule reads where the player stands (the overworld character, also in GPose), on the ground: world X and Z.

@@ -106,17 +106,17 @@ internal static class BoneLinkRecords
     /// <summary>The longest bone name kept.</summary>
     public const int MaxBone = 64;
 
-    public static string? Problem(BoneLinkRecord link) => link.Actor == Guid.Empty ? "Its bone link names no actor." : Problem(link.Bone, link.Offset, link.Turn);
+    public static string? Problem(BoneLinkRecord link) => link.Actor == Guid.Empty ? "Its bone attachment has no actor." : Problem(link.Bone, link.Offset, link.Turn);
 
     /// <summary>Why the bone name, offset and turn can't make a link, or null.</summary>
     public static string? Problem(string bone, Vector3 offset, Quaternion turn)
     {
         if (string.IsNullOrEmpty(bone) || bone.Length > MaxBone || bone.Any(c => c is < '!' or > '~'))
-            return $"Its bone link's bone name isn't 1 to {MaxBone} printable ASCII characters.";
+            return $"Its attached bone's name isn't 1 to {MaxBone} printable ASCII characters.";
         if (!float.IsFinite(offset.X) || !float.IsFinite(offset.Y) || !float.IsFinite(offset.Z))
-            return "Its bone link's offset isn't finite.";
+            return "Its bone attachment's offset is invalid.";
         if (!(float.IsFinite(turn.X) && float.IsFinite(turn.Y) && float.IsFinite(turn.Z) && float.IsFinite(turn.W) && turn.LengthSquared() > 1e-12f))
-            return "Its bone link's turn isn't usable: a value isn't a number or it is zero.";
+            return "Its bone attachment's rotation is invalid.";
         return null;
     }
 
@@ -211,11 +211,11 @@ internal sealed class BoneLinkList(IBoneLinkGame game, LightList lights, PropSpa
         if (Place(target) is not { } now)
             return Unknown(target);
         if (!game.Tracked(actor))
-            return $"Object {actor.ObjectIndex} isn't a tracked actor.";
+            return "The actor is gone.";
         if (BoneLinkRecords.Problem(bone, Vector3.Zero, Quaternion.Identity) is { } refused)
             return refused;
         if (game.Bone(actor, bone) is not { } on || !BoneLinkMath.Finite(on))
-            return $"The bone {bone} of object {actor.ObjectIndex} can't be read now: its body skeleton has no such bone, or it is being redrawn.";
+            return $"Couldn't read the bone {bone}: the actor doesn't have it, or it's redrawing.";
         var (offset, turn) = BoneLinkMath.Attach(on, now);
         Set(target, new BoneLink(actor, bone, offset, turn), now);
         return null;
@@ -232,7 +232,7 @@ internal sealed class BoneLinkList(IBoneLinkGame game, LightList lights, PropSpa
         if (Place(target) == null)
             return Unknown(target);
         if (!game.Tracked(actor))
-            return $"Object {actor.ObjectIndex} isn't a tracked actor.";
+            return "The actor is gone.";
         if (BoneLinkRecords.Problem(bone, offset, turn) is { } refused)
             return refused;
         Set(target, new BoneLink(actor, bone, offset, Quaternion.Normalize(turn)), null);
@@ -281,7 +281,7 @@ internal sealed class BoneLinkList(IBoneLinkGame game, LightList lights, PropSpa
             }
             if (!game.Tracked(state.Link.Actor))
             {
-                Drop(i, "is no longer tracked");
+                Drop(i, "is no longer available");
                 continue;
             }
             if (Place(state.Target) is not { } now)
@@ -327,7 +327,7 @@ internal sealed class BoneLinkList(IBoneLinkGame game, LightList lights, PropSpa
     {
         var state = links[index];
         links.RemoveAt(index);
-        Note = $"{Label(state.Target)} was attached to {state.Link.Bone} of object {state.Link.Actor.ObjectIndex}, which {why}: it stays where it was, attached to nothing.";
+        Note = $"{Label(state.Target)} was attached to {state.Link.Bone} on an actor that {why}. It stays where it was, unattached.";
         warn?.Invoke(Note);
     }
 
@@ -364,5 +364,5 @@ internal sealed class BoneLinkList(IBoneLinkGame game, LightList lights, PropSpa
         ? lights.Find(target.Id)?.Label ?? $"Light {target.Id}"
         : props.Find(target.Id)?.Label ?? $"Prop {target.Id}";
 
-    private static string Unknown(BoneLinkTarget target) => target.Kind == BoneLinkKind.Light ? $"There is no light {target.Id}." : $"There is no prop {target.Id}.";
+    private static string Unknown(BoneLinkTarget target) => target.Kind == BoneLinkKind.Light ? $"Light {target.Id} doesn't exist." : $"Prop {target.Id} doesn't exist.";
 }

@@ -138,16 +138,16 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles profiles, ISpawnLinks spawns, Action<string>? warn = null,
     Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null, PluginSwitches? switches = null)
 {
-    public const string NotGPosing = "The plugin panels work only in GPose.";
-    public const string NoGlamourer = "Glamourer isn't loaded, or its version isn't supported.";
-    public const string NoCustomizePlus = "Customize+ isn't loaded, or its version isn't supported.";
+    public const string NotGPosing = "Plugin changes only work in GPose.";
+    public const string NoGlamourer = "Glamourer isn't loaded or its version isn't supported.";
+    public const string NoCustomizePlus = "Customize+ isn't loaded or its version isn't supported.";
 
     public const string PenumbraRefused =
-        "Penumbra's collection is changed only on actors Instant Pose spawned. On any other actor Penumbra would take it as a saved assignment on " +
-        "the player's name (yours for your GPose character), which Instant Pose can't be sure to put back once GPose is gone.";
+        "Collections can only be changed on spawned actors. On other actors Penumbra would save the change to the player's name, " +
+        "and it might not be restored after GPose.";
 
     public const string YouWarning =
-        "This changes your real Glamourer and Customize+ state; Instant Pose puts it back when GPose ends. Penumbra isn't changed on this actor.";
+        "This changes your real Glamourer and Customize+ state until GPose ends. Penumbra isn't changed on this actor.";
 
     /// <summary>Frames a redraw for a changed collection waits behind one of Instant Pose's own, before it is given up.</summary>
     public const int RedrawWaitFrames = 100;
@@ -211,11 +211,11 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
     public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
     {
         if (!GPoseIndices.InRange(objectIndex))
-            return (null, $"Object {objectIndex} isn't a GPose actor ({GPoseIndices.RangeText}): Instant Pose never changes a plugin's state through your real character or the world.");
+            return (null, "Only GPose actors can be changed, never your real character or others in the world.");
         if (!game.InGPose)
             return (null, NotGPosing);
         if (game.Tracked(objectIndex) is not { } actor || !game.Exists(actor))
-            return (null, $"Object {objectIndex} isn't a tracked GPose actor.");
+            return (null, "The actor is gone.");
         return (actor, null);
     }
 
@@ -241,14 +241,14 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             if (switches?.Refused(LinkPlugin.Glamourer, "the toggles stay on memory.") is { } off)
                 return off;
             if (game.Identity(actor) == null)
-                return "Glamourer can't tie this actor to a player, so its toggles stay on memory.";
+                return "Glamourer can't link this actor to a player, so its toggles stay on memory.";
             if (memoryChanged?.Invoke(objectIndex) == true)
-                return "Instant Pose has its own changes on this actor's look: Revert them first, so memory and Glamourer don't both hold the toggles.";
+                return "This actor has look changes made here. Revert them first, so memory and Glamourer don't both hold the toggles.";
             routes[objectIndex] = actor;
             return null;
         }
         if (records.Any(record => record.Toggles != LookFields.None && record.Actors.Contains(actor)))
-            return "Glamourer holds toggles the plugins route sent for this actor: put Glamourer back first.";
+            return "Glamourer holds toggles sent for this actor. Restore Glamourer first.";
         routes.Remove(objectIndex);
         return null;
     }
@@ -378,7 +378,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         }
         if (record.Toggles == LookFields.None && record.Picked == null)
             Abandon(record, fresh);
-        return failed.Count > 0 ? $"Glamourer didn't take {string.Join(", ", failed)}." : null;
+        return failed.Count > 0 ? $"Glamourer didn't apply {string.Join(", ", failed)}." : null;
     }
 
     /// <summary>
@@ -392,7 +392,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             return problem;
         var mine = records.Where(record => record.Actors.Contains(actor) && (plugin == null || record.Plugin == plugin)).OrderByDescending(record => record.Order).ToList();
         if (mine.Count == 0)
-            return $"Instant Pose has nothing of {(plugin == null ? "the plugins'" : Name(plugin.Value) + "'s")} to put back on object {objectIndex}.";
+            return $"There's no {(plugin == null ? "plugin" : Name(plugin.Value))} state to restore on this actor.";
         var failed = PutBack(mine);
         return failed.Count > 0 ? string.Join(" ", failed) : null;
     }
@@ -478,7 +478,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         if (switches?.Refused(plugin) is { } off)
             return (null, false, off);
         if (game.Identity(actor) is not { } identity)
-            return (null, false, $"{Name(plugin)} can't tie object {actor.ObjectIndex} to a player, so a change couldn't be put back by name; nothing was changed.");
+            return (null, false, $"{Name(plugin)} can't link this actor to a player, so the change couldn't be undone later. Nothing was changed.");
         if (records.FirstOrDefault(record => record.Plugin == plugin && record.Identity.Name == identity.Name) is { } held)
         {
             if (!held.Actors.Contains(actor))
@@ -490,12 +490,12 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         {
             // Glamourer may have taken Instant Pose's memory writes into the state as the game's look: put back, they would stay as yours.
             if (memoryChanged?.Invoke(actor.ObjectIndex) == true)
-                return (null, false, "Instant Pose has its own changes on this actor's look: Revert them first, so Glamourer's state read now doesn't hold them.");
+                return (null, false, "This actor has look changes made here. Revert them first, so Glamourer doesn't keep them.");
             var (read, state) = looks.Read(actor.ObjectIndex);
             if (read.Status == LinkStatus.Locked)
-                return (null, false, "Another plugin locks this actor's Glamourer state, so Instant Pose leaves it alone.");
+                return (null, false, "Another plugin has locked this actor's Glamourer state, so it's left alone.");
             if (read.Status != LinkStatus.Done || state == null)
-                return (null, false, $"Glamourer couldn't read this actor's state ({Describe(read, "Glamourer")}), so a change couldn't be put back; nothing was changed.");
+                return (null, false, $"Glamourer couldn't read this actor's state ({Describe(read, "Glamourer")}), so the change couldn't be undone later. Nothing was changed.");
             prior = state;
         }
         var record = new LinkRecord(plugin, identity, ++order, prior);
@@ -525,7 +525,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             }
             catch (Exception e)
             {
-                failed.Add($"Putting back {Whose(record)} {Name(record.Plugin)} state failed: {e.GetType().Name}: {e.Message}");
+                failed.Add($"Couldn't restore {Whose(record)} {Name(record.Plugin)} state: {e.Message}");
             }
         }
         foreach (var problem in failed)
@@ -540,14 +540,14 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             if (record.Temporary is not { } temporary)
                 return null;
             if (!profiles.Available)
-                return $"Customize+ isn't loaded, or its version changed: {Whose(record)} temporary profile wasn't removed (Customize+ never saves one).";
+                return $"Customize+ isn't loaded or its version changed, so {Whose(record)} temporary profile wasn't removed. Temporary profiles aren't saved.";
             var removed = profiles.Remove(temporary);
             return removed.Status is LinkStatus.Done or LinkStatus.Nothing
                 ? null
                 : $"Customize+ couldn't remove {Whose(record)} temporary profile ({Describe(removed, "Customize+")}).";
         }
         if (!looks.Available)
-            return $"Glamourer isn't loaded, or its version changed: {Whose(record)} Glamourer state wasn't put back.";
+            return $"Glamourer isn't loaded or its version changed, so {Whose(record)} Glamourer state wasn't restored.";
         LookActor? same = null;
         if (game.InGPose)
             foreach (var actor in record.Actors)
@@ -559,7 +559,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         var outcome = same is { } still ? looks.Restore(still.ObjectIndex, record.Prior!) : looks.RestoreByName(record.Identity.Name, record.Prior!);
         return outcome.Status is LinkStatus.Done or LinkStatus.Nothing
             ? null
-            : $"Glamourer couldn't put {Whose(record)} state back ({Describe(outcome, "Glamourer")}).";
+            : $"Glamourer couldn't restore {Whose(record)} state ({Describe(outcome, "Glamourer")}).";
     }
 
     private static string Whose(LinkRecord record) => record.Identity.You ? "your" : record.Identity.Name + "'s";

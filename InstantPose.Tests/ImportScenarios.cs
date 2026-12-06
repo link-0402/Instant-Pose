@@ -230,7 +230,7 @@ internal static class ImportScenarios
         var after = LocalsOf(body, target);
         Assertions.Check(Enumerable.Range(0, Names.Length).All(b => PoseFixture.Near(after[b].Position, before[b].Position)), "rotation only: the positions under each parent are kept");
         Assertions.Check(Enumerable.Range(0, Names.Length).All(b => target[b].Scale == pose[b].Scale), "rotation only: the scales are kept exactly");
-        Assertions.Check(!plan.Positions && plan.Notes.Any(note => note.Contains("only turn", StringComparison.Ordinal)), "rotation only: the note says bones only turn");
+        Assertions.Check(!plan.Positions && plan.Notes.Any(note => note.Contains("only rotations are imported", StringComparison.Ordinal)), "rotation only: the note says bones only turn");
     }
 
     static void SelectedUnderUnimportedParent()
@@ -343,13 +343,13 @@ internal static class ImportScenarios
         var fileLocals = FileLocals(reference).Select(local => local with { Position = local.Position * 1.5f }).ToArray();
         var file = BodyFile(fileLocals);
         var auto = Plan(file, new ImportOptions(), skeleton);
-        Assertions.Check(auto.OtherProportions && !auto.Positions && auto.Notes.Any(note => note.Contains("different body shape", StringComparison.Ordinal)),
+        Assertions.Check(auto.OtherProportions && !auto.Positions && auto.Notes.Any(note => note.Contains("different body type", StringComparison.Ordinal)),
             "a file from other proportions turns positions off by default and says so");
         var pose = Model(PoseFixture.Locals(5));
         var after = LocalsOf(body, ImportChoice.Target(auto, body, pose));
         Assertions.Check(PoseFixture.Near(after[Arm].Position, LocalsOf(body, pose)[Arm].Position), "its positions are left out");
         var forced = Plan(file, new ImportOptions { Position = true }, skeleton);
-        Assertions.Check(forced.OtherProportions && forced.Positions && !forced.Notes.Any(note => note.Contains("different body shape", StringComparison.Ordinal)),
+        Assertions.Check(forced.OtherProportions && forced.Positions && !forced.Notes.Any(note => note.Contains("different body type", StringComparison.Ordinal)),
             "positions asked for by hand are taken all the same");
         Assertions.Check(!Plan(BodyFile(FileLocals(reference)), new ImportOptions(), skeleton).OtherProportions, "a file of the same proportions isn't flagged");
     }

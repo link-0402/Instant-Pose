@@ -70,7 +70,7 @@ internal static class SceneCaptureScenarios
         Assertions.Check(scene.Lights[0].Light.Link is { } link && link.Actor == scene.Actors[1].Id && link.Bone == "j_te_r" && link.Offset == new Vector3(0, 0.5f, 0) &&
                          link.Turn == turn,
             "bone links: a light's link is kept with its actor by the id the scene gave it, its bone, offset and turn as they were");
-        Assertions.Check(scene.Props[0].Prop.Link == null && Has(captured, "is attached to object 206, which the scene leaves out"),
+        Assertions.Check(scene.Props[0].Prop.Link == null && Has(captured, "is attached to an actor the scene doesn't include"),
             $"bone links: a prop attached to an actor the scene leaves out is kept unattached, listed ({string.Join(" / ", captured.LeftOut)})");
         var bytes = SceneRecords.Write(scene, out var problem);
         Assertions.Check(bytes != null && SceneRecords.Read(bytes) is { Scene: { } back } && back.Lights[0].Light.Link == scene.Lights[0].Light.Link,
@@ -250,8 +250,8 @@ internal static class SceneCaptureScenarios
             $"capture: You and three spawns are taken, You first though the list had it third ({captured.Problem})");
         Assertions.Check(reads.Poses.Order().SequenceEqual([201, 202, 203, 204]) && reads.Looks.Order().SequenceEqual([201, 202, 203, 204]),
             $"capture: poses and looks are read off the taken actors only ({string.Join(",", reads.Poses)})");
-        Assertions.Check(Has(captured, "Object 206 was left out: it isn't Instant Pose's") && Has(captured, "Object 207 was left out: it is still being drawn") &&
-                         Has(captured, "Object 208 was left out: it isn't drawn"),
+        Assertions.Check(Has(captured, "Skipped an actor that wasn't spawned here") && Has(captured, "Skipped an actor that's still loading") &&
+                         Has(captured, "Skipped an actor that isn't loaded"),
             $"capture: another plugin's actor, a spawn still drawing and one not drawn are listed with why ({string.Join(" / ", captured.LeftOut)})");
         Assertions.Check(!captured.LeftOut.Any(item => item.Contains("205", StringComparison.Ordinal)), "capture: a spawn's companion goes with its spawn, not listed as left out");
         Assertions.Check(captured.Scene!.Actors[0] is { Links: null, Companion: null, Pose: not null, Look: not null } && captured.Scene.Actors[2].Hidden && !captured.Scene.Actors[1].Hidden,
@@ -271,15 +271,15 @@ internal static class SceneCaptureScenarios
         Assertions.Check(one.Links is { } links && links.Collection == Collection && links.Design == Design && links.Profile == null && links.Glamourer == "AAEC" &&
                          links.Mcdf == new SceneMcdf("char.mcdf", 4096) && one.Companion == new CompanionPick(CompanionKind.Mount, 12),
             "links: a spawn's collection and design by id and name, its Glamourer state, its MCDF by file name and size, and its mount");
-        Assertions.Check(scene.Scene.Actors[2].Links == null && Has(scene, "Customize+ profile, copied from its source, has no id"),
+        Assertions.Check(scene.Scene.Actors[2].Links == null && Has(scene, "Customize+ profile was copied from another actor and has no id"),
             "links: a clone's copied Customize+ profile, with no id, isn't kept and is listed");
-        Assertions.Check(scene.Scene.Actors[3].Links == null && Has(scene, "Penumbra ties it to another object's identity"),
+        Assertions.Check(scene.Scene.Actors[3].Links == null && Has(scene, "Penumbra links it to another actor"),
             "links: a spawn Penumbra ties to another object keeps its look only, listed");
 
         var gone = Fake();
         gone.Sizes.Clear();
         var withoutFile = Capture(Input(), gone);
-        Assertions.Check(withoutFile.Scene!.Actors[1].Links is { Mcdf: null, Collection: not null } && Has(withoutFile, "MCDF file is gone or empty"),
+        Assertions.Check(withoutFile.Scene!.Actors[1].Links is { Mcdf: null, Collection: not null } && Has(withoutFile, "MCDF file is missing or empty"),
             "links: an MCDF whose file is gone isn't named, the other links stay");
 
         var actors = Actors();
@@ -289,13 +289,13 @@ internal static class SceneCaptureScenarios
         named.Sizes[@"D:\Mods\Wol Light 2026.mcdf"] = 10;
         var scrubbed = Capture(Input(actors), named);
         Assertions.Check(scrubbed.Scene!.Actors[1].Links is { Mcdf: null, Collection: { } kept } && kept.Id == Collection.Id && kept.Name == "Collection" &&
-                         Has(scrubbed, "MCDF file's name holds a character's name") && Has(scrubbed, "collection's name holds a character's name"),
+                         Has(scrubbed, "MCDF file's name contains a character name") && Has(scrubbed, "collection's name contains a character name"),
             "links: an MCDF or link name holding a game name: the MCDF left out, the link kept by its id with a plain name");
 
         var none = Actors();
         none[1] = none[1] with { Spawn = none[1].Spawn! with { CollectionLink = new PartnerLink(Guid.Empty, "None") } };
         var withNone = Capture(Input(none), Fake());
-        Assertions.Check(withNone.Scene!.Actors.Count == 4 && withNone.Scene.Actors[1].Links is { Collection: null, Design: not null } && Has(withNone, "its collection wasn't kept"),
+        Assertions.Check(withNone.Scene!.Actors.Count == 4 && withNone.Scene.Actors[1].Links is { Collection: null, Design: not null } && Has(withNone, "its collection wasn't saved"),
             "links: a collection with no id (Penumbra's None) is left out and listed; the spawn and its other links stay");
     }
 
@@ -305,7 +305,7 @@ internal static class SceneCaptureScenarios
         var captured = Capture(Input(), reads);
         Assertions.Check(reads.Glamourers.SequenceEqual([202]),
             $"glamourer: read once, off the spawn tied to its own name; never off 201, a spawn tied to you, a parented one or one left out ({string.Join(",", reads.Glamourers)})");
-        Assertions.Check(Has(captured, "Glamourer state wasn't read: Glamourer doesn't tie it to its own name"), "glamourer: a spawn tied to another player is listed, its look kept");
+        Assertions.Check(Has(captured, "Glamourer state wasn't saved because Glamourer doesn't link it to its own name"), "glamourer: a spawn tied to another player is listed, its look kept");
 
         foreach (var (identity, what) in new (LinkIdentity?, string)[]
                  {
@@ -325,7 +325,7 @@ internal static class SceneCaptureScenarios
         var locked = Fake();
         locked.Outcome = new LinkOutcome(LinkStatus.Locked);
         var lockedScene = Capture(Input(), locked);
-        Assertions.Check(lockedScene.Scene!.Actors[1].Links!.Glamourer == null && Has(lockedScene, "another plugin locks it"), "glamourer: a locked state isn't kept, listed");
+        Assertions.Check(lockedScene.Scene!.Actors[1].Links!.Glamourer == null && Has(lockedScene, "another plugin has locked it"), "glamourer: a locked state isn't kept, listed");
 
         var you = Actors()[2];
         var ownName = new LinkIdentity("Pose One", false);
@@ -390,21 +390,21 @@ internal static class SceneCaptureScenarios
         Assertions.Check(scene.Cameras.Count == 3 && scene.Cameras.All(camera => camera.Camera.Anchor == CameraAnchor.None && camera.Camera.Orbit == null) &&
                          scene.Cameras.Count(camera => camera.Current) == 1 && scene.Cameras[0].Current,
             "cameras: the default camera is skipped, the rest kept with no anchor and no orbit by name, the current one marked");
-        Assertions.Check(scene.Cameras[0].Orbit == scene.Actors[1].Id && scene.Cameras[1].Orbit == null && Has(captured, "Camera 'Other's' orbits object 206") &&
-                         Has(captured, "Camera 'Unread' was left out"),
+        Assertions.Check(scene.Cameras[0].Orbit == scene.Actors[1].Id && scene.Cameras[1].Orbit == null && Has(captured, "Camera 'Other's' orbits an actor the scene doesn't include") &&
+                         Has(captured, "Skipped camera 'Unread'"),
             "cameras: an orbit becomes the saved actor's id, one on an actor left out is dropped and listed, one unread is left out");
         Assertions.Check(scene.Cameras[0].Track == scene.Actors[1].Id && scene.Cameras[0].Camera.Track == new CameraTrackLink(CameraTrackMode.Follow, null, ["j_kao"]) &&
                          scene.Cameras[0].Camera.Setup.Track == null && scene.Cameras[1].Track == null && scene.Cameras[1].Camera.Track == null &&
-                         Has(captured, "Camera 'Other's' tracks bones of object 206"),
+                         Has(captured, "Camera 'Other's' tracks an actor the scene doesn't include"),
             "cameras: tracked bones keep their actor by the saved id; on an actor left out they are dropped and listed");
-        Assertions.Check(scene.Lights.Count == 1 && !scene.Lights[0].Light.Visible && scene.Lights[0].Light.Anchor == CameraAnchor.None && Has(captured, "Light 2 was left out"),
+        Assertions.Check(scene.Lights.Count == 1 && !scene.Lights[0].Light.Visible && scene.Lights[0].Light.Anchor == CameraAnchor.None && Has(captured, "Skipped Light 2"),
             "lights: kept off when turned off, anchor none; one the game no longer holds is listed");
         Assertions.Check(scene.Props.Count == 1 && scene.Props[0].Prop.Label == "Sword" && scene.Environment is { Weather: 2 } && scene.Territory == 132 && scene.Map == 2 &&
                          scene.Folders.Count == 0 && scene.Image == null,
             "parts: the prop, the environment, the territory and map; no folders yet, no picture");
         var empty = Capture(Input() with { Environment = new EnvironmentRecord(null, null, [], false) }, Fake());
         var bad = Capture(Input() with { Environment = new EnvironmentRecord(new EnvironmentTime(1440, 1), null, [], false) }, Fake());
-        Assertions.Check(empty.Scene!.Environment == null && bad.Scene!.Environment == null && Has(bad, "The environment was left out"),
+        Assertions.Check(empty.Scene!.Environment == null && bad.Scene!.Environment == null && Has(bad, "Skipped the environment"),
             "environment: none when nothing is held; one its check refuses is listed");
         Assertions.Check(captured.Summary == "4 actors, 1 prop, 1 light, 3 cameras, the environment", $"summary: {captured.Summary}");
     }
@@ -420,7 +420,7 @@ internal static class SceneCaptureScenarios
         var nan = Actors();
         nan[1] = nan[1] with { Place = new ActorPlace(new Vector3(float.NaN), Lift, 0) };
         var partial = Capture(Input(nan), Fake());
-        Assertions.Check(partial.Scene is { Actors.Count: 3 } && partial.Scene.Cameras[0].Orbit == null && Has(partial, "(object 202) was left out"),
+        Assertions.Check(partial.Scene is { Actors.Count: 3 } && partial.Scene.Cameras[0].Orbit == null && Has(partial, "Skipped Actor 2:"),
             "left out: an actor its check refuses goes, with the camera orbit on it; the rest is captured");
     }
 

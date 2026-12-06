@@ -77,12 +77,12 @@ internal static class McdfFiles
         var got = data.ReadAtLeast(head, head.Length, false);
         if (got < 4 || BinaryPrimitives.ReadUInt32LittleEndian(head) != Magic)
         {
-            problem = "It isn't an MCDF file: it doesn't start with MCDF.";
+            problem = "It isn't an MCDF file.";
             return null;
         }
         if (got < 5 || head[4] != Version)
         {
-            problem = got < 5 ? "The file ends before its version." : $"Its MCDF version is {head[4]}; only version {Version} is read.";
+            problem = got < 5 ? "The file ends before its version." : $"Its MCDF version is {head[4]}; only version {Version} is supported.";
             return null;
         }
         if (got < head.Length)
@@ -98,7 +98,7 @@ internal static class McdfFiles
         }
         if (length > MaxHeaderBytes)
         {
-            problem = $"Its header is {length} bytes, more than the {MaxHeaderBytes / (1024 * 1024)} MB Instant Pose reads.";
+            problem = $"Its header is larger than {MaxHeaderBytes / (1024 * 1024)} MB.";
             return null;
         }
         var json = new byte[length];
@@ -184,13 +184,13 @@ internal static class McdfFiles
             }
             if (length > MaxFileBytes)
             {
-                problem = $"{where} is {length} bytes, more than the {MaxFileBytes >> 30} GB Instant Pose takes for one file.";
+                problem = $"{where} is larger than {MaxFileBytes >> 30} GB.";
                 return null;
             }
             total += length;
             if (total > MaxTotalBytes)
             {
-                problem = $"The files add up to more than the {MaxTotalBytes >> 30} GB Instant Pose takes.";
+                problem = $"Its files add up to more than {MaxTotalBytes >> 30} GB.";
                 return null;
             }
             if (Text(items[i], "Hash", out problem) is not { } hash)
@@ -268,7 +268,7 @@ internal static class McdfFiles
         }
         if (value.GetArrayLength() > cap)
         {
-            problem = $"It has {value.GetArrayLength()} {what}, more than the {cap} Instant Pose takes.";
+            problem = $"It has {value.GetArrayLength()} {what}; the limit is {cap}.";
             return null;
         }
         return [.. value.EnumerateArray()];
@@ -406,7 +406,7 @@ internal static class McdfFiles
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            problem = $"The MCDF file can't be read: {e.Message}";
+            problem = $"Couldn't read the MCDF file: {e.Message}";
             return null;
         }
     }
@@ -436,11 +436,11 @@ internal static class McdfFiles
         }
         catch (OperationCanceledException)
         {
-            problem = "The MCDF read was stopped.";
+            problem = "Reading the MCDF file was cancelled.";
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            problem = $"The MCDF file can't be read: {e.Message}";
+            problem = $"Couldn't read the MCDF file: {e.Message}";
         }
         if (folder != null)
             folders.Drop(folder);
@@ -523,7 +523,7 @@ internal sealed class McdfFolders
     public string? Drop(string folder)
     {
         if (!Owns(folder))
-            return $"{folder} isn't an MCDF import folder of Instant Pose's, so it was left alone.";
+            return $"{folder} isn't an MCDF import folder, so it was left alone.";
         try
         {
             if (Directory.Exists(folder))
@@ -606,13 +606,13 @@ internal sealed class McdfQueue(McdfFolders folders, Func<LookActor, bool?> spaw
             var settled = spawnSettled(entry.Actor);
             if (settled == null)
             {
-                Drop(entry, $"Spawn {entry.Actor.ObjectIndex} went before its MCDF file went on.");
+                Drop(entry, "The actor was gone before its MCDF file was applied.");
                 continue;
             }
             if (settled == false)
             {
                 if (entry.Frames > MaxWaitFrames)
-                    Drop(entry, $"Spawn {entry.Actor.ObjectIndex} wasn't ready in {MaxWaitFrames} frames: its MCDF file didn't go on.");
+                    Drop(entry, $"The actor wasn't ready within {MaxWaitFrames} frames, so its MCDF file wasn't applied.");
                 continue;
             }
             pending.Remove(entry);

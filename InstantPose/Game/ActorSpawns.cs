@@ -303,13 +303,13 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
 
     public const string NotInGPose = "Enter GPose to spawn an actor.";
     public const string DefaultLook = "Penumbra isn't loaded: the actor uses the game's default look.";
-    public const string NoGlamourer = "Glamourer isn't loaded, or its version isn't supported: the actor doesn't have the source's Glamourer look.";
-    public const string NoCustomizePlus = "Customize+ isn't loaded, or its version isn't supported: the actor doesn't have the source's Customize+ profile.";
-    public const string NoDesign = "Glamourer isn't loaded, or its version isn't supported: the actor doesn't have the preset's design.";
-    public const string NoProfile = "Customize+ isn't loaded, or its version isn't supported: the actor doesn't have the preset's profile.";
+    public const string NoGlamourer = "Glamourer isn't loaded or its version isn't supported, so the Glamourer look wasn't copied.";
+    public const string NoCustomizePlus = "Customize+ isn't loaded or its version isn't supported, so the Customize+ profile wasn't copied.";
+    public const string NoDesign = "Glamourer isn't loaded or its version isn't supported, so the preset's design wasn't applied.";
+    public const string NoProfile = "Customize+ isn't loaded or its version isn't supported, so the preset's profile wasn't applied.";
     public const string TreatedAsYou = "Penumbra would treat this actor as you, so it wasn't spawned.";
     public const string AlreadySpawned = "This preset is spawned already.";
-    public const string NoFreeName = "Instant Pose has no free actor name left; delete a spawn first.";
+    public const string NoFreeName = "No free actor names left. Delete a spawned actor first.";
 
     // The spawn names, "Pose One" to "Pose Ninetynine": player-shaped, which Penumbra needs to tell the actor apart.
     private static readonly string[] Ones =
@@ -392,13 +392,13 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (game.GuardProblem is { } guard)
             return (null, GuardOff(guard));
         if (game.Source(sourceIndex) is not { } source)
-            return (null, $"Object {sourceIndex} isn't a loaded GPose actor.");
+            return (null, "That actor isn't loaded in GPose.");
         if (FreeName() is not { } name)
             return (null, NoFreeName);
         var copyCompanion = reserveCompanion && source.HasCompanion;
         var (made, problem) = game.Spawn(sourceIndex, name, reserveCompanion, copyCompanion, copyPosition);
         if (made is not { } actor)
-            return (null, problem ?? "Could not spawn the actor.");
+            return (null, problem ?? "Couldn't spawn the actor.");
         return (Start(new Spawn(actor, name, sourceIndex, steps) { CopyCompanion = copyCompanion, Reserved = reserveCompanion }, copyLook), null);
     }
 
@@ -424,7 +424,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return (null, NoFreeName);
         var (made, problem) = game.Spawn(objectIndex, name, false, false, true, source.Address);
         if (made is not { } actor)
-            return (null, problem ?? "Could not spawn the actor.");
+            return (null, problem ?? "Couldn't spawn the actor.");
         return (Start(new Spawn(actor, name, objectIndex, steps) { World = source }, copyLook ?? WorldSources.CopiesLook(source.Kind)), null);
     }
 
@@ -442,7 +442,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         }
         catch (Exception e)
         {
-            Note(spawn, $"The collection step failed: {e.GetType().Name}: {e.Message}");
+            Note(spawn, $"Couldn't set the collection: {e.Message}");
         }
         try
         {
@@ -450,7 +450,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         }
         catch (Exception e)
         {
-            Note(spawn, $"The look step failed: {e.GetType().Name}: {e.Message}");
+            Note(spawn, $"Couldn't copy the look: {e.Message}");
         }
         return View(spawn);
     }
@@ -482,7 +482,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         var copyCompanion = reserveCompanion && source.HasCompanion;
         var (made, problem) = game.Spawn(sourceIndex, name, reserveCompanion, copyCompanion, copyPosition);
         if (made is not { } actor)
-            return (null, problem ?? "Could not spawn the actor.");
+            return (null, problem ?? "Couldn't spawn the actor.");
         if (collections.Available && collections.ParentOf(actor.ObjectIndex) is var parent && parent != actor.ObjectIndex && parent != -1)
         {
             if (reserveCompanion)
@@ -522,9 +522,9 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (!spawn.Reserved)
             return ActorRules.NoCompanionSlot;
         if (spawn is not { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false })
-            return "Still being drawn.";
+            return "The actor is still loading.";
         if (!game.Exists(spawn.Actor))
-            return $"Object {objectIndex} is no longer there.";
+            return "The actor is gone.";
         var wanted = new CompanionPick(id == 0 ? CompanionKind.None : kind, kind == CompanionKind.None ? (ushort)0 : id);
         spawn.Out = game.CompanionsOf(spawn.Actor);
         if (wanted.Kind != CompanionKind.None && spawn.Wanted == null && spawn.Out.Id(wanted.Kind) == wanted.Id)
@@ -545,11 +545,11 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         try
         {
             if (!game.SetupCompanion(spawn.Actor, wanted.Kind, wanted.Id))
-                problem = $"The game couldn't set up {wanted}: the actor has no companion slot.";
+                problem = $"Couldn't add {wanted}: the actor has no companion slot.";
         }
         catch (Exception e)
         {
-            problem = $"Setting up {wanted} failed: {e.GetType().Name}: {e.Message}";
+            problem = $"Couldn't add {wanted}: {e.Message}";
             warn?.Invoke($"Spawn {spawn.Name}: {problem}");
             DestroyCompanions(spawn.Actor, spawn.Name);
         }
@@ -575,7 +575,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return (false, refused);
         var parent = collections.ParentOf(objectIndex);
         if (parent != objectIndex && parent != -1)
-            return (false, "Penumbra ties this spawn to another object's identity, so its collection isn't changed.");
+            return (false, "Penumbra links this actor to another actor, so its collection can't be changed.");
         if (collection is { } link)
         {
             if (!spawn.Assigned)
@@ -589,10 +589,10 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return (true, null);
         }
         if (!spawn.Assigned)
-            return (false, "This spawn has no collection assignment of Instant Pose's to take back.");
+            return (false, "No collection was assigned to this actor, so there's nothing to restore.");
         var restored = spawn.Previous is { } previous ? collections.Assign(objectIndex, previous, false, false) : collections.Assign(objectIndex, null, false, true);
         if (restored.Status != AssignStatus.Applied)
-            return (false, $"Penumbra couldn't take the collection assignment back ({Describe(restored)}).");
+            return (false, $"Penumbra couldn't restore the previous collection ({Describe(restored)}).");
         assignments.Forget(spawn.Name);
         spawn.Assigned = false;
         spawn.Collection = Link(collections.Current(objectIndex));
@@ -613,12 +613,12 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (!spawn.DesignKept)
         {
             if (design == null)
-                return "No design was picked for this spawn, so there is nothing to go back from.";
+                return "No design was picked for this actor, so there's nothing to reset.";
             var (read, state) = looks.Read(objectIndex);
             if (read.Status == LinkStatus.Locked)
-                return "Another plugin locks this spawn's Glamourer state.";
+                return "Another plugin has locked this actor's Glamourer state.";
             if (read.Status is not (LinkStatus.Done or LinkStatus.Nothing))
-                return $"Glamourer couldn't read the spawn's state ({Describe(read, "Glamourer")}), so the design wasn't applied.";
+                return $"Glamourer couldn't read the actor's state ({Describe(read, "Glamourer")}), so the design wasn't applied.";
             spawn.DesignBefore = state;
             spawn.DesignKept = true;
         }
@@ -629,7 +629,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (outcome.Status is not (LinkStatus.Done or LinkStatus.Nothing))
             return design != null && outcome.Status == LinkStatus.Missing
                 ? $"Design \"{design.Name}\" no longer exists."
-                : $"Glamourer couldn't {(design != null ? $"apply the design \"{design.Name}\"" : "put the spawn's look back")} ({Describe(outcome, "Glamourer")}).";
+                : $"Glamourer couldn't {(design != null ? $"apply the design \"{design.Name}\"" : "restore the actor's look")} ({Describe(outcome, "Glamourer")}).";
         // A body-changing design redraws the spawn, which brings Simple Heels' offset back: cleared again after the redraw, as at the spawn.
         spawn.Redraw = drawObject;
         spawn.Vanished = false;
@@ -677,7 +677,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (LinkRefused(spawn, profiles.Available, LinkPlugin.CustomizePlus, profile != null) is { } refused)
             return refused;
         if (!spawn.ProfileKept && profile == null)
-            return "No profile was picked for this spawn, so there is nothing to go back from.";
+            return "No profile was picked for this actor, so there's nothing to reset.";
         var json = spawn.ProfileKept ? spawn.ProfileBefore : spawn.Temporary != null ? spawn.Profile : null;
         if (profile is { } pick)
         {
@@ -698,7 +698,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         {
             var (outcome, temporary) = profiles.Apply(objectIndex, json);
             if (temporary == null)
-                return $"Customize+ couldn't apply {(profile != null ? $"the profile \"{profile.Name}\"" : "the spawn's profile again")} ({Describe(outcome, "Customize+")}).";
+                return $"Customize+ couldn't apply {(profile != null ? $"the profile \"{profile.Name}\"" : "the actor's previous profile")} ({Describe(outcome, "Customize+")}).";
             spawn.Temporary = temporary;
             spawn.Profile = json;
         }
@@ -717,7 +717,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         return null;
     }
 
-    private static string NotOurs(int objectIndex) => $"Object {objectIndex} isn't an actor Instant Pose spawned.";
+    private static string NotOurs(int objectIndex) => "That isn't a spawned actor.";
 
     /// <summary>
     /// Why the Appearance tab's plugin panels can't change the spawn now, or null. A <paramref name="fresh"/> change (a pick, not "back to
@@ -727,19 +727,19 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     {
         var plugin = ActorLinks.Name(link);
         if (!available)
-            return $"{plugin} isn't loaded, or its version isn't supported.";
+            return $"{plugin} isn't loaded or its version isn't supported.";
         if (fresh && switches?.Refused(link) is { } off)
             return off;
         if (spawn.Stage != SpawnStage.Ready)
-            return "The spawn isn't drawn yet; try again once it is.";
-        return spawn.Parented ? $"Penumbra ties this spawn to another object, so a {plugin} change would land on that object." : null;
+            return "The actor is still loading. Try again in a moment.";
+        return spawn.Parented ? $"Penumbra links this actor to another actor, so a {plugin} change would affect that one instead." : null;
     }
 
     /// <summary>Deletes our actor at the index: why not, or null. Another tool's actor is never touched.</summary>
     public string? Delete(int objectIndex)
     {
         if (Find(objectIndex) is not { } spawn)
-            return $"Object {objectIndex} isn't an actor Instant Pose spawned; it is left alone.";
+            return "That isn't a spawned actor, so it wasn't deleted.";
         Undo(spawn);
         return null;
     }
@@ -787,7 +787,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             }
             catch (Exception e)
             {
-                Note(spawn, $"A frame step failed: {e.GetType().Name}: {e.Message}");
+                Note(spawn, $"Couldn't update the actor: {e.Message}");
                 spawn.Stage = SpawnStage.Ready;
                 spawn.Grounded = true;
                 spawn.CopyCompanion = false;
@@ -834,7 +834,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 if (drawn || spawn.Frames > DrawFrames)
                 {
                     if (!drawn)
-                        Note(spawn, "It had no draw object in time to clear its draw offset.");
+                        Note(spawn, "It loaded too late to clear its height offset.");
                     spawn.Grounded = true;
                     spawn.Frames = 0;
                     game.ClearDrawOffset(spawn.Actor);
@@ -843,7 +843,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             else if (spawn.CopyCompanion && (game.DrawCompanion(spawn.Actor) || ++spawn.Frames > CompanionFrames))
             {
                 if (spawn.Frames > CompanionFrames)
-                    Note(spawn, "Its companion, mount or ornament wasn't ready to draw in time.");
+                    Note(spawn, "Its companion took too long to appear.");
                 spawn.CopyCompanion = false;
             }
             if (spawn.Wanted != null)
@@ -855,7 +855,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             if (ready || ++spawn.Frames > DrawFrames)
             {
                 if (!ready)
-                    Note(spawn, "It wasn't ready to draw in time; drawn anyway.");
+                    Note(spawn, "It took too long to load, so it was shown anyway.");
                 game.Draw(spawn.Actor);
                 spawn.Stage = SpawnStage.Drawing;
                 spawn.Frames = 0;
@@ -867,7 +867,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             if (drawn || ++spawn.Frames > DrawFrames)
             {
                 if (!drawn)
-                    Note(spawn, "It has no draw object yet.");
+                    Note(spawn, "It isn't visible yet.");
                 spawn.Stage = SpawnStage.Ready;
                 spawn.Frames = 0;
                 // Glamourer can't find an actor without its draw object, so the look waits for it (Instant Edit's ApplyLinks).
@@ -904,10 +904,10 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         spawn.Wanted = null;
         if (readBack)
         {
-            Note(spawn, $"Its {wanted} wasn't ready to draw in time; it stays out undrawn.");
+            Note(spawn, $"Its {wanted} took too long to appear, so it stays hidden.");
             return;
         }
-        Note(spawn, $"The game didn't set up its {wanted}.");
+        Note(spawn, $"Couldn't add its {wanted}.");
         DestroyCompanions(spawn.Actor, spawn.Name);
         spawn.Out = game.CompanionsOf(spawn.Actor);
     }
@@ -929,15 +929,15 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             try
             {
                 if (!game.SetupCompanion(actor, pick.Kind, 0))
-                    problem = $"The game couldn't take away its {pick}.";
+                    problem = $"Couldn't remove its {pick}.";
             }
             catch (Exception e)
             {
-                problem = $"Taking away its {pick} failed: {e.GetType().Name}: {e.Message}";
+                problem = $"Couldn't remove its {pick}: {e.Message}";
             }
         }
         if (problem == null && game.CompanionsOf(actor) is { Any: true } left)
-            problem = $"It still has {left} out after {DestroyRounds} destroys.";
+            problem = $"Its {left} is still out after {DestroyRounds} tries.";
         if (problem != null)
             warn?.Invoke($"Spawn {name}: {problem}");
         return problem;
@@ -959,7 +959,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (spawn.Parented)
         {
             if (copy)
-                Note(spawn, "Its Glamourer look and Customize+ profile weren't copied: they would land on the object Penumbra ties it to.");
+                Note(spawn, "Its Glamourer look and Customize+ profile weren't copied: Penumbra links it to another actor, which would get them instead.");
             return;
         }
         // Switched off, a plugin gets no call at all here, not even the clear of what it holds on the name.
@@ -977,7 +977,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 if (outcome.Status == LinkStatus.Done)
                     spawn.Look = state;
                 else if (outcome.Status == LinkStatus.Locked)
-                    Note(spawn, "Another plugin locks the source's Glamourer state, so it wasn't copied.");
+                    Note(spawn, "Another plugin has locked the source's Glamourer state, so it wasn't copied.");
                 else if (outcome.Status != LinkStatus.Nothing)
                     Note(spawn, $"Glamourer couldn't read the source's look ({Describe(outcome, "Glamourer")}).");
             }
@@ -985,10 +985,10 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         else if (preset != null)
         {
             if (preset.Design != null)
-                Note(spawn, lookOff ? switches!.Refused(LinkPlugin.Glamourer, "the actor doesn't have the preset's design.")! : NoDesign);
+                Note(spawn, lookOff ? switches!.Refused(LinkPlugin.Glamourer, "the preset's design wasn't applied.")! : NoDesign);
         }
         else if (copy)
-            Note(spawn, lookOff ? switches!.Refused(LinkPlugin.Glamourer, "the actor doesn't have the source's Glamourer look.")! : NoGlamourer);
+            Note(spawn, lookOff ? switches!.Refused(LinkPlugin.Glamourer, "the Glamourer look wasn't copied.")! : NoGlamourer);
 
         if (profiles.Available && !profileOff)
         {
@@ -1026,10 +1026,10 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         else if (preset != null)
         {
             if (preset.Profile != null)
-                Note(spawn, profileOff ? switches!.Refused(LinkPlugin.CustomizePlus, "the actor doesn't have the preset's profile.")! : NoProfile);
+                Note(spawn, profileOff ? switches!.Refused(LinkPlugin.CustomizePlus, "the preset's profile wasn't applied.")! : NoProfile);
         }
         else if (copy)
-            Note(spawn, profileOff ? switches!.Refused(LinkPlugin.CustomizePlus, "the actor doesn't have the source's Customize+ profile.")! : NoCustomizePlus);
+            Note(spawn, profileOff ? switches!.Refused(LinkPlugin.CustomizePlus, "the Customize+ profile wasn't copied.")! : NoCustomizePlus);
     }
 
     /// <summary>
@@ -1103,8 +1103,8 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         {
             spawn.Parented = true;
             Note(spawn, parent == int.MinValue
-                ? "Penumbra couldn't say whose identity the actor has, so its collection wasn't set."
-                : $"Penumbra gives the actor object {parent}'s identity, so its collection wasn't set.");
+                ? "Penumbra couldn't identify the actor, so its collection wasn't set."
+                : "Penumbra links the actor to another actor, so its collection wasn't set.");
             return;
         }
         // Switched off: the parent read above still keeps Glamourer and Customize+ off another object's identity, but nothing is assigned.
@@ -1123,7 +1123,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 // Ours, left behind: what the name had before it goes back at the delete.
                 spawn.Assigned = true;
                 previous = left.Previous;
-                Note(spawn, "Took over the collection assignment an earlier spawn of this name left behind.");
+                Note(spawn, "Reused the collection assignment left by an earlier actor with this name.");
             }
             else
                 assignments.Forget(spawn.Name);
@@ -1177,7 +1177,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         var restored = spawn.Previous is { } previous ? collections.Assign(index, previous, false, false) : collections.Assign(index, null, false, true);
         if (restored.Status != AssignStatus.Applied)
         {
-            Note(spawn, $"Penumbra couldn't take back the collection an earlier spawn of this name left behind ({Describe(restored)}).");
+            Note(spawn, $"Penumbra couldn't remove the collection left by an earlier actor with this name ({Describe(restored)}).");
             return;
         }
         assignments.Forget(spawn.Name);
@@ -1357,7 +1357,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return null;
         var outcome = looks.Forget(spawn.Name);
         if (outcome.Status is not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded))
-            return $"Glamourer couldn't drop the look copied onto it ({Describe(outcome, "Glamourer")}): a later redraw may put that look back.";
+            return $"Glamourer couldn't clear the copied look ({Describe(outcome, "Glamourer")}), so it may come back when the actor redraws.";
         spawn.Looked = false;
         // Glamourer makes a new state for the name at the redraw.
         spawn.StateRead = true;
@@ -1396,7 +1396,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     };
 
     private static string GuardOff(string guard) =>
-        $"Spawning is off: the HeightScaleUpdate guard hook isn't installed ({guard}), and a spawn in water could crash the game.";
+        "Spawning is unavailable: a safety check didn't load, and spawning in water could crash the game.";
 
     private static PartnerLink? Link(CollectionInfo? info) => info is { } now ? new PartnerLink(now.Id, now.Name) : null;
 

@@ -35,7 +35,7 @@ internal static class LightRecords
 
     public const string GoboKey = "Gobo";
 
-    public const string NoAnchor = "The preset is placed relative to an actor, and there is none now: no GPose target and no GPose character.";
+    public const string NoAnchor = "This preset is placed relative to an actor, but there's no GPose target or character.";
 
     /// <summary>
     /// The record of a light with <paramref name="values"/> and the texture <paramref name="gobo"/>, its position made relative to
@@ -115,7 +115,7 @@ internal static class LightRecords
                 return Refuse("it isn't a JSON object", out problem);
             var version = CameraRecords.Required(root, "Version").GetValue<int>();
             if (version != Version)
-                return Refuse(version > Version ? $"it is version {version}, from a newer Instant Pose" : $"its version {version} isn't one this reads", out problem);
+                return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
             var name = CameraRecords.Required(root, "Name").GetValue<string>().Trim();
             // A number such as "7" parses too; Problem refuses it.
             if (!Enum.TryParse<CameraAnchor>(CameraRecords.Required(root, "Anchor").GetValue<string>(), false, out var anchor))

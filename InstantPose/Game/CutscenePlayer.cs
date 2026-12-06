@@ -24,8 +24,8 @@ internal enum CutsceneState
 internal sealed class CutscenePlayer(CameraControl control)
 {
     public const string NoFile = "Load an .xcp file first.";
-    public const string NotPlaying = "No cutscene plays.";
-    public const string NoBase = "There is no base actor to play the cutscene on: target an actor in GPose, or pick one.";
+    public const string NotPlaying = "No cutscene is playing.";
+    public const string NoBase = "Pick an actor to play the cutscene on, or target one in GPose.";
     public const string Ended = "Played to the end.";
 
     private CutsceneView? view;

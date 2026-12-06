@@ -133,7 +133,7 @@ internal sealed unsafe class WorldHooks : IDisposable
 
     /// <summary>Why the housing SSAO can't be set (the signature reaches no function or several), or null.</summary>
     public string? SsaoProblem => ssaoScan.Offset != null ? null
-        : $"The game's housing SSAO function wasn't found ({ssaoScan.Problem ?? (ssaoScan.Matches == 0 ? "signature not found" : $"signature matches {ssaoScan.Matches} places reaching {ssaoScan.Targets.Length} functions")}), so the SSAO can't be set.";
+        : "Ambient occlusion (SSAO) can't be changed: the game function for it wasn't found.";
 
     /// <summary>The report-only scans; the first call scans (a pass over the game's code each), on whatever thread asks.</summary>
     public IReadOnlyList<WorldScan> Scans => scans.Value;

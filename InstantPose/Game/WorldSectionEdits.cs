@@ -20,7 +20,7 @@ namespace InstantPose.Game;
 /// </summary>
 internal sealed class WorldSectionEdits(WorldBaseline baseline, Func<WorldPlan> plan, Action<WorldPlan> apply, Func<bool> gposing)
 {
-    public const string NotGPosing = "Enter GPose first: the environment can be changed only in GPose, and it goes back when GPose ends.";
+    public const string NotGPosing = "Enter GPose to change the environment. It resets when you leave GPose.";
 
     /// <summary>The sections switched on.</summary>
     public WorldParts On => plan().Sections & baseline.Touched & WorldParts.Sections;
@@ -43,7 +43,7 @@ internal sealed class WorldSectionEdits(WorldBaseline baseline, Func<WorldPlan> 
         if (fresh == WorldParts.None)
             return null;
         if (!baseline.Touch(fresh))
-            return "The environment state can't be read.";
+            return "Couldn't read the environment.";
         var current = plan();
         var values = current.Values;
         EnvSections.Copy(ref values, baseline.Sections, fresh);

@@ -62,11 +62,11 @@ internal sealed class CameraList
 {
     public const int MaxName = 32;
     public const string DefaultName = "Default";
-    public const string DefaultHint = "The default camera is the game's own: a change makes a new camera from the view.";
-    public const string LockedRefused = "The camera is locked: unlock it to change it.";
-    public const string NoCamera = "There is no such camera.";
-    public const string FlyingRefused = "A free camera hides the game camera's view that Add camera copies: leave the free camera first, or add a free camera.";
-    public const string NoAnchor = "The preset is placed by the GPose target or your GPose character, and neither is there.";
+    public const string DefaultHint = "The default camera is the game's. Changing it makes a new camera from the view.";
+    public const string LockedRefused = "The camera is locked. Unlock it to make changes.";
+    public const string NoCamera = "That camera doesn't exist.";
+    public const string FlyingRefused = "Exit the free camera to add a camera from the view, or add a free camera instead.";
+    public const string NoAnchor = "This preset is placed relative to the GPose target or your character, and neither is present.";
 
     private readonly CameraControl control;
     private readonly List<VirtualCamera> cameras = [];
@@ -303,7 +303,7 @@ internal sealed class CameraList
         if (Find(id) is not { } source)
             return NoCamera;
         if (source.Kind == CameraKind.Default)
-            return "The default camera holds nothing to copy: Add makes a camera from the view.";
+            return "The default camera can't be duplicated. Add a camera to copy the view.";
         if (control.Problem is { } why)
             return why;
         if (Saved(source) is not { } saved)
@@ -415,7 +415,7 @@ internal sealed class CameraList
         if (Find(id) is not { } camera)
             return NoCamera;
         if (camera.Kind == CameraKind.Default)
-            return "The default camera is the game's own: there is nothing to lock.";
+            return "The default camera can't be locked.";
         if (locked == camera.Locked)
             return null;
         if (locked && camera == Current)
@@ -472,11 +472,11 @@ internal sealed class CameraList
         }
         var parts = new List<string>();
         if (names.Count > 0)
-            parts.Add($"{string.Join(", ", names)} {(names.Count == 1 ? "orbits" : "orbit")} the game's target again");
+            parts.Add($"{string.Join(", ", names)} {(names.Count == 1 ? "orbits" : "orbit")} the GPose target again");
         if (tracking.Count > 0)
-            parts.Add($"{string.Join(", ", tracking)} {(tracking.Count == 1 ? "tracks" : "track")} no bones");
+            parts.Add($"{string.Join(", ", tracking)} no longer {(tracking.Count == 1 ? "tracks" : "track")} bones");
         if (parts.Count > 0)
-            Note = $"Actor {objectIndex} is gone: {string.Join("; ", parts)}.";
+            Note = $"An actor is gone: {string.Join("; ", parts)}.";
         // Its slot is handed out again at the same address: no undo step, nor the gesture open, brings it back.
         History.DropOrbit(Matches);
         if (open is { } gesture)

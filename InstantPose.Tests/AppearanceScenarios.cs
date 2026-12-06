@@ -424,7 +424,7 @@ internal static class AppearanceScenarios
         // The tracker still names the old address while another character sits at the index.
         game.TrackedAt[You] = YourAddress;
         game.Add(You, YourAddress + 0x8000);
-        Check(looks.Set(You, WithByte(Look(), 6, 9), LookBits.CustomizeByte(6)).Problem is { } stale && stale.Contains("isn't a tracked GPose actor"),
+        Check(looks.Set(You, WithByte(Look(), 6, 9), LookBits.CustomizeByte(6)).Problem is { } stale && stale.Contains("The actor is gone"),
             "A 201 no longer at its tracked address: refused by the guard");
         game.TrackedAt.Clear();
         game.InGPose = false;
@@ -533,7 +533,7 @@ internal static class AppearanceScenarios
         looks.Set(You, WithByte(Look(), ActorLook.Face, 3), LookBits.CustomizeByte(ActorLook.Face));
         var calls = game.Calls.Count;
         var (outcome, problem) = looks.Set(You, WithByte(Look(), 6, 9), LookBits.CustomizeByte(6));
-        Check(outcome == null && problem!.Contains("under way") && game.Calls.Count == calls, "A set during a redraw: refused, no call");
+        Check(outcome == null && problem!.Contains("redrawing") && game.Calls.Count == calls, "A set during a redraw: refused, no call");
     }
 
     private static void FirstTouchKept()

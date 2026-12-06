@@ -35,7 +35,7 @@ internal static class MapScenarios
         Assertions.Check(categories.Any(category => category.Id == BoneCategories.Other && !category.IsGroup), "the other filter stays though it names no bones");
         Assertions.Check(categories.Where(category => category.IsNsfw).Select(category => category.Id).Order().SequenceEqual(["ivcsButt", "ivcsPenis", "ivcsVagina"]),
             "the IVCS penis, vagina and butt filters are the NSFW ones");
-        Assertions.Check(categories.First(category => category.Id == "handsLeft").Name == "Right Arm", "the names are Brio's");
+        Assertions.Check(categories.First(category => category.Id == "handsLeft").Name == "Right arm", "the names are Brio's");
         var trailing = "{ \"Categories\": { \"g\": { \"Type\": \"Category\", \"Bones\": [\"f\",], }, \"f\": { \"Type\": \"Filter\", \"Bones\": [\"x_\",] }, } }";
         var parsed = BoneCategories.Parse(new MemoryStream(Encoding.UTF8.GetBytes(trailing)));
         Assertions.Check(parsed.Length == 2 && parsed[1].Entries.SequenceEqual(["x_"]), "a small file with trailing commas parses");

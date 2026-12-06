@@ -61,8 +61,8 @@ internal sealed unsafe class AppearanceHooks : IDisposable
 
     /// <summary>Why the overrides can't be replayed (a hook unavailable), or null.</summary>
     public string? Problem =>
-        CreateHook.State == HookState.Unavailable ? $"The character create hook is unavailable ({CreateHook.Reason}): an edit that redraws isn't kept through another redraw."
-        : EnableDrawHook.State == HookState.Unavailable ? $"The enable draw hook is unavailable ({EnableDrawHook.Reason}): an edit that redraws isn't kept through another redraw."
+        CreateHook.State == HookState.Unavailable ? "Look edits that redraw the actor are lost when it redraws again."
+        : EnableDrawHook.State == HookState.Unavailable ? "Look edits that redraw the actor are lost when it redraws again."
         : null;
 
     /// <summary>

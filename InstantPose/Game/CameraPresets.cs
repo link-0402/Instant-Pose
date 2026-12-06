@@ -18,10 +18,10 @@ internal sealed class CameraPresetStore
 {
     public const string FileName = "CameraPresets.json";
     public const int Version = 1;
-    public const string NoName = "Give the preset a name.";
+    public const string NoName = "Enter a preset name.";
     public const string Taken = "Another preset has this name.";
-    public const string NoPreset = "There is no such preset.";
-    public static readonly string TooLong = $"A preset's name is {CameraList.MaxName} characters at most.";
+    public const string NoPreset = "That preset doesn't exist.";
+    public static readonly string TooLong = $"Preset names can be up to {CameraList.MaxName} characters.";
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -56,12 +56,12 @@ internal sealed class CameraPresetStore
                     skipped++;
             }
             if (skipped > 0)
-                Unread($"Some saved camera presets couldn't be read and were left out ({skipped})");
+                Unread($"Some camera presets couldn't be read and were skipped ({skipped})");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
         {
             saved = [];
-            Unread($"The saved camera presets couldn't be read ({e.Message})");
+            Unread($"The camera presets couldn't be read ({e.Message})");
         }
     }
 
@@ -157,9 +157,9 @@ internal sealed class CameraPresetStore
     {
         backupOwed = true;
         if (Backup() is not { } copy)
-            Problem = $"{why}, and it couldn't be backed up: nothing is saved over it, and changes last until the plugin unloads.";
+            Problem = $"{why}, and the file couldn't be backed up, so changes won't be saved this session.";
         else
-            Problem = copy == path ? $"{why}; the file is gone since." : $"{why}; the file is kept as {Path.GetFileName(copy)}.";
+            Problem = copy == path ? $"{why}; the file has since been deleted." : $"{why}; it was backed up as {Path.GetFileName(copy)}.";
         warn?.Invoke(Problem);
     }
 
@@ -170,7 +170,7 @@ internal sealed class CameraPresetStore
             return;
         if (backupOwed && Backup() == null)
         {
-            Problem = "The camera presets file couldn't be read or backed up: nothing is saved over it, and changes last until the plugin unloads.";
+            Problem = "The camera presets file couldn't be read or backed up, so changes won't be saved this session.";
             warn?.Invoke(Problem);
             return;
         }

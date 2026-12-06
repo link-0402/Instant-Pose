@@ -781,7 +781,7 @@ internal static class ExpressionScenarios
         var good = SkeletonOf(PoseFixture.Partial(), FacePartial());
         Assertions.Check(ExpressionSliders.FacePartial(good) == 1 && ExpressionSliders.Refusal(true, MiqoF, good, Data) == null, "a Miqo'te F with a Dawntrail face has sliders");
         Assertions.Check(ExpressionSliders.Refusal(false, MiqoF, good, Data) != null && ExpressionSliders.Refusal(true, 0, good, Data) != null, "not a human: off");
-        Assertions.Check(ExpressionSliders.Refusal(true, 1404, good, Data) is { } race && race.Contains("c1404", StringComparison.Ordinal), "a race and sex without data: off, named");
+        Assertions.Check(ExpressionSliders.Refusal(true, 1404, good, Data) is { } race && race.Contains("this race and sex", StringComparison.Ordinal), "a race and sex without data: off, named");
         var old = SkeletonOf(PoseFixture.Partial(), FacePartial(dawntrail: false));
         Assertions.Check(ExpressionSliders.FacePartial(old) == null && ExpressionSliders.Refusal(true, MiqoF, old, Data) is { } face && face.Contains("Dawntrail", StringComparison.Ordinal),
             "a face without j_f_face: off, saying why");

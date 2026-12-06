@@ -80,7 +80,7 @@ internal static class IntegrationScenarios
         Check(switches.Refused(LinkPlugin.Glamourer) == "Glamourer is switched off in Settings." &&
               switches.LastRefusal(LinkPlugin.Glamourer) == new PluginRefusal("Glamourer is switched off in Settings.", at), "switches: refused and kept with its time");
         at = at.AddMinutes(1);
-        Check(switches.Refused(LinkPlugin.Glamourer, "the look wasn't applied.") == "Glamourer is switched off in Settings: the look wasn't applied." &&
+        Check(switches.Refused(LinkPlugin.Glamourer, "the look wasn't applied.") == "Glamourer is switched off in Settings, so the look wasn't applied." &&
               switches.LastRefusal(LinkPlugin.Glamourer)!.At == at, "switches: with what it left out, the newest kept");
         Check(switches.LastRefusal(LinkPlugin.CustomizePlus) == null, "switches: kept per plugin");
         allowed[LinkPlugin.Glamourer] = true;
@@ -111,24 +111,24 @@ internal static class IntegrationScenarios
         var refusal = new PluginRefusal("Glamourer is switched off in Settings.", new DateTime(2026, 12, 5, 14, 3, 22));
         Check(new PluginStatus(LinkPlugin.Penumbra, true, "1.7.2.1", true, true, null).Text == "Penumbra 1.7.2.1: ready; allowed.", "status: ready and allowed");
         Check(new PluginStatus(LinkPlugin.Glamourer, true, "1.7.1.3", true, false, refusal).Text ==
-              "Glamourer 1.7.1.3: ready; switched off in Settings. Last refusal at 14:03:22: Glamourer is switched off in Settings.", "status: switched off, with its last refusal");
+              "Glamourer 1.7.1.3: ready; switched off in Settings. Last blocked at 14:03:22: Glamourer is switched off in Settings.", "status: switched off, with its last refusal");
         Check(new PluginStatus(LinkPlugin.CustomizePlus, true, "3.0", false, true, null).Text ==
-              "Customize+ 3.0: loaded, but its IPC isn't ready or its version isn't supported; allowed.", "status: loaded at a version not read");
+              "Customize+ 3.0: loaded, but not responding or its version isn't supported; allowed.", "status: loaded at a version not read");
         Check(new PluginStatus(LinkPlugin.CustomizePlus, false, null, false, true, null).Text == "Customize+: not loaded; allowed.", "status: not loaded");
     }
 
     static void BannerDecision()
     {
         Check(PosingPlugins.Banner(false, false, null) == null && PosingPlugins.Banner(false, false, true) == null, "banner: none without Brio or Ktisis");
-        Check(PosingPlugins.Banner(true, false, null) is { Warning: true } brio && brio.Text.StartsWith("Brio is loaded: it writes the same bones and camera", StringComparison.Ordinal) &&
-              brio.Text.Contains("switches nothing off"),
+        Check(PosingPlugins.Banner(true, false, null) is { Warning: true } brio && brio.Text.StartsWith("Brio is loaded and also poses bones and the camera", StringComparison.Ordinal) &&
+              brio.Text.Contains("Don't pose the same actor with both"),
             "banner: Brio loaded, a warning");
         Check(PosingPlugins.Banner(false, true, false) is { Warning: false } idle && idle.Text.StartsWith("Ktisis is loaded", StringComparison.Ordinal) && !idle.Text.Contains("posing is on"),
             "banner: Ktisis loaded and not posing, a note");
         Check(PosingPlugins.Banner(false, true, null) is { Warning: false }, "banner: Ktisis not answering, a note");
-        Check(PosingPlugins.Banner(false, true, true) is { Warning: true } posing && posing.Text.EndsWith("Ktisis's posing is on now.", StringComparison.Ordinal),
+        Check(PosingPlugins.Banner(false, true, true) is { Warning: true } posing && posing.Text.EndsWith("Ktisis posing is on.", StringComparison.Ordinal),
             "banner: Ktisis posing, a warning that says so");
-        Check(PosingPlugins.Banner(true, true, false) is { Warning: true } both && both.Text.StartsWith("Brio and Ktisis are loaded: they write", StringComparison.Ordinal),
+        Check(PosingPlugins.Banner(true, true, false) is { Warning: true } both && both.Text.StartsWith("Brio and Ktisis are loaded and also pose", StringComparison.Ordinal),
             "banner: both loaded");
         Check(PosingPlugins.Banner(false, false, true) == null, "banner: a posing answer without Ktisis loaded shows nothing");
         Check(PosingPlugins.KtisisIsPosing == "Ktisis.IsPosing", "banner: Ktisis's gate");

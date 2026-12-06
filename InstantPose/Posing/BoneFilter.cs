@@ -157,7 +157,7 @@ internal sealed class BoneFilter
 internal static class CategoryPresets
 {
     /// <summary>Why <paramref name="name"/> can't name a preset, or null when it can.</summary>
-    public static string? Problem(string? name) => string.IsNullOrWhiteSpace(name) ? "Give the preset a name." : null;
+    public static string? Problem(string? name) => string.IsNullOrWhiteSpace(name) ? "Enter a preset name." : null;
 
     /// <summary>Saves the filter's enabled filters as <paramref name="name"/> (trimmed), replacing a preset of that name.</summary>
     public static string Save(IDictionary<string, List<string>> presets, string name, BoneFilter filter)

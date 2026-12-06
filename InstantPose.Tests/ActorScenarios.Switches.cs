@@ -66,9 +66,9 @@ internal static partial class ActorScenarios
         Settle(spawns);
         Assertions.Check(!order.Any(PluginCall) && game.Calls.Contains("draw 202"), "switched off: the spawn is drawn with no Penumbra, Glamourer or Customize+ call" + Detail(order));
         var notes = spawns.Views[0].Notes;
-        Assertions.Check(notes.Contains("Penumbra is switched off in Settings: the actor keeps its own collection.") &&
-                         notes.Contains("Glamourer is switched off in Settings: the actor doesn't have the source's Glamourer look.") &&
-                         notes.Contains("Customize+ is switched off in Settings: the actor doesn't have the source's Customize+ profile."),
+        Assertions.Check(notes.Contains("Penumbra is switched off in Settings, so the actor keeps its own collection.") &&
+                         notes.Contains("Glamourer is switched off in Settings, so the Glamourer look wasn't copied.") &&
+                         notes.Contains("Customize+ is switched off in Settings, so the Customize+ profile wasn't copied."),
             "switched off: a note per plugin says why" + Detail(notes));
         Assertions.Check(spawns.Views[0] is { Glamourer: false, CustomizePlus: false, Collection: "Default" }, "switched off: the spawn keeps its own collection and look");
         Assertions.Check(Enum.GetValues<LinkPlugin>().All(plugin => switches.LastRefusal(plugin) is { } last && last.Text.StartsWith(PluginSwitches.Off(plugin)[..^1], StringComparison.Ordinal)),
@@ -95,8 +95,8 @@ internal static partial class ActorScenarios
         Assertions.Check(order.Contains("glamourer read 201") && !order.Any(call => call.StartsWith("glamourer apply", StringComparison.Ordinal)) &&
                          !order.Any(call => call.StartsWith("profile apply", StringComparison.Ordinal)),
             "switched off before the draw: nothing applied" + Detail(order));
-        Assertions.Check(spawns.Views[0].Notes.Contains("Glamourer is switched off in Settings: the source's look wasn't applied.") &&
-                         spawns.Views[0].Notes.Contains("Customize+ is switched off in Settings: the source's profile wasn't applied."),
+        Assertions.Check(spawns.Views[0].Notes.Contains("Glamourer is switched off in Settings, so the source's look wasn't applied.") &&
+                         spawns.Views[0].Notes.Contains("Customize+ is switched off in Settings, so the source's profile wasn't applied."),
             "switched off before the draw: noted" + Detail(spawns.Views[0].Notes));
         order.Clear();
         spawns.Delete(202);
@@ -144,13 +144,13 @@ internal static partial class ActorScenarios
         AllowedNow[LinkPlugin.Penumbra] = true;
         AllowedNow[LinkPlugin.Glamourer] = false;
         var second = McdfLoadOf();
-        Assertions.Check(spawns.ApplyMcdf(202, second) is { Applied: true } applied && applied.Problem == "Glamourer is switched off in Settings: the file's Glamourer look wasn't applied." &&
+        Assertions.Check(spawns.ApplyMcdf(202, second) is { Applied: true } applied && applied.Problem == "Glamourer is switched off in Settings, so the file's Glamourer look wasn't applied." &&
                          !order.Any(call => call.StartsWith("glamourer", StringComparison.Ordinal)) && order.Contains("profile apply 202 CP"),
             "mcdf, Glamourer off: the files and the profile go on, the look is left out" + Detail(order));
         AllowedNow[LinkPlugin.Glamourer] = true;
         AllowedNow[LinkPlugin.CustomizePlus] = false;
         order.Clear();
-        Assertions.Check(spawns.ApplyMcdf(202, McdfLoadOf()) is { Applied: true } third && third.Problem == "Customize+ is switched off in Settings: the file's profile wasn't applied." &&
+        Assertions.Check(spawns.ApplyMcdf(202, McdfLoadOf()) is { Applied: true } third && third.Problem == "Customize+ is switched off in Settings, so the file's profile wasn't applied." &&
                          order.Contains("glamourer apply 202 GM") && !order.Any(call => call.StartsWith("profile apply", StringComparison.Ordinal)),
             "mcdf, Customize+ off: the look goes on, the profile is left out" + Detail(order));
         McdfCleanUp();

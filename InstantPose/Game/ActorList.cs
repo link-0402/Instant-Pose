@@ -40,9 +40,9 @@ internal enum ActorAction
 /// </summary>
 internal static class ActorRules
 {
-    public const string NotOursCompanion = "Only actors Instant Pose spawned with a companion slot can be given a minion, mount or ornament here.";
+    public const string NotOursCompanion = "Only spawned actors with a companion slot can have a minion, mount or ornament.";
     public const string NoCompanionSlot =
-        "This actor was spawned without a companion slot. Spawn one with \"Reserve a companion slot\" on (the options beside New actor) to give it a minion, mount or ornament.";
+        "This actor has no companion slot. Spawn one with \"Reserve a companion slot\" on to give it a minion, mount or ornament.";
 
     public static ActorKind Kind(int objectIndex, bool ours, bool oursCompanion) =>
         ours ? ActorKind.Ours : oursCompanion ? ActorKind.OursCompanion : objectIndex == GPoseIndices.First ? ActorKind.Yours : ActorKind.NotOurs;
@@ -50,10 +50,10 @@ internal static class ActorRules
     /// <summary>Why the action isn't offered on an actor of this kind, or null when it is. A companion also needs the slot: <see cref="CompanionRefusal"/>.</summary>
     public static string? Refusal(ActorKind kind, ActorAction action) => (kind, action) switch
     {
-        (ActorKind.OursCompanion, ActorAction.Delete) => "A companion goes with the actor it belongs to: delete that one.",
-        (not ActorKind.Ours, ActorAction.Delete) => "Only actors Instant Pose spawned can be deleted here.",
+        (ActorKind.OursCompanion, ActorAction.Delete) => "A companion is deleted with its actor. Delete that actor instead.",
+        (not ActorKind.Ours, ActorAction.Delete) => "Only spawned actors can be deleted.",
         (ActorKind.Yours, ActorAction.MoveToYou) => "This is your own character.",
-        (ActorKind.OursCompanion, ActorAction.Companion) => "This is a companion itself: set one on the actor it belongs to.",
+        (ActorKind.OursCompanion, ActorAction.Companion) => "This is a companion. Set one on its actor instead.",
         (not ActorKind.Ours, ActorAction.Companion) => NotOursCompanion,
         _ => null,
     };
@@ -75,7 +75,7 @@ internal static class ActorRules
         ActorKind.Yours => "You",
         ActorKind.Ours => "Spawned",
         ActorKind.OursCompanion => "Spawned companion",
-        _ => "Not ours",
+        _ => "Other",
     };
 }
 

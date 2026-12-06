@@ -76,12 +76,12 @@ internal sealed class ActorStatuses(IStatusGame game, Action<string>? warn = nul
     /// <summary>Why the actor's statuses can't be changed now, or null.</summary>
     public string? Refusal(ActorId actor)
     {
-        if (game.Problem is { } problem)
-            return $"Status effects are off: {problem}.";
+        if (game.Problem != null)
+            return "Status effects are unavailable.";
         if (!game.InGPose)
-            return "Status effects work in GPose only.";
+            return "Status effects only work in GPose.";
         if (!game.Tracked(actor))
-            return $"Object {actor.ObjectIndex} isn't a tracked actor.";
+            return "The actor is gone.";
         return game.Refusal(actor);
     }
 
@@ -102,20 +102,20 @@ internal sealed class ActorStatuses(IStatusGame game, Action<string>? warn = nul
         if (id == 0)
             return "Pick a status.";
         if (game.Name(id) == null)
-            return $"Status {id} isn't in the game's Status sheet.";
+            return $"Status {id} doesn't exist.";
         if (TryRead(actor) is not { } before)
-            return "The actor's statuses can't be read now.";
+            return "Couldn't read the actor's statuses.";
         if (before.Any(status => status.Id == id))
-            return $"{Name(id)} ({id}) is on the actor already.";
+            return $"The actor already has {Name(id)} ({id}).";
         if (OursOf(actor)?.Any(own => own.Id == id) == true)
-            return $"{Name(id)} ({id}) was added and is waiting for the game.";
+            return $"{Name(id)} ({id}) is being added.";
         try
         {
             game.Add(actor, id);
         }
         catch (Exception error)
         {
-            return $"The game's add failed: {error.Message}";
+            return $"Couldn't add the status: {error.Message}";
         }
         // Read back: shown now, it is ours at its slot; not shown yet, it waits a few ticks for the game (Step).
         var mark = TryRead(actor) is { } after && Find(after, id, -1) is { } shown ? new OwnedStatus(id, shown.Slot, true) : new OwnedStatus(id, -1, false);
@@ -135,7 +135,7 @@ internal sealed class ActorStatuses(IStatusGame game, Action<string>? warn = nul
         if (Refusal(actor) is { } refused)
             return refused;
         if (TryRead(actor) is not { } now)
-            return "The actor's statuses can't be read now.";
+            return "Couldn't read the actor's statuses.";
         var ours = OursOf(actor);
         var mark = ours?.FindIndex(own => own.Id == id) ?? -1;
         StatusSlot? target = slot is { } wanted
@@ -149,7 +149,7 @@ internal sealed class ActorStatuses(IStatusGame game, Action<string>? warn = nul
         }
         catch (Exception error)
         {
-            return $"The game's remove failed: {error.Message}";
+            return $"Couldn't remove the status: {error.Message}";
         }
         // Read back first: ours stops being ours only once the slot it sits in no longer holds it. Still there (or not read), the mark stays
         // and Step lets it go when the game takes it off later.

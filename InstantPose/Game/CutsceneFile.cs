@@ -44,17 +44,17 @@ internal static class XcpReader
     public static (CutscenePath? Path, string? Problem) Read(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length < HeaderSize)
-            return (null, $"The file is too short for an .xcp header: {bytes.Length} bytes, the header alone is {HeaderSize}.");
+            return (null, $"The file is too short to be an .xcp file ({bytes.Length} bytes).");
         if (!bytes[..4].SequenceEqual(Encoding.ASCII.GetBytes(Magic)))
-            return (null, $"Not an XAT camera file: it starts with {Printable(bytes[..4])}, not {Magic}.");
+            return (null, "This isn't an XAT camera (.xcp) file.");
         var count = BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]);
         if (count == 0)
             return (null, "The file has no keyframes.");
         var expected = HeaderSize + (long)RecordSize * count;
         if (bytes.Length < expected)
-            return (null, $"The file is cut short: its header says {count} keyframes ({expected} bytes), the file has {bytes.Length} bytes.");
+            return (null, $"The file is incomplete: its header lists {count} keyframes ({expected} bytes), but the file has {bytes.Length} bytes.");
         if (bytes.Length > expected)
-            return (null, $"The file is longer than its header says: {count} keyframes ({expected} bytes), the file has {bytes.Length} bytes.");
+            return (null, $"The file is longer than expected: its header lists {count} keyframes ({expected} bytes), but the file has {bytes.Length} bytes.");
         var keys = new CutsceneKey[count];
         for (var i = 0; i < keys.Length; i++)
         {
@@ -64,7 +64,7 @@ internal static class XcpReader
             var fov = Field(record, 7);
             if (!CameraMaths.Finite(position) || !float.IsFinite(rotation.X) || !float.IsFinite(rotation.Y) || !float.IsFinite(rotation.Z) ||
                 !float.IsFinite(rotation.W) || !float.IsFinite(fov))
-                return (null, $"Keyframe {i} holds a value that isn't a finite number.");
+                return (null, $"Keyframe {i} has an invalid value.");
             if (!(rotation.LengthSquared() > 1e-12f))
                 return (null, $"Keyframe {i} has a rotation of length 0.");
             keys[i] = new CutsceneKey(position, Quaternion.Normalize(rotation), fov);
@@ -79,14 +79,14 @@ internal static class XcpReader
         {
             using var stream = File.OpenRead(path);
             if (stream.Length > MaxBytes)
-                return (null, $"The file is too large for an .xcp: {stream.Length} bytes, at most {MaxBytes}.");
+                return (null, $"The file is too large to be an .xcp file ({stream.Length} bytes).");
             var bytes = new byte[stream.Length];
             stream.ReadExactly(bytes);
             return Read(bytes);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return (null, $"The file can't be read: {error.Message}");
+            return (null, $"Couldn't read the file: {error.Message}");
         }
     }
 

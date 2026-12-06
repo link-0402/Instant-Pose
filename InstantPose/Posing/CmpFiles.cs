@@ -97,7 +97,7 @@ internal static class CmpFiles
         foreach (var (bone, turn) in turns)
             bones[AnamnesisBoneNames.ToGame(bone)] = new MotionTransform(Vector3.Zero, turn, scales.TryGetValue(bone, out var scale) ? scale : Vector3.One);
         if (bones.Count == 0)
-            throw new InvalidDataException("The CMTool pose has no turns.");
+            throw new InvalidDataException("The CMTool pose has no rotations.");
         return new PoseFile("CMTool", bones.ToImmutable()) { TypeName = "CMTool Pose" };
     }
 

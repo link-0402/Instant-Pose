@@ -57,7 +57,7 @@ internal sealed class PluginSwitches(Func<LinkPlugin, bool> allowed, Func<DateTi
     {
         if (allowed(plugin))
             return null;
-        var text = consequence == null ? Off(plugin) : $"{ActorLinks.Name(plugin)} is switched off in Settings: {consequence}";
+        var text = consequence == null ? Off(plugin) : $"{ActorLinks.Name(plugin)} is switched off in Settings, so {consequence}";
         last[plugin] = new PluginRefusal(text, (now ?? (() => DateTime.Now))());
         return text;
     }
@@ -109,9 +109,9 @@ internal sealed record PluginStatus(LinkPlugin Plugin, bool Loaded, string? Vers
         get
         {
             var name = ActorLinks.Name(Plugin) + (Version != null ? " " + Version : string.Empty);
-            var state = Answers ? "ready" : Loaded ? "loaded, but its IPC isn't ready or its version isn't supported" : "not loaded";
+            var state = Answers ? "ready" : Loaded ? "loaded, but not responding or its version isn't supported" : "not loaded";
             var text = $"{name}: {state}; {(Allowed ? "allowed" : "switched off in Settings")}.";
-            return LastRefusal is { } refusal ? $"{text} Last refusal at {refusal.At:HH:mm:ss}: {refusal.Text}" : text;
+            return LastRefusal is { } refusal ? $"{text} Last blocked at {refusal.At:HH:mm:ss}: {refusal.Text}" : text;
         }
     }
 }
@@ -140,10 +140,10 @@ internal static class PosingPlugins
         if (!brio && !ktisis)
             return null;
         var who = brio && ktisis ? "Brio and Ktisis are" : brio ? "Brio is" : "Ktisis is";
-        var text = $"{who} loaded: {(brio && ktisis ? "they write" : "it writes")} the same bones and camera as Instant Pose in GPose, so posing an actor " +
-                   "with both makes them fight. Pose with one at a time; Instant Pose switches nothing off.";
+        var text = $"{who} loaded and {(brio && ktisis ? "also pose" : "also poses")} bones and the camera in GPose. " +
+                   "Don't pose the same actor with both, or they'll fight over it.";
         if (ktisis && ktisisPosing == true)
-            text += " Ktisis's posing is on now.";
+            text += " Ktisis posing is on.";
         return new PosingBanner(text, brio || ktisis && ktisisPosing == true);
     }
 }

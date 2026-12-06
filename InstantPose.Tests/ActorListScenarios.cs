@@ -299,13 +299,13 @@ internal static class ActorListScenarios
             "rules: you at 201, our spawns, their companions, and everything else not ours");
         Assertions.Check(ActorRules.Refusal(ActorKind.Ours, ActorAction.Delete) == null, "rules: our spawn can be deleted");
         Assertions.Check(ActorRules.Refusal(ActorKind.NotOurs, ActorAction.Delete) != null && ActorRules.Refusal(ActorKind.Yours, ActorAction.Delete) != null &&
-                         ActorRules.Refusal(ActorKind.OursCompanion, ActorAction.Delete) is { } companion && companion.Contains("belongs to"),
+                         ActorRules.Refusal(ActorKind.OursCompanion, ActorAction.Delete) is { } companion && companion.Contains("deleted with its actor"),
             "rules: another tool's actor, your copy and a spawn's companion can't be deleted");
         Assertions.Check(ActorRules.Refusal(ActorKind.Yours, ActorAction.MoveToYou) != null, "rules: your own copy isn't moved to itself");
         var others = new[] { ActorAction.Pick, ActorAction.Rename, ActorAction.Hide, ActorAction.MoveToYou, ActorAction.MoveToCamera, ActorAction.Clone };
         Assertions.Check(others.All(action => ActorRules.Refusal(ActorKind.NotOurs, action) == null && ActorRules.Refusal(ActorKind.Ours, action) == null),
             "rules: every other action is offered on any tracked actor, ours or not");
-        Assertions.Check(ActorRules.Label(ActorKind.NotOurs) == "Not ours", "rules: another tool's actor is marked not ours");
+        Assertions.Check(ActorRules.Label(ActorKind.NotOurs) == "Other", "rules: another tool's actor is marked not ours");
     }
 
     static void CameraHeight()

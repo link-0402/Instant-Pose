@@ -118,7 +118,7 @@ internal static class LightRecordScenarios
         Assertions.Check(Problem(json => json["Version"] = 2)?.Contains("newer") == true && Problem(json => json["Version"] = 0) != null, "refused: a newer version, or version 0");
         Assertions.Check(Problem(json => json["Name"] = "  ") != null && Problem(json => json.Remove("Name")) != null, "refused: an empty or missing name");
         Assertions.Check(Problem(json => json["Anchor"] = "Moon") != null && Problem(json => json["Anchor"] = "7") != null, "refused: an unknown anchor");
-        Assertions.Check(Problem(json => json["LightShape"] = "Line")?.Contains("open check 12") == true && Problem(json => json["LightShape"] = "Specular")?.Contains("open check 12") == true,
+        Assertions.Check(Problem(json => json["LightShape"] = "Line")?.Contains("aren't supported yet") == true && Problem(json => json["LightShape"] = "Specular")?.Contains("aren't supported yet") == true,
             "refused: Line and Specular, as the game layer refuses them (open check 12)");
         Assertions.Check(Problem(json => json["LightShape"] = "Moon") != null && Problem(json => json["LightShape"] = "3") != null && Problem(json => json["LightShape"] = 3) != null &&
                          Problem(json => json["LightShape"] = "pointlight") != null,
@@ -132,11 +132,11 @@ internal static class LightRecordScenarios
         Assertions.Check(Problem(json => json["Color"] = new JsonArray(1, 2)) != null && Problem(json => json["Rotation"] = new JsonArray(0, 0, 0, null)) != null &&
                          Problem(json => json["FlatLightSkewAngleDegrees"] = 0.5f) != null,
             "refused: a vector of the wrong length, holding a null, or a lone number");
-        Assertions.Check(Problem(json => json["Rotation"] = new JsonArray(0, 0, 0, 0))?.Contains("turn") == true, "refused: a zero turn");
-        Assertions.Check(Problem(json => json["LightFlags"] = 64)?.Contains("LightFlags") == true && Problem(json => json["LightFlags"] = 65) != null &&
+        Assertions.Check(Problem(json => json["Rotation"] = new JsonArray(0, 0, 0, 0))?.Contains("rotation") == true, "refused: a zero turn");
+        Assertions.Check(Problem(json => json["LightFlags"] = 64)?.Contains("light flags") == true && Problem(json => json["LightFlags"] = 65) != null &&
                          Problem(json => json["LightFlags"] = -1) != null && Problem(json => json["LightFlags"] = 1.5) != null,
             "refused: a flag bit ClientStructs doesn't name, a negative or a fraction");
-        Assertions.Check(Problem(json => json["FalloffType"] = 3)?.Contains("FalloffType") == true, "refused: a falloff type past cubic");
+        Assertions.Check(Problem(json => json["FalloffType"] = 3)?.Contains("Falloff type") == true, "refused: a falloff type past cubic");
         Assertions.Check(LightRecords.Read(new JsonArray(), out var array) == null && array != null && LightRecords.Read(null, out _) == null, "refused: something that isn't an object");
         Assertions.Check(Problem(_ => { }) == null, "refused: nothing, when nothing is spoilt");
         var repeated = LightRecords.Write(KeyLight).ToJsonString().Replace("\"Range\":", "\"Range\":1,\"Range\":");
@@ -146,7 +146,7 @@ internal static class LightRecordScenarios
     static void SaveRefusesWhatReadRefuses()
     {
         var store = new LightPresetStore(null);
-        Assertions.Check(store.Save(KeyLight with { Values = Awkward with { Intensity = float.NaN } }) == "Give finite numbers." &&
+        Assertions.Check(store.Save(KeyLight with { Values = Awkward with { Intensity = float.NaN } }) == "Enter valid numbers." &&
                          store.Save(KeyLight with { Values = Awkward with { LightFlags = 128 } }) != null &&
                          store.Save(KeyLight with { Values = Awkward with { LightShape = (uint)LightShapeId.Line } }) != null &&
                          store.Save(KeyLight with { Values = Awkward with { Rotation = default } }) != null && store.Presets.Count == 0,
@@ -349,7 +349,7 @@ internal static class LightRecordScenarios
             var original = File.ReadAllText(file);
             var partial = new LightPresetStore(temp, warnings.Add);
             Assertions.Check(partial.Presets.Count == 1 && partial.Presets[0].Name == "Good" && warnings.Count == 1 && File.ReadAllText(file + ".bak") == original &&
-                             partial.Problem?.EndsWith($"kept as {LightPresetStore.FileName}.bak.") == true,
+                             partial.Problem?.EndsWith($"backed up as {LightPresetStore.FileName}.bak.") == true,
                 $"bad read: a preset with an unnamed flag and a repeated name are left out with one warning, the file kept as .bak ({partial.Problem})");
 
             File.WriteAllText(file, "not json");

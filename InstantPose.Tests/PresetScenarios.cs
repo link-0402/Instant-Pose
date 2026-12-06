@@ -133,7 +133,7 @@ internal static class PresetScenarios
             File.WriteAllText(file, "not json");
             warnings.Clear();
             var broken = new PartnerPresetStore(temp, warnings.Add);
-            Assertions.Check(broken.Presets.Count == 0 && broken.Problem?.EndsWith($"kept as {PartnerPresetStore.FileName}.1.bak.") == true && warnings.Count == 1 &&
+            Assertions.Check(broken.Presets.Count == 0 && broken.Problem?.EndsWith($"backed up as {PartnerPresetStore.FileName}.1.bak.") == true && warnings.Count == 1 &&
                              File.ReadAllText(file + ".1.bak") == "not json" && File.ReadAllText(file + ".bak") == firstBackup,
                 "store load: a file that isn't JSON loads empty, tells the panel and is kept as .1.bak, the older .bak left as it was" + $" ({broken.Problem})");
             var again = new PartnerPresetStore(temp);
@@ -253,7 +253,7 @@ internal static class PresetScenarios
         }
         var guarded = new Rig();
         guarded.Game.GuardProblem = "not found";
-        Assertions.Check(guarded.Spawns.SpawnPreset(FirstPreset()).Problem?.Contains("guard hook") == true && guarded.Calls.Count == 0,
+        Assertions.Check(guarded.Spawns.SpawnPreset(FirstPreset()).Problem?.Contains("a safety check didn't load") == true && guarded.Calls.Count == 0,
             "spawn: refused without the HeightScaleUpdate guard");
     }
 
@@ -338,7 +338,7 @@ internal static class PresetScenarios
         rig.Store.Own("Partner One", CollectionId, OldId);
         rig.Collections.Assigned[202] = new CollectionInfo(true, CollectionId, "Duo");
         var (spawned, _) = rig.Spawns.SpawnPreset(FirstPreset());
-        Assertions.Check(!rig.Calls.Any(call => call.StartsWith("assign")) && spawned!.Notes.Any(note => note.Contains("Took over")),
+        Assertions.Check(!rig.Calls.Any(call => call.StartsWith("assign")) && spawned!.Notes.Any(note => note.Contains("Reused the collection assignment")),
             "leftover: the preset's next spawn takes its own assignment over with no call" + rig.Log);
         rig.Spawns.Delete(202);
         Assertions.Check(rig.Calls.Contains("assign 202 Old create=False delete=False") && rig.Store.Names.Count == 0,
@@ -389,7 +389,7 @@ internal static class PresetScenarios
         rig.Spawns.Step();
         rig.PresetNames.Remove(preset.Name);
         var (clone, _) = rig.Spawns.Clone(201, false, false);
-        Assertions.Check(clone is { Name: "Partner One", Collection: "X" } && clone.Notes.Any(note => note.Contains("Took over")) &&
+        Assertions.Check(clone is { Name: "Partner One", Collection: "X" } && clone.Notes.Any(note => note.Contains("Reused the collection assignment")) &&
                          rig.Store.Owned("Partner One") == (UsersId, OldId),
             "leftover: the next clone takes a deleted preset's name and its assignment over, keeping what the name had before" + rig.Log);
         rig.Steps(6 + ActorSpawns.RedrawFrames);
@@ -412,7 +412,7 @@ internal static class PresetScenarios
             var store = new PartnerPresetStore(config);
             Assertions.Check(store.InstantEditPath == ieFile, "import: Instant Edit's file is found in its config folder beside the plugin's");
             var none = store.Import(ieFile, "Player One");
-            Assertions.Check(none is { Imported: 0, Skipped.Count: 0, Problem: "Instant Edit has no presets file." }, "import: without Instant Edit's file, nothing to import");
+            Assertions.Check(none is { Imported: 0, Skipped.Count: 0, Problem: "No Instant Edit presets file found." }, "import: without Instant Edit's file, nothing to import");
 
             var aria = new PartnerPreset(Guid.NewGuid(), "Aria Moon", null, null, null);
             store.Save(aria, null, out _);
@@ -432,7 +432,7 @@ internal static class PresetScenarios
             var (count, skipped, problem) = store.Import(ieFile, "Player One");
             string[] why =
             [
-                "A preset couldn't be read", "Other Name: already here", $"aria moon: {PartnerNames.Taken}", $"Player One: {PartnerNames.Yours}",
+                "A preset couldn't be read", "Other Name: already exists", $"aria moon: {PartnerNames.Taken}", $"Player One: {PartnerNames.Yours}",
                 $"Pose Two: {PartnerNames.Reserved}", $"Partner: {PartnerNames.FirstLast}", $"bea moon: {PartnerNames.Taken}",
             ];
             var file = File.ReadAllText(Path.Combine(config, PartnerPresetStore.FileName));
@@ -562,7 +562,7 @@ internal static class PresetScenarios
                          rig.Store.Owned("Partner One") == (CollectionId, null),
             "lost: an actor gone by itself has its profile and state dropped with no call on its index, and the assignment stays ours" + rig.Log);
         var (again, _) = rig.Spawns.SpawnPreset(FirstPreset());
-        Assertions.Check(again!.Notes.Any(note => note.Contains("Took over")) && !rig.Since(before).Any(call => call.StartsWith("assign")),
+        Assertions.Check(again!.Notes.Any(note => note.Contains("Reused the collection assignment")) && !rig.Since(before).Any(call => call.StartsWith("assign")),
             "lost: the preset's next spawn takes the assignment over");
     }
 
@@ -577,7 +577,7 @@ internal static class PresetScenarios
         var failed = rig.Spawns.Views.Single(view => view.Actor.ObjectIndex == 203);
         var other = rig.Spawns.Views.Single(view => view.Actor.ObjectIndex == 202);
         rig.Steps(2);
-        Assertions.Check(failed is { Stage: SpawnStage.Ready, Glamourer: false } && failed.Notes.Any(note => note.Contains("frame step failed")) &&
+        Assertions.Check(failed is { Stage: SpawnStage.Ready, Glamourer: false } && failed.Notes.Any(note => note.Contains("Couldn't update the actor")) &&
                          other is { Stage: SpawnStage.Ready, Glamourer: true, CustomizePlus: true } && rig.Calls.Count(call => call == "glamourer design 203 D") == 1,
             "frame: a spawn whose design throws is Ready with a note, never retried, and the other still gets its look" + rig.Log);
     }

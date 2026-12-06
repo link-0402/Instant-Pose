@@ -29,7 +29,7 @@ internal static class BoneNames
         ["j_f_uago"] = "Upper Lip A", ["j_f_ulip"] = "Upper Lip B", ["j_f_ulip_a"] = "Upper Lip A", ["j_f_ulip_b"] = "Upper Lip B",
         ["j_f_dlip"] = "Lower Lip", ["j_f_dlip_a"] = "Lower Lip A", ["j_f_dlip_b"] = "Lower Lip B",
         // Gear and weapon bones.
-        ["mh_n_root"] = "Main Hand Root", ["mh_n_hara"] = "Main Hand Center", ["oh_n_root"] = "Off Hand Root", ["oh_n_hara"] = "Off Hand Center",
+        ["mh_n_root"] = "Main Hand Root", ["mh_n_hara"] = "Main Hand Centre", ["oh_n_root"] = "Off Hand Root", ["oh_n_hara"] = "Off Hand Centre",
         ["j_ex_met_va"] = "Visor A", ["j_ex_met_vb"] = "Visor B", ["j_ex_met_a"] = "Hat A", ["j_ex_met_b"] = "Hat B",
         ["j_ex_top_a"] = "Coat Tail A", ["j_ex_top_b"] = "Coat Tail B", ["j_ex_top_c"] = "Coat Tail C", ["j_ex_top_d"] = "Coat Tail D",
     }.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);

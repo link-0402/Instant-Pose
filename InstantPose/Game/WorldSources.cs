@@ -27,13 +27,13 @@ internal readonly record struct WorldActor(int ObjectIndex, nint Address, string
 /// </summary>
 internal static class WorldSources
 {
-    public const string Ours = "This is an actor Instant Pose spawned: clone it from its row.";
+    public const string Ours = "This is a spawned actor. Clone it from its row instead.";
 
-    public static string You => $"Object 0 is your own character: its GPose copy is object {GPoseIndices.First}, on the list already.";
+    public static string You => "That's your own character. Its GPose copy is already in the list.";
 
-    public static string Empty(int objectIndex) => $"Object {objectIndex} holds nothing now.";
+    public static string Empty(int objectIndex) => "That actor is gone.";
 
-    public static string Replaced(int objectIndex) => $"Object {objectIndex} holds another object now; list the world's actors again.";
+    public static string Replaced(int objectIndex) => "That actor has changed. Refresh the list.";
 
     /// <summary>
     /// Whether the index is outside the GPose range and not your own character: 0 is you (201 is your GPose copy), 200 is the object Brio
@@ -47,13 +47,13 @@ internal static class WorldSources
         if (objectIndex == 0)
             return You;
         if (!InWorld(objectIndex))
-            return $"Object {objectIndex} is in the GPose range: clone it from its row.";
+            return "That's a GPose actor. Clone it from its row instead.";
         if (!character || kind == WorldKind.Other)
-            return $"Object {objectIndex} isn't a player character, a battle NPC or an event NPC.";
+            return "Only players, battle NPCs and event NPCs can be copied.";
         if (kind is WorldKind.Companion or WorldKind.Mount)
-            return $"Object {objectIndex} is a {(kind == WorldKind.Mount ? "mount" : "minion")}: give a spawn one from its row instead.";
+            return $"That's a {(kind == WorldKind.Mount ? "mount" : "minion")}. Give one to a spawned actor from its row instead.";
         if (!drawn)
-            return $"Object {objectIndex} isn't drawn.";
+            return "That actor isn't loaded.";
         return null;
     }
 

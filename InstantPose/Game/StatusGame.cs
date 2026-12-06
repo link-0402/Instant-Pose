@@ -32,11 +32,11 @@ internal sealed unsafe class StatusGame(ActorTracker tracker, StatusCatalog cata
     {
         var character = CharacterOf(actor);
         if (character == null)
-            return $"Object {actor.ObjectIndex} isn't a valid character now.";
+            return "This actor can't have status effects right now.";
         var kind = character->GameObject.ObjectKind;
         if (kind is not (ObjectKind.Pc or ObjectKind.BattleNpc))
-            return $"Status effects work on player characters and battle NPCs only, as Brio offers them; this actor is a {kind}.";
-        return character->GetStatusManager() == null ? "The actor has no status manager." : null;
+            return $"Status effects only work on players and battle NPCs; this actor is a {kind}.";
+        return character->GetStatusManager() == null ? "This actor can't have status effects." : null;
     }
 
     public string? Name(ushort id) => catalog.Find(id)?.Name;

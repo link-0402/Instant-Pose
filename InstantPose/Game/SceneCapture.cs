@@ -80,8 +80,8 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// </summary>
 internal static class SceneCapture
 {
-    public const string NoYou = "Your GPose character (object 201) isn't tracked: a scene is placed by it, so nothing was captured.";
-    public const string YouNotDrawn = "Your GPose character isn't drawn yet: a scene is placed by it, so nothing was captured.";
+    public const string NoYou = "Your character isn't loaded, so nothing was captured. Scenes are placed around it.";
+    public const string YouNotDrawn = "Your character is still loading, so nothing was captured.";
 
     /// <summary>Whether actors of this kind are saved in a scene: you and our spawns (decision 2).</summary>
     public static bool Takes(ActorKind kind) => kind is ActorKind.Yours or ActorKind.Ours;
@@ -106,7 +106,7 @@ internal static class SceneCapture
             return new SceneCaptured(null, [], YouNotDrawn);
         var origin = Origin(you, yourPlace);
         if (!origin.IsValid)
-            return new SceneCaptured(null, [], "Your GPose character's spot isn't finite, so nothing was captured.");
+            return new SceneCaptured(null, [], "Your character's position is invalid, so nothing was captured.");
         var into = ScenePlacement.Into(origin);
         var left = new List<string>();
         var gameNames = input.Actors.Select(actor => actor.GameName.Trim()).Where(name => name.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -122,27 +122,27 @@ internal static class SceneCapture
                 continue;
             if (!Takes(actor.Kind) || actor.Kind == ActorKind.Yours && actor != you)
             {
-                left.Add($"Object {index} was left out: it isn't Instant Pose's (another plugin's or the game's GPose actor); a scene keeps you and Instant Pose's spawns.");
+                left.Add("Skipped an actor that wasn't spawned here. Scenes keep only your character and spawned actors.");
                 continue;
             }
             if (actor.Kind == ActorKind.Ours && actor.Spawn is not { Settled: true })
             {
-                left.Add($"Object {index} was left out: it is still being drawn.");
+                left.Add("Skipped an actor that's still loading.");
                 continue;
             }
             if (actor.Place is not { } place)
             {
-                left.Add($"Object {index} was left out: it isn't drawn.");
+                left.Add("Skipped an actor that isn't loaded.");
                 continue;
             }
             var name = Name(actor, actors.Count + 1, gameNames);
-            var label = $"{name} (object {index})";
+            var label = name;
             var pose = reads.Pose(index, out var poseProblem);
             if (pose == null)
-                left.Add($"{label}: its pose wasn't kept ({poseProblem ?? "it can't be read"}).");
+                left.Add($"{label}: its pose wasn't saved ({poseProblem ?? "couldn't read it"}).");
             var look = reads.Look(index, out var lookProblem);
             if (look == null)
-                left.Add($"{label}: its look wasn't kept ({lookProblem ?? "it can't be read"}).");
+                left.Add($"{label}: its look wasn't saved ({lookProblem ?? "couldn't read it"}).");
             CompanionPick? companion = null;
             SceneLinks? links = null;
             if (actor.Kind == ActorKind.Ours && actor.Spawn is { } spawn)
@@ -151,7 +151,7 @@ internal static class SceneCapture
                 if (pets.Count > 0)
                     companion = pets[0];
                 if (pets.Count > 1)
-                    left.Add($"{label}: only its {pets[0]} is kept; a scene holds one companion per actor.");
+                    left.Add($"{label}: only its {pets[0]} was saved. Scenes keep one companion per actor.");
                 links = Links(actor, spawn, label, reads, gameNames, left);
             }
             var scene = new SceneActor(Guid.NewGuid(), actor == you, name, into.Point(ScenePlacement.Grounded(actor.Model?.Original.Position ?? place.Drawn, place.DrawOffset)),
@@ -159,7 +159,7 @@ internal static class SceneCapture
                 companion, links, pose != null ? actor.Expressions : null);
             if (SceneRecords.ActorProblem(scene) is { } why)
             {
-                left.Add($"{label} was left out: {why}");
+                left.Add($"Skipped {label}: {why}");
                 continue;
             }
             actors.Add(scene);
@@ -170,10 +170,10 @@ internal static class SceneCapture
         var props = new List<ScenePropEntry>();
         foreach (var view in input.Props)
         {
-            var record = into.Prop(PropRecords.From(view)) with { Link = Link(BoneLinkTarget.Prop(view.Id), $"Prop {view.Id} ({view.Label})", input.Links, ids, left) };
+            var record = into.Prop(PropRecords.From(view)) with { Link = Link(BoneLinkTarget.Prop(view.Id), view.Label, input.Links, ids, left) };
             if (PropRecords.Problem(record) is { } why)
             {
-                left.Add($"Prop {view.Id} ({view.Label}) was left out: {why}");
+                left.Add($"Skipped {view.Label}: {why}");
                 continue;
             }
             props.Add(new ScenePropEntry(Guid.NewGuid(), record));
@@ -185,7 +185,7 @@ internal static class SceneCapture
         {
             if (light.Read is not { } read)
             {
-                left.Add($"{light.Label} was left out: the game no longer holds it.");
+                left.Add($"Skipped {light.Label}: it's gone.");
                 continue;
             }
             var record = into.Light(LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero, light.Gobo)) with
@@ -194,7 +194,7 @@ internal static class SceneCapture
             };
             if (SceneRecords.LightProblem(record) is { } why)
             {
-                left.Add($"{light.Label} was left out: {why}");
+                left.Add($"Skipped {light.Label}: {why}");
                 continue;
             }
             lights.Add(new SceneLightEntry(Guid.NewGuid(), record));
@@ -209,7 +209,7 @@ internal static class SceneCapture
                 continue;
             if (camera.Setup is not { } setup || camera.View is not { } view)
             {
-                left.Add($"Camera '{camera.Name}' was left out: its values can't be read.");
+                left.Add($"Skipped camera '{camera.Name}': couldn't read its values.");
                 continue;
             }
             Guid? orbit = null;
@@ -218,7 +218,7 @@ internal static class SceneCapture
                 if (ids.TryGetValue(target, out var id))
                     orbit = id;
                 else
-                    left.Add($"Camera '{camera.Name}' orbits object {target.ObjectIndex}, which the scene leaves out: it is kept without the orbit.");
+                    left.Add($"Camera '{camera.Name}' orbits an actor the scene doesn't include, so it's saved without the orbit.");
             }
             Guid? tracked = null;
             CameraTrackLink? track = null;
@@ -227,13 +227,13 @@ internal static class SceneCapture
                 if (ids.TryGetValue(bones.Actor, out var id))
                     (tracked, track) = (id, new CameraTrackLink(bones.Mode, null, bones.Bones));
                 else
-                    left.Add($"Camera '{camera.Name}' tracks bones of object {bones.Actor.ObjectIndex}, which the scene leaves out: it is kept without the tracking.");
+                    left.Add($"Camera '{camera.Name}' tracks an actor the scene doesn't include, so it's saved without tracking.");
             }
             var entry = new SceneCameraEntry(Guid.NewGuid(),
                 into.Camera(CameraRecords.From(camera.Kind, camera.Name, setup, view, camera.Free, null, CameraAnchor.None, Vector3.Zero, track)), orbit, camera.Current, tracked);
             if (SceneRecords.CameraProblem(entry, null) is { } why)
             {
-                left.Add($"Camera '{camera.Name}' was left out: {why}");
+                left.Add($"Skipped camera '{camera.Name}': {why}");
                 continue;
             }
             cameras.Add(entry);
@@ -244,7 +244,7 @@ internal static class SceneCapture
         if (input.Environment is { HoldsAnything: true } held)
         {
             if (EnvironmentRecords.Problem(held) is { } why)
-                left.Add($"The environment was left out: {why}");
+                left.Add($"Skipped the environment: {why}");
             else
                 environment = held;
         }
@@ -266,7 +266,7 @@ internal static class SceneCapture
             return null;
         if (ids.TryGetValue(link.Actor, out var id))
             return new BoneLinkRecord(id, link.Bone, link.Offset, link.Turn);
-        left.Add($"{label} is attached to object {link.Actor.ObjectIndex}, which the scene leaves out: it is kept where it is, attached to nothing.");
+        left.Add($"{label} is attached to an actor the scene doesn't include, so it's saved where it is, unattached.");
         return null;
     }
 
@@ -282,7 +282,7 @@ internal static class SceneCapture
     {
         if (spawn.Parented)
         {
-            left.Add($"{label}: its plugin links weren't kept: Penumbra ties it to another object's identity, so the scene keeps its look only.");
+            left.Add($"{label}: its plugin links weren't saved because Penumbra links it to another actor. Its look is saved.");
             return null;
         }
         string? state = null;
@@ -294,26 +294,26 @@ internal static class SceneCapture
                 if (outcome.Status == LinkStatus.Done && !string.IsNullOrEmpty(read))
                     state = read;
                 else if (outcome.Status == LinkStatus.Locked)
-                    left.Add($"{label}: its Glamourer state wasn't kept: another plugin locks it.");
+                    left.Add($"{label}: its Glamourer state wasn't saved because another plugin has locked it.");
                 else if (outcome.Status is not (LinkStatus.Done or LinkStatus.Nothing or LinkStatus.NotLoaded))
-                    left.Add($"{label}: its Glamourer state wasn't kept: Glamourer couldn't read it (error {outcome.Code}).");
+                    left.Add($"{label}: couldn't read its Glamourer state (error {outcome.Code}), so it wasn't saved.");
             }
             else
-                left.Add($"{label}: its Glamourer state wasn't read: Glamourer doesn't tie it to its own name, and a read would make a state for another player. Its look is kept.");
+                left.Add($"{label}: its Glamourer state wasn't saved because Glamourer doesn't link it to its own name. Its look is saved.");
         }
         SceneMcdf? mcdf = null;
         if (spawn.Mcdf is { } on)
         {
             var reference = SceneRecords.McdfReference(on.Source, reads.FileSize(on.Source) ?? 0);
             if (reference.Size <= 0)
-                left.Add($"{label}: its MCDF file is gone or empty, so the scene doesn't name it; its look is kept.");
+                left.Add($"{label}: its MCDF file is missing or empty, so it isn't saved. Its look is saved.");
             else if (gameNames.Any(name => reference.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
-                left.Add($"{label}: its MCDF file's name holds a character's name, which a scene never keeps: rename the file to keep it.");
+                left.Add($"{label}: its MCDF file's name contains a character name, which scenes never save. Rename the file to keep it.");
             else
                 mcdf = reference;
         }
         if (spawn.CustomizePlus && spawn.ProfileLink == null)
-            left.Add($"{label}: its Customize+ profile, copied from its source, has no id in Customize+, so the scene doesn't keep it.");
+            left.Add($"{label}: its Customize+ profile was copied from another actor and has no id, so it isn't saved.");
         var links = new SceneLinks(Plain(spawn.CollectionLink, "Collection", label, gameNames, left), Plain(spawn.DesignLink, "Design", label, gameNames, left),
             Plain(spawn.ProfileLink, "Profile", label, gameNames, left), state, mcdf);
         return links is { Collection: null, Design: null, Profile: null, Glamourer: null, Mcdf: null } ? null : links;
@@ -329,12 +329,12 @@ internal static class SceneCapture
             return null;
         if (link.Id == Guid.Empty || string.IsNullOrWhiteSpace(link.Name) || link.Name.Length > SceneRecords.MaxText)
         {
-            left.Add($"{label}: its {what.ToLowerInvariant()} wasn't kept: it has no id or no usable name.");
+            left.Add($"{label}: its {what.ToLowerInvariant()} wasn't saved: it has no id or usable name.");
             return null;
         }
         if (!gameNames.Any(name => link.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
             return link;
-        left.Add($"{label}: its {what.ToLowerInvariant()}'s name holds a character's name, so the scene keeps it by its id alone.");
+        left.Add($"{label}: its {what.ToLowerInvariant()}'s name contains a character name, so only its id is saved.");
         return link with { Name = what };
     }
 }
@@ -372,7 +372,7 @@ internal static class SceneFiles
             return problem;
         var back = SceneRecords.Read(written);
         if (back.Scene == null || back.LeftOut.Count > 0)
-            return $"Not saved: the file written would not read back whole. {back.Problem ?? string.Join(" ", back.LeftOut)}";
+            return $"Not saved: the file wouldn't load back correctly. {back.Problem ?? string.Join(" ", back.LeftOut)}";
         try
         {
             PoseFiles.Save(path, written);

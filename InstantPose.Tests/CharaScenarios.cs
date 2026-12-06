@@ -251,8 +251,8 @@ internal static class CharaScenarios
         Check(Refused("[1, 2]")?.Contains("isn't a JSON object") == true, "an array");
         Check(Refused("{ \"Race\": 1, \"Race\": 2 }")?.Contains("repeated") == true, "a repeated key");
         Check(Refused(With("\"Body\": { \"ModelBase\": 1, \"ModelBase\": 2 }"))?.Contains("repeated in Body") == true, "a key repeated in a gear piece");
-        Check(Refused("{}")?.Contains("race and model are both 0") == true, "an empty object: race and model missing");
-        Check(Refused("{ \"Race\": 0, \"ModelType\": 0, \"Height\": 50 }")?.Contains("race and model are both 0") == true, "race and model 0");
+        Check(Refused("{}")?.Contains("has no race or model") == true, "an empty object: race and model missing");
+        Check(Refused("{ \"Race\": 0, \"ModelType\": 0, \"Height\": 50 }")?.Contains("has no race or model") == true, "race and model 0");
         Check(Refused("{ \"Race\": 9 }") != null && Refused("{ \"Race\": 8 }") == null, "race 9 refused, 8 (Viera) read");
         Check(Refused("{ \"Race\": 1, \"Tribe\": 17 }") != null && Refused("{ \"Race\": 1, \"Tribe\": 16 }") == null, "tribe 17 refused, 16 read");
         Check(Refused(With("\"Gender\": 2")) != null && Refused(With("\"Gender\": 1")) == null, "gender 2 refused, 1 read");
@@ -620,7 +620,7 @@ internal static class CharaScenarios
         var rig = new Rig();
         rig.Held.ShaderReadable = false;
         var (outcome, problem) = rig.Charas.Apply(You, FileOf(LookFields.Gear, new() { [HeldField.HairColor] = Hair }), NpcParts.Gear | NpcParts.Hair);
-        Check(outcome != null && problem?.StartsWith("The look went on, its colours didn't", StringComparison.Ordinal) == true, "the gear went on, the colour refused");
+        Check(outcome != null && problem?.StartsWith("The look was applied, but not its colours", StringComparison.Ordinal) == true, "the gear went on, the colour refused");
         Check(rig.Game.Actors[You].Drawn.Gear[0] == Other().Gear[0] && rig.Held.Written.Count == 0, "gear changed, no colour written");
     }
 
@@ -653,7 +653,7 @@ internal static class CharaScenarios
         rig.Game.Add(You, 0x30000);
         rig.Charas.Step();
         Check(rig.Charas.Pending.Count == 0 && rig.Held.Written.Count == 0, "another actor at the index: the colours dropped, unwritten");
-        Check(rig.Charas.Last?.Problem?.Contains("changed or went") == true && rig.Warnings.Count == 1, "said why, once");
+        Check(rig.Charas.Last?.Problem?.Contains("changed or was gone") == true && rig.Warnings.Count == 1, "said why, once");
     }
 
     private static void SpawnApplied()
@@ -780,7 +780,7 @@ internal static class CharaScenarios
         rig.Settled = null;
         rig.Charas.Step();
         Check(rig.Charas.Pending.Count == 0 && rig.Game.Calls.Count == 0, "no longer our spawn: dropped, no call");
-        Check(rig.Charas.Last?.Problem?.Contains("went before") == true && rig.Warnings.Count == 1, "said why");
+        Check(rig.Charas.Last?.Problem?.Contains("was gone before") == true && rig.Warnings.Count == 1, "said why");
     }
 
     private static void SpawnTimesOut()
@@ -793,7 +793,7 @@ internal static class CharaScenarios
             rig.Charas.Step();
         Check(rig.Charas.Pending.Count == 1 && rig.Warnings.Count == 0, $"{CharaApplies.MaxWaitFrames} frames: still waiting");
         rig.Charas.Step();
-        Check(rig.Charas.Pending.Count == 0 && rig.Charas.Last?.Problem?.Contains("wasn't ready") == true && rig.Warnings.Count == 1 && rig.Game.Calls.Count == 0,
+        Check(rig.Charas.Pending.Count == 0 && rig.Charas.Last?.Problem?.Contains("wasn't ready within") == true && rig.Warnings.Count == 1 && rig.Game.Calls.Count == 0,
             "one more: dropped, said why, no call");
     }
 

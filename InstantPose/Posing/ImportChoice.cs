@@ -221,19 +221,19 @@ internal static class ImportChoice
             notes.Add(forced);
         notes.AddRange(source.Notes);
         if (missing.Length > 0)
-            notes.Add($"{missing.Length} {(missing.Length == 1 ? "bone" : "bones")} of the file aren't on this character and are left out " +
+            notes.Add($"{missing.Length} {(missing.Length == 1 ? "bone" : "bones")} in the file aren't on this actor and were skipped " +
                       $"({string.Join(", ", missing.Take(NamedMissing))}{(missing.Length > NamedMissing ? ", ..." : "")}).");
         if (other && options.Position == null)
-            notes.Add("The pose is from a different body shape, so bones can only turn.");
+            notes.Add("The pose is from a different body type, so only rotations are imported.");
         else if (!positions && !source.RotationOnly)
-            notes.Add("Positions are off, so bones can only turn.");
+            notes.Add("Position is off, so only rotations are imported.");
         if (guarded)
-            notes.Add("The file's face and this character's are made differently (one has a Dawntrail face), so the face and the head are left out.");
+            notes.Add("Only one of the file and this actor has a Dawntrail face, so the face and head are skipped.");
         if (chosen is { Count: 0 })
             notes.Add("No bones are selected, so nothing is imported.");
         var plain = partials.Count(partial => partial.Bones.Length > 0 && partial.Description == null);
         if (plain > 0)
-            notes.Add($"{plain} {(plain == 1 ? "part" : "parts")} of the skeleton have no rest pose and are left out.");
+            notes.Add($"{plain} skeleton {(plain == 1 ? "part has" : "parts have")} no rest pose and {(plain == 1 ? "was" : "were")} skipped.");
 
         var taken = TakenSlots(source, options, slots, notes);
 
@@ -243,7 +243,7 @@ internal static class ImportChoice
             if (file.ModelDifference is not { } moved)
                 notes.Add("The file has no actor transform, so the actor stays where it is.");
             else if (!transformable)
-                notes.Add("The actor's transform can't be set: the game's SetPosition hook isn't in. The actor stays where it is.");
+                notes.Add("The actor's transform can't be set, so it stays where it is.");
             else
                 difference = moved;
         }
@@ -289,15 +289,15 @@ internal static class ImportChoice
                 if (live.Partials.Any(partial => partial is { Bones.Length: > 0, Description: not null } && OffsetConverter.Fits(partial)))
                     taken.Add(slot);
                 else
-                    notes?.Add($"The {SlotName(slot)} has no rest pose to pose it on, so it is left out.");
+                    notes?.Add($"The {SlotName(slot)} has no rest pose, so it was skipped.");
             }
             else
-                notes?.Add($"The file poses the {SlotName(slot)}, but this character has none out now, so it is left out.");
+                notes?.Add($"The file poses the {SlotName(slot)}, but this actor doesn't have one out, so it was skipped.");
         }
         if (asked)
             notes?.Add(options.Mode == ImportMode.Face
-                ? "A face import leaves the weapons and props out."
-                : "Only the selected bones are imported, so the weapons and props are left out.");
+                ? "Face imports skip weapons and props."
+                : "Only the selected bones are imported, so weapons and props are skipped.");
         return taken;
     }
 

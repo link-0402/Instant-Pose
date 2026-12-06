@@ -219,7 +219,7 @@ internal static class StatusScenarios
         game.AddsShow = false;
         Assertions.Check(statuses.Add(You, Sprint) == null, "an add the game doesn't show at once is taken");
         Assertions.Check(statuses.Ours(You) is [{ Seen: false, Slot: -1 }], "it waits, not shown");
-        Assertions.Check(statuses.Add(You, Sprint) is { } waiting && waiting.Contains("waiting"), "adding it again while it waits is refused");
+        Assertions.Check(statuses.Add(You, Sprint) is { } waiting && waiting.Contains("is being added"), "adding it again while it waits is refused");
         statuses.Step();
         game.ShowDeferred();
         statuses.Step();
@@ -261,13 +261,13 @@ internal static class StatusScenarios
         var (game, statuses, _) = Fixture();
         Assertions.Check(statuses.Add(Minion, Sprint) is { } kind && kind.Contains("battle NPCs only") && kind.Contains("Companion"), "a minion is refused, saying what it is");
         Assertions.Check(statuses.List(Minion) == null, "and its statuses aren't listed");
-        Assertions.Check(statuses.Add(new ActorId(250, 0x5000), Sprint) is { } untracked && untracked.Contains("250"), "an actor that isn't tracked is refused");
+        Assertions.Check(statuses.Add(new ActorId(250, 0x5000), Sprint) is { } untracked && untracked.Contains("The actor is gone"), "an actor that isn't tracked is refused");
         Assertions.Check(statuses.Add(You with { Address = 0x9999 }, Sprint) != null, "an actor at another address is refused");
         Assertions.Check(statuses.Add(You, 0) == "Pick a status.", "id 0 is refused");
-        Assertions.Check(statuses.Add(You, 9999) is { } unknown && unknown.Contains("Status sheet"), "an id the sheet doesn't have is refused");
+        Assertions.Check(statuses.Add(You, 9999) is { } unknown && unknown.Contains("doesn't exist"), "an id the sheet doesn't have is refused");
         Assertions.Check(statuses.Remove(You, Sprint, 0) is { } wrongSlot && wrongSlot.Contains("Slot 0"), "a slot that doesn't hold the status is refused");
         game.Problem = "the game's AddStatus wasn't found";
-        Assertions.Check(statuses.Add(You, Sprint) is { } off && off.Contains("AddStatus"), "without the game's add every change is refused, saying why");
+        Assertions.Check(statuses.Add(You, Sprint) is { } off && off.Contains("unavailable"), "without the game's add every change is refused, saying why");
         Assertions.Check(statuses.Remove(You, Medicated) != null, "removes too");
         game.Problem = null;
         game.InGPose = false;
@@ -381,7 +381,7 @@ internal static class StatusScenarios
         game.ThrowOnRemove.Clear();
         statuses.Add(Spawn, Weakness);
         game.ThrowOnRead = true;
-        Assertions.Check(statuses.Add(You, Raise) is { } read && read.Contains("can't be read"), "a throwing read refuses the add");
+        Assertions.Check(statuses.Add(You, Raise) is { } read && read.Contains("Couldn't read"), "a throwing read refuses the add");
         Assertions.Check(statuses.List(You) == null, "and lists nothing");
         var stepThrew = false;
         try
