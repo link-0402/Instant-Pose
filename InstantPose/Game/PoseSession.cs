@@ -200,7 +200,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The game calls that spawn and delete actors, and the <c>HeightScaleUpdate</c> guard.</summary>
     public ActorSpawner Spawner { get; } = null!;
 
-    /// <summary>The Settings tab's Allow switches for Penumbra, Glamourer and Customize+ (P8.7a), which the spawns and the plugin panels ask before a new call.</summary>
+    /// <summary>The Settings window's Allow switches for Penumbra, Glamourer and Customize+ (P8.7a), which the spawns and the plugin panels ask before a new call.</summary>
     public PluginSwitches Switches { get; }
 
     /// <summary>Penumbra's collection calls for the spawns.</summary>

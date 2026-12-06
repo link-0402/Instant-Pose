@@ -9,7 +9,7 @@ using PenumbraInitialized = Penumbra.Api.IpcSubscribers.Initialized;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The other plugins as the Settings tab, the posing window's banner and the Bridge see them (p8-map rows 180, 181 and 187, decision 10). The
+/// The other plugins as the Settings window, the posing window's banner and the Bridge see them (p8-map rows 180, 181 and 187, decision 10). The
 /// Allow switches for Penumbra, Glamourer and Customize+ (<see cref="Configuration.AllowPenumbra"/> and the others, on by default; the spawns
 /// and panels ask <see cref="PluginSwitches"/>), each saved at once. A status line per plugin: loaded and its version (Dalamud's
 /// <c>InstalledPlugins</c> by internal name and <c>IsLoaded</c>, as Ktisis's <c>IpcManager</c> tests them), whether its IPC answers, whether
@@ -69,7 +69,7 @@ internal sealed class OtherPlugins : IDisposable
 
     public bool Allowed(LinkPlugin plugin) => Setting(config, plugin);
 
-    /// <summary>The Settings tab's switch: saved at once (skipped while a Bridge test holds the settings). Nothing is undone by switching off.</summary>
+    /// <summary>The Settings window's switch: saved at once (skipped while a Bridge test holds the settings). Nothing is undone by switching off.</summary>
     public void SetAllowed(LinkPlugin plugin, bool value)
     {
         if (Allowed(plugin) == value)
@@ -111,7 +111,7 @@ internal sealed class OtherPlugins : IDisposable
     public PosingBanner? Banner => PosingPlugins.Banner(Presence(PosingPlugins.Brio).Loaded, Presence(PosingPlugins.Ktisis).Loaded, KtisisPosing);
 
     /// <summary>
-    /// The Settings tab's "Copy support info" (<see cref="SupportInfo"/>): typed reads only, so no path, name or log line can get in. The
+    /// The Settings window's "Copy support info" (<see cref="SupportInfo"/>): typed reads only, so no path, name or log line can get in. The
     /// settings are listed one by one; the folders, favourites and presets <see cref="Configuration"/> also holds never are.
     /// </summary>
     public string SupportText()

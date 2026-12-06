@@ -9,7 +9,7 @@ internal enum PoseApiCode
 {
     Ok = 0,
 
-    /// <summary>The user switched the IPC off in the Settings tab.</summary>
+    /// <summary>The user switched the IPC off in the Settings window.</summary>
     Disabled = 1,
 
     /// <summary>The posing core isn't running (it didn't start, or the plugin unloads).</summary>
@@ -255,7 +255,7 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
     private PoseApiResult? Refusal(int objectIndex, Need need)
     {
         if (!enabled())
-            return new PoseApiResult(PoseApiCode.Disabled, "Instant Pose's IPC is switched off in its Settings tab.");
+            return new PoseApiResult(PoseApiCode.Disabled, "Instant Pose's IPC is switched off in its Settings window.");
         if (!game.Ready)
             return new PoseApiResult(PoseApiCode.NotReady, "Instant Pose's posing core isn't running.");
         if (!GPoseIndices.InRange(objectIndex))

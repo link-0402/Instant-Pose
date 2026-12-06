@@ -41,7 +41,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly PosingWindow posingWindow;
     private readonly ExportDetailsWindow detailsWindow;
     private readonly PoseBrowserWindow browserWindow;
+    private readonly SettingsWindow settingsWindow;
     private readonly Action togglePosing;
+    private readonly Action toggleSettings;
     private readonly CancellationTokenSource stop = new();
     private PoseSession? session;
     private PoseEditor? editor;
@@ -85,6 +87,10 @@ public sealed class Plugin : IDalamudPlugin
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
         posingWindow = new PosingWindow(keys, textures) { SettingsHeld = () => settings.Held };
         windowSystem.AddWindow(posingWindow);
+        // Dalamud's settings button and the posing window's cog open the settings.
+        settingsWindow = new SettingsWindow(posingWindow);
+        windowSystem.AddWindow(settingsWindow);
+        posingWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Cog, "Settings", settingsWindow.Toggle, () => settingsWindow.IsOpen));
         detailsWindow = new ExportDetailsWindow(textures);
         windowSystem.AddWindow(detailsWindow);
         posingWindow.Details = detailsWindow;
@@ -99,6 +105,8 @@ public sealed class Plugin : IDalamudPlugin
         host.Draw += DrawWindows;
         togglePosing = posingWindow.Toggle;
         pluginInterface.UiBuilder.OpenMainUi += togglePosing;
+        toggleSettings = settingsWindow.Toggle;
+        pluginInterface.UiBuilder.OpenConfigUi += toggleSettings;
         // Posing happens in GPose, where Dalamud hides plugin windows unless told not to.
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand) { HelpMessage = "Open Instant Pose." });
@@ -137,6 +145,7 @@ public sealed class Plugin : IDalamudPlugin
         keys.Dispose();
         commands.RemoveHandler(Command);
         pluginInterface.UiBuilder.OpenMainUi -= togglePosing;
+        pluginInterface.UiBuilder.OpenConfigUi -= toggleSettings;
         host.Draw -= DrawWindows;
         windowSystem.RemoveAllWindows();
         host.Dispose();

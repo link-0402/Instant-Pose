@@ -32,7 +32,7 @@ internal sealed record SupportInput(
     IReadOnlyList<KeyValuePair<string, string>> Settings);
 
 /// <summary>
-/// The Settings tab's "Copy support info" (p8-map decision 10, row 188): plain text for a bug report, with the versions, the hook statuses,
+/// The Settings window's "Copy support info" (p8-map decision 10, row 188): plain text for a bug report, with the versions, the hook statuses,
 /// the integrations' status lines and Allow switches, Brio's and Ktisis's presence, the IPC switch and the settings. Never a file path, an
 /// actor's or a player's name, a log line, or any plugin beyond those five (Brio's dump lists social and sync plugins and copies the whole
 /// log from a hard-coded <c>%APPDATA%</c> path, <c>Brio.cs:461</c>, <c>SettingsWindow.cs:986-990</c>; neither is copied). A refusal's own

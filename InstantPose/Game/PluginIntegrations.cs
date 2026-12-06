@@ -37,7 +37,7 @@ internal sealed class ShortCache<T>(Func<T> read, Func<long> clock, long lifetim
 internal sealed record PluginRefusal(string Text, DateTime At);
 
 /// <summary>
-/// The Settings tab's Allow switches for Penumbra, Glamourer and Customize+ (p8-map decision 10, Brio's <c>Allow*Integration</c>, on by
+/// The Settings window's Allow switches for Penumbra, Glamourer and Customize+ (p8-map decision 10, Brio's <c>Allow*Integration</c>, on by
 /// default), read live through <paramref name="allowed"/> (a Bridge test's settings release puts them back in place). A switch gates only new
 /// calls: an apply, a link, a spawn's copied look or collection. Every put back (a spawn's delete, an <see cref="ActorLinks"/> record, an MCDF
 /// collection, a Glamourer state dropped, the exits) runs whatever it says, so switching a plugin off never strands what Instant Pose put
@@ -91,7 +91,7 @@ internal readonly record struct PluginPresence(bool Loaded, string? Version)
 }
 
 /// <summary>
-/// One plugin's status line on the Settings tab and for the Bridge: loaded (with its version), whether its IPC answers at a version Instant
+/// One plugin's status line on the Settings window and for the Bridge: loaded (with its version), whether its IPC answers at a version Instant
 /// Pose reads, whether its switch allows new calls, and its last refusal by the switch.
 /// </summary>
 internal sealed record PluginStatus(LinkPlugin Plugin, bool Loaded, string? Version, bool Answers, bool Allowed, PluginRefusal? LastRefusal)

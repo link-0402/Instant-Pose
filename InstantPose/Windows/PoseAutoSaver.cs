@@ -90,7 +90,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         save();
     }
 
-    /// <summary>The Settings tab's Save now: every edited actor, pruned as a timed autosave is; why not in <see cref="Message"/>.</summary>
+    /// <summary>The Settings window's Save now: every edited actor, pruned as a timed autosave is; why not in <see cref="Message"/>.</summary>
     public void SaveNow()
     {
         if (Start(true) is { } why)

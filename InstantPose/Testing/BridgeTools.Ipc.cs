@@ -120,7 +120,7 @@ internal sealed partial class BridgeTools
         }
     }
 
-    /// <summary>The status lines and the banner's state, as the Settings tab and the posing window show them.</summary>
+    /// <summary>The status lines and the banner's state, as the Settings window and the posing window show them.</summary>
     private JsonNode PluginsNode()
     {
         var plugins = OtherPlugins ?? throw new ArgumentException("Instant Pose's plugin switches aren't running.");

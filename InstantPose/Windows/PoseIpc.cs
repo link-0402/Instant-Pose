@@ -10,7 +10,7 @@ namespace InstantPose.Windows;
 
 /// <summary>
 /// Instant Pose's own IPC gates (p8-map decision 8 b, rows 177 and 178) and the game side of <see cref="PoseApi"/>, whose handlers every gate
-/// calls. Registered while the Settings tab's "Allow other plugins to pose" is on (<see cref="Configuration.AllowPoseIpc"/>, on by default),
+/// calls. Registered while the Settings window's "Allow other plugins to pose" is on (<see cref="Configuration.AllowPoseIpc"/>, on by default),
 /// checked once a tick so a settings hold's release is followed too; <c>InstantPose.Initialized</c> is sent when they are registered, once the
 /// posing core runs, and <c>InstantPose.Disposed</c> before they are unregistered (switched off, the plugin unloading), only after an
 /// Initialized. <c>InstantPose.PosingChanged</c> sends whether the game is in GPose each time it enters or leaves it, while registered. The
@@ -104,7 +104,7 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
     /// <summary>Whether the call gates are registered now.</summary>
     public bool Registered { get; private set; }
 
-    /// <summary>The Settings tab's switch: saved at once, the gates following on this call.</summary>
+    /// <summary>The Settings window's switch: saved at once, the gates following on this call.</summary>
     public bool Allowed
     {
         get => config.AllowPoseIpc;
