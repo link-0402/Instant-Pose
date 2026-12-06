@@ -66,7 +66,7 @@ internal sealed class DalamudReferenceTextures : IReferenceTextureSource
 }
 
 /// <summary>
-/// The reference images' windows and the World tab's section that opens them (p7-map row P7.10), after Brio's
+/// The reference images' windows and the section that opens them (in the main window's header popup) (p7-map row P7.10), after Brio's
 /// <c>Services/ReferenceImageService.cs</c> (<c>DrawEntityWindow</c>, <c>DrawOverlayToolbar</c>, <c>DrawZoomedImage</c>, GPL-3.0): a window
 /// per image with no title bar, see-through until the mouse is over it, which then shows the toolbar (close, lock, the name, opacity, zoom,
 /// turn and a reset); a drag moves the window, a right drag pans the picture, the wheel zooms. Here a locked window lets every click through
@@ -93,12 +93,14 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
             DrawImage(image, order++);
     }
 
-    /// <summary>The World tab's section: open, close all, the last problem, and each image with its lock and close.</summary>
+    /// <summary>The header popup's section: open, close all, the last problem, and each image with its lock toggle and close.</summary>
     public void DrawSection(FileDialogManager dialogs)
     {
         var open = images.Images;
         Ui.SectionHeader("Reference images", open.Count == 0 ? "None open" : $"{open.Count} open");
-        if (Ui.IconTextButton(FontAwesomeIcon.Image, "Open images", $"Pick one or more pictures ({ReferenceImages.MaxBytes / (1024 * 1024)} MB each at most), each shown in its own window over the game.",
+        if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open", open.Count < ReferenceImages.MaxOpen
+                    ? $"Show images over the game, each in its own window. Up to {ReferenceImages.MaxBytes / (1024 * 1024)} MB each."
+                    : $"{ReferenceImages.MaxOpen} images are open, the most at once. Close one first.",
                 enabled: open.Count < ReferenceImages.MaxOpen))
             dialogs.OpenFileDialog("Open reference images", images.Filter, (ok, paths) =>
             {
@@ -106,25 +108,29 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
                     images.OpenAll(paths);
             }, ReferenceImages.MaxOpen - open.Count, null, false);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Times, "Close all", "Closes every reference image.", enabled: open.Count > 0))
+        if (Ui.IconTextButton(FontAwesomeIcon.Times, "Close all", enabled: open.Count > 0))
             images.CloseAll();
+        Ui.HelpTip("Drag to move, right-drag to pan, scroll to zoom. Hover an image for its toolbar.\nImages close when you leave GPose and aren't saved.");
         if (images.Problem != null)
             Ui.Banner("reference-problem", Severity.Warning, images.Problem);
+        if (open.Count == 0)
+            Ui.Hint("No reference images open.");
         foreach (var image in open.ToArray())
         {
             ImGui.PushID($"reference-{image.Id}");
-            if (Ui.IconButton("lock", image.Locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
-                    image.Locked ? "Locked: clicks go through it to the game. Click to unlock." : "Lock it: clicks go through it to the game, and it can't be moved or resized."))
-                image.Locked = !image.Locked;
+            var locked = image.Locked;
+            if (UiHelpers.IconToggle("lock", FontAwesomeIcon.Lock, ref locked,
+                    image.Locked ? "Locked: clicks pass through to the game. Unlock to move or resize it." : "Lock: clicks pass through to the game, and it can't be moved or resized."))
+                image.Locked = locked;
             ImGui.SameLine();
-            if (Ui.IconButton("close", FontAwesomeIcon.Times, "Close this picture."))
+            if (Ui.IconButton("close", FontAwesomeIcon.Times, "Close this image."))
                 images.Close(image.Id);
             ImGui.SameLine();
-            ImGui.TextUnformatted(image.Texture is { } texture ? $"{image.Name} ({texture.Width} x {texture.Height})" : $"{image.Name} (loading)");
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(image.Texture is { } texture ? $"{image.Name} ({texture.Width} x {texture.Height})" : $"{image.Name} (loading…)");
             Ui.Tooltip(image.Path);
             ImGui.PopID();
         }
-        Ui.HintWrapped("Drag a picture to move it, right-drag to pan, the wheel zooms; the mouse over it shows its opacity, zoom, turn, lock and close. They close when GPose ends, and nothing is saved.");
     }
 
     private void DrawImage(ReferenceImage image, int order)
@@ -180,7 +186,7 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
             if (image.Loading)
             {
                 ImGui.SetCursorPos(start + new Vector2(8 * Theme.Current.Metrics.Scale));
-                Ui.Hint($"Loading {image.Name}...");
+                Ui.Hint($"Loading {image.Name}…");
             }
             else
                 DrawToolbar(image);
@@ -220,7 +226,10 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         }
     }
 
-    /// <summary>Brio's toolbar over the picture's top: close, lock, the name, opacity, zoom, turn, and a reset of the view.</summary>
+    /// <summary>
+    /// Brio's toolbar over the picture's top: close, lock, opacity, zoom, rotation, a reset of the view, then the name last, so a long name or
+    /// a narrow window cuts the name rather than the controls.
+    /// </summary>
     private void DrawToolbar(ReferenceImage image)
     {
         var scale = Theme.Current.Metrics.Scale;
@@ -229,17 +238,17 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         var height = ImGui.GetFrameHeight() + style.ItemSpacing.Y * 2;
         ImGui.GetWindowDrawList().AddRectFilled(top, top + new Vector2(ImGui.GetContentRegionAvail().X, height), 0xAA000000, 8 * scale);
         ImGui.SetCursorPos(ImGui.GetCursorPos() + new Vector2(8 * scale, style.ItemSpacing.Y));
-        if (Ui.IconButton("reference-close", FontAwesomeIcon.Times, "Close this picture."))
+        if (Ui.IconButton("reference-close", FontAwesomeIcon.Times, "Close this image."))
         {
             images.Close(image.Id);
             return;
         }
         ImGui.SameLine();
-        if (Ui.IconButton("reference-lock", FontAwesomeIcon.LockOpen, "Lock it: clicks go through it to the game and it can't be moved or resized. Unlock it in the World tab."))
-            image.Locked = true;
-        ImGui.SameLine();
-        ImGui.TextUnformatted(image.Name);
-        Ui.Tooltip(image.Path);
+        // The toolbar shows only while unlocked, so this toggle is always off here; the Reference images popup unlocks.
+        var locked = image.Locked;
+        if (UiHelpers.IconToggle("reference-lock", FontAwesomeIcon.Lock, ref locked,
+                "Lock: clicks pass through to the game, and it can't be moved or resized. Unlock it from the Reference images button."))
+            image.Locked = locked;
         var width = 90 * scale;
         ImGui.SameLine();
         ImGui.SetNextItemWidth(width);
@@ -252,21 +261,25 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         var zoom = image.Zoom;
         if (ImGui.SliderFloat("##reference-zoom", ref zoom, ReferenceView.MinZoom, ReferenceView.MaxZoom, "%.1fx", ImGuiSliderFlags.AlwaysClamp))
             image.Zoom = zoom;
-        Ui.Tooltip("Zoom (the mouse wheel)");
+        Ui.Tooltip("Zoom (mouse wheel)");
         ImGui.SameLine();
         ImGui.SetNextItemWidth(width);
         var rotation = image.Rotation;
         // To 359: 360 wraps to 0, which would throw the thumb back to the left end.
         if (ImGui.SliderFloat("##reference-rotation", ref rotation, 0f, 359f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
             image.Rotation = rotation;
-        Ui.Tooltip("Turn, clockwise, in degrees");
+        Ui.Tooltip("Rotation, clockwise");
         ImGui.SameLine();
-        if (Ui.IconButton("reference-reset", FontAwesomeIcon.Undo, "Reset the zoom, pan and turn."))
+        if (Ui.IconButton("reference-reset", FontAwesomeIcon.Undo, "Reset zoom, pan and rotation."))
         {
             image.Zoom = 1f;
             image.Pan = Vector2.Zero;
             image.Rotation = 0f;
         }
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(image.Name);
+        Ui.Tooltip(image.Path);
     }
 
     /// <summary>The unload: every picture freed.</summary>

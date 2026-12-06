@@ -7,7 +7,7 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab's texture field (p6-map row 135): the texture shown as a button that opens a grid of the game's textures of that kind, and
+/// The World editor's texture field (p6-map row 135): the texture shown as a button that opens a grid of the game's textures of that kind, and
 /// the id typed beside it. Ktisis's <c>Interface/Components/Environment/SetTextureSelect.cs</c> (GPL-3.0): the button, the six-wide popup grid
 /// and the staggered loads, here a budget of five more each frame (<see cref="EnvTextures.Revealed"/>) rather than a task, over only the ids
 /// whose texture exists (<see cref="EnvTextures.Existing"/>, up to Brio's highest id per kind, <c>UI/Controls/Selectors/TextureSelector.cs</c>),
@@ -39,7 +39,7 @@ internal sealed class EnvTexturePicker(ITextureProvider textures, Action closeOn
                 ImGui.OpenPopup(Popup);
             }
         }
-        Ui.Tooltip($"{EnvTextures.Path(kind, value)}{(enabled ? "\nClick to pick another texture." : string.Empty)}");
+        Ui.Tooltip($"{EnvTextures.Path(kind, value)}{(enabled ? "\nClick to choose another." : "\nTurn Override on to change it.")}");
         var style = ImGui.GetStyle();
         ImGui.SetNextWindowSizeConstraints(Vector2.Zero, new Vector2((option.X + style.ItemSpacing.X) * Columns + style.WindowPadding.X * 2 + style.ScrollbarSize,
             (option.Y + style.ItemSpacing.Y) * Rows + style.WindowPadding.Y * 2));
@@ -61,7 +61,7 @@ internal sealed class EnvTexturePicker(ITextureProvider textures, Action closeOn
                 Ui.Tooltip($"{ids[i]}");
             }
             if (ids.Length == 0)
-                Ui.Hint("No textures of this kind were found.");
+                Ui.Hint("No textures of this kind found.");
             ImGui.EndPopup();
         }
         ImGui.SameLine();

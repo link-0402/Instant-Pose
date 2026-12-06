@@ -140,7 +140,7 @@ internal sealed class ReferenceImage(int id, string path)
     /// <summary>The picture's offset from the window's centre, in pixels.</summary>
     public Vector2 Pan { get; set; }
 
-    /// <summary>Locked: the window lets clicks through and can't be moved or resized; unlocked again from the World tab or the Bridge.</summary>
+    /// <summary>Locked: the window lets clicks through and can't be moved or resized; unlocked again from the Reference images popup or the Bridge.</summary>
     public bool Locked { get; set; }
 
     /// <summary>The drawer's own state: the window placed once, the mouse over it last frame, and a move or pan under way.</summary>
@@ -236,17 +236,17 @@ internal sealed class ReferenceImages(IReferenceTextureSource source, Func<bool>
     private string? Refusal(string path)
     {
         if (disposed)
-            return "Instant Pose is unloading.";
+            return "The plugin is unloading.";
         if (!inGPose())
-            return "Reference images open in GPose only; they close when it ends.";
+            return "Reference images only open in GPose.";
         if (images.Count >= MaxOpen)
-            return $"At most {MaxOpen} reference images can be open at once; close one first.";
+            return $"Up to {MaxOpen} reference images can be open. Close one first.";
         var name = Path.GetFileName(path);
         if (!source.Extensions.Contains(Path.GetExtension(path).ToLowerInvariant()))
-            return $"{name}: not a picture the texture loader reads ({string.Join(", ", Extensions)}).";
+            return $"{name}: unsupported format. Use {string.Join(", ", Extensions)}.";
         return source.Length(path) switch
         {
-            null => $"{name}: there is no such file.",
+            null => $"{name}: file not found.",
             0 => $"{name}: the file is empty.",
             > MaxBytes and var length => $"{name}: {length / (1024.0 * 1024):0.#} MB is over the {MaxBytes / (1024 * 1024)} MB limit.",
             _ => null,
@@ -272,7 +272,7 @@ internal sealed class ReferenceImages(IReferenceTextureSource source, Func<bool>
             if (task.IsCompletedSuccessfully)
             {
                 task.Result?.Dispose();
-                failed.Add($"{image.Name}: the picture has no size.");
+                failed.Add($"{image.Name}: the image has no size.");
             }
             else
                 failed.Add($"{image.Name}: {Reason(task)}");
@@ -282,7 +282,7 @@ internal sealed class ReferenceImages(IReferenceTextureSource source, Func<bool>
     }
 
     private static string Reason(Task task) =>
-        task.IsCanceled ? "the load was cancelled." : task.Exception?.InnerException?.Message ?? task.Exception?.Message ?? "it didn't load.";
+        task.IsCanceled ? "loading was cancelled." : task.Exception?.InnerException?.Message ?? task.Exception?.Message ?? "couldn't load it.";
 
     /// <summary>Closes the image and frees its picture (one still loading is freed when it arrives). False when no image has the id.</summary>
     public bool Close(int id)

@@ -9,18 +9,18 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The World tab (P6.2 to P6.4b, P6.7): Release all world on top with Copy and Paste environment (the clipboard's JSON record, applied
-/// through the same classes, <see cref="EnvironmentRecords"/>), then the time and the weather, each with its lock,
-/// its value and its release (<see cref="WorldLocks"/>). The time is Brio's time widget (<c>UI/Widgets/World/TimeWeatherWidget.cs</c>,
+/// The World editor (P6.2 to P6.4b, P6.7; laid out again in U6): Reset all on top with Copy and Paste (the clipboard's record, applied
+/// through the same classes, <see cref="EnvironmentRecords"/>), then the time and the weather, each with its lock toggle (unlocking restores
+/// the game's value) and its value (<see cref="WorldLocks"/>). The time is Brio's time widget (<c>UI/Widgets/World/TimeWeatherWidget.cs</c>,
 /// GPL-3.0): the Eorzea time of day to the minute and the day of the month, here keeping the month and year (<see cref="EorzeaClock"/>), and a
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
 /// weathers with their icons, and Brio's id field (only the zone's are taken); a pick locks the weather. The values are the game's, read every
-/// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, inside a housing interior, the house's
-/// brightness and SSAO (<see cref="WorldWaterHousing"/>), then the festivals (<see cref="WorldFestivalEdits"/>), Brio's festival widget
-/// (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment sections
-/// (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with its switch
-/// (the editing is off until it is on, and on takes the section's values as they are), its fields from <see cref="EnvFields"/> (colours as
-/// colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>) and its release. While a section is off its fields
+/// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, only inside a housing interior, the
+/// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the festivals folded (<see cref="WorldFestivalEdits"/>), Brio's festival
+/// widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment
+/// sections folded (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with
+/// its Override toggle (the editing is off until it is on, on takes the section's values as they are, off restores the game's), and its fields
+/// from <see cref="EnvFields"/> (colours as colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>). While a section is off its fields
 /// show the game's values; on, the values it holds. Everything goes back when GPose ends, on a zone change and on logout. The main window draws
 /// this when the Scene window's World row is picked (U2); the scene files and the reference images moved to the Scene window and the main
 /// window's header.
@@ -40,18 +40,18 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     {
         if (!session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.CloudSun, "Not in GPose", "Enter GPose to set the time, the weather, the festivals and the environment. They go back as they were when GPose ends.");
+            Ui.EmptyState(FontAwesomeIcon.CloudSun, "Not in GPose", "Enter GPose to change the time, weather and environment.");
             return;
         }
         var locks = session.WorldLocks;
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release all world", "Puts back everything set here: the game's own time comes back, the zone's weather comes back, the water moves again, the house's brightness and SSAO and the festivals go back and every environment section is switched off.",
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all", "Restore the game's time, weather, water, house, festivals and environment.",
                 enabled: session.WorldBaseline.Touched != WorldParts.None))
         {
             locks.ReleaseAll(ReleasedHere);
             problem = null;
         }
         DrawCopyPaste(session, locks);
-        Ui.HintWrapped("Only your screen changes, never the server or a saved file. Everything here goes back when GPose ends, on a zone change and on logout.");
+        Ui.HelpTip("Only you see these changes. They reset when you leave GPose, change zone or log out.");
         if (problem != null)
             Ui.Banner("world-problem", Severity.Warning, problem);
         DrawTime(session, locks);
@@ -64,14 +64,16 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
 
     /// <summary>
     /// Copy and Paste environment (P6.7, <see cref="EnvironmentRecords"/>): what is held here (the locked time, the held weather, the switched-on
-    /// sections, the water freeze; not the house or the festivals, which belong to a place) as JSON on the clipboard, and a record from the
+    /// sections, the water freeze; not the house or the festivals, which belong to a place) as text on the clipboard, and a record from the
     /// clipboard applied: only what it holds is set, a part refused (a weather this zone lacks) is named and the rest still set.
     /// </summary>
     private void DrawCopyPaste(PoseSession session, WorldLocks locks)
     {
         var holds = locks.TimeLocked || locks.WeatherLocked || session.WorldSections.On != WorldParts.None || session.WorldWaterHousing.WaterFrozen;
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy environment", "Copies what is held here to the clipboard as text: the locked time, the held weather, the sections switched on and the water freeze (not the house or the festivals).",
+        if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy", holds
+                    ? "Copy the locked time, weather, water and environment overrides to the clipboard."
+                    : "Nothing to copy: lock the time or weather, freeze the water or override a section first.",
                 enabled: holds))
         {
             var record = EnvironmentRecords.From(locks, session.WorldSections, session.WorldWaterHousing);
@@ -79,7 +81,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
                 ImGui.SetClipboardText(text);
         }
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste environment", "Sets what a copied environment holds and nothing else; a weather this zone doesn't have is left out and named."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste", "Apply copied world settings. A weather this zone doesn't have is skipped."))
         {
             if (EnvironmentRecords.FromText(ImGui.GetClipboardText() ?? string.Empty, out problem) is { } record)
             {
@@ -90,29 +92,32 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     }
 
     /// <summary>
-    /// Brio's festival widget: the festivals on, each with its phase (a combo of the list's phases) and a button that takes it off, an Add button
-    /// opening a searchable picker of the list's festivals (the unsafe ones left out), and the put back. The slots shown are the game's, or the
-    /// set waiting for the layout.
+    /// Brio's festival widget, folded under a header that counts the festivals on: each with its phase (a combo of the list's phases) and a
+    /// button that takes it off, an Add button opening a searchable picker of the list's festivals (the unsafe ones left out), and the restore.
+    /// The slots shown are the game's, or the set waiting for the layout.
     /// </summary>
     private void DrawFestivals(WorldFestivalEdits festivals)
     {
         var slots = festivals.Slots;
-        Ui.SectionHeader("Festivals", !festivals.Changed ? "The zone's" : festivals.Waiting ? "Waiting for the zone" : "Changed");
+        var on = slots?.Count(festival => festival.Id != 0) ?? 0;
+        var state = slots == null ? string.Empty
+            : festivals.Changed ? festivals.Waiting ? $" ({on} on, waiting for the zone)" : $" ({on} on, changed)"
+            : $" ({on} on)";
+        if (!ImGui.CollapsingHeader($"Festivals{state}###world-festivals"))
+            return;
         if (slots == null)
         {
             Ui.Hint(WorldFestivalEdits.Unreadable);
             return;
         }
         var catalog = festivals.Catalog;
-        var on = 0;
         for (var slot = 0; slot < slots.Length; slot++)
         {
             var festival = slots[slot];
             if (festival.Id == 0)
                 continue;
-            on++;
             ImGui.PushID($"world-festival-{slot}");
-            if (Ui.IconButton("off", FontAwesomeIcon.Times, "Take this festival off. It comes back when GPose ends."))
+            if (Ui.IconButton("off", FontAwesomeIcon.Times, "Remove this festival."))
                 problem = festivals.Remove(festival.Id);
             ImGui.SameLine();
             DrawPhase(festivals, festival);
@@ -121,8 +126,10 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             ImGui.PopID();
         }
         if (on == 0)
-            Ui.Hint("No festival is on.");
-        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add a festival", $"Puts a festival from Brio's list on, up to {FestivalSlots.Count} at once. The ones Brio marks unsafe aren't listed.",
+            Ui.Hint("No festivals are on.");
+        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add festival", on < FestivalSlots.Count
+                    ? $"Up to {FestivalSlots.Count} at once. Festivals known to be unsafe aren't listed."
+                    : $"{FestivalSlots.Count} festivals are on, the most at once. Remove one first.",
                 enabled: on < FestivalSlots.Count))
         {
             festivalSearch = string.Empty;
@@ -130,9 +137,9 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         }
         DrawFestivalPicker(festivals, slots);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Put the festivals back", "The festivals as they were before you changed them here.", enabled: festivals.Changed))
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Restore festivals", enabled: festivals.Changed))
             problem = Released(festivals.Release(ReleasedHere));
-        Ui.HintWrapped("A festival changes only how the zone looks on your screen. Moonfire Faire can't be changed while you stand in its interactive area at Costa del Sol.");
+        Ui.HelpTip("Moonfire Faire can't change while you stand in its event area at Costa del Sol.");
     }
 
     /// <summary>A festival's phase: a combo of the list's phases for one it offers, else the number alone.</summary>
@@ -186,29 +193,25 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     {
         var frozen = water.WaterFrozen;
         Ui.SectionHeader("Water", frozen ? "Frozen" : "Moving");
-        if (ImGui.Checkbox("Freeze the water##world-water", ref frozen))
+        if (ImGui.Checkbox("Freeze water##world-water", ref frozen))
             problem = frozen ? water.Freeze() : Released(water.Unfreeze(ReleasedHere));
-        Ui.Tooltip("Stops the water's waves and flow where they are. Off, the water moves again.");
+        Ui.Tooltip("Stop the waves and flow where they are.");
         if (session.WorldHooks.WaterHook.State == HookState.Unavailable)
-            Ui.Banner("world-water-hook", Severity.Warning, $"The water update hook is unavailable ({session.WorldHooks.WaterHook.Reason}): the water can't be frozen.");
+            Ui.Banner("world-water-hook", Severity.Warning, $"Freezing the water isn't available ({session.WorldHooks.WaterHook.Reason}).");
     }
 
     /// <summary>
-    /// The house's brightness (both plugins' slider, 0 to 1) and SSAO (Ktisis's checkbox), only inside a housing interior; the values shown are
-    /// the game's, read every frame. The saved settings are never changed.
+    /// The house's brightness (both plugins' slider, 0 to 1) and SSAO (Ktisis's checkbox), drawn only inside a housing interior; the values shown
+    /// are the game's, read every frame. The saved settings are never changed.
     /// </summary>
     private void DrawHouse(PoseSession session, WorldWaterHousing water)
     {
-        var touched = water.HousingTouched;
-        var house = session.WorldState.ReadHousing();
-        Ui.SectionHeader("House", house == null ? "Not inside" : touched != WorldParts.None ? "Changed" : "The house's");
-        if (house is not { } h)
-        {
-            Ui.HintWrapped(WorldWaterHousing.NotInside);
+        if (session.WorldState.ReadHousing() is not { } h)
             return;
-        }
+        var touched = water.HousingTouched;
+        Ui.SectionHeader("House", touched != WorldParts.None ? "Changed" : "The house's");
         var brightness = h.BrightnessTarget;
-        Ui.Label("Brightness", "The house's lighting, 0 (darkest) to 1 (brightest); the game's own levels are steps of 0.2. Goes back when GPose ends.");
+        Ui.Label("Brightness", "0 is darkest, 1 brightest; the game's own levels are steps of 0.2. The house's saved settings don't change.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderFloat("##world-brightness", ref brightness, WorldWaterHousing.MinBrightness, WorldWaterHousing.MaxBrightness, "%.2f", ImGuiSliderFlags.AlwaysClamp))
             problem = water.SetBrightness(brightness);
@@ -219,12 +222,11 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             if (ImGui.Checkbox("Ambient occlusion (SSAO)##world-ssao", ref ssao))
                 problem = water.SetSsao(ssao);
         }
-        Ui.Tooltip("The soft shadows in corners and under furniture, through the game's own switch. Goes back when GPose ends.");
+        Ui.Tooltip("Soft shadows in corners and under furniture.");
         if (ssaoMissing != null)
             Ui.Banner("world-ssao-function", Severity.Warning, ssaoMissing);
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Put the house back", "The brightness and SSAO as they were before you changed them here.", enabled: touched != WorldParts.None))
+        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Restore house", "Restore the brightness and ambient occlusion you had before changing them.", enabled: touched != WorldParts.None))
             problem = Released(water.ReleaseHousing(ReleasedHere));
-        Ui.HintWrapped("Only the house as you see it now changes: its saved settings stay as they are.");
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)
@@ -233,31 +235,32 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         Ui.SectionHeader("Time", locked ? "Locked" : "The game's");
         if (session.WorldState.Clock() is not { } clock)
         {
-            Ui.Hint("The Eorzea clock can't be read.");
+            Ui.Hint("Couldn't read the Eorzea clock.");
             return;
         }
         var time = locks.HeldTime ?? clock.Shown;
-        if (Ui.IconButton("world-time-lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
-                locked ? "Locked. Click to give the time back to the game." : "Click to lock the time shown."))
+        // One toggle: pressed while locked; unlocking restores the game's time.
+        var lockOn = locked;
+        if (UiHelpers.IconToggle("world-time-lock", FontAwesomeIcon.Lock, ref lockOn,
+                locked ? "Time is locked. Unlock to restore the game's time." : "Lock the time shown."))
             problem = locked ? Released(locks.ReleaseTime(ReleasedHere)) : locks.LockTime();
         ImGui.SameLine();
         var minute = EorzeaClock.MinuteOfDay(time);
+        ImGui.AlignTextToFramePadding();
         Ui.Hint($"Eorzea {EorzeaClock.Text(minute)}, day {EorzeaClock.DayOfMonth(time)} of month {EorzeaClock.MonthOfYear(time)}, year {EorzeaClock.YearOf(time)}");
 
-        Ui.Label("Time of day", "The Eorzea time, to the minute. A change locks the time. Ctrl+click to type the minute of the day (0 to 1439).");
+        Ui.Label("Time of day", "Changing it locks the time. Ctrl+click to type the minute of the day (0-1439).");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderInt("##world-minute", ref minute, 0, EorzeaClock.MinutesPerDay - 1, EorzeaClock.Text(minute), ImGuiSliderFlags.AlwaysClamp))
             problem = locks.SetMinute(minute);
         var day = EorzeaClock.DayOfMonth(time);
-        Ui.Label("Day", $"The day of the month, 1 to {EorzeaClock.DaysPerMonth}. A change locks the time; the month and year stay.");
+        Ui.Label("Day", "Changing it locks the time. The month and year stay.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderInt("##world-day", ref day, 1, EorzeaClock.DaysPerMonth, $"Day %d of {EorzeaClock.DaysPerMonth}", ImGuiSliderFlags.AlwaysClamp))
             problem = locks.SetDay(day);
-        if (Ui.IconTextButton(FontAwesomeIcon.Play, "Give the time back", "Puts the game's time override back as it was when the time was locked (in GPose, the game's own GPose time).", enabled: locked))
-            problem = Released(locks.ReleaseTime(ReleasedHere));
         // The lock writes the override once per change: one the game changed since shows here (p6-map open check 2).
         if (locks.HeldTime is { } held && clock.Override != new WorldTime(held, true))
-            Ui.Banner("world-time-changed", Severity.Warning, "The game changed its time override since it was locked: the time may run again.");
+            Ui.Banner("world-time-changed", Severity.Warning, "The game changed the time since you locked it, so it may run again.");
     }
 
     private void DrawWeather(PoseSession session, WorldLocks locks)
@@ -266,29 +269,29 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         Ui.SectionHeader("Weather", locked ? "Locked" : "The zone's");
         if (session.WorldState.Weather() is not { } weather)
         {
-            Ui.Hint("The weather can't be read.");
+            Ui.Hint("Couldn't read the weather.");
             return;
         }
         var shown = locks.HeldWeather ?? weather.Shown.Active;
-        if (Ui.IconButton("world-weather-lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
-                locked ? "Locked. Click to let the zone pick its weather again." : "Click to hold the weather shown."))
+        // One toggle: pressed while locked; unlocking restores the zone's weather.
+        var lockOn = locked;
+        if (UiHelpers.IconToggle("world-weather-lock", FontAwesomeIcon.Lock, ref lockOn,
+                locked ? "Weather is locked. Unlock to restore the zone's weather." : "Lock the weather shown."))
             problem = locked ? Released(locks.ReleaseWeather(ReleasedHere)) : locks.LockWeather();
         ImGui.SameLine();
         DrawPicker(session, locks, weather.Zone, shown);
 
-        Ui.Label("Id", "One of this zone's weathers by its number; Enter holds it. A weather from outside the zone's list is refused: it can turn the screen black.");
+        Ui.Label("Id", "Type a weather id and press Enter. Only this zone's weathers are taken: others can turn the screen black.");
         if (!weatherIdTyping)
             weatherId = shown;
         ImGui.SetNextItemWidth(120 * Theme.Current.Metrics.Scale);
         if (ImGui.InputInt("##world-weather-id", ref weatherId, 0, 0, flags: ImGuiInputTextFlags.EnterReturnsTrue))
-            problem = weatherId is > 0 and <= byte.MaxValue ? locks.SetWeather((byte)weatherId) : $"Weather {weatherId} isn't a weather id (1 to 255).";
+            problem = weatherId is > 0 and <= byte.MaxValue ? locks.SetWeather((byte)weatherId) : $"{weatherId} isn't a weather id (1-255).";
         weatherIdTyping = ImGui.IsItemActive();
-        if (Ui.IconTextButton(FontAwesomeIcon.Play, "Let the zone pick", "Lets the weather go: the zone's own weather comes back.", enabled: locked))
-            problem = Released(locks.ReleaseWeather(ReleasedHere));
         if (weather.Zone.Length == 0)
-            Ui.HintWrapped("This zone lists no weathers of its own.");
+            Ui.Hint("This zone has no weathers of its own.");
         if (session.WorldHooks.UpdateHook.State == HookState.Unavailable)
-            Ui.Banner("world-update-hook", Severity.Warning, $"The environment update hook is unavailable ({session.WorldHooks.UpdateHook.Reason}): a locked weather doesn't hold.");
+            Ui.Banner("world-update-hook", Severity.Warning, $"Locking the weather isn't available, so a locked weather won't hold ({session.WorldHooks.UpdateHook.Reason}).");
     }
 
     /// <summary>Ktisis's weather combo: the zone's weathers with their icons, and the one shown when it isn't the zone's.</summary>
@@ -306,12 +309,12 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         {
             Icon(session, id, size);
             ImGui.SameLine();
-            var label = zone.Contains(id) ? Name(session, id) : $"{Name(session, id)} (not this zone's)";
+            var label = zone.Contains(id) ? Name(session, id) : $"{Name(session, id)} (other zone)";
             if (ImGui.Selectable($"{label}##world-weather-{id}", id == shown))
                 problem = locks.SetWeather(id);
         }
         if (ids.Length == 0)
-            Ui.Hint("This zone lists no weathers; type an id below.");
+            Ui.Hint("This zone has no weathers. Type an id below.");
         ImGui.EndCombo();
     }
 
@@ -331,35 +334,32 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     {
         var edits = session.WorldSections;
         var on = edits.On;
-        Ui.SectionHeader("Environment", on == WorldParts.None ? "The game's" : $"{EnvFields.Sections.Count(section => (on & section) != 0)} on");
-        Ui.HintWrapped("Switch a section on to hold its values as they are now and change them; off gives the game's own back.");
+        Ui.SectionHeader("Environment", on == WorldParts.None ? "The game's" : $"{EnvFields.Sections.Count(section => (on & section) != 0)} overridden");
+        Ui.HintWrapped("Override a section to edit it. Turn Override off to restore the game's values.");
         if (session.WorldState.ReadSections() is not { } live)
         {
-            Ui.Hint("The environment state can't be read.");
+            Ui.Hint("Couldn't read the environment.");
             return;
         }
         if (session.WorldHooks.CopyHook.State == HookState.Unavailable)
-            Ui.Banner("world-copy-hook", Severity.Warning, $"The environment state copy hook is unavailable ({session.WorldHooks.CopyHook.Reason}): a section switched on doesn't hold.");
+            Ui.Banner("world-copy-hook", Severity.Warning, $"Overriding the environment isn't available, so overridden sections won't hold ({session.WorldHooks.CopyHook.Reason}).");
         var held = edits.Values;
         foreach (var section in EnvFields.Sections)
             DrawSection(session, edits, section, live, held);
     }
 
-    /// <summary>Ktisis's editor for one section: its switch and release, then its fields, off until the switch is on.</summary>
+    /// <summary>Ktisis's editor for one section, folded: its Override toggle (off restores the game's values), then its fields, off until it is on.</summary>
     private void DrawSection(PoseSession session, WorldSectionEdits edits, WorldParts section, EnvLayout live, EnvLayout held)
     {
         var name = EnvFields.Name(section);
         var on = edits.IsOn(section);
-        if (!ImGui.CollapsingHeader($"{EnvFields.Title(section)}{(on ? " (on)" : string.Empty)}###world-section-{name}"))
+        if (!ImGui.CollapsingHeader($"{EnvFields.Title(section)}{(on ? " (overridden)" : string.Empty)}###world-section-{name}"))
             return;
         ImGui.PushID($"world-section-{name}");
         var enabled = on;
-        if (ImGui.Checkbox("Override", ref enabled))
+        if (Ui.ToggleButton("Override##override", ref enabled))
             problem = enabled ? edits.SwitchOn(section) : Released(edits.Release(section, ReleasedHere));
-        Ui.Tooltip(on ? "On: the values below hold. Click to give the game's own back." : "Click to hold this section's values as they are now and change them.");
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Release", "Switches the section off: the game's own values come back.", enabled: on))
-            problem = Released(edits.Release(section, ReleasedHere));
+        Ui.Tooltip(on ? "Overridden. Turn off to restore the game's values." : "Keep this section's current values so you can edit them.");
         var shown = on ? held : live;
         using (Ui.Disabled(!on))
         {
@@ -415,5 +415,5 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
 
     /// <summary>A release's problem: one part that couldn't be written back, else none.</summary>
     private static string? Released(WorldRestore result) =>
-        result.Dropped != WorldParts.None ? $"{result.Dropped} couldn't be put back; see the log." : null;
+        result.Dropped != WorldParts.None ? $"Couldn't restore {result.Dropped}; see the log." : null;
 }

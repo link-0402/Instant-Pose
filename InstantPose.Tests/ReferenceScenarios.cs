@@ -158,7 +158,7 @@ internal static class ReferenceScenarios
         toggle();
         Assertions.Check(images.Open(source.File("pose.gif"), out var format) == null && format!.Contains("pose.gif") && format.Contains(".png") && format.Contains(".tex"),
             "refused: a format the source doesn't decode, naming the ones it does");
-        Assertions.Check(images.Open(@"C:\refs\missing.png", out var missing) == null && missing!.Contains("no such file"), "refused: a file that isn't there");
+        Assertions.Check(images.Open(@"C:\refs\missing.png", out var missing) == null && missing!.Contains("not found"), "refused: a file that isn't there");
         Assertions.Check(images.Open(source.File("empty.png", 0), out var empty) == null && empty!.Contains("empty"), "refused: an empty file");
         Assertions.Check(images.Open(source.File("huge.png", ReferenceImages.MaxBytes + 1), out var huge) == null && huge!.Contains("64 MB limit") && huge.Contains("huge.png"),
             "refused: a file over 64 MB, by its length, before any read");
