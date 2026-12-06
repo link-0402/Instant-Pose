@@ -88,9 +88,9 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
         ActorId? track = null;
         var notes = new List<string>();
         if (record.Orbit is { } link && (orbit = Find(link)) == null)
-            notes.Add($"The orbit target {(link.You ? "your GPose character" : link.Name)} isn't here: the camera orbits the game's target.");
+            notes.Add($"Orbit target {(link.You ? "your character" : link.Name)} isn't here, so the camera orbits the GPose target.");
         if (record.Track is { Actor: { } tracked } && (track = Find(tracked)) == null)
-            notes.Add($"The tracked actor {(tracked.You ? "your GPose character" : tracked.Name)} isn't here: the camera tracks no bones.");
+            notes.Add($"Tracked actor {(tracked.You ? "your character" : tracked.Name)} isn't here, so no bones are tracked.");
         var why = session.Cameras.Load(record, anchor.Anchor == CameraAnchor.None ? null : anchor.Spot, orbit, track);
         return (why, why == null && notes.Count > 0 ? string.Join(" ", notes) : null, anchor);
     }

@@ -120,7 +120,7 @@ internal sealed unsafe class CutsceneKeys(PoseSession session, PoseEditor editor
         if (BaseActor is { } picked)
         {
             if (session.Tracker.Resolve(picked) == 0)
-                return (null, null, "The base actor picked isn't there any more: pick another, or the GPose target.");
+                return (null, null, "The base actor is gone. Pick another, or use the GPose target.");
             index = picked.ObjectIndex;
         }
         else
@@ -140,7 +140,7 @@ internal sealed unsafe class CutsceneKeys(PoseSession session, PoseEditor editor
         }
         else
             origin = new CutsceneBase(gameObject->Position, Quaternion.CreateFromAxisAngle(Vector3.UnitY, gameObject->Rotation));
-        return origin.Finite ? (origin, id, null) : (null, id, "The base actor's place can't be read.");
+        return origin.Finite ? (origin, id, null) : (null, id, "Couldn't read the base actor's position.");
     }
 
     // Runs before the game's own update, which reads the keys.

@@ -88,6 +88,16 @@ internal sealed unsafe partial class FreeCameraKeys(PoseSession session, PoseEdi
     /// <summary>The posing window has the keyboard this frame with nothing taking text: the next tick reads the keys too.</summary>
     public void WindowHasKeyboard() => windowKeyboard = true;
 
+    /// <summary>
+    /// Escape closes the popup being drawn, as <see cref="PosingWindow.CloseOnEscape"/> does with the same shortcut keys (its key kept from
+    /// the game); for the camera editor's popups, which have no handle on the posing window (U5).
+    /// </summary>
+    public void CloseOnEscape()
+    {
+        if (keys.Pressed(ImGuiKey.Escape, VirtualKey.ESCAPE, Hotkeys.Modifiers(false, false, false)))
+            ImGui.CloseCurrentPopup();
+    }
+
     /// <summary>The Bridge's fly: <paramref name="input"/> for <paramref name="seconds"/> of frames, at <paramref name="speed"/> or the camera's. Framework thread.</summary>
     public void Fly(FreeInput input, float? speed, double seconds) => run = new Run(input, speed, Math.Max(0, seconds));
 
