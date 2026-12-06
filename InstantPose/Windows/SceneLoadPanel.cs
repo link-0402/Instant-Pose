@@ -293,7 +293,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
 
     /// <summary>
     /// Each spawn's MCDF: found, missing or another size beside the scene, picked or ignored. One not found gets Pick file... (the MCDF filter,
-    /// from the folder last picked from, else the Appearance tab's, else the scene's) and Ignore; a choice can be taken back. A cancelled
+    /// from the folder last picked from, else the last MCDF read's, else the scene's) and Ignore; a choice can be taken back. A cancelled
     /// dialog changes nothing: the spawn then takes its .chara look, as without a pick.
     /// </summary>
     private void DrawMcdfs(Pending open, FileDialogManager dialogs)

@@ -19,13 +19,13 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 /// and <c>Ui/Timeline/BoneEditor.cs</c>): the GPose actor, undo, redo and the resets on top; the bone map (Brio's art, the body's
 /// pictures or the face's) or the bone list with its search on the left; the primary bone's rotation ball and value fields on the
 /// right, under the actor's own place, turn and scale, its gaze (<see cref="ActorGazes"/>) and its status effects (<see cref="ActorStatuses"/>). A slot picker poses a weapon, the prop or the ornament instead of the body. The
-/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Appearance tab the picked actor's customize and gear editors (<see cref="AppearancePanel"/>), the Props tab the props (<see cref="PropPanel"/>), the Lights tab the lights (<see cref="LightPanel"/>),
+/// Filter menu holds Brio's bone categories, the NSFW switch and the saved presets. The Actors tab is the actor list (<see cref="ActorRoster"/>), the Props tab the props (<see cref="PropPanel"/>), the Lights tab the lights (<see cref="LightPanel"/>),
 /// the Camera tab the GPose camera (<see cref="CameraPanel"/>), the World tab the time, the weather and the environment sections (<see cref="WorldPanel"/>), the Scene tab one tree of them all with folders (<see cref="ScenePanel"/>). The settings have their own window (<see cref="SettingsWindow"/>), which the header's cog opens; the P0 debug view is its Debug tab. Every edit goes through <see cref="PoseEditor"/>, as the overlay's and the Bridge tool's do.
 /// </summary>
 internal sealed class PosingWindow : ToolWindow
 {
-    private static readonly string[] Tabs = ["Pose", "Actors", "Appearance", "Props", "Lights", "Camera", "World", "Scene", "Debug"];
-    private const int PoseTab = 0, ActorsTab = 1, AppearanceTab = 2, PropsTab = 3, LightsTab = 4, CameraTab = 5, WorldTab = 6, SceneTab = 7, DebugTab = 8;
+    private static readonly string[] Tabs = ["Pose", "Actors", "Props", "Lights", "Camera", "World", "Scene", "Debug"];
+    private const int PoseTab = 0, ActorsTab = 1, PropsTab = 2, LightsTab = 3, CameraTab = 4, WorldTab = 5, SceneTab = 6, DebugTab = 7;
     private static readonly string[] OperationNames = ["Move", "Turn", "Scale", "Move + turn"];
     private static readonly string[] AxesNames = ["Bone axes", "Character axes"];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
@@ -45,7 +45,6 @@ internal sealed class PosingWindow : ToolWindow
     private readonly ExpressionPanel expressions = new();
     private readonly WorldPanel world;
     private readonly LightPanel lights;
-    private readonly AppearancePanel appearance;
     private int tab;
     private string search = string.Empty;
     private bool ballHovered;
@@ -150,7 +149,6 @@ internal sealed class PosingWindow : ToolWindow
         presets = new PresetPanel(CloseOnEscape);
         world = new WorldPanel(textures, CloseOnEscape);
         lights = new LightPanel(textures, CloseOnEscape);
-        appearance = new AppearancePanel(textures, CloseOnEscape);
         Size = new Vector2(640, 660);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
@@ -182,10 +180,10 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The cutscene camera's file, base, play and stop, and its keys, once the posing core has started.</summary>
     public CutsceneKeys? Cutscene { get; set; }
 
-    /// <summary>The Appearance tab's .chara file actions, once the posing core has started.</summary>
+    /// <summary>The .chara file actions (Save scene and the Bridge), once the posing core has started.</summary>
     public CharaFileActions? Charas { get; set; }
 
-    /// <summary>The MCDF file actions of the Appearance tab's File section; null until the posing core starts.</summary>
+    /// <summary>The MCDF file actions (the Bridge, and the folder the scene loader's Pick file... opens in); null until the posing core starts.</summary>
     public McdfFileActions? Mcdf { get; set; }
 
     /// <summary>The World tab's Save scene; null until the posing core starts.</summary>
@@ -309,11 +307,11 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.Child, "Starting", "The posing core starts two frames after the plugin loads.");
             return;
         }
-        // On the Pose, Actors, Appearance, Props, Lights, World and Scene tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
+        // On the Pose, Actors, Props, Lights, World and Scene tabs, Escape closes the open popup, and on the Pose tab runs the action bound to it (clearing the selection)
         // when that fires: it mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did
         // one of those. The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
         var escapeDown = ShortcutKeys.Down(VirtualKey.ESCAPE);
-        var popupTab = tab is PoseTab or ActorsTab or AppearanceTab or PropsTab or LightsTab or WorldTab or SceneTab;
+        var popupTab = tab is PoseTab or ActorsTab or PropsTab or LightsTab or WorldTab or SceneTab;
         var guarded = popupTab && ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
                       (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
                        tab == PoseTab && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
@@ -336,13 +334,6 @@ internal sealed class PosingWindow : ToolWindow
         {
             if (ImGui.BeginChild("actors", Vector2.Zero))
                 DrawActors(editor);
-            ImGui.EndChild();
-            return;
-        }
-        if (tab == AppearanceTab)
-        {
-            if (ImGui.BeginChild("appearance", Vector2.Zero))
-                DrawAppearance(editor);
             ImGui.EndChild();
             return;
         }
@@ -521,11 +512,8 @@ internal sealed class PosingWindow : ToolWindow
         }
     }
 
-    /// <summary>
-    /// The actor picker the Pose and Appearance tabs share (one picked actor for both): the tracked GPose actors by name and index. With
-    /// <paramref name="refused"/>, an actor it gives a reason for is listed greyed with the reason as its tooltip.
-    /// </summary>
-    private void DrawActorPicker(PoseEditor editor, ActorPose actor, string tooltip, Func<int, string?>? refused = null)
+    /// <summary>The Pose tab's actor picker: the tracked GPose actors by name and index.</summary>
+    private void DrawActorPicker(PoseEditor editor, ActorPose actor, string tooltip)
     {
         var session = editor.Session;
         var actors = session.Tracker.Actors;
@@ -546,47 +534,9 @@ internal sealed class PosingWindow : ToolWindow
         var index = Array.IndexOf(actorIndices, actor.ObjectIndex);
         ImGui.SetNextItemWidth(220 * Theme.Current.Metrics.Scale);
         using (Ui.Disabled(editor.Editing))
-        {
-            if (refused == null)
-            {
-                if (Ui.Combo("##actor", ref index, actorLabels) && (uint)index < (uint)actorIndices.Length)
-                    editor.PickActor(actorIndices[index]);
-            }
-            else if (ImGui.BeginCombo("##actor", (uint)index < (uint)actorLabels.Length ? actorLabels[index] : string.Empty))
-            {
-                CloseOnEscape();
-                for (var i = 0; i < actorIndices.Length; i++)
-                {
-                    var why = refused(actorIndices[i]);
-                    using (Ui.Disabled(why != null))
-                        if (ImGui.Selectable($"{actorLabels[i]}##actor-{i}", i == index) && i != index)
-                            editor.PickActor(actorIndices[i]);
-                    if (why != null)
-                        Ui.Tooltip(why);
-                }
-                ImGui.EndCombo();
-            }
-        }
+            if (Ui.Combo("##actor", ref index, actorLabels) && (uint)index < (uint)actorIndices.Length)
+                editor.PickActor(actorIndices[index]);
         Ui.Tooltip(tooltip);
-    }
-
-    /// <summary>The Appearance tab: the shared actor picker (an actor the section shown can't edit greyed, with why), then its editor.</summary>
-    private void DrawAppearance(PoseEditor editor)
-    {
-        editor.Refresh();
-        var session = editor.Session;
-        if (!session.GPose.IsGPosing)
-        {
-            Ui.EmptyState(FontAwesomeIcon.UserEdit, "Not in GPose", "Enter GPose to change a GPose actor's look. Your real character is never changed.");
-            return;
-        }
-        if (editor.Actor is not { } actor)
-        {
-            Ui.EmptyState(FontAwesomeIcon.User, "No actors", "No GPose actor is tracked yet.");
-            return;
-        }
-        DrawActorPicker(editor, actor, "The GPose actor whose look to change (also the Pose tab's).", index => appearance.PickRefused(session, index));
-        appearance.Draw(session, actor, Charas, Mcdf, dialogs);
     }
 
     /// <summary>
