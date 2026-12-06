@@ -61,7 +61,9 @@ internal sealed class CameraPanel
             Ui.Banner("camera-problem", Severity.Warning, problem);
         if (freeKeys?.Problem is { } leave)
             Ui.Banner("camera-leave", Severity.Warning, leave);
-        // A cutscene key's refusal shows here too: its header may be folded.
+        // The preset file's and a cutscene key's problems show here too: their headers may be folded.
+        if (roster != null && session.CameraPresets.Problem is { } stored)
+            Ui.Banner("camera-preset-store", Severity.Warning, stored);
         if (cutscene?.Problem is { } why)
             Ui.Banner("cutscene-problem", Severity.Warning, why);
 
@@ -181,7 +183,7 @@ internal sealed class CameraPanel
         var delimitPitch = setup.DelimitPitch;
         if (ImGui.Checkbox("Wider pitch range##camera-delimit-pitch", ref delimitPitch))
             Edit(list, camera => camera.SetDelimitPitch(delimitPitch));
-        Ui.Tooltip($"Lets the camera tilt from {CameraMaths.WidePitch.X * Degrees:0}° to {CameraMaths.WidePitch.Y * Degrees:0}°.");
+        Ui.Tooltip($"Lets the camera pitch from {CameraMaths.WidePitch.X * Degrees:0}° to {CameraMaths.WidePitch.Y * Degrees:0}°.");
         var collision = !setup.NoCollision;
         if (ImGui.Checkbox("Collision##camera-collision", ref collision))
             Edit(list, camera => camera.SetCollision(collision));
@@ -277,13 +279,14 @@ internal sealed class CameraPanel
     /// <summary>The current camera's undo and redo buttons (Brio's), with their keys from Settings, unbound by default.</summary>
     private void DrawUndo(CameraList list, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
     {
-        string Key(HotkeyAction action) => Hotkeys.Of(hotkeys, action) is { IsBound: true } binding
+        string Key(HotkeyAction action, string unbound) => Hotkeys.Of(hotkeys, action) is { IsBound: true } binding
             ? $" ({Hotkeys.Describe(binding, key => ((VirtualKey)key).GetFancyName())})"
-            : ". Ctrl+Z undoes the pose; set a camera key in Settings.";
-        if (Ui.IconButton("camera-undo", FontAwesomeIcon.Undo, $"Undo camera change{Key(HotkeyAction.CameraUndo)}", list.CanUndo))
+            : unbound;
+        if (Ui.IconButton("camera-undo", FontAwesomeIcon.Undo,
+                $"Undo camera change{Key(HotkeyAction.CameraUndo, ". Ctrl+Z undoes the pose; set a camera key in Settings.")}", list.CanUndo))
             problem = list.Undo();
         ImGui.SameLine();
-        if (Ui.IconButton("camera-redo", FontAwesomeIcon.Redo, $"Redo camera change{Key(HotkeyAction.CameraRedo)}", list.CanRedo))
+        if (Ui.IconButton("camera-redo", FontAwesomeIcon.Redo, $"Redo camera change{Key(HotkeyAction.CameraRedo, ". Set a key in Settings.")}", list.CanRedo))
             problem = list.Redo();
     }
 
@@ -299,8 +302,6 @@ internal sealed class CameraPanel
             return;
         if (store.Unsaved)
             Ui.Hint("Test changes, not saved.");
-        if (store.Problem is { } stored)
-            Ui.Banner("camera-preset-store", Severity.Warning, stored);
         if (presetNote != null)
             Ui.Banner("camera-preset-note", Severity.Info, presetNote);
         var buttonWidth = 90 * Theme.Current.Metrics.Scale;
@@ -521,7 +522,7 @@ internal sealed class CameraPanel
         var choice = TrackChoice(editor, out var refusal);
         string[] modes = ["None", "Aim at bones", "Follow bones"];
         var mode = (int)(track?.Mode ?? CameraTrackMode.None);
-        if (Row("Mode", "Aim keeps looking at the bones' centre. Follow moves with them. None pauses tracking but keeps the bones.",
+        if (Row("Mode", "Aim looks at the bones' centre; Follow moves with them. None keeps the bones but stops tracking.",
                 CameraProperty.Tracking, list, control, () => Ui.Combo("##camera-track-mode", ref mode, modes)))
         {
             var next = (CameraTrackMode)mode;
@@ -550,9 +551,9 @@ internal sealed class CameraPanel
             Ui.HintWrapped("Can't read the bones right now. The camera waits until it can.");
     }
 
-    /// <summary>The actor's shown name, or "Actor N" by its object index while it isn't tracked.</summary>
+    /// <summary>The actor's shown name, or "a missing actor" while it isn't tracked.</summary>
     private static string ActorName(PoseSession session, ActorId actor) =>
-        session.Tracker.Find(actor.ObjectIndex) is { } pose && pose.Address == actor.Address ? session.ShownName(pose) : $"Actor {actor.ObjectIndex}";
+        session.Tracker.Find(actor.ObjectIndex) is { } pose && pose.Address == actor.Address ? session.ShownName(pose) : "a missing actor";
 
     /// <summary>An edit of the current camera, refused on a locked one; on the default camera it makes a new camera from the view first.</summary>
     private void Edit(CameraList list, Func<CameraControl, string?> change) => problem = list.Edit(change);
