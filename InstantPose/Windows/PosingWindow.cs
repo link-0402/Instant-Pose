@@ -52,6 +52,7 @@ internal sealed class PosingWindow : ToolWindow
     private readonly ITextureProvider textures;
     private readonly CameraPanel camera = new();
     private readonly ExpressionPanel expressions = new();
+    private readonly ReachPanel reach = new();
     private readonly WorldPanel world;
     private readonly LightPanel lights;
     // The header's reference images button was clicked: its popup opens in the content's scope.
@@ -547,6 +548,7 @@ internal sealed class PosingWindow : ToolWindow
                 // The bone editor first, so the actor's folded sections never push it out of view.
                 DrawEditor(editor);
                 ImGui.Spacing();
+                reach.Draw(editor);
                 DrawActorSection(editor);
                 DrawGazeSection(editor);
                 expressions.Draw(editor);

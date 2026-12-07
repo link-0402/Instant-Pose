@@ -311,7 +311,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The Lights folders with a centre (placed lighting setups), for this GPose session: dropped with their folder. Framework thread only.</summary>
     public LightSetupGroups LightGroups { get; } = null!;
 
-    /// <summary>A body bone read live in the world, as the bone links read it (a lighting setup's centre is the head); null before the constructor made it.</summary>
+    /// <summary>A body bone read live in the world, as the bone links read it (a lighting setup's centre is the head, Reach to's target any body bone); null before the constructor made it.</summary>
     public IBoneLinkGame? Bones => boneLinkGame;
 
     /// <summary>The lights and props attached to an actor's bone, moved after each frame's bone writes. Framework thread only.</summary>

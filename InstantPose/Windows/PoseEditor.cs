@@ -1086,6 +1086,65 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             Finish();
     }
 
+    // ---- Reach to ----
+
+    /// <summary>Reach to's gap, in metres (<see cref="BoneReach.Gap"/>); saved.</summary>
+    public float ReachGap
+    {
+        get => BoneReach.Gap(config.ReachGap);
+        set
+        {
+            var gap = BoneReach.Gap(value);
+            Set(config.ReachGap != gap, () => config.ReachGap = gap);
+        }
+    }
+
+    /// <summary>How far short of its aim the last reach left the bone, in metres in the world; null when it was refused.</summary>
+    public float? LastReachMiss { get; private set; }
+
+    /// <summary>
+    /// Reach to: the active bone moved once onto <paramref name="bone"/> of <paramref name="target"/>'s body skeleton (any tracked actor, this one
+    /// too) as the game shows it now, stopped <paramref name="gap"/> metres short on the line back towards the bone (<see cref="BoneReach.Aim"/>).
+    /// The aim, taken into the posed slot's model space, goes through the gizmo's drag (<see cref="GizmoBegin"/>, <see cref="GizmoStep"/>,
+    /// <see cref="GizmoEnd"/>) as the ray drop's hit does, so IK, Bend, Hold, mirror modes, locks and Customize+ behave as in a drag, and it is one
+    /// undo step. Nothing follows the target afterwards. Refused, saying why (<see cref="BoneReach.Refusal"/>), while another edit is under way or an
+    /// import's preview is open (the preview stays). What it did, also in <see cref="LastGesture"/>; the miss in <see cref="LastReachMiss"/>.
+    /// </summary>
+    public string Reach(ActorId target, string bone, float gap)
+    {
+        const string name = "Reach to";
+        LastReachMiss = null;
+        if (session.Bones is not { } reader)
+            return LastGesture = "The pose isn't ready yet. Try again.";
+        var live = Live();
+        var start = live != null && Drag == null ? GizmoMatrix() : null;
+        var place = reader.Bone(target, bone);
+        var facts = new ReachFacts(session.GPose.IsGPosing,
+            session.Gestures.Active != null || session.Gestures.Group is { Yields: false } || ModelEditing || Drag != null || BallDragging || FieldEditing ||
+            ExpressionDragging,
+            session.Gestures.Group is { Yields: true }, PrimaryBone?.Name, PrimaryLocked, start != null,
+            target.ObjectIndex == ActorIndex && Actor?.Address == target.Address, Slot == SkeletonSlot.Body, reader.Tracked(target), bone,
+            place is { } read && BoneLinkMath.Finite(read));
+        if (BoneReach.Refusal(facts) is { } refused)
+            return LastGesture = refused;
+        var matrix = start!.Value;
+        if (BoneReach.AimInModel(place!.Value.Position, matrix.Translation, PoseGizmo.World(live!.Position, live.Rotation, live.Scale), gap) is not { } aim)
+            return LastGesture = "Can't reach the target: the actor's scale is invalid.";
+        if (!GizmoBegin(matrix, DragSource.Tool))
+            return LastGesture = "The pose isn't ready yet. Try again.";
+        gestureName = name;
+        // This gesture's own IK: LastIk still holds an earlier drag's when this one solves none.
+        var drag = ikDrag;
+        matrix.Translation = aim;
+        var sent = GizmoStep(matrix);
+        var miss = sent && drag is { Moves: not IkMove.None, Last: not null } && LastIk is { } solved ? solved.Miss : 0f;
+        GizmoEnd();
+        if (!sent)
+            return LastGesture = "Couldn't move the bone: the pose changed. Try again.";
+        LastReachMiss = BoneReach.WorldMiss(miss, live.Scale);
+        return LastGesture = BoneReach.Result(LastReachMiss.Value);
+    }
+
     // ---- Rotation ball ----
 
     /// <summary>The ball's frame in model space: the character's axes, or the primary bone's as the game shows it.</summary>

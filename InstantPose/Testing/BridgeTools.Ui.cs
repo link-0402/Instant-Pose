@@ -29,7 +29,7 @@ internal sealed partial class BridgeTools
             return (editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, editor.Slot, bone.PartialIndex) : (PartialKey?)null,
                 editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null);
         });
-        if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset")
+        if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset" or "reach")
             AwaitCapture(key);
         if (body is { } bodyKey && action is "mirror_pose" or "hand_shape" or "natural_joints")
             AwaitCapture(bodyKey);
@@ -38,7 +38,10 @@ internal sealed partial class BridgeTools
         return OnFramework(() =>
         {
             var message = UiAction(action, arguments);
-            return full ? Sections(UiState(message), sections) : UiSummary(message);
+            var reply = full ? Sections(UiState(message), sections) : UiSummary(message);
+            if (action == "reach")
+                reply["reachMiss"] = editor.LastReachMiss is { } miss ? Round(miss) : null;
+            return reply;
         });
     }
 
@@ -163,6 +166,8 @@ internal sealed partial class BridgeTools
                 return IkSettings(arguments);
             case "ik_drag":
                 return IkDragAction(arguments);
+            case "reach":
+                return ReachAction(arguments);
             case "ball":
             {
                 var axis = Axis(arguments);
@@ -573,6 +578,20 @@ internal sealed partial class BridgeTools
         }
         editor.GizmoEnd();
         return editor.LastGesture;
+    }
+
+    /// <summary>
+    /// reach: the window's Reach to (<see cref="PoseEditor.Reach"/>) for the active bone onto <c>bone</c> of the actor at <c>index</c> (default the
+    /// posed actor), <c>gap</c> metres short (default the saved gap, which this doesn't change). A refusal is an error; the miss goes in reachMiss.
+    /// </summary>
+    private string ReachAction(JsonObject arguments)
+    {
+        var index = Int(arguments, "index") ?? editor.ActorIndex;
+        var actor = session.Tracker.Find(index) ?? throw new ArgumentException($"No tracked actor at index {index}.");
+        var bone = String(arguments, "bone") ?? throw new ArgumentException("Name the target bone.");
+        var gap = arguments["gap"] is JsonValue ? Float(arguments, "gap") : editor.ReachGap;
+        var result = editor.Reach(new Game.ActorId(actor.ObjectIndex, actor.Address), bone, gap);
+        return editor.LastReachMiss != null ? result : throw new ArgumentException(result);
     }
 
     /// <summary>
