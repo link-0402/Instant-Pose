@@ -76,12 +76,16 @@ internal sealed class PlaceGizmos
         if (!UiHelpers.IconToggle($"place-{id}", FontAwesomeIcon.ArrowsAlt, ref on, tip, enabled))
             return false;
         if (on)
-        {
-            Current = make();
-            Problem = null;
-        }
+            Show(make());
         else
             Clear();
         return true;
+    }
+
+    /// <summary>Shows <paramref name="target"/>'s place on the game screen, taking over from any other.</summary>
+    public void Show(PlaceTarget target)
+    {
+        Current = target;
+        Problem = null;
     }
 }

@@ -1803,7 +1803,12 @@ internal sealed class PosingWindow : ToolWindow
         var mode = (int)gaze.Mode;
         var modeStart = ImGui.GetCursorScreenPos();
         if (Ui.TabStrip("gaze-mode", GazeModeNames, ref mode))
+        {
             SetGaze(gazes, id, WithMode(session, id, gaze, (GazeMode)mode));
+            // Picking Position shows the spot's gizmo at once.
+            if ((GazeMode)mode == GazeMode.Position && gazeProblem == null)
+                Places.Show(GazePlace(editor, gazes, id));
+        }
         SegmentTips(modeStart, GazeModeNames, GazeModeTips);
 
         switch (gaze.Mode)
