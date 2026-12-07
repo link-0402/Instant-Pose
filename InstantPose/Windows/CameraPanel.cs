@@ -343,7 +343,7 @@ internal sealed class CameraPanel
                 _ => "Fixed position in the world.",
             } + (record.Orbit is { } orbit ? $"\nOrbits {(orbit.You ? "your character" : orbit.Name)}." : string.Empty)
               + (record.Track is { Actor: { } tracked } track
-                  ? $"\nTracks {track.Bones.Count} {(track.Bones.Count == 1 ? "bone" : "bones")} of {(tracked.You ? "your character" : tracked.Name)} ({track.Mode switch { CameraTrackMode.Aim => "aim", CameraTrackMode.Follow => "follow", _ => "not tracking" }})."
+                  ? $"\nTracks {track.Bones.Count} {(track.Bones.Count == 1 ? "bone" : "bones")} of {(tracked.You ? "your character" : tracked.Name)} ({track.Mode switch { CameraTrackMode.Aim => "aim at bones", CameraTrackMode.Follow => "follow bones", _ => "not tracking" }})."
                   : string.Empty));
             ImGui.TableNextColumn();
             if (Ui.IconButton("load", FontAwesomeIcon.FolderOpen, "Load as a new camera, positioned relative to the GPose target."))

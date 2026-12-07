@@ -163,10 +163,10 @@ internal static class EnvFields
 
     public static readonly IReadOnlyList<EnvField> All =
     [
-        EnvField.Texture(WorldParts.Sky, "skyId", "Sky", "The sky texture, by id.", EnvTexture.Sky, (ref EnvLayout s) => ref s.SkyId),
+        EnvField.Texture(WorldParts.Sky, "skyId", "Sky", "The sky texture, by ID.", EnvTexture.Sky, (ref EnvLayout s) => ref s.SkyId),
 
-        EnvField.Texture(WorldParts.Clouds, "cloudTexture", "Top", "The top cloud texture, by id.", EnvTexture.Cloud, (ref EnvLayout s) => ref s.Clouds.CloudTexture),
-        EnvField.Texture(WorldParts.Clouds, "cloudSideTexture", "Side", "The side cloud texture, by id.", EnvTexture.CloudSide, (ref EnvLayout s) => ref s.Clouds.CloudSideTexture),
+        EnvField.Texture(WorldParts.Clouds, "cloudTexture", "Top", "The top cloud texture, by ID.", EnvTexture.Cloud, (ref EnvLayout s) => ref s.Clouds.CloudTexture),
+        EnvField.Texture(WorldParts.Clouds, "cloudSideTexture", "Side", "The side cloud texture, by ID.", EnvTexture.CloudSide, (ref EnvLayout s) => ref s.Clouds.CloudSideTexture),
         EnvField.Color3(WorldParts.Clouds, "cloudColor", "Colour", null, (ref EnvLayout s) => ref s.Clouds.CloudColor),
         EnvField.Color3(WorldParts.Clouds, "color2", "Shadow colour", "The colour of the clouds' shaded side.", (ref EnvLayout s) => ref s.Clouds.Color2),
         EnvField.Float(WorldParts.Clouds, "gradient", "Shadows", "How far the shadow reaches across the clouds.", 0, 2, (ref EnvLayout s) => ref s.Clouds.Gradient),
@@ -199,7 +199,7 @@ internal static class EnvFields
         EnvField.Float(WorldParts.Dust, "spread", "Spread", null, 0, 10, (ref EnvLayout s) => ref s.Dust.Spread),
         EnvField.Float(WorldParts.Dust, "speed", "Speed", null, 0, 1, (ref EnvLayout s) => ref s.Dust.Speed),
         EnvField.Float(WorldParts.Dust, "spin", "Spin", null, 0.05f, 5, (ref EnvLayout s) => ref s.Dust.Spin),
-        EnvField.Texture(WorldParts.Dust, "textureId", "Texture", "The particle texture, by id. 1 is snow.", EnvTexture.Dust, (ref EnvLayout s) => ref s.Dust.TextureId),
+        EnvField.Texture(WorldParts.Dust, "textureId", "Texture", "The particle texture, by ID. 1 is snow.", EnvTexture.Dust, (ref EnvLayout s) => ref s.Dust.TextureId),
 
         EnvField.Float(WorldParts.Stars, "stars", "Stars", "How many stars there are.", 0, 20, (ref EnvLayout s) => ref s.Stars.Stars),
         EnvField.Float(WorldParts.Stars, "starIntensity", "Star intensity", null, 0, 2.5f, (ref EnvLayout s) => ref s.Stars.StarIntensity),

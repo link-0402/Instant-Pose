@@ -456,7 +456,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                 Ui.Hint(name);
                 break;
             default:
-                Ui.Hint($"{name}: texture unavailable.");
+                Ui.Hint($"{name}: not loaded.");
                 break;
         }
     }

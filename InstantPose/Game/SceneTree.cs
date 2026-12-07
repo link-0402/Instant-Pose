@@ -100,7 +100,7 @@ internal sealed class SceneTree
 {
     public const string NoFolder = "There is no such folder.";
     public const string Cycle = "A folder can't go inside itself or a folder inside it.";
-    public const string OtherGroup = "A folder holds one kind of part: actors, cameras, props or lights.";
+    public const string OtherGroup = "A folder holds one kind of item: actors, cameras, props or lights.";
 
     private sealed class Folder(Guid id, string name, SceneGroup kind)
     {
