@@ -37,7 +37,8 @@ internal sealed class PosingWindow : ToolWindow
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
     private static readonly string[] OverlayTips = ["Hide the dots and the gizmo.", "Show the gizmo and the selected bones' dots.", "Show the gizmo and every bone's dot."];
     // The left pane's one strip: the map's body and face, then the bone list.
-    private static readonly string[] BoneViewNames = ["Body", "Face", "All bones"];
+    private static readonly string[] BoneViewNames = ["Body", "Face", "Hair", "All bones"];
+    private static readonly string[] MapPages = ["body", "face", "hair"];
     private static readonly string LockGlyph = FontAwesomeIcon.Lock.ToIconString();
     private static readonly string[] HandSideNames = ["Left", "Right", "Both"];
     private static readonly string[] HandShapeNames = [.. HandShapes.Order.Select(id => HandShapes.BuiltIn[id].Name)];
@@ -84,7 +85,7 @@ internal sealed class PosingWindow : ToolWindow
     private string hitsFor = string.Empty;
     private (int Filter, bool OnlyMoved, int Moved, int Selection) treeFilter = (-1, false, 0, 0);
 
-    // The left pane's page (Map or All bones), the map's (body or face), and the map as last drawn, for the Bridge tool.
+    // The left pane's page (Map or All bones), the map's (body, face or hair), and the map as last drawn, for the Bridge tool.
     private int page;
     private int mapPage;
     private readonly List<MapSpot> mapSpots = [];
@@ -290,8 +291,12 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>Whether the left pane shows the bone map rather than the bone list.</summary>
     public bool MapView { get => page == 0; set => page = value ? 0 : 1; }
 
-    /// <summary>Whether the map shows the face's picture rather than the body's.</summary>
-    public bool MapFace { get => mapPage == 1; set => mapPage = value ? 1 : 0; }
+    /// <summary>The map's page: <c>body</c>, <c>face</c> or <c>hair</c> (the hair's chains).</summary>
+    public string MapPage
+    {
+        get => MapPages[mapPage];
+        set => mapPage = Array.IndexOf(MapPages, value) is >= 0 and var index ? index : throw new ArgumentException($"Unknown map page '{value}'.");
+    }
 
     /// <summary>The map's dots as last drawn.</summary>
     public IReadOnlyList<MapSpot> MapSpots => mapSpots;
@@ -509,14 +514,16 @@ internal sealed class PosingWindow : ToolWindow
                 DrawList(editor);
             else
             {
-                var view = page == 1 ? 2 : mapPage;
+                var view = page == 1 ? MapPages.Length : mapPage;
                 if (Ui.TabStrip("bone-view", BoneViewNames, ref view))
                 {
-                    page = view == 2 ? 1 : 0;
-                    if (view < 2)
+                    page = view == MapPages.Length ? 1 : 0;
+                    if (view < MapPages.Length)
                         mapPage = view;
                 }
-                if (page == 0)
+                if (page == 0 && mapPage == 2)
+                    DrawHair(editor, actor);
+                else if (page == 0)
                     DrawMap(editor, actor);
                 else
                     DrawList(editor);
@@ -1050,26 +1057,39 @@ internal sealed class PosingWindow : ToolWindow
         }
 
         for (var i = 0; i < mapSpots.Count; i++)
-        {
-            var spot = mapSpots[i];
-            var bone = spot.Bone;
-            var selected = editor.Selection.Contains(bone.Name);
-            var locked = editor.IsLocked(bone);
-            var edited = editor.IsEdited(bone);
-            drawList.AddCircleFilled(spot.At, radius + 1.5f * scale, 0xC0000000);
-            drawList.AddCircleFilled(spot.At, radius, ImGui.GetColorU32(p.Panel));
-            if (selected)
-                drawList.AddCircleFilled(spot.At, radius - 1.5f * scale, ImGui.GetColorU32(p.Accent with { W = locked ? .4f : .85f }));
-            drawList.AddCircle(spot.At, radius, ImGui.GetColorU32(locked ? p.Disabled : edited ? p.Info : p.Text with { W = .8f }), 0, (edited ? 2.5f : 1.5f) * scale);
-            if (bone == primary)
-                drawList.AddCircle(spot.At, radius + 3 * scale, ImGui.GetColorU32(p.Accent), 0, 1.5f * scale);
-            if (i == hover)
-                drawList.AddCircle(spot.At, radius + 1 * scale, ImGui.GetColorU32(p.Text), 0, 1.5f * scale);
-            if (locked)
-                using (Fonts.Icons())
-                    drawList.AddText(spot.At + new Vector2(radius, -radius * 2.2f), ImGui.GetColorU32(p.Muted), LockGlyph);
-        }
+            MapDot(editor, drawList, mapSpots[i], radius, i == hover);
+        MapAnswer(editor, hover, clicked, rightClicked);
+    }
 
+    /// <summary>
+    /// A map dot: filled when selected, ringed in the info colour when edited, ringed again on the primary bone, greyed with a lock when
+    /// locked, ringed in the text colour under the mouse.
+    /// </summary>
+    private static void MapDot(PoseEditor editor, ImDrawListPtr drawList, MapSpot spot, float radius, bool hovered)
+    {
+        var scale = Theme.Current.Metrics.Scale;
+        var p = Theme.Current.Palette;
+        var bone = spot.Bone;
+        var selected = editor.Selection.Contains(bone.Name);
+        var locked = editor.IsLocked(bone);
+        var edited = editor.IsEdited(bone);
+        drawList.AddCircleFilled(spot.At, radius + 1.5f * scale, 0xC0000000);
+        drawList.AddCircleFilled(spot.At, radius, ImGui.GetColorU32(p.Panel));
+        if (selected)
+            drawList.AddCircleFilled(spot.At, radius - 1.5f * scale, ImGui.GetColorU32(p.Accent with { W = locked ? .4f : .85f }));
+        drawList.AddCircle(spot.At, radius, ImGui.GetColorU32(locked ? p.Disabled : edited ? p.Info : p.Text with { W = .8f }), 0, (edited ? 2.5f : 1.5f) * scale);
+        if (bone == editor.PrimaryBone)
+            drawList.AddCircle(spot.At, radius + 3 * scale, ImGui.GetColorU32(p.Accent), 0, 1.5f * scale);
+        if (hovered)
+            drawList.AddCircle(spot.At, radius + 1 * scale, ImGui.GetColorU32(p.Text), 0, 1.5f * scale);
+        if (locked)
+            using (Fonts.Icons())
+                drawList.AddText(spot.At + new Vector2(radius, -radius * 2.2f), ImGui.GetColorU32(p.Muted), LockGlyph);
+    }
+
+    /// <summary>The map's answer to the mouse: the hovered dot's tooltip, its click (as in the list) and its menu; a click on empty space clears the selection.</summary>
+    private void MapAnswer(PoseEditor editor, int hover, bool clicked, bool rightClicked)
+    {
         if (hover >= 0)
         {
             var bone = mapSpots[hover].Bone;
@@ -1103,6 +1123,105 @@ internal sealed class PosingWindow : ToolWindow
             shown[i] = true;
         }
         return BoneOverlayModes.Nearest(at, shown, mouse, reach);
+    }
+
+    /// <summary>
+    /// The map's Hair page: the hair's bones (<see cref="HairChains"/>: any skeleton's, custom bones included) as chains of dots, one column
+    /// each from the top down. The columns run across the head as the strands hang, in a mirror as the body map shows the body (the actor's
+    /// left on the left); a branch starts a row under the bone it forks from, with a line from it. Lines are lit below the primary bone. The
+    /// dots look and answer as on the map; the page scrolls when the hair has more chains or bones than fit.
+    /// </summary>
+    private void DrawHair(PoseEditor editor, ActorPose actor)
+    {
+        var model = actor.Body.Model;
+        var scale = Theme.Current.Metrics.Scale;
+        var p = Theme.Current.Palette;
+        MapDrawnFrame = ImGui.GetFrameCount();
+        mapSpots.Clear();
+        mapSections.Clear();
+        var chains = HairChains.Build(model, bone => !editor.Filter.Gated(bone.Name));
+        if (chains.Count == 0)
+        {
+            Ui.HintWrapped(model.Partial(0) is { Bones.Length: > 0 } ? "This skeleton has no hair bones." : "Loading the skeleton…");
+            return;
+        }
+        mapSections.Add("hair");
+
+        // Rows first, in build order (a chain before the chains forking from it); then the columns by where each chain starts across the head.
+        var tops = new Dictionary<HairChain, int>(ReferenceEqualityComparer.Instance);
+        var rowOf = new Dictionary<Bone, int>();
+        var rows = 0;
+        foreach (var chain in chains)
+        {
+            var top = chain.From != null && rowOf.TryGetValue(chain.From, out var above) ? above + 1 : 0;
+            tops[chain] = top;
+            for (var i = 0; i < chain.Bones.Count; i++)
+                rowOf[chain.Bones[i]] = top + i;
+            rows = Math.Max(rows, top + chain.Bones.Count);
+        }
+        var live = editor.Live();
+        float? Across(Bone bone) => live != null && live.TryGet(bone, out var transform) ? transform.Position.X : null;
+        // The actor's left side is where its left upper arm is; on the left of the page, as in a mirror.
+        var leftward = model.FirstVisible("j_ude_a_l") is { } arm && Across(arm) is < 0f ? 1 : -1;
+        var columns = HairChains.Ordered(chains, bone => Across(bone) * leftward);
+
+        if (!ImGui.BeginChild("hair-chains", Vector2.Zero, false, ImGuiWindowFlags.HorizontalScrollbar))
+        {
+            ImGui.EndChild();
+            return;
+        }
+        var available = Vector2.Max(ImGui.GetContentRegionAvail(), Vector2.One);
+        var pad = 10 * scale;
+        var pitch = new Vector2(
+            Math.Clamp((available.X - pad * 2) / columns.Count, 20 * scale, 44 * scale),
+            Math.Clamp((available.Y - pad * 2) / rows, 20 * scale, 40 * scale));
+        var radius = MathF.Min(6 * scale, MathF.Min(pitch.X, pitch.Y) * .3f);
+        var origin = ImGui.GetCursorScreenPos();
+        ImGui.InvisibleButton("##hair-map", Vector2.Max(available, new Vector2(columns.Count, rows) * pitch + new Vector2(pad * 2)),
+            ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
+        var hovered = ImGui.IsItemHovered();
+        var clicked = ImGui.IsItemClicked(ImGuiMouseButton.Left);
+        var rightClicked = ImGui.IsItemClicked(ImGuiMouseButton.Right);
+        var drawList = ImGui.GetWindowDrawList();
+
+        var at = new Dictionary<Bone, Vector2>();
+        for (var column = 0; column < columns.Count; column++)
+        {
+            var chain = columns[column];
+            for (var i = 0; i < chain.Bones.Count; i++)
+            {
+                var spot = origin + new Vector2(pad + pitch.X * (column + .5f), pad + pitch.Y * (tops[chain] + i + .5f));
+                at[chain.Bones[i]] = spot;
+                mapSpots.Add(new MapSpot(chain.Bones[i], "hair", spot, false));
+            }
+        }
+        var hover = hovered ? MapHit(mapSpots, ImGui.GetMousePos(), MapReach) : -1;
+
+        // Lines first: down each chain, and from a fork's bone to its branch's first dot.
+        var primary = editor.PrimaryBone;
+        var lineColour = ImGui.GetColorU32(p.Muted with { W = .5f });
+        var litColour = ImGui.GetColorU32(p.Accent with { W = .85f });
+        void Join(Vector2 from, Bone bone)
+        {
+            var to = at[bone];
+            var along = to - from;
+            if (along.LengthSquared() <= radius * radius * 4)
+                return;
+            var step = Vector2.Normalize(along) * radius;
+            var lit = BoneTree.IsBelow(bone, primary);
+            drawList.AddLine(from + step, to - step, lit ? litColour : lineColour, (lit ? 2 : 1) * scale);
+        }
+        foreach (var chain in columns)
+        {
+            if (chain.From != null && at.TryGetValue(chain.From, out var fork))
+                Join(fork, chain.Bones[0]);
+            for (var i = 1; i < chain.Bones.Count; i++)
+                Join(at[chain.Bones[i - 1]], chain.Bones[i]);
+        }
+        for (var i = 0; i < mapSpots.Count; i++)
+            MapDot(editor, drawList, mapSpots[i], radius, i == hover);
+        MapAnswer(editor, hover, clicked, rightClicked);
+        ImGui.EndChild();
     }
 
     // ---- Bone list ----

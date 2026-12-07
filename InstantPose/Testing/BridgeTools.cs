@@ -150,7 +150,7 @@ internal sealed partial class BridgeTools : IDisposable
               "ctrl": { "type": "boolean", "description": "click, map_spot, hotkey_set: Ctrl held." },
               "shift": { "type": "boolean", "description": "click, map_spot, hotkey_set: Shift held." },
               "view": { "type": "boolean", "description": "map: show the map (true) or the bone list (false)." },
-              "page": { "type": "string", "enum": ["body", "face"], "description": "map: the map's page." },
+              "page": { "type": "string", "enum": ["body", "face", "hair"], "description": "map: the map's page (hair: the hair's chains)." },
               "click": { "type": "boolean", "description": "map_spot: click the dot the hit test takes." },
               "category": { "type": "string", "description": "categories: a category or group id (hair, face, ivcsPenis, bodyCategory...)." },
               "only": { "type": "string", "description": "categories: show only this category or group." },

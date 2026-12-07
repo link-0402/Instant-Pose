@@ -227,13 +227,8 @@ internal sealed partial class BridgeTools
                 if (arguments["view"] is JsonValue)
                     window.MapView = Bool(arguments, "view");
                 if (String(arguments, "page") is { } mapPage)
-                    window.MapFace = mapPage switch
-                    {
-                        "body" => false,
-                        "face" => true,
-                        _ => throw new ArgumentException($"Unknown map page '{mapPage}'."),
-                    };
-                return $"Map {(window.MapView ? "shown" : "hidden")}, {(window.MapFace ? "face" : "body")}; it draws on the next frame.";
+                    window.MapPage = mapPage;
+                return $"Map {(window.MapView ? "shown" : "hidden")}, {window.MapPage}; it draws on the next frame.";
             case "map_spot":
                 return MapSpotAction(arguments);
             case "categories":
@@ -591,7 +586,7 @@ internal sealed partial class BridgeTools
             throw new ArgumentException("The map isn't shown: set it with the map action and let a frame draw.");
         var spots = window.MapSpots.Where(spot => spot.Bone.Name == name).ToArray();
         if (spots.Length == 0)
-            return $"The map has no dot for {name} (on the {(window.MapFace ? "face" : "body")} page).";
+            return $"The map has no dot for {name} (on the {window.MapPage} page).";
         var hit = PosingWindow.MapHit(window.MapSpots, spots[0].At, PosingWindow.MapReach);
         var taken = hit >= 0 ? window.MapSpots[hit].Bone : null;
         if (Bool(arguments, "click"))
@@ -612,7 +607,7 @@ internal sealed partial class BridgeTools
         return new JsonObject
         {
             ["view"] = window.MapView,
-            ["page"] = window.MapFace ? "face" : "body",
+            ["page"] = window.MapPage,
             ["drawnFrame"] = window.MapDrawnFrame,
             ["race"] = race,
             ["faceSection"] = model != null ? PoseMap.FaceSection(race, bone => model.FirstVisible(bone) != null).Key : null,

@@ -15,6 +15,7 @@ internal static class ExtrasScenarios
         Scenarios.Run(HotkeyConflictsFound);
         Scenarios.Run(RetiredGizmoKeysLeaveTheList);
         Scenarios.Run(PlaceInAFrame);
+        Scenarios.Run(HairChainsFollowTheHair);
         Scenarios.Run(DotOffsetMovesDotAndGizmo);
         Scenarios.Run(DotOffsetDragSubtracts);
         Scenarios.Run(ModelTransformKeepsFirstOriginal);
@@ -315,6 +316,34 @@ internal static class ExtrasScenarios
         skeleton.Set(weapon);
         skeleton.Link();
         Assertions.Check(BoneTree.VisibleRoots(skeleton) is [{ Name: "n_root" }] && skeleton.FirstVisible("n_root") != null, "the weapon's root heads its list and can be picked");
+    }
+
+    static void HairChainsFollowTheHair()
+    {
+        // The body: root, hips, neck, head, and a fringe bone of the game's under the head. The hair partial (a hair skeleton file) hangs from the
+        // head by its hidden root: the game's j_kami_a with a custom strand under it that forks, and a custom bone with no hair name at all.
+        var body = PartialSkeleton.Build(0, new PartialIdentity(1, 0x100, 6), "chara/human/c1401/skeleton/base/b0001/skl_c1401b0001.sklb",
+            ["n_root", "j_kosi", "j_kubi", "j_kao", "j_kami_f_l", "j_ude_a_l"], [-1, 0, 1, 2, 3, 2], -1, -1);
+        var hair = PartialSkeleton.Build(2, new PartialIdentity(2, 0x200, 6), "chara/human/c1401/skeleton/hair/h0101/skl_c1401h0101.sklb",
+            ["j_kao", "j_kami_a", "strand_1", "strand_2", "strand_2b", "bun"], [-1, 0, 1, 2, 2, 0], 3, 0);
+        var skeleton = new Skeleton();
+        skeleton.Set(body);
+        skeleton.Set(hair);
+        skeleton.Link();
+        string Names(HairChain chain) => string.Join(">", chain.Bones.Select(bone => bone.Name));
+        var chains = HairChains.Build(skeleton);
+        Assertions.Check(chains.Any(chain => Names(chain) == "j_kami_f_l" && chain.From == null), "a body bone with a hair name is a chain");
+        Assertions.Check(chains.Any(chain => chain.Bones[0].Name == "j_kami_a" && chain.Bones.Count == 3 && chain.From == null),
+            "the hair partial's chain runs down its custom bones");
+        Assertions.Check(chains.Any(chain => Names(chain) is "strand_2" or "strand_2b" && chain.From?.Name == "strand_1"), "a fork starts a chain from where it forks");
+        Assertions.Check(chains.Any(chain => Names(chain) == "bun"), "a custom bone of the hair partial with no hair name is hair");
+        Assertions.Check(!chains.Any(chain => chain.Bones.Any(bone => bone.Name is "j_kao" or "j_ude_a_l" or "j_kubi")), "the head, the hidden root and the body aren't");
+        Assertions.Check(chains.Sum(chain => chain.Bones.Count) == 6, "each hair bone shows once");
+        var hidden = HairChains.Build(skeleton, bone => bone.Name != "strand_1");
+        Assertions.Check(hidden.Any(chain => Names(chain) == "j_kami_a>strand_2" || Names(chain) == "j_kami_a>strand_2b") &&
+                         hidden.Any(chain => chain.From?.Name == "j_kami_a" && chain.Bones.Count == 1), "a left-out bone is skipped, its fork hangs from the last shown");
+        var ordered = HairChains.Ordered(chains, bone => bone.Name == "bun" ? -1f : bone.Name == "j_kami_f_l" ? 1f : null);
+        Assertions.Check(Names(ordered[0]) == "bun" && Names(ordered[1]) == "j_kami_f_l", "ordered left to right, unknown last");
     }
 
     static void PhysicsBonesLeftOut()
