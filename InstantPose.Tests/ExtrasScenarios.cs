@@ -344,6 +344,21 @@ internal static class ExtrasScenarios
                          hidden.Any(chain => chain.From?.Name == "j_kami_a" && chain.Bones.Count == 1), "a left-out bone is skipped, its fork hangs from the last shown");
         var ordered = HairChains.Ordered(chains, bone => bone.Name == "bun" ? -1f : bone.Name == "j_kami_f_l" ? 1f : null);
         Assertions.Check(Names(ordered[0]) == "bun" && Names(ordered[1]) == "j_kami_f_l", "ordered left to right, unknown last");
+        Assertions.Check(ordered[2].Bones[0].Name == "j_kami_a" && ordered[3].From?.Name == "strand_1", "a branch keeps its place right of its chain, whatever its key");
+
+        // A modded hair skeleton: Penumbra's handle names the mod's file on disk, so a human's partial 2 is hair by its slot.
+        var humanBody = PartialSkeleton.Build(0, new PartialIdentity(1, 0x100, 4), "chara/human/c1401/skeleton/base/b0001/skl_c1401b0001.sklb",
+            ["n_root", "j_kosi", "j_kubi", "j_kao"], [-1, 0, 1, 2], -1, -1, human: true);
+        var modded = PartialSkeleton.Build(2, new PartialIdentity(3, 0x300, 3), "|1_2_3|G:/Penumbra/Some Hair/files/skl_custom.sklb",
+            ["j_kao", "tail_1", "tail_2"], [-1, 0, 1], 3, 0, human: true);
+        var moddedSkeleton = new Skeleton();
+        moddedSkeleton.Set(humanBody);
+        moddedSkeleton.Set(modded);
+        moddedSkeleton.Link();
+        Assertions.Check(HairChains.Build(moddedSkeleton) is [{ From: null } only] && Names(only) == "tail_1>tail_2", "a human's partial 2 is hair whatever its file is called");
+        var notHuman = PartialSkeleton.Build(2, new PartialIdentity(3, 0x300, 3), "|1_2_3|G:/Penumbra/Some Hair/files/skl_custom.sklb",
+            ["j_kao", "tail_1", "tail_2"], [-1, 0, 1], 3, 0);
+        Assertions.Check(!HairChains.HairPartial(notHuman), "a monster's partial 2 isn't hair by its slot");
     }
 
     static void PhysicsBonesLeftOut()

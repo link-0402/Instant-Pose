@@ -7,7 +7,8 @@ internal sealed record HairChain(Bone? From, IReadOnlyList<Bone> Bones);
 
 /// <summary>
 /// The hair bones of a skeleton as chains, for the posing window's Hair view. Not by name alone, so custom skeletons (Instant Edit's, Magic
-/// Fit's, a hair mod's own bones) show: every shown bone of a hair partial (its skeleton file under <c>/hair/</c>), every shown bone named as
+/// Fit's, a hair mod's own bones) show: every shown bone of a hair partial (a human's partial 2, or a skeleton file under <c>/hair/</c>; a
+/// modded file's name is its disk path, so the slot decides for humans), every shown bone named as
 /// Brio's hair category names them (<c>j_kami_</c>, <c>j_ex_h</c>, <c>j_ex_met_va</c>, in any partial), and every shown bone under one of those.
 /// A chain follows a bone's hair children down while there is one; at a fork the child with the longest run below carries the chain on and each
 /// other starts a chain of its own. Pure; the offline tests compile this file.
@@ -20,13 +21,16 @@ internal static class HairChains
     /// <summary>Whether a skeleton file is a hair skeleton (<c>chara/human/c1401/skeleton/hair/h0001/...</c>).</summary>
     public static bool HairFile(string? fileName) => fileName?.Contains("/hair/", StringComparison.OrdinalIgnoreCase) == true;
 
+    /// <summary>Whether <paramref name="partial"/> is a hair skeleton: a human's partial 2 (body, face, hair, met, top), or a hair file.</summary>
+    public static bool HairPartial(PartialSkeleton? partial) => partial != null && (partial.Human && partial.Index == 2 || HairFile(partial.FileName));
+
     /// <summary>Whether <paramref name="bone"/> is a hair bone of <paramref name="model"/> by the rules above.</summary>
     public static bool IsHair(Skeleton model, Bone bone)
     {
         if (bone.IsHidden)
             return false;
         for (Bone? at = bone; at != null; at = BoneTree.VisibleParent(at))
-            if (HairFile(model.Partial(at.PartialIndex)?.FileName) || Prefixes.Any(prefix => at.Name.StartsWith(prefix, StringComparison.Ordinal)))
+            if (HairPartial(model.Partial(at.PartialIndex)) || Prefixes.Any(prefix => at.Name.StartsWith(prefix, StringComparison.Ordinal)))
                 return true;
         return false;
     }
@@ -51,9 +55,20 @@ internal static class HairChains
         return chains;
     }
 
-    /// <summary>The chains in <paramref name="chains"/> ordered by <paramref name="key"/> of each chain's first bone (left to right on the screen), unknown keys last.</summary>
-    public static List<HairChain> Ordered(IEnumerable<HairChain> chains, Func<Bone, float?> key) =>
-        [.. chains.OrderBy(chain => chain.Bones.Count > 0 && key(chain.Bones[0]) is { } value ? value : float.MaxValue)];
+    /// <summary>
+    /// The chains from <see cref="Build"/> as columns: each chain that starts the hair with the chains branching from it right after it (as
+    /// built), these groups ordered by <paramref name="key"/> of their first bone (left to right on the screen), unknown keys last.
+    /// </summary>
+    public static List<HairChain> Ordered(IReadOnlyList<HairChain> chains, Func<Bone, float?> key)
+    {
+        var groups = new List<List<HairChain>>();
+        foreach (var chain in chains)
+            if (chain.From == null || groups.Count == 0)
+                groups.Add([chain]);
+            else
+                groups[^1].Add(chain);
+        return [.. groups.OrderBy(group => key(group[0].Bones[0]) ?? float.MaxValue).SelectMany(group => group)];
+    }
 
     private static void Walk(Bone start, Bone? from, HashSet<Bone> hair, Dictionary<Bone, int> below, List<HairChain> chains, Func<Bone, bool>? shows)
     {

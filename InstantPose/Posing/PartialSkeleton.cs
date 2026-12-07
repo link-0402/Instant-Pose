@@ -50,6 +50,9 @@ internal sealed class PartialSkeleton
     /// <summary>This partial's bone that hangs from <see cref="ConnectedParentBoneIndex"/>.</summary>
     public short ConnectedBoneIndex { get; }
 
+    /// <summary>Whether the draw object is a human's (body, face, hair, met, top by index).</summary>
+    public bool Human { get; private init; }
+
     /// <summary>Whether the last frame had a readable pose for this partial.</summary>
     public bool PosePresent { get; set; }
 
@@ -87,7 +90,7 @@ internal sealed class PartialSkeleton
             bone.Parent.Children.Add(bone);
         }
         var description = SkeletonDescription.Describe(fileName, names, parents, reference);
-        return new PartialSkeleton(index, identity, fileName, bones, connectedParentBoneIndex, connectedBoneIndex, description) { PosePresent = count > 0 };
+        return new PartialSkeleton(index, identity, fileName, bones, connectedParentBoneIndex, connectedBoneIndex, description) { PosePresent = count > 0, Human = human };
     }
 
     /// <summary>

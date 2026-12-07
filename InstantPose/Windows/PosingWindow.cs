@@ -91,6 +91,9 @@ internal sealed class PosingWindow : ToolWindow
     private readonly List<MapSpot> mapSpots = [];
     private readonly List<string> mapSections = [];
     private Bone? mapMenuBone;
+    // The Hair page's column order, by each chain's first bone, and the skeleton it was taken on.
+    private readonly Dictionary<Bone, float?> hairOrder = [];
+    private Skeleton? hairOrderModel;
 
     // The hand menu's choices: the hand (left, right, both), the shape, and Curl and Spread in percent.
     private int handSide = 2;
@@ -1127,8 +1130,9 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The map's Hair page: the hair's bones (<see cref="HairChains"/>: any skeleton's, custom bones included) as chains of dots, one column
-    /// each from the top down. The columns run across the head as the strands hang, in a mirror as the body map shows the body (the actor's
-    /// left on the left); a branch starts a row under the bone it forks from, with a line from it. Lines are lit below the primary bone. The
+    /// each from the top down. The columns run across the head as the strands hung when the page first showed them, in a mirror as the body
+    /// map shows the body (the actor's left on the left); a branch sits right of its chain and starts a row under the bone it forks from, with
+    /// a line from it. Lines are lit below the primary bone. The
     /// dots look and answer as on the map; the page scrolls when the hair has more chains or bones than fit.
     /// </summary>
     private void DrawHair(PoseEditor editor, ActorPose actor)
@@ -1159,11 +1163,22 @@ internal sealed class PosingWindow : ToolWindow
                 rowOf[chain.Bones[i]] = top + i;
             rows = Math.Max(rows, top + chain.Bones.Count);
         }
-        var live = editor.Live();
-        float? Across(Bone bone) => live != null && live.TryGet(bone, out var transform) ? transform.Position.X : null;
-        // The actor's left side is where its left upper arm is; on the left of the page, as in a mirror.
-        var leftward = model.FirstVisible("j_ude_a_l") is { } arm && Across(arm) is < 0f ? 1 : -1;
-        var columns = HairChains.Ordered(chains, bone => Across(bone) * leftward);
+        // Where each chain starts across the head is taken once per hair (again when a chain is new), so posing a strand never moves the
+        // columns under the mouse. The actor's left side is where its left upper arm is; on the left of the page, as in a mirror.
+        if (hairOrderModel != model || chains.Any(chain => !hairOrder.ContainsKey(chain.Bones[0])))
+        {
+            hairOrder.Clear();
+            hairOrderModel = null;
+            if (editor.Live() is { } live)
+            {
+                float? Across(Bone bone) => live.TryGet(bone, out var transform) ? transform.Position.X : null;
+                var leftward = model.FirstVisible("j_ude_a_l") is { } arm && Across(arm) is < 0f ? 1 : -1;
+                foreach (var chain in chains)
+                    hairOrder[chain.Bones[0]] = Across(chain.Bones[0]) * leftward;
+                hairOrderModel = model;
+            }
+        }
+        var columns = HairChains.Ordered(chains, bone => hairOrder.GetValueOrDefault(bone));
 
         if (!ImGui.BeginChild("hair-chains", Vector2.Zero, false, ImGuiWindowFlags.HorizontalScrollbar))
         {
