@@ -13,12 +13,20 @@ public enum HotkeyAction
 
     /// <summary>Redo's second key: today's Ctrl+Y next to Ctrl+Shift+Z.</summary>
     RedoAlternate,
+
+    /// <summary>Retired: the gizmo only moves since the ball/gizmo split (<see cref="Hotkeys.Retired"/>); kept so saved tables still load.</summary>
     GizmoTranslate,
+
+    /// <summary>Retired (<see cref="Hotkeys.Retired"/>).</summary>
     GizmoRotate,
+
+    /// <summary>Retired (<see cref="Hotkeys.Retired"/>).</summary>
     GizmoScale,
+
+    /// <summary>Retired (<see cref="Hotkeys.Retired"/>).</summary>
     GizmoUniversal,
 
-    /// <summary>Bone axes and character axes, in turn.</summary>
+    /// <summary>The gizmo's bone axes and actor axes, in turn.</summary>
     ToggleAxes,
     ToggleOverlay,
     ToggleIk,
@@ -56,6 +64,9 @@ public enum HotkeyAction
 
     /// <summary>Stops the cutscene playing (Brio's <c>Interface_StopCutscene</c>, Shift+B).</summary>
     CutsceneStop,
+
+    /// <summary>The rotation ball's bone axes and actor axes, in turn (listed after <see cref="ToggleAxes"/>).</summary>
+    ToggleBallAxes,
 }
 
 /// <summary>
@@ -95,7 +106,18 @@ internal static class Hotkeys
     public const int W = 0x57, A = 0x41, S = 0x53, D = 0x44, Q = 0x51, E = 0x45, Space = 0x20;
     public const int ShiftKey = 0x10, ControlKey = 0x11, AltKey = 0x12;
 
-    public static readonly HotkeyAction[] Order = Enum.GetValues<HotkeyAction>();
+    /// <summary>
+    /// The gizmo operation keys, retired when the gizmo became move only and the ball the one way to turn: never listed, polled or run. Kept
+    /// in the enum so a saved table that names them still loads.
+    /// </summary>
+    public static readonly HotkeyAction[] Retired = [HotkeyAction.GizmoTranslate, HotkeyAction.GizmoRotate, HotkeyAction.GizmoScale, HotkeyAction.GizmoUniversal];
+
+    /// <summary>Every live action in the order the settings list them: the enum's, with the ball's axes key after the gizmo's.</summary>
+    public static readonly HotkeyAction[] Order =
+    [
+        .. Enum.GetValues<HotkeyAction>().Where(action => !Retired.Contains(action) && action != HotkeyAction.ToggleBallAxes)
+            .SelectMany(action => action == HotkeyAction.ToggleAxes ? [action, HotkeyAction.ToggleBallAxes] : new[] { action }),
+    ];
 
     /// <summary>The actions a key press in the posing window runs, in <see cref="Order"/>.</summary>
     public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action) && !IsCutscene(action))];
@@ -268,11 +290,8 @@ internal static class Hotkeys
         HotkeyAction.Undo => "Undo",
         HotkeyAction.Redo => "Redo",
         HotkeyAction.RedoAlternate => "Redo (second key)",
-        HotkeyAction.GizmoTranslate => "Gizmo: move",
-        HotkeyAction.GizmoRotate => "Gizmo: rotate",
-        HotkeyAction.GizmoScale => "Gizmo: scale",
-        HotkeyAction.GizmoUniversal => "Gizmo: move and rotate",
         HotkeyAction.ToggleAxes => "Switch gizmo axes",
+        HotkeyAction.ToggleBallAxes => "Switch ball axes",
         HotkeyAction.ToggleOverlay => "Bone overlay",
         HotkeyAction.ToggleIk => "Toggle IK",
         HotkeyAction.CycleMirrorMode => "Mirror mode",

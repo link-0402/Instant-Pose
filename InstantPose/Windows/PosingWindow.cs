@@ -31,9 +31,9 @@ internal readonly record struct MapSpot(Bone Bone, string Section, Vector2 At, b
 internal sealed class PosingWindow : ToolWindow
 {
     private const string ReferencesPopup = "reference-images";
-    private static readonly string[] OperationNames = ["Move", "Rotate", "Scale", "Move + rotate"];
     private static readonly string[] AxesNames = ["Bone axes", "Actor axes"];
-    private static readonly string[] AxesTips = ["The ball and gizmo use the bone's own axes.", "The ball and gizmo use the actor's axes."];
+    private static readonly string[] AxesTips = ["The gizmo moves along the bone's own axes.", "The gizmo moves along the actor's axes."];
+    private static readonly string[] BallAxesTips = ["The ball turns around the bone's own axes.", "The ball turns around the actor's axes."];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
     private static readonly string[] OverlayTips = ["Hide the dots and the gizmo.", "Show the gizmo and the selected bones' dots.", "Show the gizmo and every bone's dot."];
     // The left pane's one strip: the map's body and face, then the bone list.
@@ -478,7 +478,7 @@ internal sealed class PosingWindow : ToolWindow
         var available = ImGui.GetContentRegionAvail();
         var style = ImGui.GetStyle();
         var gizmoRow = style.ScrollbarSize;
-        foreach (var name in OperationNames)
+        foreach (var name in AxesNames)
             gizmoRow += ImGui.CalcTextSize(name).X + style.FramePadding.X * 2;
         var panelWidth = MathF.Max(Math.Clamp(available.X * .42f, 280 * scale, 360 * scale), gizmoRow);
         var listWidth = MathF.Max(160 * scale, available.X - panelWidth - style.ItemSpacing.X);
@@ -1232,16 +1232,15 @@ internal sealed class PosingWindow : ToolWindow
     // ---- Bone editor ----
 
     /// <summary>
-    /// The bone editor: the gizmo's operation, axes, IK and Pivot always; with a bone selected, its name, lock and mirror mode, then the
-    /// rotation ball (sized so the fields under it stay in view) and the value fields.
+    /// The bone editor, split as Instant Edit's: the on-actor gizmo moves (its axes, IK and Pivot always shown), the rotation ball here turns.
+    /// With a bone selected, its name, lock and mirror mode, then the ball with its own axes (sized so the fields under it stay in view) and
+    /// the value fields, where scale is set.
     /// </summary>
     private void DrawEditor(PoseEditor editor)
     {
         ballHovered = false;
-        Ui.SectionHeader("Gizmo");
-        var operation = (int)editor.Operation;
-        if (Ui.TabStrip("operation", OperationNames, ref operation))
-            editor.Operation = (GizmoOperation)operation;
+        Ui.SectionHeader("Move gizmo");
+        Ui.Tooltip("The gizmo on the actor moves the bone. With IK, a hand, foot, hips or head pulls the body along. Rotate with the ball below.");
         var axesStart = ImGui.GetCursorScreenPos();
         var axes = (int)editor.Axes;
         if (Ui.TabStrip("axes", AxesNames, ref axes))
@@ -1271,6 +1270,12 @@ internal sealed class PosingWindow : ToolWindow
             Ui.Hint("Can't read this bone right now.");
             return;
         }
+        Ui.Label("Rotate", "Drag a ring of the ball to rotate the bone.");
+        var ballAxesStart = ImGui.GetCursorScreenPos();
+        var ballAxes = (int)editor.BallAxes;
+        if (Ui.TabStrip("ball-axes", AxesNames, ref ballAxes))
+            editor.BallAxes = (GizmoAxes)ballAxes;
+        SegmentTips(ballAxesStart, AxesNames, BallAxesTips);
         using (Ui.Disabled(locked))
             DrawBall(editor, transform);
         ImGui.Spacing();

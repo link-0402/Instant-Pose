@@ -14,7 +14,10 @@ public enum BoneOverlayMode : byte
     All,
 }
 
-/// <summary>What the gizmo on the primary bone does (Brio's <c>PosingOperation</c>).</summary>
+/// <summary>
+/// What a gizmo drag does (Brio's <c>PosingOperation</c>). The on-actor bone gizmo only moves (the rotation ball turns); the others remain for
+/// the snap steps, the light gizmo and the Bridge's turn drags.
+/// </summary>
 public enum GizmoOperation : byte
 {
     Translate,
@@ -25,7 +28,7 @@ public enum GizmoOperation : byte
     Universal,
 }
 
-/// <summary>Whose axes the gizmo and the rotation ball use.</summary>
+/// <summary>Whose axes the gizmo or the rotation ball use (each has its own setting).</summary>
 public enum GizmoAxes : byte
 {
     /// <summary>The primary bone's own (ImGuizmo's local mode).</summary>

@@ -14,11 +14,11 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Which bones show on the GPose character.</summary>
     public BoneOverlayMode OverlayMode { get; set; } = BoneOverlayMode.All;
 
-    /// <summary>What the gizmo does; Brio's default is turning.</summary>
-    public GizmoOperation GizmoOperation { get; set; } = GizmoOperation.Rotate;
-
-    /// <summary>Whose axes the gizmo and the rotation ball use; Brio's default is the bone's own.</summary>
+    /// <summary>Whose axes the on-actor move gizmo uses; the bone's own by default.</summary>
     public GizmoAxes GizmoAxes { get; set; } = GizmoAxes.Bone;
+
+    /// <summary>Whose axes the rotation ball turns about, apart from the gizmo's; the bone's own by default.</summary>
+    public GizmoAxes BallAxes { get; set; } = GizmoAxes.Bone;
 
     /// <summary>Whether ImGuizmo may flip an axis toward the camera (Brio's <c>AllowGizmoAxisFlip</c>, on by default).</summary>
     public bool AllowAxisFlip { get; set; } = true;

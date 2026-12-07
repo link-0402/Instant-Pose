@@ -118,10 +118,12 @@ internal sealed partial class BridgeTools
                 editor.OverlayMode = Parse<BoneOverlayMode>(String(arguments, "mode") ?? throw new ArgumentException("Give the mode."));
                 return $"Overlay {editor.OverlayMode}.";
             case "gizmo":
-                if (String(arguments, "operation") is { } operation)
-                    editor.Operation = Parse<GizmoOperation>(operation);
+                if (String(arguments, "operation") is not null)
+                    throw new ArgumentException("The gizmo only moves now; turn with the ball (ik_drag's turn still drags a turn).");
                 if (String(arguments, "axes") is { } axes)
                     editor.Axes = Parse<GizmoAxes>(axes);
+                if (String(arguments, "ball_axes") is { } ballAxes)
+                    editor.BallAxes = Parse<GizmoAxes>(ballAxes);
                 if (arguments["axis_flip"] is JsonValue)
                     editor.AllowAxisFlip = Bool(arguments, "axis_flip");
                 if (arguments["hold_snap"] is JsonValue)
@@ -462,8 +464,8 @@ internal sealed partial class BridgeTools
             },
             ["gizmo"] = new JsonObject
             {
-                ["operation"] = editor.Operation.ToString(),
                 ["axes"] = editor.Axes.ToString(),
+                ["ballAxes"] = editor.BallAxes.ToString(),
                 ["axisFlip"] = editor.AllowAxisFlip,
                 ["holdSnap"] = editor.AllowHoldSnap,
                 ["raySnap"] = editor.AllowRaySnap,
@@ -536,7 +538,8 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// ik_drag: one gizmo drag through the handlers ImGuizmo's drag calls (begin, steps, end), the gizmo matrix moved by move (model
-    /// space) or turned by turn (degrees, turn_space) over steps equal steps. IK runs as the IK box and the gizmo operation have it.
+    /// space) or turned by turn (degrees, turn_space) over steps equal steps. IK runs as the IK box has it. A move is the on-actor gizmo's
+    /// drag; a turn is a rotate drag only the Bridge makes (the window turns with the ball), kept for the IK turn checks.
     /// </summary>
     private string? IkDragAction(JsonObject arguments)
     {
@@ -546,10 +549,7 @@ internal sealed partial class BridgeTools
         var moving = arguments["move"] is JsonArray;
         if (turning == moving)
             throw new ArgumentException("Give move or turn.");
-        var operation = editor.Operation;
-        if (moving && operation is not (GizmoOperation.Translate or GizmoOperation.Universal) ||
-            turning && operation is not (GizmoOperation.Rotate or GizmoOperation.Universal))
-            throw new ArgumentException($"The gizmo's operation is {operation}; set it with the gizmo action first.");
+        var operation = moving ? GizmoOperation.Translate : GizmoOperation.Rotate;
         var start = editor.GizmoMatrix() ?? throw new ArgumentException("No primary bone, or it can't be read this frame.");
         if (!Matrix4x4.Decompose(start, out var scale, out var rotation, out var position))
             throw new ArgumentException("The gizmo's matrix can't be taken apart.");
@@ -559,7 +559,7 @@ internal sealed partial class BridgeTools
         if (space is not ("bone" or "model"))
             throw new ArgumentException($"Unknown turn_space '{space}'.");
         var steps = Math.Max(1, Int(arguments, "steps") ?? 1);
-        if (!editor.GizmoBegin(start, DragSource.Tool))
+        if (!editor.GizmoBegin(start, DragSource.Tool, operation))
             throw new ArgumentException(Refusal("The drag didn't begin: a gesture is under way or the pose isn't copied yet."));
         for (var i = 1; i <= steps; i++)
         {

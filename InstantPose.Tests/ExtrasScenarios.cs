@@ -12,6 +12,7 @@ internal static class ExtrasScenarios
     {
         Scenarios.Run(HotkeyModifiersMatchExactly);
         Scenarios.Run(HotkeyConflictsFound);
+        Scenarios.Run(RetiredGizmoKeysLeaveTheList);
         Scenarios.Run(DotOffsetMovesDotAndGizmo);
         Scenarios.Run(DotOffsetDragSubtracts);
         Scenarios.Run(ModelTransformKeepsFirstOriginal);
@@ -134,6 +135,19 @@ internal static class ExtrasScenarios
         Assertions.Check(Hotkeys.Keys(Hotkeys.Defaults).Length == Hotkeys.Keys(Hotkeys.Defaults).Distinct().Count() &&
                          Hotkeys.Keys(Hotkeys.Defaults).Contains(Hotkeys.Z), "every bound key is polled once");
         Assertions.Check(Hotkeys.Describe(new HotkeyBinding(Hotkeys.Z, true, true), key => ((char)key).ToString()) == "Ctrl+Shift+Z", "a binding reads Ctrl+Shift+Z");
+    }
+
+    static void RetiredGizmoKeysLeaveTheList()
+    {
+        Assertions.Check(Hotkeys.Retired.All(action => !Hotkeys.Order.Contains(action) && !Hotkeys.Pressing.Contains(action)),
+            "the gizmo operation keys are neither listed nor polled");
+        var table = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [HotkeyAction.GizmoRotate] = new(Hotkeys.Z, Ctrl: true, Alt: true) };
+        Assertions.Check(Hotkeys.Match(table, Hotkeys.Z, true, false, true) == null && Hotkeys.Conflicts(table).Count == 0,
+            "a saved binding on a retired key never fires");
+        var gizmo = Array.IndexOf(Hotkeys.Order, HotkeyAction.ToggleAxes);
+        Assertions.Check(gizmo >= 0 && Hotkeys.Order[gizmo + 1] == HotkeyAction.ToggleBallAxes && Hotkeys.Order.Count(a => a == HotkeyAction.ToggleBallAxes) == 1,
+            "the ball's axes key is listed once, right after the gizmo's");
+        Assertions.Check(Hotkeys.Order.Length == Enum.GetValues<HotkeyAction>().Length - Hotkeys.Retired.Length, "every other action is listed");
     }
 
     static void HotkeyConflictsFound()

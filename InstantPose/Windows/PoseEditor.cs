@@ -59,6 +59,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     // A gizmo drag: the matrix when it began and the matrix it is at, fed back to ImGuizmo (Brio's _trackingTransform).
     private Matrix4x4 dragStart;
     private Matrix4x4 dragAt;
+    private GizmoOperation dragOperation;
 
     // A ball drag: its turn so far about the ball's frame, and the bone's turn when it began.
     private Quaternion ballTotal = Quaternion.Identity;
@@ -162,16 +163,18 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         set => Set(config.OverlayMode != value, () => config.OverlayMode = value);
     }
 
-    public GizmoOperation Operation
-    {
-        get => config.GizmoOperation;
-        set => Set(config.GizmoOperation != value, () => config.GizmoOperation = value);
-    }
-
+    /// <summary>Whose axes the on-actor move gizmo uses.</summary>
     public GizmoAxes Axes
     {
         get => config.GizmoAxes;
         set => Set(config.GizmoAxes != value, () => config.GizmoAxes = value);
+    }
+
+    /// <summary>Whose axes the rotation ball turns about, apart from the gizmo's.</summary>
+    public GizmoAxes BallAxes
+    {
+        get => config.BallAxes;
+        set => Set(config.BallAxes != value, () => config.BallAxes = value);
     }
 
     public bool AllowAxisFlip
@@ -1024,29 +1027,30 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     // ---- Gizmo ----
 
     /// <summary>
-    /// A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space). With IK a move drags the bone where it can
-    /// and a turn solves the joints; a scale never uses IK.
+    /// A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space). The on-actor gizmo only moves
+    /// (<paramref name="operation"/> Translate, the default): with IK it drags the bone where it can, else it moves the bone alone. The other
+    /// operations are the Bridge's (a turn solves the joints with IK; a scale never uses it).
     /// </summary>
-    public bool GizmoBegin(Matrix4x4 start, DragSource source)
+    public bool GizmoBegin(Matrix4x4 start, DragSource source, GizmoOperation operation = GizmoOperation.Translate)
     {
         var ik = Choice;
-        var operation = Operation;
         if (Drag != null || !Start("Gizmo", ik.Drags && operation is GizmoOperation.Translate or GizmoOperation.Universal,
                 ik.Ik && operation is GizmoOperation.Rotate or GizmoOperation.Universal))
             return false;
         dragStart = start;
         dragAt = start;
+        dragOperation = operation;
         Drag = source;
         return true;
     }
 
-    /// <summary>The gizmo is at <paramref name="now"/>: the change since the drag began, as the operation makes it.</summary>
+    /// <summary>The gizmo is at <paramref name="now"/>: the change since the drag began, as the drag's operation makes it.</summary>
     public bool GizmoStep(Matrix4x4 now)
     {
         if (Drag == null)
             return false;
         dragAt = now;
-        var operation = Operation;
+        var operation = dragOperation;
         var change = PoseChange.Between(dragStart, now).Keep(
             operation is GizmoOperation.Rotate or GizmoOperation.Universal,
             operation is GizmoOperation.Translate or GizmoOperation.Universal,
@@ -1063,7 +1067,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     // ---- Rotation ball ----
 
     /// <summary>The ball's frame in model space: the character's axes, or the primary bone's as the game shows it.</summary>
-    public Quaternion BallFrame(MotionTransform primary) => Axes == GizmoAxes.Character ? Quaternion.Identity : primary.Rotation;
+    public Quaternion BallFrame(MotionTransform primary) => BallAxes == GizmoAxes.Character ? Quaternion.Identity : primary.Rotation;
 
     public bool BallBegin()
     {
@@ -1071,7 +1075,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return false;
         ballTotal = Quaternion.Identity;
         ballBone = primary.Rotation;
-        ballCharacter = Axes == GizmoAxes.Character;
+        ballCharacter = BallAxes == GizmoAxes.Character;
         BallDragging = true;
         return true;
     }
@@ -1490,19 +1494,13 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             case HotkeyAction.GizmoRotate:
             case HotkeyAction.GizmoScale:
             case HotkeyAction.GizmoUniversal:
-                if (Drag != null)
-                    return "A drag is under way.";
-                Operation = action switch
-                {
-                    HotkeyAction.GizmoTranslate => GizmoOperation.Translate,
-                    HotkeyAction.GizmoScale => GizmoOperation.Scale,
-                    HotkeyAction.GizmoUniversal => GizmoOperation.Universal,
-                    _ => GizmoOperation.Rotate,
-                };
-                return $"Gizmo {Operation}.";
+                return "The gizmo only moves now. Rotate with the ball.";
             case HotkeyAction.ToggleAxes:
                 Axes = Axes == GizmoAxes.Bone ? GizmoAxes.Character : GizmoAxes.Bone;
-                return Axes == GizmoAxes.Character ? "Actor axes." : "Bone axes.";
+                return Axes == GizmoAxes.Character ? "Gizmo: actor axes." : "Gizmo: bone axes.";
+            case HotkeyAction.ToggleBallAxes:
+                BallAxes = BallAxes == GizmoAxes.Bone ? GizmoAxes.Character : GizmoAxes.Bone;
+                return BallAxes == GizmoAxes.Character ? "Ball: actor axes." : "Ball: bone axes.";
             case HotkeyAction.ToggleOverlay:
                 if (OverlayMode != BoneOverlayMode.Off)
                 {
