@@ -5,7 +5,7 @@ namespace InstantPose.Testing;
 
 /// <summary>
 /// The reference images tool (P7.10): the open images and their views, an image opened (waiting for its load), its zoom, opacity, turn and lock
-/// set, and images closed, through the same <see cref="ReferenceImages"/> the World tab's section uses. Session only: nothing touches the
+/// set, and images closed, through the same <see cref="ReferenceImages"/> the Reference images button uses. Session only: nothing touches the
 /// configuration.
 /// </summary>
 internal sealed partial class BridgeTools

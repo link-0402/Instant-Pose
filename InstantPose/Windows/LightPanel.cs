@@ -19,18 +19,18 @@ namespace InstantPose.Windows;
 /// <c>sqrt(colour / 6)</c>), only the fields the shape uses (<see cref="LightDefaults.Shown"/>). Since U4 it reads top to bottom: the light's
 /// own fields and its texture, then the place and turn (degrees) with Move to camera (Brio's <c>LightLifetimeCapability.MoveToCamera</c>) and
 /// the bone link, then Shadows and Advanced (the flags no editor shows, effect unmeasured) folded. Every value is the game's, read each frame;
-/// a change writes that one field through <see cref="LightList"/>, once per frame it changes, as the World tab's sections do. Each row's reset
+/// a change writes that one field through <see cref="LightList"/>, once per frame it changes, as the World editor's sections do. Each row's reset
 /// puts the field back to a new light's value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the
 /// camera lights go back as found.
 /// Import world light (P6.6a, Ktisis's copy and hide, <c>Scene/Modules/Lights/LightModule.cs</c> <c>AddFromOverworld</c>, GPL-3.0, here from a
 /// list rather than its overlay markers): the zone's lights as a walk found them, on the button only, nearest the camera first, at most
 /// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes; each
 /// row's eye turns that world light off without a copy, and back on (<see cref="LightList.SetWorldOn"/>).
-/// The overlay (P6.6b, <see cref="PosingOverlay"/>) shows the lights while this tab does: a click on a light's shape picks it here, a click on a
+/// The overlay (P6.6b, <see cref="PosingOverlay"/>) shows the lights while a light is picked: a click on a light's shape picks it here, a click on a
 /// world light's marker imports it as the Import button does, and its gizmo writes the place and turn as the Place fields do.
 /// Presets (P6.7, <see cref="LightPresetActions"/>): the picked light saved by name into <c>LightPresets.json</c>, its place relative to the
 /// GPose target (else your GPose character), and loaded as a new light at the same place relative to the anchor now; rename and delete.
-/// A light made can be attached to the Pose tab's actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it. A spot or flat light
+/// A light made can be attached to the posed actor's selected bone (P9.5, <see cref="BoneLinkRow"/>) and follows it. A spot or flat light
 /// made takes a texture from Ktisis's list (P9.7, <see cref="GoboPicker"/>), shown loading or failed as the game reports it.
 /// </summary>
 internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape, ShortcutKeys keys)
@@ -135,7 +135,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     }
 
     /// <summary>
-    /// The presets (P6.7), as the Camera tab's: a name and Save (the picked light, every value, its place relative to the GPose target, else your
+    /// The presets (P6.7), as the camera editor's: a name and Save (the picked light, every value, its place relative to the GPose target, else your
     /// GPose character; replacing a preset of that name), then a row per preset with Load (a new light at the same place relative to the
     /// anchor now, picked), Rename and Delete (confirmed). The file's problem, and a test's unsaved changes, show above.
     /// </summary>
@@ -338,7 +338,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         Ui.SectionHeader("Light", $"{ShapeName(shape)}{(view?.Hidden == true ? ", off" : now.Visible ? string.Empty : ", not shown")}");
         if (camera != null)
         {
-            if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all##camera-light-reset", "Reset every value changed here to GPose's.", enabled: touched != LightFields.None))
+            if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all##camera-light-reset", "Reset every value changed here to GPose's.", enabled: touched != LightFields.None))
                 problem = lights.RestoreCamera(camera.Index, LightFields.All);
             Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu; changes reset when you leave GPose.");
         }
@@ -421,7 +421,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         // One reset for every flag: the shadow and advanced ones share the field.
         Flags(lights, LightFlagsShown);
         ImGui.SameLine();
-        if (Ui.IconButton("reset-flags", FontAwesomeIcon.Undo, ResetHelp("every switch, including Shadows and Advanced,"), CanReset(LightFields.LightFlags)))
+        if (Ui.IconButton("reset-flags", FontAwesomeIcon.UndoAlt, ResetHelp("every switch, including Shadows and Advanced,"), CanReset(LightFields.LightFlags)))
             Reset(lights, LightFields.LightFlags);
     }
 
@@ -456,7 +456,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                 Ui.Hint(name);
                 break;
             default:
-                Ui.Hint($"{name} (state {read.State}).");
+                Ui.Hint($"{name}: texture unavailable.");
                 break;
         }
     }
@@ -529,7 +529,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X));
         var value = widget();
         ImGui.SameLine();
-        if (Ui.IconButton($"reset-{field}", FontAwesomeIcon.Undo, ResetHelp(), CanReset(field)))
+        if (Ui.IconButton($"reset-{field}", FontAwesomeIcon.UndoAlt, ResetHelp(), CanReset(field)))
             Reset(lights, field);
         return value;
     }
@@ -554,7 +554,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private void Reset(LightList lights, LightFields field) =>
         problem = editing.Id is { } id ? lights.Reset(id, field) : lights.RestoreCamera(editing.Camera!.Value, field);
 
-    /// <summary>The overlay gizmo's place and turn written to the light, as the Place fields write them; a refusal shows as the tab's problem.</summary>
+    /// <summary>The overlay gizmo's place and turn written to the light, as the Place fields write them; a refusal shows as the editor's problem.</summary>
     internal void WritePlace(LightList lights, Pick pick, LightValues values, LightFields fields) =>
         problem = pick.Id is { } id ? lights.Set(id, values, fields) : lights.SetCamera(pick.Camera!.Value, values, fields);
 

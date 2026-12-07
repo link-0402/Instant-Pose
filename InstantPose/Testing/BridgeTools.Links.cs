@@ -7,13 +7,13 @@ namespace InstantPose.Testing;
 
 /// <summary>
 /// The lights and props tools' attach and detach (P9.5): a light or prop attached to an actor's bone through the same <see cref="BoneLinkList"/>
-/// the tabs use, and each light's and prop's link in their replies.
+/// the editors use, and each light's and prop's link in their replies.
 /// </summary>
 internal sealed partial class BridgeTools
 {
     /// <summary>
-    /// attach (<paramref name="attach"/>) or detach: index (an actor's object index) and bone (a body bone's name) when given, else the Pose tab's
-    /// actor and primary bone, as the tab's button. The message; refused with why. Framework thread.
+    /// attach (<paramref name="attach"/>) or detach: index (an actor's object index) and bone (a body bone's name) when given, else the posed
+    /// actor and primary bone, as the editor's button. The message; refused with why. Framework thread.
     /// </summary>
     private string BoneLinkChange(JsonObject arguments, BoneLinkTarget target, bool attach)
     {
@@ -30,10 +30,10 @@ internal sealed partial class BridgeTools
         {
             var pose = index is { } wanted
                 ? session.Tracker.Find(wanted) ?? throw new ArgumentException($"Object {wanted} isn't a tracked actor.")
-                : editor.Actor ?? throw new ArgumentException("Give index, or pick an actor in the Pose tab.");
+                : editor.Actor ?? throw new ArgumentException("Give index, or pick an actor in the Scene window.");
             actor = new ActorId(pose.ObjectIndex, pose.Address);
             var picked = editor.Actor?.ObjectIndex == pose.ObjectIndex && editor.Slot == SkeletonSlot.Body ? editor.Selection.Primary : null;
-            bone = named ?? picked ?? throw new ArgumentException("Give bone, or pick one of the actor's body bones in the Pose tab.");
+            bone = named ?? picked ?? throw new ArgumentException("Give bone, or select one of the actor's body bones in the pose editor.");
         }
         Refuse(links.Attach(target, actor, bone));
         return $"Attached {target} to {bone} of object {actor.ObjectIndex}.";

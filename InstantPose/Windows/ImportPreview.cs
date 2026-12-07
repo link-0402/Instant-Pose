@@ -15,7 +15,7 @@ namespace InstantPose.Windows;
 /// props the import takes, left open: an option change sends the targets again (and begins the group again when the slots it takes
 /// changed), Apply ends it as one undo step, Cancel puts the actor back. The file's actor transform, when taken, is set on the actor while
 /// the group is open, so the group's undo step and every cancel hold it too (<see cref="PoseGestures"/>). It is cancelled on every path that could strand it, checked
-/// once a tick in <see cref="Tick"/>: the panel not drawn (window closed, tab switched, panel shut), another actor or slot picked, GPose
+/// once a tick in <see cref="Tick"/>: the panel not drawn (window closed, another pick shown, panel shut), another actor or slot picked, GPose
 /// ended, the actor gone, a body partial rebuilt; a weapon or prop drawn, put away or rebuilt begins it again, one no longer copied is left
 /// out (<see cref="SlotsChanged"/>); another tool beginning cancels it in <see cref="PoseGestures.Yield"/>; a new source and the
 /// plugin's unloading cancel it here. The panel also keeps the actor's stash (its edits, given back as one undo step), the importer presets,
@@ -828,7 +828,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (modelStart is not { } start)
         {
             session.Gestures.RestoreGroupModel();
-            ModelProblem = "Couldn't read the actor's position, so it isn't moved.";
+            ModelProblem = "Couldn't read the actor's position.";
             return;
         }
         // A difference of none (within Brio's tolerance) sets nothing: no override, no undo step.

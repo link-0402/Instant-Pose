@@ -144,7 +144,7 @@ internal static class SceneRecords
         if (actor.You && (actor.Companion != null || actor.Links != null))
             return "Your character has a companion or plugin links, which only spawned actors keep.";
         if (actor.Companion is { } companion && (companion.Kind is not (CompanionKind.Companion or CompanionKind.Mount or CompanionKind.Ornament) || companion.Id == 0))
-            return "Its companion isn't a minion, mount or ornament with an id.";
+            return "Its companion isn't a minion, mount or ornament with an ID.";
         if (actor.Expressions is { } expressions && ExpressionWeights.Problem(expressions) is { } weights)
             return weights;
         return actor.Links is { } links ? LinksProblem(links) : null;
@@ -191,7 +191,7 @@ internal static class SceneRecords
     {
         foreach (var (link, what) in new[] { (links.Collection, "collection"), (links.Design, "design"), (links.Profile, "profile") })
             if (link != null && (link.Id == Guid.Empty || string.IsNullOrWhiteSpace(link.Name) || link.Name.Length > MaxText))
-                return $"Its {what} has no id, no name or a name longer than {MaxText} characters.";
+                return $"Its {what} has no ID, no name or a name longer than {MaxText} characters.";
         if (links.Glamourer != null && !IsBase64(links.Glamourer))
             return "Its Glamourer state is damaged.";
         if (links.Mcdf is not { } mcdf)

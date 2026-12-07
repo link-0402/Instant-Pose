@@ -8,7 +8,7 @@ namespace InstantPose.Windows;
 internal readonly record struct CameraAnchorSpot(CameraAnchor Anchor, ActorId? Actor, Vector3 Spot);
 
 /// <summary>
-/// The camera presets' game side, shared by the Camera tab and the Bridge tool: the anchor a record's positions are relative to (the GPose target
+/// The camera presets' game side, shared by the camera editor and the Bridge tool: the anchor a record's positions are relative to (the GPose target
 /// when it is a tracked actor, else your GPose character, object 201; where each is drawn, as Brio's presets take the local player's position,
 /// <c>Services/PresetSystem.cs</c>), an orbit target named for a record (you, else its rename or "Actor N", never a game name) and found again by that name,
 /// and the store's save and load through the camera list (<see cref="CameraList.RecordCurrent"/>, <see cref="CameraList.Load"/>). A change with

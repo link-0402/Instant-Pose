@@ -101,7 +101,7 @@ internal sealed class CameraPanel
         using var disabled = Ui.Disabled(refusal != null);
         DrawUndo(list, hotkeys);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Restore the camera as GPose started, with every option off."))
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the camera to how GPose started, with every option off."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
         Ui.HelpTip("Camera changes have their own undo, separate from the pose's. They reset when you leave GPose.");
 
@@ -220,7 +220,7 @@ internal sealed class CameraPanel
                       $"Faster: {Key(HotkeyAction.FreeFaster)}    Slower: {Key(HotkeyAction.FreeSlower)}\n" +
                       "Mouse wheel over the game: speed\n"
                     : "The keys don't move it.\n") +
-                (flight.Locked ? "Locked: it doesn't rotate either.\n" : "Drag over the game to rotate it.\n") +
+                (flight.Locked ? "The camera is locked and can't rotate.\n" : "Drag over the game to rotate it.\n") +
                 "Escape with the game in front leaves the free camera.");
             ImGui.SameLine();
         }
@@ -343,7 +343,7 @@ internal sealed class CameraPanel
                 _ => "Fixed position in the world.",
             } + (record.Orbit is { } orbit ? $"\nOrbits {(orbit.You ? "your character" : orbit.Name)}." : string.Empty)
               + (record.Track is { Actor: { } tracked } track
-                  ? $"\nTracks {track.Bones.Count} {(track.Bones.Count == 1 ? "bone" : "bones")} of {(tracked.You ? "your character" : tracked.Name)} ({track.Mode})."
+                  ? $"\nTracks {track.Bones.Count} {(track.Bones.Count == 1 ? "bone" : "bones")} of {(tracked.You ? "your character" : tracked.Name)} ({track.Mode switch { CameraTrackMode.Aim => "aim", CameraTrackMode.Follow => "follow", _ => "not tracking" }})."
                   : string.Empty));
             ImGui.TableNextColumn();
             if (Ui.IconButton("load", FontAwesomeIcon.FolderOpen, "Load as a new camera, positioned relative to the GPose target."))
@@ -548,7 +548,7 @@ internal sealed class CameraPanel
             Edit(list, camera => camera.SetTracking(null));
         Ui.HintWrapped($"{string.Join(", ", track.Bones.Select(BoneNames.Readable))} of {ActorName(session, track.Actor)}.");
         if (control.Plan.Tracking is { Point: null } && session.CameraHooks.UpdateOn)
-            Ui.HintWrapped("Can't read the bones right now. The camera waits until it can.");
+            Ui.HintWrapped("Waiting to read the tracked bones.");
     }
 
     /// <summary>The actor's shown name, or "a missing actor" while it isn't tracked.</summary>

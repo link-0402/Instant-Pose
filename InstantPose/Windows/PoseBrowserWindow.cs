@@ -24,7 +24,7 @@ namespace InstantPose.Windows;
 /// autosave folder that holds the scene offers "Load scene" on its menu (a right-click, or the ⋯ the tile under the mouse shows).
 /// The scene library (p8-map decision 6(b), P8.5) is the same window over the scene folders the user adds (a second
 /// <see cref="PoseLibraryState"/>), always newest first: a click opens a scene through the load panel (<see cref="SceneLoadPanel.Open"/>) and
-/// shows the Scene tab with its options; Save scene here saves the scene under a name checked as a pose's, asking before it replaces one. No
+/// shows the scene file view with its options; Save scene here saves the scene under a name checked as a pose's, asking before it replaces one. No
 /// favourites, tags or details there. Folders, poses and tags are read on tasks, so the draw path never reads files.
 /// </summary>
 internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
@@ -125,7 +125,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         SetMode(false);
     }
 
-    /// <summary>Opens the window on the scene library (the Scene tab's button).</summary>
+    /// <summary>Opens the window on the scene library (the Scene window's button).</summary>
     public void ShowScenes()
     {
         IsOpen = true;
@@ -234,7 +234,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         return null;
     }
 
-    /// <summary>Opens the scene at <paramref name="path"/> through the load panel and shows the Scene tab with its options. Null when opened, else why not.</summary>
+    /// <summary>Opens the scene at <paramref name="path"/> through the load panel and shows the scene file view with its options. Null when opened, else why not.</summary>
     private string? OpenScene(string path)
     {
         if (SceneLoad is not { } load)

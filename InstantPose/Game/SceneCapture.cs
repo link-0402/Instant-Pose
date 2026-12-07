@@ -17,12 +17,12 @@ internal sealed record CaptureActor(ActorId Id, ActorKind Kind, string GameName,
 /// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id and its texture path.</summary>
 internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null);
 
-/// <summary>One camera of the Camera tab: its name and kind, its setup and view as a switch would save them (null when they can't be read), its free state, whether it is current, and its list's id.</summary>
+/// <summary>One camera of the camera editor: its name and kind, its setup and view as a switch would save them (null when they can't be read), its free state, whether it is current, and its list's id.</summary>
 internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? Setup, CameraView? View, FreeState Free, bool Current, int Id = 0);
 
 /// <summary>
 /// The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, the
-/// environment held, the Scene tab's folders (<see cref="SceneTree.Folders"/>) and the lights and props attached to bones (<see cref="BoneLinkList.Links"/>).
+/// environment held, the Scene window's folders (<see cref="SceneTree.Folders"/>) and the lights and props attached to bones (<see cref="BoneLinkList.Links"/>).
 /// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
     IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null,
@@ -72,7 +72,7 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// is asked about, so never on 201 or an actor Glamourer ties to anyone but the spawn's own name (decision 3). An MCDF is kept by its file
 /// name and size, never its path, and left out when the file is gone or its name holds a game name. Props, lights and cameras (not the
 /// default camera, the game's own) are kept with anchor None in the frame; a camera orbit, and a light's or prop's bone link (P9.5), becomes
-/// the actor's id, or is dropped, listed, when that actor isn't saved. The environment is kept when it holds anything. The Scene tab's folders are kept with their names, parents and
+/// the actor's id, or is dropped, listed, when that actor isn't saved. The environment is kept when it holds anything. The Scene window's folders are kept with their names, parents and
 /// hides, each child by the id the scene gave its part (<see cref="SceneTree.Record"/>), a part the scene leaves out left out of its folder
 /// too (P8.4). Each part is checked as it is built, and one
 /// that fails is left out with why, so the scene as a whole can be written. Refused whole without 201 tracked and drawn: a scene is never
@@ -122,7 +122,7 @@ internal static class SceneCapture
                 continue;
             if (!Takes(actor.Kind) || actor.Kind == ActorKind.Yours && actor != you)
             {
-                left.Add("Skipped an actor that wasn't spawned here. Scenes keep only your character and spawned actors.");
+                left.Add("Skipped an actor that isn't a spawned actor. Scenes keep only your character and spawned actors.");
                 continue;
             }
             if (actor.Kind == ActorKind.Ours && actor.Spawn is not { Settled: true })
@@ -313,7 +313,7 @@ internal static class SceneCapture
                 mcdf = reference;
         }
         if (spawn.CustomizePlus && spawn.ProfileLink == null)
-            left.Add($"{label}: its Customize+ profile was copied from another actor and has no id, so it isn't saved.");
+            left.Add($"{label}: its Customize+ profile was copied from another actor and has no ID, so it isn't saved.");
         var links = new SceneLinks(Plain(spawn.CollectionLink, "Collection", label, gameNames, left), Plain(spawn.DesignLink, "Design", label, gameNames, left),
             Plain(spawn.ProfileLink, "Profile", label, gameNames, left), state, mcdf);
         return links is { Collection: null, Design: null, Profile: null, Glamourer: null, Mcdf: null } ? null : links;
@@ -329,12 +329,12 @@ internal static class SceneCapture
             return null;
         if (link.Id == Guid.Empty || string.IsNullOrWhiteSpace(link.Name) || link.Name.Length > SceneRecords.MaxText)
         {
-            left.Add($"{label}: its {what.ToLowerInvariant()} wasn't saved: it has no id or usable name.");
+            left.Add($"{label}: its {what.ToLowerInvariant()} wasn't saved: it has no ID or usable name.");
             return null;
         }
         if (!gameNames.Any(name => link.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
             return link;
-        left.Add($"{label}: its {what.ToLowerInvariant()}'s name contains a character name, so only its id is saved.");
+        left.Add($"{label}: its {what.ToLowerInvariant()}'s name contains a character name, so only its ID is saved.");
         return link with { Name = what };
     }
 }

@@ -381,7 +381,7 @@ internal static class LinkScenarios
         rig.Looks.ReadAnswer = null;
         rig.Order.Clear();
         Changed.Add(You);
-        Check(rig.Links.SetDesign(You, Dress) is { } own && own.Contains("Revert") && rig.Order.Count == 0 && rig.Links.Records.Count == 0,
+        Check(rig.Links.SetDesign(You, Dress) is { } own && own.Contains("Restore them first") && rig.Order.Count == 0 && rig.Links.Records.Count == 0,
             "own changes: Glamourer's state isn't read while Instant Pose's memory changes stand");
         Check(rig.Links.SetProfile(You, Tall) == null, "own changes: Customize+ isn't held back by them");
     }
@@ -547,7 +547,7 @@ internal static class LinkScenarios
         var rig = Make();
         Check(rig.Links.RouteOf(You) == LookRoute.Memory, "route: memory by default");
         Changed.Add(You);
-        Check(rig.Links.SetRoute(You, LookRoute.Plugins) is { } own && own.Contains("Revert") && rig.Links.RouteOf(You) == LookRoute.Memory,
+        Check(rig.Links.SetRoute(You, LookRoute.Plugins) is { } own && own.Contains("Restore them first") && rig.Links.RouteOf(You) == LookRoute.Memory,
             "route: refused while Instant Pose's own changes stand");
         Changed.Clear();
         rig.Looks.Available = false;

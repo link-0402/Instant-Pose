@@ -12,7 +12,7 @@ namespace InstantPose.Windows;
 /// thread from the writer's copies of the body, the weapons and the props (watched for a few frames, as the export's are), and written on a task. Waits while a
 /// gesture or a preview is open, whose edits aren't the pose's yet. Each pose is filed under its actor's rename, else "Actor N", never a game
 /// name (p8-map decision 9, <see cref="PoseAutoSaves.ActorName"/>). The whole scene goes beside the poses as <c>scene.ipscene</c> (decision 7),
-/// captured as Save scene captures it (<see cref="SceneSaver.Capture"/>, its actors watched with the poses', the World tab's own capture left
+/// captured as Save scene captures it (<see cref="SceneSaver.Capture"/>, its actors watched with the poses', the World editor's own capture left
 /// alone) and written on the same task, unless a scene load runs (open check 7) or the capture is refused; the poses are written either way.
 /// Framework thread only.
 /// </summary>

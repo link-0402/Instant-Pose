@@ -66,7 +66,7 @@ internal sealed class GoboCatalog
 
     public GoboEntry? Find(string path) => byPath.GetValueOrDefault(path);
 
-    /// <summary>The name the Lights tab shows for a path: the list's, else the path's file name.</summary>
+    /// <summary>The name the light editor shows for a path: the list's, else the path's file name.</summary>
     public string Name(string path) => Find(path)?.Name ?? System.IO.Path.GetFileNameWithoutExtension(path);
 
     /// <summary>The entries whose name or path holds the search (case ignored).</summary>

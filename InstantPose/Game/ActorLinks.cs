@@ -243,7 +243,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             if (game.Identity(actor) == null)
                 return "Glamourer can't link this actor to a player, so its toggles stay on memory.";
             if (memoryChanged?.Invoke(objectIndex) == true)
-                return "This actor has look changes made here. Revert them first, so memory and Glamourer don't both hold the toggles.";
+                return "This actor has look changes made here. Restore them first, so memory and Glamourer don't both hold the toggles.";
             routes[objectIndex] = actor;
             return null;
         }
@@ -490,7 +490,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         {
             // Glamourer may have taken Instant Pose's memory writes into the state as the game's look: put back, they would stay as yours.
             if (memoryChanged?.Invoke(actor.ObjectIndex) == true)
-                return (null, false, "This actor has look changes made here. Revert them first, so Glamourer doesn't keep them.");
+                return (null, false, "This actor has look changes made here. Restore them first, so Glamourer doesn't keep them.");
             var (read, state) = looks.Read(actor.ObjectIndex);
             if (read.Status == LinkStatus.Locked)
                 return (null, false, "Another plugin has locked this actor's Glamourer state, so it's left alone.");

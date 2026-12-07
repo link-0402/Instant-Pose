@@ -143,7 +143,7 @@ internal sealed class OtherPlugins : IDisposable
             new("Picking an actor sets the GPose target", on(config.PickSetsGPoseTarget)),
             new("The GPose target picks the actor", on(config.GPoseTargetPicks)),
             new("Bone overlay", config.OverlayMode.ToString()),
-            new("Gizmo", $"{config.GizmoOperation}, {config.GizmoAxes} axes"),
+            new("Gizmo", $"{config.GizmoOperation}, {(config.GizmoAxes == GizmoAxes.Character ? "actor" : "bone")} axes"),
             new("Axis flip", on(config.AllowAxisFlip)),
             new("Ctrl snaps", on(config.AllowHoldSnap)),
             new("Shift drops", on(config.AllowRaySnap)),

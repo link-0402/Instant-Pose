@@ -1634,7 +1634,7 @@ internal static partial class ActorScenarios
         var (slotless, slotlessGame, _) = MakeSlotted();
         slotlessGame.Slotted.Clear();
         before = order.Count;
-        Assertions.Check(slotless.SetCompanion(202, CompanionKind.Mount, 5) is { } noSlot && noSlot.Contains("no companion slot") &&
+        Assertions.Check(slotless.SetCompanion(202, CompanionKind.Mount, 5) is { } noSlot && noSlot.Contains("no reserved companion") &&
                          order.Skip(before).SequenceEqual(["companion setup 202 Mount 5"]) && ViewAt(slotless, 202).CompanionPending == null,
             "failed: the game side refusing the setup (no slot object) leaves nothing to wait for" + Detail(order.Skip(before)));
     }

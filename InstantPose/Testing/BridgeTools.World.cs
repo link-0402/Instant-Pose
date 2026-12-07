@@ -9,11 +9,11 @@ namespace InstantPose.Testing;
 /// locks, the section switches, the water freeze, the house's edits and the festivals, the world plan the hooks follow, the baseline (touched
 /// parts and their values as found), each world hook and signature scan with where it lands (p6-map open check 1); time and weather set, lock
 /// and release through <see cref="WorldLocks"/>, the sections switched, set and released through <see cref="WorldSectionEdits"/>, the water and
-/// the house through <see cref="WorldWaterHousing"/> and the festivals through <see cref="WorldFestivalEdits"/>, as the World tab does; a
+/// the house through <see cref="WorldWaterHousing"/> and the festivals through <see cref="WorldFestivalEdits"/>, as the World editor does; a
 /// compact reply for long runs (the default of section, water, housing and festival); probe
 /// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
 /// exit path GPose end runs, and reads again. env_record (read only) and env_apply (P6.7) give and apply the environment record
-/// (<see cref="EnvironmentRecords"/>) through the same classes as the World tab's Copy and Paste environment.
+/// (<see cref="EnvironmentRecords"/>) through the same classes as the World editor's Copy and Paste environment.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -484,7 +484,7 @@ internal sealed partial class BridgeTools
         ? $"{t} ({EorzeaClock.Text(EorzeaClock.MinuteOfDay(t))}, day {EorzeaClock.DayOfMonth(t)}, month {EorzeaClock.MonthOfYear(t)}, year {EorzeaClock.YearOf(t)})"
         : "nothing";
 
-    /// <summary>An Eorzea time broken down as the World tab shows it.</summary>
+    /// <summary>An Eorzea time broken down as the World editor shows it.</summary>
     private static JsonObject EorzeaNode(long time) => new()
     {
         ["eorzeaTime"] = time,

@@ -545,7 +545,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         try
         {
             if (!game.SetupCompanion(spawn.Actor, wanted.Kind, wanted.Id))
-                problem = $"Couldn't add {wanted}: the actor has no companion slot.";
+                problem = $"Couldn't add {wanted}: the actor has no reserved companion.";
         }
         catch (Exception e)
         {
@@ -959,7 +959,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (spawn.Parented)
         {
             if (copy)
-                Note(spawn, "Its Glamourer look and Customize+ profile weren't copied: Penumbra links it to another actor, which would get them instead.");
+                Note(spawn, "Its Glamourer look and Customize+ profile weren't copied, because Penumbra links it to another actor.");
             return;
         }
         // Switched off, a plugin gets no call at all here, not even the clear of what it holds on the name.

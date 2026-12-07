@@ -35,7 +35,7 @@ internal sealed class CutscenePlayer(CameraControl control)
     /// <summary>The file's keyframes, or null before one is loaded.</summary>
     public CutscenePath? Path { get; private set; }
 
-    /// <summary>The loaded file's name, for the tab and the Bridge.</summary>
+    /// <summary>The loaded file's name, for the camera editor and the Bridge.</summary>
     public string? FileName { get; private set; }
 
     /// <summary>Scale, offset, loop and the FoV from the file; a change takes effect on the next tick.</summary>

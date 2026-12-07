@@ -11,12 +11,12 @@ namespace InstantPose.Testing;
 /// The camera tool: the active game camera's fields with its scene position and look-at, the baseline taken in GPose with the fields touched
 /// since, the camera control's settings and the plan its hooks follow, the camera list, the camera manager's cameras, and each camera hook and
 /// signature scan with where it lands (p5-map open checks 1, 2 and 14). set and reset change the current camera through the same
-/// <see cref="CameraList.Edit"/> the Camera tab uses, in the game's units; camera runs the list's create, clone, select, delete, rename, lock
+/// <see cref="CameraList.Edit"/> the camera editor uses, in the game's units; camera runs the list's create, clone, select, delete, rename, lock
 /// and cycle; each replies two frames later. A free camera (P5.4) adds create_free, its own properties, fly (the keys' step with a set input on
 /// real frames), turn (the game's angles moved as its mouse moves them) and probe (the view written against the view rendered, open check 7).
 /// P5.5 adds the camera's own undo and redo (each set and reset is one step) and the presets, whose changes go only to the store's unsaved copy,
 /// never the file. P5.6 adds xcp, the .xcp cutscene camera: load, play, pause, stop, seek, and sample (the keyframes at a time, no playback).
-/// P9.6 adds track, the tracked bones (row 106) set or cleared as the tab's row does, and their point, mode and last write in the reply.
+/// P9.6 adds track, the tracked bones (row 106) set or cleared as the editor's row does, and their point, mode and last write in the reply.
 /// P9.9 adds ortho, the orthographic view (row 104) on, off or at a height, and the render camera's isOrtho and orthoHeight in the values.
 /// </summary>
 internal sealed partial class BridgeTools
@@ -179,11 +179,11 @@ internal sealed partial class BridgeTools
 
     private CameraPresetActions? cameraPresetGlue;
 
-    /// <summary>The presets' game side, as the Camera tab uses it.</summary>
+    /// <summary>The presets' game side, as the camera editor uses it.</summary>
     private CameraPresetActions CameraPresetGlue => cameraPresetGlue ??= new CameraPresetActions(session, roster);
 
     /// <summary>
-    /// One edit of the current camera through <see cref="CameraList.Edit"/>, as the Camera tab makes it, and the gesture ended: one call is one
+    /// One edit of the current camera through <see cref="CameraList.Edit"/>, as the camera editor makes it, and the gesture ended: one call is one
     /// undo step. A refusal throws. Framework thread.
     /// </summary>
     private bool CameraEdit(Func<CameraControl, string?> change, bool reset = false)
@@ -273,7 +273,7 @@ internal sealed partial class BridgeTools
             CameraProperty.Roll => control.SetRoll(CameraNumberOf(value)),
             CameraProperty.Portrait => control.SetPortrait(CameraFlagOf(value)),
             CameraProperty.Offset => control.SetOffset(CameraVectorOf(value)),
-            // "current" fixes the camera where it is shown now, as the tab's lock does; null lets it follow the game's again.
+            // "current" fixes the camera where it is shown now, as the editor's lock does; null lets it follow the game's again.
             CameraProperty.Fixed => value is null ? control.SetFixed(null)
                 : value is JsonValue text && text.TryGetValue<string>(out var word) && word == "current"
                     ? CameraState.Scene(CameraState.ActiveAddress()) is { } scene ? control.FixHere(scene.Position) : CameraControl.Unreadable
@@ -309,7 +309,7 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// track: mode none, aim or follow, or clear; index (an actor's object index) and bones (body bone names) when given, else the bones tracked
-    /// now with the new mode (as the tab's mode list), else the Pose tab's actor and selected bones. One undo step. The message; refused with why.
+    /// now with the new mode (as the editor's mode list), else the posed actor and its selected bones. One undo step. The message; refused with why.
     /// Framework thread.
     /// </summary>
     private string TrackAction(JsonObject arguments)
@@ -334,10 +334,10 @@ internal sealed partial class BridgeTools
         {
             var pose = index is { } wanted
                 ? session.Tracker.Find(wanted) ?? throw new ArgumentException($"Object {wanted} isn't a tracked actor.")
-                : editor.Actor ?? throw new ArgumentException("Give index, or pick an actor in the Pose tab.");
+                : editor.Actor ?? throw new ArgumentException("Give index, or pick an actor in the Scene window.");
             var picked = editor.Actor?.ObjectIndex == pose.ObjectIndex && editor.Slot == SkeletonSlot.Body && editor.Selection.Count > 0 ? editor.Selection.Bones.ToArray() : null;
             track = new CameraTrack(next, new ActorId(pose.ObjectIndex, pose.Address),
-                named ?? picked ?? throw new ArgumentException("Give bones, or pick some of the actor's body bones in the Pose tab."));
+                named ?? picked ?? throw new ArgumentException("Give bones, or select some of the actor's body bones in the pose editor."));
         }
         else if (session.CameraControl.Setup.Track is { } now)
             track = now with { Mode = next };
@@ -560,7 +560,7 @@ internal sealed partial class BridgeTools
     }
 
     /// <summary>
-    /// xcp: the cutscene camera's load, play, pause, stop and seek through the same calls the Camera tab uses (replying as get two frames later),
+    /// xcp: the cutscene camera's load, play, pause, stop and seek through the same calls the camera editor uses (replying as get two frames later),
     /// and sample, the keyframes at a time with no playback. loop, scale, offset, fov and base are applied first.
     /// </summary>
     private JsonNode XcpAction(JsonObject arguments, IReadOnlyList<CameraScan> scans)
@@ -574,7 +574,7 @@ internal sealed partial class BridgeTools
             switch (op)
             {
                 case "load":
-                    // The same load as the tab's; the folder isn't remembered.
+                    // The same load as the editor's; the folder isn't remembered.
                     return cutscene.Load(path!, remember: false) is { } refused ? throw new ArgumentException(refused)
                         : $"Loaded {player.FileName}: {player.Path!.Keys.Count} keyframes, {Math.Round(player.Path.Duration, 5)} s.";
                 case "play":

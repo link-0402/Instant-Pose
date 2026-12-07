@@ -34,7 +34,7 @@ internal sealed record IkReport(string Solver, int End, string EndName, string[]
 internal static class PoseIk
 {
     /// <summary>Why a part without a reference pose has no IK: every solver measures from it.</summary>
-    public const string NoReference = "IK doesn't work on this part of the skeleton: it has no rest pose.";
+    public const string NoReference = "IK isn't available for this bone: it has no rest pose.";
 
     /// <summary>The tip while the IK box is off.</summary>
     public const string OffTip = "IK is off: the gizmo and ball move only the selected bones. Turn IK on to bend the limb or body with them.";

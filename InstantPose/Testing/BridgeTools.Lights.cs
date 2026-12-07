@@ -15,12 +15,12 @@ namespace InstantPose.Testing;
 /// The lights tool (P6.5a, P6.5b): the lights Instant Pose made and GPose's three camera lights, each with every <c>Render.Light</c> field by
 /// ClientStructs' names, its virtual table check, <c>ObjectFlags</c>, visibility and parent (p6-map open check 9), and <c>GroupPoseModule</c>'s
 /// two flags, read only (open check 10); a light made, set, cloned, moved to the camera, turned off or on, deleted, a camera light set or turned
-/// off through the same <see cref="LightList"/> the Lights tab uses; probe reads a light's render values and visibility over some frames (open
+/// off through the same <see cref="LightList"/> the light editor uses; probe reads a light's render values and visibility over some frames (open
 /// check 12). World lights (P6.6a): world walks the world (read only, open check 11), import copies one and hides it, world_visible turns one
-/// off without a copy or back on, and get reports each import with its original's state and each world light turned off. Presets (P6.7, through <see cref="LightPresetActions"/> as the tab): saved, deleted only in the store's
+/// off without a copy or back on, and get reports each import with its original's state and each world light turned off. Presets (P6.7, through <see cref="LightPresetActions"/> as the editor): saved, deleted only in the store's
 /// unsaved copy (release_settings drops it, so a test never writes <c>LightPresets.json</c>), loaded as a new light; record gives a light's
 /// record, read only. attach and detach (P9.5) put a light on an actor's bone or take it off; each light reports its link. Textures (P9.7):
-/// gobo_set gives a light made a texture through the same <see cref="LightList.SetGobo"/> the tab uses (update_render false skips the one
+/// gobo_set gives a light made a texture through the same <see cref="LightList.SetGobo"/> the editor uses (update_render false skips the one
 /// <c>UpdateRender</c> call, to find out whether the game makes it by itself), gobo_clear releases it, gobo_update calls <c>UpdateRender</c>
 /// once, gobo_list lists Ktisis's textures with whether the game has each; each light made reports its texture handle, state and file, and get
 /// the two texture signatures' scans.
@@ -291,19 +291,19 @@ internal sealed partial class BridgeTools
         }
     }
 
-    /// <summary>id or camera when given (exactly one), else the light picked in the Lights tab; refused when none is picked. Framework thread.</summary>
+    /// <summary>id or camera when given (exactly one), else the light picked in the Scene window; refused when none is picked. Framework thread.</summary>
     private (int? Id, int? Camera) LightSource(JsonObject arguments)
     {
         if (arguments["id"] != null || arguments["camera"] != null)
             return LightTarget(arguments);
         return window.Lights.Picked is { } pick
             ? (pick.Id, pick.Camera)
-            : throw new ArgumentException("Give id (a light Instant Pose made) or camera (1 to 3), or pick a light in the Lights tab.");
+            : throw new ArgumentException("Give id (a light Instant Pose made) or camera (1 to 3), or pick a light in the Scene window.");
     }
 
     private LightPresetActions? lightPresetGlue;
 
-    /// <summary>The light presets' game side, as the Lights tab uses it, with the camera presets' anchor.</summary>
+    /// <summary>The light presets' game side, as the light editor uses it, with the camera presets' anchor.</summary>
     private LightPresetActions LightPresetGlue => lightPresetGlue ??= new LightPresetActions(session, CameraPresetGlue);
 
     /// <summary>The light presets: the test's unsaved copy or the file's, the file's problem, the anchor a load or save would use now, and each record. Framework thread.</summary>

@@ -40,9 +40,9 @@ internal enum ActorAction
 /// </summary>
 internal static class ActorRules
 {
-    public const string NotOursCompanion = "Only spawned actors with a companion slot can have a minion, mount or ornament.";
+    public const string NotOursCompanion = "Only spawned actors with a reserved companion can have a minion, mount or ornament.";
     public const string NoCompanionSlot =
-        "This actor has no companion slot. Spawn one with \"Reserve a companion slot\" on to give it a minion, mount or ornament.";
+        "This actor has no reserved companion. Spawn one with \"Reserve companion\" on to give it a minion, mount or ornament.";
 
     public static ActorKind Kind(int objectIndex, bool ours, bool oursCompanion) =>
         ours ? ActorKind.Ours : oursCompanion ? ActorKind.OursCompanion : objectIndex == GPoseIndices.First ? ActorKind.Yours : ActorKind.NotOurs;

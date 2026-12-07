@@ -29,9 +29,9 @@ internal sealed record EnvironmentRecord(EnvironmentTime? Time, byte? Weather, I
 internal sealed record EnvironmentApplied(WorldParts Applied, IReadOnlyList<string> Notes);
 
 /// <summary>
-/// <see cref="EnvironmentRecord"/>'s capture, JSON and apply, with no game: the record of what the World tab holds now, written to and read
+/// <see cref="EnvironmentRecord"/>'s capture, JSON and apply, with no game: the record of what the World editor holds now, written to and read
 /// from a <see cref="JsonObject"/> (every number as JSON writes a float, so it round-trips exactly; texture ids as whole numbers), and applied
-/// through the World tab's own classes (<see cref="WorldLocks"/>, <see cref="WorldSectionEdits"/>, <see cref="WorldWaterHousing"/>), never by
+/// through the World editor's own classes (<see cref="WorldLocks"/>, <see cref="WorldSectionEdits"/>, <see cref="WorldWaterHousing"/>), never by
 /// raw writes. A record is refused, with why, for another version, a missing key, a minute outside 0 to 1439, a day outside 1 to 32, weather 0
 /// or past 255, a section name that isn't one, a section listed twice, a section without every one of its named fields or with a name it lacks
 /// (names exact, as written), or a value its field refuses (<see cref="EnvField.Refusal"/>). The offline tests compile this file.
@@ -60,7 +60,7 @@ internal static class EnvironmentRecords
         return new EnvironmentRecord(time, heldWeather, sections, waterFrozen);
     }
 
-    /// <summary>The record of what the World tab's classes hold now.</summary>
+    /// <summary>The record of what the World editor's classes hold now.</summary>
     public static EnvironmentRecord From(WorldLocks locks, WorldSectionEdits sections, WorldWaterHousing water) =>
         From(locks.HeldTime, locks.HeldWeather, sections.On, sections.Values, water.WaterFrozen);
 
@@ -191,7 +191,7 @@ internal static class EnvironmentRecords
     }
 
     /// <summary>
-    /// Sets only what the record holds, through the World tab's classes, in this order: a held time locks the time at its minute, then its day
+    /// Sets only what the record holds, through the World editor's classes, in this order: a held time locks the time at its minute, then its day
     /// (the month and year the game's or the lock's); a held weather locks it (refused when it isn't one of this zone's weathers); each listed
     /// section is switched on, then its fields set; a frozen water is frozen. Nothing the record lacks is touched or released. A part refused is
     /// left with a note and the rest go on; outside GPose, or a record that isn't sound, nothing is set.

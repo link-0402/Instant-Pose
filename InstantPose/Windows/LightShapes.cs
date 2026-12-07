@@ -25,7 +25,7 @@ internal readonly record struct LightMarker(WorldLightView Light, float Distance
 /// a world light three short strokes along its beam, a point light three rings (and three at its range when selected), a spot light a cone
 /// (the spot angle at the range, and the falloff cone, when selected), a flat light a quad and its normal (and the far quad, moved by the skew,
 /// joined at the corners, when selected). Here the small shape is drawn when selected too, so it is always what a click hits; the skew is read
-/// as radians, as the Lights tab and Brio's and Ktisis's editors store it (Brio's overlay reads it as degrees), held short of a quarter turn;
+/// as radians, as the light editor and Brio's and Ktisis's editors store it (Brio's overlay reads it as degrees), held short of a quarter turn;
 /// the cone's half angle is held short of a quarter turn. The world light markers are Ktisis's (<c>Interface/Overlay/SceneDraw.cs</c>,
 /// <c>DrawWorldLights</c>, lines 283 to 327, and <c>Data/Config/Sections/OverlayConfig.cs</c>, GPL-3.0): the walk's lights within 30 metres of
 /// the camera, not those imported, shrinking to 0.6 at the range. No game access: the offline tests compile this file.

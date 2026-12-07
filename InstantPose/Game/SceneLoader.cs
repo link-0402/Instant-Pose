@@ -171,7 +171,7 @@ internal interface ISceneLoadGame
     EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment);
 
     /// <summary>
-    /// The scene's folders made again in the Scene tab (<see cref="SceneTree.Restore"/>), each child the part this load made or posed for its
+    /// The scene's folders made again in the Scene window (<see cref="SceneTree.Restore"/>), each child the part this load made or posed for its
     /// scene id in <paramref name="items"/>, and what a hidden folder holds hidden. How many folders were made, and what didn't go on.
     /// </summary>
     (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items);
@@ -297,7 +297,7 @@ internal static class SceneLoads
 /// there (<see cref="PoseFrames"/>), and its hidden state.</item>
 /// <item>Placing: props and lights (one attached to a bone attached again, P9.5, on the actor loaded for its scene actor id), cameras (an
 /// orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the environment.</item>
-/// <item>Done: the scene's folders made again in the Scene tab with new ids, holding the parts this load made or posed (P8.4): placed last,
+/// <item>Done: the scene's folders made again in the Scene window with new ids, holding the parts this load made or posed (P8.4): placed last,
 /// as the parts must be there to go in them (the map's order put them third).</item>
 /// </list>
 /// Safety: nothing below object 201 is named; your character (201) gets its pose, model transform and, if ticked, its look, never a plugin
@@ -662,7 +662,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             {
                 entry.McdfHandled = true;
                 entry.Mcdf!.Drop();
-                left.Add($"{entry.Label}: its MCDF took longer than {LinkFrames} frames to read, so its .chara look is used instead.");
+                left.Add($"{entry.Label}: its MCDF took too long to read, so its .chara look is used instead.");
             }
             Next(SceneLoadStage.Looking);
         }
@@ -788,7 +788,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         {
             var applied = game.ApplyEnvironment(environment);
             if (applied.Applied != WorldParts.None)
-                done.Add($"The environment: {applied.Applied}.");
+                done.Add($"Applied the environment ({EnvFields.Titles(applied.Applied).ToLowerInvariant()}).");
             left.AddRange(applied.Notes.Select(note => $"The environment: {note}"));
         }
         Next(SceneLoadStage.Done);
@@ -810,7 +810,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (frames <= cap)
             return false;
         if (unsettled.Count > 0)
-            left.Add($"{string.Join(", ", unsettled.Select(entry => entry.Label))}: {what} took longer than {cap} frames, so the load went on.");
+            left.Add($"{string.Join(", ", unsettled.Select(entry => entry.Label))}: {what} took too long, so loading continued.");
         return true;
     }
 
@@ -907,7 +907,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             return;
         }
         if (made > 0)
-            done.Add($"Restored the scene's {Count(made, "folder")} in the Scene tab.");
+            done.Add($"Restored the scene's {Count(made, "folder")} in the Scene window.");
         if (made < loading.Folders.Count)
             left.Add($"Skipped {Count(loading.Folders.Count - made, "folder")}: nothing in them was loaded.");
         left.AddRange(problems.Select(problem => $"Folders: {problem.TrimEnd('.')}."));
@@ -954,7 +954,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (Rest(stage) is { } rest)
                 left.Add($"{why}: {rest}");
         if (scene!.Folders.Count > 0)
-            left.Add($"{why}: the scene's folders weren't created in the Scene tab.");
+            left.Add($"{why}: the scene's folders weren't created in the Scene window.");
     }
 
     /// <summary>What a stage not finished leaves undone, or null when it had nothing to do.</summary>

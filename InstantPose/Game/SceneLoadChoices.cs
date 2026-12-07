@@ -85,7 +85,7 @@ internal static class SceneLoadChoices
     public static IReadOnlyList<string> ReplaceList(IEnumerable<string> spawns, IEnumerable<string> props, IEnumerable<string> lights, IEnumerable<VirtualCamera> cameras)
     {
         var lines = new List<string>();
-        Add(lines, "spawn", spawns);
+        Add(lines, "spawned actor", spawns);
         Add(lines, "prop", props);
         Add(lines, "light", lights);
         Add(lines, "camera", cameras.Where(camera => camera.Kind != CameraKind.Default).Select(camera => camera.Name));
@@ -122,7 +122,13 @@ internal static class SceneLoadChoices
         _ => stage.ToString(),
     };
 
-    /// <summary>The progress line while a load runs: the stage, what it does, and its frames against its cap.</summary>
-    public static string Progress(SceneLoadStage stage, int frames) =>
-        Cap(stage) is { } cap ? $"{stage}: {Doing(stage)} (frame {frames} of at most {cap})" : $"{stage}: {Doing(stage)} (frame {frames})";
+    /// <summary>The steps a load runs, in order: <see cref="SceneLoadStage.Replacing"/> to <see cref="SceneLoadStage.Placing"/>.</summary>
+    public const int Steps = SceneLoadStage.Placing - SceneLoadStage.Replacing + 1;
+
+    /// <summary>The progress line while a load runs: what the stage does, and which step of the load it is.</summary>
+    public static string Progress(SceneLoadStage stage)
+    {
+        var doing = Doing(stage);
+        return $"{char.ToUpperInvariant(doing[0])}{doing[1..]}… (step {stage - SceneLoadStage.Replacing + 1} of {Steps})";
+    }
 }

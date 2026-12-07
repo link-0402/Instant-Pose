@@ -181,7 +181,7 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The pose autosave, set in the Settings window, once the posing core has started.</summary>
     public PoseAutoSaver? AutoSaver { get; set; }
 
-    /// <summary>The Props tab, once the posing core has started.</summary>
+    /// <summary>The prop editor and catalog, once the posing core has started.</summary>
     public PropPanel? Props { get; set; }
 
     /// <summary>The actor list's actions and the GPose target sync, once the posing core has started.</summary>
@@ -307,7 +307,7 @@ internal sealed class PosingWindow : ToolWindow
         // A field let go with none taken since (a Tab takes the next box, this frame or the next) ends its gesture, whatever drew.
         if (fieldRelease.Ends(ImGui.GetFrameCount()))
             Editor?.FieldEnd();
-        // A model change whose field stopped drawing while taken (the Actor header folded, another tab) ends too.
+        // A model change whose field stopped drawing while taken (the Actor header folded, another pick) ends too.
         if (!actorFieldTaken && Editor?.ModelEditing == true)
             Editor.ModelEnd();
         actorFieldTaken = false;
@@ -885,7 +885,7 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Tooltip("Adds the IVCS genital and butt categories. Needs an IVCS skeleton.");
 
         ImGui.Separator();
-        Ui.Label("Presets", "Filter presets: saved sets of categories.");
+        Ui.Label("Filter presets");
         var names = CategoryPresets.Names(editor.Presets);
         presetIndex = Math.Clamp(presetIndex, 0, Math.Max(0, names.Length - 1));
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
@@ -1265,7 +1265,7 @@ internal sealed class PosingWindow : ToolWindow
         if (editor.FaceCameraTurnsHead)
             Ui.Banner("face-camera", Severity.Warning, "Face Camera is on in GPose, so head and neck edits don't show.");
         if (editor.SpansPartials)
-            Ui.HintWrapped("The selection mixes body and face or hair bones. Only those in the active bone's group change.");
+            Ui.HintWrapped("The selection mixes body, face and hair bones. Only bones of the active bone's kind change.");
         if (editor.PrimaryTransform() is not { } transform)
         {
             Ui.Hint("Can't read this bone right now.");
@@ -1738,7 +1738,7 @@ internal sealed class PosingWindow : ToolWindow
                     statusProblem = statuses.Remove(id, status.Id, status.Slot);
                 ImGui.SameLine();
                 ImGui.TextUnformatted($"{name} ({status.Id})");
-                Ui.Tooltip(added ? "Added here. Removed by Clear, when GPose ends, or when the plugin unloads."
+                Ui.Tooltip(added ? "Added here. Removed when you clear it, leave GPose or unload the plugin."
                     : "From the game or another tool. Never removed automatically.");
                 if (added)
                 {
@@ -1849,7 +1849,7 @@ internal sealed class PosingWindow : ToolWindow
             Ui.HintWrapped(note);
 
         var refused = roster.Refusal(row, ActorAction.Companion);
-        Ui.Label("Companion", "A minion, mount or ornament. Needs Reserve a companion slot on when the actor is spawned.");
+        Ui.Label("Companion", "A minion, mount or ornament. Needs Reserve companion on when the actor is spawned.");
         var shown = spawn.CompanionPending is { } pending ? $"Setting up {roster.Companions.Describe(pending)}" : roster.Companions.Describe(spawn.Companions);
         using (Ui.Disabled(refused != null))
             if (ImGui.Button($"{shown}##companion-open"))
@@ -1918,7 +1918,7 @@ internal sealed class PosingWindow : ToolWindow
     private void DrawImport(PoseEditor editor, ImportPreview import)
     {
         import.Seen();
-        if (Ui.IconTextButton(FontAwesomeIcon.Times, "Close##import-close", "Back to the bone editor. An open preview is cancelled."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Times, "Close##import-close", "Close and cancel any open preview."))
         {
             ImportShown = false;
             return;
@@ -1962,7 +1962,7 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.IconButton("import-library", FontAwesomeIcon.Images, "Pose library", Library != null))
             Library!.ShowPoses();
         SameLineIfFits(ImGui.GetFrameHeight());
-        if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Paste a pose from the clipboard, copied from Brio or as .pose text.", !import.Loading))
+        if (Ui.IconButton("import-paste", FontAwesomeIcon.Paste, "Paste .pose text from the clipboard.", !import.Loading))
             import.Paste(ImGui.GetClipboardText() ?? string.Empty);
         SameLineIfFits(ImGui.GetFrameHeight());
         if (Ui.IconButton("import-reapply", FontAwesomeIcon.History, "Import this actor's last pose again, with the same options. The actor isn't moved again.",
@@ -2048,14 +2048,14 @@ internal sealed class PosingWindow : ToolWindow
                 if (ok)
                     exportProblem = import.Export(file);
             }, import.Folder, false);
-        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Save a .pose file that Brio, Ktisis and Anamnesis can open.");
+        Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Save the pose as a .pose file.");
         SameLineIfFits(ButtonWidth("With details…"));
         using (Ui.Disabled(previewing || Details == null))
             if (ImGui.Button("With details…"))
                 Details!.ShowExport();
         Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Save with an author, version, tags, description and thumbnail.");
         SameLineIfFits(ImGui.GetFrameHeight() + style.ItemSpacing.X);
-        if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, previewing ? "Apply or cancel the preview first." : "Copy the pose to the clipboard. Brio can paste it too.", !previewing))
+        if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, previewing ? "Apply or cancel the preview first." : "Copy the pose to the clipboard.", !previewing))
         {
             if (import.ClipboardText(out var problem) is { } text)
                 ImGui.SetClipboardText(text);
@@ -2131,12 +2131,12 @@ internal sealed class PosingWindow : ToolWindow
             if (ImGui.Checkbox("Position", ref position))
                 next = next with { Position = position };
             Ui.Tooltip(forced ?? (options.Position == null
-                ? "Automatic: on unless the pose comes from a different body type."
+                ? "Automatic (on unless the pose is from a different body type)."
                 : "Set by hand. Click the wand to go back to automatic."));
             if (options.Position != null && forced == null)
             {
                 ImGui.SameLine();
-                if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Back to automatic: on unless the pose comes from a different body type."))
+                if (Ui.IconButton("import-position-auto", FontAwesomeIcon.Magic, "Reset to automatic (on unless the pose is from a different body type)."))
                     next = next with { Position = null };
             }
             SameLineIfFits(BoxWidth("Scale"));

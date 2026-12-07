@@ -3,7 +3,7 @@ using InstantPose.Game;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The light presets' game side, shared by the Lights tab and the Bridge tool: a light's record (one Instant Pose made, by its id, or a camera
+/// The light presets' game side, shared by the light editor and the Bridge tool: a light's record (one Instant Pose made, by its id, or a camera
 /// light, by its slot) with its position relative to the anchor now, the camera presets' anchor (<see cref="CameraPresetActions.Anchor"/>: the
 /// GPose target when tracked, else your GPose character), the store's save, and a preset loaded as a new light placed by the anchor now
 /// (<see cref="LightList.Load"/>). A change with <c>persist</c> false (the Bridge's) goes to the store's unsaved copy. Framework thread only.

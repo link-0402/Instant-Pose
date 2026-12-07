@@ -19,7 +19,7 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
 }
 
 /// <summary>
-/// The actor list's actions, shared by the posing window's Actors tab and the Bridge tool: the rows (the player's copy, our spawns with their
+/// The actor list's actions, shared by the Scene window's Actors group and the Bridge tool: the rows (the player's copy, our spawns with their
 /// companions, every other tracked actor marked not ours), rename (the list's name only, Brio's design), hide and show, Move to you, Move to
 /// camera, clone and delete (ours only), a minion, mount or ornament (ours with a companion slot only, from <see cref="CompanionCatalog"/>),
 /// each on any row the rules allow (<see cref="ActorRules"/>); the actors from the world listed and copied in (<see cref="WorldSources"/>); the partner presets spawned, saved and

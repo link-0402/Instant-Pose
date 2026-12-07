@@ -27,7 +27,7 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape)
 {
-    private const string ReleasedHere = "released in the World tab";
+    private const string ReleasedHere = "released in the World editor";
 
     private readonly EnvTexturePicker picker = new(textures, closeOnEscape);
     private string? problem;
@@ -44,7 +44,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         var locks = session.WorldLocks;
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Reset all", "Restore the game's time, weather, water, house, festivals and environment.",
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the time, weather, water, house, festivals and environment to the game's.",
                 enabled: session.WorldBaseline.Touched != WorldParts.None))
         {
             locks.ReleaseAll(ReleasedHere);
@@ -73,7 +73,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy", holds
                     ? "Copy the locked time, weather, water and environment overrides to the clipboard."
-                    : "Nothing to copy: lock the time or weather, freeze the water or override a section first.",
+                    : "Lock the time or weather, freeze the water or override a section first.",
                 enabled: holds))
         {
             var record = EnvironmentRecords.From(locks, session.WorldSections, session.WorldWaterHousing);
@@ -137,7 +137,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         }
         DrawFestivalPicker(festivals, slots);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Restore festivals", enabled: festivals.Changed))
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Restore festivals", enabled: festivals.Changed))
             problem = Released(festivals.Release(ReleasedHere));
         Ui.HelpTip("Moonfire Faire can't change while you stand in its event area at Costa del Sol.");
     }
@@ -171,7 +171,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
         ImGui.SetNextItemWidth(300 * scale);
-        Ui.SearchBox("##world-festival-search", ref festivalSearch, "Search by name or id");
+        Ui.SearchBox("##world-festival-search", ref festivalSearch, "Search by name or ID");
         if (ImGui.BeginChild("##world-festival-list", new Vector2(300 * scale, 300 * scale)))
         {
             foreach (var entry in festivals.Catalog.Search(festivalSearch))
@@ -197,7 +197,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             problem = frozen ? water.Freeze() : Released(water.Unfreeze(ReleasedHere));
         Ui.Tooltip("Stop the waves and flow where they are.");
         if (session.WorldHooks.WaterHook.State == HookState.Unavailable)
-            Ui.Banner("world-water-hook", Severity.Warning, $"Freezing the water isn't available ({session.WorldHooks.WaterHook.Reason}).");
+            Ui.Banner("world-water-hook", Severity.Warning, "Freezing the water isn't available.");
     }
 
     /// <summary>
@@ -225,7 +225,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         Ui.Tooltip("Soft shadows in corners and under furniture.");
         if (ssaoMissing != null)
             Ui.Banner("world-ssao-function", Severity.Warning, ssaoMissing);
-        if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Restore house", "Restore the brightness and ambient occlusion you had before changing them.", enabled: touched != WorldParts.None))
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Restore house", "Restore the brightness and ambient occlusion you had before changing them.", enabled: touched != WorldParts.None))
             problem = Released(water.ReleaseHousing(ReleasedHere));
     }
 
@@ -281,17 +281,17 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.SameLine();
         DrawPicker(session, locks, weather.Zone, shown);
 
-        Ui.Label("Id", "Type a weather id and press Enter. Only this zone's weathers are taken: others can turn the screen black.");
+        Ui.Label("ID", "Type a weather ID from this zone and press Enter. Other zones' weathers can turn the screen black.");
         if (!weatherIdTyping)
             weatherId = shown;
         ImGui.SetNextItemWidth(120 * Theme.Current.Metrics.Scale);
         if (ImGui.InputInt("##world-weather-id", ref weatherId, 0, 0, flags: ImGuiInputTextFlags.EnterReturnsTrue))
-            problem = weatherId is > 0 and <= byte.MaxValue ? locks.SetWeather((byte)weatherId) : $"{weatherId} isn't a weather id (1-255).";
+            problem = weatherId is > 0 and <= byte.MaxValue ? locks.SetWeather((byte)weatherId) : $"{weatherId} isn't a weather ID (1-255).";
         weatherIdTyping = ImGui.IsItemActive();
         if (weather.Zone.Length == 0)
             Ui.Hint("This zone has no weathers of its own.");
         if (session.WorldHooks.UpdateHook.State == HookState.Unavailable)
-            Ui.Banner("world-update-hook", Severity.Warning, $"Locking the weather isn't available, so a locked weather won't hold ({session.WorldHooks.UpdateHook.Reason}).");
+            Ui.Banner("world-update-hook", Severity.Warning, "Locking the weather isn't available, so a locked weather won't hold.");
     }
 
     /// <summary>Ktisis's weather combo: the zone's weathers with their icons, and the one shown when it isn't the zone's.</summary>
@@ -314,7 +314,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
                 problem = locks.SetWeather(id);
         }
         if (ids.Length == 0)
-            Ui.Hint("This zone has no weathers. Type an id below.");
+            Ui.Hint("This zone has no weathers. Type an ID below.");
         ImGui.EndCombo();
     }
 
@@ -342,7 +342,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         if (session.WorldHooks.CopyHook.State == HookState.Unavailable)
-            Ui.Banner("world-copy-hook", Severity.Warning, $"Overriding the environment isn't available, so overridden sections won't hold ({session.WorldHooks.CopyHook.Reason}).");
+            Ui.Banner("world-copy-hook", Severity.Warning, "Overriding the environment isn't available, so overridden sections won't hold.");
         var held = edits.Values;
         foreach (var section in EnvFields.Sections)
             DrawSection(session, edits, section, live, held);
@@ -415,5 +415,5 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
 
     /// <summary>A release's problem: one part that couldn't be written back, else none.</summary>
     private static string? Released(WorldRestore result) =>
-        result.Dropped != WorldParts.None ? $"Couldn't restore {result.Dropped}; see the log." : null;
+        result.Dropped != WorldParts.None ? $"Couldn't restore {EnvFields.Titles(result.Dropped)}." : null;
 }

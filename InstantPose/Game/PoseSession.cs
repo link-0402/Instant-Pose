@@ -310,7 +310,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The camera hooks, each on only while the camera control needs it, and the signature scans for the report.</summary>
     public CameraHooks CameraHooks { get; } = null!;
 
-    /// <summary>The game camera's properties, position, limits and collision, set by the Camera tab and the Bridge. Framework thread only.</summary>
+    /// <summary>The game camera's properties, position, limits and collision, set by the camera editor and the Bridge. Framework thread only.</summary>
     public CameraControl CameraControl { get; } = null!;
 
     /// <summary>The camera list: the default camera and the saved ones, switched through the camera control, for this GPose session. Framework thread only.</summary>
@@ -334,25 +334,25 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>
     public WeatherCatalog WeatherSheet { get; } = null!;
 
-    /// <summary>The time and weather locks, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
+    /// <summary>The time and weather locks, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldLocks WorldLocks { get; } = null!;
 
-    /// <summary>The environment sections' switches and values, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
+    /// <summary>The environment sections' switches and values, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldSectionEdits WorldSections { get; } = null!;
 
-    /// <summary>The water freeze and the house's brightness and SSAO, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
+    /// <summary>The water freeze and the house's brightness and SSAO, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldWaterHousing WorldWaterHousing { get; } = null!;
 
     /// <summary>Brio's festival list, read once from the embedded file (empty when it can't be read).</summary>
     public FestivalCatalog FestivalSheet { get; } = null!;
 
-    /// <summary>The festivals, set by the World tab and the Bridge, put back with the rest of the world. Framework thread only.</summary>
+    /// <summary>The festivals, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldFestivalEdits Festivals { get; } = null!;
 
     /// <summary>Ktisis's light texture list, read once from the embedded file (empty when it can't be read).</summary>
     public GoboCatalog GoboSheet { get; } = null!;
 
-    /// <summary>Whether the game's files hold <paramref name="path"/> (the World tab's texture picker lists only textures that exist).</summary>
+    /// <summary>Whether the game's files hold <paramref name="path"/> (the World editor's texture picker lists only textures that exist).</summary>
     public bool GameFileExists(string path) => data.FileExists(path);
 
     /// <summary>The names the actor list shows in place of the game's, for this GPose session. Framework thread only.</summary>
@@ -372,7 +372,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The actor list's rows picked for the bulk clone and delete, pruned every tick. Framework thread only.</summary>
     public ActorPicks Picks { get; } = new();
 
-    /// <summary>The Scene tab's folders for this GPose session (P8.4): a part that goes leaves them, pruned every tick. Framework thread only.</summary>
+    /// <summary>The Scene window's folders for this GPose session (P8.4): a part that goes leaves them, pruned every tick. Framework thread only.</summary>
     public SceneTree Tree { get; } = new();
 
     /// <summary>
@@ -749,7 +749,7 @@ internal sealed class PoseSession : IDisposable
             log.Information($"Dropped {dropped} edits of actor {objectIndex}.");
     }
 
-    /// <summary>Whether the Scene tab's part is still there: its actor tracked at its index and address, its prop, light or camera still in its list.</summary>
+    /// <summary>Whether the Scene window's part is still there: its actor tracked at its index and address, its prop, light or camera still in its list.</summary>
     private bool InScene(SceneItem item) => item.Kind switch
     {
         SceneItemKind.Prop => Props.Find(item.Id) != null,

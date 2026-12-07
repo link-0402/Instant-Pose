@@ -33,7 +33,7 @@ internal sealed unsafe class BoneLinkGame(ActorTracker tracker, PoseWriter write
         var address = tracker.Resolve(known.Actor);
         if (address == 0)
             return null;
-        // The game object's position: what the game's orbit follows (an Actor-tab move shifts only the drawn skeleton; measured in the P9 round).
+        // The game object's position: what the game's orbit follows (an Actor transform move shifts only the drawn skeleton; measured in the P9 round).
         Vector3 position = ((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)address)->Position;
         return CameraMaths.Finite(position) ? (known.Actor, position) : null;
     }

@@ -239,7 +239,7 @@ internal static class SceneLoadScenarios
         rig.Start(Scene());
         rig.RunUntil(() => rig.Loader.Stage == SceneLoadStage.Linking);
         var linking = rig.RunUntil(() => rig.Loader.Stage != SceneLoadStage.Linking, SceneLoader.LinkFrames + 50);
-        Assertions.Check(linking == SceneLoader.LinkFrames + 1 && Has(rig.Loader.Report.LeftOut, "Bard: the plugin links' redraws took longer than 3600 frames"),
+        Assertions.Check(linking == SceneLoader.LinkFrames + 1 && Has(rig.Loader.Report.LeftOut, "Bard: the plugin links' redraws took too long"),
             $"cap: a redraw that never ends lets the links' stage go on after {SceneLoader.LinkFrames} frames, listed ({linking})");
         var looking = rig.RunUntil(() => rig.Loader.Stage != SceneLoadStage.Looking, SceneLoader.LookFrames + 50);
         Assertions.Check(looking == SceneLoader.LookFrames + 1 && rig.Loader.Stage == SceneLoadStage.Posing, $"cap: the looks' wait too ({looking})");
@@ -258,7 +258,7 @@ internal static class SceneLoadScenarios
         reading.Game.ReadsDone = false;
         reading.Start(Scene());
         reading.Run();
-        Assertions.Check(reading.Game.Reads.Single().Drops > 0 && Has(reading.Loader.Report.LeftOut, "its MCDF took longer than 3600 frames to read") && reading.Calls.Contains("look 202 redraw=True"),
+        Assertions.Check(reading.Game.Reads.Single().Drops > 0 && Has(reading.Loader.Report.LeftOut, "its MCDF took too long to read") && reading.Calls.Contains("look 202 redraw=True"),
             "cap: an MCDF read that never ends is dropped after the links' cap, and the spawn takes its .chara look");
 
         var undrawn = new Rig();

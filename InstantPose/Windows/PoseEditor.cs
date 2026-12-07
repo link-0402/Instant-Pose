@@ -913,7 +913,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         if (!sent || pulled.Count == 0)
         {
             session.Gestures.CancelGroup();
-            LastGesture = sent ? $"{name}: nothing is past its range." : $"{name}: couldn't apply, the pose changed or has no rest pose.";
+            LastGesture = sent ? $"{name}: nothing is past its range." : $"Couldn't apply {name}: the pose changed or has no rest pose.";
             return sent ? LastGesture : null;
         }
         session.Gestures.EndGroup();
@@ -1192,7 +1192,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         {
             session.Gestures.Cancel();
             Forget();
-            LastGesture = "Reset to rest pose: couldn't apply.";
+            LastGesture = "Couldn't reset to the rest pose.";
             return false;
         }
         if (ExpressionSliders.ReferenceZeroes(active.Key, body.Model))
@@ -1502,7 +1502,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 return $"Gizmo {Operation}.";
             case HotkeyAction.ToggleAxes:
                 Axes = Axes == GizmoAxes.Bone ? GizmoAxes.Character : GizmoAxes.Bone;
-                return $"{Axes} axes.";
+                return Axes == GizmoAxes.Character ? "Actor axes." : "Bone axes.";
             case HotkeyAction.ToggleOverlay:
                 if (OverlayMode != BoneOverlayMode.Off)
                 {

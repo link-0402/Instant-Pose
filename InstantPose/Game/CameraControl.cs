@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace InstantPose.Game;
 
-/// <summary>A game camera property the Camera tab and the Bridge set and reset one at a time.</summary>
+/// <summary>A game camera property the camera editor and the Bridge set and reset one at a time.</summary>
 internal enum CameraProperty
 {
     Angle,

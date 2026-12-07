@@ -155,7 +155,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
 
     /// <summary>
     /// The scene library's open (P8.5): reads the scene file at <paramref name="path"/>, whose options then show below the Scene section's
-    /// buttons and in the Scene tab. Why not, or null; a file already being read or waiting for its options is left as it is.
+    /// buttons and in the Scene window. Why not, or null; a file already being read or waiting for its options is left as it is.
     /// </summary>
     public string? Open(string path)
     {
@@ -233,7 +233,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         ImGui.SameLine();
         if (ImGui.RadioButton("Replace it##scene-replace", replace))
             replace = true;
-        Ui.Tooltip("Delete what you added first. Your character, the default camera, camera lights and other plugins' actors stay.");
+        Ui.Tooltip("Delete spawned actors, props, lights and cameras first. Your character, the default camera and camera lights stay.");
         if (replace)
         {
             // Each spawn by the name the lists show (Hide player names applied).
@@ -366,9 +366,9 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         var frames = Loader.StageFrames;
         Ui.Spinner();
         ImGui.SameLine();
-        Ui.HintWrapped($"Loading the scene. {SceneLoadChoices.Progress(stage, frames)}");
+        Ui.HintWrapped($"Loading the scene. {SceneLoadChoices.Progress(stage)}");
         if (SceneLoadChoices.Cap(stage) is { } cap)
-            ImGui.ProgressBar(Math.Clamp(frames / (float)cap, 0, 1), new Vector2(-1, 0), $"{frames} / {cap} frames");
+            ImGui.ProgressBar(Math.Clamp(frames / (float)cap, 0, 1), new Vector2(-1, 0), string.Empty);
         if (ImGui.Button("Cancel##scene-load-stop"))
             Loader.Cancel();
         Ui.Tooltip("Stop here. What's loaded so far stays.");
@@ -405,7 +405,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             foreach (var item in report.Done)
                 Ui.HintWrapped($"- {item}");
             if (report.Stages.Count > 0)
-                Ui.HintWrapped($"Stages: {string.Join(", ", report.Stages.Select(stage => $"{stage.Stage} {stage.Frames} frames"))}.");
+                Ui.HintWrapped($"Steps run: {string.Join(", ", report.Stages.Select(stage => SceneLoadChoices.Doing(stage.Stage)))}.");
         }
         if (ImGui.Button("Close##scene-load-report"))
             reporting = false;

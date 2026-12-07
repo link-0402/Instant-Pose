@@ -5,7 +5,7 @@ namespace InstantPose.Testing;
 
 /// <summary>
 /// The face expression tool (P9.8b): the chosen actor's sliders and weights, a weight set as one slider drag (begin, move, end: one undo step)
-/// and the reset, through the same <see cref="Windows.PoseEditor"/> calls the Pose tab's Face expression section makes.
+/// and the reset, through the same <see cref="Windows.PoseEditor"/> calls the pose editor's Face expression section makes.
 /// </summary>
 internal sealed partial class BridgeTools
 {

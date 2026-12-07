@@ -6,7 +6,7 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The Pose tab's face expression sliders (p9-map row 47), laid out as Ktisis's Expressions tab lays them out
+/// The pose editor's face expression sliders (p9-map row 47), laid out as Ktisis's Expressions tab lays them out
 /// (<c>Interface/Editor/Properties/ActorPropertyList.cs</c>, <c>DrawExpressionsTab</c>, GPL-3.0): by the data's priority, a pair's left and right
 /// on one row with its name, Link moving both sides together, and a reset. Each drag is one gesture on the face's bones and one undo step
 /// (<see cref="PoseEditor.ExpressionBegin"/>); the weights come from the editor, so an undo moves the sliders back. Off, with why, for a face
@@ -16,7 +16,7 @@ internal sealed class ExpressionPanel
 {
     // Ktisis's default: each side alone.
     private bool link;
-    // Whether a slider was held this frame: a drag whose slider stopped drawing (the header folded, another tab) ends with it.
+    // Whether a slider was held this frame: a drag whose slider stopped drawing (the header folded, another pick) ends with it.
     private bool taken;
 
     public void Draw(PoseEditor editor)

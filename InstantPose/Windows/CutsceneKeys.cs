@@ -8,7 +8,7 @@ using InstantPose.Game;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The cutscene camera's game side, shared by the Camera tab, the hotkeys and the Bridge tool: the .xcp file opened (<see cref="XcpReader"/>,
+/// The cutscene camera's game side, shared by the camera editor, the hotkeys and the Bridge tool: the .xcp file opened (<see cref="XcpReader"/>,
 /// its folder remembered as Brio's <c>LastXATPath</c>), the base actor (the GPose target when tracked, else your GPose character, or an actor
 /// picked; where it is drawn and how it is turned, as Brio's <c>CutsceneManager.StartPlayback</c> reads the GPose target's draw object), play,
 /// pause, stop and seek on <see cref="PoseSession.Cutscene"/>, and the hide-while-playing setting (Brio's "Hide Brio On Play"; here the windows

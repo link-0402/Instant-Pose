@@ -22,10 +22,11 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     private const string CatalogPopup = "prop-catalog";
     private const string StainPopup = "prop-stain";
 
-    // The picked prop, the last action's problem, and whether the catalog placed a prop in this draw.
+    // The picked prop, the last action's problem, whether the catalog placed a prop in this draw, and why it refused one in this draw.
     private int picked = -1;
     private string? problem;
     private bool placedNow;
+    private string? catalogRefused;
 
     // The catalog: its search and the entries it finds, found again when the search or the list changes; the ids typed by hand.
     private string search = string.Empty;
@@ -88,7 +89,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             return;
         }
         if (session.PropSheets.Problem is { } sheets)
-            Ui.Banner("prop-sheets", Severity.Warning, $"Part of the catalog couldn't be read: {sheets}");
+            Ui.Banner("prop-sheets", Severity.Warning, $"Part of the catalogue couldn't be read: {sheets}");
         if (problem != null)
             Ui.Banner("props-problem", Severity.Warning, problem);
         if (session.Props.Views.FirstOrDefault(view => view.Id == picked) is { } prop)
@@ -215,25 +216,28 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     /// The catalog popup: a search, the favourites and the props placed last in folded sections, the whole list under a clipper (only the rows
     /// in view are drawn) with each row's favourite star, and model ids typed by hand in a folded section. The list gives up the height an open
     /// section takes (each shows three rows), so the popup stays under about 480 px with every section open. Favourites start open when there
-    /// are any. A click places the prop at your character and picks it. Whether one was placed.
+    /// are any. A click places the prop at your character and picks it. Whether one was placed; <paramref name="refused"/> is why a placing
+    /// or a favourite this draw was refused, for the window that opened the catalog to show (the editor's banner shows only with a prop picked).
     /// </summary>
-    public bool DrawCatalog(PoseSession session)
+    public bool DrawCatalog(PoseSession session, out string? refused)
     {
         placedNow = false;
+        catalogRefused = null;
+        refused = null;
         if (!ImGui.BeginPopup(CatalogPopup))
             return false;
         closeOnEscape();
         var scale = Theme.Current.Metrics.Scale;
         if (session.PropSheets.Load() is not { } entries)
         {
-            Ui.Hint("Loading the catalog…");
+            Ui.Hint("Loading the catalogue…");
             ImGui.EndPopup();
             return false;
         }
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
         ImGui.SetNextItemWidth(360 * scale);
-        Ui.SearchBox("##prop-search", ref search, "Search by name or model id (9001, 269)");
+        Ui.SearchBox("##prop-search", ref search, "Search by name or model ID (9001, 269)");
         if (foundFor != (search, entries.Count))
         {
             foundFor = (search, entries.Count);
@@ -242,7 +246,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         var listHeight = 300 * scale;
         listHeight -= QuickList(session, $"Favourites ({config.PropFavourites.Count})###prop-favourites", config.PropFavourites,
             "No favourites yet. Click a star to add one.", openFirst: true);
-        listHeight -= QuickList(session, $"Placed last ({config.PropRecents.Count})###prop-recents", config.PropRecents, "Nothing placed yet.");
+        listHeight -= QuickList(session, $"Recent ({config.PropRecents.Count})###prop-recents", config.PropRecents, "Nothing placed yet.");
         Ui.Hint($"{found.Length} of {entries.Count}");
         if (ImGui.BeginChild("##prop-catalog-list", new Vector2(360 * scale, Math.Max(120 * scale, listHeight))))
         {
@@ -262,7 +266,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         }
         ImGui.EndChild();
 
-        if (ImGui.CollapsingHeader("Model ids###prop-typed-ids"))
+        if (ImGui.CollapsingHeader("Model IDs###prop-typed-ids"))
         {
             var width = 70 * scale;
             ImGui.SetNextItemWidth(width);
@@ -271,30 +275,32 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
             ImGui.SameLine();
             ImGui.SetNextItemWidth(width);
             ImGui.InputInt("##prop-secondary", ref typedSecondary, 0, 0);
-            Ui.Tooltip("Secondary id");
+            Ui.Tooltip("Secondary ID");
             ImGui.SameLine();
             ImGui.SetNextItemWidth(width);
             ImGui.InputInt("##prop-variant", ref typedVariant, 0, 0);
             Ui.Tooltip("Variant");
             ImGui.SameLine();
             var typed = (uint)typedSet <= ushort.MaxValue && (uint)typedSecondary <= ushort.MaxValue && (uint)typedVariant <= ushort.MaxValue && typedSet > 0;
-            if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Place##prop-typed", typed ? null : "Each id is 0 to 65535, and the set can't be 0.", enabled: typed))
+            if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Place##prop-typed", typed ? null : "Each ID is 0 to 65535, and the set can't be 0.", enabled: typed))
             {
                 Placed(Place(session, new PropModel((ushort)typedSet, (ushort)typedSecondary, (ushort)typedVariant)));
                 ImGui.CloseCurrentPopup();
             }
-            Ui.Hint("A weapon model's set, secondary id and variant.");
+            Ui.Hint("A weapon model's set, secondary ID and variant.");
         }
         ImGui.EndPopup();
+        refused = catalogRefused;
         return placedNow;
     }
 
-    /// <summary>A prop the catalog placed: picked, or the problem kept.</summary>
+    /// <summary>A prop the catalog placed: picked, or the problem handed to the catalog's caller.</summary>
     private void Placed((PropView? Prop, string? Problem) result)
     {
-        problem = result.Problem;
+        catalogRefused = result.Problem;
         if (result.Prop == null)
             return;
+        problem = null;
         picked = result.Prop.Id;
         placedNow = true;
     }
@@ -357,7 +363,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     {
         var favourite = config.PropFavourites.Contains(model.Value);
         if (UiHelpers.IconToggle("star", FontAwesomeIcon.Star, ref favourite, favourite ? "Remove from favourites" : "Add to favourites", ghost: true))
-            problem = SetFavourite(model, favourite);
+            catalogRefused = SetFavourite(model, favourite);
     }
 
     private static string StainName(PoseSession session, byte id) =>

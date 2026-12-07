@@ -120,7 +120,7 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
             ImGui.PushID($"reference-{image.Id}");
             var locked = image.Locked;
             if (UiHelpers.IconToggle("lock", FontAwesomeIcon.Lock, ref locked,
-                    image.Locked ? "Locked: clicks pass through to the game. Unlock to move or resize it." : "Lock: clicks pass through to the game, and it can't be moved or resized."))
+                    image.Locked ? "Clicks pass through to the game. Unlock to move or resize it." : "Lock the image so clicks pass through to the game."))
                 image.Locked = locked;
             ImGui.SameLine();
             if (Ui.IconButton("close", FontAwesomeIcon.Times, "Close this image."))
@@ -247,7 +247,7 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
         // The toolbar shows only while unlocked, so this toggle is always off here; the Reference images popup unlocks.
         var locked = image.Locked;
         if (UiHelpers.IconToggle("reference-lock", FontAwesomeIcon.Lock, ref locked,
-                "Lock: clicks pass through to the game, and it can't be moved or resized. Unlock it from the Reference images button."))
+                "Lock the image so clicks pass through. Unlock it from the Reference images button."))
             image.Locked = locked;
         var width = 90 * scale;
         ImGui.SameLine();
@@ -270,7 +270,7 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
             image.Rotation = rotation;
         Ui.Tooltip("Rotation, clockwise");
         ImGui.SameLine();
-        if (Ui.IconButton("reference-reset", FontAwesomeIcon.Undo, "Reset zoom, pan and rotation."))
+        if (Ui.IconButton("reference-reset", FontAwesomeIcon.UndoAlt, "Reset zoom, pan and rotation."))
         {
             image.Zoom = 1f;
             image.Pan = Vector2.Zero;

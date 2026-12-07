@@ -233,7 +233,7 @@ internal static class ImportChoice
             notes.Add("No bones are selected, so nothing is imported.");
         var plain = partials.Count(partial => partial.Bones.Length > 0 && partial.Description == null);
         if (plain > 0)
-            notes.Add($"{plain} skeleton {(plain == 1 ? "part has" : "parts have")} no rest pose and {(plain == 1 ? "was" : "were")} skipped.");
+            notes.Add("Bones without a rest pose were skipped.");
 
         var taken = TakenSlots(source, options, slots, notes);
 

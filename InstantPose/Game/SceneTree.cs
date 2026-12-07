@@ -23,7 +23,7 @@ internal enum SceneGroup
 }
 
 /// <summary>
-/// One part of the live session the Scene tab shows: an actor by its object index and address (an identity key only: the game hands the same
+/// One part of the live session the Scene window shows: an actor by its object index and address (an identity key only: the game hands the same
 /// slot out again at the same address), a prop, light or camera by its list's id (never used again in the session; the default camera is 0).
 /// </summary>
 internal readonly record struct SceneItem(SceneItemKind Kind, int Id, nint Address = 0)
@@ -309,8 +309,10 @@ internal sealed class SceneTree
     /// <summary>
     /// A scene's folders made again (a load), with new ids so a scene loaded twice makes two sets, after the folders there. A folder is made
     /// once for each group whose parts it holds now, through the folders in it: an older scene's folder can hold several groups' parts, and is
-    /// split into one folder per group, each with its name and hide. An empty folder is made once, in its saved group (actors when the file has
-    /// none). Each item the load made or posed for a scene id in <paramref name="items"/> goes in its folder's piece of its group, out of any it
+    /// split into one folder per group, each with its name and hide. An empty folder is made once, in its saved group; one with none (an older
+    /// file's, or one whose items were all left out when the file was read) goes with the folder above it: the first saved group up the
+    /// parents, else the first group (in the groups' order) the nearest of them holds, else actors at the top level; the folders on the way are
+    /// made in that group too. Each item the load made or posed for a scene id in <paramref name="items"/> goes in its folder's piece of its group, out of any it
     /// was in (your GPose character has one place); a child the load didn't make is left out, and a folder that held parts in the scene but holds
     /// nothing now, below it either, isn't made. A piece goes in its parent's piece of the same group, else to the top level. A folder's hide
     /// carries down to what it holds. How many of the scene's folders were made (a split one counts once), and the items whose folder hide that
@@ -321,7 +323,8 @@ internal sealed class SceneTree
         var byId = new Dictionary<Guid, SceneFolder>();
         foreach (var folder in scene)
             byId.TryAdd(folder.Id, folder);
-        // The groups each folder holds parts of now, through the folders in it: none when all its parts stayed out.
+        // The groups each folder holds parts of now, through the folders in it: none when all its parts stayed out. An empty folder with no
+        // group holds none yet: it takes one from the folders above it, below.
         var groups = new Dictionary<Guid, HashSet<SceneGroup>>();
         HashSet<SceneGroup> Groups(SceneFolder folder, int depth)
         {
@@ -330,8 +333,8 @@ internal sealed class SceneTree
             var held = groups[folder.Id] = [];
             if (depth > byId.Count)
                 return held;
-            if (folder.Children.Count == 0)
-                held.Add(folder.Kind ?? SceneGroup.Actors);
+            if (folder.Children.Count == 0 && folder.Kind is { } saved)
+                held.Add(saved);
             foreach (var child in folder.Children)
             {
                 if (items.TryGetValue(child, out var item))
@@ -341,11 +344,30 @@ internal sealed class SceneTree
             }
             return held;
         }
+        foreach (var folder in byId.Values)
+            Groups(folder, 0);
+        // The parent that lists the folder as its child, or null at the top level.
+        SceneFolder? Above(SceneFolder folder) =>
+            folder.Parent is { } parent && byId.TryGetValue(parent, out var above) && above.Children.Contains(folder.Id) ? above : null;
+        var own = groups.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray());
+        foreach (var loose in byId.Values.Where(folder => folder.Children.Count == 0 && folder.Kind == null))
+        {
+            // Up the parents to the first with a group, every folder on the way (that one too) made in it.
+            var path = new List<SceneFolder> { loose };
+            SceneGroup? group = null;
+            for (var at = Above(loose); at != null && group == null && path.Count <= byId.Count; at = Above(at))
+            {
+                group = at.Kind ?? (own[at.Id].Length > 0 ? own[at.Id].Min() : null);
+                path.Add(at);
+            }
+            foreach (var folder in path)
+                groups[folder.Id].Add(group ?? SceneGroup.Actors);
+        }
         var made = new Dictionary<(Guid Source, SceneGroup Group), Folder>();
         var count = 0;
         foreach (var folder in byId.Values)
         {
-            var held = Groups(folder, 0);
+            var held = groups[folder.Id];
             if (held.Count == 0 || NameProblem(folder.Name) != null)
                 continue;
             count++;

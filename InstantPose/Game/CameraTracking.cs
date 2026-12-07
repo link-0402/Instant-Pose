@@ -49,7 +49,7 @@ internal interface ICameraBones
 
     /// <summary>
     /// The tracked actor the camera orbits (the game's own answer, asked on the tick) and its game object's position, the place the game's orbit
-    /// follows (a walk moves it, an Actor-tab move of the drawn skeleton doesn't); null when it orbits nothing, an actor not tracked, or the place
+    /// follows (a walk moves it, an Actor transform move of the drawn skeleton doesn't); null when it orbits nothing, an actor not tracked, or the place
     /// isn't finite.
     /// </summary>
     (ActorId Actor, Vector3 Root)? Orbited(nint camera);
@@ -171,7 +171,7 @@ internal sealed class CameraTracking(nint camera, CameraTrack track, Vector3? re
     /// <summary>
     /// Reads the tracked point and, for Follow, the place it is kept relative to, for the next updates of the camera: the orbited actor's game
     /// object position, which the game's orbit already follows, whether or not it is the tracked actor. So a walk isn't counted twice, and an
-    /// Actor-tab move (the drawn skeleton only) is followed. Nothing read (a redraw, no orbited actor that is tracked) leaves the sample empty, so
+    /// Actor transform move (the drawn skeleton only) is followed. Nothing read (a redraw, no orbited actor that is tracked) leaves the sample empty, so
     /// the updates write nothing. After the pose writer, on the framework thread.
     /// </summary>
     public void Sample(ICameraBones bones)

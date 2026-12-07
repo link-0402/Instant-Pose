@@ -91,7 +91,7 @@ internal sealed class SettingsWindow : ToolWindow
     /// <summary>Each time the window opens, it shows General.</summary>
     public override void OnOpen() => tab = GeneralTab;
 
-    /// <summary>The gizmo's switches (the pose toolbar's too): axis flip, Ctrl snaps and Shift drops, each saved when changed.</summary>
+    /// <summary>The gizmo's switches: axis flip, Ctrl snaps and Shift drops, each saved when changed.</summary>
     private static void DrawGizmo(PoseEditor editor)
     {
         Ui.SectionHeader("Gizmo");
@@ -103,7 +103,7 @@ internal sealed class SettingsWindow : ToolWindow
         if (ImGui.Checkbox("Ctrl snaps##hold-snap", ref holdSnap))
             editor.AllowHoldSnap = holdSnap;
         Ui.Tooltip("Hold Ctrl while dragging to rotate in 5° steps and move or scale in 0.1 steps, or Ctrl+Shift for 0.5° and 0.01. " +
-                   "Move + turn and lights snap their position only.");
+                   "Move + rotate and lights snap position only.");
         var raySnap = editor.AllowRaySnap;
         if (ImGui.Checkbox("Shift drops##ray-snap", ref raySnap))
             editor.AllowRaySnap = raySnap;
@@ -138,11 +138,11 @@ internal sealed class SettingsWindow : ToolWindow
         var moves = freeKeys.Moves;
         if (ImGui.Checkbox("Keys move the camera##free-moves", ref moves))
             freeKeys.Moves = moves;
-        Ui.Tooltip("When off, a new free camera turns with the mouse only, and the keys stay the game's until you turn movement on.");
+        Ui.Tooltip("When off, a new free camera only rotates with the mouse, and the keys stay the game's.");
         var flip = freeKeys.Flip;
         if (ImGui.Checkbox("Flip keys past 90° roll##free-flip", ref flip))
             freeKeys.Flip = flip;
-        Ui.Tooltip("With the view rolled past 90°, left and right, up and down and mouse turning swap to match the screen.");
+        Ui.Tooltip("Past 90° of roll, the movement keys and mouse rotation flip to match the screen.");
     }
 
     /// <summary>The General tab: the GPose target, the reopen button, the autosave, the free camera and the camera undo size.</summary>
@@ -162,7 +162,7 @@ internal sealed class SettingsWindow : ToolWindow
             var hideNames = roster.HidePlayerNames;
             if (ImGui.Checkbox("Hide player names", ref hideNames))
                 roster.HidePlayerNames = hideNames;
-            Ui.Tooltip("Show players as Actor 1, Actor 2… in every list and the GPose target window. NPCs and renamed actors keep their names.");
+            Ui.Tooltip("Show players as Actor 1, Actor 2… everywhere. NPCs and renamed actors keep their names.");
             ImGui.Spacing();
         }
         if (posing.Reopen is { } reopen)
@@ -190,7 +190,7 @@ internal sealed class SettingsWindow : ToolWindow
         // Brio's undo history size (UI/Windows/SettingsWindow.cs, lines 918 to 921), here the camera's own, apart from the pose's.
         Ui.SectionHeader("Camera undo");
         var undoSize = heldUndoSize ?? editor.CameraUndoSize;
-        Ui.Label("Steps kept", "How many changes each camera can undo, apart from the pose. Its keys are unbound until you set them in Hotkeys.");
+        Ui.Label("Steps kept", "Changes each camera can undo, separate from the pose. Bind its keys in Hotkeys.");
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
         if (ImGui.SliderInt("##camera-undo-size", ref undoSize, 0, CameraHistory.MaxLimit))
             heldUndoSize = undoSize;
@@ -286,14 +286,14 @@ internal sealed class SettingsWindow : ToolWindow
         }
         if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save now", "Autosave every edited actor's pose and the scene now.", enabled: !autoSaver.Busy))
             autoSaver.SaveNow();
-        Ui.HintWrapped(autoSaver.Message ?? $"Saved to {autoSaver.Root}, each with the scene. The pose and scene libraries list them.");
+        Ui.HintWrapped(autoSaver.Message ?? $"Saved with the scene to {autoSaver.Root}, and listed in the libraries.");
     }
 
     /// <summary>The hotkey table's groups, in <see cref="Hotkeys.Order"/>'s order, each with its help for the row that names it.</summary>
     private static readonly (string Name, string? Help)[] HotkeyGroups =
     [
         ("Posing", null),
-        ("Camera", "Free camera keys work while held with at least their ticked modifiers, with the game or this window in front. Escape in the game stops the free camera."),
+        ("Camera", "Free camera keys work while held with their ticked modifiers. Escape in the game stops the free camera."),
         ("Cutscene", "Cutscene keys work with the game or this window in front, even while the windows are hidden."),
     ];
 
@@ -364,7 +364,7 @@ internal sealed class SettingsWindow : ToolWindow
             if (Ui.Combo("##key", ref index, names))
                 next = index <= 0 ? HotkeyBinding.None : next with { Key = (int)bindable[index - 1] };
             ImGui.TableNextColumn();
-            if (Ui.IconButton("default", FontAwesomeIcon.Undo, $"Reset to default ({Hotkeys.Describe(Hotkeys.Defaults.GetValueOrDefault(action) ?? HotkeyBinding.None, PosingWindow.KeyName)})"))
+            if (Ui.IconButton("default", FontAwesomeIcon.UndoAlt, $"Reset to default ({Hotkeys.Describe(Hotkeys.Defaults.GetValueOrDefault(action) ?? HotkeyBinding.None, PosingWindow.KeyName)})"))
                 next = Hotkeys.Defaults.GetValueOrDefault(action) ?? HotkeyBinding.None;
             ImGui.SameLine();
             if (Ui.IconButton("unbind", FontAwesomeIcon.Times, "Clear key", binding.IsBound))

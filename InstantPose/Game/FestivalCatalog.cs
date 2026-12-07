@@ -49,7 +49,7 @@ internal sealed class FestivalCatalog
     /// <summary>Whether <paramref name="id"/> may be put on or given a phase: in the list, not "None" and not unsafe.</summary>
     public bool IsOffered(ushort id) => Find(id) is { Unsafe: false } entry && entry.Id != 0;
 
-    /// <summary>The name the World tab shows: the list's (unsafe ones marked), else the id alone.</summary>
+    /// <summary>The name the World editor shows: the list's (unsafe ones marked), else the id alone.</summary>
     public string Name(ushort id) => Find(id) is { } entry ? entry.Unsafe ? $"{entry.Name} (unsafe)" : entry.Name : $"Festival {id}";
 
     /// <summary>The offered festivals whose name holds the search (case ignored) or whose id starts with it.</summary>

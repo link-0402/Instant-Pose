@@ -9,7 +9,7 @@ namespace InstantPose.Windows;
 /// The scene loader's game side (p8-map row P8.3a): <see cref="SceneLoader"/> driven once a framework tick after the session's, through the
 /// services that own each part's undo (<see cref="ActorSpawns"/> and <see cref="ActorLinks"/> for spawns and their links, <see cref="CharaApplies"/>
 /// for looks, the gestures and <see cref="ModelTransformService"/> for poses and model transforms, <see cref="PropSpawns"/>,
-/// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="EnvironmentRecords.Apply"/>, and the Scene tab's <see cref="SceneTree"/> with
+/// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="EnvironmentRecords.Apply"/>, and the Scene window's <see cref="SceneTree"/> with
 /// its hides through <see cref="SceneTreeActions"/>). Every call is checked again against the actor's
 /// index and address, and a plugin or placement call only against Instant Pose's own spawns; 201 gets only its look (memory) and its pose and
 /// model transform. A pose goes on the way an import's preview does, but in one tick: its partials watched until their copies are there,

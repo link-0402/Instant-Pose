@@ -23,6 +23,7 @@ internal static class SceneTreeScenarios
         Scenarios.Run(Records);
         Scenarios.Run(Restores);
         Scenarios.Run(Splits);
+        Scenarios.Run(EmptyWithoutGroup);
     }
 
     private static readonly SceneItem You = SceneItem.Actor(new ActorId(201, 0x1000), true), One = SceneItem.Actor(new ActorId(202, 0x2000), false),
@@ -338,5 +339,42 @@ internal static class SceneTreeScenarios
         Assertions.Check(record.All(folder => folder.Kind != null) && remade == 7 && again.Count == 7 &&
                          again.Folders.Select(folder => (folder.Name, folder.Kind)).SequenceEqual(folders.Select(folder => (folder.Name, folder.Kind))),
             "split: the split folders, saved and loaded again, come back as they are");
+    }
+
+    /// <summary>
+    /// An older scene's empty folders with no group (left empty, or emptied when the file was read): one inside a folder of lights, one inside a
+    /// folder split in two, and one inside a folder that holds only it.
+    /// </summary>
+    static void EmptyWithoutGroup()
+    {
+        Guid lamps = Guid.NewGuid(), spare = Guid.NewGuid(), mixed = Guid.NewGuid(), extra = Guid.NewGuid(), outer = Guid.NewGuid(), inner = Guid.NewGuid();
+        Guid key = Guid.NewGuid(), fill = Guid.NewGuid(), one = Guid.NewGuid();
+        SceneFolder[] scene =
+        [
+            new(lamps, "Lamps", null, false, [key, spare]),
+            new(spare, "Spare", lamps, false, []),
+            new(mixed, "Mixed", null, false, [fill, extra, one]),
+            new(extra, "Extra", mixed, false, []),
+            new(outer, "Outer", null, false, [inner]),
+            new(inner, "Inner", outer, false, []),
+        ];
+        var items = new Dictionary<Guid, SceneItem> { [key] = Key, [fill] = Fill, [one] = One };
+        var tree = new SceneTree();
+        var (made, _) = tree.Restore(scene, items);
+        var folders = tree.Folders;
+        Assertions.Check(made == 6 && tree.Count == 7, "empty, no group: each folder is made once, the split one once per group");
+        var lampsPiece = folders.Single(folder => folder.Name == "Lamps");
+        var sparePiece = folders.Single(folder => folder.Name == "Spare");
+        Assertions.Check(lampsPiece.Kind == SceneGroup.Lights && sparePiece.Kind == SceneGroup.Lights && sparePiece.Parent == lampsPiece.Id &&
+                         lampsPiece.Children.SequenceEqual([SceneNode.Of(Key), SceneNode.Of(sparePiece.Id)]),
+            "empty, no group: inside a folder of lights it is a lights folder, in its place; no stray actors folder");
+        var mixedActors = folders.Single(folder => folder is { Name: "Mixed", Kind: SceneGroup.Actors });
+        Assertions.Check(folders.Single(folder => folder.Name == "Extra") is { Kind: SceneGroup.Actors } extraPiece && extraPiece.Parent == mixedActors.Id &&
+                         folders.Count(folder => folder.Name == "Mixed") == 2,
+            "empty, no group: inside a split folder it goes with the first group of the groups' order");
+        var outerPiece = folders.Single(folder => folder.Name == "Outer");
+        Assertions.Check(outerPiece is { Kind: SceneGroup.Actors, Parent: null } && folders.Single(folder => folder.Name == "Inner") is { Kind: SceneGroup.Actors } innerPiece &&
+                         innerPiece.Parent == outerPiece.Id,
+            "empty, no group: with no group above either, it and the folders above it are actors folders, kept nested");
     }
 }

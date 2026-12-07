@@ -7,7 +7,7 @@ namespace InstantPose.Testing;
 /// <summary>
 /// The actors tool: the tracked GPose actors with which of them Instant Pose spawned, a clone of one spawned (waiting for it to be drawn),
 /// and our spawns deleted, one or all. Another tool's actor is never deleted. The actor list's row actions through the same
-/// <see cref="ActorRoster"/> the Actors tab uses: pick the actor to pose, rename, hide and show, Move to you, Move to camera; the GPose
+/// <see cref="ActorRoster"/> the Scene window's Actors group uses: pick the actor to pose, rename, hide and show, Move to you, Move to camera; the GPose
 /// target sync's two settings and the hide-player-names setting, and what the GPose target window's name hook shows; the partner presets: listed, made, changed and deleted only in the store's unsaved copy (dropped by
 /// release_settings), and spawned; a minion, mount or ornament set on a spawn with a companion slot, waiting for it to be drawn; and the
 /// actors from the world listed and one copied into GPose, waiting for it to settle as a clone.
@@ -430,7 +430,7 @@ internal sealed partial class BridgeTools
             ["gposeTarget"] = roster.TargetIndex,
             ["targetSync"] = TargetSyncNode(),
             ["picked"] = new JsonArray([.. session.Picks.Picked.Select(picked => (JsonNode)picked.ObjectIndex)]),
-            // In the Actors tab's order: you, our spawns with their companions, then the others.
+            // In the Scene window's order: you, our spawns with their companions, then the others.
             ["actors"] = new JsonArray([.. roster.Rows().Select(row => (JsonNode)new JsonObject
             {
                 ["index"] = row.Index,

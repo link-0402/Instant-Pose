@@ -250,7 +250,7 @@ internal static class SceneCaptureScenarios
             $"capture: You and three spawns are taken, You first though the list had it third ({captured.Problem})");
         Assertions.Check(reads.Poses.Order().SequenceEqual([201, 202, 203, 204]) && reads.Looks.Order().SequenceEqual([201, 202, 203, 204]),
             $"capture: poses and looks are read off the taken actors only ({string.Join(",", reads.Poses)})");
-        Assertions.Check(Has(captured, "Skipped an actor that wasn't spawned here") && Has(captured, "Skipped an actor that's still loading") &&
+        Assertions.Check(Has(captured, "Skipped an actor that isn't a spawned actor") && Has(captured, "Skipped an actor that's still loading") &&
                          Has(captured, "Skipped an actor that isn't loaded"),
             $"capture: another plugin's actor, a spawn still drawing and one not drawn are listed with why ({string.Join(" / ", captured.LeftOut)})");
         Assertions.Check(!captured.LeftOut.Any(item => item.Contains("205", StringComparison.Ordinal)), "capture: a spawn's companion goes with its spawn, not listed as left out");
@@ -271,7 +271,7 @@ internal static class SceneCaptureScenarios
         Assertions.Check(one.Links is { } links && links.Collection == Collection && links.Design == Design && links.Profile == null && links.Glamourer == "AAEC" &&
                          links.Mcdf == new SceneMcdf("char.mcdf", 4096) && one.Companion == new CompanionPick(CompanionKind.Mount, 12),
             "links: a spawn's collection and design by id and name, its Glamourer state, its MCDF by file name and size, and its mount");
-        Assertions.Check(scene.Scene.Actors[2].Links == null && Has(scene, "Customize+ profile was copied from another actor and has no id"),
+        Assertions.Check(scene.Scene.Actors[2].Links == null && Has(scene, "Customize+ profile was copied from another actor and has no ID"),
             "links: a clone's copied Customize+ profile, with no id, isn't kept and is listed");
         Assertions.Check(scene.Scene.Actors[3].Links == null && Has(scene, "Penumbra links it to another actor"),
             "links: a spawn Penumbra ties to another object keeps its look only, listed");

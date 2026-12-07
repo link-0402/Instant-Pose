@@ -9,7 +9,7 @@ namespace InstantPose.Testing;
 /// <summary>
 /// The props tool: the props Instant Pose placed, each with what the game holds for it (alive, visible, its transform read back from the
 /// weapon object), the catalog with a search, and a prop added (by ids or a catalog row), duplicated, moved, restained, hidden or deleted
-/// through the same <see cref="PropSpawns"/> and <see cref="PropPanel"/> the Props tab uses; attached to an actor's bone or detached (P9.5).
+/// through the same <see cref="PropSpawns"/> and <see cref="PropPanel"/> the prop editor uses; attached to an actor's bone or detached (P9.5).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -26,7 +26,7 @@ internal sealed partial class BridgeTools
             case "add":
                 return PropChange(() =>
                 {
-                    var panel = window.Props ?? throw new ArgumentException("The Props tab isn't there.");
+                    var panel = window.Props ?? throw new ArgumentException("The prop editor isn't there.");
                     PropModel model;
                     string? label = String(arguments, "label");
                     if (Int(arguments, "row") is { } row)

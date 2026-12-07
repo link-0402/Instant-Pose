@@ -174,8 +174,14 @@ internal sealed class SceneWindow : ToolWindow
             posing.Props?.OpenCatalog();
             openCatalog = false;
         }
-        if (posing.Props?.DrawCatalog(session) == true)
-            Show(ScenePick.Prop);
+        if (posing.Props is { } props)
+        {
+            // A placing the catalog refused shows here: the prop editor's banner shows only while a prop is picked.
+            if (props.DrawCatalog(session, out var refused))
+                Show(ScenePick.Prop);
+            if (refused != null)
+                problem = refused;
+        }
         DrawRename();
         DrawConfirm();
         DrawFolderDelete(tree);
@@ -228,9 +234,9 @@ internal sealed class SceneWindow : ToolWindow
         {
             posing.CloseOnEscape();
             var flying = list.Current.Kind == CameraKind.Free;
-            if (MenuItem("New camera", flying ? CameraList.FlyingRefused : null, "A new camera from the view now. It becomes the current one."))
+            if (MenuItem("New camera", flying ? CameraList.FlyingRefused : null, "Add a camera at the current view and switch to it."))
                 Made(list.Create());
-            if (MenuItem("Free camera", null, "A camera that flies, starting where the view is now."))
+            if (MenuItem("Free camera", null, "Add a flying camera at the current view."))
                 Made(list.CreateFree(posing.FreeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, posing.FreeKeys?.Moves ?? true));
             ImGui.EndPopup();
         }
@@ -267,8 +273,9 @@ internal sealed class SceneWindow : ToolWindow
     private void DrawProps(SceneTree tree)
     {
         ImGui.PushID("props");
+        var room = session.Props.Count < PropSpawns.MaxProps;
         var open = GroupHeader(SceneGroup.Props, "Props", propViews.Count,
-            session.Props.Count < PropSpawns.MaxProps ? "Add a prop from the catalog" : $"At most {PropSpawns.MaxProps} props", out var add);
+            room ? "Add a prop from the catalogue" : $"At most {PropSpawns.MaxProps} props. Delete one to add another.", out var add, room);
         if (add && posing.Props != null)
             openCatalog = true;
         if (open)
@@ -296,7 +303,7 @@ internal sealed class SceneWindow : ToolWindow
             foreach (var shape in LightPanel.Shapes)
             {
                 var name = LightPanel.ShapeName(shape);
-                if (MenuItem(name, null, $"A {name.ToLowerInvariant()} light at the camera, looking where it looks."))
+                if (MenuItem(name, null, $"Add a {name.ToLowerInvariant()} light at the camera, facing where it faces."))
                 {
                     var made = lights.Add(shape);
                     posing.Lights.Made(made);
@@ -320,7 +327,7 @@ internal sealed class SceneWindow : ToolWindow
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                Ui.HintWrapped("The camera lights show once a light is made or the world lights are found.");
+                Ui.HintWrapped("Camera lights show once you add a light or find the world lights.");
             }
             ImGui.TreePop();
         }
@@ -329,9 +336,10 @@ internal sealed class SceneWindow : ToolWindow
 
     /// <summary>
     /// A group's header: folded or open (kept for the session); a drop on it takes a part or folder of the group out to its top level; a right-click
-    /// offers New folder and Delete all; the + in the second column (<paramref name="add"/>). Whether it is open (then a tree push to pop).
+    /// offers New folder and Delete all; the + in the second column (<paramref name="add"/>), disabled with <paramref name="addTip"/> as the
+    /// reason while <paramref name="canAdd"/> is false. Whether it is open (then a tree push to pop).
     /// </summary>
-    private bool GroupHeader(SceneGroup group, string label, int count, string addTip, out bool add)
+    private bool GroupHeader(SceneGroup group, string label, int count, string addTip, out bool add, bool canAdd = true)
     {
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
@@ -341,18 +349,18 @@ internal sealed class SceneWindow : ToolWindow
             folded.Remove(group);
         else
             folded.Add(group);
-        Ui.Tooltip("Right-click for a new folder. Drag a part onto a folder to put it in, or here to take it out.");
+        Ui.Tooltip("Right-click to add a folder. Drag items onto a folder to move them in, or onto this header to move them out.");
         Drop(group, null, null);
         if (ImGui.BeginPopupContextItem("group-menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("New folder", null, "A folder for this group's parts."))
+            if (MenuItem("New folder"))
                 NewFolder(group, null);
             DeleteAllItem(group);
             ImGui.EndPopup();
         }
         ImGui.TableNextColumn();
-        add = Ui.GhostIconButton("add", FontAwesomeIcon.Plus, addTip);
+        add = Ui.GhostIconButton("add", FontAwesomeIcon.Plus, addTip, canAdd);
         return open;
     }
 
@@ -380,7 +388,7 @@ internal sealed class SceneWindow : ToolWindow
         };
         if (!MenuItem($"Delete all {label}...", count > 0 ? null : $"There are no {label} to delete."))
             return;
-        Confirm(count == 1 ? $"Delete the 1 {label.TrimEnd('s')}?" : $"Delete all {count} {label}?", "Delete all", run);
+        Confirm(count == 1 ? $"Delete 1 {label.TrimEnd('s')}?" : $"Delete {count} {label}?", "Delete all", run);
     }
 
     // ---- Folders ----
@@ -419,7 +427,7 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.TableNextColumn();
         var hidden = folder.Hidden;
         if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
-                hidden ? "Hidden, with all it holds. Click to show them." : "Hide all it holds, and what goes in later.", ghost: true))
+                hidden ? "Show this folder's contents." : "Hide this folder's contents, including items added later.", ghost: true))
             Apply(tree.SetHidden(folder.Id, hidden));
         if (open)
         {
@@ -506,7 +514,7 @@ internal sealed class SceneWindow : ToolWindow
             problem = list.Select(camera.Id);
             Show(ScenePick.Camera);
         }
-        Ui.Tooltip(saved ? "Click to switch to it." : "The game's own camera. Click to switch to it.");
+        Ui.Tooltip(saved ? "Click to switch to this camera." : "The game's default camera. Click to switch to it.");
         var item = SceneItem.Camera(camera.Id);
         DragSource(SceneNode.Of(item), camera.Name);
         Drop(SceneGroup.Cameras, folder, SceneNode.Of(item));
@@ -519,7 +527,7 @@ internal sealed class SceneWindow : ToolWindow
                 renameText = camera.Name;
                 opening = RenamePopup;
             }
-            if (MenuItem("Clone", null, "A copy of its values, made current."))
+            if (MenuItem("Clone", null, "Duplicate this camera and switch to it."))
                 Made(list.Clone(camera.Id));
             ImGui.Separator();
             if (MenuItem("Delete...", null, current ? "The default camera takes over." : null))
@@ -531,7 +539,7 @@ internal sealed class SceneWindow : ToolWindow
         {
             var locked = camera.Locked;
             if (UiHelpers.IconToggle("lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen, ref locked,
-                    locked ? "Locked: it keeps its view and ignores changes. Click to unlock it." : "Lock it: it keeps the view it has now.", ghost: true))
+                    locked ? "Camera is locked and ignores edits. Unlock to edit." : "Lock the camera at its current view.", ghost: true))
                 problem = list.SetLocked(camera.Id, locked);
         }
         ImGui.PopID();
@@ -581,7 +589,7 @@ internal sealed class SceneWindow : ToolWindow
         var hidden = row.Visible == false;
         var refused = roster.Refusal(row, ActorAction.Hide);
         if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
-                refused ?? (hidden ? "Hidden. Click to show it." : "Click to hide it. A redraw shows it again."), refused == null, ghost: true))
+                refused ?? (hidden ? "Show the actor." : "Hide the actor until it redraws."), refused == null, ghost: true))
             problem = roster.SetVisible(row.Index, !hidden);
         ImGui.PopID();
     }
@@ -602,24 +610,31 @@ internal sealed class SceneWindow : ToolWindow
             foreach (var note in spawn.Notes)
                 tip += "\n" + note;
         }
-        return tip + "\nClick to pose it. Ctrl+click or Shift+click picks several.";
+        return tip + "\nCtrl+click or Shift+click to select several.";
     }
+
+    /// <summary>
+    /// Runs a popup's action on the actor while its slot still holds it (the index with the same address): a slot freed and used again while
+    /// the popup was open holds another actor. Why not, or the action's own.
+    /// </summary>
+    private string? Still(ActorId id, Func<string?> run) => roster.Row(id.ObjectIndex)?.Id == id ? run() : "The actor is gone.";
 
     private void DrawActorMenu(ActorRow row)
     {
-        if (MenuItem("Rename", roster.Refusal(row, ActorAction.Rename), "Only this list shows the new name."))
+        var id = row.Id;
+        if (MenuItem("Rename", roster.Refusal(row, ActorAction.Rename), "Only these lists show the new name."))
         {
-            renaming = new Renaming(row.GameShown, ActorNames.MaxLength, text => roster.Rename(row.Index, text), () => roster.Rename(row.Index, null),
-                $"Shows \"{row.GameShown}\" again.");
+            renaming = new Renaming(row.GameShown, ActorNames.MaxLength, text => Still(id, () => roster.Rename(id.ObjectIndex, text)),
+                () => Still(id, () => roster.Rename(id.ObjectIndex, null)), $"Show \"{row.GameShown}\" again.");
             // A hidden player's name isn't put in the box: it starts empty, with the hidden label as its hint.
             renameText = row.Renamed || row.GameShown == row.GameName ? row.Name : string.Empty;
             opening = RenamePopup;
         }
-        if (MenuItem("Clone", roster.Refusal(row, ActorAction.Clone), "A copy, with the options in the + menu."))
+        if (MenuItem("Clone", roster.Refusal(row, ActorAction.Clone), "Spawn a copy, with the + menu's options."))
             problem = roster.Clone(row.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
-        if (MenuItem("Move to you", roster.Refusal(row, ActorAction.MoveToYou), "Puts it where your character is, facing your way."))
+        if (MenuItem("Move to you", roster.Refusal(row, ActorAction.MoveToYou), "Move it to your character, facing the same way."))
             problem = roster.MoveToYou(row.Index);
-        if (MenuItem("Move to camera", roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked, "Puts it under the camera, at its own height."))
+        if (MenuItem("Move to camera", roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked, "Move it under the camera at its own height."))
             problem = roster.MoveToCamera(row.Index);
         var picked = session.Picks.Count;
         if (picked > 1)
@@ -628,8 +643,8 @@ internal sealed class SceneWindow : ToolWindow
             if (MenuItem($"Clone selected ({picked})"))
                 problem = roster.ClonePicked().Problem;
             var ours = roster.PickedOurs;
-            if (MenuItem($"Delete selected ({ours})...", ours > 0 ? null : "None of them was spawned here."))
-                Confirm(ours == 1 ? "Delete the selected spawned actor?" : $"Delete the {ours} selected spawned actors? The others stay.", "Delete", () =>
+            if (MenuItem($"Delete selected ({ours})...", ours > 0 ? null : "None of the selected actors is a spawned actor."))
+                Confirm(ours == 1 ? "Delete 1 selected spawned actor? The others stay." : $"Delete {ours} selected spawned actors? The others stay.", "Delete", () =>
                 {
                     roster.DeletePicked();
                     return null;
@@ -637,7 +652,7 @@ internal sealed class SceneWindow : ToolWindow
         }
         ImGui.Separator();
         if (MenuItem("Delete...", roster.Refusal(row, ActorAction.Delete)))
-            Confirm($"Delete {row.Shown}?", "Delete", () => roster.Delete(row.Index));
+            Confirm($"Delete {row.Shown}?", "Delete", () => Still(id, () => roster.Delete(id.ObjectIndex)));
     }
 
     /// <summary>The Actors group's + menu: New actor, Clone selected, From the world, From a preset, Presets, and the options a new actor takes.</summary>
@@ -647,12 +662,12 @@ internal sealed class SceneWindow : ToolWindow
             return;
         posing.CloseOnEscape();
         var you = actorRows.FirstOrDefault(row => row.Kind == ActorKind.Yours);
-        if (MenuItem("New actor", you == null ? "Your GPose character isn't there yet." : roster.Refusal(you, ActorAction.Clone), "A copy of your character."))
+        if (MenuItem("New actor", you == null ? "Your character isn't loaded yet." : roster.Refusal(you, ActorAction.Clone), "Spawn a copy of your character."))
             problem = roster.Clone(you!.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
         var picked = session.Picks.Count;
-        if (MenuItem($"Clone selected ({picked})", picked > 0 ? null : "Select actors first: Ctrl+click or Shift+click a row."))
+        if (MenuItem($"Clone selected ({picked})", picked > 0 ? null : "Ctrl+click or Shift+click rows to select actors first."))
             problem = roster.ClonePicked().Problem;
-        if (MenuItem("From the world...", null, "A copy of another player or an NPC near you."))
+        if (MenuItem("From the world...", null, "Spawn a copy of a nearby player or NPC."))
         {
             worldSearch = string.Empty;
             opening = WorldPopup;
@@ -671,13 +686,13 @@ internal sealed class SceneWindow : ToolWindow
             Show(ScenePick.Presets);
         ImGui.Separator();
         var reserve = roster.ReserveCompanion;
-        if (ImGui.MenuItem("Reserve a companion slot", reserve, true))
+        if (ImGui.MenuItem("Reserve companion", reserve, true))
             roster.ReserveCompanion = !reserve;
-        Ui.Tooltip("Lets a copy take its source's companion, mount or ornament, and lets you give it one.");
+        Ui.Tooltip("Lets a spawned actor take its source's companion, or be given one later.");
         var copyPosition = roster.CopyPosition;
-        if (ImGui.MenuItem("Spawn where the source is drawn", copyPosition, true))
+        if (ImGui.MenuItem("Spawn at drawn position", copyPosition, true))
             roster.CopyPosition = !copyPosition;
-        Ui.Tooltip("Uses the drawn spot, with heels and seat offsets. Off: the source's own spot.");
+        Ui.Tooltip("Includes heels and seat offsets. When off, uses the source's own position.");
         ImGui.EndPopup();
     }
 
@@ -694,13 +709,13 @@ internal sealed class SceneWindow : ToolWindow
                 posing.Props.Picked = prop.Id;
             Show(ScenePick.Prop);
         }
-        Ui.Tooltip($"Model {prop.Model}. Click to edit it.");
+        Ui.Tooltip($"Model {prop.Model}");
         DragSource(SceneNode.Of(item), prop.Label);
         Drop(SceneGroup.Props, folder, SceneNode.Of(item));
         if (ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Clone", props.Count < PropSpawns.MaxProps ? null : $"At most {PropSpawns.MaxProps} props.", "The same model, stains and place."))
+            if (MenuItem("Clone", props.Count < PropSpawns.MaxProps ? null : $"At most {PropSpawns.MaxProps} props.", "Duplicate with the same model, dyes and position."))
             {
                 var (copy, why) = props.Duplicate(prop.Id);
                 problem = why;
@@ -710,9 +725,9 @@ internal sealed class SceneWindow : ToolWindow
                     Show(ScenePick.Prop);
                 }
             }
-            if (MenuItem("Move to you", null, "Puts it where your character is, its turn and scale kept."))
+            if (MenuItem("Move to you", null, "Move it to your character. Rotation and scale stay."))
                 problem = props.MoveToYou(prop.Id);
-            if (MenuItem("Move to camera", null, "Puts it under the camera, at its own height."))
+            if (MenuItem("Move to camera", null, "Move it under the camera at its own height. Rotation and scale stay."))
                 problem = props.MoveToCamera(prop.Id);
             ImGui.Separator();
             if (MenuItem("Delete..."))
@@ -721,7 +736,7 @@ internal sealed class SceneWindow : ToolWindow
         }
         ImGui.TableNextColumn();
         var hidden = prop.Hidden;
-        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden, hidden ? "Hidden. Click to show it." : "Click to hide it.",
+        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden, hidden ? "Show the prop." : "Hide the prop.",
                 ghost: true))
             problem = props.SetHidden(prop.Id, hidden);
         ImGui.PopID();
@@ -740,26 +755,25 @@ internal sealed class SceneWindow : ToolWindow
             posing.Lights.Picked = pick;
             Show(ScenePick.Light);
         }
-        Ui.Tooltip(!light.Imported ? "Click to edit it."
-            : light.Import != null ? "A copy of a world light, which stays hidden while the copy lives. Click to edit it."
-            : "A copy of a world light that went or moved. Click to edit it.");
+        if (light.Imported)
+            Ui.Tooltip(light.Import != null ? "Copy of a world light. The original stays hidden until you delete this copy." : "Copy of a world light that moved or is gone.");
         DragSource(SceneNode.Of(item), light.Label);
         Drop(SceneGroup.Lights, folder, SceneNode.Of(item));
         if (ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Clone", null, "A new light with all its values, turned on."))
+            if (MenuItem("Clone", null, "Duplicate this light, switched on."))
                 Picked(lights.Clone(light.Id));
-            if (MenuItem("Move to camera", null, "Puts it at the camera, looking where it looks."))
+            if (MenuItem("Move to camera", null, "Move it to the camera, facing where it faces."))
                 problem = lights.MoveToCamera(light.Id);
             ImGui.Separator();
-            if (MenuItem("Delete...", null, light.Import != null ? "The world light it copies shows again." : null))
+            if (MenuItem("Delete...", null, light.Import != null ? "The original world light shows again." : null))
                 Confirm($"Delete {light.Label}?", "Delete", () => actions.Delete(item));
             ImGui.EndPopup();
         }
         ImGui.TableNextColumn();
         var off = light.Hidden;
-        if (UiHelpers.IconToggle("hide", off ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref off, off ? "Off. Click to turn it on." : "Click to turn it off. Its values stay.",
+        if (UiHelpers.IconToggle("hide", off ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref off, off ? "Turn the light on." : "Turn the light off. Its values stay.",
                 ghost: true))
             problem = lights.SetVisible(light.Id, !off);
         ImGui.PopID();
@@ -777,11 +791,11 @@ internal sealed class SceneWindow : ToolWindow
             posing.Lights.Picked = pick;
             Show(ScenePick.Light);
         }
-        Ui.Tooltip("GPose's own light. Your changes go back when GPose ends. Click to edit it.");
+        Ui.Tooltip("GPose camera light. Changes reset when you leave GPose.");
         if (ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Clone", null, "A new light with all its values."))
+            if (MenuItem("Clone", null, "Duplicate as a new light."))
                 Picked(session.Lights.CloneCamera(light.Index));
             ImGui.EndPopup();
         }
@@ -796,7 +810,7 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.TableNextColumn();
         if (Row(FontAwesomeIcon.Globe, "World lights", null, posing.Pick == ScenePick.WorldLights))
             Show(ScenePick.WorldLights);
-        Ui.Tooltip("The zone's own lights: turn them off, or copy them to edit.");
+        Ui.Tooltip("The zone's lights. Turn them off, or copy them to edit.");
         ImGui.TableNextColumn();
         ImGui.PopID();
     }
@@ -933,20 +947,20 @@ internal sealed class SceneWindow : ToolWindow
             return;
         }
         var ours = tree.ItemsIn(id).Count(item => item.Deletable);
-        ImGui.TextUnformatted($"Delete the folder {folder.Name}?");
+        ImGui.TextUnformatted($"Delete folder {folder.Name}?");
         if (ImGui.Button("Keep its contents##scene-folder-keep"))
         {
             Apply(tree.Delete(id, false));
             ImGui.CloseCurrentPopup();
         }
-        Ui.Tooltip("What it holds moves to the top of its group, shown again if the folder hid it.");
+        Ui.Tooltip("Move its contents to the top of the group, shown again if the folder hid them.");
         ImGui.SameLine();
-        if (Ui.DangerButton(ours == 1 ? "Delete with 1 part##scene-folder-delete" : $"Delete with {ours} parts##scene-folder-delete"))
+        if (Ui.DangerButton(ours == 1 ? "Delete with 1 item##scene-folder-delete" : $"Delete with {ours} items##scene-folder-delete"))
         {
             Apply(tree.Delete(id, true));
             ImGui.CloseCurrentPopup();
         }
-        Ui.Tooltip("Its folders go too, and the parts in it are deleted. Your character and the default camera stay, at the top.");
+        Ui.Tooltip("Also delete its subfolders and their contents. Your character and the default camera move to the top.");
         ImGui.SameLine();
         if (ImGui.Button("Cancel##scene-folder-cancel"))
             ImGui.CloseCurrentPopup();
@@ -981,7 +995,7 @@ internal sealed class SceneWindow : ToolWindow
                     problem = roster.AddFromWorld(actor.ObjectIndex, actor.Address).Problem;
                     ImGui.CloseCurrentPopup();
                 }
-                Ui.Tooltip("Click to spawn a copy where it stands.");
+                Ui.Tooltip("Spawn a copy at its position.");
             }
         }
         ImGui.EndChild();

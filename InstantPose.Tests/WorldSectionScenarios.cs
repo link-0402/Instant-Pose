@@ -220,6 +220,9 @@ internal static class WorldSectionScenarios
             "fields: found by name in their section only, case ignored; no unnamed field");
         Assertions.Check(EnvFields.Parse("Dust") == WorldParts.Dust && EnvFields.Parse("all") == null && EnvFields.Parse("time") == null && EnvFields.Name(WorldParts.Clouds) == "clouds",
             "fields: section names");
+        Assertions.Check(EnvFields.Titles(WorldParts.Dust | WorldParts.Fog | WorldParts.Time) == "Time, Fog, Particles" &&
+                         EnvFields.Titles(WorldParts.Housing) == "Brightness, Ambient occlusion" && EnvFields.Titles(WorldParts.None) == string.Empty,
+            "fields: parts named as the World editor shows them, one by one in order, never the enum's names or groups");
         Assertions.Check(EnvFields.Find(WorldParts.Fog, "skyVisibility") != null && !EnvFields.Of(WorldParts.Sky).Any(field => field.Name == "skyVisibility"),
             "fields: the sun's visibility is the fog's, the sky is its id alone");
         Assertions.Check(EnvFields.Find(WorldParts.Fog, "opacity")!.Max == 10 && EnvFields.Find(WorldParts.Fog, "thickness")!.Max == 50 && EnvFields.Find(WorldParts.Wind, "speed")!.Max == 1.5f,

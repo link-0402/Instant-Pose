@@ -146,7 +146,7 @@ internal sealed class EnvField
 }
 
 /// <summary>
-/// The environment sections' named fields, in one table the World tab's editors, the Bridge's set and get and the offline tests share. The
+/// The environment sections' named fields, in one table the World editor's editors, the Bridge's set and get and the offline tests share. The
 /// fields and their order are Ktisis's editors' (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0), named as its structs (and
 /// <see cref="EnvLayout"/>) name them; the slider ranges are Brio's (<c>UI/Widgets/World/SkyEditorWidget.cs</c> and
 /// <c>EnvironmentEditorWidget.cs</c>, GPL-3.0) where the two differ, mapped by offset (Brio's fog names differ), except the wind's: its
@@ -157,7 +157,7 @@ internal sealed class EnvField
 /// </summary>
 internal static class EnvFields
 {
-    /// <summary>The sections in the World tab's order, Ktisis's editor list.</summary>
+    /// <summary>The sections in the World editor's order, Ktisis's editor list.</summary>
     public static readonly WorldParts[] Sections =
         [WorldParts.Sky, WorldParts.Clouds, WorldParts.Lighting, WorldParts.Fog, WorldParts.Rain, WorldParts.Dust, WorldParts.Stars, WorldParts.Wind];
 
@@ -224,8 +224,20 @@ internal static class EnvFields
     /// <summary>The section's name as the Bridge takes and gives it: sky, lighting, stars, fog, clouds, rain, dust, wind.</summary>
     public static string Name(WorldParts section) => section.ToString().ToLowerInvariant();
 
-    /// <summary>The section's title in the World tab: Brio's "Particles" for the dust (dust, snow and leaves).</summary>
+    /// <summary>The section's title in the World editor: Brio's "Particles" for the dust (dust, snow and leaves).</summary>
     public static string Title(WorldParts section) => section == WorldParts.Dust ? "Particles" : section.ToString();
+
+    /// <summary>
+    /// Each part as the World editor names it, in the enum's order, joined by commas: the sections by their titles, the house's two by their
+    /// labels ("Brightness", "Ambient occlusion"). Empty for none.
+    /// </summary>
+    public static string Titles(WorldParts parts) => string.Join(", ", Enum.GetValues<WorldParts>()
+        .Where(part => part != 0 && (part & (part - 1)) == 0 && (parts & part) != 0)
+        .Select(part => part switch
+        {
+            WorldParts.Ssao => "Ambient occlusion",
+            _ => Title(part),
+        }));
 
     /// <summary>The one section a name gives (case ignored), or null.</summary>
     public static WorldParts? Parse(string name) => Sections.Cast<WorldParts?>().FirstOrDefault(section => string.Equals(Name(section!.Value), name, StringComparison.OrdinalIgnoreCase));

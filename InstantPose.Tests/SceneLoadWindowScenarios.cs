@@ -75,7 +75,7 @@ internal static class SceneLoadWindowScenarios
     {
         VirtualCamera[] cameras = [new(0, CameraKind.Default, CameraList.DefaultName), new(3, CameraKind.Game, "Close"), new(4, CameraKind.Free, "Free camera 4")];
         var list = SceneLoadChoices.ReplaceList(["Pose 1", "Bard"], ["Sword"], ["Key", "Light 2"], cameras);
-        Assertions.Check(list.SequenceEqual(["2 spawns: Pose 1, Bard", "1 prop: Sword", "2 lights: Key, Light 2", "2 cameras: Close, Free camera 4"]),
+        Assertions.Check(list.SequenceEqual(["2 spawned actors: Pose 1, Bard", "1 prop: Sword", "2 lights: Key, Light 2", "2 cameras: Close, Free camera 4"]),
             $"replace list: our spawns, props, lights and cameras, each named; never the default camera ({string.Join(" / ", list)})");
         var some = SceneLoadChoices.ReplaceList([], ["Sword"], [], [cameras[0]]);
         Assertions.Check(some.SequenceEqual(["1 prop: Sword"]), "replace list: a kind with none isn't listed; the default camera alone is nothing");
@@ -121,9 +121,9 @@ internal static class SceneLoadWindowScenarios
             "progress: each waiting stage's cap is the loader's, Linking's 3600 frames");
         Assertions.Check(SceneLoadChoices.Cap(SceneLoadStage.Placing) == null && SceneLoadChoices.Cap(SceneLoadStage.Done) == null && SceneLoadChoices.Cap(SceneLoadStage.Idle) == null,
             "progress: Placing takes one frame and an ended load has no cap");
-        var linking = SceneLoadChoices.Progress(SceneLoadStage.Linking, 120);
-        Assertions.Check(linking.StartsWith("Linking: ", StringComparison.Ordinal) && linking.EndsWith("(frame 120 of at most 3600)", StringComparison.Ordinal),
-            $"progress: the stage, what it waits for, and its frames against its cap ({linking})");
-        Assertions.Check(SceneLoadChoices.Progress(SceneLoadStage.Placing, 1).EndsWith("(frame 1)", StringComparison.Ordinal), "progress: no cap shown where there is none");
+        var linking = SceneLoadChoices.Progress(SceneLoadStage.Linking);
+        Assertions.Check(linking == "Applying plugin links and MCDF files… (step 3 of 6)", $"progress: what the stage does, and its step of the load, in plain words ({linking})");
+        Assertions.Check(SceneLoadChoices.Progress(SceneLoadStage.Replacing).EndsWith("(step 1 of 6)", StringComparison.Ordinal) &&
+                         SceneLoadChoices.Progress(SceneLoadStage.Placing).EndsWith("(step 6 of 6)", StringComparison.Ordinal), "progress: the first and last steps");
     }
 }

@@ -17,7 +17,7 @@ namespace InstantPose.Windows;
 /// GPL-3.0, see THIRD-PARTY-NOTICES.md). Dots and gizmo stand where the game shows the bones this frame, after
 /// Customize+; a drag sends only its change since it began (<see cref="PoseEditor.GizmoStep"/>). It shows the chosen slot's bones (a
 /// weapon's when one is picked). A bone's dot offset (<see cref="DotOffsets"/>, Brio's) moves where its dot and its gizmo show; the
-/// gizmo's drag takes the same nudge off again before the editor sees it. On the Lights tab it draws the lights instead, and no bone
+/// gizmo's drag takes the same nudge off again before the editor sees it. With a light picked it draws the lights instead, and no bone
 /// (PosingOverlay.Lights.cs). Both gizmos take Ktisis's hold snap (Ctrl, <see cref="GizmoSnap"/>) and ray snap (Shift during a move drops the
 /// gizmo onto the world surface under the mouse, <c>Interface/Overlay/OverlayWindow.cs</c>, <c>HandleShiftRaycast</c>, GPL-3.0).
 /// </summary>
@@ -113,7 +113,7 @@ internal sealed partial class PosingOverlay : Window
         editor.Refresh();
         if (LightsWanted)
         {
-            // The Lights tab: only the lights draw, so the bone gizmo and the dots never share the screen or a click with them.
+            // A light picked: only the lights draw, so the bone gizmo and the dots never share the screen or a click with them.
             EndMouseDrag();
             gizmoOver = false;
             DrawLights();

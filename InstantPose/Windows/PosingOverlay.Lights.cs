@@ -7,13 +7,13 @@ using InstantPose.Game;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The light overlay (P6.6b), while the Lights tab shows in GPose: each light Instant Pose made as its small shape (<see cref="LightShapes"/>,
+/// The light overlay (P6.6b), while a light or the world lights are picked in GPose: each light Instant Pose made as its small shape (<see cref="LightShapes"/>,
 /// Brio's <c>DrawLightOverlays</c>, <c>UI/Windows/Specialized/PosingOverlayWindow.cs</c>, GPL-3.0, from Stagehand by universalconquistador),
 /// the picked light (one made or a camera light) with its reach and a translate and rotate gizmo of its own ImGuizmo id, and the world
 /// lights of the last walk within range as Ktisis's markers (<c>Interface/Overlay/SceneDraw.cs</c>, <c>DrawWorldLights</c>, GPL-3.0). A click
-/// on a light's shape picks it in the tab (Brio's <c>AutoSelectLightWhenClickingOnALight</c>, always on); a click on a marker imports that
+/// on a light's shape picks it in the light editor (Brio's <c>AutoSelectLightWhenClickingOnALight</c>, always on); a click on a marker imports that
 /// light and picks the copy. The colours are fixed: Brio's light colours (<c>Config/PosingConfiguration.cs</c>, lines 17 to 19) and Ktisis's
-/// marker colour (<c>Data/Config/Sections/OverlayConfig.cs</c>, line 32). A drag writes the light's place and turn through the tab's write
+/// marker colour (<c>Data/Config/Sections/OverlayConfig.cs</c>, line 32). A drag writes the light's place and turn through the editor's write
 /// (<see cref="LightList.Set"/> or <see cref="LightList.SetCamera"/>), each frame it moves, only the fields it changed, the dragged matrix fed
 /// back to ImGuizmo while it lasts as the bone gizmo's is. The bones' dots and gizmo don't draw meanwhile.
 /// </summary>
@@ -29,7 +29,7 @@ internal sealed partial class PosingOverlay
     private const uint LightSelected = 0xFF00D9FC;
     private const uint MarkerColour = 0xFF00DEFF;
 
-    /// <summary>A light the overlay draws: which one (as the tab picks it), its label and its values this frame.</summary>
+    /// <summary>A light the overlay draws: which one (as the editor picks it), its label and its values this frame.</summary>
     private readonly record struct LightTarget(LightPanel.Pick Pick, string Label, LightValues Values);
 
     // A light gizmo drag: the light, and the matrix fed back to ImGuizmo while it lasts (Brio's _trackingTransform).
@@ -37,7 +37,7 @@ internal sealed partial class PosingOverlay
     private Matrix4x4 lightHeld;
     private bool lightGizmoOver;
 
-    /// <summary>Whether the overlay draws the lights: the posing window open on the Lights tab, in GPose (whatever the bones' overlay switch says).</summary>
+    /// <summary>Whether the overlay draws the lights: the posing window showing a light or the world lights, in GPose (whatever the bones' overlay switch says).</summary>
     public bool LightsWanted => window.IsOpen && window.LightsShown && editor.Session.GPose.IsGPosing;
 
     /// <summary>How many lights' shapes the last draw showed.</summary>
@@ -155,6 +155,8 @@ internal sealed partial class PosingOverlay
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 panel.Picked = target.Pick;
+                // The main window shows the light's editor (not the import list) and the Scene window highlights its row.
+                window.Pick = ScenePick.Light;
                 // As after a dot's click: the click fell on nothing to ImGui, so the posing window takes the keyboard back.
                 window.BringToFront();
             }
@@ -208,7 +210,7 @@ internal sealed partial class PosingOverlay
             EndLightDrag();
         var matrix = lightDrag != null ? lightHeld : LightShapes.Gizmo(light.Values);
         var shown = matrix;
-        // A field being dragged in the tab keeps the gizmo still.
+        // A field being dragged in the editor keeps the gizmo still.
         var free = lightDrag != null || !ImGui.IsAnyItemActive();
         var snap = GizmoSnap.Values(GizmoOperation.Universal, keys.Ctrl, keys.Shift, editor.AllowHoldSnap);
         const ImGuizmoOperation operation = ImGuizmoOperation.Translate | ImGuizmoOperation.Rotate;
@@ -256,7 +258,7 @@ internal sealed partial class PosingOverlay
             panel.WritePlace(lights, light.Pick, values, fields);
     }
 
-    /// <summary>Ends a light drag the overlay no longer draws (another tab, the window closed, GPose ended).</summary>
+    /// <summary>Ends a light drag the overlay no longer draws (another pick, the window closed, GPose ended).</summary>
     private void CheckLightGizmo()
     {
         if (!LightsWanted)

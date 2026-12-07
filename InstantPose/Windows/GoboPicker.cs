@@ -7,7 +7,7 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The Lights tab's texture field (P9.7, Ktisis's gobos): the light's texture shown as a button that opens a grid of Ktisis's list
+/// The light editor's texture field (P9.7, Ktisis's gobos): the light's texture shown as a button that opens a grid of Ktisis's list
 /// (<see cref="GoboCatalog"/>) with a search by name or path, and Clear beside it. Cloned from <see cref="EnvTexturePicker"/>: the six-wide
 /// popup grid of game-texture previews, revealed five more each frame (<see cref="EnvTextures.Revealed"/>), over only the textures the game
 /// has (asked once when the popup opens).

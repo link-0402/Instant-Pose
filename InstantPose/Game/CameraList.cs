@@ -53,7 +53,7 @@ internal sealed class VirtualCamera(int id, CameraKind kind, string name)
 /// <c>SetPrevious</c>, wrapping round). Kept for one GPose session; a camera is saved as a <see cref="CameraRecord"/> (<see cref="RecordCurrent"/>)
 /// and a record loaded as a new camera (<see cref="Load"/>), for the presets and P8's scenes. Every edit through <see cref="Edit"/> is recorded
 /// in the camera's own undo history (<see cref="History"/>, apart from the pose's): a gesture opens on the first change with the camera's values
-/// then, takes its values again after each change, and is one step once <see cref="Commit"/> ends it (the Camera tab once no widget is held, the
+/// then, takes its values again after each change, and is one step once <see cref="Commit"/> ends it (the camera editor once no widget is held, the
 /// Bridge after each call, a switch or an undo before theirs). <see cref="Undo"/> and <see cref="Redo"/> set only the fields the step changed,
 /// through the control's setters, so the game's own turns and a free camera's flight since stay; a camera switch, create, delete, rename, lock,
 /// a preset load and the free camera's flight are not steps. No game access: the offline tests compile this file. Framework thread only.

@@ -2,11 +2,11 @@ using InstantPose.Game;
 
 namespace InstantPose.Windows;
 
-/// <summary>One part the Scene tab shows: the item, its label (as its own tab shows it), and whether it is hidden now (null: a camera, or an actor not drawn).</summary>
+/// <summary>One part the Scene window shows: the item, its label (as its own editor shows it), and whether it is hidden now (null: a camera, or an actor not drawn).</summary>
 internal sealed record SceneRow(SceneItem Item, string Label, bool? Hidden);
 
 /// <summary>
-/// The Scene tab's game side (P8.4): the parts its tree shows, read from the lists that own them (your GPose character and Instant Pose's
+/// The Scene window's game side (P8.4): the parts its tree shows, read from the lists that own them (your GPose character and Instant Pose's
 /// spawns from the actor list, then the props, lights and cameras), and the hide, show and delete a folder asks for, each through the owner's
 /// own action with its own refusals: <see cref="ActorRoster.SetVisible"/> and <see cref="ActorRoster.Delete"/> (ours only),
 /// <see cref="PropSpawns"/>, <see cref="LightList"/>, <see cref="CameraList.Delete"/> (never the default camera). An actor is acted on only
@@ -41,7 +41,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         _ => Actor(item) == null && session.Actions.Visible(item.Id) is { } visible ? !visible : null,
     };
 
-    /// <summary>Hides or shows the item through its own tab's action. Why not, or null.</summary>
+    /// <summary>Hides or shows the item through its own list's action. Why not, or null.</summary>
     public string? SetHidden(SceneItem item, bool hidden) => item.Kind switch
     {
         SceneItemKind.Prop => session.Props.SetHidden(item.Id, hidden),
@@ -50,7 +50,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         _ => Actor(item) ?? roster.SetVisible(item.Id, !hidden),
     };
 
-    /// <summary>Deletes the item through its own tab's action: only what Instant Pose made, never your GPose character or the default camera. Why not, or null.</summary>
+    /// <summary>Deletes the item through its own list's action: only what Instant Pose made, never your GPose character or the default camera. Why not, or null.</summary>
     public string? Delete(SceneItem item)
     {
         if (!item.Deletable)
@@ -89,7 +89,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         return problems;
     }
 
-    /// <summary>The item's label as the tab shows it.</summary>
+    /// <summary>The item's label as its list shows it.</summary>
     public string Label(SceneItem item) => item.Kind switch
     {
         SceneItemKind.Prop => session.Props.Find(item.Id)?.Label ?? $"Prop {item.Id}",

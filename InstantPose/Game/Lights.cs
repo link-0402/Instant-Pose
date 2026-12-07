@@ -199,7 +199,7 @@ internal static class LightDefaults
     public static LightFields Resettable(uint shape) => FieldsFor(shape) & ~(LightFields.LightShape | LightFields.Position | LightFields.Rotation);
 
     /// <summary>
-    /// The fields the Lights tab shows for a light of the shape: a world light has no range, only a spot light its spot angle and angular
+    /// The fields the light editor shows for a light of the shape: a world light has no range, only a spot light its spot angle and angular
     /// falloff, only a flat light its skew.
     /// </summary>
     public static LightFields Shown(uint shape)
@@ -338,7 +338,7 @@ internal sealed record CameraLightView(int Index, string Label, nint Address, ni
 /// GPose's three camera lights ("Camera light 1" to 3), looked at once a tick, edited the same way and turned off. Only
 /// lights in this list are ever made or destroyed, each touched only while the game still holds it (<see cref="ILightGame.Alive"/>); one gone
 /// by itself is forgotten with no call. A camera light keeps a baseline per slot: its values as found and the fields changed since, written
-/// back (all, or some from the tab) only while the slot still holds that same light, and dropped unwritten once the slot holds another or none (the game rebuilt it from
+/// back (all, or some from the light editor) only while the slot still holds that same light, and dropped unwritten once the slot holds another or none (the game rebuilt it from
 /// its own settings). World lights (P6.6a, p6-map decision 1, Ktisis's copy and hide: <c>Scene/Modules/Lights/LightModule.cs</c>
 /// <c>AddFromOverworld</c> and <c>Scene/Entities/World/LightEntity.cs</c>, GPL-3.0) are found by a walk of the world on demand (the list leaves
 /// out our lights and the camera lights) and imported: a new light, "World light N", with every field of the world light, and the original
@@ -366,7 +366,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// <summary>How long, in milliseconds, the tick asks the game to hand over a texture still loading before it gives up.</summary>
     public const long GoboPollLimit = 10_000;
 
-    /// <summary>The most world lights the Lights tab lists, nearest first.</summary>
+    /// <summary>The most world lights the light editor lists, nearest first.</summary>
     public const int WorldListCap = 50;
 
     public const string NotInGPose = "Enter GPose to change lights.";
@@ -711,7 +711,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     }
 
     /// <summary>
-    /// Turns the light on or off by its draw object's visibility, not its intensity (which stays as set); remembered, so the tab shows it, a
+    /// Turns the light on or off by its draw object's visibility, not its intensity (which stays as set); remembered, so the light editor shows it, a
     /// set keeps it and a delete or the exit destroys the light all the same. Why not, or null.
     /// </summary>
     public string? SetVisible(int id, bool visible)
