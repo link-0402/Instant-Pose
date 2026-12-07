@@ -8,7 +8,10 @@ namespace InstantPose.Tests;
 /// Darken surroundings (lighting-setups-map L4) on the real section switches and baseline over a fake game: the base taken as the section holds
 /// it when the slider leaves 0, every value scaled from it; back at 0 a section the slider switched on released, one the user had on given the
 /// base back and left on; a World editor edit or switch winning (the slider shows 0, the next move takes a new base); GPose's end, a zone
-/// change and Release all world resetting it; and the slider's limits and refusals.
+/// change and Release all world resetting it; and the slider's limits and refusals. Indoors, the house's brightness on the real housing edits:
+/// its target taken as a second base and scaled from it; back at 0 housing the slider touched first released, else the base written back; the
+/// World editor's Brightness, Restore house, leaving the house and GPose's end resetting it, the target's easing not; a refused brightness
+/// keeping the Lighting half. Outdoors no housing call.
 /// </summary>
 internal static class DarkenScenarios
 {
@@ -19,16 +22,26 @@ internal static class DarkenScenarios
         Scenarios.Run(WorldEditorWins);
         Scenarios.Run(ResetOnRestore);
         Scenarios.Run(LimitsAndRefusals);
+        Scenarios.Run(OutdoorsNoHousing);
+        Scenarios.Run(IndoorBaseTakenAndReleased);
+        Scenarios.Run(IndoorUserHousingGetsBaseBack);
+        Scenarios.Run(IndoorEditElsewhereWins);
+        Scenarios.Run(IndoorRefusedKeepsLighting);
     }
 
     private const uint Gridania = 132;
+    private const nint Interior = 0x5000_0000;
 
     private static readonly Vector3 Sun = new(1.2f, 1.1f, 0.9f), Moon = new(0.3f, 0.35f, 0.5f), Ambient = new(0.6f, 0.62f, 0.7f);
 
-    /// <summary>The game's environment state, read and written whole; every write in order.</summary>
+    private static readonly WorldHousing Inside = new(Interior, InvertedBrightness: 2, BrightnessCurrent: 0.6f, BrightnessTarget: 0.6f, BrightnessTransitionSpeed: 0,
+        IsBrightnessTransitioning: false, SSAOEnable: false, SavedInvertedBrightness: 2, SavedSSAOEnable: false);
+
+    /// <summary>The game's environment state, read and written whole, and a house (none by default) whose brightness target the writes change; every write in order.</summary>
     private sealed class FakeGame(List<string> log) : IWorldGame
     {
         public EnvLayout State = Found();
+        public WorldHousing? House;
         public uint Territory { get; set; } = Gridania;
         public WorldTime? ReadTime() => new WorldTime(0, false);
         public void WriteTime(WorldTime time) => log.Add("time");
@@ -37,9 +50,21 @@ internal static class DarkenScenarios
         public byte? ReadCurrentWeather() => 2;
         public void WriteActiveWeather(byte id) => log.Add($"weather {id}");
         public byte[] ReadZoneWeathers() => [2, 3];
-        public WorldHousing? ReadHousing() => null;
-        public void WriteBrightness(float target) => log.Add("brightness");
-        public void WriteSsao(bool on) => log.Add("ssao");
+        public WorldHousing? ReadHousing() => House;
+
+        public void WriteBrightness(float target)
+        {
+            log.Add("brightness");
+            var house = House ?? throw new InvalidOperationException("not in a housing interior");
+            House = house with { BrightnessTarget = target, BrightnessTransitionSpeed = WorldWaterHousing.Speed(house.BrightnessCurrent, target), IsBrightnessTransitioning = true };
+        }
+
+        public void WriteSsao(bool on)
+        {
+            log.Add("ssao");
+            House = (House ?? throw new InvalidOperationException("not in a housing interior")) with { SSAOEnable = on };
+        }
+
         public WorldFestival[]? ReadFestivals() => null;
         public uint? ReadFestivalStatus() => null;
         public void SetFestivals(WorldFestival[] slots) => log.Add("festivals");
@@ -55,7 +80,7 @@ internal static class DarkenScenarios
         }
     }
 
-    /// <summary>The game, the plan, the baseline, the locks, the section switches and the slider on them.</summary>
+    /// <summary>The game, the plan, the baseline, the locks, the section switches, the housing edits and the slider on them.</summary>
     private sealed class Fixture
     {
         public readonly List<string> Log = [];
@@ -63,23 +88,28 @@ internal static class DarkenScenarios
         public readonly WorldBaseline Baseline;
         public readonly WorldLocks Locks;
         public readonly WorldSectionEdits Edits;
+        public readonly WorldWaterHousing Housing;
         public readonly DarkenSurroundings Darken;
         public WorldPlan Plan = WorldPlan.None;
         public bool GPosing = true;
 
-        public Fixture()
+        public Fixture(WorldHousing? house = null)
         {
-            Game = new FakeGame(Log);
+            Game = new FakeGame(Log) { House = house };
             Baseline = new WorldBaseline(Game, () => Apply(WorldPlan.None), () => GPosing, _ => { });
             Locks = new WorldLocks(Game, Baseline, () => Plan, Apply, () => GPosing, _ => true);
             Edits = new WorldSectionEdits(Baseline, () => Plan, Apply, () => GPosing);
-            Darken = new DarkenSurroundings(Edits);
+            Housing = new WorldWaterHousing(Game, Baseline, () => Plan, Apply, () => GPosing, () => null, () => null);
+            Darken = new DarkenSurroundings(Edits, Housing);
         }
 
         private void Apply(WorldPlan next) => Plan = next;
 
         /// <summary>The sun, moon and ambient colours the plan holds.</summary>
         public Vector3[] Held => [Plan.Values.Lighting.SunLightColor, Plan.Values.Lighting.MoonLightColor, Plan.Values.Lighting.Ambient];
+
+        /// <summary>The house's brightness target in the game.</summary>
+        public float Target => Game.House!.Value.BrightnessTarget;
     }
 
     private static EnvLayout Found()
@@ -93,6 +123,8 @@ internal static class DarkenScenarios
     }
 
     private static bool Same(Vector3 a, Vector3 b) => Vector3.Distance(a, b) < 1e-5f;
+
+    private static bool Same(float? a, float b) => a is { } value && Math.Abs(value - b) < 1e-5f;
 
     private static bool Scaled(Vector3[] held, Vector3[] from, float scale) => held.Length == from.Length && held.Zip(from).All(pair => Same(pair.First, pair.Second * scale));
 
@@ -193,5 +225,97 @@ internal static class DarkenScenarios
         var g = new Fixture { GPosing = false };
         Assertions.Check(g.Darken.Set(50) == WorldSectionEdits.NotGPosing && g.Darken.Percent == 0 && g.Darken.Base == null && g.Plan == WorldPlan.None,
             "refused: outside GPose nothing is switched on or held");
+    }
+
+    static void OutdoorsNoHousing()
+    {
+        var f = new Fixture();
+        Assertions.Check(f.Darken.Set(40) == null && f.Darken.BrightnessBase == null && f.Darken.BrightnessWritten == null && f.Darken.Percent == 40,
+            "outdoors: no brightness base, the Lighting half as today");
+        f.Darken.Set(70);
+        f.Darken.Set(0);
+        Assertions.Check(!f.Log.Contains("brightness") && (f.Baseline.Touched & WorldParts.Housing) == 0, "outdoors: no housing call, housing untouched");
+    }
+
+    static void IndoorBaseTakenAndReleased()
+    {
+        var f = new Fixture(Inside);
+        Assertions.Check(f.Darken.Set(40) == null && f.Darken.Percent == 40 && f.Darken.SwitchedOn && Scaled(f.Held, [Sun, Moon, Ambient], 0.6f),
+            "indoor: the Lighting half as outdoors");
+        Assertions.Check(f.Darken.BrightnessBase == 0.6f && Same(f.Target, 0.36f) && f.Darken.BrightnessWritten == f.Target && f.Housing.HousingTouched == WorldParts.Brightness,
+            "indoor: leaving 0 takes the brightness target as a base and sets base x (1 - d)");
+        f.Darken.Set(80);
+        f.Darken.Set(20);
+        Assertions.Check(Same(f.Target, 0.48f) && f.Darken.BrightnessBase == 0.6f && f.Darken.Percent == 20, "indoor: each move scales the brightness from the base, not the last value");
+        f.Game.House = f.Game.House!.Value with { BrightnessCurrent = 0.55f };
+        Assertions.Check(f.Darken.Percent == 20 && f.Darken.BrightnessBase == 0.6f, "indoor: the game easing toward the target doesn't reset the slider");
+        Assertions.Check(f.Darken.Set(0) == null && f.Housing.HousingTouched == WorldParts.None && f.Baseline.Housing == null && f.Target == 0.6f
+                         && !f.Edits.IsOn(WorldParts.Lighting), "indoor: back at 0 housing the slider touched first is released, the brightness as found");
+        Assertions.Check(f.Darken.Percent == 0 && f.Darken.BrightnessBase == null && f.Darken.BrightnessWritten == null, "indoor: back at 0 it holds nothing");
+    }
+
+    static void IndoorUserHousingGetsBaseBack()
+    {
+        var f = new Fixture(Inside);
+        f.Housing.SetBrightness(0.8f);
+        Assertions.Check(f.Darken.Set(50) == null && f.Darken.BrightnessBase == 0.8f && Same(f.Target, 0.4f), "indoor: the user's brightness is the base");
+        Assertions.Check(f.Darken.Set(0) == null && f.Target == 0.8f && f.Housing.HousingTouched == WorldParts.Brightness && f.Baseline.Housing!.Value.BrightnessTarget == 0.6f,
+            "indoor: back at 0 the brightness base is written back, housing left touched with what was found");
+
+        // Only the SSAO touched by the user: the brightness base goes back, nothing is released.
+        var g = new Fixture(Inside);
+        g.Housing.SetSsao(true);
+        g.Darken.Set(50);
+        Assertions.Check(g.Darken.Set(0) == null && g.Target == 0.6f && g.Housing.HousingTouched == WorldParts.Housing && g.Game.House!.Value.SSAOEnable,
+            "indoor: with the SSAO touched first, back at 0 writes the base back and leaves the SSAO as the user set it");
+    }
+
+    static void IndoorEditElsewhereWins()
+    {
+        var f = new Fixture(Inside);
+        f.Darken.Set(60);
+        f.Housing.SetBrightness(0.9f);
+        Assertions.Check(f.Darken.Percent == 0 && f.Darken.Base == null && f.Darken.BrightnessBase == null, "indoor: a World editor brightness change resets the slider");
+        Assertions.Check(f.Target == 0.9f && f.Edits.IsOn(WorldParts.Lighting) && Same(f.Held[0], Sun * 0.4f), "indoor: the edit stays, the darkened lighting too");
+        var writes = f.Log.Count;
+        Assertions.Check(f.Darken.Set(0) == null && f.Log.Count == writes && f.Target == 0.9f && f.Edits.IsOn(WorldParts.Lighting), "indoor: 0 then touches nothing");
+
+        var g = new Fixture(Inside);
+        g.Darken.Set(60);
+        g.Housing.ReleaseHousing("Restore house");
+        Assertions.Check(g.Darken.Percent == 0 && g.Darken.BrightnessBase == null && g.Target == 0.6f, "indoor: Restore house resets the slider");
+
+        // A base of 0 writes 0, so a release puts back the same target: the brightness no longer touched is what shows it.
+        var h = new Fixture(Inside with { BrightnessCurrent = 0, BrightnessTarget = 0 });
+        h.Darken.Set(60);
+        Assertions.Check(h.Darken.BrightnessBase == 0 && h.Target == 0, "indoor: a base of 0 held at 0");
+        h.Housing.ReleaseHousing("Restore house");
+        Assertions.Check(h.Darken.Percent == 0 && h.Darken.BrightnessBase == null, "indoor: a release with the target unchanged still resets the slider");
+
+        var i = new Fixture(Inside);
+        i.Darken.Set(60);
+        i.GPosing = false;
+        i.Baseline.Restore(WorldExit.GPoseEnded, "GPose ended");
+        Assertions.Check(i.Darken.Percent == 0 && i.Darken.BrightnessBase == null && i.Target == 0.6f && i.Housing.HousingTouched == WorldParts.None,
+            "indoor: GPose end resets the slider, the brightness as found");
+        i.Log.Clear();
+        i.GPosing = true;
+        Assertions.Check(i.Darken.Set(0) == null && i.Log.Count == 0, "indoor: after GPose end, 0 writes and releases nothing");
+
+        var j = new Fixture(Inside);
+        j.Darken.Set(60);
+        j.Game.House = null;
+        Assertions.Check(j.Darken.Percent == 0 && j.Darken.BrightnessBase == null, "indoor: leaving the house resets the slider");
+        Assertions.Check(j.Darken.Set(30) == null && j.Darken.Percent == 30 && j.Darken.BrightnessBase == null, "indoor: outside again, the next move is the Lighting half alone");
+    }
+
+    static void IndoorRefusedKeepsLighting()
+    {
+        // A target past the brightness range: setting it scaled is refused, the Lighting half works on.
+        var f = new Fixture(Inside with { BrightnessTarget = 2 });
+        Assertions.Check(f.Darken.Set(10) == null && f.Darken.Percent == 10 && Scaled(f.Held, [Sun, Moon, Ambient], 0.9f), "refused brightness: no error, the Lighting half set");
+        Assertions.Check(f.Darken.BrightnessBase == null && f.Housing.HousingTouched == WorldParts.None && !f.Log.Contains("brightness"),
+            "refused brightness: no indoor half, housing untouched");
+        Assertions.Check(f.Darken.Set(0) == null && !f.Edits.IsOn(WorldParts.Lighting) && f.Housing.HousingTouched == WorldParts.None, "refused brightness: 0 releases the Lighting half only");
     }
 }

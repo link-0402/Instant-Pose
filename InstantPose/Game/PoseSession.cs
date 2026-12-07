@@ -117,12 +117,12 @@ internal sealed class PoseSession : IDisposable
             WeatherSheet = new WeatherCatalog(data, log);
             WorldLocks = new WorldLocks(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing, id => WeatherSheet.Find(id) != null);
             WorldSections = new WorldSectionEdits(WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing);
-            Darken = new DarkenSurroundings(WorldSections);
             // The SSAO function is found by the hooks' scan, after the state the baseline reads was made.
             WorldState.SsaoFunction = WorldHooks.SsaoAddress;
             WorldWaterHousing = new WorldWaterHousing(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing,
                 () => WorldHooks.WaterHook.State == HookState.Unavailable ? "Freezing the water is unavailable." : null,
                 () => WorldHooks.SsaoProblem);
+            Darken = new DarkenSurroundings(WorldSections, WorldWaterHousing);
             EnvironmentPresets = new EnvironmentPresetStore(pluginInterface.GetPluginConfigDirectory(), EnvironmentPresetStore.LoadBuiltIn(message => log.Warning(message)), message => log.Warning(message));
             FestivalSheet = LoadFestivals(log);
             // Brio's area rule reads where the player stands (the overworld character, also in GPose), on the ground: world X and Z.
@@ -357,7 +357,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The environment sections' switches and values, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldSectionEdits WorldSections { get; } = null!;
 
-    /// <summary>The lighting setups' Darken surroundings slider, through the Lighting section; its state goes with the section. Framework thread only.</summary>
+    /// <summary>The lighting setups' Darken surroundings slider, through the Lighting section and indoors the house's brightness; its state goes with them. Framework thread only.</summary>
     public DarkenSurroundings Darken { get; } = null!;
 
     /// <summary>The water freeze and the house's brightness and SSAO, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>

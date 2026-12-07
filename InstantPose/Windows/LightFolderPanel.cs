@@ -11,7 +11,7 @@ namespace InstantPose.Windows;
 /// set on, else the GPose target, else you) and Set centre; Size, Turn and Strength, each drag through the group's setters
 /// (<see cref="LightSetupGroups"/>, ranges from <see cref="LightSetupMath"/>); Turn to camera and Move to actor; Darken surroundings, the
 /// scene's one slider (<see cref="DarkenSurroundings"/>), with the note that the lighting stops following the time of day and weather while it is
-/// above 0; and Save as a lighting setup (name and description) into your list. Everything but the subject, Set centre and Darken is off, with
+/// above 0 (indoors, also that the house's brightness is lowered); and Save as a lighting setup (name and description) into your list. Everything but the subject, Set centre and Darken is off, with
 /// a hint, until the folder has a centre (<see cref="LightSetupGroups.ControlsOff"/>). A folder gone (deleted, GPose ended, a scene load's new
 /// ids) drops the pick. Every action is <see cref="LightSetupActions"/>' or the group's own. Framework thread only.
 /// </summary>
@@ -126,6 +126,8 @@ internal sealed class LightFolderPanel(LightSetupActions actions)
             Act(darken.Set(percent));
         if (darken.Percent > 0)
             Ui.HintWrapped("The lighting no longer follows the time of day and weather.");
+        if (darken.BrightnessBase != null)
+            Ui.HintWrapped("The house's brightness is lowered too.");
     }
 
     private void DrawSave(PoseSession session, Guid id)

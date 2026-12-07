@@ -138,7 +138,10 @@ internal sealed partial class BridgeTools
         }
     }
 
-    /// <summary>Darken surroundings: the slider, whether it switched the Lighting section on, the section's switch, the base it scales and the colours now. Framework thread.</summary>
+    /// <summary>
+    /// Darken surroundings: the slider, whether it switched the Lighting section on, the section's switch, the base it scales and the colours
+    /// now, and indoors the house's brightness base and the value it set (null outdoors). Framework thread.
+    /// </summary>
     private JsonObject DarkenNode()
     {
         var darken = session.Darken;
@@ -151,6 +154,8 @@ internal sealed partial class BridgeTools
             ["lightingOn"] = on,
             ["base"] = darken.Base is { } found ? new JsonArray([.. found.Select(colour => (JsonNode)Vector(colour))]) : null,
             ["now"] = on ? new JsonArray(Vector(lighting.SunLightColor), Vector(lighting.MoonLightColor), Vector(lighting.Ambient)) : null,
+            ["brightnessBase"] = darken.BrightnessBase is { } brightnessBase ? Finite(brightnessBase) : null,
+            ["brightnessWritten"] = darken.BrightnessWritten is { } brightnessWritten ? Finite(brightnessWritten) : null,
         };
     }
 

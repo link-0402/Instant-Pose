@@ -41,6 +41,9 @@ internal sealed class WorldWaterHousing(IWorldGame game, WorldBaseline baseline,
     /// <summary>The house's parts changed and not given back yet.</summary>
     public WorldParts HousingTouched => baseline.Touched & WorldParts.Housing;
 
+    /// <summary>The house's runtime brightness target now (not the eased current value), or null outside a housing interior.</summary>
+    public float? BrightnessTarget => game.ReadHousing()?.BrightnessTarget;
+
     /// <summary>Why the house can't be changed now (not in GPose, not inside), or null.</summary>
     public string? HousingProblem() => !gposing() ? NotGPosing : game.ReadHousing() == null ? NotInside : null;
 
