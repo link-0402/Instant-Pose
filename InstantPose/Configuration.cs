@@ -174,4 +174,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether Instant Pose may make new Customize+ calls (Brio's <c>AllowCustomizeIntegration</c>, on by default); put backs run either way.</summary>
     public bool AllowCustomizePlus { get; set; } = true;
+
+    /// <summary>Whether the first-time setup was finished or closed; until then it opens when Instant Pose starts.</summary>
+    public bool SetupDone { get; set; }
+
+    /// <summary>The window size feature (from WindowResize+): target size, hotkeys, frame limit and the ReShade add-on's preview and depth.</summary>
+    public Resize.WindowSizeSettings WindowSize { get; set; } = new();
 }

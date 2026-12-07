@@ -3,7 +3,7 @@
 Instant Pose is licensed under GPL-3.0; see [LICENSE](LICENSE). It adapts code from the projects below (Brio,
 Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
 It also ships the binaries of the LuminaSupplemental.Excel and K4os.Compression.LZ4.Legacy packages and those of their dependencies, unmodified;
-see [Packages](#packages) at the end. The MCDF character file format is Mare's (MIT); see [MCDF](#mcdf).
+see [Packages](#packages) at the end. Window size comes from WindowResize+; see [WindowResize+](#windowresize). The MCDF character file format is Mare's (MIT); see [MCDF](#mcdf).
 
 # Brio
 
@@ -901,6 +901,18 @@ Brio revision `fd01093cae9f7145025d854c1bdd51a68c4d9f0f`: the head pictures (`Br
 `PoseHeadMiqote.png`, `PoseHeadHroth.png` and `PoseHeadVieraFloppy.png`), unmodified in `InstantPose/Resources/Pose`, and their bone
 positions (`human_head`, `miqote_head`, `hrothgar_head`, `viera_head_base` and the Viera ear variants) from that revision's
 `GraphicalBonePosePositions.json`.
+
+# WindowResize+
+
+Window size (`InstantPose/Resize/`, `InstantPose/Windows/WindowSizeWindow.cs` and the ReShade add-on in `ReShadeAddon/`) is
+WindowResize+, the same author's retired plugin, merged into Instant Pose. WindowResize+ continued
+[XIVWindowResizer](https://github.com/AlexCSDev/XIVWindowResizer) by AlexCSDev, and its resizing follows the approach of
+[XIVR](https://github.com/ProjectMimer/xivr) by ProjectMimer. Neither repository states a licence.
+
+The ReShade add-on uses ReShade 6.8.0's add-on SDK headers and mirrors the data layout of its Generic Depth add-on
+(BSD-3-Clause, Patrick Mours), and uses Dear ImGui's headers (MIT). Details are in
+[ReShadeAddon/THIRD-PARTY-NOTICES.md](ReShadeAddon/THIRD-PARTY-NOTICES.md); both licences ship next to the add-on in
+`Resources/ReShade` (`ReShade-LICENSE.md`, `ImGui-LICENSE.txt`).
 
 # Packages
 

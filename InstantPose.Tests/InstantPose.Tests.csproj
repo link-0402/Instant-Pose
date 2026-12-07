@@ -156,6 +156,20 @@
     <Compile Include="..\InstantPose\Posing\RecycleBin.cs" Link="Plugin\RecycleBin.cs" />
     <Compile Include="..\InstantPose\Windows\PoseLibraryState.cs" Link="Plugin\PoseLibraryState.cs" />
     <Compile Include="..\InstantPose\SettingsHold.cs" Link="Plugin\SettingsHold.cs" />
+    <!-- The window size feature's pure parts (from WindowResize+), tested by Resize\*Tests.cs. -->
+    <Compile Include="..\InstantPose\Resize\ReShadeState.cs" Link="Plugin\Resize\ReShadeState.cs" />
+    <Compile Include="..\InstantPose\Resize\PreviewMousePolicy.cs" Link="Plugin\Resize\PreviewMousePolicy.cs" />
+    <Compile Include="..\InstantPose\Resize\ReShadeLink.cs" Link="Plugin\Resize\ReShadeLink.cs" />
+    <Compile Include="..\InstantPose\Resize\DepthTargetSelector.cs" Link="Plugin\Resize\DepthTargetSelector.cs" />
+    <Compile Include="..\InstantPose\Resize\ScreenGeometry.cs" Link="Plugin\Resize\ScreenGeometry.cs" />
+    <Compile Include="..\InstantPose\Resize\ResizeSessionCoordinator.cs" Link="Plugin\Resize\ResizeSessionCoordinator.cs" />
+    <Compile Include="..\InstantPose\Resize\ScalingFrameLimit.cs" Link="Plugin\Resize\ScalingFrameLimit.cs" />
+    <Compile Include="..\InstantPose\Resize\FramePacer.cs" Link="Plugin\Resize\FramePacer.cs" />
+    <Compile Include="..\InstantPose\Resize\TemporaryWindowPlacement.cs" Link="Plugin\Resize\TemporaryWindowPlacement.cs" />
+    <Compile Include="..\InstantPose\Resize\ImGuiPlacementPolicy.cs" Link="Plugin\Resize\ImGuiPlacementPolicy.cs" />
+    <Compile Include="..\InstantPose\Resize\NativeAddonIdentity.cs" Link="Plugin\Resize\NativeAddonIdentity.cs" />
+    <Compile Include="..\InstantPose\Resize\ReShadeSetup.cs" Link="Plugin\Resize\ReShadeSetup.cs" />
+    <Compile Include="..\InstantPose\Resize\WindowSizeSettings.cs" Link="Plugin\Resize\WindowSizeSettings.cs" />
     <!-- Dalamud's IPluginConfiguration is stood in for by Support\PluginConfiguration.cs. -->
     <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
   </ItemGroup>

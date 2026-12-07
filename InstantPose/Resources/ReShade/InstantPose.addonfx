@@ -1,0 +1,82 @@
+// Instant Pose ReShade add-on. Both techniques are always enabled and hidden; the add-on
+// drives them only through uniforms and never switches them on or off. As an
+// .addonfx file this effect always compiles and renders, even with effects toggled off.
+// The uniforms have no initializers, so Performance Mode cannot fold them into constants.
+uniform bool WRP_DepthActive < hidden = true; >;
+uniform float2 WRP_DepthScale < hidden = true; >;
+uniform bool WRP_Active < hidden = true; >;
+uniform float4 WRP_Rect < hidden = true; >;
+uniform bool WRP_Rotated < hidden = true; >;
+
+// Generic Depth's view of the pinned buffer, read texel by texel (tex2Dfetch).
+texture WRP_RawDepth : WRP_RAW_DEPTH;
+sampler WRP_RawDepthSampler { Texture = WRP_RawDepth; MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; AddressU = CLAMP; AddressV = CLAMP; };
+// Full-frame depth that ReShade's DEPTH texture points at while rescaling.
+texture WRP_DepthTex { Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = R32F; };
+// The preview samples ReShade's pre-pass COLOR copy, so bars never contaminate the source.
+texture WRP_Color : COLOR;
+sampler WRP_Sampler { Texture = WRP_Color; MinFilter = LINEAR; MagFilter = LINEAR; MipFilter = POINT; AddressU = CLAMP; AddressV = CLAMP; };
+
+void WRP_VS(uint id : SV_VertexID, out float4 position : SV_Position, out float2 uv : TEXCOORD)
+{
+    uv = float2((id << 1) & 2, id & 2);
+    position = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+// Stretches the rendered corner of the depth buffer over the whole frame, edge-aware.
+// Nearest sampling alone repeated every third row at DLSS Quality's 1.5x, which banded
+// every normal reconstructed from depth. So surfaces are blended bilinearly, but across a
+// depth edge the nearest texel is kept, so silhouettes get no fake in-between depth.
+// FFXIV's depth is reversed-Z (raw is proportional to 1/z), so the edge test is a 5%
+// relative depth difference, and a cleared 0 texel always counts as an edge.
+float WRP_DepthPS(float4 position : SV_Position, float2 uv : TEXCOORD) : SV_Target
+{
+    if (!WRP_DepthActive) discard;
+    int2 size = tex2Dsize(WRP_RawDepthSampler);
+    // Clamp every fetch to the rendered corner: beyond it the buffer holds stale depth, and
+    // Load returns 0 outside the texture. At scale 1 the corner is the whole texture.
+    int2 last = min(int2(round(WRP_DepthScale * float2(size))), size) - 1;
+    float2 p = uv * WRP_DepthScale * float2(size) - 0.5;
+    int2 nearest = clamp(int2(round(p)), int2(0, 0), last);
+    // On a texel centre, up to float error in uv, copy it exactly: at scale 1 that is every pixel.
+    if (all(abs(p - round(p)) < 1.0 / 1024)) return tex2Dfetch(WRP_RawDepthSampler, nearest).x;
+    int2 base = int2(floor(p));
+    float d00 = tex2Dfetch(WRP_RawDepthSampler, clamp(base, int2(0, 0), last)).x;
+    float d10 = tex2Dfetch(WRP_RawDepthSampler, clamp(base + int2(1, 0), int2(0, 0), last)).x;
+    float d01 = tex2Dfetch(WRP_RawDepthSampler, clamp(base + int2(0, 1), int2(0, 0), last)).x;
+    float d11 = tex2Dfetch(WRP_RawDepthSampler, clamp(base + int2(1, 1), int2(0, 0), last)).x;
+    float lo = min(min(d00, d10), min(d01, d11));
+    float hi = max(max(d00, d10), max(d01, d11));
+    if (hi - lo > 0.05 * hi) return tex2Dfetch(WRP_RawDepthSampler, nearest).x;
+    float2 f = p - floor(p);
+    return lerp(lerp(d00, d10, f.x), lerp(d01, d11, f.x), f.y);
+}
+// Fits the whole frame into WRP_Rect. One bilinear tap per output pixel skipped source texels
+// at a 1.5x reduction, so text and edges aliased: average four bilinear taps at +-1/4 of the
+// source footprint of one output pixel instead (a box filter over that footprint).
+float4 WRP_PS(float4 position : SV_Position, float2 uv : TEXCOORD) : SV_Target
+{
+    if (!WRP_Active) return tex2D(WRP_Sampler, uv);
+    float2 source = (position.xy - WRP_Rect.xy) / WRP_Rect.zw;
+    if (any(source < 0) || any(source > 1)) return float4(0, 0, 0, 1);
+    // Source UV covered by one output pixel; rotation swaps the axes.
+    float2 footprint = 1.0 / WRP_Rect.zw;
+    if (WRP_Rotated)
+    {
+        source = float2(source.y, 1.0 - source.x);
+        footprint = footprint.yx;
+    }
+    float2 o = 0.25 * footprint;
+    return 0.25 * (tex2D(WRP_Sampler, source + float2(-o.x, -o.y)) + tex2D(WRP_Sampler, source + float2(o.x, -o.y)) +
+                   tex2D(WRP_Sampler, source + float2(-o.x, o.y)) + tex2D(WRP_Sampler, source + float2(o.x, o.y)));
+}
+
+// Kept first by the add-on so every effect sees the rescaled depth.
+technique WRP_Depth < enabled = true; hidden = true; nosave = true; >
+{
+    pass { VertexShader = WRP_VS; PixelShader = WRP_DepthPS; RenderTarget = WRP_DepthTex; }
+}
+// Kept last by the add-on. Skipped on screenshot frames, so captures have no bars.
+technique WRP_Preview < enabled = true; hidden = true; nosave = true; enabled_in_screenshot = false; >
+{
+    pass { VertexShader = WRP_VS; PixelShader = WRP_PS; }
+}

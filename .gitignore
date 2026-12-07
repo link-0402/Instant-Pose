@@ -6,3 +6,5 @@ obj/
 docs/superpowers/
 .superpowers/
 .claude/
+ReShadeAddon/vendor/
+ReShadeAddon/build/

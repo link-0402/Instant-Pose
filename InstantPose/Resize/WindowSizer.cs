@@ -1,0 +1,467 @@
+using System.Drawing;
+using Dalamud.Game.ClientState.Keys;
+using Dalamud.Game.Text;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+
+namespace InstantPose.Resize;
+
+/// <summary>
+/// The window size feature, WindowResize+'s plugin class (WindowResizePlus/Plugin.cs) with its coordinators unchanged: makes the game window
+/// larger than the monitor for big screenshots, optionally keeping game and plugin windows in reach, limiting the frame rate while larger and
+/// driving the ReShade add-on's fitted preview and depth pinning. It runs in and out of GPose, with its own hotkeys, so the toggle works with
+/// every window closed. While WindowResize+ itself is loaded it doesn't start: two plugins would resize the one window and share the add-on.
+/// Unloading puts the original size back over the following frames, which is why the plugin unloads asynchronously (<see cref="DisposeAsync"/>).
+/// </summary>
+internal sealed class WindowSizer : IAsyncDisposable
+{
+    /// <summary>WindowResize+'s internal name, the plugin this feature replaces.</summary>
+    public const string RetiredPlugin = "WindowResizePlus";
+
+    private readonly IDalamudPluginInterface pluginInterface;
+    private readonly IFramework framework;
+    private readonly IClientState clientState;
+    private readonly IKeyState keyState;
+    private readonly IAddonLifecycle addonLifecycle;
+    private readonly IGameInteropProvider interop;
+    private readonly IChatGui chat;
+    private readonly IPluginLog log;
+    private readonly WindowSizeSettings config;
+    private readonly Action save;
+
+    private readonly object sessionGate = new();
+    private readonly ScalingFrameLimit frameLimit = new();
+    private readonly FramePacer framePacer = new();
+    private readonly ReShadeLink link = new();
+    private readonly ReShadeState linkState = new();
+    private readonly DepthTarget depthTarget = new();
+    private readonly PreviewHide previewHide = new();
+    private readonly PreviewHudGeometry previewHud = new();
+    private readonly TaskCompletionSource restoreFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private ResizeSessionCoordinator session = null!;
+    private HudPreservationCoordinator hudPreservation = null!;
+    private ImGuiWindowConstraintCoordinator imguiConstraints = null!;
+    private PreviewMouseCoordinator previewMouse = null!;
+    private DepthSelection? linkDepth;
+    private bool previewAvailable;
+    private bool started;
+    private bool disposing;
+    private bool cleanupComplete;
+    private bool disableAfterRestore;
+    private bool lastGposeState;
+    private bool hotkeyWasDown;
+    private bool hideHotkeyWasDown;
+    private bool rotationHotkeyWasDown;
+    private int retiredCheck;
+
+    public WindowSizer(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IKeyState keyState,
+        IAddonLifecycle addonLifecycle, IGameInteropProvider interop, IChatGui chat, IPluginLog log, WindowSizeSettings config, Action save)
+    {
+        this.pluginInterface = pluginInterface;
+        this.framework = framework;
+        this.clientState = clientState;
+        this.keyState = keyState;
+        this.addonLifecycle = addonLifecycle;
+        this.interop = interop;
+        this.chat = chat;
+        this.log = log;
+        this.config = config;
+        this.save = save;
+        SizeHelper = new WindowSizeHelper(new WindowSearchHelper());
+        OriginalSize = SizeHelper.GetWindowSize();
+        Normalize();
+        framework.Update += OnFrameworkUpdate;
+    }
+
+    public WindowSizeSettings Settings => config;
+    public WindowSizeHelper SizeHelper { get; }
+    public Size OriginalSize { get; }
+
+    /// <summary>Whether WindowResize+ was loaded when last checked, which keeps this feature from starting.</summary>
+    public bool RetiredPluginLoaded { get; private set; }
+
+    /// <summary>Whether the feature runs (its hooks made); false while WindowResize+ is loaded or after a failed start.</summary>
+    public bool Running => started && !disposing;
+
+    /// <summary>Why the feature didn't start, or null.</summary>
+    public string? StartError { get; private set; }
+
+    public bool Disposing => disposing;
+
+    /// <summary>Opens the Window size window, as WindowResize+'s GPose opening did; set by the plugin.</summary>
+    public Action? OpenWindow { get; set; }
+
+    public bool PlacementManaged => started && imguiConstraints.OwnsPlacement;
+    public int ActiveFpsLimit => frameLimit.ActiveLimit;
+
+    /// <summary>The ReShade add-on's link, for the setup's loaded check.</summary>
+    public LinkState LinkState => link.State;
+
+    private void Start()
+    {
+        try
+        {
+            previewMouse = new PreviewMouseCoordinator(sessionGate, interop, ReportSessionError, message => log.Information(message));
+            hudPreservation = new HudPreservationCoordinator(sessionGate, addonLifecycle, interop,
+                RestoreOriginalResolution, OnPreservationError, message => log.Warning(message));
+            imguiConstraints = new ImGuiWindowConstraintCoordinator(sessionGate, OnPreservationError);
+            session = new ResizeSessionCoordinator(SizeHelper, OriginalSize, ReportSessionError, hudPreservation, imguiConstraints);
+            pluginInterface.UiBuilder.Draw += DrawUi;
+            lastGposeState = clientState.IsGPosing;
+            started = true;
+        }
+        catch (Exception error)
+        {
+            log.Error(error, "The window size feature did not start.");
+            StartError = $"Window size did not start: {error.Message}";
+            hudPreservation?.Dispose();
+            previewMouse?.Dispose();
+        }
+    }
+
+    /// <summary>Whether WindowResize+ is loaded (Dalamud's list; a failure to read it counts as not loaded).</summary>
+    private bool RetiredLoaded()
+    {
+        try
+        {
+            return pluginInterface.InstalledPlugins.Any(plugin => plugin.IsLoaded && string.Equals(plugin.InternalName, RetiredPlugin, StringComparison.Ordinal));
+        }
+        catch (Exception error)
+        {
+            log.Debug($"Could not list installed plugins: {error.Message}");
+            return false;
+        }
+    }
+
+    private void DrawUi()
+    {
+        lock (sessionGate)
+        {
+            if (!started)
+                return;
+            imguiConstraints.Draw();
+            previewMouse.ObserveImGui();
+        }
+    }
+
+    private void OnFrameworkUpdate(IFramework frameworkService)
+    {
+        if (!started)
+        {
+            // Checked about twice a second: WindowResize+ may be unloaded while Instant Pose runs.
+            if (disposing || StartError != null || retiredCheck-- > 0)
+                return;
+            retiredCheck = 30;
+            RetiredPluginLoaded = RetiredLoaded();
+            if (!RetiredPluginLoaded)
+                Start();
+            return;
+        }
+        int fps;
+        lock (sessionGate)
+        {
+            if (!disposing)
+            {
+                bool current = clientState.IsGPosing;
+                if (current && !lastGposeState && config.OpenAutomaticallyInGPose)
+                    OpenWindow?.Invoke();
+                lastGposeState = current;
+
+                var hotkey = ToggleKey();
+                bool hotkeyDown = config.HotkeyEnabled && keyState[hotkey];
+                if (hotkeyDown && !hotkeyWasDown)
+                    ToggleResolution();
+                hotkeyWasDown = hotkeyDown;
+
+                var routed = PreviewHotkeys.Route(config.HotkeyEnabled, (int)hotkey,
+                    config.PreviewHideHotkeyEnabled, config.PreviewHideHotkey,
+                    config.PreviewRotationHotkeyEnabled, config.PreviewRotationHotkey);
+                var hideKey = (VirtualKey)config.PreviewHideHotkey;
+                bool hideDown = keyState.IsVirtualKeyValid(hideKey) && keyState[hideKey];
+                if (hideDown && !hideHotkeyWasDown && config.ReShadeCompanionEnabled && routed.Hide)
+                    previewHide.Press(previewAvailable);
+                hideHotkeyWasDown = hideDown;
+
+                var rotationKey = (VirtualKey)config.PreviewRotationHotkey;
+                bool rotationDown = keyState.IsVirtualKeyValid(rotationKey) && keyState[rotationKey];
+                if (rotationDown && !rotationHotkeyWasDown && config.ReShadeCompanionEnabled && routed.Rotate)
+                {
+                    config.VerticalPreview = !config.VerticalPreview;
+                    save();
+                }
+                rotationHotkeyWasDown = rotationDown;
+
+                // Fallback for entry paths bypassing the HUD Layout agent's Show.
+                if (hudPreservation.IsEditingHudLayout && session.HasBaseline)
+                    session.Restore();
+            }
+            session.Update();
+            hudPreservation.Update();
+            if (!cleanupComplete)
+            {
+                ScreenGeometry? geometryNow = SizeHelper.TryGetGeometry(out var measured) ? measured : null;
+                // Depth pinning is independent of the preview and of resizing.
+                linkDepth = link.Connected && !disposing ? depthTarget.Read((DepthMode)config.CompanionDepthMode) : null;
+                previewHide.Update(session.DesiredSize, OriginalSize, !session.IsBusy && !session.HasPendingRequest);
+                var inputs = new ReShadeInputs(
+                    config.ReShadeCompanionEnabled && !disposing, previewHide.Hidden, config.VerticalPreview,
+                    session.IsBusy || session.HasPendingRequest, SizeHelper.IsResizePending,
+                    session.State == ResizeSessionState.Failed, OriginalSize, session.DesiredSize,
+                    geometryNow, linkDepth);
+                var state = linkState.Create(inputs);
+                link.Update(state);
+                previewAvailable = link.Connected && ReShadeState.PreviewEligible(inputs);
+                // The native HUD follows the fitted preview while it shows (window geometry otherwise).
+                // A preview no longer requested (disabled, hidden, rotated, resize or restore starting)
+                // returns it at once; the session only applies it while preservation is running.
+                hudPreservation.SetPreviewGeometry(previewHud.Update(state, link.LastStatus,
+                    geometryNow, (ulong)Environment.TickCount64,
+                    (state.Flags & (WrpFlags.Preview | WrpFlags.Rotated)) != WrpFlags.Preview));
+                previewMouse.Update(state, link.LastStatus, geometryNow, link.Connected && config.ReShadeCompanionEnabled);
+            }
+            if (disableAfterRestore && !session.HasBaseline && !session.IsBusy && session.State != ResizeSessionState.Failed)
+            {
+                disableAfterRestore = false;
+                config.PreserveHudInVisibleArea = false;
+                save();
+            }
+            if (disposing && previewMouse.CanDispose && (!session.HasBaseline && !session.IsBusy || session.State == ResizeSessionState.Failed))
+                FinishDispose();
+            fps = cleanupComplete || frameworkService.IsFrameworkUnloading ? 0 : frameLimit.Update(
+                config.LimitFpsWhileScaled, config.ScaledFpsLimit,
+                session.IsBusy || session.HasPendingRequest, SizeHelper.IsResizePending,
+                session.State == ResizeSessionState.Failed,
+                SizeHelper.TryGetGeometry(out var geometry) ? geometry : null, OriginalSize);
+        }
+        // Dalamud dispatches Update before the game's native framework tick.
+        // Pace here after arming any resize, before the game consumes it. Never
+        // hold the session lock while waiting: Draw must remain free to run.
+        framePacer.Pace(fps);
+    }
+
+    /// <summary>The ReShade add-on's status line, with the hide note while the preview is hidden.</summary>
+    public string DescribeLink()
+    {
+        string text = ReShadeLink.Describe(link.State, link.LastStatus, (DepthMode)config.CompanionDepthMode, linkDepth?.FellBack == true);
+        return previewHide.Hidden ? text + " " + PreviewHide.HiddenNote(KeyName(config.PreviewHideHotkey)) : text;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Dalamud keeps the framework, lifecycle and interop services until the plugin's DisposeAsync completes,
+        // so the original size is put back over the next frames before they go.
+        try
+        {
+            await framework.RunOnFrameworkThread(BeginDispose).WaitAsync(TimeSpan.FromSeconds(12)).ConfigureAwait(false);
+            await restoreFinished.Task.WaitAsync(TimeSpan.FromSeconds(12)).ConfigureAwait(false);
+            if (started && !framework.IsFrameworkUnloading)
+                await imguiConstraints.Disposal.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            log.Error("Timed out unloading while the game was not completing frames. Original UI restoration could not be confirmed.");
+            // The rooted context callback can always remove itself on the next frame, even if the framework has stopped or shutdown has begun.
+            if (started)
+                imguiConstraints.Dispose();
+            await framework.RunOnFrameworkThread(FinishDispose).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+    }
+
+    private void BeginDispose()
+    {
+        lock (sessionGate)
+        {
+            if (disposing)
+                return;
+            disposing = true;
+            if (!started || framework.IsFrameworkUnloading)
+            {
+                FinishDispose();
+                return;
+            }
+            previewMouse.Suspend();
+            // Keep frame callbacks alive until asynchronous restoration acknowledges.
+            session.Restore();
+            session.Update();
+            if (!session.HasBaseline && !session.IsBusy && previewMouse.CanDispose)
+                FinishDispose();
+        }
+    }
+
+    private void FinishDispose()
+    {
+        if (cleanupComplete)
+            return;
+        cleanupComplete = true;
+        frameLimit.Stop();
+        link.Dispose();
+        framework.Update -= OnFrameworkUpdate;
+        if (started)
+        {
+            previewMouse.Dispose();
+            if (session.State == ResizeSessionState.Failed)
+                log.Error("Unloading after restoration failed. The game may require its original resolution to be restored manually.");
+            pluginInterface.UiBuilder.Draw -= DrawUi;
+            imguiConstraints.Dispose();
+            hudPreservation.Dispose();
+        }
+        restoreFinished.TrySetResult();
+    }
+
+    private void OnPreservationError(string message)
+    {
+        lock (sessionGate)
+        {
+            if (session != null)
+                session.Fail(message);
+            else
+                ReportSessionError(message);
+        }
+    }
+
+    private void ReportSessionError(string message)
+    {
+        log.Error(message);
+        if (!disposing)
+            chat.Print(new XivChatEntry { Message = $"[Instant Pose] {message}" });
+    }
+
+    /// <summary>The undocumented diagnostics of WindowResize+'s <c>/wresize debug-mouse</c> and <c>debug-hud</c>, as <c>/ipose size debug-…</c>; both write to the Dalamud log.</summary>
+    public string Debug(string what, string? argument)
+    {
+        if (!started)
+            return "Window size isn't running.";
+        switch (what)
+        {
+            case "debug-mouse":
+                lock (sessionGate)
+                {
+                    previewMouse.DebugLog = argument != null ? argument.Equals("on", StringComparison.OrdinalIgnoreCase) : !previewMouse.DebugLog;
+                    return $"Preview mouse debug log {(previewMouse.DebugLog ? "on" : "off")} ([PreviewMouse] in the Dalamud log).";
+                }
+            case "debug-hud":
+                foreach (var line in hudPreservation.DebugDump())
+                    log.Information($"[HudPreservation] {line}");
+                return "HUD preservation candidates written to the Dalamud log ([HudPreservation]).";
+            default:
+                return $"Unknown command: {what}";
+        }
+    }
+
+    private void Normalize()
+    {
+        bool changed = false;
+        if (config.TargetWidth <= 0 || config.TargetHeight <= 0)
+        {
+            config.TargetWidth = 3840;
+            config.TargetHeight = 2160;
+            changed = true;
+        }
+        changed |= NormalizeKey(config.ToggleHotkey, VirtualKey.F10, key => config.ToggleHotkey = key);
+        changed |= NormalizeKey(config.PreviewRotationHotkey, VirtualKey.F9, key => config.PreviewRotationHotkey = key);
+        changed |= NormalizeKey(config.PreviewHideHotkey, VirtualKey.F11, key => config.PreviewHideHotkey = key);
+        if (config.CompanionDepthMode is < 0 or > 2)
+        {
+            config.CompanionDepthMode = 2;
+            changed = true;
+        }
+        int fps = ScalingFrameLimit.Normalize(config.ScaledFpsLimit);
+        if (fps != config.ScaledFpsLimit)
+        {
+            config.ScaledFpsLimit = fps;
+            changed = true;
+        }
+        if (changed)
+            save();
+    }
+
+    private bool NormalizeKey(int key, VirtualKey fallback, Action<int> set)
+    {
+        if (keyState.IsVirtualKeyValid((VirtualKey)key))
+            return false;
+        set((int)fallback);
+        return true;
+    }
+
+    private VirtualKey ToggleKey()
+    {
+        var hotkey = (VirtualKey)config.ToggleHotkey;
+        return keyState.IsVirtualKeyValid(hotkey) ? hotkey : VirtualKey.F10;
+    }
+
+    /// <summary>A hotkey's name as the Window size window lists it.</summary>
+    public static string KeyName(int key) => ((VirtualKey)key) switch
+    {
+        VirtualKey.PRIOR => "Page Up",
+        VirtualKey.NEXT => "Page Down",
+        VirtualKey.INSERT => "Insert",
+        VirtualKey.HOME => "Home",
+        VirtualKey.END => "End",
+        var other => other.ToString(),
+    };
+
+    /// <summary>
+    /// Asks for the target size, or the original back when the target is what's wanted now. Refused while HUD Layout is open, while the
+    /// feature isn't running, and while preservation is being switched off.
+    /// </summary>
+    public void ToggleResolution()
+    {
+        if (!Running)
+            return;
+        lock (sessionGate)
+        {
+            var target = new Size(config.TargetWidth, config.TargetHeight);
+            if (session.DesiredSize == target)
+                session.Restore();
+            else
+                SetTargetResolution();
+        }
+    }
+
+    private void SetTargetResolution()
+    {
+        lock (sessionGate)
+        {
+            if (disableAfterRestore)
+                return;
+            if (hudPreservation.IsEditingHudLayout || hudPreservation.HudLayoutRequested)
+            {
+                chat.Print(new XivChatEntry { Message = "[Instant Pose] Close HUD Layout before changing the window size." });
+                return;
+            }
+            var target = new Size(config.TargetWidth, config.TargetHeight);
+            frameLimit.Request(target, OriginalSize);
+            session.Request(target, config.PreserveHudInVisibleArea);
+        }
+    }
+
+    private void RestoreOriginalResolution()
+    {
+        lock (sessionGate)
+            session.Restore();
+    }
+
+    /// <summary>
+    /// Turns keeping windows in reach on or off. Off while larger puts the original size back first and switches the setting off once that is
+    /// confirmed; on while larger asks for the target again so the windows are captured.
+    /// </summary>
+    public void SetPreserveHud(bool enabled)
+    {
+        if (!Running)
+            return;
+        lock (sessionGate)
+        {
+            if (!enabled)
+            {
+                disableAfterRestore = true;
+                session.Restore();
+                return;
+            }
+            disableAfterRestore = false;
+            config.PreserveHudInVisibleArea = true;
+            save();
+            if (SizeHelper.GetWindowSize() != OriginalSize)
+                SetTargetResolution();
+        }
+    }
+}

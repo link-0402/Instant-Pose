@@ -37,6 +37,9 @@ internal sealed class SettingsWindow : ToolWindow
     // The dot offset's bone being typed.
     private string offsetBone = string.Empty;
 
+    /// <summary>Opens the first-time setup (General tab's button); set by the plugin.</summary>
+    public Action? OpenSetup { get; set; }
+
     public SettingsWindow(PosingWindow posing)
         : base("Instant Pose settings###instantpose-settings")
     {
@@ -199,6 +202,13 @@ internal sealed class SettingsWindow : ToolWindow
             if (heldUndoSize is { } let)
                 editor.CameraUndoSize = let;
             heldUndoSize = null;
+        }
+        if (OpenSetup is { } openSetup)
+        {
+            ImGui.Spacing();
+            Ui.SectionHeader("Setup");
+            if (Ui.IconTextButton(FontAwesomeIcon.Magic, "Run setup again", "The first-time setup, with the window size and the ReShade add-on."))
+                openSetup();
         }
     }
 

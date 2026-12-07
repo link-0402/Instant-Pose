@@ -5,6 +5,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using InstantPose.Game;
+using InstantPose.Resize;
 using InstantPose.Testing;
 using InstantPose.Windows;
 using LinkUi;
@@ -12,8 +13,11 @@ using Newtonsoft.Json;
 
 namespace InstantPose;
 
-/// <summary>Instant Pose: the plugin entry, which sets up the LinkUi host, the posing window, its overlay and the posing core.</summary>
-public sealed class Plugin : IDalamudPlugin
+/// <summary>
+/// Instant Pose: the plugin entry, which sets up the LinkUi host, the posing window, its overlay, the posing core, the window size feature and
+/// the first-time setup. It unloads asynchronously so the window size can put the game window back over the frames that takes.
+/// </summary>
+public sealed class Plugin : IAsyncDalamudPlugin
 {
     private const string Command = "/ipose";
 
@@ -60,12 +64,23 @@ public sealed class Plugin : IDalamudPlugin
     private BridgeTools? bridgeTools;
     private PoseIpc? ipc;
     private OtherPlugins? otherPlugins;
+    private readonly IKeyState keyState;
+    private readonly IAddonLifecycle addonLifecycle;
+    private readonly IChatGui chat;
+    private readonly ReShadeAddonPanel reshadeAddon;
+    private readonly SetupWindow setupWindow;
+    private readonly Action toggleWindowSize;
+    private WindowSizer? windowSizer;
+    private WindowSizeWindow? windowSizeWindow;
     private bool disposed;
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
         IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui,
-        ITargetManager targets, IDataManager data, ISeStringEvaluator strings)
+        ITargetManager targets, IDataManager data, ISeStringEvaluator strings, IAddonLifecycle addonLifecycle, IChatGui chat)
     {
+        this.keyState = keyState;
+        this.addonLifecycle = addonLifecycle;
+        this.chat = chat;
         this.gameGui = gameGui;
         this.targets = targets;
         this.data = data;
@@ -110,13 +125,91 @@ public sealed class Plugin : IDalamudPlugin
         pluginInterface.UiBuilder.OpenConfigUi += toggleSettings;
         // Posing happens in GPose, where Dalamud hides plugin windows unless told not to.
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
-        commands.AddHandler(Command, new CommandInfo(OnCommand) { HelpMessage = "Open Instant Pose." });
+        commands.AddHandler(Command, new CommandInfo(OnCommand)
+        {
+            HelpMessage = "Open Instant Pose. /ipose size opens Window size, /ipose setup the first-time setup.",
+        });
+        // The window size feature (from WindowResize+) and its ReShade add-on, set up by the first-time setup and the Window size window.
+        ImportWindowResizeSettings();
+        reshadeAddon = new ReShadeAddonPanel(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName!, "Resources", "ReShade"), log);
+        toggleWindowSize = () => windowSizeWindow?.Toggle();
+        posingWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Expand, "Window size", toggleWindowSize, () => windowSizeWindow?.IsOpen == true));
+        setupWindow = new SetupWindow(reshadeAddon, () =>
+        {
+            if (configuration.SetupDone)
+                return;
+            configuration.SetupDone = true;
+            settings.Save();
+        }, () => windowSizeWindow?.Toggle(), () => WindowSizer.KeyName(configuration.WindowSize.ToggleHotkey));
+        windowSystem.AddWindow(setupWindow);
+        settingsWindow.OpenSetup = () => setupWindow.IsOpen = true;
+        if (!configuration.SetupDone)
+            setupWindow.IsOpen = true;
+        // Apart from the posing core, so neither failing stops the other.
+        framework.RunOnTick(StartWindowSize, cancellationToken: stop.Token);
         // Brio creates its hooks two ticks after load ("why do we need to wait several frames for some users?");
         // kept until the reason is known. It also puts every game access on the framework thread.
         framework.RunOnTick(Start, delayTicks: 2, cancellationToken: stop.Token);
     }
 
-    public void Dispose()
+    public Task LoadAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>The window size puts the game window back first, over the frames that takes; then the rest goes on the framework thread.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        // On the framework thread, so a start already running finishes first and none starts after.
+        var sizer = await framework.RunOnFrameworkThread(() =>
+        {
+            stop.Cancel();
+            return windowSizer;
+        }).ConfigureAwait(false);
+        if (sizer != null)
+            await sizer.DisposeAsync().ConfigureAwait(false);
+        await framework.RunOnFrameworkThread(Dispose).ConfigureAwait(false);
+    }
+
+    /// <summary>The window size feature: made on the framework thread, where WindowResize+ made it; its window comes with it.</summary>
+    private void StartWindowSize()
+    {
+        if (disposed)
+            return;
+        try
+        {
+            windowSizer = new WindowSizer(pluginInterface, framework, clientState, keyState, addonLifecycle, interop, chat, log, configuration.WindowSize,
+                settings.Save);
+            windowSizeWindow = new WindowSizeWindow(windowSizer, reshadeAddon, settings.Save);
+            windowSizer.OpenWindow = () => windowSizeWindow.IsOpen = true;
+            windowSystem.AddWindow(windowSizeWindow);
+        }
+        catch (Exception error)
+        {
+            log.Error(error, "The window size feature did not start.");
+        }
+    }
+
+    /// <summary>WindowResize+'s settings (its pluginConfigs file beside ours) read once into the window size settings, when that file exists.</summary>
+    private void ImportWindowResizeSettings()
+    {
+        if (configuration.WindowSize.Imported)
+            return;
+        try
+        {
+            var file = Path.Combine(pluginInterface.ConfigFile.DirectoryName!, WindowSizer.RetiredPlugin + ".json");
+            if (File.Exists(file) && JsonConvert.DeserializeObject<WindowSizeSettings>(File.ReadAllText(file)) is { } imported)
+            {
+                configuration.WindowSize = imported;
+                log.Information("Window size settings taken from WindowResize+.");
+            }
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "Could not read WindowResize+'s settings.");
+        }
+        configuration.WindowSize.Imported = true;
+        settings.Save();
+    }
+
+    private void Dispose()
     {
         disposed = true;
         stop.Cancel();
@@ -393,5 +486,28 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>The game's version as its data files give it (the support info's line), or null.</summary>
     private string? GameVersion() => data.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
 
-    private void OnCommand(string command, string args) => posingWindow.Toggle();
+    /// <summary><c>/ipose</c> toggles the posing window, <c>/ipose size</c> the Window size window, <c>/ipose setup</c> opens the setup.</summary>
+    private void OnCommand(string command, string args)
+    {
+        var words = args.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        switch (words.FirstOrDefault()?.ToLowerInvariant())
+        {
+            case null:
+                posingWindow.Toggle();
+                break;
+            case "size" when words.Length > 1 && windowSizer != null:
+                // WindowResize+'s undocumented diagnostics, into the Dalamud log.
+                chat.Print($"[Instant Pose] {windowSizer.Debug(words[1].ToLowerInvariant(), words.ElementAtOrDefault(2))}");
+                break;
+            case "size":
+                toggleWindowSize();
+                break;
+            case "setup":
+                setupWindow.IsOpen = true;
+                break;
+            default:
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose size or /ipose setup.");
+                break;
+        }
+    }
 }
