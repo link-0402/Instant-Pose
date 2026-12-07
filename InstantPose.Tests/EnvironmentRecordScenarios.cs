@@ -26,14 +26,14 @@ internal static class EnvironmentRecordScenarios
         Scenarios.Run(ReproducesElsewhere);
     }
 
-    private const long Clock = 1234 * EorzeaClock.Year + 4 * EorzeaClock.Month + 9 * EorzeaClock.Day + 613 * EorzeaClock.Minute + 17;
+    internal const long Clock = 1234 * EorzeaClock.Year + 4 * EorzeaClock.Month + 9 * EorzeaClock.Day + 613 * EorzeaClock.Minute + 17;
     // 8 is in the sheet but not in the fixture's zone list (the in-game black screen of 2026-12-04).
     private static readonly HashSet<byte> Sheet = [2, 3, 4, 7, 8, 50];
 
     private const float Third = 1f / 3, Tenth = 0.1f, Large = float.MaxValue, Tiny = float.Epsilon;
 
     /// <summary>A game with a running clock, the override pair, a weather, a zone list and an environment state; every write in order.</summary>
-    private sealed class FakeGame(List<string> log) : IWorldGame
+    internal sealed class FakeGame(List<string> log) : IWorldGame
     {
         public long Clock = EnvironmentRecordScenarios.Clock;
         public WorldTime Time = new(0, false);
@@ -93,7 +93,7 @@ internal static class EnvironmentRecordScenarios
     }
 
     /// <summary>The game, the plan the hooks would follow, the baseline (its let go clears the plan), and the World tab's classes.</summary>
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         public readonly List<string> Log = [];
         public readonly FakeGame Game;
@@ -125,7 +125,7 @@ internal static class EnvironmentRecordScenarios
     }
 
     /// <summary>A layout with every named field set to its own value from <paramref name="seed"/> (texture ids whole).</summary>
-    private static EnvLayout Filled(float seed)
+    internal static EnvLayout Filled(float seed)
     {
         var layout = default(EnvLayout);
         var i = 0;
@@ -258,7 +258,7 @@ internal static class EnvironmentRecordScenarios
     }
 
     /// <summary>A locked, held, switched-on and frozen world: the time, weather 2, fog with distance 5 and the water.</summary>
-    private static Fixture Busy()
+    internal static Fixture Busy()
     {
         var f = new Fixture();
         f.Locks.SetTime(Clock);

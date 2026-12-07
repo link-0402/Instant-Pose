@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
 using InstantPose.Game;
+using InstantPose.Windows;
 
 namespace InstantPose.Testing;
 
@@ -13,7 +14,9 @@ namespace InstantPose.Testing;
 /// compact reply for long runs (the default of section, water, housing and festival); probe
 /// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
 /// exit path GPose end runs, and reads again. env_record (read only) and env_apply (P6.7) give and apply the environment record
-/// (<see cref="EnvironmentRecords"/>) through the same classes as the World editor's Copy and Paste environment.
+/// (<see cref="EnvironmentRecords"/>) through the same classes as the World editor's Copy and Paste environment. preset_list (read only),
+/// preset_save, preset_apply, preset_rename and preset_delete work on the environment presets (<see cref="EnvironmentPresetStore"/>) through
+/// <see cref="EnvironmentPresetActions"/> as the World editor does; changes go only to the store's unsaved copy, which release_settings drops.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -106,9 +109,74 @@ internal sealed partial class BridgeTools
                     return (JsonNode)node;
                 });
             }
+            case "preset_list":
+                return OnFramework(() => EnvironmentPresetsNode(null));
+            case "preset_save":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("preset_save: give the preset's name.");
+                return OnFramework(() =>
+                {
+                    var (preset, why) = EnvironmentPresetActions.Save(session, name, persist: false);
+                    return preset == null ? throw new ArgumentException(why) : EnvironmentPresetsNode($"Saved the environment as the preset {preset.Name} (not to the file).");
+                });
+            }
+            case "preset_apply":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("preset_apply: give the preset's name.");
+                var builtIn = arguments["builtin"] is JsonValue flag && flag.TryGetValue<bool>(out var given) && given;
+                return OnFramework(() =>
+                {
+                    if (!session.GPose.IsGPosing)
+                        throw new ArgumentException(EnvironmentRecords.NotGPosing);
+                    var (applied, why) = EnvironmentPresetActions.Apply(session, name, builtIn, "instantpose_world preset_apply");
+                    if (applied == null)
+                        throw new ArgumentException(why);
+                    var node = WorldReply(arguments, scans, $"Applied the {(builtIn ? "built-in " : string.Empty)}preset {name}: "
+                        + $"{(applied.Applied == WorldParts.None ? "nothing" : applied.Applied.ToString())} set{(applied.Notes.Count > 0 ? $", {applied.Notes.Count} note(s)" : string.Empty)}.", true);
+                    node["applied"] = PartsNode(applied.Applied);
+                    node["notes"] = new JsonArray([.. applied.Notes.Select(note => (JsonNode)note)]);
+                    return (JsonNode)node;
+                });
+            }
+            case "preset_rename":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("preset_rename: give the preset's name.");
+                var to = String(arguments, "new_name") ?? throw new ArgumentException("preset_rename: give new_name.");
+                return OnFramework(() => session.EnvironmentPresets.Rename(name, to, persist: false) is { } why
+                    ? throw new ArgumentException(why)
+                    : EnvironmentPresetsNode($"Renamed the preset {name} to {to.Trim()} (not in the file)."));
+            }
+            case "preset_delete":
+            {
+                var name = String(arguments, "name") ?? throw new ArgumentException("preset_delete: give the preset's name.");
+                return OnFramework(() => session.EnvironmentPresets.Delete(name, persist: false) is { } why
+                    ? throw new ArgumentException(why)
+                    : EnvironmentPresetsNode($"Deleted the preset {name} (not from the file)."));
+            }
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record or env_apply.");
+                throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record, env_apply, "
+                    + "preset_list, preset_save, preset_apply, preset_rename or preset_delete.");
         }
+    }
+
+    /// <summary>The environment presets: the file, the test's unsaved copy or not, the file's problem, and the built-in and user lists with each record. Framework thread.</summary>
+    private JsonObject EnvironmentPresetsNode(string? message)
+    {
+        var store = session.EnvironmentPresets;
+        JsonArray List(IEnumerable<EnvironmentPreset> presets) => new([.. presets.Select(preset => (JsonNode)new JsonObject
+        {
+            ["name"] = preset.Name,
+            ["record"] = EnvironmentRecords.Write(preset.Record),
+        })]);
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["file"] = EnvironmentPresetStore.FileName,
+            ["unsaved"] = store.Unsaved,
+            ["problem"] = store.Problem,
+            ["builtIn"] = List(store.BuiltIn),
+            ["presets"] = List(store.Presets),
+        };
     }
 
     /// <summary>festival: list, set (ids: [id or {id, phase}]), add (id, phase), remove (id) or release. Framework thread.</summary>

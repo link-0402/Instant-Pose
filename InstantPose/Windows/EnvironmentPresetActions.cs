@@ -1,0 +1,29 @@
+using InstantPose.Game;
+
+namespace InstantPose.Windows;
+
+/// <summary>
+/// The environment presets' game side, shared by the World editor and the Bridge tool: what the World editor holds now saved under a name
+/// (<see cref="EnvironmentRecords.From(WorldLocks, WorldSectionEdits, WorldWaterHousing)"/>), and a preset, the user's or a built-in one,
+/// applied so it replaces the environment (<see cref="EnvironmentPresetStore.Apply"/>). A change with <c>persist</c> false (the Bridge's) goes
+/// to the store's unsaved copy. Framework thread only.
+/// </summary>
+internal static class EnvironmentPresetActions
+{
+    /// <summary>Saves the environment held now as the preset <paramref name="name"/>, replacing one of that name. The preset, or why not.</summary>
+    public static (EnvironmentPreset? Preset, string? Problem) Save(PoseSession session, string name, bool persist = true)
+    {
+        var store = session.EnvironmentPresets;
+        var record = EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+        return store.Save(name, record, persist) is { } why ? (null, why) : (store.Find(name), null);
+    }
+
+    /// <summary>Applies the preset <paramref name="name"/>, a built-in one with <paramref name="builtIn"/>, replacing the environment. What it did, or why not.</summary>
+    public static (EnvironmentApplied? Applied, string? Problem) Apply(PoseSession session, string name, bool builtIn, string reason)
+    {
+        var store = session.EnvironmentPresets;
+        if ((builtIn ? store.FindBuiltIn(name) : store.Find(name)) is not { } preset)
+            return (null, EnvironmentPresetStore.NoPreset);
+        return (EnvironmentPresetStore.Apply(preset.Record, session.GPose.IsGPosing, session.WorldLocks, session.WorldSections, session.WorldWaterHousing, reason), null);
+    }
+}

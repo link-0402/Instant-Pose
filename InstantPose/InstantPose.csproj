@@ -30,6 +30,7 @@
         <EmbeddedResource Include="Resources\Data\BrioTPose.pose" LogicalName="InstantPose.Data.BrioTPose.pose" />
         <EmbeddedResource Include="Resources\Data\Props.json" LogicalName="InstantPose.Data.Props.json" />
         <EmbeddedResource Include="Resources\Data\Festivals.json" LogicalName="InstantPose.Data.Festivals.json" />
+        <EmbeddedResource Include="Resources\Data\EnvironmentPresets.json" LogicalName="InstantPose.Data.EnvironmentPresets.json" />
         <EmbeddedResource Include="Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
         <EmbeddedResource Include="Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
         <EmbeddedResource Include="Resources\Data\LightSetups.json" LogicalName="InstantPose.Data.LightSetups.json" />

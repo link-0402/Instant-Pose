@@ -23,7 +23,8 @@ namespace InstantPose.Windows;
 /// from <see cref="EnvFields"/> (colours as colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>). While a section is off its fields
 /// show the game's values; on, the values it holds. Everything goes back when GPose ends, on a zone change and on logout. The main window draws
 /// this when the Scene window's World row is picked (U2); the scene files and the reference images moved to the Scene window and the main
-/// window's header.
+/// window's header. Under Reset all, Copy and Paste, the environment presets folded (<see cref="EnvironmentPresetStore"/>): saved by name,
+/// built-in ones first, applied so they replace the environment.
 /// </summary>
 internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape)
 {
@@ -35,6 +36,11 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     private int weatherId;
     private bool weatherIdTyping;
     private string festivalSearch = string.Empty;
+
+    // The presets: the name typed for Save, the one being renamed and its new name.
+    private string presetName = string.Empty;
+    private string? presetRenaming;
+    private string presetRenameText = string.Empty;
 
     public void Draw(PoseSession session)
     {
@@ -54,6 +60,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         Ui.HelpTip("Only you see these changes. They reset when you leave GPose, change zone or log out.");
         if (problem != null)
             Ui.Banner("world-problem", Severity.Warning, problem);
+        DrawPresets(session);
         DrawTime(session, locks);
         DrawWeather(session, locks);
         DrawWater(session, session.WorldWaterHousing);
@@ -69,7 +76,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     /// </summary>
     private void DrawCopyPaste(PoseSession session, WorldLocks locks)
     {
-        var holds = locks.TimeLocked || locks.WeatherLocked || session.WorldSections.On != WorldParts.None || session.WorldWaterHousing.WaterFrozen;
+        var holds = Holds(session);
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy", holds
                     ? "Copy the locked time, weather, water and environment overrides to the clipboard."
@@ -89,6 +96,104 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
                 problem = applied.Notes.Count > 0 ? string.Join("\n", applied.Notes) : null;
             }
         }
+    }
+
+    /// <summary>Whether the World editor holds anything a record keeps: the locked time or weather, a section switched on or the water frozen.</summary>
+    private static bool Holds(PoseSession session) =>
+        session.WorldLocks.TimeLocked || session.WorldLocks.WeatherLocked || session.WorldSections.On != WorldParts.None || session.WorldWaterHousing.WaterFrozen;
+
+    /// <summary>
+    /// The environment presets, as the light editor's presets: a name and Save (what Copy copies, replacing a preset of that name), then the
+    /// built-in presets (Apply only) and the user's (Apply, Rename, Delete confirmed). Apply replaces the environment: what the preset doesn't
+    /// hold is restored first (<see cref="EnvironmentPresetStore.Apply"/>). The file's problem, and a test's unsaved changes, show above.
+    /// </summary>
+    private void DrawPresets(PoseSession session)
+    {
+        var store = session.EnvironmentPresets;
+        var count = store.BuiltIn.Count + store.Presets.Count;
+        if (!ImGui.CollapsingHeader($"Environment presets ({count})###world-presets"))
+            return;
+        if (store.Unsaved)
+            Ui.Hint("Test changes, not saved.");
+        if (store.Problem is { } stored)
+            Ui.Banner("world-preset-store", Severity.Warning, stored);
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextItemWidth(MathF.Max(80 * scale, ImGui.GetContentRegionAvail().X - 90 * scale - ImGui.GetStyle().ItemSpacing.X));
+        var enter = ImGui.InputTextWithHint("##world-preset-name", "Preset name", ref presetName, EnvironmentPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+        ImGui.SameLine();
+        var refusal = Holds(session) ? EnvironmentPresetStore.NameProblem(presetName) : EnvironmentPresetStore.Empty;
+        var replaces = refusal == null && store.Find(presetName) != null;
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace##world-preset-save" : "Save##world-preset-save",
+                refusal ?? (replaces ? $"Replace the preset {presetName.Trim()} with the locked time, weather, water and overrides."
+                    : "Save the locked time, weather, water and environment overrides as a preset."),
+                enabled: refusal == null) || enter && refusal == null)
+            problem = EnvironmentPresetActions.Save(session, presetName).Problem;
+        if (count == 0)
+        {
+            Ui.Hint("No environment presets yet.");
+            return;
+        }
+        if (!ImGui.BeginTable("world-presets", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))
+            return;
+        ImGui.TableSetupColumn("Preset", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
+        foreach (var preset in store.BuiltIn)
+            DrawPresetRow(session, preset, true);
+        // A copy: a click may rename or delete one.
+        foreach (var preset in store.Presets.ToArray())
+            DrawPresetRow(session, preset, false);
+        ImGui.EndTable();
+    }
+
+    /// <summary>One preset's row: its name (what it sets as the tooltip) and Apply; a user's preset also Rename and Delete.</summary>
+    private void DrawPresetRow(PoseSession session, EnvironmentPreset preset, bool builtIn)
+    {
+        var store = session.EnvironmentPresets;
+        var record = preset.Record;
+        ImGui.PushID($"{(builtIn ? "world-builtin" : "world-preset")}-{preset.Name}");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(builtIn ? $"{preset.Name} (built-in)" : preset.Name);
+        var parts = (record.Time != null ? WorldParts.Time : WorldParts.None) | (record.Weather != null ? WorldParts.Weather : WorldParts.None)
+                    | record.Sections.Aggregate(WorldParts.None, (all, section) => all | section.Section) | (record.WaterFrozen ? WorldParts.Water : WorldParts.None);
+        Ui.Tooltip($"Sets {EnvFields.Titles(parts)}.");
+        ImGui.TableNextColumn();
+        if (Ui.IconButton("apply", FontAwesomeIcon.Check, "Apply this preset. Time, weather, water and sections it doesn't hold are restored."))
+        {
+            var (applied, why) = EnvironmentPresetActions.Apply(session, preset.Name, builtIn, ReleasedHere);
+            problem = why ?? (applied!.Notes.Count > 0 ? string.Join("\n", applied.Notes) : null);
+        }
+        if (!builtIn)
+        {
+            ImGui.SameLine();
+            if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename"))
+            {
+                presetRenaming = preset.Name;
+                presetRenameText = preset.Name;
+                ImGui.OpenPopup("rename-world-preset");
+            }
+            if (presetRenaming == preset.Name && ImGui.BeginPopup("rename-world-preset"))
+            {
+                closeOnEscape();
+                if (ImGui.IsWindowAppearing())
+                    ImGui.SetKeyboardFocusHere();
+                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
+                var done = ImGui.InputTextWithHint("##rename-world-preset-text", preset.Name, ref presetRenameText, EnvironmentPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+                if (ImGui.Button("Rename##rename-world-preset-apply") || done)
+                {
+                    problem = store.Rename(preset.Name, presetRenameText);
+                    ImGui.CloseCurrentPopup();
+                }
+                ImGui.EndPopup();
+            }
+            ImGui.SameLine();
+            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
+                ImGui.OpenPopup("delete-world-preset");
+            if (UiHelpers.ConfirmPopup("delete-world-preset", $"Delete the environment preset {preset.Name}?", "Delete", closeOnEscape))
+                problem = store.Delete(preset.Name);
+        }
+        ImGui.PopID();
     }
 
     /// <summary>

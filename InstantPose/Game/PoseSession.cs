@@ -122,6 +122,7 @@ internal sealed class PoseSession : IDisposable
             WorldWaterHousing = new WorldWaterHousing(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing,
                 () => WorldHooks.WaterHook.State == HookState.Unavailable ? "Freezing the water is unavailable." : null,
                 () => WorldHooks.SsaoProblem);
+            EnvironmentPresets = new EnvironmentPresetStore(pluginInterface.GetPluginConfigDirectory(), EnvironmentPresetStore.LoadBuiltIn(message => log.Warning(message)), message => log.Warning(message));
             FestivalSheet = LoadFestivals(log);
             // Brio's area rule reads where the player stands (the overworld character, also in GPose), on the ground: world X and Z.
             Festivals = new WorldFestivalEdits(WorldState, WorldBaseline, FestivalSheet, () => GPose.IsGPosing,
@@ -357,6 +358,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The water freeze and the house's brightness and SSAO, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldWaterHousing WorldWaterHousing { get; } = null!;
+
+    /// <summary>The environment presets, the user's kept in their own file, the built-in ones read once from the embedded file. Framework thread only.</summary>
+    public EnvironmentPresetStore EnvironmentPresets { get; } = null!;
 
     /// <summary>Brio's festival list, read once from the embedded file (empty when it can't be read).</summary>
     public FestivalCatalog FestivalSheet { get; } = null!;
