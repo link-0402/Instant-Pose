@@ -469,6 +469,28 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     public void Dispose() => Release();
 
+    /// <summary>
+    /// GPose's own motion freeze (its Pause button) on the chosen actor, or with <paramref name="all"/> on every GPose actor (any frozen: all
+    /// run again; none: all freeze). What it did. Not an edit: no undo step; GPose's end frees them as the game does.
+    /// </summary>
+    public unsafe string FreezeMotion(bool all)
+    {
+        if (!session.GPose.IsGPosing)
+            return "Enter GPose first.";
+        var character = Actor != null ? session.Tracker.Validate(Actor) : (Character*)null;
+        if (all)
+        {
+            if (!GPoseService.ToggleMotionFreezeAll())
+                return "Can't reach GPose's motion freeze.";
+        }
+        else if (character == null)
+            return "Can't read the actor right now.";
+        else if (!GPoseService.ToggleMotionFreeze(character))
+            return "Can't reach GPose's motion freeze.";
+        ReadGame(Actor);
+        return MotionFrozen ? all ? "Every actor's motion frozen." : "Motion frozen." : all ? "Every actor's motion runs." : "Motion runs.";
+    }
+
     /// <summary>The GPose settings the window warns about, read for the chosen actor once a tick.</summary>
     private unsafe void ReadGame(ActorPose? actor)
     {

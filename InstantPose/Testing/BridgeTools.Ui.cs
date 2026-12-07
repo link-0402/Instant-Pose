@@ -117,6 +117,9 @@ internal sealed partial class BridgeTools
             case "overlay":
                 editor.OverlayMode = Parse<BoneOverlayMode>(String(arguments, "mode") ?? throw new ArgumentException("Give the mode."));
                 return $"Overlay {editor.OverlayMode}.";
+            case "freeze_motion":
+                // The window's Freeze actor button (all: Shift+click, every GPose actor).
+                return editor.FreezeMotion(Bool(arguments, "all"));
             case "gizmo":
                 if (String(arguments, "operation") is not null)
                     throw new ArgumentException("The gizmo only moves now; turn with the ball (ik_drag's turn still drags a turn).");

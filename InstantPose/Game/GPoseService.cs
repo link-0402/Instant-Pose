@@ -129,6 +129,57 @@ internal sealed unsafe class GPoseService : IDisposable
         return character->LookAt.Controller.Params[0].TargetParam.Type != CharacterLookAtTargetParam.TargetInfoType.None;
     }
 
+    /// <summary>
+    /// Sets or clears the motion-freeze marker alone (the bit <see cref="MotionFrozen"/> reads). Measured 2026-12-07 (vault, GPose and Motion
+    /// Freeze): the marker doesn't hold or free the pose (the clip clock stays as <c>ToggleMotionFreeze</c> left it), but the game's per-frame
+    /// VFX start reads it, so a status VFX made while it is set never draws. The status add clears it for the frame after it
+    /// (<see cref="StatusGame"/>). Framework thread only.
+    /// </summary>
+    public static void SetFreezeMarker(Character* character, bool on)
+    {
+        if (character == null)
+            return;
+        var marker = (byte*)character + MotionFreezeOffset;
+        *marker = on ? (byte)(*marker | MotionFreezeBit) : (byte)(*marker & ~MotionFreezeBit);
+    }
+
+    /// <summary>
+    /// The game's motion freeze on one actor, as GPose's own Pause button: <c>ToggleMotionFreeze(false)</c> flips the GPose target only
+    /// (measured 2026-12-07), so the target points at <paramref name="character"/> for the call and goes back at once, within the frame. False
+    /// when the controller or the target system can't be reached. Framework thread only.
+    /// </summary>
+    public static bool ToggleMotionFreeze(Character* character)
+    {
+        var events = EventFramework.Instance();
+        var targets = TargetSystem.Instance();
+        if (character == null || events == null || targets == null)
+            return false;
+        var before = targets->GPoseTarget;
+        targets->GPoseTarget = (FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)character;
+        try
+        {
+            events->EventSceneModule.EventGPoseController.ToggleMotionFreeze(false);
+        }
+        finally
+        {
+            targets->GPoseTarget = before;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The game's motion freeze on every GPose actor (<c>ToggleMotionFreeze(true)</c>, measured 2026-12-07): with any of them frozen it frees
+    /// them all, else it freezes them all. False when the controller can't be reached. Framework thread only.
+    /// </summary>
+    public static bool ToggleMotionFreezeAll()
+    {
+        var events = EventFramework.Instance();
+        if (events == null)
+            return false;
+        events->EventSceneModule.EventGPoseController.ToggleMotionFreeze(true);
+        return true;
+    }
+
     private const int MotionFreezeOffset = 0x1BA4;
     private const byte MotionFreezeBit = 1 << 1;
 

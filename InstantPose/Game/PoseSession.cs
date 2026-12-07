@@ -447,6 +447,7 @@ internal sealed class PoseSession : IDisposable
             // After the tracker: the aims for this frame's writer, from this tick's actors and camera.
             Gazes.Step();
             Statuses.Step();
+            StatusGame.Tick();
             StatusSheet.Tick();
             PropSheets.Tick();
             CustomizeSheet.Tick();
@@ -705,8 +706,10 @@ internal sealed class PoseSession : IDisposable
             log.Information($"Destroyed {count} {(count == 1 ? "prop" : "props")}: {reason}.");
     }
 
-    private void RemoveStatuses(string reason)
+    private void RemoveStatuses(string reason, bool unloading = false)
     {
+        // A frozen actor's marker cleared by an add comes back on unload; at GPose's end the actors (and the freeze) go with GPose.
+        StatusGame.EndThaws(unloading);
         if (Statuses.RemoveOurs() is var count and > 0)
             log.Information($"Removed {count} added status {(count == 1 ? "effect" : "effects")}: {reason}.");
     }
@@ -818,7 +821,7 @@ internal sealed class PoseSession : IDisposable
         Models?.RestoreAll();
         Actions?.ShowAll();
         if (Statuses != null)
-            RemoveStatuses("the plugin unloads");
+            RemoveStatuses("the plugin unloads", unloading: true);
         if (Spawns != null)
             DeleteSpawns("the plugin unloads");
         // The delete removed each spawn's MCDF collection and folder; what waits for a spawn, and whatever is left, goes now.

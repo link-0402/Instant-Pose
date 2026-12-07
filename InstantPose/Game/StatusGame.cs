@@ -64,9 +64,56 @@ internal sealed unsafe class StatusGame(ActorTracker tracker, StatusCatalog cata
         var manager = Manager(actor);
         if (manager == null)
             throw new InvalidOperationException($"Object {actor.ObjectIndex} has no status manager to call.");
+        // A frozen actor's new status VFX never starts drawing: the motion-freeze marker is cleared for the frame after the add (measured
+        // 2026-12-07; clearing it before or after that frame doesn't work, and it holds or frees nothing), then set again by Tick.
+        var character = CharacterOf(actor);
+        var pending = thawed.FindIndex(thaw => thaw.Actor == actor);
+        if (pending >= 0)
+            thawed[pending] = (actor, 0);
+        else if (GPoseService.MotionFrozen(character))
+        {
+            GPoseService.SetFreezeMarker(character, false);
+            thawed.Add((actor, 0));
+        }
         // Brio's call, with its defaults: param 0 and no third argument.
         manager->AddStatus(id);
     }
+
+    /// <summary>
+    /// Once a tick, after the statuses' step: a frozen actor's marker cleared by an add is set again <see cref="ThawTicks"/> ticks later, only while
+    /// the actor is still there and the marker still clear (the user may have unfrozen it meanwhile).
+    /// </summary>
+    public void Tick()
+    {
+        for (var i = thawed.Count - 1; i >= 0; i--)
+        {
+            var (actor, ticks) = thawed[i];
+            if (ticks + 1 < ThawTicks)
+            {
+                thawed[i] = (actor, ticks + 1);
+                continue;
+            }
+            thawed.RemoveAt(i);
+            var character = CharacterOf(actor);
+            if (character != null && !GPoseService.MotionFrozen(character))
+                GPoseService.SetFreezeMarker(character, true);
+        }
+    }
+
+    /// <summary>Sets every cleared marker again now (unload) or forgets them (GPose ended: the actors went with it).</summary>
+    public void EndThaws(bool restore)
+    {
+        if (restore)
+            foreach (var (actor, _) in thawed)
+                if (CharacterOf(actor) is var character && character != null && !GPoseService.MotionFrozen(character))
+                    GPoseService.SetFreezeMarker(character, true);
+        thawed.Clear();
+    }
+
+    /// <summary>How many ticks a frozen actor's marker stays cleared after a status add: one sufficed in game, two leave a margin.</summary>
+    public const int ThawTicks = 2;
+
+    private readonly List<(ActorId Actor, int Ticks)> thawed = [];
 
     public void Remove(ActorId actor, int slot)
     {

@@ -127,6 +127,9 @@ internal sealed class PosingWindow : ToolWindow
     private (string Search, bool VfxOnly, int Rows)? statusFoundFor;
     private StatusEntry[] statusFound = [];
 
+    // Why the last freeze button click was refused, or null.
+    private string? freezeProblem;
+
     // Escape went down while it closed a popup or cleared the selection: the window ignores it until it is let go.
     private bool escapeHeld;
 
@@ -599,6 +602,43 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.ToggleButton("Pose file##pose-file", ref poseFile, Import != null))
             ImportShown = poseFile;
         Ui.Tooltip("Open, import or save pose files.");
+        DrawFreezes(editor);
+    }
+
+    /// <summary>
+    /// The freeze buttons, on the actions row: Freeze actor is GPose's own Pause on the chosen actor (Shift+click: every actor), Freeze physics
+    /// stops hair and cloth physics on everyone (<see cref="PhysicsFreeze"/>). A refusal shows under the row.
+    /// </summary>
+    private void DrawFreezes(PoseEditor editor)
+    {
+        SameLineIfFits(ButtonWidth("Freeze actor"));
+        var frozen = editor.MotionFrozen;
+        if (Ui.ToggleButton("Freeze actor##freeze-motion", ref frozen))
+        {
+            var message = editor.FreezeMotion(keys.Shift);
+            freezeProblem = editor.MotionFrozen == frozen || keys.Shift ? null : message;
+        }
+        Ui.Tooltip(editor.MotionFrozen
+            ? "The actor's animation is paused, as with GPose's own Pause. Click to play it. Shift+click for every actor."
+            : "Pause the actor's animation, as with GPose's own Pause, for a still pose. Shift+click for every actor.");
+        var physics = editor.Session.Physics;
+        SameLineIfFits(ButtonWidth("Freeze physics"));
+        var still = physics.State is FreezeState.On or FreezeState.FrozenByOther;
+        if (Ui.ToggleButton("Freeze physics##freeze-physics", ref still, physics.State is FreezeState.On or FreezeState.Off))
+        {
+            var message = still ? physics.Enable(editor.Session.GPose.IsGPosing) : physics.Disable("turned off in the window");
+            freezeProblem = (physics.State == FreezeState.On) == still ? null : message;
+        }
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(physics.State switch
+            {
+                FreezeState.On => "Hair and cloth physics are stopped for every actor. Click to let them move again.",
+                FreezeState.FrozenByOther => "Another plugin stopped hair and cloth physics. Turn it off there.",
+                FreezeState.Unavailable => $"Physics can't be frozen: {physics.Detail}.",
+                _ => "Stop hair and cloth physics for every actor, so they hold their pose.",
+            });
+        if (freezeProblem != null)
+            Ui.Banner("freeze-problem", Severity.Warning, freezeProblem);
     }
 
     /// <summary>The Reset menu: the selected bones (to the game's pose or the rest pose), the face, the body or everything.</summary>
@@ -1343,7 +1383,7 @@ internal sealed class PosingWindow : ToolWindow
             editor.Pivot = pivot;
         Ui.Tooltip("Rotate several selected bones as one piece around the active bone, without IK. Off, each rotates in place.");
         if (choice.Ik && !editor.MotionFrozen)
-            Ui.HintWrapped("Motion is running, so IK works from the pose at the drag's start. Freeze motion for a still pose.");
+            Ui.HintWrapped("Motion is running, so IK works from the pose at the drag's start. Use Freeze actor for a still pose.");
         if (editor.PrimarySkeleton is not { } skeleton || editor.PrimaryBone is not { } bone)
             return;
         if (choice.Holds != DragHold.None)
