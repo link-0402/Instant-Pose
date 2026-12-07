@@ -139,21 +139,27 @@ internal sealed partial class BridgeTools
     }
 
     /// <summary>
-    /// Darken surroundings: the slider, whether it switched the Lighting section on, the section's switch, the base it scales and the colours
-    /// now, and indoors the house's brightness base and the value it set (null outdoors). Framework thread.
+    /// Darken surroundings: the slider, the sections it switched on (switchedOn: the Lighting section among them), the Lighting section's
+    /// switch and which of its three sections are on, the base it scales and the colours now where every section is on (sun, moon, ambient,
+    /// fog, cloud, cloud shadow), and indoors the house's brightness base and the value it set (null outdoors). Framework thread.
     /// </summary>
     private JsonObject DarkenNode()
     {
         var darken = session.Darken;
-        var on = session.WorldSections.IsOn(WorldParts.Lighting);
-        var lighting = session.WorldSections.Values.Lighting;
+        var on = session.WorldSections.On & DarkenSurroundings.Sections;
+        var values = session.WorldSections.Values;
         return new JsonObject
         {
             ["percent"] = Round(darken.Percent),
             ["switchedOn"] = darken.SwitchedOn,
-            ["lightingOn"] = on,
+            ["switched"] = PartsNode(darken.Switched),
+            ["lightingOn"] = (on & WorldParts.Lighting) != 0,
+            ["sectionsOn"] = PartsNode(on),
             ["base"] = darken.Base is { } found ? new JsonArray([.. found.Select(colour => (JsonNode)Vector(colour))]) : null,
-            ["now"] = on ? new JsonArray(Vector(lighting.SunLightColor), Vector(lighting.MoonLightColor), Vector(lighting.Ambient)) : null,
+            ["now"] = on == DarkenSurroundings.Sections
+                ? new JsonArray(Vector(values.Lighting.SunLightColor), Vector(values.Lighting.MoonLightColor), Vector(values.Lighting.Ambient),
+                    Vector(new System.Numerics.Vector3(values.Fog.Color.X, values.Fog.Color.Y, values.Fog.Color.Z)), Vector(values.Clouds.CloudColor), Vector(values.Clouds.Color2))
+                : null,
             ["brightnessBase"] = darken.BrightnessBase is { } brightnessBase ? Finite(brightnessBase) : null,
             ["brightnessWritten"] = darken.BrightnessWritten is { } brightnessWritten ? Finite(brightnessWritten) : null,
         };

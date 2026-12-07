@@ -121,11 +121,11 @@ internal sealed class LightFolderPanel(LightSetupActions actions)
         var darken = session.Darken;
         Ui.SectionHeader("Surroundings");
         var percent = darken.Percent;
-        Ui.Label("Darken", "Dims the sun, moon and ambient light for the whole scene.");
+        Ui.Label("Darken", "Dims the sun, moon and ambient light, the fog and the clouds for the whole scene.");
         if (ImGui.SliderFloat("##light-folder-darken", ref percent, 0, DarkenSurroundings.Max, "%.0f%%", ImGuiSliderFlags.AlwaysClamp))
             Act(darken.Set(percent));
         if (darken.Percent > 0)
-            Ui.HintWrapped("The lighting no longer follows the time of day and weather.");
+            Ui.HintWrapped("The lighting, fog and clouds no longer follow the time of day and weather.");
         if (darken.BrightnessBase != null)
             Ui.HintWrapped("The house's brightness is lowered too.");
     }

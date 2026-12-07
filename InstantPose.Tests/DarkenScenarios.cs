@@ -22,6 +22,7 @@ internal static class DarkenScenarios
         Scenarios.Run(WorldEditorWins);
         Scenarios.Run(ResetOnRestore);
         Scenarios.Run(LimitsAndRefusals);
+        Scenarios.Run(FogAndClouds);
         Scenarios.Run(OutdoorsNoHousing);
         Scenarios.Run(IndoorBaseTakenAndReleased);
         Scenarios.Run(IndoorUserHousingGetsBaseBack);
@@ -33,6 +34,13 @@ internal static class DarkenScenarios
     private const nint Interior = 0x5000_0000;
 
     private static readonly Vector3 Sun = new(1.2f, 1.1f, 0.9f), Moon = new(0.3f, 0.35f, 0.5f), Ambient = new(0.6f, 0.62f, 0.7f);
+    private static readonly Vector3 Fog = new(0.5f, 0.55f, 0.6f), Cloud = new(0.9f, 0.9f, 1), Shade = new(0.4f, 0.4f, 0.5f);
+    private const float FogAlpha = 0.9f;
+
+    /// <summary>The six colours as found, in the slider's order, with another sun or fog.</summary>
+    private static Vector3[] All(Vector3? sun = null, Vector3? fog = null) => [sun ?? Sun, Moon, Ambient, fog ?? Fog, Cloud, Shade];
+
+    private static Vector3 Rgb(Vector4 colour) => new(colour.X, colour.Y, colour.Z);
 
     private static readonly WorldHousing Inside = new(Interior, InvertedBrightness: 2, BrightnessCurrent: 0.6f, BrightnessTarget: 0.6f, BrightnessTransitionSpeed: 0,
         IsBrightnessTransitioning: false, SSAOEnable: false, SavedInvertedBrightness: 2, SavedSSAOEnable: false);
@@ -119,6 +127,10 @@ internal static class DarkenScenarios
         state.Lighting.MoonLightColor = Moon;
         state.Lighting.Ambient = Ambient;
         state.Lighting.Temperature = 0.4f;
+        state.Fog.Color = new Vector4(Fog, FogAlpha);
+        state.Fog.Distance = 50;
+        state.Clouds.CloudColor = Cloud;
+        state.Clouds.Color2 = Shade;
         return state;
     }
 
@@ -134,16 +146,16 @@ internal static class DarkenScenarios
         Assertions.Check(f.Darken.Percent == 0 && f.Darken.Base == null && !f.Edits.IsOn(WorldParts.Lighting), "darken: starts at 0, the Lighting section off");
         Assertions.Check(f.Darken.Set(40) == null && f.Edits.IsOn(WorldParts.Lighting) && f.Darken.SwitchedOn && f.Darken.Percent == 40,
             "darken: leaving 0 switches the Lighting section on for it");
-        Assertions.Check(f.Darken.Base is { } found && found.SequenceEqual([Sun, Moon, Ambient]), "darken: the base is the sun, moon and ambient as found");
+        Assertions.Check(f.Darken.Base is { } found && found.SequenceEqual(All()), "darken: the base is the sun, moon, ambient, fog and cloud colours as found");
         Assertions.Check(Scaled(f.Held, [Sun, Moon, Ambient], 0.6f) && f.Plan.Values.Lighting.Temperature == 0.4f, "darken: 40 % holds them at 0.6 of the base, the rest of the section as found");
         Assertions.Check(f.Log.Count == 0, "darken: nothing written to the game, the section's hold does it");
         f.Darken.Set(80);
         f.Darken.Set(20);
-        Assertions.Check(Scaled(f.Held, [Sun, Moon, Ambient], 0.8f) && f.Darken.Base!.SequenceEqual([Sun, Moon, Ambient]),
+        Assertions.Check(Scaled(f.Held, [Sun, Moon, Ambient], 0.8f) && f.Darken.Base!.SequenceEqual(All()),
             "darken: each move scales from the base, never from the last move");
         Assertions.Check(f.Darken.Set(0) == null && !f.Edits.IsOn(WorldParts.Lighting) && f.Plan.Sections == WorldParts.None && !f.Plan.NeedsCopy &&
-                         f.Log.SequenceEqual([$"sections {WorldParts.Lighting}"]) && f.Game.State.Lighting.SunLightColor == Sun,
-            $"darken: back at 0 the section it switched on is released, written back as found ({string.Join(", ", f.Log)})");
+                         f.Log.SequenceEqual([$"sections {DarkenSurroundings.Sections}"]) && f.Game.State.Lighting.SunLightColor == Sun,
+            $"darken: back at 0 the sections it switched on are released, written back as found ({string.Join(", ", f.Log)})");
         Assertions.Check(f.Darken.Percent == 0 && f.Darken.Base == null && !f.Darken.SwitchedOn, "darken: back at 0 it holds nothing");
         Assertions.Check(f.Darken.Set(0) == null && f.Log.Count == 1, "darken: 0 again does nothing");
     }
@@ -155,12 +167,13 @@ internal static class DarkenScenarios
         f.Edits.Set(WorldParts.Lighting, "sunLightColor", [2, 1.5f, 1]);
         f.Edits.Set(WorldParts.Lighting, "temperature", [-1]);
         var mine = new Vector3(2, 1.5f, 1);
-        Assertions.Check(f.Darken.Set(50) == null && !f.Darken.SwitchedOn && f.Darken.Base!.SequenceEqual([mine, Moon, Ambient]),
+        Assertions.Check(f.Darken.Set(50) == null && !f.Darken.SwitchedOn && f.Darken.Base!.SequenceEqual(All(mine)),
             "darken: with the section on by the user, the base is the user's values");
         Assertions.Check(Scaled(f.Held, [mine, Moon, Ambient], 0.5f) && f.Plan.Values.Lighting.Temperature == -1, "darken: those scaled, the user's other edit kept");
         Assertions.Check(f.Darken.Set(0) == null && f.Edits.IsOn(WorldParts.Lighting) && f.Held.SequenceEqual([mine, Moon, Ambient]) && f.Plan.Values.Lighting.Temperature == -1,
             "darken: back at 0 the base is written back and the section stays on");
-        Assertions.Check(f.Log.Count == 0 && f.Darken.Base == null, "darken: nothing written to the game, nothing held");
+        Assertions.Check(f.Log.SequenceEqual([$"sections {WorldParts.Fog | WorldParts.Clouds}"]) && f.Darken.Base == null,
+            "darken: only the sections the slider switched on are released, nothing held");
     }
 
     static void WorldEditorWins()
@@ -197,7 +210,7 @@ internal static class DarkenScenarios
             f.Log.Clear();
             f.GPosing = true;
             Assertions.Check(f.Darken.Set(0) == null && f.Log.Count == 0, $"reset: after {exit}, 0 writes and releases nothing");
-            Assertions.Check(f.Darken.Set(30) == null && f.Darken.SwitchedOn && f.Darken.Base!.SequenceEqual([Sun, Moon, Ambient]), $"reset: after {exit}, the next move starts again");
+            Assertions.Check(f.Darken.Set(30) == null && f.Darken.SwitchedOn && f.Darken.Base!.SequenceEqual(All()), $"reset: after {exit}, the next move starts again");
         }
 
         var g = new Fixture();
@@ -225,6 +238,44 @@ internal static class DarkenScenarios
         var g = new Fixture { GPosing = false };
         Assertions.Check(g.Darken.Set(50) == WorldSectionEdits.NotGPosing && g.Darken.Percent == 0 && g.Darken.Base == null && g.Plan == WorldPlan.None,
             "refused: outside GPose nothing is switched on or held");
+    }
+
+    static void FogAndClouds()
+    {
+        var f = new Fixture();
+        f.Darken.Set(40);
+        Assertions.Check(f.Edits.IsOn(DarkenSurroundings.Sections) && f.Darken.Switched == DarkenSurroundings.Sections,
+            "fog and clouds: leaving 0 switches Lighting, Fog and Clouds on");
+        Assertions.Check(Same(Rgb(f.Plan.Values.Fog.Color), Fog * 0.6f) && f.Plan.Values.Fog.Color.W == FogAlpha && f.Plan.Values.Fog.Distance == 50,
+            "fog and clouds: the fog colour scaled, its alpha and the rest of the section as found");
+        Assertions.Check(Same(f.Plan.Values.Clouds.CloudColor, Cloud * 0.6f) && Same(f.Plan.Values.Clouds.Color2, Shade * 0.6f), "fog and clouds: both cloud colours scaled");
+
+        // The user's Fog section: its colour is the base and it stays on at 0; Lighting and Clouds are the slider's.
+        var g = new Fixture();
+        g.Edits.SwitchOn(WorldParts.Fog);
+        g.Edits.Set(WorldParts.Fog, "color", [0.2f, 0.4f, 0.6f, 0.5f]);
+        var mine = new Vector3(0.2f, 0.4f, 0.6f);
+        Assertions.Check(g.Darken.Set(50) == null && g.Darken.Switched == (WorldParts.Lighting | WorldParts.Clouds) && g.Darken.Base!.SequenceEqual(All(fog: mine)),
+            "fog and clouds: the user's fog colour is the base, only the other two sections switched on");
+        g.Edits.Set(WorldParts.Fog, "color", [0.1f, 0.2f, 0.3f, 0.8f]);
+        Assertions.Check(g.Darken.Percent == 50, "fog and clouds: an edit of the fog's alpha alone leaves the slider");
+        g.Darken.Set(80);
+        Assertions.Check(Same(Rgb(g.Plan.Values.Fog.Color), mine * 0.2f) && g.Plan.Values.Fog.Color.W == 0.8f, "fog and clouds: the next move keeps the new alpha");
+        Assertions.Check(g.Darken.Set(0) == null && g.Edits.On == WorldParts.Fog && Same(Rgb(g.Plan.Values.Fog.Color), mine) && g.Plan.Values.Fog.Color.W == 0.8f
+                         && g.Log.SequenceEqual([$"sections {WorldParts.Lighting | WorldParts.Clouds}"]),
+            $"fog and clouds: back at 0 the user's fog gets its base back and stays on, the other two are released ({string.Join(", ", g.Log)})");
+
+        var h = new Fixture();
+        h.Darken.Set(60);
+        h.Edits.Set(WorldParts.Clouds, "cloudColor", [1, 1, 1]);
+        Assertions.Check(h.Darken.Percent == 0 && h.Darken.Base == null && h.Edits.IsOn(DarkenSurroundings.Sections) && Same(h.Held[0], Sun * 0.4f),
+            "fog and clouds: a World editor edit of a cloud colour wins; the sections stay as they are");
+
+        var i = new Fixture();
+        i.Darken.Set(60);
+        i.Edits.Release(WorldParts.Fog, "World editor");
+        Assertions.Check(i.Darken.Percent == 0 && i.Darken.Base == null && i.Edits.On == (WorldParts.Lighting | WorldParts.Clouds) && Same(i.Held[0], Sun * 0.4f),
+            "fog and clouds: the World editor switching the fog off resets the slider; the other two stay as they are");
     }
 
     static void OutdoorsNoHousing()
