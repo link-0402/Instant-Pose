@@ -84,7 +84,7 @@ internal sealed partial class PosingOverlay : Window
         CheckGizmo();
         CheckLightGizmo();
         CheckPlaceGizmo();
-        return Wanted || LightsWanted || PlacesWanted;
+        return Wanted || LightsWanted || PlacesWanted || GuidesWanted;
     }
 
     public override void PreDraw()
@@ -111,6 +111,10 @@ internal sealed partial class PosingOverlay : Window
         LightsDrawn = 0;
         MarkersDrawn = 0;
         LightHovered = null;
+        // The guides first, behind everything; with only them wanted (the posing window closed), nothing else draws.
+        DrawGuides();
+        if (!Wanted && !LightsWanted && !PlacesWanted)
+            return;
         editor.Refresh();
         PlaceMatrix = null;
         if (LightsWanted)

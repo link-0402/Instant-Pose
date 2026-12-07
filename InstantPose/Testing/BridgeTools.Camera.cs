@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using Dalamud.Bindings.ImGui;
 using InstantPose.Camera;
 using InstantPose.Game;
 using InstantPose.Posing;
@@ -18,6 +19,8 @@ namespace InstantPose.Testing;
 /// never the file. P5.6 adds xcp, the .xcp cutscene camera: load, play, pause, stop, seek, and sample (the keyframes at a time, no playback).
 /// P9.6 adds track, the tracked bones (row 106) set or cleared as the editor's row does, and their point, mode and last write in the reply.
 /// P9.9 adds ortho, the orthographic view (row 104) on, off or at a height, and the render camera's isOrtho and orthoHeight in the values.
+/// The camera aids add guides_get and guides_set (the composition guides' settings, changed under the settings hold) and lens (a focal length,
+/// with keep framing, through <see cref="CameraLens.Apply"/>).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -172,6 +175,33 @@ internal sealed partial class BridgeTools
                 framework.DelayTicks(2).GetAwaiter().GetResult();
                 return OnFramework(() => CameraNode(scans, message));
             }
+            case "guides_get":
+                return OnFramework(() => GuidesNode(null));
+            case "guides_set":
+            {
+                var message = OnFramework(() => GuidesSet(arguments["guides"] as JsonObject));
+                framework.DelayTicks(2).GetAwaiter().GetResult();
+                return OnFramework(() => GuidesNode(message));
+            }
+            case "lens":
+            {
+                var focal = CameraFloat(arguments, "focal") ?? throw new ArgumentException("Give focal, the focal length in mm.");
+                var keep = Bool(arguments, "keep_framing");
+                string? note = null;
+                OnFramework(() => CameraEdit(control =>
+                {
+                    var (why, said) = CameraLens.Apply(control, focal, keep);
+                    note = said;
+                    return why;
+                }));
+                framework.DelayTicks(2).GetAwaiter().GetResult();
+                return OnFramework(() =>
+                {
+                    var node = CameraNode(scans, $"Set a {Round(focal)} mm lens{(keep ? ", keeping the framing" : string.Empty)}.");
+                    node["lens"] = LensNode(focal, keep, note);
+                    return (JsonNode)node;
+                });
+            }
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
@@ -305,6 +335,117 @@ internal sealed partial class BridgeTools
         CameraEdit(control => control.SetOrtho(on ?? true, height));
         var setup = session.CameraControl.Setup;
         return setup.Ortho ? $"The camera is orthographic, {Round(setup.OrthoHeight)} m high." : "The camera is perspective.";
+    }
+
+    /// <summary>lens's reply: the focal length asked for, the camera's FoV now (vertical, FoV plus offset) and its focal length, and the note.</summary>
+    private JsonObject LensNode(float focal, bool keep, string? note)
+    {
+        var live = session.CameraControl.Live;
+        var total = live is { } now ? now.FoV + now.Zoom : (float?)null;
+        return new JsonObject
+        {
+            ["requested"] = Round(focal),
+            ["keepFraming"] = keep,
+            ["note"] = note,
+            ["fovDegrees"] = total is { } fov ? Round(fov * 180 / MathF.PI) : null,
+            ["focal"] = total is { } shown ? Round(CameraLens.Focal(shown)) : null,
+            ["distance"] = live is { } at ? Round(at.Distance) : null,
+        };
+    }
+
+    /// <summary>
+    /// guides_set: each field of <paramref name="given"/> set on the guide settings (show, thirds, golden, spiral, spiral_orientation 0 to 3 or
+    /// "next", centre, diagonals, aspect by name, colour [r, g, b] 0 to 1, line_opacity and mask_opacity 0 to 1), then saved, which the settings
+    /// hold skips. The message; refused with why. Framework thread.
+    /// </summary>
+    private string GuidesSet(JsonObject? given)
+    {
+        if (given == null || given.Count == 0)
+            throw new ArgumentException("Give guides: an object with show, thirds, golden, spiral, spiral_orientation, centre, diagonals, aspect, colour, line_opacity or mask_opacity.");
+        var guides = freeKeys.Guides;
+        var settings = guides.Settings;
+        foreach (var (name, value) in given)
+        {
+            switch (name)
+            {
+                case "show":
+                    settings.Show = CameraFlagOf(value);
+                    break;
+                case "thirds":
+                    settings.Thirds = CameraFlagOf(value);
+                    break;
+                case "golden":
+                    settings.Golden = CameraFlagOf(value);
+                    break;
+                case "spiral":
+                    settings.Spiral = CameraFlagOf(value);
+                    break;
+                case "centre":
+                    settings.Centre = CameraFlagOf(value);
+                    break;
+                case "diagonals":
+                    settings.Diagonals = CameraFlagOf(value);
+                    break;
+                case "spiral_orientation":
+                    settings.SpiralOrientation = value is JsonValue word && word.TryGetValue<string>(out var text) && text == "next"
+                        ? (settings.SpiralOrientation + 1) & 3
+                        : Math.Clamp((int)CameraNumberOf(value), 0, 3);
+                    break;
+                case "aspect":
+                    var aspect = value is JsonValue named && named.TryGetValue<string>(out var ratio) ? Array.FindIndex(CompositionGuides.AspectNames, entry => entry.Equals(ratio, StringComparison.OrdinalIgnoreCase)) : -1;
+                    settings.Aspect = aspect >= 0 ? (GuideAspect)aspect : throw new ArgumentException($"aspect: {string.Join(", ", CompositionGuides.AspectNames)}.");
+                    break;
+                case "colour":
+                    settings.Colour = Vector3.Clamp(CameraVectorOf(value), Vector3.Zero, Vector3.One);
+                    break;
+                case "line_opacity":
+                    settings.LineOpacity = Math.Clamp(CameraNumberOf(value), 0, 1);
+                    break;
+                case "mask_opacity":
+                    settings.MaskOpacity = Math.Clamp(CameraNumberOf(value), 0, 1);
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown guide setting '{name}'.");
+            }
+        }
+        guides.Save();
+        return settings.Show ? "The guides are shown." : "The guides are hidden.";
+    }
+
+    /// <summary>
+    /// The guides: their settings, the toggle key, whether the overlay draws them and the frame it last did, the view's size, the mask's frame and
+    /// bands, and the count of lines and spiral points the overlay draws for it. Framework thread.
+    /// </summary>
+    private JsonObject GuidesNode(string? message)
+    {
+        var settings = freeKeys.Guides.Settings;
+        var view = ImGui.GetMainViewport().Size;
+        var frame = CompositionGuides.Frame(view, settings.Aspect);
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["settingsHeld"] = this.settings.Held,
+            ["show"] = settings.Show,
+            ["thirds"] = settings.Thirds,
+            ["golden"] = settings.Golden,
+            ["spiral"] = settings.Spiral,
+            ["spiralOrientation"] = settings.SpiralOrientation,
+            ["centre"] = settings.Centre,
+            ["diagonals"] = settings.Diagonals,
+            ["aspect"] = CompositionGuides.AspectNames[Math.Clamp((int)settings.Aspect, 0, CompositionGuides.AspectNames.Length - 1)],
+            ["colour"] = Vector(settings.Colour),
+            ["lineOpacity"] = Round(settings.LineOpacity),
+            ["maskOpacity"] = Round(settings.MaskOpacity),
+            ["key"] = Hotkeys.Describe(editor.HotkeyOf(HotkeyAction.ToggleGuides), key => ((Dalamud.Game.ClientState.Keys.VirtualKey)key).ToString()),
+            ["wanted"] = overlay.GuidesWanted,
+            ["drawnFrame"] = overlay.GuidesDrawnFrame,
+            ["frameNow"] = ImGui.GetFrameCount(),
+            ["view"] = Pair(view),
+            ["frame"] = frame is { } shown ? new JsonObject { ["min"] = Pair(shown.Min), ["max"] = Pair(shown.Max) } : null,
+            ["maskBands"] = frame is { } masked ? CompositionGuides.Mask(view, masked).Count : 0,
+            ["lines"] = frame is { } lined ? CompositionGuides.Lines(lined, settings).Count : 0,
+            ["spiralPoints"] = frame is { } turned && settings.Spiral ? CompositionGuides.Spiral(turned, settings.SpiralOrientation).Length : 0,
+        };
     }
 
     /// <summary>

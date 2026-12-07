@@ -295,11 +295,13 @@ internal sealed class SettingsWindow : ToolWindow
         ("Posing", null),
         ("Camera", "Free camera keys work while held with their ticked modifiers. Escape in the game stops the free camera."),
         ("Cutscene", "Cutscene keys work with the game or this window in front, even while the windows are hidden."),
+        ("Guides", "Works in GPose with the game or this window in front, even with the windows closed."),
     ];
 
     /// <summary>The action's group in <see cref="HotkeyGroups"/>: the cutscene's keys, the camera's (the free camera's among them), else posing.</summary>
     private static int HotkeyGroup(HotkeyAction action) =>
-        Hotkeys.IsCutscene(action) ? 2
+        Hotkeys.IsGuides(action) ? 3
+        : Hotkeys.IsCutscene(action) ? 2
         : Hotkeys.IsFlight(action) || action is HotkeyAction.CameraNext or HotkeyAction.CameraPrevious or HotkeyAction.CameraUndo or HotkeyAction.CameraRedo ? 1
         : 0;
 
@@ -313,7 +315,7 @@ internal sealed class SettingsWindow : ToolWindow
         if (conflicts.Count > 0)
             Ui.Banner("hotkey-conflicts", Severity.Warning, "These share a key, so only the first runs: " +
                 string.Join("; ", conflicts.Select(pair => $"{Hotkeys.Name(pair.First)} and {Hotkeys.Name(pair.Second)}")));
-        Ui.HintWrapped("Keys work while the posing window is in front, except the free camera's and the cutscene's.");
+        Ui.HintWrapped("Keys work while the posing window is in front, except the free camera's, the cutscene's and the guides'.");
         if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
             Ui.HintWrapped("Escape also closes popups. With bones selected, it clears the selection and the window stays open.");
         if (!ImGui.BeginTable("hotkeys", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))

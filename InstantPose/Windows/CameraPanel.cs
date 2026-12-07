@@ -28,9 +28,10 @@ namespace InstantPose.Windows;
 /// header) save the current camera by name and load one as a new camera (<see cref="CameraPresetActions"/>). A free camera (Brio's free camera editor,
 /// <c>CameraEditor.cs</c> lines 26 to 229: position, speed, Move2D, movement, FoV, roll, portrait) shows that it flies, its keys behind a help
 /// mark, and its own rows in place of the game camera's. The cutscene header (<see cref="DrawCutscene"/>) plays an .xcp over the camera. The
-/// presets and the cutscene draw whatever the camera above shows (blocked, free or not) and aren't disabled by a locked camera.
+/// presets and the cutscene draw whatever the camera above shows (blocked, free or not) and aren't disabled by a locked camera. The lens row
+/// sits under the FoV row (CameraPanel.Lens.cs) and the composition guides' header comes before the presets (CameraPanel.Guides.cs).
 /// </summary>
-internal sealed class CameraPanel
+internal sealed partial class CameraPanel
 {
     private const float Degrees = 180 / MathF.PI;
     private const string DeletePopup = "camera-preset-delete";
@@ -53,6 +54,7 @@ internal sealed class CameraPanel
         // A gesture (a drag, a click) is one undo step: it ends on the first frame no widget is held.
         if (!ImGui.IsAnyItemActive())
             session.Cameras.Commit();
+        SaveGuides(freeKeys?.Guides);
         if (!session.GPose.IsGPosing)
         {
             Ui.EmptyState(FontAwesomeIcon.Video, "Not in GPose", "Enter GPose to set up the camera. Changes reset when you leave GPose.");
@@ -83,6 +85,8 @@ internal sealed class CameraPanel
         // Escape closes the preset popups, its key kept from the game (the same keys the posing window's popups use).
         Action closeOnEscape = () => freeKeys?.CloseOnEscape();
         ImGui.Spacing();
+        if (freeKeys != null)
+            DrawGuides(freeKeys.Guides, hotkeys);
         if (roster != null)
             DrawPresets(session, presets ??= new CameraPresetActions(session, roster), closeOnEscape);
         if (cutscene != null)
@@ -131,6 +135,7 @@ internal sealed class CameraPanel
                     CameraProperty.Zoom, list, control,
                     () => ImGui.SliderFloat("##camera-zoom", ref zoom, zoomMin * Degrees, zoomMax * Degrees, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
                 Edit(list, camera => camera.SetZoom(zoom / Degrees));
+            DrawLens(list, control, live);
         }
         var roll = CameraMaths.UserRoll(live.Roll, setup.Portrait) * Degrees;
         if (Row("Roll", "Rotates the view around its centre.", CameraProperty.Roll, list, control,
@@ -270,6 +275,7 @@ internal sealed class CameraPanel
         if (Row("FoV", $"Added to the game's field of view ({live.FoV * Degrees:0.#}°).", CameraProperty.Zoom, list, control,
                 () => ImGui.SliderFloat("##camera-zoom", ref zoom, zoomMin * Degrees, zoomMax * Degrees, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
             Edit(list, camera => camera.SetZoom(zoom / Degrees));
+        DrawLens(list, control, live);
         var roll = flight.Roll * Degrees;
         if (Row("Roll", "Rotates the view around its centre.", CameraProperty.Roll, list, control,
                 () => ImGui.SliderFloat("##camera-roll", ref roll, -180, 180, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))

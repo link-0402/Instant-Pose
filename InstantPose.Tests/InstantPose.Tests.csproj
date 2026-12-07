@@ -33,6 +33,8 @@
     <Compile Include="..\InstantPose\Game\RowPicks.cs" Link="Plugin\RowPicks.cs" />
     <Compile Include="..\InstantPose\Game\CameraBaseline.cs" Link="Plugin\CameraBaseline.cs" />
     <Compile Include="..\InstantPose\Game\CameraControl.cs" Link="Plugin\CameraControl.cs" />
+    <Compile Include="..\InstantPose\Game\CameraLens.cs" Link="Plugin\CameraLens.cs" />
+    <Compile Include="..\InstantPose\Camera\CompositionGuides.cs" Link="Plugin\CompositionGuides.cs" />
     <Compile Include="..\InstantPose\Game\CameraTracking.cs" Link="Plugin\CameraTracking.cs" />
     <Compile Include="..\InstantPose\Game\CameraList.cs" Link="Plugin\CameraList.cs" />
     <Compile Include="..\InstantPose\Game\FreeCamera.cs" Link="Plugin\FreeCamera.cs" />

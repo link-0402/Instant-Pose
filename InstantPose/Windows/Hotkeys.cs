@@ -67,6 +67,9 @@ public enum HotkeyAction
 
     /// <summary>The rotation ball's bone axes and actor axes, in turn (listed after <see cref="ToggleAxes"/>).</summary>
     ToggleBallAxes,
+
+    /// <summary>Shows or hides the composition guides: read on the framework tick as the cutscene's keys (<see cref="Hotkeys.IsGuides"/>), unbound by default.</summary>
+    ToggleGuides,
 }
 
 /// <summary>
@@ -120,7 +123,7 @@ internal static class Hotkeys
     ];
 
     /// <summary>The actions a key press in the posing window runs, in <see cref="Order"/>.</summary>
-    public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action) && !IsCutscene(action))];
+    public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action) && !IsCutscene(action) && !IsGuides(action))];
 
     /// <summary>The free camera's keys, held while it flies.</summary>
     public static readonly HotkeyAction[] Flight = [.. Order.Where(IsFlight)];
@@ -165,6 +168,9 @@ internal static class Hotkeys
 
     /// <summary>Whether the action is one of the cutscene's keys.</summary>
     public static bool IsCutscene(HotkeyAction action) => action is HotkeyAction.CutscenePlayStop or HotkeyAction.CutsceneStop;
+
+    /// <summary>Whether the action is the guides' toggle, pressed but read on the framework tick (<c>FreeCameraKeys.GuideKey</c>), never by the window.</summary>
+    public static bool IsGuides(HotkeyAction action) => action == HotkeyAction.ToggleGuides;
 
     /// <summary>
     /// Whether a cutscene key went down this tick: bound, its key down now and not on the tick before (<paramref name="wasDown"/>), with exactly
@@ -239,7 +245,7 @@ internal static class Hotkeys
     public static List<(HotkeyAction First, HotkeyAction Second)> Conflicts(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table)
     {
         var conflicts = new List<(HotkeyAction, HotkeyAction)>();
-        foreach (var group in new HotkeyAction[][] { [.. Pressing, .. Cutscene], Flight })
+        foreach (var group in new HotkeyAction[][] { [.. Pressing, .. Cutscene, HotkeyAction.ToggleGuides], Flight })
             for (var i = 0; i < group.Length; i++)
             for (var j = i + 1; j < group.Length; j++)
             {
@@ -312,6 +318,7 @@ internal static class Hotkeys
         HotkeyAction.CameraRedo => "Camera: redo",
         HotkeyAction.CutscenePlayStop => "Cutscene: play or stop",
         HotkeyAction.CutsceneStop => "Cutscene: stop",
+        HotkeyAction.ToggleGuides => "Toggle guides",
         _ => action.ToString(),
     };
 

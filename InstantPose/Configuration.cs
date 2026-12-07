@@ -136,6 +136,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether Instant Pose's windows hide while a cutscene plays (Brio's "Hide Brio On Play", off by default).</summary>
     public bool CutsceneHideWindows { get; set; }
 
+    /// <summary>The composition guides drawn over the game view in GPose (<see cref="Camera.CompositionGuides"/>); off by default.</summary>
+    public Camera.GuideSettings Guides { get; set; } = new();
+
     /// <summary>What a .chara import takes, as <see cref="Game.NpcParts"/> bits (Ktisis's <c>ImportCharaModes</c>, remembered; all by default).</summary>
     public int CharaImportParts { get; set; } = (int)Game.NpcParts.All;
 

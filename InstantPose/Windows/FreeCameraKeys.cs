@@ -115,6 +115,7 @@ internal sealed unsafe partial class FreeCameraKeys(PoseSession session, PoseEdi
     {
         var window = windowKeyboard;
         windowKeyboard = false;
+        GuideKey(window);
         // The Escape that left the free camera stays away from the game until it is let go, or GPose would end on it.
         if (escapeHeld)
         {
