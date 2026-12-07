@@ -35,10 +35,17 @@ internal sealed record SceneLightEntry(Guid Id, LightRecord Light);
 internal sealed record SceneCameraEntry(Guid Id, CameraRecord Camera, Guid? Orbit = null, bool Current = false, Guid? Track = null);
 
 /// <summary>
-/// A folder of the scene tree (decision 5): its parent folder, its children in order, items and folders by id, and the group it holds (U2;
-/// null in older files, whose folders may hold several groups' parts: a load splits them, <see cref="SceneTree.Restore"/>).
+/// A Lights folder's centre (lighting-setups-map L5, <see cref="LightSetupGroup"/>): where it stands and its yaw in the scene's frame, its Size
+/// and Strength as multiples, its Turn in degrees, and the scene actor it was set on by id (null for none).
 /// </summary>
-internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<Guid> Children, SceneGroup? Kind = null);
+internal sealed record SceneLightSetup(Vector3 Centre, float Yaw, float Size, float Turn, float Strength, Guid? Subject = null);
+
+/// <summary>
+/// A folder of the scene tree (decision 5): its parent folder, its children in order, items and folders by id, the group it holds (U2;
+/// null in older files, whose folders may hold several groups' parts: a load splits them, <see cref="SceneTree.Restore"/>), and a Lights
+/// folder's lighting setup centre (L5; null for none, and in older files).
+/// </summary>
+internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidden, IReadOnlyList<Guid> Children, SceneGroup? Kind = null, SceneLightSetup? Setup = null);
 
 /// <summary>
 /// A whole scene (p8-map section 4, rows 166 and 168-170): when it was saved (UTC), the territory and map it was saved in, its origin, its
@@ -61,13 +68,14 @@ internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftO
 /// nothing is trusted (Brio's reader trusts every length, Ktisis's swallows bad properties one by one). Refused whole, with why: a file over
 /// the size, not JSON, a key repeated in any object (embedded records included), another type or version, a header part (time, territory,
 /// map, origin) that isn't sound, more than one You, more than <see cref="MaxActors"/> actors or <see cref="PropSpawns.MaxProps"/> props, an
-/// empty or repeated id, more than one current camera, a camera orbiting or tracking the bones of (P9.6) or a light or prop attached to (P9.5) an id that isn't an actor of
-/// the scene, and every folder problem (no
+/// empty or repeated id, more than one current camera, a camera orbiting or tracking the bones of (P9.6) or a light or prop attached to (P9.5)
+/// or a lighting setup centre set on (L5) an id that isn't an actor of the scene, and every folder problem (no
 /// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle).
 /// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
 /// check refuses (a name over <see cref="ActorNames.MaxLength"/>, a number out of range or not finite, an unknown enum name, You with a
 /// companion or links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name, a bone link that can't be used), the
-/// environment, the picture; a camera orbit, a light's or prop's bone link or a folder child naming a part left out goes with it. No game access:
+/// environment, the picture, a folder's lighting setup centre that can't be read or isn't a Lights folder's (the folder stays, plain); a camera
+/// orbit, a light's or prop's bone link, a setup centre's actor or a folder child naming a part left out goes with it. No game access:
 /// the offline tests compile this file. Any thread.
 /// </summary>
 internal static class SceneRecords
@@ -240,6 +248,23 @@ internal static class SceneRecords
         return null;
     }
 
+    /// <summary>
+    /// Why a folder of <paramref name="kind"/> can't keep the lighting setup centre, or null: it isn't a Lights folder, a value isn't finite,
+    /// the yaw is past half a turn, Size or Strength isn't above 0, Turn is past 180°, or its actor's id is empty. Whether that actor is in the
+    /// scene is the scene's check.
+    /// </summary>
+    internal static string? SetupProblem(SceneLightSetup setup, SceneGroup? kind)
+    {
+        if (kind != SceneGroup.Lights)
+            return "only a lights folder can hold one";
+        if (!CameraMaths.Finite(setup.Centre) || !float.IsFinite(setup.Yaw) || MathF.Abs(setup.Yaw) > MathF.PI)
+            return "its centre or rotation is invalid";
+        if (!(setup.Size > 0) || !float.IsFinite(setup.Size) || !(setup.Strength > 0) || !float.IsFinite(setup.Strength) || !float.IsFinite(setup.Turn) ||
+            MathF.Abs(setup.Turn) > LightSetupMath.MaxTurn)
+            return "its Size, Turn or Strength is invalid";
+        return setup.Subject == Guid.Empty ? "its actor's id is empty" : null;
+    }
+
     private static string? ImageProblem(string image)
     {
         if (image.Length > (PoseFiles.MaximumImageBytes + 2) / 3 * 4)
@@ -276,11 +301,15 @@ internal static class SceneRecords
         var folders = scene.Folders.ToDictionary(folder => folder.Id);
         var items = scene.Actors.Select(actor => actor.Id).Concat(scene.Props.Select(prop => prop.Id)).Concat(scene.Lights.Select(light => light.Id))
             .Concat(scene.Cameras.Select(camera => camera.Id)).ToHashSet();
+        var actors = scene.Actors.Select(actor => actor.Id).ToHashSet();
         var listed = new HashSet<Guid>();
         foreach (var folder in scene.Folders)
         {
             if (string.IsNullOrWhiteSpace(folder.Name) || folder.Name.Trim().Length > MaxText)
                 return $"Folder {folder.Id} has no name, or one longer than {MaxText} characters.";
+            if (folder.Setup is { } setup &&
+                (SetupProblem(setup, folder.Kind) ?? (setup.Subject is { } subject && !actors.Contains(subject) ? "it was set on an actor that isn't in the scene" : null)) is { } bad)
+                return $"Folder '{folder.Name}': its lighting setup can't be kept: {bad}.";
             if (folder.Parent is { } parent)
             {
                 if (parent == folder.Id || !folders.TryGetValue(parent, out var above))
@@ -343,6 +372,11 @@ internal static class SceneRecords
                 ["Id"] = Id(folder.Id), ["Name"] = folder.Name.Trim(), ["Parent"] = folder.Parent is { } parent ? Id(parent) : null, ["Hidden"] = folder.Hidden,
                 ["Children"] = new JsonArray([.. folder.Children.Select(child => (JsonNode)Id(child))]),
                 ["Kind"] = folder.Kind?.ToString(),
+                ["Setup"] = folder.Setup is { } setup ? new JsonObject
+                {
+                    ["Centre"] = CameraRecords.Array(setup.Centre), ["Yaw"] = setup.Yaw, ["Size"] = setup.Size, ["Turn"] = setup.Turn, ["Strength"] = setup.Strength,
+                    ["Subject"] = setup.Subject is { } subject ? Id(subject) : null,
+                } : null,
             })]),
             ["Image"] = scene.Image,
         };
@@ -489,7 +523,7 @@ internal static class SceneRecords
             left.Add($"Skipped the thumbnail: {picture}");
             image = null;
         }
-        var folders = ReadFolders(root);
+        var folders = ReadFolders(root, left);
 
         // A camera orbit, bone link or folder child naming a part left out goes with it; one naming nothing at all is the scene's problem below.
         var kept = actors.Select(actor => actor.Id).Concat(props.Select(prop => prop.Id)).Concat(lights.Select(light => light.Id)).Concat(cameras.Select(camera => camera.Id))
@@ -530,6 +564,14 @@ internal static class SceneRecords
                 continue;
             folders[i] = folders[i] with { Children = [.. folders[i].Children.Where(child => !Gone(child))] };
             left.Add($"Folder '{folders[i].Name}' had items that were skipped.");
+        }
+        // A lighting setup centre set on an actor left out keeps its centre, set on no one.
+        for (var i = 0; i < folders.Count; i++)
+        {
+            if (folders[i].Setup is not { Subject: { } subject } setup || !Gone(subject))
+                continue;
+            folders[i] = folders[i] with { Setup = setup with { Subject = null } };
+            left.Add($"Folder '{folders[i].Name}': its lighting setup was set on a skipped actor, so it keeps its centre without one.");
         }
         var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image);
         return Problem(scene) is { } problem ? Refused(problem.TrimEnd('.')) : new SceneRead(scene, left, null);
@@ -694,7 +736,7 @@ internal static class SceneRecords
         return CameraProblem(camera, null) is { } problem ? throw new InvalidDataException(problem) : camera;
     }
 
-    private static List<SceneFolder> ReadFolders(JsonObject root)
+    private static List<SceneFolder> ReadFolders(JsonObject root, List<string> left)
     {
         if (CameraRecords.Required(root, "Folders") is not JsonArray array)
             throw new InvalidDataException("Folders isn't an array");
@@ -710,11 +752,35 @@ internal static class SceneRecords
                                Enum.IsDefined(group) && !char.IsDigit(text[0])
                 ? group
                 : null;
-            folders.Add(new SceneFolder(IdOf(item, "Id"), CameraRecords.Required(item, "Name").GetValue<string>().Trim(),
+            var name = CameraRecords.Required(item, "Name").GetValue<string>().Trim();
+            folders.Add(new SceneFolder(IdOf(item, "Id"), name,
                 Optional(item, "Parent") is { } parent ? GuidOf(parent) : null, CameraRecords.Required(item, "Hidden").GetValue<bool>(),
-                [.. children.Select(child => GuidOf(child ?? throw new InvalidDataException("a folder's Children holds a null")))], kind));
+                [.. children.Select(child => GuidOf(child ?? throw new InvalidDataException("a folder's Children holds a null")))], kind, SetupOf(item, name, kind, left)));
         }
         return folders;
+    }
+
+    /// <summary>
+    /// A folder's lighting setup centre: null when it has none (older files have no Setup); one that can't be read or kept is skipped with a
+    /// note, the folder kept plain.
+    /// </summary>
+    private static SceneLightSetup? SetupOf(JsonObject item, string name, SceneGroup? kind, List<string> left)
+    {
+        if (item["Setup"] is not { } node)
+            return null;
+        try
+        {
+            if (node is not JsonObject setup)
+                throw new InvalidDataException("it isn't an object");
+            var read = new SceneLightSetup(CameraRecords.Vector3Of(setup, "Centre"), CameraRecords.Number(setup, "Yaw"), CameraRecords.Number(setup, "Size"),
+                CameraRecords.Number(setup, "Turn"), CameraRecords.Number(setup, "Strength"), setup["Subject"] is { } subject ? GuidOf(subject) : null);
+            return SetupProblem(read, kind) is { } why ? throw new InvalidDataException(why) : read;
+        }
+        catch (Exception e) when (Readable(e))
+        {
+            left.Add($"Folder '{name}': skipped its lighting setup: {e.Message.TrimEnd('.')}.");
+            return null;
+        }
     }
 
     private static PartnerLink? LinkOf(JsonObject node, string name) => Optional(node, name) switch

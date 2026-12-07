@@ -11,7 +11,8 @@ namespace InstantPose.Windows;
 /// <summary>
 /// What the main window shows (U2): the kind of part picked in the Scene window. Which actor, prop, light or camera it is stays the owner's own
 /// pick (the posed actor, <see cref="PropPanel.Picked"/>, <see cref="LightPanel.Picked"/>, the current camera), which the overlay, the hotkeys
-/// and the GPose target sync change too. SceneFile is the view a scene Save as or Load opens; Presets the actor presets.
+/// and the GPose target sync change too. SceneFile is the view a scene Save as or Load opens; Presets the actor presets; LightFolder a Lights
+/// folder (<see cref="LightFolderPanel.Folder"/>), whose lighting setup panel the main window shows (lighting-setups-map L3).
 /// </summary>
 internal enum ScenePick
 {
@@ -24,6 +25,7 @@ internal enum ScenePick
     WorldLights,
     Presets,
     SceneFile,
+    LightFolder,
 }
 
 /// <summary>
@@ -33,8 +35,11 @@ internal enum ScenePick
 /// has a + to add one, and a right-click for New folder and Delete all. Each row has its kind's glyph, its name, a state mark, the eye (a
 /// camera's lock) on the right, and a right-click menu: Rename, Clone, Move to you, Move to camera and Delete (asked first), as the part allows.
 /// Folders (<see cref="SceneTree"/>) live in one group each: parts and folders are dragged onto a folder to go in it, onto a part to go before
-/// it, or onto the group's header to come out. Every action is the owner's own (<see cref="ActorRoster"/>, <see cref="PropSpawns"/>,
-/// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="SceneTreeActions"/>). Framework thread only.
+/// it, or onto the group's header to come out. A Lights folder's click picks it (<see cref="ScenePick.LightFolder"/>): the main window shows its
+/// lighting setup panel (<see cref="LightFolders"/>). The Lights + menu's Lighting setup... lists the built-in setups, then yours (renamed and
+/// deleted there), and places the one clicked at the subject: the actor picked here, else the GPose target, else you (lighting-setups-map L3).
+/// Every action is the owner's own (<see cref="ActorRoster"/>, <see cref="PropSpawns"/>, <see cref="LightList"/>, <see cref="CameraList"/>,
+/// <see cref="SceneTreeActions"/>, <see cref="LightSetupActions"/>). Framework thread only.
 /// </summary>
 internal sealed class SceneWindow : ToolWindow
 {
@@ -43,6 +48,7 @@ internal sealed class SceneWindow : ToolWindow
     private const string ConfirmPopup = "scene-confirm";
     private const string FolderDeletePopup = "scene-delete-folder";
     private const string WorldPopup = "scene-world-actors";
+    private const string SetupsPopup = "scene-light-setups";
 
     /// <summary>What the rename popup renames: the hint, the most characters, the rename, and for an actor the button back to the game's name.</summary>
     private sealed record Renaming(string Hint, int MaxLength, Func<string, string?> Apply, Func<string?>? Clear = null, string? ClearTip = null);
@@ -56,6 +62,11 @@ internal sealed class SceneWindow : ToolWindow
     private readonly Action save;
     private readonly ShortcutKeys keys;
     private readonly FileDialogManager dialogs = new();
+    private readonly LightSetupActions setups;
+
+    // Your lighting setup being renamed in the list, and its new name.
+    private string? setupRenaming;
+    private string setupRenameText = string.Empty;
 
     // The groups folded, for this session.
     private readonly HashSet<SceneGroup> folded = [];
@@ -90,10 +101,15 @@ internal sealed class SceneWindow : ToolWindow
         this.config = config;
         this.save = save;
         this.keys = keys;
+        setups = new LightSetupActions(session, roster);
+        LightFolders = new LightFolderPanel(setups);
         Size = new Vector2(260, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
         IsOpen = config.ShowSceneWindow;
     }
+
+    /// <summary>The picked Lights folder's panel, which the main window draws while <see cref="ScenePick.LightFolder"/> is picked.</summary>
+    public LightFolderPanel LightFolders { get; }
 
     /// <summary>Drawn only while the main window is open, whose editor it picks for.</summary>
     public override bool DrawConditions() => posing.IsOpen;
@@ -186,6 +202,7 @@ internal sealed class SceneWindow : ToolWindow
         DrawConfirm();
         DrawFolderDelete(tree);
         DrawWorldPicker();
+        DrawSetups();
     }
 
     /// <summary>Picks what the main window shows, and opens it.</summary>
@@ -312,6 +329,9 @@ internal sealed class SceneWindow : ToolWindow
                         Show(ScenePick.Light);
                 }
             }
+            ImGui.Separator();
+            if (MenuItem("Lighting setup...", null, "Place a set of lights around an actor's head, facing the camera."))
+                opening = SetupsPopup;
             ImGui.EndPopup();
         }
         if (open)
@@ -405,8 +425,18 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.PushID(folder.Id.ToString("N"));
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
+        // A Lights folder is picked by a click on its name (the arrow folds it); its panel is the main window's.
+        var pickable = LightSetupGroups.Pickable(folder);
+        var picked = pickable && posing.Pick == ScenePick.LightFolder && LightFolders.Folder == folder.Id;
         var open = ImGui.TreeNodeEx($"{folder.Name} ({tree.ItemsIn(folder.Id).Count})###folder",
-            ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.OpenOnArrow);
+            ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.OpenOnArrow | (picked ? ImGuiTreeNodeFlags.Selected : ImGuiTreeNodeFlags.None));
+        if (pickable && ImGui.IsItemClicked(ImGuiMouseButton.Left) && !ImGui.IsItemToggledOpen())
+        {
+            LightFolders.Folder = folder.Id;
+            Show(ScenePick.LightFolder);
+        }
+        if (pickable)
+            Ui.Tooltip(session.LightGroups.Find(folder.Id) != null ? "Click to edit its lighting setup." : "Click to give it a centre and use the lighting setup controls.");
         DragSource(SceneNode.Of(folder.Id), folder.Name);
         Drop(folder.Kind, folder.Id, null);
         if (ImGui.BeginPopupContextItem("folder-menu"))
@@ -1001,4 +1031,99 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.EndChild();
         ImGui.EndPopup();
     }
+
+    /// <summary>
+    /// The Lights + menu's Lighting setup... list: the built-in setups, then yours with Rename and Delete (asked first), each with its
+    /// description as its tooltip. A click places the setup at the subject (<see cref="SetupSubject"/>) and picks its new folder; a refusal or
+    /// a note shows in the window's banner.
+    /// </summary>
+    private void DrawSetups()
+    {
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextWindowSizeConstraints(new Vector2(260 * scale, 0), new Vector2(420 * scale, 520 * scale));
+        if (!ImGui.BeginPopup(SetupsPopup))
+            return;
+        posing.CloseOnEscape();
+        var builtIn = session.BuiltInLightSetups;
+        var store = session.LightSetups;
+        if (builtIn.Problem is { } unread)
+            Ui.Banner("light-setups-built-in", Severity.Warning, unread);
+        if (store.Problem is { } stored)
+            Ui.Banner("light-setups-store", Severity.Warning, stored);
+        if (store.Unsaved)
+            Ui.Hint("Test changes, not saved.");
+        if (builtIn.Setups.Count == 0 && store.Setups.Count == 0)
+            Ui.Hint("No lighting setups yet. Save a lights folder as one from its panel.");
+        if (builtIn.Setups.Count > 0)
+        {
+            Ui.SectionHeader("Built in");
+            foreach (var setup in builtIn.Setups)
+                SetupRow(setup, null);
+        }
+        if (store.Setups.Count > 0)
+        {
+            Ui.SectionHeader("Yours");
+            // A copy: a click may rename or delete one.
+            foreach (var setup in store.Setups.ToArray())
+                SetupRow(setup, store);
+        }
+        ImGui.EndPopup();
+    }
+
+    /// <summary>One setup's row: its name and light count, a click places it; yours (<paramref name="store"/>) with Rename and Delete.</summary>
+    private void SetupRow(LightSetupRecord setup, LightSetupStore? store)
+    {
+        ImGui.PushID(store == null ? $"built-in-{setup.Name}" : $"yours-{setup.Name}");
+        var actions = store == null ? 0 : 2 * (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X);
+        if (ImGui.Selectable($"{setup.Name} ({setup.Lights.Count})##place", false, ImGuiSelectableFlags.None,
+                new Vector2(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - actions), 0)))
+            PlaceSetup(setup);
+        if (setup.Description.Length > 0)
+            Ui.Tooltip(setup.Description);
+        if (store != null)
+        {
+            ImGui.SameLine();
+            if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename"))
+            {
+                setupRenaming = setup.Name;
+                setupRenameText = setup.Name;
+                ImGui.OpenPopup("rename-light-setup");
+            }
+            if (setupRenaming == setup.Name && ImGui.BeginPopup("rename-light-setup"))
+            {
+                posing.CloseOnEscape();
+                if (ImGui.IsWindowAppearing())
+                    ImGui.SetKeyboardFocusHere();
+                ImGui.SetNextItemWidth(200 * Theme.Current.Metrics.Scale);
+                var done = ImGui.InputTextWithHint("##rename-light-setup-text", setup.Name, ref setupRenameText, LightSetupStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+                if (ImGui.Button("Rename##rename-light-setup-apply") || done)
+                {
+                    problem = store.Rename(setup.Name, setupRenameText);
+                    ImGui.CloseCurrentPopup();
+                }
+                ImGui.EndPopup();
+            }
+            ImGui.SameLine();
+            if (Ui.IconButton("delete", FontAwesomeIcon.Trash, "Delete", danger: true))
+                ImGui.OpenPopup("delete-light-setup");
+            if (UiHelpers.ConfirmPopup("delete-light-setup", $"Delete the lighting setup {setup.Name}?", "Delete", posing.CloseOnEscape))
+                problem = store.Delete(setup.Name);
+        }
+        ImGui.PopID();
+    }
+
+    /// <summary>Places the setup at the subject: its folder picked and shown, or why not; a note (camera overhead, a light's texture) in the banner.</summary>
+    private void PlaceSetup(LightSetupRecord setup)
+    {
+        var (folder, why, note) = setups.Place(setup, SetupSubject());
+        problem = why ?? note;
+        if (folder is not { } id)
+            return;
+        LightFolders.Folder = id;
+        Show(ScenePick.LightFolder);
+    }
+
+    /// <summary>The actor picked here (the posed actor, while an actor is picked) when it is tracked; else null, for the GPose target or you.</summary>
+    private int? SetupSubject() =>
+        posing.Pick == ScenePick.Actor && editor.ActorIndex >= 0 && roster.Row(editor.ActorIndex) != null ? editor.ActorIndex : null;
 }

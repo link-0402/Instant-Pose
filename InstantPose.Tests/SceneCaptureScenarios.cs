@@ -30,6 +30,42 @@ internal static class SceneCaptureScenarios
         Scenarios.Run(Folders);
         Scenarios.Run(BoneLinksTaken);
         Scenarios.Run(GobosTaken);
+        Scenarios.Run(LightSetupsTaken);
+    }
+
+    static void LightSetupsTaken()
+    {
+        // "Lamps" holds Light 1 with a centre set on spawn 202; "Spare" a centre set on another plugin's actor (206), which no scene saves;
+        // "Cast" is an Actors folder a stray centre names, which only a Lights folder keeps.
+        var tree = new SceneTree();
+        var lamps = tree.Create("Lamps", SceneGroup.Lights).Folder!.Value;
+        var spare = tree.Create("Spare", SceneGroup.Lights).Folder!.Value;
+        var cast = tree.Create("Cast", SceneGroup.Actors).Folder!.Value;
+        tree.Move(SceneNode.Of(SceneItem.Light(1)), lamps);
+        var group = new LightSetupGroup(LightAt + new Vector3(0, 0.5f, 1), 2.2f, 1.25f, -40, 1.5f, OneId);
+        var input = Input();
+        input = input with
+        {
+            Lights = [.. input.Lights.Select((light, i) => light with { Id = i + 1 })],
+            Folders = tree.Folders,
+            Setups = new Dictionary<Guid, LightSetupGroup> { [lamps] = group, [spare] = group with { Subject = OtherId }, [cast] = group },
+        };
+        var captured = Capture(input, Fake());
+        Assertions.Require(captured.Scene is not null, $"setups: the scene is captured ({captured.Problem})");
+        var scene = captured.Scene!;
+        var into = ScenePlacement.Into(scene.Origin);
+        var saved = scene.Folders.Single(folder => folder.Name == "Lamps").Setup;
+        Assertions.Check(saved is { } setup && Near(setup.Centre, into.Point(group.Centre)) && MathF.Abs(setup.Yaw - into.Facing(group.Yaw)) < Tolerance &&
+                         setup.Size == 1.25f && setup.Turn == -40 && setup.Strength == 1.5f && setup.Subject == scene.Actors[1].Id,
+            "setups: a Lights folder's centre is saved in the frame, its yaw turned as a facing, the controls kept, its actor by the id the scene gave it");
+        Assertions.Check(scene.Folders.Single(folder => folder.Name == "Spare").Setup is { Subject: null } && Has(captured, "Folder 'Spare': its lighting setup was set on an actor the scene doesn't include"),
+            $"setups: one set on an actor the scene leaves out is saved on no one, listed ({string.Join(" / ", captured.LeftOut)})");
+        Assertions.Check(scene.Folders.Single(folder => folder.Name == "Cast").Setup == null, "setups: only a Lights folder keeps one");
+        var bytes = SceneRecords.Write(scene, out var problem);
+        Assertions.Check(bytes != null && SceneRecords.Read(bytes) is { Scene: { } back, LeftOut.Count: 0 } && back.Folders.Select(folder => folder.Setup).SequenceEqual(scene.Folders.Select(folder => folder.Setup)),
+            $"setups: the scene with them is written and read back whole, nothing left out, so the save isn't refused ({problem})");
+        var none = Capture(input with { Setups = null }, Fake());
+        Assertions.Check(none.Scene is { } plain && plain.Folders.All(folder => folder.Setup == null), "setups: no centres in the session, none in the scene");
     }
 
     static void GobosTaken()

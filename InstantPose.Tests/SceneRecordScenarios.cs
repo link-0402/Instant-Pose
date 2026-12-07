@@ -28,6 +28,98 @@ internal static class SceneRecordScenarios
         Scenarios.Run(PropRecordAlone);
         Scenarios.Run(TrackedBones);
         Scenarios.Run(OrthoView);
+        Scenarios.Run(LightSetups);
+        Scenarios.Run(LightSetupFrame);
+    }
+
+    private static SceneLightSetup Centred => new(new Vector3(Tenth, 1.5f, Third), 0.4f, 1.5f, -30, 2, Spawn);
+
+    /// <summary>The good scene with its inner folder a Lights folder holding <paramref name="setup"/>.</summary>
+    private static SceneRecord WithSetup(SceneLightSetup? setup)
+    {
+        var scene = Scene();
+        return scene with { Folders = [scene.Folders[0], scene.Folders[1] with { Kind = SceneGroup.Lights, Setup = setup }] };
+    }
+
+    /// <summary>The scene with a setup's file with <paramref name="change"/> made to the inner folder's JSON.</summary>
+    private static byte[] SetupTampered(Action<JsonObject> change)
+    {
+        var root = JsonNode.Parse(Bytes(WithSetup(Centred)))!.AsObject();
+        change(root["Folders"]![1]!.AsObject());
+        return Encoding.UTF8.GetBytes(root.ToJsonString());
+    }
+
+    static void LightSetups()
+    {
+        var bytes = Bytes(WithSetup(Centred));
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read is { Scene: { } back, LeftOut.Count: 0 } && back.Folders[1].Setup == Centred && back.Folders[0].Setup == null && Bytes(back).AsSpan().SequenceEqual(bytes),
+            $"setups: a Lights folder's centre, yaw, Size, Turn, Strength and actor by id are written and read back whole ({read.Problem})");
+        Assertions.Check(SceneRecords.Read(Bytes(WithSetup(Centred with { Subject = null }))).Scene?.Folders[1].Setup is { Subject: null },
+            "setups: one set on no actor reads back so");
+
+        var older = SceneRecords.Read(Tampered(root => { foreach (var folder in root["Folders"]!.AsArray()) folder!.AsObject().Remove("Setup"); }));
+        Assertions.Check(older is { Scene: { } plain, LeftOut.Count: 0 } && plain.Folders.Count == 2 && plain.Folders.All(folder => folder.Setup == null),
+            "setups: an older scene's folders, with no Setup key, read as plain folders at the same file version");
+        Assertions.Check(JsonNode.Parse(Bytes(Scene()))!["Folders"]![0]!.AsObject().ContainsKey("Setup") && JsonNode.Parse(Bytes(Scene()))!["Folders"]![0]!["Setup"] == null,
+            "setups: a folder without one is written with none");
+
+        // The actor it was set on: skipped, it goes and the centre stays; naming no actor at all, the scene is refused.
+        var root = JsonNode.Parse(Bytes(WithSetup(Centred)))!.AsObject();
+        Actor(root, 1)["Yaw"] = 3.5f;
+        var skipped = SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
+        Assertions.Check(skipped is { Scene: { } kept } && kept.Actors.All(actor => actor.Id != Spawn) && kept.Folders[1].Setup == Centred with { Subject = null } &&
+                         Has(skipped.LeftOut, "its lighting setup was set on a skipped actor"),
+            $"setups: an actor left out of the file takes the setup's actor with it, the centre kept, listed ({string.Join(" / ", skipped.LeftOut)})");
+        Refused(SetupTampered(folder => folder["Setup"]!["Subject"] = Guid.NewGuid().ToString()), "a lighting setup set on an id that is no actor of the scene");
+
+        // A setup that can't be read or kept is skipped, the folder kept plain.
+        foreach (var (what, change) in new (string, Action<JsonObject>)[]
+                 {
+                     ("not an object", folder => folder["Setup"] = 5),
+                     ("no centre", folder => folder["Setup"]!.AsObject().Remove("Centre")),
+                     ("a Size of 0", folder => folder["Setup"]!["Size"] = 0f),
+                     ("a negative Strength", folder => folder["Setup"]!["Strength"] = -1f),
+                     ("a Turn past 180", folder => folder["Setup"]!["Turn"] = 200f),
+                     ("a yaw past pi", folder => folder["Setup"]!["Yaw"] = 3.5f),
+                     ("a centre that isn't finite", folder => folder["Setup"]!["Centre"] = JsonNode.Parse("[1, 1e39, 0]")),
+                     ("one on a folder that isn't a Lights folder", folder => folder["Kind"] = "Props"),
+                 })
+        {
+            var bad = SceneRecords.Read(SetupTampered(change));
+            Assertions.Check(bad is { Scene: { } plainFolder } && plainFolder.Folders[1].Setup == null && plainFolder.Folders[1].Children.SequenceEqual([Light]) &&
+                             Has(bad.LeftOut, "Folder 'Inner': skipped its lighting setup"),
+                $"setups: {what} is skipped with a note, the folder kept ({string.Join(" / ", bad.LeftOut)}{bad.Problem})");
+        }
+
+        Assertions.Check(SceneRecords.Problem(WithSetup(Centred with { Size = 0 })) is { } size && size.Contains("lighting setup") &&
+                         SceneRecords.Problem(WithSetup(Centred with { Subject = Guid.Empty })) != null &&
+                         SceneRecords.Problem(Scene() with { Folders = [Scene().Folders[0], Scene().Folders[1] with { Kind = SceneGroup.Props, Setup = Centred }] }) != null,
+            "setups: a scene holding a bad one, an empty actor id or one on another group's folder isn't written");
+    }
+
+    private static bool Has(IEnumerable<string> items, string part) => items.Any(item => item.Contains(part, StringComparison.Ordinal));
+
+    static void LightSetupFrame()
+    {
+        // A setup and a light it holds, saved at SavedAt and placed by another origin, or where saved.
+        var now = new SceneOrigin(new Vector3(-40, 12, 5.5f), -2.1f);
+        var into = ScenePlacement.Into(SavedAt);
+        var setup = new SceneLightSetup(new Vector3(101, -1.6f, 78), 2.6f, 1.5f, 40, 2);
+        var light = LightDefaults.For((uint)LightShapeId.SpotLight)!.Value with { Position = new Vector3(102, -1, 79.5f), Rotation = Pitched };
+        var local = LightSetupMath.Capture(light, setup.Centre, setup.Yaw + LightSetupMath.Radians(setup.Turn), setup.Size);
+        foreach (var (where, frame) in new[] { ("here", ScenePlacement.OutOf(now)), ("where saved", ScenePlacement.OutOf(SavedAt)) })
+        {
+            var placed = frame.Setup(SceneRecords.Read(Bytes(WithSetup(into.Setup(setup) with { Subject = Spawn }))).Scene!.Folders[1].Setup!);
+            var lit = frame.Light(into.Light(new LightRecord("Key", light))).Values;
+            Assertions.Check(Near(placed.Centre, frame.Point(into.Point(setup.Centre))) && SameAngle(placed.Yaw, frame.Facing(into.Facing(setup.Yaw))) &&
+                             placed.Size == setup.Size && placed.Turn == setup.Turn && placed.Strength == setup.Strength,
+                $"setup frame {where}: through a file, the centre lands as a light's position does and the yaw turns as a facing does; the controls kept");
+            var again = LightSetupMath.Capture(lit, placed.Centre, placed.Yaw + LightSetupMath.Radians(placed.Turn), placed.Size);
+            Assertions.Check(Near(again.Position, local.Position) && Near(again.Rotation, local.Rotation),
+                $"setup frame {where}: the light stands in the placed setup's frame as it stood in the saved one, the yaw turned with the lights");
+        }
+        Assertions.Check(Near(ScenePlacement.OutOf(SavedAt).Setup(into.Setup(setup)).Centre, setup.Centre), "setup frame: where saved, the world's centre comes back");
     }
 
     /// <summary>P9.9: a camera's orthographic view and height in a scene: the round trip, an older scene without the keys reading as perspective, a height that isn't finite refused.</summary>

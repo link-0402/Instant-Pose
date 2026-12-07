@@ -6,11 +6,11 @@ using InstantPose.Windows;
 namespace InstantPose.Testing;
 
 /// <summary>
-/// The lighting setups tool (lighting-setups-map L2), through <see cref="LightSetupActions"/> as the Scene window's panel will use it: list
-/// (read-only) the built-in setups and yours; get (read-only) the Lights folders with their centres and lights; place a setup (by name from
-/// either list, or a record given whole) at the subject; set_centre, size, turn, strength, turn_to_camera and move_to_actor on a Lights folder;
-/// save a folder as your setup, rename and delete yours, each only in the store's unsaved copy (release_settings drops it, so a test never
-/// writes <c>LightSetups.json</c>).
+/// The lighting setups tool (lighting-setups-map L2 and L4), through <see cref="LightSetupActions"/> as the Scene window's folder panel uses it:
+/// list (read-only) the built-in setups and yours; get (read-only) the Lights folders with their centres and lights, and Darken surroundings;
+/// place a setup (by name from either list, or a record given whole) at the subject; set_centre, size, turn, strength, turn_to_camera and
+/// move_to_actor on a Lights folder; save a folder as your setup, rename and delete yours, each only in the store's unsaved copy
+/// (release_settings drops it, so a test never writes <c>LightSetups.json</c>); darken reads or sets the slider (<see cref="DarkenSurroundings"/>).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -117,9 +117,41 @@ internal sealed partial class BridgeTools
                     ? throw new ArgumentException(why)
                     : LightSetupsNode($"Deleted the lighting setup {name} (not from the file)."));
             }
+            case "darken":
+            {
+                var set = arguments["value"] != null;
+                var value = set ? Float(arguments, "value") : 0;
+                var message = OnFramework(() =>
+                {
+                    if (!set)
+                        return null;
+                    Refuse(session.Darken.Set(value));
+                    return $"Darken surroundings set to {session.Darken.Percent} % (held to 0 to 100).";
+                });
+                if (set)
+                    framework.DelayTicks(2).GetAwaiter().GetResult();
+                return OnFramework(() => new JsonObject { ["message"] = message, ["darken"] = DarkenNode() });
+            }
             default:
-                throw new ArgumentException($"Unknown action '{action}': list, get, place, set_centre, size, turn, strength, turn_to_camera, move_to_actor, save, rename or delete.");
+                throw new ArgumentException(
+                    $"Unknown action '{action}': list, get, place, set_centre, size, turn, strength, turn_to_camera, move_to_actor, save, rename, delete or darken.");
         }
+    }
+
+    /// <summary>Darken surroundings: the slider, whether it switched the Lighting section on, the section's switch, the base it scales and the colours now. Framework thread.</summary>
+    private JsonObject DarkenNode()
+    {
+        var darken = session.Darken;
+        var on = session.WorldSections.IsOn(WorldParts.Lighting);
+        var lighting = session.WorldSections.Values.Lighting;
+        return new JsonObject
+        {
+            ["percent"] = Round(darken.Percent),
+            ["switchedOn"] = darken.SwitchedOn,
+            ["lightingOn"] = on,
+            ["base"] = darken.Base is { } found ? new JsonArray([.. found.Select(colour => (JsonNode)Vector(colour))]) : null,
+            ["now"] = on ? new JsonArray(Vector(lighting.SunLightColor), Vector(lighting.MoonLightColor), Vector(lighting.Ambient)) : null,
+        };
     }
 
     /// <summary>place's setup: a record given whole (setup), else name from the built-in list (built_in true) or yours. Framework thread.</summary>
@@ -184,6 +216,7 @@ internal sealed partial class BridgeTools
                 : null,
             ["folders"] = new JsonArray([.. session.Tree.Folders.Where(folder => folder.Kind == SceneGroup.Lights && (wanted == null || folder.Id == wanted))
                 .Select(folder => (JsonNode)LightGroupNode(folder))]),
+            ["darken"] = DarkenNode(),
         };
     }
 

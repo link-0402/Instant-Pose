@@ -411,6 +411,9 @@ internal sealed class PosingWindow : ToolWindow
                 case ScenePick.SceneFile:
                     DrawSceneFile(session);
                     break;
+                case ScenePick.LightFolder:
+                    SceneWindow?.LightFolders.Draw(session, Roster);
+                    break;
                 default:
                     Ui.EmptyState(FontAwesomeIcon.Sitemap, "Nothing picked", "Pick an item in the Scene window.");
                     break;

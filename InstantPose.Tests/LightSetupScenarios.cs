@@ -37,6 +37,9 @@ internal static class LightSetupScenarios
         Scenarios.Run(SaveFromAChangedGroup);
         Scenarios.Run(CentreTurnToAndMoveTo);
         Scenarios.Run(PruneAndClear);
+        Scenarios.Run(PickAndPanelState);
+        Scenarios.Run(NestedCentresFollow);
+        Scenarios.Run(RestoreGivesTheCentre);
     }
 
     private const float Near = 1e-4f;
@@ -551,5 +554,78 @@ internal static class LightSetupScenarios
         f.Groups.Place(ThreePoint, Centre, 0, Alice);
         f.Groups.Clear();
         Assertions.Check(f.Groups.Count == 0, "clear: GPose end and unload drop every centre");
+    }
+
+    static void PickAndPanelState()
+    {
+        var f = new Fixture();
+        var lamps = f.Tree.Create("Lamps", SceneGroup.Lights).Folder!.Value;
+        var others = new[] { SceneGroup.Actors, SceneGroup.Props, SceneGroup.Cameras }.Select(kind => f.Tree.Create($"{kind}", kind).Folder!.Value).ToList();
+        Assertions.Check(LightSetupGroups.Pickable(f.Tree.Find(lamps)!) && others.All(folder => !LightSetupGroups.Pickable(f.Tree.Find(folder)!)),
+            "pick: a Lights folder is picked for the panel, a folder of any other group isn't");
+        Assertions.Check(f.Groups.ControlsOff(lamps) == LightSetupGroups.NoCentre, "panel: without a centre the controls are off, saying so");
+        Assertions.Check(f.Groups.ControlsOff(others[0]) == LightSetupGroups.NotLights && f.Groups.ControlsOff(Guid.NewGuid()) == SceneTree.NoFolder,
+            "panel: off on a folder of another group, or one gone");
+        f.Groups.SetCentre(lamps, Centre, 0, Alice);
+        Assertions.Check(f.Groups.ControlsOff(lamps) == null, "panel: with a centre the controls work");
+        var placed = f.Groups.Place(ThreePoint, Centre, 0, Alice).Folder!.Value;
+        Assertions.Check(f.Groups.ControlsOff(placed) == null && LightSetupGroups.Pickable(f.Tree.Find(placed)!), "panel: a placed setup's folder is picked with its controls on");
+    }
+
+    static void NestedCentresFollow()
+    {
+        // The outer setup at the centre facing 0.8; an inner setup 1.5 m to its side facing -0.4, moved into it.
+        var f = new Fixture();
+        var outer = f.Groups.Place(ThreePoint, Centre, 0.8f, Alice).Folder!.Value;
+        var inner = f.Groups.Place(ThreePoint with { Name = "Inner" }, Centre + new Vector3(1.5f, 0.2f, -0.5f), -0.4f, Alice).Folder!.Value;
+        Assertions.Require(f.Tree.Move(SceneNode.Of(inner), outer).Problem == null, "nested: the inner folder moves into the outer");
+        var saved = f.Groups.Capture(inner, "Inner", "").Setup!;
+        void Kept(string control)
+        {
+            var now = f.Groups.Capture(inner, "Inner", "").Setup;
+            Assertions.Check(now != null && now.Lights.Zip(saved.Lights).All(pair => Alike(pair.Second.Values, pair.First.Values)),
+                $"nested: after the outer {control}, the inner setup saves as it did, its centre moved with its lights");
+        }
+
+        var start = f.Groups.Find(inner)!;
+        f.Groups.SetSize(outer, 2);
+        Assertions.Check(f.Groups.Find(inner) is { } sized && Same(sized.Centre, Centre + 2 * (start.Centre - Centre)) && Same(sized.Size, 2) && sized.Yaw == start.Yaw,
+            "nested: the outer Size 2 doubles the inner centre's offset from the outer centre and its Size");
+        Kept("Size");
+        f.Groups.SetTurn(outer, 70);
+        var turn = LightSetupMath.Radians(70);
+        Assertions.Check(f.Groups.Find(inner) is { } turned && Same(turned.Centre, Centre + Vector3.Transform(2 * (start.Centre - Centre), ScenePlacement.Turn(turn))) &&
+                         Same(turned.Yaw, start.Yaw + turn) && turned.Turn == 0,
+            "nested: the outer Turn turns the inner centre about the outer one and its yaw by the same; its own Turn stays");
+        Kept("Turn");
+        f.Groups.TurnTo(outer, -2.5f);
+        Kept("Turn to camera");
+        var before = f.Groups.Find(inner)!.Centre;
+        f.Groups.MoveTo(outer, Centre + new Vector3(4, 0.1f, -2), null);
+        Assertions.Check(Same(f.Groups.Find(inner)!.Centre, before + new Vector3(4, 0.1f, -2)), "nested: Move to actor shifts the inner centre by the same");
+        Kept("Move to actor");
+        var strong = f.Groups.Find(inner)!;
+        f.Groups.SetStrength(outer, 3);
+        Assertions.Check(f.Groups.Find(inner) == strong, "nested: the outer Strength leaves the inner centre");
+
+        // The inner controls still act about its own centre, the outer's untouched.
+        var outerNow = f.Groups.Find(outer)!;
+        Assertions.Check(f.Groups.SetSize(inner, 1) == null && f.Groups.Find(outer) == outerNow && f.Groups.Find(inner) is { Size: 1 },
+            "nested: the inner Size moves only the inner centre's lights, the outer centre stays");
+    }
+
+    static void RestoreGivesTheCentre()
+    {
+        var f = new Fixture();
+        var folder = f.Tree.Create("Loaded", SceneGroup.Lights).Folder!.Value;
+        var light = f.Lights.Load(Shape(LightShapeId.PointLight) with { Position = Centre + Vector3.UnitX }, true).Light!.Id;
+        f.Tree.Move(SceneNode.Of(SceneItem.Light(light)), folder);
+        var group = new LightSetupGroup(Centre, 1.1f, 1.5f, -30, 2, Alice);
+        var placed = f.Read(light);
+        Assertions.Check(f.Groups.Restore(folder, group) == null && f.Groups.Find(folder) == group && f.Read(light) == placed,
+            "restore: a loaded folder gets its centre and controls whole, its lights left where they are");
+        var actors = f.Tree.Create("Cast", SceneGroup.Actors).Folder!.Value;
+        Assertions.Check(f.Groups.Restore(actors, group) == LightSetupGroups.NotLights && f.Groups.Restore(Guid.NewGuid(), group) == SceneTree.NoFolder && f.Groups.Count == 1,
+            "restore: refused on a folder of another group, or one gone");
     }
 }

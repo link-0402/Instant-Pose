@@ -55,6 +55,7 @@
     <Compile Include="..\InstantPose\Game\WorldLocks.cs" Link="Plugin\WorldLocks.cs" />
     <Compile Include="..\InstantPose\Game\EnvFields.cs" Link="Plugin\EnvFields.cs" />
     <Compile Include="..\InstantPose\Game\WorldSectionEdits.cs" Link="Plugin\WorldSectionEdits.cs" />
+    <Compile Include="..\InstantPose\Game\DarkenSurroundings.cs" Link="Plugin\DarkenSurroundings.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentRecord.cs" Link="Plugin\EnvironmentRecord.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentPresets.cs" Link="Plugin\EnvironmentPresets.cs" />

@@ -174,7 +174,8 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         }).ToList();
         var map = AgentMap.Instance();
         return new SceneCaptureInput(session.WorldState.Territory, map != null ? map->CurrentMapId : 0, actors, session.Props.Views, lights, cameras,
-            EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing), session.Tree.Folders, session.BoneLinks.Links);
+            EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing), session.Tree.Folders, session.BoneLinks.Links,
+            session.LightGroups.All);
     }
 
     /// <summary>

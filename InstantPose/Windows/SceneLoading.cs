@@ -242,10 +242,16 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment) =>
         EnvironmentRecords.Apply(environment, session.GPose.IsGPosing, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
 
-    public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items)
+    public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items,
+        IReadOnlyDictionary<Guid, LightSetupGroup> setups)
     {
-        var (made, change) = session.Tree.Restore(folders, items);
-        return (made, tree.Apply(change));
+        var ids = new Dictionary<(Guid Source, SceneGroup Group), Guid>();
+        var (made, change) = session.Tree.Restore(folders, items, ids);
+        var problems = tree.Apply(change).ToList();
+        foreach (var (folder, group) in setups)
+            if (ids.TryGetValue((folder, SceneGroup.Lights), out var id) && session.LightGroups.Restore(id, group) is { } why)
+                problems.Add(why);
+        return (made, problems);
     }
 
     // ---- Helpers ----

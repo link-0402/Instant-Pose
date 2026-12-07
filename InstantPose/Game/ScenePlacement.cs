@@ -69,6 +69,9 @@ internal readonly record struct SceneFrame(Vector3 Before, float Yaw, Vector3 Af
 
     public LightRecord Light(LightRecord value) => value with { Values = value.Values with { Position = Point(value.Values.Position), Rotation = Rotation(value.Values.Rotation) } };
 
+    /// <summary>A Lights folder's lighting setup centre, as its lights go: the centre as a light's position, the yaw turned as a light's rotation is.</summary>
+    public SceneLightSetup Setup(SceneLightSetup value) => value with { Centre = Point(value.Centre), Yaw = Facing(value.Yaw) };
+
     /// <summary>
     /// A camera's fixed position and a free camera's position and yaw (the free camera's yaw 0 faces +Z, as an actor's). The game camera's
     /// angle and offset stay the world's: which way the game's horizontal angle turns is unmeasured (p8-map open check 3).

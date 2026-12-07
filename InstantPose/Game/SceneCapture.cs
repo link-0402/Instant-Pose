@@ -22,11 +22,12 @@ internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? 
 
 /// <summary>
 /// The live session a capture reads: the territory and map, the tracked actors in the actor list's order, our props, lights and cameras, the
-/// environment held, the Scene window's folders (<see cref="SceneTree.Folders"/>) and the lights and props attached to bones (<see cref="BoneLinkList.Links"/>).
+/// environment held, the Scene window's folders (<see cref="SceneTree.Folders"/>), the lights and props attached to bones (<see cref="BoneLinkList.Links"/>)
+/// and the Lights folders' lighting setup centres by folder id (<see cref="LightSetupGroups.All"/>).
 /// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
     IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null,
-    IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null);
+    IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null, IReadOnlyDictionary<Guid, LightSetupGroup>? Setups = null);
 
 /// <summary>The reads a capture makes per actor, only for the actors it keeps. None writes to the game or to a plugin.</summary>
 internal interface ISceneReads
@@ -74,7 +75,8 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// default camera, the game's own) are kept with anchor None in the frame; a camera orbit, and a light's or prop's bone link (P9.5), becomes
 /// the actor's id, or is dropped, listed, when that actor isn't saved. The environment is kept when it holds anything. The Scene window's folders are kept with their names, parents and
 /// hides, each child by the id the scene gave its part (<see cref="SceneTree.Record"/>), a part the scene leaves out left out of its folder
-/// too (P8.4). Each part is checked as it is built, and one
+/// too (P8.4); a Lights folder with a lighting setup centre keeps it (L5) in the frame, its centre as a light's position and its yaw turned as a
+/// light's rotation, its actor by the scene's id or, listed, none when the scene leaves that actor out. Each part is checked as it is built, and one
 /// that fails is left out with why, so the scene as a whole can be written. Refused whole without 201 tracked and drawn: a scene is never
 /// placed by a zero origin (Brio's fallback). Nothing is written to the game or a plugin. No game access: the offline tests compile this file.
 /// </summary>
@@ -249,7 +251,12 @@ internal static class SceneCapture
                 environment = held;
         }
 
-        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, SceneTree.Record(input.Folders ?? [], items));
+        var folders = SceneTree.Record(input.Folders ?? [], items);
+        if (input.Setups is { Count: > 0 } setups)
+            folders = [.. folders.Select(folder => setups.TryGetValue(folder.Id, out var group) && folder.Kind == SceneGroup.Lights
+                ? folder with { Setup = Setup(folder.Name, group, into, ids, left) }
+                : folder)];
+        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders);
         return SceneRecords.Problem(captured) is { } problem
             ? new SceneCaptured(null, left, $"The scene can't be saved: {problem}")
             : new SceneCaptured(captured, left, null);
@@ -267,6 +274,27 @@ internal static class SceneCapture
         if (ids.TryGetValue(link.Actor, out var id))
             return new BoneLinkRecord(id, link.Bone, link.Offset, link.Turn);
         left.Add($"{label} is attached to an actor the scene doesn't include, so it's saved where it is, unattached.");
+        return null;
+    }
+
+    /// <summary>
+    /// The folder's lighting setup centre in the frame, its actor by the id the scene gave it; with no actor, listed, when the scene leaves it
+    /// out; null, listed, when it can't be kept.
+    /// </summary>
+    private static SceneLightSetup? Setup(string folder, LightSetupGroup group, SceneFrame into, Dictionary<ActorId, Guid> ids, List<string> left)
+    {
+        Guid? subject = null;
+        if (group.Subject is { } actor)
+        {
+            if (ids.TryGetValue(actor, out var id))
+                subject = id;
+            else
+                left.Add($"Folder '{folder}': its lighting setup was set on an actor the scene doesn't include, so it's saved without one.");
+        }
+        var setup = into.Setup(new SceneLightSetup(group.Centre, group.Yaw, group.Size, group.Turn, group.Strength, subject));
+        if (SceneRecords.SetupProblem(setup, SceneGroup.Lights) is not { } why)
+            return setup;
+        left.Add($"Folder '{folder}': its lighting setup wasn't saved: {why}.");
         return null;
     }
 

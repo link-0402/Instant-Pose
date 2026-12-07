@@ -117,6 +117,7 @@ internal sealed class PoseSession : IDisposable
             WeatherSheet = new WeatherCatalog(data, log);
             WorldLocks = new WorldLocks(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing, id => WeatherSheet.Find(id) != null);
             WorldSections = new WorldSectionEdits(WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing);
+            Darken = new DarkenSurroundings(WorldSections);
             // The SSAO function is found by the hooks' scan, after the state the baseline reads was made.
             WorldState.SsaoFunction = WorldHooks.SsaoAddress;
             WorldWaterHousing = new WorldWaterHousing(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing,
@@ -356,6 +357,9 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The environment sections' switches and values, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldSectionEdits WorldSections { get; } = null!;
 
+    /// <summary>The lighting setups' Darken surroundings slider, through the Lighting section; its state goes with the section. Framework thread only.</summary>
+    public DarkenSurroundings Darken { get; } = null!;
+
     /// <summary>The water freeze and the house's brightness and SSAO, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldWaterHousing WorldWaterHousing { get; } = null!;
 
@@ -466,6 +470,8 @@ internal sealed class PoseSession : IDisposable
             // A folder with a centre may be empty, so not inside the prune above: the centres of folders gone go.
             if (LightGroups.Count > 0)
                 LightGroups.Prune();
+            // The slider's base goes as soon as its section is put back or edited by anything else.
+            Darken.Step();
             // After the tracker: the aims for this frame's writer, from this tick's actors and camera.
             Gazes.Step();
             Statuses.Step();

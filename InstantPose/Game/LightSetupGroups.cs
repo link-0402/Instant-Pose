@@ -19,9 +19,12 @@ internal sealed record LightSetupGroup(Vector3 Centre, float Yaw, float Size, fl
 /// through <see cref="LightList.Load"/>, then a folder named for the setup with every light moved into it, all or nothing: a light that can't be
 /// made, or a folder that can't be made or filled, deletes the lights already made and the folder, and says why; a light made with a problem (a
 /// texture, a turn off) stays, with the note. The controls act on whichever lights the folder holds when they move (through the folders in
-/// it), on their values as they are now, about the centre (<see cref="LightSetupMath"/>), so a light moved by hand keeps its change. Saving
-/// (<see cref="Capture"/>) takes the folder's lights into the frame of the centre and the front as it stands, positions and ranges divided by the
-/// Size, intensities as they are. No game access: the offline tests compile this file. Framework thread only.
+/// it), on their values as they are now, about the centre (<see cref="LightSetupMath"/>), so a light moved by hand keeps its change. A folder
+/// inside it with a centre of its own has that centre moved, turned or scaled about the outer centre with its lights, its Size by the same ratio
+/// (unheld, so its own saving still divides its lights by what they were scaled by) and its yaw turned by the same change, so it never goes
+/// stale. Saving (<see cref="Capture"/>) takes the folder's lights into the frame of the centre and the front as it stands, positions and ranges
+/// divided by the Size, intensities as they are. A scene load gives a folder its saved centre whole (<see cref="Restore"/>). No game access: the
+/// offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
 {
@@ -37,6 +40,30 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
     public IReadOnlyDictionary<Guid, LightSetupGroup> All => groups;
 
     public LightSetupGroup? Find(Guid folder) => groups.GetValueOrDefault(folder);
+
+    /// <summary>Whether the Scene window picks the folder for the main window to edit: a Lights folder only (lighting-setups-map L3).</summary>
+    public static bool Pickable(SceneTreeFolder folder) => folder.Kind == SceneGroup.Lights;
+
+    /// <summary>
+    /// Why the folder panel's controls (Size, Turn, Strength, Turn to camera, Move to actor, Save) are off, or null when they work: the folder
+    /// is gone, isn't a Lights folder, or has no centre yet.
+    /// </summary>
+    public string? ControlsOff(Guid folder) =>
+        tree.Find(folder) is not { } found ? SceneTree.NoFolder : !Pickable(found) ? NotLights : groups.ContainsKey(folder) ? null : NoCentre;
+
+    /// <summary>
+    /// Gives a Lights folder <paramref name="group"/> whole, its lights left where they are: a scene load's saved centre and controls, placed
+    /// in the world. Why not, or null.
+    /// </summary>
+    public string? Restore(Guid folder, LightSetupGroup group)
+    {
+        if (tree.Find(folder) is not { } found)
+            return SceneTree.NoFolder;
+        if (!Pickable(found))
+            return NotLights;
+        groups[folder] = group;
+        return null;
+    }
 
     /// <summary>The ids of the lights the folder holds now, through the folders in it.</summary>
     public IReadOnlyList<int> Lights(Guid folder) => [.. tree.ItemsIn(folder).Where(item => item.Kind == SceneItemKind.Light).Select(item => item.Id)];
@@ -104,6 +131,7 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         size = LightSetupMath.ClampSize(size);
         var ratio = size / group.Size;
         groups[folder] = group with { Size = size };
+        Follow(folder, inner => inner with { Centre = group.Centre + (inner.Centre - group.Centre) * ratio, Size = inner.Size * ratio });
         return Apply(folder, values => LightSetupMath.Scale(values, group.Centre, ratio));
     }
 
@@ -115,6 +143,7 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         degrees = LightSetupMath.ClampTurn(degrees);
         var change = LightSetupMath.Radians(degrees - group.Turn);
         groups[folder] = group with { Turn = degrees };
+        Follow(folder, inner => Turned(inner, group.Centre, change));
         return Apply(folder, values => LightSetupMath.Rotate(values, group.Centre, change));
     }
 
@@ -136,6 +165,7 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
             return why;
         var change = CameraMaths.Wrap(yaw - group.Yaw);
         groups[folder] = group with { Yaw = CameraMaths.Wrap(yaw) };
+        Follow(folder, inner => Turned(inner, group.Centre, change));
         return Apply(folder, values => LightSetupMath.Rotate(values, group.Centre, change));
     }
 
@@ -146,6 +176,7 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
             return why;
         var by = centre - group.Centre;
         groups[folder] = group with { Centre = centre, Subject = subject };
+        Follow(folder, inner => inner with { Centre = inner.Centre + by });
         return Apply(folder, values => values with { Position = values.Position + by });
     }
 
@@ -199,6 +230,37 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         group = found;
         return null;
     }
+
+    /// <summary>
+    /// Changes the centre of every folder inside <paramref name="folder"/> (at any depth) that has one, as the outer control moves its lights.
+    /// </summary>
+    private void Follow(Guid folder, Func<LightSetupGroup, LightSetupGroup> change)
+    {
+        var below = new List<Guid>();
+        Inner(folder, below, 0);
+        foreach (var inner in below)
+            if (groups.GetValueOrDefault(inner) is { } group)
+                groups[inner] = change(group);
+    }
+
+    /// <summary>The folders inside <paramref name="folder"/>, through the folders in it, into <paramref name="below"/>.</summary>
+    private void Inner(Guid folder, List<Guid> below, int depth)
+    {
+        if (depth > tree.Count || tree.Find(folder) is not { } found)
+            return;
+        foreach (var child in found.Children.Where(child => child.IsFolder))
+        {
+            below.Add(child.Folder);
+            Inner(child.Folder, below, depth + 1);
+        }
+    }
+
+    /// <summary>An inner centre turned with its lights by <paramref name="radians"/> about the outer centre's vertical axis: its place and its yaw.</summary>
+    private static LightSetupGroup Turned(LightSetupGroup inner, Vector3 centre, float radians) => inner with
+    {
+        Centre = centre + Vector3.Transform(inner.Centre - centre, ScenePlacement.Turn(radians)),
+        Yaw = CameraMaths.Wrap(inner.Yaw + radians),
+    };
 
     /// <summary>
     /// Writes <paramref name="change"/> of each light the folder holds now, read as it is: its position, turn, intensity and (but a world

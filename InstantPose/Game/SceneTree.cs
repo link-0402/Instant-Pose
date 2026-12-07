@@ -316,9 +316,10 @@ internal sealed class SceneTree
     /// was in (your GPose character has one place); a child the load didn't make is left out, and a folder that held parts in the scene but holds
     /// nothing now, below it either, isn't made. A piece goes in its parent's piece of the same group, else to the top level. A folder's hide
     /// carries down to what it holds. How many of the scene's folders were made (a split one counts once), and the items whose folder hide that
-    /// switched.
+    /// switched; <paramref name="ids"/>, when given, gets each folder made by its scene id and group (a lighting setup centre goes on its Lights piece).
     /// </summary>
-    public (int Made, SceneTreeChange Change) Restore(IReadOnlyList<SceneFolder> scene, IReadOnlyDictionary<Guid, SceneItem> items)
+    public (int Made, SceneTreeChange Change) Restore(IReadOnlyList<SceneFolder> scene, IReadOnlyDictionary<Guid, SceneItem> items,
+        IDictionary<(Guid Source, SceneGroup Group), Guid>? ids = null)
     {
         var byId = new Dictionary<Guid, SceneFolder>();
         foreach (var folder in scene)
@@ -377,8 +378,12 @@ internal sealed class SceneTree
 
         var moved = items.Values.Distinct().ToList();
         var was = Before(moved);
-        foreach (var folder in made.Values)
+        foreach (var (key, folder) in made)
+        {
             folders[folder.Id] = folder;
+            if (ids != null)
+                ids[key] = folder.Id;
+        }
         foreach (var source in byId.Values)
         {
             foreach (var group in Enum.GetValues<SceneGroup>())

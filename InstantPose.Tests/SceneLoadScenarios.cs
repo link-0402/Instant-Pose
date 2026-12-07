@@ -37,6 +37,7 @@ internal static class SceneLoadScenarios
         Scenarios.Run(NeverBelow201);
         Scenarios.Run(PureRules);
         Scenarios.Run(FolderRemap);
+        Scenarios.Run(LightSetupsRestored);
     }
 
     private const uint SavedIn = 132, Elsewhere = 133;
@@ -698,6 +699,61 @@ internal static class SceneLoadScenarios
             "report: the file's own left-out list comes first, and the scene's empty folder is made again, last" + folders.Log);
     }
 
+    static void LightSetupsRestored()
+    {
+        // "Lamps" holds the light, with a centre set on "Actor 2"; "Plain" is a Lights folder without one.
+        var baseScene = Scene();
+        var lamps = new Guid("b2222222-0000-0000-0000-000000000001");
+        var plain = new Guid("b2222222-0000-0000-0000-000000000002");
+        var setup = new SceneLightSetup(new Vector3(0.5f, 1.6f, 1), 0.3f, 1.5f, 20, 2, OneScene);
+        var scene = baseScene with
+        {
+            Folders =
+            [
+                new SceneFolder(lamps, "Lamps", null, false, [baseScene.Lights[0].Id], SceneGroup.Lights, setup),
+                new SceneFolder(plain, "Plain", null, false, [], SceneGroup.Lights),
+            ],
+        };
+        foreach (var (where, options, frame) in new[]
+                 {
+                     ("here", SceneLoadOptions.Default, Here()),
+                     ("where saved", SceneLoadOptions.Default with { WhereSaved = true }, ScenePlacement.OutOf(SavedOrigin)),
+                 })
+        {
+            var rig = new Rig();
+            rig.Start(scene, options);
+            rig.Run();
+            var made = rig.Game.Tree.Folders.Single(folder => folder.Name == "Lamps");
+            Assertions.Check(rig.Game.Setups.Count == 1 && rig.Game.Setups.TryGetValue(made.Id, out var group) && Near(group.Centre, frame.Point(setup.Centre)) &&
+                             MathF.Abs(CameraMaths.Wrap(group.Yaw - frame.Facing(setup.Yaw))) < 1e-4f && group is { Size: 1.5f, Turn: 20, Strength: 2 } &&
+                             group.Subject == rig.Loader.Actors[1],
+                $"setups {where}: the made Lights folder gets its centre placed as its lights are, its yaw turned with them, the controls kept, set on the spawn loaded for its actor" + rig.Log);
+            Assertions.Check(!Has(rig.Loader.Report.LeftOut, "lighting setup"), $"setups {where}: nothing listed" + rig.Log);
+        }
+
+        // Lights alone: no spawn is made, so the centre is set on no one, listed.
+        var lightsOnly = new Rig();
+        lightsOnly.Start(scene, new SceneLoadOptions(SceneParts.Lights));
+        lightsOnly.Run();
+        Assertions.Check(lightsOnly.Game.Setups.Values.SingleOrDefault() is { Subject: null } && Has(lightsOnly.Loader.Report.LeftOut, "Folder 'Lamps': its lighting setup was set on an actor that wasn't loaded"),
+            "setups: an actor left out of the load drops the setup's actor with a note, the centre kept" + lightsOnly.Log);
+
+        // Props alone: the Lights folder isn't made, so nothing is said about its setup's actor.
+        var propsOnly = new Rig();
+        propsOnly.Start(scene, new SceneLoadOptions(SceneParts.Props));
+        propsOnly.Run();
+        Assertions.Check(propsOnly.Game.Tree.Folders.All(folder => folder.Name != "Lamps") && propsOnly.Game.Setups.Count == 0 &&
+                         !Has(propsOnly.Loader.Report.LeftOut, "lighting setup"),
+            "setups: a load without lights makes no Lights folder with lights, and lists nothing about its setup" + propsOnly.Log);
+
+        // Set on You, who is always there: kept with lights alone.
+        var onYou = new Rig();
+        onYou.Start(scene with { Folders = [scene.Folders[0] with { Setup = setup with { Subject = YouScene } }, scene.Folders[1]] }, new SceneLoadOptions(SceneParts.Lights));
+        onYou.Run();
+        Assertions.Check(onYou.Game.Setups.Values.SingleOrDefault() is { Subject: { } you } && you == YouId && !Has(onYou.Loader.Report.LeftOut, "lighting setup"),
+            "setups: one set on You keeps you" + onYou.Log);
+    }
+
     static void FolderRemap()
     {
         // "Group" (hidden) holds You, the spawn "Bard", the prop and an inner folder with the light and a camera; "Others" holds only "Actor 2".
@@ -1242,12 +1298,20 @@ internal static class SceneLoadScenarios
         public IReadOnlyDictionary<Guid, SceneItem> FolderItems = new Dictionary<Guid, SceneItem>();
         public SceneTreeChange? FolderChange;
 
-        public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items)
+        /// <summary>The lighting setup centres the load placed, by the live Lights folder made for each (as SceneLoading gives them to the groups).</summary>
+        public readonly Dictionary<Guid, LightSetupGroup> Setups = [];
+
+        public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items,
+            IReadOnlyDictionary<Guid, LightSetupGroup> setups)
         {
-            var (made, change) = Tree.Restore(folders, items);
+            var ids = new Dictionary<(Guid Source, SceneGroup Group), Guid>();
+            var (made, change) = Tree.Restore(folders, items, ids);
             calls.Add($"folders {made}");
             FolderItems = new Dictionary<Guid, SceneItem>(items);
             FolderChange = change;
+            foreach (var (folder, group) in setups)
+                if (ids.TryGetValue((folder, SceneGroup.Lights), out var id))
+                    Setups[id] = group;
             return (made, []);
         }
     }

@@ -172,9 +172,12 @@ internal interface ISceneLoadGame
 
     /// <summary>
     /// The scene's folders made again in the Scene window (<see cref="SceneTree.Restore"/>), each child the part this load made or posed for its
-    /// scene id in <paramref name="items"/>, and what a hidden folder holds hidden. How many folders were made, and what didn't go on.
+    /// scene id in <paramref name="items"/>, and what a hidden folder holds hidden; then each Lights folder made gets its lighting setup centre
+    /// from <paramref name="setups"/> (by the scene folder's id, placed in the world; <see cref="LightSetupGroups.Restore"/>). How many folders
+    /// were made, and what didn't go on.
     /// </summary>
-    (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items);
+    (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items,
+        IReadOnlyDictionary<Guid, LightSetupGroup> setups);
 }
 
 /// <summary>Where a spawn's MCDF stands before a load (p9-map row 171): beside the scene file with its saved size, not there, there with another size, or the user's choice.</summary>
@@ -273,6 +276,16 @@ internal static class SceneLoads
     /// <summary>The live actor a camera orbits, by the scene actor's id; null when it orbits none or that actor wasn't loaded.</summary>
     public static ActorId? Orbit(Guid? orbit, IReadOnlyDictionary<Guid, ActorId> live) => orbit is { } id && live.TryGetValue(id, out var actor) ? actor : null;
 
+    /// <summary>
+    /// A folder's saved lighting setup centre placed in the world by <paramref name="frame"/> as its lights are (<see cref="SceneFrame.Setup"/>),
+    /// set on the actor loaded for its scene actor id; on none when that actor wasn't loaded.
+    /// </summary>
+    public static LightSetupGroup Setup(SceneLightSetup setup, SceneFrame frame, IReadOnlyDictionary<Guid, ActorId> live)
+    {
+        var placed = frame.Setup(setup);
+        return new LightSetupGroup(placed.Centre, placed.Yaw, placed.Size, placed.Turn, placed.Strength, Orbit(setup.Subject, live));
+    }
+
     /// <summary>Whether the saved name is the "Actor N" a file holds for an actor without a rename (<see cref="SceneNames.Fallback"/>): no rename to give back.</summary>
     public static bool Fallback(string name) =>
         name.StartsWith("Actor ", StringComparison.Ordinal) && int.TryParse(name.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out _);
@@ -298,7 +311,8 @@ internal static class SceneLoads
 /// <item>Placing: props and lights (one attached to a bone attached again, P9.5, on the actor loaded for its scene actor id), cameras (an
 /// orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the environment.</item>
 /// <item>Done: the scene's folders made again in the Scene window with new ids, holding the parts this load made or posed (P8.4): placed last,
-/// as the parts must be there to go in them (the map's order put them third).</item>
+/// as the parts must be there to go in them (the map's order put them third); then each Lights folder's lighting setup centre (L5), placed in
+/// the frame as its lights are, set on the actor loaded for it (listed when that actor wasn't loaded).</item>
 /// </list>
 /// Safety: nothing below object 201 is named; your character (201) gets its pose, model transform and, if ticked, its look, never a plugin
 /// call or a placement; plugin calls go only to the spawns this load made, Penumbra only through their own assignments. A cancel leaves what is
@@ -894,11 +908,21 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         var loading = scene!;
         if (loading.Folders.Count == 0)
             return;
+        var setups = new Dictionary<Guid, LightSetupGroup>();
+        foreach (var folder in loading.Folders)
+        {
+            if (folder.Setup is not { } setup)
+                continue;
+            var group = setups[folder.Id] = SceneLoads.Setup(setup, frame, live);
+            // A Lights folder holds only lights: without them in the load it isn't made, so its actor isn't worth a note.
+            if (setup.Subject != null && group.Subject == null && options.Takes(SceneParts.Lights))
+                left.Add($"Folder '{folder.Name}': its lighting setup was set on an actor that wasn't loaded. Use Set centre to choose another.");
+        }
         int made;
         IReadOnlyList<string> problems;
         try
         {
-            (made, problems) = game.RestoreFolders(loading.Folders, items);
+            (made, problems) = game.RestoreFolders(loading.Folders, items, setups);
         }
         catch (Exception e)
         {
