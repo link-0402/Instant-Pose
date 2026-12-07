@@ -24,6 +24,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
 
     // The picked prop, the last action's problem, whether the catalog placed a prop in this draw, and why it refused one in this draw.
     private int picked = -1;
+    // The posing window's place gizmo, as of the last draw.
+    private PlaceGizmos? places;
     private string? problem;
     private bool placedNow;
     private string? catalogRefused;
@@ -81,8 +83,10 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     /// the Scene window's Props group. An empty state while no prop is picked, or it is gone.
     /// </summary>
     /// <param name="editor">The posed actor's editor, whose actor and primary bone a prop attaches to (<see cref="BoneLinkRow"/>).</param>
-    public void Draw(PoseSession session, PoseEditor? editor = null)
+    /// <param name="places">The place gizmo, whose toggle beside Move to camera shows the prop's on the game screen.</param>
+    public void Draw(PoseSession session, PoseEditor? editor = null, PlaceGizmos? places = null)
     {
+        this.places = places;
         if (!session.GPose.IsGPosing)
         {
             Ui.EmptyState(FontAwesomeIcon.Cube, "Not in GPose", "Enter GPose to place props. They're removed when you leave.");
@@ -157,6 +161,23 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Moves it under the camera at its own height. Rotation and scale stay."))
             problem = session.Props.MoveToCamera(prop.Id);
+        if (places != null)
+        {
+            ImGui.SameLine();
+            var id = prop.Id;
+            places.Toggle($"prop:{id}", () => new PlaceTarget
+            {
+                Id = $"prop:{id}",
+                Turns = true,
+                Read = () => session.Props.Views.FirstOrDefault(view => view.Id == id) is { } now ? (now.Transform.Position, now.Transform.Rotation) : null,
+                Write = (position, rotation) => session.Props.Views.FirstOrDefault(view => view.Id == id) is { } now
+                    ? session.Props.SetTransform(id, now.Transform with { Position = position, Rotation = rotation })
+                    : "The prop is gone.",
+                Live = () => picked == id && session.Props.Views.Any(view => view.Id == id),
+            }, turns: true);
+            if (places.Shows($"prop:{id}") && places.Problem is { } placeProblem)
+                problem = placeProblem;
+        }
 
         ImGui.Spacing();
         if (BoneLinkRow.Draw(session, editor, BoneLinkTarget.Prop(prop.Id)) is { } linkProblem)

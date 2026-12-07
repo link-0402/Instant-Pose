@@ -161,7 +161,19 @@ internal sealed class PosingWindow : ToolWindow
     }
 
     /// <summary>What the body shows: the kind of part picked in the Scene window (U2). The actor's pose by default.</summary>
-    public ScenePick Pick { get; set; } = ScenePick.Actor;
+    public ScenePick Pick
+    {
+        get => pick;
+        set
+        {
+            // A place gizmo belongs to the editor shown: another pick hides it.
+            if (value != pick)
+                Places.Clear();
+            pick = value;
+        }
+    }
+
+    private ScenePick pick = ScenePick.Actor;
 
     /// <summary>The Scene window, once the posing core has started.</summary>
     public SceneWindow? SceneWindow { get; set; }
@@ -269,6 +281,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The lights' editor, whose pick the overlay's lights follow and set.</summary>
     public LightPanel Lights => lights;
 
+    /// <summary>The place gizmo every editor's fields share: which field's place the overlay shows to move (and turn) on the game screen.</summary>
+    public PlaceGizmos Places { get; } = new();
+
     /// <summary>Whether the left pane shows the bone map rather than the bone list.</summary>
     public bool MapView { get => page == 0; set => page = value ? 0 : 1; }
 
@@ -307,8 +322,8 @@ internal sealed class PosingWindow : ToolWindow
         // A field let go with none taken since (a Tab takes the next box, this frame or the next) ends its gesture, whatever drew.
         if (fieldRelease.Ends(ImGui.GetFrameCount()))
             Editor?.FieldEnd();
-        // A model change whose field stopped drawing while taken (the Actor header folded, another pick) ends too.
-        if (!actorFieldTaken && Editor?.ModelEditing == true)
+        // A model change whose field stopped drawing while taken (the Actor header folded, another pick) ends too; the place gizmo's drag ends its own.
+        if (!actorFieldTaken && !Places.Dragging && Editor?.ModelEditing == true)
             Editor.ModelEnd();
         actorFieldTaken = false;
         expressions.EndUntaken(Editor);
@@ -362,7 +377,7 @@ internal sealed class PosingWindow : ToolWindow
             switch (Pick)
             {
                 case ScenePick.Prop:
-                    Props?.Draw(session, editor);
+                    Props?.Draw(session, editor, Places);
                     break;
                 case ScenePick.Light:
                     lights.Draw(session, Roster, editor);
@@ -371,7 +386,7 @@ internal sealed class PosingWindow : ToolWindow
                     lights.DrawWorldLights(session);
                     break;
                 case ScenePick.Camera:
-                    camera.Draw(session, FreeKeys, editor.HotkeyTable, Roster, Cutscene, dialogs, editor);
+                    camera.Draw(session, FreeKeys, editor.HotkeyTable, Roster, Cutscene, dialogs, editor, Places);
                     break;
                 case ScenePick.World:
                     world.Draw(session);
@@ -1505,7 +1520,8 @@ internal sealed class PosingWindow : ToolWindow
     {
         if (!ImGui.CollapsingHeader("Actor transform##actor-section"))
             return;
-        if (!editor.ModelEditing)
+        // The fields follow the place gizmo's drag too.
+        if (!editor.ModelEditing || Places.Dragging)
         {
             if (editor.ModelNow() is not { } now)
             {
@@ -1525,8 +1541,34 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.IconButton("actor-reset", FontAwesomeIcon.UndoAlt, "Reset to where the game placed the actor.", editor.CanChange && editor.ModelSet))
             editor.ModelReset();
         ImGui.SameLine();
+        Places.Toggle($"actor:{editor.ActorIndex}", () => ActorPlace(editor), turns: true, editor.CanChange);
+        ImGui.SameLine();
         Ui.Hint(editor.ModelSet ? "Moved" : "Not moved");
+        if (Places.Shows($"actor:{editor.ActorIndex}") && Places.Problem is { } placeProblem)
+            Ui.HintWrapped(placeProblem);
         ImGui.Separator();
+    }
+
+    /// <summary>
+    /// The actor's place for the place gizmo: its model transform in the world, moved and turned through the same change its fields make (one
+    /// undo step a drag), its scale kept. It goes when another actor is picked or the actor's pose stops showing.
+    /// </summary>
+    private PlaceTarget ActorPlace(PoseEditor editor)
+    {
+        var index = editor.ActorIndex;
+        var address = editor.Actor?.Address ?? 0;
+        return new PlaceTarget
+        {
+            Id = $"actor:{index}",
+            Turns = true,
+            Read = () => editor.ModelNow() is { } now ? (now.Position, now.Rotation) : null,
+            Begin = editor.ModelBegin,
+            Write = (position, rotation) => editor.ModelNow() is { } now && editor.ModelChange(now with { Position = position, Rotation = rotation })
+                ? null
+                : "The actor can't move right now.",
+            End = editor.ModelEnd,
+            Live = () => Pick == ScenePick.Actor && editor.ActorIndex == index && editor.Actor?.Address == address,
+        };
     }
 
     /// <summary>One actor field's frame: a box let go ends its change (one undo step per box), a box held begins one, even the frame a Tab moves on.</summary>
@@ -1612,6 +1654,10 @@ internal sealed class PosingWindow : ToolWindow
                     else
                         gazeProblem = "Can't read the actor's eyes right now.";
                 }
+                ImGui.SameLine();
+                Places.Toggle($"gaze:{id.ObjectIndex}", () => GazePlace(editor, gazes, id), turns: false);
+                if (Places.Shows($"gaze:{id.ObjectIndex}") && Places.Problem is { } placeProblem)
+                    gazeProblem = placeProblem;
                 break;
             }
             case GazeMode.Actor:
@@ -1696,6 +1742,16 @@ internal sealed class PosingWindow : ToolWindow
     }
 
     private void SetGaze(ActorGazes gazes, ActorId id, ActorGaze gaze) => gazeProblem = gazes.Set(id, gaze);
+
+    /// <summary>The gaze's spot for the place gizmo: moved as the field moves it. It goes when the gaze leaves Position or another actor is picked.</summary>
+    private PlaceTarget GazePlace(PoseEditor editor, ActorGazes gazes, ActorId id) => new()
+    {
+        Id = $"gaze:{id.ObjectIndex}",
+        Read = () => gazes.Get(id) is { Mode: GazeMode.Position } gaze ? (gaze.Position, Quaternion.Identity) : null,
+        Write = (position, _) => gazes.Get(id) is { } gaze ? gazes.Set(id, gaze with { Position = position }) : "The gaze is off.",
+        Live = () => Pick == ScenePick.Actor && editor.Actor is { } actor && actor.ObjectIndex == id.ObjectIndex && actor.Address == id.Address &&
+                     gazes.Get(id)?.Mode == GazeMode.Position,
+    };
 
     // ---- Status effects ----
 

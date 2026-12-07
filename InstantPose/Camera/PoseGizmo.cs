@@ -27,7 +27,14 @@ internal static class PoseGizmo
         return float.IsFinite(model.X) && float.IsFinite(model.Y) && float.IsFinite(model.Z) ? model : null;
     }
 
-    /// <summary>A bone's gizmo in model space: turned and placed like the bone, unscaled.</summary>
+    /// <summary>A point given in a frame at <paramref name="origin"/> turned <paramref name="turn"/> (a base actor's axes), in the world.</summary>
+    public static Vector3 FromFrame(Vector3 origin, Quaternion turn, Vector3 local) => origin + Vector3.Transform(local, Quaternion.Normalize(turn));
+
+    /// <summary>A point of the world in the frame at <paramref name="origin"/> turned <paramref name="turn"/>: <see cref="FromFrame"/> undone.</summary>
+    public static Vector3 ToFrame(Vector3 origin, Quaternion turn, Vector3 world) =>
+        Vector3.Transform(world - origin, Quaternion.Inverse(Quaternion.Normalize(turn)));
+
+    /// <summary>A bone's gizmo in model space (or a place's in the world): turned and placed like it, unscaled.</summary>
     public static Matrix4x4 Bone(Vector3 position, Quaternion rotation) =>
         Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
 

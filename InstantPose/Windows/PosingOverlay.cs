@@ -83,7 +83,8 @@ internal sealed partial class PosingOverlay : Window
         // A drag the overlay no longer draws ends here, even while the posing window doesn't draw.
         CheckGizmo();
         CheckLightGizmo();
-        return Wanted || LightsWanted;
+        CheckPlaceGizmo();
+        return Wanted || LightsWanted || PlacesWanted;
     }
 
     public override void PreDraw()
@@ -92,7 +93,7 @@ internal sealed partial class PosingOverlay : Window
         ImGui.SetNextWindowPos(viewport.Pos);
         ImGui.SetNextWindowSize(viewport.Size);
         // While a gizmo (a bone's or a light's) is dragged the window takes the mouse, so the game's camera stays put.
-        Flags = editor.Drag == DragSource.Mouse || LightDragging ? Still & ~ImGuiWindowFlags.NoInputs : Still;
+        Flags = editor.Drag == DragSource.Mouse || LightDragging || placeDrag != null ? Still & ~ImGuiWindowFlags.NoInputs : Still;
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
     }
@@ -111,12 +112,22 @@ internal sealed partial class PosingOverlay : Window
         MarkersDrawn = 0;
         LightHovered = null;
         editor.Refresh();
+        PlaceMatrix = null;
         if (LightsWanted)
         {
             // A light picked: only the lights draw, so the bone gizmo and the dots never share the screen or a click with them.
             EndMouseDrag();
+            EndPlaceDrag();
             gizmoOver = false;
             DrawLights();
+            return;
+        }
+        if (PlacesWanted)
+        {
+            // A field's place shown: only its gizmo draws, for the same reason.
+            EndMouseDrag();
+            gizmoOver = false;
+            DrawPlace();
             return;
         }
         if (editor.Actor == null || editor.Live() is not { } live || GameCamera.Read() is not { } camera)

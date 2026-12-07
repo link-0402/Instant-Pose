@@ -1,4 +1,5 @@
 using System.Numerics;
+using InstantPose.Camera;
 using InstantPose.Posing;
 using InstantPose.Tests.Support;
 using InstantPose.Windows;
@@ -13,6 +14,7 @@ internal static class ExtrasScenarios
         Scenarios.Run(HotkeyModifiersMatchExactly);
         Scenarios.Run(HotkeyConflictsFound);
         Scenarios.Run(RetiredGizmoKeysLeaveTheList);
+        Scenarios.Run(PlaceInAFrame);
         Scenarios.Run(DotOffsetMovesDotAndGizmo);
         Scenarios.Run(DotOffsetDragSubtracts);
         Scenarios.Run(ModelTransformKeepsFirstOriginal);
@@ -135,6 +137,17 @@ internal static class ExtrasScenarios
         Assertions.Check(Hotkeys.Keys(Hotkeys.Defaults).Length == Hotkeys.Keys(Hotkeys.Defaults).Distinct().Count() &&
                          Hotkeys.Keys(Hotkeys.Defaults).Contains(Hotkeys.Z), "every bound key is polled once");
         Assertions.Check(Hotkeys.Describe(new HotkeyBinding(Hotkeys.Z, true, true), key => ((char)key).ToString()) == "Ctrl+Shift+Z", "a binding reads Ctrl+Shift+Z");
+    }
+
+    static void PlaceInAFrame()
+    {
+        // A base actor at (10, 0, 5) facing +X (turned 90 degrees about Y): an offset 1 m along its Z lands 1 m along the world's X.
+        var origin = new Vector3(10, 0, 5);
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2);
+        var world = PoseGizmo.FromFrame(origin, turn, new Vector3(0, 0, 1));
+        Assertions.Check(Vector3.Distance(world, new Vector3(11, 0, 5)) < 1e-5f, "an offset along the base's axes lands turned with it");
+        var back = PoseGizmo.ToFrame(origin, turn, world + new Vector3(0, 2, 0));
+        Assertions.Check(Vector3.Distance(back, new Vector3(0, 2, 1)) < 1e-5f, "a dragged point comes back as the offset in the base's axes");
     }
 
     static void RetiredGizmoKeysLeaveTheList()

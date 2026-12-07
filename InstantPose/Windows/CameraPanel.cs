@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
+using InstantPose.Camera;
 using InstantPose.Game;
 using InstantPose.Posing;
 using LinkUi;
@@ -35,6 +36,8 @@ internal sealed class CameraPanel
     private const string DeletePopup = "camera-preset-delete";
 
     private string? problem;
+    // The posing window's place gizmo, as of the last draw (the cutscene's offset shows on it).
+    private PlaceGizmos? places;
     // The presets: the name typed for Save, the one being renamed and its new name, the one asked about before a delete, the last load's note.
     private string presetName = string.Empty;
     private string? presetRenaming;
@@ -44,8 +47,9 @@ internal sealed class CameraPanel
     private CameraPresetActions? presets;
 
     public void Draw(PoseSession session, FreeCameraKeys? freeKeys, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster,
-        CutsceneKeys? cutscene, FileDialogManager dialogs, PoseEditor? editor = null)
+        CutsceneKeys? cutscene, FileDialogManager dialogs, PoseEditor? editor = null, PlaceGizmos? places = null)
     {
+        this.places = places;
         // A gesture (a drag, a click) is one undo step: it ends on the first frame no widget is held.
         if (!ImGui.IsAnyItemActive())
             session.Cameras.Commit();
@@ -450,6 +454,25 @@ internal sealed class CameraPanel
         ImGui.SetNextItemWidth(-1);
         if (ImGui.DragFloat3("##cutscene-offset", ref offset, .01f, 0, 0, "%.3f m"))
             problem = player.SetSettings(settings with { Offset = offset });
+        if (places != null)
+        {
+            // The offset as a point by the base actor: the file's origin, before its own positions.
+            places.Toggle("cutscene-offset", () => new PlaceTarget
+            {
+                Id = "cutscene-offset",
+                Read = () => cutscene.Base().Base is { } origin
+                    ? (PoseGizmo.FromFrame(origin.Position, origin.Rotation, player.Settings.Offset), Quaternion.Identity)
+                    : null,
+                Write = (position, _) => cutscene.Base().Base is { } origin
+                    ? player.SetSettings(player.Settings with { Offset = PoseGizmo.ToFrame(origin.Position, origin.Rotation, position) })
+                    : "The base actor can't be read.",
+                Live = () => player.Path != null,
+            }, turns: false);
+            ImGui.SameLine();
+            Ui.Hint("Offset on the game screen");
+            if (places.Shows("cutscene-offset") && places.Problem is { } placeProblem)
+                problem = placeProblem;
+        }
         var loop = settings.Loop;
         if (ImGui.Checkbox("Loop##cutscene-loop", ref loop))
             problem = player.SetSettings(settings with { Loop = loop });
