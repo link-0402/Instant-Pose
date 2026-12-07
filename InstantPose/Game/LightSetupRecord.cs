@@ -1,0 +1,198 @@
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace InstantPose.Game;
+
+/// <summary>
+/// A lighting setup (lighting-setups-map section 3): a name, a description and one to eight lights in the setup's own frame. Each light is a
+/// <see cref="LightRecord"/> (its name the light's label) placed as if the setup stood at Size 1 with its centre at the origin and its front
+/// along +Z: +Z towards the camera, +Y up, +X the right of the shot as the camera sees it. A light keeps no anchor and no bone link; its texture is
+/// kept.
+/// </summary>
+internal sealed record LightSetupRecord(string Name, string Description, IReadOnlyList<LightRecord> Lights);
+
+/// <summary>
+/// <see cref="LightSetupRecord"/>'s JSON (<c>{ "Version": 1, "Name", "Description", "Lights": [light records] }</c>, each light as
+/// <see cref="LightRecords.Write"/> writes it). A record is refused, with why, for another version, an empty name, a description that isn't text
+/// or is longer than <see cref="MaxDescription"/>, no lights or more than <see cref="MaxLights"/>, a light a light record read refuses, and a
+/// light with an anchor or a bone link. A missing or null description reads as empty. No game access: the offline tests compile this file.
+/// </summary>
+internal static class LightSetupRecords
+{
+    public const int Version = 1;
+    public const int MaxLights = 8;
+    public const int MaxDescription = 256;
+
+    /// <summary>Why the record can't be kept or written, or null: what <see cref="Read"/> refuses.</summary>
+    public static string? Problem(LightSetupRecord record)
+    {
+        if (string.IsNullOrWhiteSpace(record.Name))
+            return "It has no name.";
+        if (record.Description.Length > MaxDescription)
+            return $"Its description is longer than {MaxDescription} characters.";
+        if (record.Lights.Count == 0)
+            return "It has no lights.";
+        if (record.Lights.Count > MaxLights)
+            return $"It has {record.Lights.Count} lights; a lighting setup holds up to {MaxLights}.";
+        for (var i = 0; i < record.Lights.Count; i++)
+        {
+            var light = record.Lights[i];
+            if (light.Anchor != CameraAnchor.None)
+                return $"Light {i + 1} is placed relative to an actor.";
+            if (light.Link != null)
+                return $"Light {i + 1} is attached to a bone.";
+            if (LightRecords.Problem(light) is { } why)
+                return $"Light {i + 1}: {why}";
+        }
+        return null;
+    }
+
+    /// <summary>The record as JSON; the caller checked it (<see cref="Problem"/>).</summary>
+    public static JsonObject Write(LightSetupRecord record) => new()
+    {
+        ["Version"] = Version,
+        ["Name"] = record.Name,
+        ["Description"] = record.Description,
+        ["Lights"] = new JsonArray([.. record.Lights.Select(light => (JsonNode)LightRecords.Write(light))]),
+    };
+
+    /// <summary>The record in <paramref name="node"/>, or null with why it can't be read.</summary>
+    public static LightSetupRecord? Read(JsonNode? node, out string? problem)
+    {
+        try
+        {
+            problem = null;
+            if (node is not JsonObject root)
+                return Refuse("it isn't a JSON object", out problem);
+            var version = CameraRecords.Required(root, "Version").GetValue<int>();
+            if (version != Version)
+                return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
+            var name = CameraRecords.Required(root, "Name").GetValue<string>().Trim();
+            var description = root.TryGetPropertyValue("Description", out var text) && text != null ? text.GetValue<string>().Trim() : string.Empty;
+            if (CameraRecords.Required(root, "Lights") is not JsonArray list)
+                return Refuse("its Lights isn't a list", out problem);
+            if (list.Count == 0 || list.Count > MaxLights)
+                return Refuse($"it has {list.Count} lights; a lighting setup holds 1 to {MaxLights}", out problem);
+            var lights = new List<LightRecord>(list.Count);
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (LightRecords.Read(list[i], out var why) is not { } light)
+                    return Refuse($"light {i + 1}: {Detail(why)}", out problem);
+                lights.Add(light);
+            }
+            var record = new LightSetupRecord(name, description, lights);
+            if (Problem(record) is { } refused)
+                return Refuse(refused.TrimEnd('.'), out problem);
+            return record;
+        }
+        catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException or KeyNotFoundException or InvalidDataException or OverflowException or ArgumentException)
+        {
+            return Refuse(e.Message, out problem);
+        }
+    }
+
+    private const string LightPrefix = "The light record can't be read: ";
+
+    /// <summary>A light record's refusal without its own lead-in.</summary>
+    private static string Detail(string? why) =>
+        (why ?? "it can't be read").Replace(LightPrefix, string.Empty, StringComparison.Ordinal).TrimEnd('.');
+
+    private static LightSetupRecord? Refuse(string why, out string? problem)
+    {
+        problem = $"The lighting setup can't be read: {why}.";
+        return null;
+    }
+}
+
+/// <summary>
+/// A lighting setup's frame maths (lighting-setups-map section 3, "Maths"), with no game access: the offline tests compile this file. A frame is
+/// a centre, a yaw (radians, about +Y, 0 facing +Z: the game's, <see cref="ScenePlacement.Turn"/>) and a size. Placing turns a light's frame
+/// position by the yaw, scales it and its range by the size and adds the centre; its turn is pre-multiplied by the yaw. Capturing is the
+/// inverse. The group's controls act on the lights' values as they are now, about the group's centre: Size scales the position about the
+/// centre and the range (a world light has none) and leaves the intensity; Turn turns the position and the turn about the centre's vertical
+/// axis; Strength scales the intensity. The front is the horizontal direction from the centre to the camera; with the camera within
+/// <see cref="Overhead"/> of straight above or below it is the actor's own facing.
+/// </summary>
+internal static class LightSetupMath
+{
+    public const float MinSize = 0.25f;
+    public const float MaxSize = 4f;
+    public const float MinStrength = 0.05f;
+    public const float MaxStrength = 10f;
+    public const float MaxTurn = 180f;
+
+    /// <summary>Horizontal distance, in metres, under which the camera counts as straight above or below the centre.</summary>
+    public const float Overhead = 0.05f;
+
+    public static float ClampSize(float size) => float.IsFinite(size) ? Math.Clamp(size, MinSize, MaxSize) : 1;
+
+    public static float ClampStrength(float strength) => float.IsFinite(strength) ? Math.Clamp(strength, MinStrength, MaxStrength) : 1;
+
+    /// <summary>Turn in degrees, held to -180 to 180.</summary>
+    public static float ClampTurn(float degrees) => float.IsFinite(degrees) ? Math.Clamp(degrees, -MaxTurn, MaxTurn) : 0;
+
+    public static float Radians(float degrees) => degrees * MathF.PI / 180;
+
+    /// <summary>Whether a light of the shape has a range a size scales: all but a world light.</summary>
+    public static bool Ranged(uint shape) => shape != (uint)LightShapeId.WorldLight;
+
+    /// <summary>
+    /// The setup's front at <paramref name="centre"/> with the camera at <paramref name="camera"/>: the yaw of the horizontal direction from the
+    /// centre to the camera; with the camera within <see cref="Overhead"/> of straight above or below (or a value that isn't finite),
+    /// <paramref name="facing"/> (the actor's yaw) and <c>FellBack</c>.
+    /// </summary>
+    public static (float Yaw, bool FellBack) Front(Vector3 centre, Vector3 camera, float facing)
+    {
+        var x = camera.X - centre.X;
+        var z = camera.Z - centre.Z;
+        if (!(x * x + z * z >= Overhead * Overhead) || !float.IsFinite(x) || !float.IsFinite(z))
+            return (CameraMaths.Wrap(float.IsFinite(facing) ? facing : 0), true);
+        return (MathF.Atan2(x, z), false);
+    }
+
+    /// <summary>A light in the setup's frame placed in the world by a frame at <paramref name="centre"/>, <paramref name="yaw"/> and <paramref name="size"/>.</summary>
+    public static LightValues Place(LightValues local, Vector3 centre, float yaw, float size)
+    {
+        var turn = ScenePlacement.Turn(yaw);
+        return local with
+        {
+            Position = centre + Vector3.Transform(local.Position * size, turn),
+            Rotation = Quaternion.Normalize(turn * local.Rotation),
+            Range = Ranged(local.LightShape) ? local.Range * size : local.Range,
+        };
+    }
+
+    /// <summary>A light in the world taken into the frame at <paramref name="centre"/>, <paramref name="yaw"/> and <paramref name="size"/>: <see cref="Place"/>'s inverse.</summary>
+    public static LightValues Capture(LightValues world, Vector3 centre, float yaw, float size)
+    {
+        var back = ScenePlacement.Turn(-yaw);
+        return world with
+        {
+            Position = Vector3.Transform(world.Position - centre, back) / size,
+            Rotation = Quaternion.Normalize(back * world.Rotation),
+            Range = Ranged(world.LightShape) ? world.Range / size : world.Range,
+        };
+    }
+
+    /// <summary>Size by <paramref name="ratio"/>: the position scaled about the centre and the range with it; the intensity untouched.</summary>
+    public static LightValues Scale(LightValues now, Vector3 centre, float ratio) => now with
+    {
+        Position = centre + (now.Position - centre) * ratio,
+        Range = Ranged(now.LightShape) ? now.Range * ratio : now.Range,
+    };
+
+    /// <summary>Turn by <paramref name="radians"/> about the centre's vertical axis: the position and the turn.</summary>
+    public static LightValues Rotate(LightValues now, Vector3 centre, float radians)
+    {
+        var turn = ScenePlacement.Turn(radians);
+        return now with
+        {
+            Position = centre + Vector3.Transform(now.Position - centre, turn),
+            Rotation = Quaternion.Normalize(turn * now.Rotation),
+        };
+    }
+
+    /// <summary>Strength by <paramref name="ratio"/>: the intensity.</summary>
+    public static LightValues Brighten(LightValues now, float ratio) => now with { Intensity = now.Intensity * ratio };
+}

@@ -108,6 +108,9 @@ internal sealed class PoseSession : IDisposable
             };
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightPresets = new LightPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            LightSetups = new LightSetupStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            BuiltInLightSetups = LoadLightSetups(log);
+            LightGroups = new LightSetupGroups(Lights, Tree);
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
             WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), () => GPose.IsGPosing, message => log.Warning(message));
             WorldHooks = new WorldHooks(hooks, WorldBaseline, log);
@@ -298,6 +301,18 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The light presets, kept in their own file. Framework thread only.</summary>
     public LightPresetStore LightPresets { get; } = null!;
 
+    /// <summary>Your lighting setups, kept in their own file. Framework thread only.</summary>
+    public LightSetupStore LightSetups { get; } = null!;
+
+    /// <summary>The built-in lighting setups, read once from the embedded file (empty when it can't be read).</summary>
+    public LightSetupCatalog BuiltInLightSetups { get; } = null!;
+
+    /// <summary>The Lights folders with a centre (placed lighting setups), for this GPose session: dropped with their folder. Framework thread only.</summary>
+    public LightSetupGroups LightGroups { get; } = null!;
+
+    /// <summary>A body bone read live in the world, as the bone links read it (a lighting setup's centre is the head); null before the constructor made it.</summary>
+    public IBoneLinkGame? Bones => boneLinkGame;
+
     /// <summary>The lights and props attached to an actor's bone, moved after each frame's bone writes. Framework thread only.</summary>
     public BoneLinkList BoneLinks { get; } = null!;
 
@@ -444,6 +459,9 @@ internal sealed class PoseSession : IDisposable
             Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
             if (Tree.Placed > 0)
                 Tree.Prune(InScene);
+            // A folder with a centre may be empty, so not inside the prune above: the centres of folders gone go.
+            if (LightGroups.Count > 0)
+                LightGroups.Prune();
             // After the tracker: the aims for this frame's writer, from this tick's actors and camera.
             Gazes.Step();
             Statuses.Step();
@@ -507,6 +525,22 @@ internal sealed class PoseSession : IDisposable
         {
             log.Warning(error, "The festival list couldn't be read: no festival is offered.");
             return new FestivalCatalog([]);
+        }
+    }
+
+    private static LightSetupCatalog LoadLightSetups(IPluginLog log)
+    {
+        try
+        {
+            var catalog = LightSetupCatalog.Load();
+            if (catalog.Problem != null)
+                log.Warning(catalog.Problem);
+            return catalog;
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "The built-in lighting setups couldn't be read: none is offered.");
+            return new LightSetupCatalog([], "The built-in lighting setups couldn't be read.");
         }
     }
 
@@ -775,6 +809,8 @@ internal sealed class PoseSession : IDisposable
         Names.Clear();
         Picks.Clear();
         Tree.Clear();
+        // Null when the constructor failed before it.
+        LightGroups?.Clear();
         // The writer turns nothing for a gaze from here on. Null when the constructor failed before it.
         Gazes?.Clear();
         BoneLinks?.Clear();
