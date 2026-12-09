@@ -23,7 +23,7 @@ namespace InstantPose.Windows;
 /// puts the field back to a new light's value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the
 /// camera lights go back as found.
 /// Import world light (P6.6a, Ktisis's copy and hide, <c>Scene/Modules/Lights/LightModule.cs</c> <c>AddFromOverworld</c>, GPL-3.0, here from a
-/// list rather than its overlay markers): the zone's lights as a walk found them, on the button only, nearest the camera first, at most
+/// list rather than its overlay markers): the zone's lights as a walk found them (when the list opens and on Refresh), nearest the camera first, at most
 /// <see cref="LightList.WorldListCap"/>; an import makes "World light N", marked in the list, and hides the original until the copy goes; each
 /// row's eye turns that world light off without a copy, and back on (<see cref="LightList.SetWorldOn"/>).
 /// The overlay (P6.6b, <see cref="PosingOverlay"/>) shows the lights while a light is picked: a click on a light's shape picks it here, a click on a
@@ -121,10 +121,18 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             Ui.EmptyState(FontAwesomeIcon.Lightbulb, "Not in GPose", "Enter GPose to find the zone's lights.");
             return;
         }
+        // Opened (not drawn last frame) or no walk yet this GPose session: walk now, so the list shows without a click.
+        var frame = ImGui.GetFrameCount();
+        if (frame != worldDrawnFrame + 1 || session.Lights.LastWalk == null)
+            problem = session.Lights.WalkWorld().Problem;
+        worldDrawnFrame = frame;
         if (problem != null)
             Ui.Banner("lights-problem", Severity.Warning, problem);
         DrawImport(session.Lights);
     }
+
+    // The frame the world lights' list was last drawn, to walk again when it opens.
+    private int worldDrawnFrame = -2;
 
     /// <summary>A light made here or by the overlay (cloned or imported): picked, or the problem shown.</summary>
     internal void Made((LightView? Light, string? Problem) result)
@@ -226,7 +234,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     {
         // The last walk is the list's: the exit and a zone change drop it, so the list shows only after a walk in this GPose session.
         var walked = lights.LastWalk != null;
-        if (Ui.IconTextButton(FontAwesomeIcon.Sync, walked ? "Refresh##light-walk" : "Find world lights##light-walk", "Search the zone for lights, nearest the camera first."))
+        if (Ui.IconTextButton(FontAwesomeIcon.Sync, "Refresh##light-walk", "Search the zone for lights, nearest the camera first."))
         {
             problem = lights.WalkWorld().Problem;
             walked = lights.LastWalk != null;
