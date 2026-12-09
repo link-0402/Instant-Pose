@@ -56,7 +56,6 @@ internal sealed class PosingWindow : ToolWindow
         "Import only the selected bones. Each keeps its pose relative to an unselected parent.",
     ];
     private static readonly ImportOptions DefaultImport = new();
-    private const string PreviewFirst = "Apply or cancel the preview first.";
     private static readonly string[] GazeModeNames = ["Off", "Camera", "Position", "Actor"];
     private static readonly string[] GazeModeTips = ["No gaze: the game's pose.", "Follow the camera.", "Look at a point in the world.", "Look at another actor."];
 
@@ -283,7 +282,7 @@ internal sealed class PosingWindow : ToolWindow
             Library?.ShowPoses();
     }
 
-    /// <summary>Whether the right pane shows the pose file panel (its Pose file tab). Going back to Gizmo cancels any open preview.</summary>
+    /// <summary>Whether the right pane shows the pose file panel (its Pose file tab). Going back to Gizmo keeps an open preview as one undo step.</summary>
     public bool ImportShown
     {
         get => importShown;
@@ -337,7 +336,7 @@ internal sealed class PosingWindow : ToolWindow
         Editor?.BallEnd();
         // A gizmo drag the window's closing stops drawing ends too, as Instant Edit's EndGizmo ends one.
         Editor?.GizmoEnd();
-        // An import's preview ends with the window, the pose put back.
+        // An import's preview ends with the window, the pose kept as one undo step.
         Import?.Close();
         Editor?.Release();
     }
@@ -2214,7 +2213,7 @@ internal sealed class PosingWindow : ToolWindow
                 if (ok && paths.Count > 0)
                     import.Load(paths[0]);
             }, 1, import.Folder, false);
-        Ui.Tooltip("Open a .pose (Brio, Ktisis or Anamnesis), .cmp or .livepose file. It previews until you apply or cancel.");
+        Ui.Tooltip("Open a .pose (Brio, Ktisis or Anamnesis), .cmp or .livepose file. It shows on the actor at once; Cancel takes it back.");
         ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
         if (Ui.IconButton("import-sources", FontAwesomeIcon.ChevronDown, "Other sources: the clipboard, another actor, the last import, the A-pose and the T-pose.",
                 !import.Loading))
@@ -2416,55 +2415,40 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The Save view: the actor's pose to a .pose file in Brio's shape, with details, or to the clipboard; then the actor's stash, and what
-    /// happened last. While a preview is open, every button but Restore says to apply or cancel it first instead.
+    /// happened last. An open preview is the pose applied: it is saved as it shows, and a stash keeps it first.
     /// </summary>
     private void DrawPoseSave(ImportPreview import)
     {
-        var previewing = import.Previewing || import.Pending;
-        if (!previewing && exportProblem == PreviewFirst)
-            exportProblem = null;
         Ui.SectionHeader("Save the actor's pose");
         if (Ui.PrimaryButton("Save", FontAwesomeIcon.Save))
-        {
-            if (previewing)
-                exportProblem = PreviewFirst;
-            else
-                dialogs.SaveFileDialog("Save pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
-                {
-                    if (ok)
-                        exportProblem = import.Export(file);
-                }, import.Folder, false);
-        }
+            dialogs.SaveFileDialog("Save pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
+            {
+                if (ok)
+                    exportProblem = import.Export(file);
+            }, import.Folder, false);
         Ui.Tooltip("Save the pose as a .pose file.");
         SameLineIfFits(ButtonWidth("With details…"));
         using (Ui.Disabled(Details == null))
             if (ImGui.Button("With details…"))
             {
-                exportProblem = previewing ? PreviewFirst : null;
-                if (!previewing)
-                    Details!.ShowExport();
+                exportProblem = null;
+                Details!.ShowExport();
             }
         Ui.Tooltip("Save with an author, version, tags, description and thumbnail.");
         SameLineIfFits(ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X);
         if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, "Copy the pose to the clipboard."))
         {
-            if (previewing)
-                exportProblem = PreviewFirst;
-            else
-            {
-                if (import.ClipboardText(out var problem) is { } text)
-                    ImGui.SetClipboardText(text);
-                exportProblem = problem;
-            }
+            if (import.ClipboardText(out var problem) is { } text)
+                ImGui.SetClipboardText(text);
+            exportProblem = problem;
         }
 
         ImGui.Spacing();
         Ui.SectionHeader("Stash", "Kept until GPose ends");
         if (ImGui.Button("Stash edits"))
         {
-            exportProblem = previewing ? PreviewFirst : null;
-            if (!previewing)
-                import.StashEdits();
+            exportProblem = null;
+            import.StashEdits();
         }
         Ui.Tooltip("Keep the actor's current edits for later.");
         SameLineIfFits(ButtonWidth("Restore"));

@@ -14,11 +14,16 @@ namespace InstantPose.Windows;
 /// the same options and preview. The preview is a group gesture on every body partial of the actor, and on the partials of the weapons and
 /// props the import takes, left open: an option change sends the targets again (and begins the group again when the slots it takes
 /// changed), Apply ends it as one undo step, Cancel puts the actor back. The file's actor transform, when taken, is set on the actor while
-/// the group is open, so the group's undo step and every cancel hold it too (<see cref="PoseGestures"/>). It is cancelled on every path that could strand it, checked
-/// once a tick in <see cref="Tick"/>: the panel not drawn (window closed, another pick shown, panel shut), another actor or slot picked, GPose
-/// ended, the actor gone, a body partial rebuilt; a weapon or prop drawn, put away or rebuilt begins it again, one no longer copied is left
-/// out (<see cref="SlotsChanged"/>); another tool beginning cancels it in <see cref="PoseGestures.Yield"/>; a new source and the
-/// plugin's unloading cancel it here. The panel also keeps the actor's stash (its edits, given back as one undo step), the importer presets,
+/// the group is open, so the group's undo step and every cancel hold it too (<see cref="PoseGestures"/>). The open preview is the pose
+/// applied (the face bones it writes hold no expression weight, <see cref="SendWeights"/>): exports, autosaves and scene saves take it as it
+/// shows, and when the user moves on it is kept as one undo step (<see cref="Commit"/>), as Apply keeps it: the panel not drawn (window
+/// closed, another pick shown, panel shut), another actor or slot picked, the stash kept or loaded, another tool beginning
+/// (<see cref="PoseGestures.Yield"/>), a body partial rebuilt (a redraw) or no longer copied. A new source on the same actor and slot
+/// replaces it once it opens, beginning from the pose before it, as Reapply does; one that can't be read leaves it open (<see cref="Failed"/>).
+/// It is cancelled where the actor is lost, checked once a tick in <see cref="Tick"/>: GPose ended, the actor gone; and by the import
+/// failing, an undo, a redo and the plugin's unloading. A weapon or prop drawn, put away or rebuilt begins it again, one no longer copied is
+/// left out (<see cref="SlotsChanged"/>).
+/// The panel also keeps the actor's stash (its edits, given back as one undo step), the importer presets,
 /// and exports the actor's final pose, its weapons and props and its transform to a file (with Brio's metadata when given) or to the
 /// clipboard. Framework thread only, but for the
 /// reading of a file or the clipboard, which runs on a task.
@@ -47,8 +52,6 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     // A preview to begin once every partial has a fresh capture, and whether it applies at once (apply on select).
     private bool pending;
     private bool applyPending;
-    // The source being read applies at once when its preview begins (a double click in the library).
-    private bool applyNext;
     // Whether the last send missed a partial, so the next tick sends again.
     private bool dirty;
     private long seen = -1;
@@ -85,6 +88,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     /// <summary>The file picked last, null before the first and for a source that isn't a file.</summary>
     public string? Path { get; private set; }
+
+    // The path of the source shown (Source), back in Path when a new source can't be read.
+    private string? sourcePath;
 
     /// <summary>The pose to import and where it came from, null while reading or after an error.</summary>
     public ImportSource? Source { get; private set; }
@@ -202,8 +208,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     // ---- Sources ----
 
     /// <summary>
-    /// Reads <paramref name="path"/> on a task (a .pose, a .cmp or a .livepose, by its extension), cancelling the preview and any reading under
-    /// way; the preview begins once it is read. With <paramref name="remember"/> its folder is the file dialogs' next start (not for the library's picks).
+    /// Reads <paramref name="path"/> on a task (a .pose, a .cmp or a .livepose, by its extension), keeping the open preview and cancelling any
+    /// reading under way; the preview begins once it is read. With <paramref name="remember"/> its folder is the file dialogs' next start (not for the library's picks).
     /// </summary>
     public void Load(string path, bool remember = true)
     {
@@ -249,7 +255,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         catch (Exception e) when (e is InvalidDataException or ArgumentException)
         {
             Begin(null, null);
-            Error = e.Message;
+            Failed(e.Message);
             return;
         }
         Take(source);
@@ -271,13 +277,21 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     /// <summary>
     /// Imports the actor's last applied source again with the options it ran with (held without saving them), but for its actor transform:
-    /// the actor already stands where it moved it, so the move isn't made again (said in <see cref="LeftOut"/>). False when there is none.
+    /// the actor already stands where it moved it, so the move isn't made again (said in <see cref="LeftOut"/>). An open preview on the actor
+    /// and skeleton shown is the last import: it begins again from the pose before it, with its own options (<see cref="Restart"/>). False
+    /// when there is none.
     /// </summary>
     public bool Reapply()
     {
+        if (Previewing && !MovedOn(true))
+        {
+            Cancel(null);
+            return Restart();
+        }
         if (!session.LastImports.TryGetValue(editor.ActorIndex, out var last))
             return false;
         Begin(last.Source.Label, null);
+        Replace();
         // The options first: the preview queued next reads apply on open from them. Apply on open is the setting's, not the last import's.
         beforeReapply = unsaved;
         unsaved = last.Options with { ModelTransform = false, ApplyOnSelect = config.ImportOptions.ApplyOnSelect };
@@ -291,49 +305,57 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     public void Take(ImportSource source, string? path = null)
     {
         Begin(source.Label, path);
+        Replace();
         Opened(source);
     }
 
     /// <summary>
-    /// The source picked applies at once, as apply on select does (a double click in the library): now when its preview is open, else as it
-    /// begins. False when there is no source being read, waiting or previewed.
+    /// Starts on a new source: cancels any reading under way and another actor's copying, and names it. The open preview (or one waiting to
+    /// begin) stays until the new source opens (<see cref="Replace"/>), so one that can't be read leaves it as it was (<see cref="Failed"/>).
     /// </summary>
-    public bool ApplyWhenOpen()
-    {
-        if (Previewing)
-            return Apply();
-        if (pending)
-            applyPending = true;
-        else if (Loading)
-            applyNext = true;
-        else
-            return false;
-        return true;
-    }
-
-    /// <summary>Cancels the preview, any reading under way and another actor's copying, and starts on a new source.</summary>
     private void Begin(string? label, string? path)
     {
-        Cancel(null);
         loading?.Cancel();
         loading = null;
-        applyNext = false;
         StopCopy();
-        // Options a reapply held go with it.
+        Label = label;
+        Path = path;
+        Error = null;
+        Message = null;
+    }
+
+    /// <summary>
+    /// The new source opens: the open preview makes way, then the source's state starts afresh. A preview on the actor and skeleton shown is
+    /// replaced: cancelled, so the next one begins from the pose before it and browsing pose after pose never stacks them or adds their moves
+    /// up. One the user moved on from (another actor or skeleton picked) is kept (<see cref="Commit"/>) while its source and options are still
+    /// its own. Options a reapply held go with it.
+    /// </summary>
+    private void Replace()
+    {
+        if (Previewing && MovedOn(true))
+            Commit();
+        Cancel(null);
         if (reapplied)
         {
             unsaved = beforeReapply;
             reapplied = false;
         }
-        Label = label;
-        Path = path;
         Source = null;
         Plan = null;
-        Error = null;
         Message = null;
         ModelProblem = null;
         modelLeftOut = false;
         droppedSlots.Clear();
+    }
+
+    /// <summary>The new source couldn't be read or copied: the source shown (and its open preview) stays, with its name and path; <see cref="Error"/> says why.</summary>
+    private void Failed(string error)
+    {
+        Error = error;
+        if (Source == null)
+            return;
+        Label = Source.Label;
+        Path = sourcePath;
     }
 
     /// <summary>Runs <paramref name="read"/> on a task; the preview begins once it has read the source.</summary>
@@ -471,9 +493,20 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             Message = "The preview is still updating. Apply again in a moment.";
             return false;
         }
-        // The face bones an import writes hold no expression weight after, in its step (row 89): its edits replace those the sliders made.
-        if (Plan is { } plan && session.Tracker.Find(previewActor) is { } actor && ExpressionSliders.ImportWrites(plan, actor.Body.Model) is { Count: > 0 } written)
-            session.Gestures.ExpressionsReplaced(previewActor, written.Contains);
+        return Commit();
+    }
+
+    /// <summary>
+    /// Ends the open preview as the pose applied, one undo step on its actor remembered for Reapply: Apply, and the user moving on (another
+    /// actor or slot, the panel gone, another tool, the stash), which keeps what was sent even when the last send missed a partial. False when none is
+    /// open, or GPose ended or the actor is gone: that one is cancelled instead (by whoever called, or the next tick).
+    /// </summary>
+    private bool Commit()
+    {
+        if (!Previewing || !session.GPose.IsGPosing || session.Tracker.Find(previewActor) == null)
+            return false;
+        // The face bones the import writes already hold no expression weight (each send sets them, Send): the step keeps that. Only the
+        // store's edits and the weights are pushed, so a group whose partials went stale (a redraw) ends all the same.
         var changed = session.Gestures.EndGroup();
         Message = changed ? "Pose applied." : "Applied. Nothing changed.";
         if (Source != null)
@@ -501,9 +534,13 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         return was;
     }
 
-    /// <summary>The panel went (window closed): the preview, the reading and another actor's copying are cancelled, the watches come off.</summary>
+    /// <summary>
+    /// The panel went (window closed): the preview is kept (<see cref="Commit"/>), one waiting to begin and another actor's copying are
+    /// dropped, the watches come off.
+    /// </summary>
     public void Close()
     {
+        Commit();
         Cancel(null);
         StopCopy();
         Unwatch();
@@ -540,9 +577,13 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             {
                 loading = null;
                 done.Source.Dispose();
-                Error = done.Error;
                 if (done.Read != null)
+                {
+                    Replace();
                     Opened(done.Read);
+                }
+                else
+                    Failed(done.Error ?? "The source couldn't be read.");
             }
             // With the game's UI hidden (for a screenshot) the panel isn't drawn but hasn't closed: it counts as seen.
             if (uiHidden())
@@ -564,8 +605,21 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                     group = null;
                     Message = "The preview ended.";
                 }
-                else if (Strands(shown) is { } why)
-                    Cancel(why);
+                else if (Strands() is { } end)
+                {
+                    // A partial gone stale is never sent to again: what was sent is kept as it is, or the whole preview cancelled.
+                    if (!end.Keep)
+                        Cancel(end.Why);
+                    else if (Commit())
+                        Message = end.Why;
+                }
+                else if (MovedOn(shown))
+                {
+                    // A send that missed a partial goes once more while the editor still has the preview's actor.
+                    if (dirty)
+                        Send();
+                    Commit();
+                }
                 else if (SlotsChanged())
                     Again();
                 else if (dirty || Options.SelectedBones && !Selected().SequenceEqual(previewSelection))
@@ -594,17 +648,17 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
     }
 
-    /// <summary>Why the open preview must end now, or null while it can stay. The weapons and props are <see cref="SlotsChanged"/>'s.</summary>
-    private string? Strands(bool shown)
+    /// <summary>
+    /// Why the open preview must end now, and whether what was sent is kept, or null while it can stay. GPose ended or the actor gone cancel
+    /// it; a body partial rebuilt (a redraw) or no longer copied keep it as sent, its edits being kept by bone name. The weapons and props are
+    /// <see cref="SlotsChanged"/>'s.
+    /// </summary>
+    private (string Why, bool Keep)? Strands()
     {
-        if (!shown)
-            return "Cancelled: the panel closed.";
         if (!session.GPose.IsGPosing)
-            return "Cancelled: GPose ended.";
-        if (editor.ActorIndex != previewActor || editor.Actor == null)
-            return "Cancelled: another actor was picked.";
-        if (editor.Slot != previewSlot)
-            return "Cancelled: another skeleton was picked.";
+            return ("Cancelled: GPose ended.", false);
+        if (session.Tracker.Find(previewActor) == null)
+            return ("Cancelled: the actor is gone.", false);
         var copied = true;
         foreach (var member in group!.Members)
         {
@@ -612,14 +666,17 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
                 continue;
             var capture = session.Captures.Latest(member.Key);
             if (capture != null && capture.Partial != member.Partial)
-                return "Cancelled: the actor changed.";
+                return ("Pose applied (the actor changed).", true);
             copied &= capture != null;
         }
         uncopied = copied ? 0 : uncopied + 1;
         if (uncopied > UncopiedFrames)
-            return "Cancelled: lost track of the actor's pose.";
+            return ("Pose applied (lost track of the actor's pose).", true);
         return null;
     }
+
+    /// <summary>Whether the user moved on from the open preview, which is then kept: the panel not drawn, another actor or slot picked.</summary>
+    private bool MovedOn(bool shown) => !shown || editor.ActorIndex != previewActor || editor.Actor == null || editor.Slot != previewSlot;
 
     /// <summary>
     /// Whether the open preview must begin again on other weapons and props (a group's partials are fixed when it begins): one drawn or put
@@ -661,12 +718,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     {
         Source = source;
         Label = source.Label;
+        sourcePath = Path;
         droppedSlots.Clear();
         Replan();
         pending = true;
         slotWait = 0;
-        applyPending = Options.ApplyOnSelect || applyNext;
-        applyNext = false;
+        applyPending = Options.ApplyOnSelect;
     }
 
     /// <summary>Another actor's pose being copied: taken as the source once every body partial has a fresh copy, given up after a while or when the panel goes.</summary>
@@ -676,19 +733,21 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (!shown || actor == null || !session.GPose.IsGPosing)
         {
             StopCopy();
-            Error = "Couldn't copy the pose: the actor is gone or the panel closed.";
+            Failed("Couldn't copy the pose: the actor is gone or the panel closed.");
             return;
         }
         if (Bones(actor, out _) is { } bones)
         {
             StopCopy();
-            Opened(new ImportSource(SourceKind.Character, session.ShownName(actor), new PoseFile("Instant", bones) { RaceSexId = RaceSexId(actor.Body.RaceCode) }));
+            var source = new ImportSource(SourceKind.Character, session.ShownName(actor), new PoseFile("Instant", bones) { RaceSexId = RaceSexId(actor.Body.RaceCode) });
+            Replace();
+            Opened(source);
             return;
         }
         if (++copyTicks > CopyFrames)
         {
             StopCopy();
-            Error = "Couldn't copy the actor's pose.";
+            Failed("Couldn't copy the actor's pose.");
         }
     }
 
@@ -756,8 +815,10 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         droppedSlots.UnionWith(late);
         slots.RemoveAll(late.Contains);
         keys.AddRange(slots.SelectMany(slot => Keys(actor, slot)));
-        // A gesture under way (a drag, a change of the actor's transform) finishes first; the preview begins after it.
-        if (session.Gestures.Active != null || editor.ModelEditing || !session.Gestures.BeginGroup(keys, yields: !applyPending))
+        // A gesture under way (a drag, a change of the actor's transform) finishes first; the preview begins after it. Another tool
+        // beginning keeps the preview as the pose applied.
+        if (session.Gestures.Active != null || editor.ModelEditing ||
+            !session.Gestures.BeginGroup(keys, yields: !applyPending, yieldCommit: () => Commit()))
             return;
         group = session.Gestures.Group;
         uncopied = 0;
@@ -801,16 +862,17 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// Sends every partial its target from the source, worked out on the pose it had before the preview: a .livepose's adjustments played
     /// on the newest base pose in place of the edits they replace (<see cref="LivePoses.Target"/>), any other source's pose chosen bone by
     /// bone (<see cref="ImportChoice.Target(ImportPlan, SkeletonSlot, PartialSkeleton, MotionTransform[])"/>), the weapons and props from
-    /// the file's slots. Then the actor's transform (<see cref="SendModel"/>).
+    /// the file's slots. Then the face expression weights (<see cref="SendWeights"/>) and the actor's transform (<see cref="SendModel"/>).
     /// </summary>
     private void Send()
     {
-        // Another actor picked: the group's actor isn't the editor's (the next tick cancels the preview); nothing is sent to either.
+        // Another actor picked: the group's actor isn't the editor's (the next tick keeps the preview as it is); nothing is sent to either.
         if (group == null || Source == null || editor.Actor is not { } actor || actor.ObjectIndex != group.ObjectIndex)
             return;
         previewSelection = Selected();
         Plan = PlanFor(Source, actor, previewSelection);
         var plan = Plan;
+        SendWeights(actor, plan);
         var missed = false;
         foreach (var member in group.Members)
         {
@@ -824,6 +886,18 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         }
         dirty = missed;
         SendModel(actor, plan);
+    }
+
+    /// <summary>
+    /// The face bones the import writes hold no expression weight while it is open (row 89), as its step keeps them: its edits replace those
+    /// the sliders made, so what shows, an export or a scene saved now and the step all agree. The weights start again from the group's start
+    /// each send, so a bone the import no longer writes (an option changed) gets its weight back; a cancel puts back all of them.
+    /// </summary>
+    private void SendWeights(ActorPose actor, ImportPlan plan)
+    {
+        session.Gestures.SetExpressions(actor.ObjectIndex, group!.WeightsStart);
+        if (ExpressionSliders.ImportWrites(plan, actor.Body.Model) is { Count: > 0 } written)
+            session.Gestures.ExpressionsReplaced(actor.ObjectIndex, written.Contains);
     }
 
     /// <summary>
@@ -868,16 +942,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     // ---- The stash ----
 
-    /// <summary>Keeps the actor's edits in its stash (Brio's "To Stash", as edits). Refused while a preview is open, whose edits aren't the pose's yet.</summary>
+    /// <summary>Keeps the actor's edits in its stash (Brio's "To Stash", as edits); an open preview is kept first, so the stash holds it.</summary>
     public bool StashEdits()
     {
         if (editor.Actor is not { } actor)
             return false;
-        if (Previewing || pending)
-        {
-            Message = "Apply or cancel the preview first.";
-            return false;
-        }
+        Commit();
         var snapshot = session.Edits.Snapshot;
         session.Stash[actor.ObjectIndex] = snapshot;
         var count = EditStore.ActorEdits(snapshot, actor.ObjectIndex).Length;
@@ -885,7 +955,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         return true;
     }
 
-    /// <summary>Gives the actor its stashed edits back as one undo step (an open preview is cancelled first). False when there is no stash or nothing changed.</summary>
+    /// <summary>Gives the actor its stashed edits back as one undo step (an open preview is kept first). False when there is no stash or nothing changed.</summary>
     public bool LoadStash()
     {
         if (editor.Actor is not { } actor || !session.Stash.TryGetValue(actor.ObjectIndex, out var stash))
@@ -895,6 +965,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             Message = "Finish the current edit first.";
             return false;
         }
+        Commit();
         Cancel(null);
         var changed = session.Gestures.Replace(actor.ObjectIndex, stash);
         Message = changed ? "Stash restored." : "The stash matches the current edits.";
@@ -959,17 +1030,11 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// partials (<see cref="PoseKeys"/>) must be watched, or have edits, for their copies to be there; a weapon or prop without its copies
     /// is left empty and named in <see cref="ExportNote"/>, the body's are needed. The actor transform is Brio's
     /// <c>ExportModelPose</c>: the absolute values are where the actor is (its override, else where the game has it), the difference is
-    /// from its original (<see cref="ModelPose.Difference"/>), none when Instant Pose hasn't moved it. Null, with why in
-    /// <paramref name="problem"/>, when it can't be made.
+    /// from its original (<see cref="ModelPose.Difference"/>), none when Instant Pose hasn't moved it. An open preview is the pose applied:
+    /// it is saved as it shows. Null, with why in <paramref name="problem"/>, when it can't be made.
     /// </summary>
     public unsafe PoseFile? PoseOf(ActorPose actor, out string? problem)
     {
-        // A preview's edits aren't the pose's yet, whichever actor is asked for.
-        if (Previewing || pending)
-        {
-            problem = "Apply or cancel the preview first.";
-            return null;
-        }
         if (session.Tracker.Validate(actor) is var character && character == null)
         {
             problem = "No actor to save.";
@@ -1059,6 +1124,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     {
         loading?.Cancel();
         loading = null;
-        Close();
+        // Unloading cancels rather than keeps the preview: every edit goes with the plugin, so no undo step is pushed while it tears down.
+        Cancel(null);
+        StopCopy();
+        Unwatch();
     }
 }

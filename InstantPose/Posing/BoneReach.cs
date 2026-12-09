@@ -4,11 +4,11 @@ using InstantPose.Camera;
 namespace InstantPose.Posing;
 
 /// <summary>
-/// What Reach to knows before it moves anything: GPose, whether another edit or an import's preview is open, the active bone (its name, whether
-/// it is locked and whether it reads now), and the target (whether it is the posed actor itself on its body skeleton, whether its actor is still
-/// tracked, the bone's name and whether it reads now).
+/// What Reach to knows before it moves anything: GPose, whether another edit is open (an import's open preview isn't one: the reach keeps it
+/// first, as any tool does), the active bone (its name, whether it is locked and whether it reads now), and the target (whether it is the posed
+/// actor itself on its body skeleton, whether its actor is still tracked, the bone's name and whether it reads now).
 /// </summary>
-internal readonly record struct ReachFacts(bool InGPose, bool Busy, bool Previewing, string? Active, bool ActiveLocked, bool ActiveRead, bool SameActor,
+internal readonly record struct ReachFacts(bool InGPose, bool Busy, string? Active, bool ActiveLocked, bool ActiveRead, bool SameActor,
     bool BodySlot, bool TargetTracked, string TargetBone, bool TargetRead);
 
 /// <summary>
@@ -65,8 +65,6 @@ internal static class BoneReach
     {
         if (!facts.InGPose)
             return "Enter GPose first.";
-        if (facts.Previewing)
-            return "Apply or cancel the pose import first.";
         if (facts.Busy)
             return "Finish the current edit first.";
         if (facts.Active is not { } active)

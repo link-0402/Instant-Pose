@@ -10,7 +10,7 @@ namespace InstantPose.Windows;
 /// autosave (<see cref="AutoSaveMarks"/>) are saved in Brio's shape to <c>AutoSaves\&lt;yyyy-MM-dd-HH-mm-ss&gt;\&lt;actor&gt;.pose</c>, and
 /// the newest <see cref="Configuration.AutoSaveKeep"/> folders kept (<see cref="PoseAutoSaves"/>). The pose is built on the framework
 /// thread from the writer's copies of the body, the weapons and the props (watched for a few frames, as the export's are), and written on a task. Waits while a
-/// gesture or a preview is open, whose edits aren't the pose's yet. Each pose is filed under its actor's rename, else "Actor N", never a game
+/// gesture is open, whose edits aren't the pose's yet; an import's open preview is the pose applied and is saved as it shows. Each pose is filed under its actor's rename, else "Actor N", never a game
 /// name (p8-map decision 9, <see cref="PoseAutoSaves.ActorName"/>). The whole scene goes beside the poses as <c>scene.ipscene</c> (decision 7),
 /// captured as Save scene captures it (<see cref="SceneSaver.Capture"/>, its actors watched with the poses', the World editor's own capture left
 /// alone) and written on the same task, unless a scene load runs (open check 7) or the capture is refused; the poses are written either way.
@@ -129,9 +129,9 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             }
             if (capturing != null)
                 Capture();
-            // A drag or a preview open: the autosave waits for it to end.
+            // A drag open: the autosave waits for it to end. An import's open preview doesn't hold it back.
             else if (writing == null && config.AutoSave && DateTime.UtcNow - last >= TimeSpan.FromSeconds(Seconds) &&
-                     session.Gestures.Active == null && session.Gestures.Group == null)
+                     session.Gestures.Active == null && session.Gestures.Group is not { Yields: false })
             {
                 last = DateTime.UtcNow;
                 Start(false);
@@ -156,9 +156,9 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             return "An autosave is running.";
         if (!session.GPose.IsGPosing)
             return "Not in GPose.";
-        // A drag or a preview under way: its edits aren't the pose's yet. The autosave runs once it ends.
-        if (session.Gestures.Active != null || session.Gestures.Group != null)
-            return "Finish the current edit or preview first.";
+        // A drag under way: its edits aren't the pose's yet. The autosave runs once it ends. An import's open preview is saved as it shows.
+        if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false })
+            return "Finish the current edit first.";
         marks.Keep(session.Tracker.Actors.Select(actor => actor.ObjectIndex));
         var snapshot = session.Edits.Snapshot;
         var due = session.Tracker.Actors.Where(actor =>
@@ -203,11 +203,12 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     /// <summary>Builds the poses once every actor is copied (or after a while, without the ones that aren't), then writes them on a task.</summary>
     private void Capture()
     {
-        // A drag or a preview begun since: its edits aren't the pose's yet. Nothing is kept; the next autosave tries again.
-        if (session.Gestures.Active != null || session.Gestures.Group != null)
+        // A drag begun since: its edits aren't the pose's yet. Nothing is kept; the next autosave tries again. An import's preview begun
+        // since is saved as it shows (a pose changed while copied is marked unsaved, below).
+        if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false })
         {
             StopCapture();
-            Message = "Autosave postponed: an edit or preview started.";
+            Message = "Autosave postponed: an edit started.";
             return;
         }
         Watch();

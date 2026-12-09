@@ -27,6 +27,7 @@ internal static class ImportScenarios
         Scenarios.Run(FaceUnderATurnedNeck);
         Scenarios.Run(GroupGestureSteps);
         Scenarios.Run(GroupYieldsAndRefuses);
+        Scenarios.Run(GroupCommitsOnYield);
         Scenarios.Run(StartAfterCancelIsFresh);
     }
 
@@ -525,6 +526,56 @@ internal static class ImportScenarios
         rig.Gestures.Cancel();
         rig.Gestures.Reset();
         Assertions.Check(rig.Gestures.Group == null && rig.Gestures.Active == null, "reset forgets every gesture");
+    }
+
+    static void GroupCommitsOnYield()
+    {
+        var rig = NewRig();
+        var plan = Plan(NeckFile().File, new ImportOptions(), rig.Skeleton);
+        var commits = 0;
+        void Commit()
+        {
+            commits++;
+            rig.Gestures.EndGroup();
+        }
+
+        // A preview whose owner keeps it (a pose import's, the pose applied): a gesture beginning has the owner end it as one undo step.
+        Assertions.Check(rig.Gestures.BeginGroup([Key, FaceKey], yields: true, yieldCommit: Commit) && rig.Send(plan), "a preview that is kept begins");
+        var sent = rig.Store.Snapshot;
+        rig.Write();
+        Assertions.Check(rig.Gestures.Begin(Key, GestureMode.Start) && commits == 1 && rig.Gestures.Group == null &&
+                         rig.History.UndoCount(Key.ObjectIndex) == 1 && EditStore.SameActor(rig.Store.Snapshot, sent, Key.ObjectIndex),
+            "a gesture beginning keeps the preview: one undo step, its edits kept");
+        var expected = OffsetConverter.Placed(rig.Body, rig.BodyBase, Stored(rig.Store, Key, rig.Body));
+        Assertions.Check(FirstDifference(rig.Gestures.Active!.Start, expected) < 0, "the gesture's start is the base with the kept edits");
+        rig.Gestures.Cancel();
+        Assertions.Check(EditStore.SameActor(rig.Store.Snapshot, sent, Key.ObjectIndex), "cancelling the gesture leaves the kept pose");
+
+        // An undo still takes the preview back, without the owner.
+        rig.Write();
+        Assertions.Check(rig.Gestures.BeginGroup([Key, FaceKey], yields: true, yieldCommit: Commit) && rig.Send(plan), "a kept preview begins again");
+        Assertions.Check(rig.Gestures.Undo(Key.ObjectIndex) && rig.Gestures.Group == null && commits == 1 && rig.History.UndoCount(Key.ObjectIndex) == 1 &&
+                         EditStore.SameActor(rig.Store.Snapshot, sent, Key.ObjectIndex), "undo with it open cancels it, the owner not asked");
+
+        // An owner that doesn't end it leaves it cancelled.
+        Assertions.Check(rig.Gestures.Undo(Key.ObjectIndex) && rig.Edits == 0, "undo takes the kept pose back");
+        rig.Write();
+        Assertions.Check(rig.Gestures.BeginGroup([Key, FaceKey], yields: true, yieldCommit: () => commits++) && rig.Send(plan) && rig.Edits > 0, "a preview begins");
+        Assertions.Check(rig.Gestures.Yield() && commits == 2 && rig.Gestures.Group == null && rig.Edits == 0 && rig.History.UndoCount(Key.ObjectIndex) == 0,
+            "a yield whose owner didn't end it cancels it");
+
+        // A redo with a kept preview open cancels it, as an undo does, so the step undone is still there to redo.
+        rig.Write();
+        Assertions.Check(rig.Gestures.BeginGroup([Key, FaceKey], yields: true, yieldCommit: Commit) && rig.Send(plan), "a kept preview begins over the step undone");
+        Assertions.Check(rig.Gestures.Redo(Key.ObjectIndex) && rig.Gestures.Group == null && commits == 2 && rig.History.UndoCount(Key.ObjectIndex) == 1 &&
+                         EditStore.SameActor(rig.Store.Snapshot, sent, Key.ObjectIndex), "redo cancels the preview, not the owner, and redoes the step");
+
+        // Nothing to redo (a redo hotkey pressed anyway): the preview stays open.
+        rig.Write();
+        Assertions.Check(rig.Gestures.BeginGroup([Key, FaceKey], yields: true, yieldCommit: Commit) && rig.Send(plan) && rig.History.RedoCount(Key.ObjectIndex) == 0,
+            "a kept preview begins with nothing to redo");
+        Assertions.Check(!rig.Gestures.Redo(Key.ObjectIndex) && rig.Gestures.Group is { Yields: true } && commits == 2, "a redo with nothing to redo leaves the preview open");
+        rig.Gestures.CancelGroup();
     }
 
     static void StartAfterCancelIsFresh()

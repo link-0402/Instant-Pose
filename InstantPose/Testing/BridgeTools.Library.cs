@@ -6,7 +6,7 @@ namespace InstantPose.Testing;
 /// <summary>
 /// The pose library tool: the library's folders and favourites (changed in memory only, never saved to the user's configuration), a
 /// folder listed or searched as the library lists it, a pose's tags read through its cache, a pose picked as a click in the library picks
-/// it (through the pose file panel's preview), and the autosave run now and listed. An autosave the tool starts goes to a test folder beside
+/// it (through the pose file panel's preview, the pose applied while it is open), and the autosave run now and listed. An autosave the tool starts goes to a test folder beside
 /// the real one (<see cref="PoseAutoSaver.TestRoot"/>), prunes nothing and leaves the actors' marks alone; reset deletes that folder.
 /// </summary>
 internal sealed partial class BridgeTools

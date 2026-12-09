@@ -30,6 +30,7 @@ internal static class ExpressionScenarios
         Scenarios.Run(ResetsOnSomeBones);
         Scenarios.Run(ResetToReferenceOnSomeBones);
         Scenarios.Run(SelectedImportOnSomeBones);
+        Scenarios.Run(PreviewWeightsFollowEachSend);
         Scenarios.Run(ClearAllWithoutEdits);
         Scenarios.Run(Refusals);
         Scenarios.Run(SceneKeepsWeights);
@@ -758,6 +759,41 @@ internal static class ExpressionScenarios
         Assertions.Check(rig.Gestures.BeginGroup([FaceKey]) && rig.Gestures.Update(FaceKey, pose => ImportChoice.Target(body, rig.Gestures.Group!.Members[0].Partial, pose)) &&
                          !rig.Gestures.ExpressionsReplaced(rig.Index, ExpressionSliders.ImportWrites(body, rig.Skeleton).Contains) && rig.Gestures.CancelGroup() &&
                          rig.Weights.Get(rig.Index) == before, "through the group the weights stay as they were");
+    }
+
+    static void PreviewWeightsFollowEachSend()
+    {
+        var rig = new Rig();
+        var bodyModel = PoseFixture.Model(PoseFixture.Locals(5));
+        var at = new MotionTransform(bodyModel[PoseFixture.Head].Position + new Vector3(0.01f, 0.02f, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.5f), Vector3.One);
+        var file = new PoseFile("Test", PoseFixture.Names.Select((name, b) => (name, bodyModel[b]))
+            .Concat([(ExpressionSliders.DawntrailFace, bodyModel[PoseFixture.Head]), ("j_f_mayu_l", at), ("j_f_mayu_r", at)])
+            .ToImmutableDictionary(bone => bone.Item1, bone => bone.Item2, StringComparer.Ordinal));
+        ImportPlan Plan(ImportOptions options, params string[] selection) => ImportChoice.Plan(file, options, rig.Skeleton, selection, Categories);
+        var brow = Plan(new ImportOptions { SelectedBones = true, Scale = true }, "j_f_mayu_l");
+        var body = Plan(new ImportOptions { SelectedBones = true }, PoseFixture.Names[PoseFixture.Hand]);
+        var browUp = Slider("BrowUpL");
+        // The import preview's send (ImportPreview.SendWeights): the targets, then the weights from the group's start with the bones it writes at 0.
+        bool Send(ImportPlan plan)
+        {
+            var sent = rig.Gestures.Update(FaceKey, pose => ImportChoice.Target(plan, rig.Gestures.Group!.Members[0].Partial, pose));
+            rig.Gestures.SetExpressions(rig.Index, rig.Gestures.Group!.WeightsStart);
+            rig.Gestures.ExpressionsReplaced(rig.Index, ExpressionSliders.ImportWrites(plan, rig.Skeleton).Contains);
+            return sent;
+        }
+
+        rig.Drag(Move(("BrowUpL", 1)));
+        rig.Frame();
+        var start = rig.Weights.Get(rig.Index);
+        Assertions.Check(rig.Gestures.BeginGroup([FaceKey], yields: true) && Send(brow) && rig.Weights.Get(rig.Index)!.At(browUp, "j_f_mayu_l") == 0,
+            "while the preview is open the brow it writes holds 0, as a scene saved now would store it");
+        Assertions.Check(Send(body) && rig.Weights.Get(rig.Index) == start, "an option change that no longer writes the brow gives it its weight back");
+        Assertions.Check(Send(brow) && rig.Weights.Get(rig.Index)!.At(browUp, "j_f_mayu_l") == 0 && rig.Gestures.CancelGroup() && rig.Weights.Get(rig.Index) == start,
+            "written again, then cancelled: the weights as they began");
+        rig.Frame();
+        Assertions.Check(rig.Gestures.BeginGroup([FaceKey], yields: true) && Send(brow) && Send(brow) && rig.Gestures.EndGroup() &&
+                         rig.Weights.Get(rig.Index)!.At(browUp, "j_f_mayu_l") == 0, "sent twice and kept: the brow at 0 in the step, not applied twice");
+        Assertions.Check(rig.Gestures.Undo(rig.Index) && rig.Weights.Get(rig.Index) == start, "its undo gives the weights back");
     }
 
     static void ClearAllWithoutEdits()

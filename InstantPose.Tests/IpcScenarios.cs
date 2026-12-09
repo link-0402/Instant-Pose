@@ -165,17 +165,28 @@ internal static class IpcScenarios
             "the reads still answer, and the drag goes on");
         rig.Gestures.Cancel();
         rig.Frame();
-        Assertions.Check(rig.Gestures.BeginGroup([PoseFixture.Key], yields: true), "an import's preview opens");
-        var reset = rig.Api.ResetPose(You);
-        Assertions.Check(reset.Code == PoseApiCode.Busy && reset.Reason.Contains("preview") && Load(rig) == PoseApiCode.Busy &&
-                         rig.Api.GetPoseJson(You).Result.Code == PoseApiCode.Busy, "an open preview: the changes and the pose read are Busy");
-        Assertions.Check(rig.Gestures.Group is { Yields: true } && rig.Api.GetModelTransform(You).Result.IsOk, "the preview is left open, not cancelled; the model read answers");
-        rig.Gestures.CancelGroup();
+        // An import's open preview is the pose applied (its owner keeps it as an undo step): the reads take it as it shows.
+        var kept = 0;
+        void Keep()
+        {
+            kept++;
+            rig.Gestures.EndGroup();
+        }
+        Assertions.Check(rig.Gestures.BeginGroup([PoseFixture.Key], yields: true, yieldCommit: Keep), "an import's preview opens");
+        Assertions.Check(rig.Api.GetPoseJson(You).Result.IsOk && rig.Api.GetModelTransform(You).Result.IsOk && rig.Gestures.Group is { Yields: true } && kept == 0,
+            "an open preview: the pose read and the model read answer, the preview left open");
+        Assertions.Check(rig.Api.ResetPose(You).IsOk && rig.Gestures.Group == null && kept == 1, "a change keeps the preview first, then runs");
         rig.Game.Busy = "A scene is loading.";
         var busy = rig.Api.LoadPoseJson(You, SampleJson, 7);
         Assertions.Check(busy.Code == PoseApiCode.Busy && busy.Reason == "A scene is loading." && rig.Api.GetPoseJson(You).Result.IsOk,
             "the game side's busy (a model edit, a scene load) refuses changes with its reason, not the pose read");
         Assertions.Check(rig.Steps == 0 && rig.Edits() == 0 && rig.Transforms.Count == 0, "nothing changed");
+
+        rig.Game.Busy = null;
+        rig.Frame();
+        Assertions.Check(rig.Gestures.BeginGroup([PoseFixture.Key], yields: true, yieldCommit: Keep) &&
+                         rig.Api.SetModelTransform(You, Vector3.One, Quaternion.Identity, Vector3.One).IsOk && rig.Gestures.Group == null && kept == 2,
+            "a model transform set keeps the preview first, then runs");
     }
 
     static void LoadArgumentsChecked()

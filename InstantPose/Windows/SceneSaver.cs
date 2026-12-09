@@ -13,8 +13,8 @@ namespace InstantPose.Windows;
 /// Save scene (p8-map row P8.2; its buttons are the Scene window's top row since U2, its summary the main window's scene file view): the live session captured into a scene (<see cref="SceneCapture"/>), what it leaves out shown
 /// with why, an optional picture picked from a file, and the file written through <see cref="SceneFiles.Save"/> once a dialog names it. The
 /// poses come from the writer's copies, as the pose export's and the autosave's do: every saved actor's partials are watched for a few frames
-/// (<see cref="CaptureFrames"/>), then the scene is built, and only the watches this put on are taken off. Refused while a pose preview or a
-/// gesture is open, whose edits aren't the pose's yet, and outside GPose. The capture reads only: nothing is written to the game or to a
+/// (<see cref="CaptureFrames"/>), then the scene is built, and only the watches this put on are taken off. Refused while a gesture is open,
+/// whose edits aren't the pose's yet, and outside GPose; an import's open preview is the pose applied and is saved as it shows. The capture reads only: nothing is written to the game or to a
 /// plugin, and Glamourer is asked only as <see cref="SceneCapture.ReadsGlamourer"/> allows. No folder is remembered. The scene library (P8.5)
 /// saves through the same capture into a file it names (<see cref="SaveTo"/>): Save as with a name, Save over the scene opened or saved last
 /// (<see cref="Target"/>), keeping that file's picture when none was picked. Framework thread only, but for the file write, which runs on a task.
@@ -59,8 +59,8 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     /// <summary>Why a capture can't start now, or null.</summary>
     public string? Refusal =>
         !session.GPose.IsGPosing ? "Enter GPose to save a scene."
-        : import.Previewing || import.Pending ? "Apply or cancel the pose preview first."
-        : session.Gestures.Active != null || session.Gestures.Group != null ? "Finish the current edit first."
+        // An import's open preview is the pose applied: the scene takes it as it shows.
+        : session.Gestures.Active != null || session.Gestures.Group is { Yields: false } ? "Finish the current edit first."
         : null;
 
     /// <summary>Starts a capture, which the ticks finish; why not in <see cref="Problem"/>.</summary>

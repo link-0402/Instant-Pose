@@ -85,10 +85,9 @@ internal static class ReachScenarios
 
     static void Refusals()
     {
-        var ready = new ReachFacts(true, false, false, "j_te_l", false, true, false, true, true, "j_te_r", true);
+        var ready = new ReachFacts(true, false, "j_te_l", false, true, false, true, true, "j_te_r", true);
         Assertions.Check(BoneReach.Refusal(ready) == null, "a ready reach runs");
         Assertions.Check(BoneReach.Refusal(ready with { InGPose = false }) == "Enter GPose first.", "outside GPose");
-        Assertions.Check(BoneReach.Refusal(ready with { Previewing = true }) == "Apply or cancel the pose import first.", "an import's preview is open");
         Assertions.Check(BoneReach.Refusal(ready with { Busy = true }) == "Finish the current edit first.", "another gesture is open");
         Assertions.Check(BoneReach.Refusal(ready with { Active = null }) == "Select a bone to move first.", "no bone selected");
         Assertions.Check(BoneReach.Refusal(ready with { ActiveLocked = true }) == "Left Hand (j_te_l) is locked. Unlock it to pose it.", "a locked bone");

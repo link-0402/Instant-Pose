@@ -181,8 +181,8 @@ internal sealed class ActorRoster : IDisposable
 
     /// <summary>
     /// Puts the actor at your drawn spot, facing your way (<see cref="ActorActions.MoveToYou"/>). An override of Instant Pose's on it moves
-    /// there too, as one undo step, so it doesn't hold the actor where it was. An import's preview is cancelled first, before the override is
-    /// looked at and the game written (its restore would undo the move); refused while an edit is under way. Why not, or null.
+    /// there too, as one undo step, so it doesn't hold the actor where it was. An import's preview is ended first (kept as its own undo step),
+    /// before the override is looked at and the game written (a cancel's restore would undo the move); refused while an edit is under way. Why not, or null.
     /// </summary>
     public string? MoveToYou(int objectIndex)
     {

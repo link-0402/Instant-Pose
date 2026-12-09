@@ -64,8 +64,8 @@ internal sealed class PoseGesture(PartialKey key, GestureMode mode, PartialSkele
 /// <summary>
 /// One gesture on several partials of one actor (a pose import: the body, the face, the hair, the weapons), each member updated with
 /// its own target, ended as one undo step that holds the whole actor's edits and, when the actor's model transform changed while it was
-/// open (a pose import's actor transform), that change too. <see cref="Yields"/> marks a preview: another tool starting cancels it rather
-/// than waiting for it. A change of the actor's face expression weights made while it is open (an import setting them to 0) belongs to it too.
+/// open (a pose import's actor transform), that change too. <see cref="Yields"/> marks a preview: another tool starting cancels it, or has
+/// its owner end it (<see cref="YieldCommit"/>), rather than waiting for it. A change of the actor's face expression weights made while it is open (an import setting them to 0) belongs to it too.
 /// </summary>
 internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseGesture[] members, bool yields, ModelPose? modelStart = null,
     ExpressionWeights? weightsStart = null)
@@ -84,8 +84,14 @@ internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseG
     /// <summary>One gesture per partial, in the order the keys were given.</summary>
     public IReadOnlyList<PoseGesture> Members { get; } = members;
 
-    /// <summary>Whether another gesture, an undo, a redo or a reset cancels the group (a live preview) instead of being refused.</summary>
+    /// <summary>Whether another gesture, an undo, a redo or a reset ends the group (a live preview: cancelled, or kept by <see cref="YieldCommit"/>) instead of being refused.</summary>
     public bool Yields { get; } = yields;
+
+    /// <summary>
+    /// What a group that yields does instead of being cancelled when another tool begins (not on an undo or a redo): its owner ends it as one undo step
+    /// (a pose import's preview, the pose applied). Null cancels it.
+    /// </summary>
+    public Action? YieldCommit { get; init; }
 
     public PoseGesture? Member(PartialKey key)
     {
@@ -103,8 +109,8 @@ internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseG
 /// set against the newest base pose (p1-map section 1), so the result depends only on the aim and doesn't drift. Bones
 /// the change leaves exactly as they were keep their offsets from the gesture's start, bit for bit; only the changed
 /// bones are converted. A group gesture (<see cref="BeginGroup"/>) does the same on several partials of one actor at once
-/// and ends as one undo step; one that yields (a pose import's preview) is cancelled by whatever begins next, the central
-/// check every tool passes through (<see cref="Yield"/>). With <paramref name="models"/>, a change of the actor's model transform
+/// and ends as one undo step; one that yields (a pose import's preview) makes way for whatever begins next, ended by its owner or
+/// cancelled, the central check every tool passes through (<see cref="Yield"/>). With <paramref name="models"/>, a change of the actor's model transform
 /// made while a group is open belongs to the group: its undo step holds it, and a cancel, whichever path it comes by, puts the
 /// transform back. With <paramref name="expressions"/> the same holds for the actor's face expression weights: a change of them while a gesture
 /// or group is open (a slider's drag, a change that sets them to 0) is in its undo step, and a cancel puts them back.
@@ -144,11 +150,12 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
 
     /// <summary>
     /// Begins one gesture on several partials of one actor, every one captured in the writer's latest frame; <paramref name="yields"/>
-    /// makes it a preview that any other tool cancels. All or nothing: false, beginning none, when a gesture or a group is under way
-    /// (a group that yields is cancelled first), the keys are empty, repeat or span actors, or any partial has no fresh capture or
-    /// doesn't fit. Its members update with <see cref="Update(PartialKey, Func{MotionTransform[], MotionTransform[]})"/>.
+    /// makes it a preview that any other tool cancels, or ends through <paramref name="yieldCommit"/> when given (<see cref="GestureGroup.YieldCommit"/>).
+    /// All or nothing: false, beginning none, when a gesture or a group is under way (a group that yields makes way first), the keys are
+    /// empty, repeat or span actors, or any partial has no fresh capture or doesn't fit. Its members update with
+    /// <see cref="Update(PartialKey, Func{MotionTransform[], MotionTransform[]})"/>.
     /// </summary>
-    public bool BeginGroup(IReadOnlyList<PartialKey> keys, bool yields = false, GestureMode mode = GestureMode.Current)
+    public bool BeginGroup(IReadOnlyList<PartialKey> keys, bool yields = false, GestureMode mode = GestureMode.Current, Action? yieldCommit = null)
     {
         if (Active != null || !Yield() || keys.Count == 0 || keys.Distinct().Count() != keys.Count || keys.Any(key => key.ObjectIndex != keys[0].ObjectIndex))
             return false;
@@ -166,7 +173,10 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
                 Finish(members[j]);
             return false;
         }
-        Group = new GestureGroup(keys[0].ObjectIndex, edits, members, yields, models?.Get(keys[0].ObjectIndex), expressions?.Get(keys[0].ObjectIndex));
+        Group = new GestureGroup(keys[0].ObjectIndex, edits, members, yields, models?.Get(keys[0].ObjectIndex), expressions?.Get(keys[0].ObjectIndex))
+        {
+            YieldCommit = yieldCommit,
+        };
         Last = members[0];
         return true;
     }
@@ -296,8 +306,8 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     public void SetExpressions(int objectIndex, ExpressionWeights? weights) => expressions?.Restore(objectIndex, weights);
 
     /// <summary>
-    /// Makes way for another tool: cancels a group that yields. False while a group that doesn't yield is under way; true otherwise,
-    /// a single gesture included (whoever calls checks <see cref="Active"/> as before).
+    /// Makes way for another tool: a group that yields is ended by its owner (<see cref="GestureGroup.YieldCommit"/>), else cancelled. False
+    /// while a group that doesn't yield is under way; true otherwise, a single gesture included (whoever calls checks <see cref="Active"/> as before).
     /// </summary>
     public bool Yield()
     {
@@ -305,7 +315,15 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return true;
         if (!group.Yields)
             return false;
-        CancelGroup();
+        if (group.YieldCommit is { } commit)
+        {
+            commit();
+            // This frame's copies may not show the last update yet: a gesture beginning now builds its start from the edits kept.
+            restoredFrame = captures.Frame;
+        }
+        // An owner that didn't end it leaves it to be cancelled.
+        if (Group == group)
+            CancelGroup();
         return true;
     }
 
@@ -325,9 +343,17 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return true;
     }
 
+    /// <summary>
+    /// Redoes the actor's last undone step; nothing while a gesture or a group that doesn't yield is under way, or when there is none (a preview
+    /// stays open). A preview open (a group that yields) is cancelled first, as an undo cancels it, so the step to redo is still there.
+    /// </summary>
     public bool Redo(int objectIndex)
     {
-        if (Active != null || !Yield() || !history.Redo(objectIndex, store))
+        if (Active != null || history.RedoCount(objectIndex) == 0)
+            return false;
+        if (Group is { Yields: true })
+            CancelGroup();
+        if (Group != null || !history.Redo(objectIndex, store))
             return false;
         restoredFrame = captures.Frame;
         return true;
@@ -361,7 +387,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     /// Gives the actor the edits it has in <paramref name="edits"/> (an earlier <see cref="EditStore.Snapshot"/>: the stash) as one undo step.
     /// The face's edits are replaced whole, so the face expression weights go to 0 in the same step: the weights the stash was taken with aren't
     /// kept, and a slider moved after adds its expression afresh. False, changing nothing, while a gesture or a group that doesn't yield is under
-    /// way (a preview is cancelled first), or when the actor has those edits already.
+    /// way (a preview makes way first, <see cref="Yield"/>), or when the actor has those edits already.
     /// </summary>
     public bool Replace(int objectIndex, BoneEdit[] edits)
     {
@@ -379,7 +405,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
 
     /// <summary>
     /// Drops every edit of the actor, its model transform's override and its face expression weights as one undo step (Instant Pose's IPC reset).
-    /// False, changing nothing, while a gesture or a group that doesn't yield is under way (a preview is cancelled first), or when the actor has none.
+    /// False, changing nothing, while a gesture or a group that doesn't yield is under way (a preview makes way first, <see cref="Yield"/>), or when the actor has none.
     /// </summary>
     public bool ResetActor(int objectIndex)
     {

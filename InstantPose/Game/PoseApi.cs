@@ -100,8 +100,9 @@ internal interface IPoseApiGame
 /// <summary>
 /// Instant Pose's own IPC (p8-map decision 8 b, rows 177 and 178): what each gate does, the same handlers the gates and the offline tests
 /// call. Every call answers a code and a reason and never throws to its caller. The refusals come in one order: switched off, not ready, an
-/// index outside 201 to 439, not in GPose, no tracked actor there, then for a change anything under way (a gesture, any group gesture, a
-/// preview included, which is refused rather than cancelled, and the game side's <see cref="IPoseApiGame.Busy"/>). A change is exactly one
+/// index outside 201 to 439, not in GPose, no tracked actor there, then for a change anything under way (a gesture, a group gesture that
+/// doesn't yield, and the game side's <see cref="IPoseApiGame.Busy"/>). An import's open preview is the pose applied: a pose read takes it as
+/// it shows, and a change keeps it first as its own undo step (<see cref="PoseGestures.Yield"/>). A change is exactly one
 /// undo step on the actor, or none when it changed nothing: a load is one group gesture over the partials it poses, a reset drops the edits and
 /// the model transform's override together (<see cref="PoseGestures.ResetActor"/>), a model transform set is one model step. Pose text is
 /// JSON only, no file path. No spawn, MCDF, animation or absolute-pose call. Framework thread only; the gates hop to it. No game access: the
@@ -112,7 +113,7 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
 {
     public const int Major = 1, Minor = 0;
 
-    /// <summary>What a call needs beyond a tracked actor: nothing (a read), no group open (a pose read: a preview's edits aren't the pose's), or nothing under way (a change).</summary>
+    /// <summary>What a call needs beyond a tracked actor: nothing (a read), no group that doesn't yield (a pose read: an import's preview is read as it shows), or nothing under way (a change).</summary>
     private enum Need
     {
         Read,
@@ -241,6 +242,8 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
         var value = new ActorTransform(position, rotation, scale);
         if (!value.IsValid)
             return Invalid($"The transform must be finite, with a rotation of some length and every scale at least {ActorTransform.MinScale}.");
+        // An import's open preview is kept first, as its own undo step: this one mustn't land inside it.
+        gestures.Yield();
         var before = transforms.Get(objectIndex);
         if (!game.SetModel(objectIndex, value))
             return Failed("The model transform was refused: the actor's draw object can't be read or changed this frame.");
@@ -266,10 +269,10 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
             return new PoseApiResult(PoseApiCode.NotTracked, $"No actor Instant Pose tracks is at object {objectIndex}.");
         if (need == Need.Read)
             return null;
-        if (gestures.Group != null)
-            return new PoseApiResult(PoseApiCode.Busy, gestures.Group.Yields
-                ? "An import's preview is open in the posing window: apply or cancel it first."
-                : "A pose change is under way: try again later.");
+        // An import's open preview is the pose applied: a pose read takes it as it shows, and a change keeps it first as any tool does
+        // (PoseGestures.Yield, in the change itself).
+        if (gestures.Group is { Yields: false })
+            return new PoseApiResult(PoseApiCode.Busy, "A pose change is under way: try again later.");
         if (need == Need.PoseRead)
             return null;
         if (gestures.Active != null)

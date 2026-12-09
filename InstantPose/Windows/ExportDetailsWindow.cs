@@ -165,8 +165,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
         else
         {
             var import = Import!;
-            var previewing = import.Previewing || import.Pending;
-            if (Ui.PrimaryButton("Save…", FontAwesomeIcon.Save, !previewing))
+            if (Ui.PrimaryButton("Save…", FontAwesomeIcon.Save))
                 dialogs.SaveFileDialog("Save the pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
                 {
                     if (!ok)
@@ -175,7 +174,7 @@ internal sealed class ExportDetailsWindow : ToolWindow
                     if (problem == null)
                         IsOpen = false;
                 }, import.Folder, false);
-            Ui.Tooltip(previewing ? "Apply or cancel the preview first." : "Save the actor's current pose with these details.");
+            Ui.Tooltip("Save the actor's current pose with these details.");
         }
         if (problem != null)
             Ui.Banner("details-error", Severity.Error, problem);

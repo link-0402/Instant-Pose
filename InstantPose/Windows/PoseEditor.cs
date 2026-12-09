@@ -1107,8 +1107,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// too) as the game shows it now, stopped <paramref name="gap"/> metres short on the line back towards the bone (<see cref="BoneReach.Aim"/>).
     /// The aim, taken into the posed slot's model space, goes through the gizmo's drag (<see cref="GizmoBegin"/>, <see cref="GizmoStep"/>,
     /// <see cref="GizmoEnd"/>) as the ray drop's hit does, so IK, Bend, Hold, mirror modes, locks and Customize+ behave as in a drag, and it is one
-    /// undo step. Nothing follows the target afterwards. Refused, saying why (<see cref="BoneReach.Refusal"/>), while another edit is under way or an
-    /// import's preview is open (the preview stays). What it did, also in <see cref="LastGesture"/>; the miss in <see cref="LastReachMiss"/>.
+    /// undo step. Nothing follows the target afterwards. Refused, saying why (<see cref="BoneReach.Refusal"/>), while another edit is under way; an
+    /// import's open preview is kept first, as its own undo step, by the drag's begin (<see cref="PoseGestures.Yield"/>), and the reach starts from
+    /// the pose it shows. What it did, also in <see cref="LastGesture"/>; the miss in <see cref="LastReachMiss"/>.
     /// </summary>
     public string Reach(ActorId target, string bone, float gap)
     {
@@ -1121,8 +1122,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var place = reader.Bone(target, bone);
         var facts = new ReachFacts(session.GPose.IsGPosing,
             session.Gestures.Active != null || session.Gestures.Group is { Yields: false } || ModelEditing || Drag != null || BallDragging || FieldEditing ||
-            ExpressionDragging,
-            session.Gestures.Group is { Yields: true }, PrimaryBone?.Name, PrimaryLocked, start != null,
+            ExpressionDragging, PrimaryBone?.Name, PrimaryLocked, start != null,
             target.ObjectIndex == ActorIndex && Actor?.Address == target.Address, Slot == SkeletonSlot.Body, reader.Tracked(target), bone,
             place is { } read && BoneLinkMath.Finite(read));
         if (BoneReach.Refusal(facts) is { } refused)
@@ -1442,7 +1442,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         // A bone field still being typed in ends first, as its own undo step.
         if (FieldEditing)
             FieldEnd();
-        // An import's preview is cancelled first: the change's undo step mustn't land inside it.
+        // An import's preview is kept as its own undo step first: the change's mustn't land inside it.
         if (ModelEditing || !CanChange || !session.GPose.IsGPosing || !session.Gestures.Yield())
             return false;
         modelBefore = session.Transforms.Get(ActorIndex);
@@ -1472,7 +1472,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>Puts the actor back where the game had it before its first model change (Brio's <c>ResetTransform</c>), one undo step.</summary>
     public bool ModelReset()
     {
-        // An import's preview is cancelled first, putting back any transform it set: the step records the transform from before it.
+        // An import's preview is kept as its own undo step first, with any transform it set: the step records the transform from after it.
         if (!CanChange || session.Transforms.Get(ActorIndex) == null || !session.Gestures.Yield() || session.Transforms.Get(ActorIndex) is not { } before)
             return false;
         session.Transforms.Reset(ActorIndex);
@@ -1497,7 +1497,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             return blocked;
         if (session.Tracker.Find(objectIndex) is not { } actor)
             return "That actor is gone.";
-        // An import's preview is cancelled first: the step mustn't land inside it.
+        // An import's preview is kept as its own undo step first: this step mustn't land inside it.
         if (!session.Gestures.Yield())
             return "Finish the current edit first.";
         var before = session.Transforms.Get(objectIndex);
@@ -1511,7 +1511,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>
     /// Gets ready for a whole-actor change made outside the model fields (Move to you): why it can't run now (<see cref="ModelBlocked"/>), or
-    /// null with an import's preview cancelled, so the preview's restore can't undo what comes next.
+    /// null with an import's preview ended (kept as its own undo step), so the preview can't take back what comes next.
     /// </summary>
     public string? ModelYield() => ModelBlocked ?? (session.Gestures.Yield() ? null : "Finish the current edit first.");
 

@@ -782,7 +782,7 @@ internal sealed partial class BridgeTools
                 Vector3? position = arguments["actor_position"] is JsonArray ? Vector3Of(arguments, "actor_position") : null;
                 NQuaternion? rotation = arguments["actor_rotation"] is JsonArray ? BoneOffset.FromEuler(Vector3Of(arguments, "actor_rotation")) : null;
                 Vector3? scale = arguments["actor_scale"] is JsonArray ? Vector3Of(arguments, "actor_scale") : null;
-                // The begin cancels an open preview, taking back any move of its: the values not given are where the actor is after it.
+                // The begin keeps an open preview as its own undo step, its move included: the values not given are where the actor is after it.
                 if (!editor.ModelBegin())
                     throw new ArgumentException("A gesture or another change is under way, no actor is chosen, or not in GPose.");
                 if (editor.ModelNow() is not { } now)
@@ -798,12 +798,12 @@ internal sealed partial class BridgeTools
             }
             case "reset":
             {
-                // A preview whose move was the actor's only one is cancelled by the reset, which leaves nothing more to reset: done all the same.
+                // The reset ends an open preview first (kept as its own undo step); one that ended and left nothing more to reset: done all the same.
                 var previewing = import.Previewing;
                 if (editor.ModelReset())
                     return editor.LastGesture ?? "Reset.";
                 if (previewing && !import.Previewing)
-                    return "The preview was cancelled; the actor is back.";
+                    return "The preview ended; nothing more to reset.";
                 throw new ArgumentException("Nothing to reset, or a gesture is under way.");
             }
             default:

@@ -15,10 +15,11 @@ namespace InstantPose.Windows;
 /// <summary>
 /// The pose library (p2-map section 6): your pose folders as tiles with their pictures, browsed like Brio's library, after Instant Edit's
 /// pose browser (<c>Ui/Timeline/PoseBrowser.cs</c> and <c>Ui/PoseBrowserWindow.cs</c>, f0de8cf7) without its timeline half. A click on a
-/// pose reads it as a file source of the pose file panel (<see cref="ImportPreview"/>): the posing window opens on that panel, whose Apply
-/// and Cancel the preview needs shown (its <see cref="ImportPreview.Seen"/> rule), and a double click or apply on open applies it at once.
-/// The library is a window of its own because a tile grid doesn't fit the posing window's right pane; this one only offers Apply and Cancel
-/// again in its footer. A heart marks favourites (Brio's), and a filter shows only them; a pose's tags (read for the tiles shown, never at
+/// pose applies it: it is read as a file source of the pose file panel (<see cref="ImportPreview"/>), the posing window opened on that panel,
+/// which its preview needs shown (its <see cref="ImportPreview.Seen"/> rule). The open preview is the pose applied, still following the
+/// panel's options: another pose clicked replaces it, from the pose before it, and it is kept as one undo step when the user moves on
+/// (another actor or tool, the panel closed); there is no Apply to press. The library is a window of its own because a tile grid doesn't fit the posing window's right pane. A heart marks favourites
+/// (Brio's), and a filter shows only them; a pose's tags (read for the tiles shown, never at
 /// scan time) show in its tooltip and the search finds them. Save pose here saves the actor's pose in the folder shown, asking before it
 /// replaces one; a pose can be moved to the Recycle Bin or have its details edited. The autosave folder shows first and is read-only; an
 /// autosave folder that holds the scene offers "Load scene" on its menu (a right-click, or the ⋯ the tile under the mouse shows).
@@ -59,8 +60,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     private (PoseLibraryEntry Entry, Task Moving)? deleting;
     // Tile names broken into lines, by name and width.
     private readonly Dictionary<(string Name, float Width), List<string>> nameLines = new();
-    // The pose clicked last, which a double click applies, and the one whose click is the end of a double click.
-    private string? pressed;
+    // The pose whose click is the end of a double click: the first click picked it already.
     private string? swallow;
     private string? note;
     private bool noteWarns;
@@ -143,7 +143,6 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         filter = string.Empty;
         favouritesOnly = false;
         resetScroll = true;
-        pressed = null;
         confirmReplace = null;
         saveName = string.Empty;
         note = null;
@@ -210,27 +209,22 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     }
 
     /// <summary>
-    /// Reads the pose at <paramref name="path"/> as the pose file panel's source, the posing window opened on that panel so its preview
-    /// shows with Apply and Cancel; with <paramref name="apply"/> it applies at once. A pick of the pose being read or previewed keeps its
-    /// preview (and applies it with <paramref name="apply"/>). Null when picked, else why not.
+    /// Reads the pose at <paramref name="path"/> as the pose file panel's source, the posing window opened on that panel so its preview can
+    /// begin: the pose applied, replacing a preview open on the same actor, kept as one undo step when the user moves on
+    /// (<see cref="ImportPreview"/>). A pick of the pose being read or previewed keeps it; one applied before is read again. Null when picked,
+    /// else why not.
     /// </summary>
-    public string? Pick(string path, bool apply = false)
+    public string? Pick(string path)
     {
         if (PoseBlocked() is { } blocked)
             return blocked;
         var import = Import!;
         if (string.Equals(import.Path, path, StringComparison.OrdinalIgnoreCase) && (import.Loading || import.Pending || import.Previewing))
-        {
-            if (apply)
-                import.ApplyWhenOpen();
             return null;
-        }
         posing.ShowImport();
         // Seen now, so a tick before the panel's first draw doesn't drop the import as unshown.
         import.Seen();
         import.Load(path, remember: false);
-        if (apply)
-            import.ApplyWhenOpen();
         return null;
     }
 
@@ -252,7 +246,6 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         folder = next;
         filter = string.Empty;
         resetScroll = true;
-        pressed = null;
         // A "Replace it?" asked about the old folder's pose.
         confirmReplace = null;
         // A folder only in one the Bridge tool added is shown, never saved; the scene library's isn't remembered.
@@ -358,14 +351,6 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
     // ---- Saving ----
 
-    /// <summary>Why the actor's pose can't be saved in the folder shown now; null when it can.</summary>
-    private string? SaveBlocked(string? blocked)
-    {
-        if (blocked != null)
-            return blocked;
-        return Import!.Previewing || Import.Pending ? "Apply or cancel the preview first." : null;
-    }
-
     /// <summary>Saves the actor's pose in the folder shown, under the name typed; asks first when the file is there.</summary>
     private void StartSave(bool replace)
     {
@@ -394,14 +379,16 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         Note($"Saved {name}.", false);
     }
 
-    /// <summary>Save pose here: a name, then Save, or Overwrite and Cancel when a pose of that name is in the folder.</summary>
-    private void DrawSave(string? pickBlocked)
+    /// <summary>
+    /// Save pose here: a name, then Save, or Overwrite and Cancel when a pose of that name is in the folder. An open preview is saved as it
+    /// shows; <paramref name="blocked"/> says why nothing can be saved now.
+    /// </summary>
+    private void DrawSave(string? blocked)
     {
         var scale = Theme.Current.Metrics.Scale;
         // The export reads the writer's copies of the body: they are watched while Save is offered.
-        if (pickBlocked == null)
+        if (blocked == null)
             Import!.KeepWatching();
-        var blocked = SaveBlocked(pickBlocked);
         DrawSaveLabel("Save pose here");
         ImGui.SameLine();
         ImGui.SetNextItemWidth(180 * scale);
@@ -750,13 +737,10 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             ImGui.OpenPopup("##tile-menu");
         else if (clicked && overHeart)
             ToggleFavourite(entry);
-        else if (doubled && !scenes && !entry.Folder && !overHeart && !overMore && enabled && pressed == entry.Path)
-        {
-            // The click that ends the double click mustn't pick it again; with apply on open the first click applied it already.
+        // The click that ends a double click mustn't pick the pose again: with apply on open the first click applied it and ended its
+        // preview, so a second pick would read and apply it twice.
+        else if (doubled && !scenes && !entry.Folder && !overHeart && !overMore && enabled)
             swallow = entry.Path;
-            if (Import?.Options.ApplyOnSelect != true)
-                Note(Pick(entry.Path, true));
-        }
         else if (clicked && enabled)
         {
             if (entry.Folder)
@@ -764,10 +748,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             else if (scenes)
                 Note(OpenScene(entry.Path));
             else
-            {
-                pressed = entry.Path;
                 Note(Pick(entry.Path));
-            }
         }
         ImGui.PopID();
     }
@@ -846,7 +827,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             text += "\nTags: " + string.Join(", ", read);
         return text + (blocked != null ? "\n" + blocked
             : scenes ? "\nClick to choose what to load."
-            : "\nClick to preview, double-click to apply.");
+            : "\nClick to apply.");
     }
 
     private static Vector4 Alpha(Vector4 colour, float alpha) => colour with { W = colour.W * alpha };
@@ -935,30 +916,18 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     }
 
     /// <summary>
-    /// The footer, a row each: the preview's Apply and Cancel or the last note; Save pose (or scene) here; the folder buttons with the count,
-    /// the order and the size at the row's end.
+    /// The footer, a row each: the pose being read, then the last note; Save pose (or scene) here; the folder buttons with the count, the
+    /// order and the size at the row's end.
     /// </summary>
     private void DrawFooter(string? blocked)
     {
         var palette = Theme.Current.Palette;
         var scale = Theme.Current.Metrics.Scale;
         ImGui.Separator();
-        // The pose preview's Apply and Cancel show with the poses only.
+        // The pose being read shows with the poses only.
         var import = scenes ? null : Import;
         var noted = false;
-        if (import is { Previewing: true })
-        {
-            if (Ui.PrimaryButton("Apply##library-apply", FontAwesomeIcon.Check))
-                import.Apply();
-            ImGui.SameLine();
-            if (ImGui.Button("Cancel##library-cancel"))
-                import.Cancel();
-            ImGui.SameLine();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(palette.Text, $"Previewing {import.Label}");
-            noted = true;
-        }
-        else if (import is { Loading: true } or { Pending: true })
+        if (import is { Loading: true } or { Pending: true })
         {
             Ui.Spinner();
             ImGui.SameLine(0, 4 * scale);
@@ -966,7 +935,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             ImGui.TextColored(palette.Muted, $"Loading {import.Label}…");
             noted = true;
         }
-        // The note under the preview's row, wrapped: the two rarely fit on one line of a narrow window.
+        // The note under the loading row, wrapped: the two rarely fit on one line of a narrow window.
         var message = note != null ? (note, noteWarns) : !noted && import?.Error is { } error ? (error, true) : !noted && blocked != null ? (blocked, false) : default;
         if (message.Item1 is { } text)
         {
