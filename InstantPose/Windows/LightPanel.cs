@@ -523,7 +523,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                 ImGui.SameLine();
             var bit = (uint)flags[i];
             var on = (live.LightFlags & bit) != 0;
-            if (ImGui.Checkbox($"{FlagName(flags[i])}##flag-{bit}", ref on))
+            if (Ui.Checkbox($"{FlagName(flags[i])}##flag-{bit}", ref on))
                 Write(lights, live with { LightFlags = on ? live.LightFlags | bit : live.LightFlags & ~bit }, LightFields.LightFlags);
             if (FlagHelp(flags[i]) is { } help)
                 Ui.Tooltip(help);

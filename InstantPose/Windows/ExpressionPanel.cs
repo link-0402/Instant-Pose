@@ -34,7 +34,7 @@ internal sealed class ExpressionPanel
         var set = editor.Expressions!;
         var weights = editor.ExpressionWeights();
 
-        ImGui.Checkbox("Link L/R##expression-link", ref link);
+        Ui.Checkbox("Link L/R##expression-link", ref link);
         Ui.Tooltip("Move both sides of a pair together.");
         ImGui.SameLine();
         if (Ui.IconButton("expression-reset", FontAwesomeIcon.UndoAlt, "Reset every slider to 0. Other face edits stay.",

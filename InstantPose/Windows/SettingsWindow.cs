@@ -11,9 +11,9 @@ namespace InstantPose.Windows;
 
 /// <summary>
 /// Instant Pose's settings, opened by Dalamud's settings button (<c>UiBuilder.OpenConfigUi</c>) and the posing window's cog, in five tabs:
-/// General (the GPose target, the reopen button, the autosave, the free camera and the camera undo size), Gizmo and overlay (the gizmo's
-/// switches and the dot offsets), Hotkeys, Plugins (the IPC and the other plugins' switches, Copy support info) and Debug (the P0 debug view). It reads the posing
-/// core's parts from the posing window, which holds them while the core runs.
+/// General (the GPose target, the reopen button, the autosave, pose files' apply on open, the free camera and the camera undo size), Gizmo
+/// and overlay (the gizmo's switches and the dot offsets), Hotkeys, Plugins (the IPC and the other plugins' switches, Copy support info) and
+/// Debug (the P0 debug view). It reads the posing core's parts from the posing window, which holds them while the core runs.
 /// </summary>
 internal sealed class SettingsWindow : ToolWindow
 {
@@ -99,16 +99,16 @@ internal sealed class SettingsWindow : ToolWindow
     {
         Ui.SectionHeader("Gizmo");
         var flip = editor.AllowAxisFlip;
-        if (ImGui.Checkbox("Flip gizmo axes##axis-flip", ref flip))
+        if (Ui.Checkbox("Flip gizmo axes##axis-flip", ref flip))
             editor.AllowAxisFlip = flip;
         Ui.Tooltip("Point the gizmo's arrows toward the camera.");
         var holdSnap = editor.AllowHoldSnap;
-        if (ImGui.Checkbox("Ctrl snaps##hold-snap", ref holdSnap))
+        if (Ui.Checkbox("Ctrl snaps##hold-snap", ref holdSnap))
             editor.AllowHoldSnap = holdSnap;
         Ui.Tooltip("Hold Ctrl while dragging to rotate in 5° steps and move or scale in 0.1 steps, or Ctrl+Shift for 0.5° and 0.01. " +
                    "Move + rotate and lights snap position only.");
         var raySnap = editor.AllowRaySnap;
-        if (ImGui.Checkbox("Shift drops##ray-snap", ref raySnap))
+        if (Ui.Checkbox("Shift drops##ray-snap", ref raySnap))
             editor.AllowRaySnap = raySnap;
         Ui.Tooltip("Hold Shift while moving to drop the bone or light onto the surface under the mouse. Bones drop with the Move gizmo only.");
     }
@@ -139,31 +139,31 @@ internal sealed class SettingsWindow : ToolWindow
         if (ImGui.IsItemDeactivatedAfterEdit())
             freeKeys.Speed = speed;
         var moves = freeKeys.Moves;
-        if (ImGui.Checkbox("Keys move the camera##free-moves", ref moves))
+        if (Ui.Checkbox("Keys move the camera##free-moves", ref moves))
             freeKeys.Moves = moves;
         Ui.Tooltip("When off, a new free camera only rotates with the mouse, and the keys stay the game's.");
         var flip = freeKeys.Flip;
-        if (ImGui.Checkbox("Flip keys past 90° roll##free-flip", ref flip))
+        if (Ui.Checkbox("Flip keys past 90° roll##free-flip", ref flip))
             freeKeys.Flip = flip;
         Ui.Tooltip("Past 90° of roll, the movement keys and mouse rotation flip to match the screen.");
     }
 
-    /// <summary>The General tab: the GPose target, the reopen button, the autosave, the free camera and the camera undo size.</summary>
+    /// <summary>The General tab: the GPose target, the reopen button, the autosave, pose files' apply on open, the free camera and the camera undo size.</summary>
     private void DrawGeneral(PoseEditor editor)
     {
         if (posing.Roster is { } roster)
         {
             Ui.SectionHeader("GPose target");
             var pickSets = roster.PickSetsTarget;
-            if (ImGui.Checkbox("Picking sets the target##pick-sets-target", ref pickSets))
+            if (Ui.Checkbox("Picking sets the target##pick-sets-target", ref pickSets))
                 roster.PickSetsTarget = pickSets;
             Ui.Tooltip("Picking an actor to pose also makes it the GPose target. New actors never become the target.");
             var targetPicks = roster.TargetPicks;
-            if (ImGui.Checkbox("Targeting picks the actor##target-picks", ref targetPicks))
+            if (Ui.Checkbox("Targeting picks the actor##target-picks", ref targetPicks))
                 roster.TargetPicks = targetPicks;
             Ui.Tooltip("Targeting an actor in GPose makes it the actor you pose.");
             var hideNames = roster.HidePlayerNames;
-            if (ImGui.Checkbox("Hide player names", ref hideNames))
+            if (Ui.Checkbox("Hide player names", ref hideNames))
                 roster.HidePlayerNames = hideNames;
             Ui.Tooltip("Show players as Actor 1, Actor 2… everywhere. NPCs and renamed actors keep their names.");
             ImGui.Spacing();
@@ -173,7 +173,7 @@ internal sealed class SettingsWindow : ToolWindow
             // Ktisis's OpenTrayOnWorkspaceClose (Interface/Windows/ToolbarWindow.cs, lines 229 to 230).
             Ui.SectionHeader("Reopen button");
             var shown = reopen.Enabled;
-            if (ImGui.Checkbox("Show reopen button##reopen", ref shown))
+            if (Ui.Checkbox("Show reopen button##reopen", ref shown))
                 reopen.Enabled = shown;
             Ui.Tooltip("In GPose, a small button over the game reopens the posing window when it's closed. Drag it to move it.");
             ImGui.Spacing();
@@ -182,6 +182,16 @@ internal sealed class SettingsWindow : ToolWindow
         {
             Ui.SectionHeader("Autosave");
             DrawAutoSave(autoSaver);
+            ImGui.Spacing();
+        }
+        if (posing.Import is { } import)
+        {
+            // Ktisis's ImportPoseApplyOnSelect; presets keep it (ImportPresets.Applied).
+            Ui.SectionHeader("Pose files");
+            var onOpen = import.Options.ApplyOnSelect;
+            if (Ui.Checkbox("Apply pose files on open##apply-on-open", ref onOpen))
+                import.SetApplyOnOpen(onOpen);
+            Ui.Tooltip("Apply files as soon as they're opened, without a preview.");
             ImGui.Spacing();
         }
         if (posing.FreeKeys is { } freeKeys)
@@ -219,7 +229,7 @@ internal sealed class SettingsWindow : ToolWindow
         if (posing.Ipc is { } ipc)
         {
             var allowed = ipc.Allowed;
-            if (ImGui.Checkbox("Let other plugins pose##allow-ipc", ref allowed))
+            if (Ui.Checkbox("Let other plugins pose##allow-ipc", ref allowed))
                 ipc.Allowed = allowed;
             Ui.Tooltip("Other plugins may read, load and reset the pose and transform of GPose actors.");
         }
@@ -247,7 +257,7 @@ internal sealed class SettingsWindow : ToolWindow
         foreach (var plugin in OtherPlugins.Integrations)
         {
             var allowed = plugins.Allowed(plugin);
-            if (ImGui.Checkbox($"Allow {ActorLinks.Name(plugin)}##allow-{plugin}", ref allowed))
+            if (Ui.Checkbox($"Allow {ActorLinks.Name(plugin)}##allow-{plugin}", ref allowed))
                 plugins.SetAllowed(plugin, allowed);
             // Off refuses new changes only: what was already set is still restored when the spawn goes or GPose ends.
             Ui.Tooltip(plugin switch
@@ -264,7 +274,7 @@ internal sealed class SettingsWindow : ToolWindow
     private void DrawAutoSave(PoseAutoSaver autoSaver)
     {
         var enabled = autoSaver.Enabled;
-        if (ImGui.Checkbox("Autosave poses##autosave", ref enabled))
+        if (Ui.Checkbox("Autosave poses##autosave", ref enabled))
             autoSaver.Enabled = enabled;
         Ui.Tooltip("In GPose, saves each actor whose pose changed since its last autosave.");
         var scale = Theme.Current.Metrics.Scale;
@@ -361,13 +371,13 @@ internal sealed class SettingsWindow : ToolWindow
             var next = binding;
             bool ctrl = binding.Ctrl, shift = binding.Shift, alt = binding.Alt;
             ImGui.TableNextColumn();
-            if (ImGui.Checkbox("##ctrl", ref ctrl))
+            if (Ui.Checkbox("##ctrl", ref ctrl))
                 next = next with { Ctrl = ctrl };
             ImGui.TableNextColumn();
-            if (ImGui.Checkbox("##shift", ref shift))
+            if (Ui.Checkbox("##shift", ref shift))
                 next = next with { Shift = shift };
             ImGui.TableNextColumn();
-            if (ImGui.Checkbox("##alt", ref alt))
+            if (Ui.Checkbox("##alt", ref alt))
                 next = next with { Alt = alt };
             ImGui.TableNextColumn();
             var (bindable, names) = Hotkeys.IsFlight(action) ? (FlightBindableKeys, FlightBindableNames) : (BindableKeys, BindableNames);
@@ -398,7 +408,7 @@ internal sealed class SettingsWindow : ToolWindow
     private void DrawDotOffsets(PoseEditor editor)
     {
         var use = editor.UseDotOffsets;
-        if (ImGui.Checkbox("Use dot offsets", ref use))
+        if (Ui.Checkbox("Use dot offsets", ref use))
             editor.UseDotOffsets = use;
         string? remove = null;
         using (Ui.Disabled(!use))

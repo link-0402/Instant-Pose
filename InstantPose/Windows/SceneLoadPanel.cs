@@ -217,7 +217,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             {
                 ImGui.TableNextColumn();
                 var on = (parts & part) != 0;
-                if (ImGui.Checkbox($"{SceneLoadChoices.Name(part)}##scene-part-{part}", ref on))
+                if (Ui.Checkbox($"{SceneLoadChoices.Name(part)}##scene-part-{part}", ref on))
                     parts = on ? parts | part : parts & ~part;
                 Ui.Tooltip(SceneLoadChoices.Help(part));
             }

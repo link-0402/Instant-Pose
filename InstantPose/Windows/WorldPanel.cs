@@ -298,7 +298,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     {
         var frozen = water.WaterFrozen;
         Ui.SectionHeader("Water", frozen ? "Frozen" : "Moving");
-        if (ImGui.Checkbox("Freeze water##world-water", ref frozen))
+        if (Ui.Checkbox("Freeze water##world-water", ref frozen))
             problem = frozen ? water.Freeze() : Released(water.Unfreeze(ReleasedHere));
         Ui.Tooltip("Stop the waves and flow where they are.");
         if (session.WorldHooks.WaterHook.State == HookState.Unavailable)
@@ -324,7 +324,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         var ssaoMissing = session.WorldHooks.SsaoProblem;
         using (Ui.Disabled(ssaoMissing != null))
         {
-            if (ImGui.Checkbox("Ambient occlusion (SSAO)##world-ssao", ref ssao))
+            if (Ui.Checkbox("Ambient occlusion (SSAO)##world-ssao", ref ssao))
                 problem = water.SetSsao(ssao);
         }
         Ui.Tooltip("Soft shadows in corners and under furniture.");

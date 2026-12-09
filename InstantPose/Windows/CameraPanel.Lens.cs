@@ -40,7 +40,7 @@ internal sealed partial class CameraPanel
         ImGui.SameLine();
         using (Ui.Disabled(refusal != null))
         {
-            if (ImGui.Checkbox("Keep framing##lens-keep", ref keep))
+            if (Ui.Checkbox("Keep framing##lens-keep", ref keep))
                 keepFraming = keep;
         }
         Ui.Tooltip(refusal ?? "Moves the camera with each lens change, so the subject keeps its size.");

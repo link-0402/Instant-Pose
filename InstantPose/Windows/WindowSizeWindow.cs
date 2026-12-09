@@ -161,7 +161,7 @@ internal sealed class WindowSizeWindow : ToolWindow
         ImGui.Spacing();
         Ui.SectionHeader("Hotkey and opening");
         bool hotkeyEnabled = Config.HotkeyEnabled;
-        if (ImGui.Checkbox("Hotkey switches size##size-hotkey", ref hotkeyEnabled))
+        if (Ui.Checkbox("Hotkey switches size##size-hotkey", ref hotkeyEnabled))
         {
             Config.HotkeyEnabled = hotkeyEnabled;
             save();
@@ -170,7 +170,7 @@ internal sealed class WindowSizeWindow : ToolWindow
         if (hotkeyEnabled)
             KeyCombo("Key##size-key", Config.ToggleHotkey, key => Config.ToggleHotkey = key, width);
         bool openAuto = Config.OpenAutomaticallyInGPose;
-        if (ImGui.Checkbox("Open this window in GPose##size-open", ref openAuto))
+        if (Ui.Checkbox("Open this window in GPose##size-open", ref openAuto))
         {
             Config.OpenAutomaticallyInGPose = openAuto;
             save();
@@ -179,12 +179,12 @@ internal sealed class WindowSizeWindow : ToolWindow
         ImGui.Spacing();
         Ui.SectionHeader("While larger");
         bool preserve = Config.PreserveHudInVisibleArea;
-        if (ImGui.Checkbox("Keep game and plugin windows in reach##size-preserve", ref preserve))
+        if (Ui.Checkbox("Keep game and plugin windows in reach##size-preserve", ref preserve))
             sizer.SetPreserveHud(preserve);
         Ui.Tooltip("The HUD, GPose controls and plugin windows keep their size and place on the monitor while the window is larger. " +
                    "Turning it off while larger goes back to the original size first.");
         bool limitFps = Config.LimitFpsWhileScaled;
-        if (ImGui.Checkbox("Limit FPS##size-fps", ref limitFps))
+        if (Ui.Checkbox("Limit FPS##size-fps", ref limitFps))
         {
             Config.LimitFpsWhileScaled = limitFps;
             save();
@@ -209,7 +209,7 @@ internal sealed class WindowSizeWindow : ToolWindow
     {
         var width = 160f * Theme.Current.Metrics.Scale;
         bool preview = Config.ReShadeCompanionEnabled;
-        if (ImGui.Checkbox("Fit the frame to the monitor##size-preview", ref preview))
+        if (Ui.Checkbox("Fit the frame to the monitor##size-preview", ref preview))
         {
             Config.ReShadeCompanionEnabled = preview;
             save();
@@ -227,13 +227,13 @@ internal sealed class WindowSizeWindow : ToolWindow
         if (preview)
         {
             bool vertical = Config.VerticalPreview;
-            if (ImGui.Checkbox("Turn the frame 90° clockwise##size-vertical", ref vertical))
+            if (Ui.Checkbox("Turn the frame 90° clockwise##size-vertical", ref vertical))
             {
                 Config.VerticalPreview = vertical;
                 save();
             }
             bool rotationHotkey = Config.PreviewRotationHotkeyEnabled;
-            if (ImGui.Checkbox("Turn hotkey##size-rotate-hotkey", ref rotationHotkey))
+            if (Ui.Checkbox("Turn hotkey##size-rotate-hotkey", ref rotationHotkey))
             {
                 Config.PreviewRotationHotkeyEnabled = rotationHotkey;
                 save();
@@ -247,7 +247,7 @@ internal sealed class WindowSizeWindow : ToolWindow
                     Ui.HintWrapped("This key hides the fitted frame. Choose another key to turn it.");
             }
             bool hideHotkey = Config.PreviewHideHotkeyEnabled;
-            if (ImGui.Checkbox("Hide hotkey##size-hide-hotkey", ref hideHotkey))
+            if (Ui.Checkbox("Hide hotkey##size-hide-hotkey", ref hideHotkey))
             {
                 Config.PreviewHideHotkeyEnabled = hideHotkey;
                 save();

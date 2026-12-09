@@ -21,7 +21,7 @@ internal sealed partial class CameraPanel
         if (!ImGui.CollapsingHeader($"Guides{(settings.Show ? " (shown)" : string.Empty)}###camera-guides"))
             return;
         var show = settings.Show;
-        if (ImGui.Checkbox("Show guides##guides-show", ref show))
+        if (Ui.Checkbox("Show guides##guides-show", ref show))
             GuideChange(() => settings.Show = show);
         var key = Hotkeys.Of(hotkeys, HotkeyAction.ToggleGuides);
         Ui.Tooltip(key.IsBound

@@ -369,6 +369,9 @@ internal static class ImportScenarios
         Assertions.Check(Near(after[Hand].Rotation, before[Hand].Rotation) && PoseFixture.Near(after[Hand].Position, before[Hand].Position) &&
                          Near(after[Arm].Rotation, fileLocals[Arm].Rotation), "a bone the file lacks keeps its pose under its imported parent");
         Assertions.Check(plan.Missing == 1 && plan.Notes.Any(note => note.Contains("j_extra", StringComparison.Ordinal)), "a file bone the character lacks is counted and named");
+        Assertions.Check(plan.MissingBones.SequenceEqual(["j_extra"]) && plan.MissingNote is { } note && plan.Notes.Contains(note) &&
+                         Plan(FileOf(Names.Select((name, b) => (name, fileModel[b]))), new ImportOptions(), skeleton) is { MissingBones.Count: 0, MissingNote: null },
+            "the missing bones are listed by name, with the note that names them");
     }
 
     // ---- Through the gestures ----

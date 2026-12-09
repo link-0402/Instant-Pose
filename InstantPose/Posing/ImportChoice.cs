@@ -96,6 +96,12 @@ internal sealed class ImportPlan
     /// <summary>Bones of the file the character lacks, left out.</summary>
     public required int Missing { get; init; }
 
+    /// <summary>The names of the <see cref="Missing"/> bones, in order.</summary>
+    public IReadOnlyList<string> MissingBones { get; init; } = [];
+
+    /// <summary>The note in <see cref="Notes"/> that names the missing bones, null without any: the pose file panel lists them apart.</summary>
+    public string? MissingNote { get; init; }
+
     /// <summary>What the user should know about this import, one line each.</summary>
     public required string[] Notes { get; init; }
 
@@ -220,9 +226,12 @@ internal static class ImportChoice
         if (source.Forced is { } forced)
             notes.Add(forced);
         notes.AddRange(source.Notes);
-        if (missing.Length > 0)
-            notes.Add($"{missing.Length} {(missing.Length == 1 ? "bone" : "bones")} in the file aren't on this actor and were skipped " +
-                      $"({string.Join(", ", missing.Take(NamedMissing))}{(missing.Length > NamedMissing ? ", ..." : "")}).");
+        var missingNote = missing.Length > 0
+            ? $"{missing.Length} {(missing.Length == 1 ? "bone" : "bones")} in the file aren't on this actor and were skipped " +
+              $"({string.Join(", ", missing.Take(NamedMissing))}{(missing.Length > NamedMissing ? ", ..." : "")})."
+            : null;
+        if (missingNote != null)
+            notes.Add(missingNote);
         if (other && options.Position == null)
             notes.Add("The pose is from a different body type, so only rotations are imported.");
         else if (!positions && !source.RotationOnly)
@@ -258,6 +267,8 @@ internal static class ImportChoice
             Chosen = chosen,
             Keeps = filter.Shows,
             Missing = missing.Length,
+            MissingBones = missing,
+            MissingNote = missingNote,
             Notes = [.. notes],
             Slots = taken,
             ModelDifference = difference,

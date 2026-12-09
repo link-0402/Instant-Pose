@@ -278,9 +278,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         if (!session.LastImports.TryGetValue(editor.ActorIndex, out var last))
             return false;
         Begin(last.Source.Label, null);
-        // The options first: the preview queued next reads apply on open from them.
+        // The options first: the preview queued next reads apply on open from them. Apply on open is the setting's, not the last import's.
         beforeReapply = unsaved;
-        unsaved = last.Options with { ModelTransform = false };
+        unsaved = last.Options with { ModelTransform = false, ApplyOnSelect = config.ImportOptions.ApplyOnSelect };
         modelLeftOut = last.Options.ModelTransform;
         reapplied = true;
         Opened(last.Source);
@@ -387,6 +387,20 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Replan();
         if (Previewing)
             Resend();
+    }
+
+    /// <summary>
+    /// The Settings window's apply on open switch: saved at once, and taken by the options held without saving them (the Bridge tool's, a
+    /// reapply's and those it set aside), so it holds whichever options are in use. It changes no plan.
+    /// </summary>
+    public void SetApplyOnOpen(bool on)
+    {
+        config.ImportOptions = config.ImportOptions with { ApplyOnSelect = on };
+        save();
+        if (unsaved != null)
+            unsaved = unsaved with { ApplyOnSelect = on };
+        if (beforeReapply != null)
+            beforeReapply = beforeReapply with { ApplyOnSelect = on };
     }
 
     /// <summary>Back to the saved options and presets, dropping those changed without saving.</summary>

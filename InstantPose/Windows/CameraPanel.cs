@@ -186,15 +186,15 @@ internal sealed partial class CameraPanel
 
         Ui.SectionHeader("Limits");
         var delimitDistance = setup.DelimitDistance;
-        if (ImGui.Checkbox("Wider distance range##camera-delimit-distance", ref delimitDistance))
+        if (Ui.Checkbox("Wider distance range##camera-delimit-distance", ref delimitDistance))
             Edit(list, camera => camera.SetDelimitDistance(delimitDistance));
         Ui.Tooltip($"Lets the camera go {CameraMaths.WideDistance.X:0} to {CameraMaths.WideDistance.Y:0} from the target.");
         var delimitPitch = setup.DelimitPitch;
-        if (ImGui.Checkbox("Wider pitch range##camera-delimit-pitch", ref delimitPitch))
+        if (Ui.Checkbox("Wider pitch range##camera-delimit-pitch", ref delimitPitch))
             Edit(list, camera => camera.SetDelimitPitch(delimitPitch));
         Ui.Tooltip($"Lets the camera pitch from {CameraMaths.WidePitch.X * Degrees:0}° to {CameraMaths.WidePitch.Y * Degrees:0}°.");
         var collision = !setup.NoCollision;
-        if (ImGui.Checkbox("Collision##camera-collision", ref collision))
+        if (Ui.Checkbox("Collision##camera-collision", ref collision))
             Edit(list, camera => camera.SetCollision(collision));
         Ui.Tooltip("Walls and the ground push the camera in, as in normal play.");
         if (session.CameraHooks.CollisionHook.State == HookState.Unavailable && control.Plan.NeedsCollision)
@@ -480,15 +480,15 @@ internal sealed partial class CameraPanel
                 problem = placeProblem;
         }
         var loop = settings.Loop;
-        if (ImGui.Checkbox("Loop##cutscene-loop", ref loop))
+        if (Ui.Checkbox("Loop##cutscene-loop", ref loop))
             problem = player.SetSettings(settings with { Loop = loop });
         ImGui.SameLine();
         var fov = settings.FoV;
-        if (ImGui.Checkbox("Use file FoV##cutscene-fov", ref fov))
+        if (Ui.Checkbox("Use file FoV##cutscene-fov", ref fov))
             problem = player.SetSettings(settings with { FoV = fov });
         Ui.Tooltip("Off keeps the camera's own FoV, which may suit a differently sized actor.");
         var hide = cutscene.HideWindows;
-        if (ImGui.Checkbox("Hide windows while playing##cutscene-hide", ref hide))
+        if (Ui.Checkbox("Hide windows while playing##cutscene-hide", ref hide))
             cutscene.HideWindows = hide;
         Ui.Tooltip($"They come back when it stops. Stop key: {Key(HotkeyAction.CutsceneStop)}.");
 

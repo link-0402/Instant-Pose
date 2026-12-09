@@ -498,8 +498,8 @@ Paths are relative to its `Ktisis/` folder.
   `BunnyEarBones`) and `Scene/Entities/Skeleton/EntityPose.cs` with `Data/Files/PoseFile.cs` (`HasDTFace`): the import's modes (the face as partials 1 and 2), selected bones with their
   descendants and anchor groups, the ears left out and the face guard on `j_f_face`, in `InstantPose/Posing/ImportChoice.cs`.
   `Interface/Windows/Import/PoseImportDialog.cs` and `Interface/KTK/PreviewNode.cs` (lines 165 to 300): the import's options and their
-  live preview, applied or cancelled, and applying on select (`ImportPoseApplyOnSelect`), in `InstantPose/Windows/PosingWindow.cs` and
-  `InstantPose/Windows/ImportPreview.cs`.
+  live preview, applied or cancelled, and applying on select (`ImportPoseApplyOnSelect`), in `InstantPose/Windows/PosingWindow.cs`,
+  `InstantPose/Windows/SettingsWindow.cs` and `InstantPose/Windows/ImportPreview.cs`.
 - `Interop/Ipc/GlamourerIpcProvider.cs` (`CopyState`, lines 82 to 86, called by `Interface/Editor/Context/SceneEntityMenuBuilder.cs` line
   206 on a duplicate): a copy's Glamourer state read from its source (`GetStateBase64`) and applied without a lock, so the user can still
   edit it, in `InstantPose/Game/GlamourerStates.cs` and `InstantPose/Game/ActorSpawns.cs`.
