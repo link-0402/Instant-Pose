@@ -9,7 +9,7 @@ namespace InstantPose.Tests;
 /// Lighting setups, L1 and L2 (lighting-setups-map section 6): placing a setup's lights in a frame and capturing them back gives the setup; a light
 /// at +X lands on the shot's right as the free camera's own right has it; the front falls back to the actor's facing with the camera overhead;
 /// a setup round-trips through JSON and each refusal is said; your store keeps the light presets' unsaved copy and backup; the shipped built-in
-/// list reads empty. The group: placing is all or nothing (a third light that fails, or a folder that can't be made, leaves no light, no folder
+/// list reads whole, every beam aimed at the centre. The group: placing is all or nothing (a third light that fails, or a folder that can't be made, leaves no light, no folder
 /// and no centre); the controls act on the lights as they are now, about the centre, so a light moved by hand keeps its offset; Size scales the
 /// range and not the intensity (a world light has no range); the lights are whichever the folder holds; saving a changed group gives the setup
 /// placed, the intensities with the Strength in them.
@@ -284,7 +284,16 @@ internal static class LightSetupScenarios
     static void ShippedListReads()
     {
         var catalog = LightSetupCatalog.Load();
-        Assertions.Check(catalog.Problem == null && catalog.Setups.Count == 0, $"built in: the shipped list reads, empty until L6 ({catalog.Problem})");
+        string[] names = ["Three-point", "Rembrandt", "Loop", "Butterfly", "Clamshell", "Split", "Rim", "High-key", "Low-key", "Two-colour"];
+        Assertions.Check(catalog.Problem == null && catalog.Setups.Select(setup => setup.Name).SequenceEqual(names),
+            $"built in: the shipped list reads whole, the ten setups in order ({catalog.Problem}; {string.Join(", ", catalog.Setups.Select(setup => setup.Name))})");
+        foreach (var setup in catalog.Setups)
+        {
+            Assertions.Check(setup.Description.Length > 0 && setup.Lights.All(light => light.Anchor == CameraAnchor.None && light.Link == null && light.Gobo == null),
+                $"built in: {setup.Name} has a description and plain lights");
+            Assertions.Check(setup.Lights.All(light => light.Values.LightShape == (uint)LightShapeId.PointLight || AimsAt(light.Values, Vector3.Zero)),
+                $"built in: every beam of {setup.Name} aims at the centre");
+        }
         var both = new LightSetupCatalog([ThreePoint]);
         var yours = new LightSetupStore(null);
         yours.Save(ThreePoint with { Description = "Mine" });

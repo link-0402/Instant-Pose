@@ -1,4 +1,815 @@
 {
   "Version": 1,
-  "Setups": []
+  "Setups": [
+    {
+      "Version": 1,
+      "Name": "Three-point",
+      "Description": "Classic portrait: a key up and to the right, a soft fill on the left and a back light that separates the hair from the background.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            18.5,
+            16.5
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            1.15846,
+            1.14715,
+            1.15846
+          ],
+          "Rotation": [
+            0.11508,
+            -0.88112,
+            0.27782,
+            0.36497
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Fill",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 0.35,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 45.0,
+          "AngularFalloffDegrees": 10.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -1.74091,
+            0.43412,
+            1.74091
+          ],
+          "Rotation": [
+            0.03335,
+            0.92036,
+            -0.08052,
+            0.38123
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Back",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            17.0,
+            19.0,
+            21.0
+          ],
+          "Intensity": 0.8,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 5.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -0.70711,
+            1.41421,
+            -1.22474
+          ],
+          "Rotation": [
+            0.36964,
+            0.23912,
+            -0.09905,
+            0.8924
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Rembrandt",
+      "Description": "A key high to the side leaves a small triangle of light on the far cheek. Moody, with a faint fill.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            18.5,
+            16.5
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            1.0,
+            1.41421,
+            1.0
+          ],
+          "Rotation": [
+            0.14645,
+            -0.85355,
+            0.35355,
+            0.35355
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Fill",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 0.15,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 45.0,
+          "AngularFalloffDegrees": 10.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -1.76104,
+            0.21789,
+            1.76104
+          ],
+          "Rotation": [
+            0.01669,
+            0.923,
+            -0.0403,
+            0.38232
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Loop",
+      "Description": "A key a little to the side and up: the nose casts a small loop shadow towards the cheek. Flattering for most faces.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            18.5,
+            16.5
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            0.81915,
+            1.14715,
+            1.41881
+          ],
+          "Rotation": [
+            0.07783,
+            -0.92122,
+            0.29046,
+            0.24684
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Fill",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 0.33,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 45.0,
+          "AngularFalloffDegrees": 10.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -1.24524,
+            0.21789,
+            2.15682
+          ],
+          "Rotation": [
+            0.01129,
+            0.96501,
+            -0.04213,
+            0.25857
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Butterfly",
+      "Description": "A key straight in front and high: a butterfly-shaped shadow under the nose. Glamour lighting that shows the cheekbones.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            18.5,
+            16.5
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            0.0,
+            1.53209,
+            1.28558
+          ],
+          "Rotation": [
+            -0.0,
+            -0.90631,
+            0.42262,
+            -0.0
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Clamshell",
+      "Description": "Butterfly with a fill from below: soft, even beauty lighting with few shadows under the eyes and chin.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            18.5,
+            16.5
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            0.0,
+            1.41421,
+            1.41421
+          ],
+          "Rotation": [
+            -0.0,
+            -0.92388,
+            0.38268,
+            -0.0
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Fill",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 0.5,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 45.0,
+          "AngularFalloffDegrees": 10.0,
+          "Range": 5.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            0.0,
+            -1.03244,
+            1.47447
+          ],
+          "Rotation": [
+            0.0,
+            -0.95372,
+            -0.30071,
+            -0.0
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Split",
+      "Description": "One light from the side, level with the face: half the face lit, half in shadow. Dramatic.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            18.5,
+            16.5
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            2.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            -0.70711,
+            0.0,
+            0.70711
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Rim",
+      "Description": "Two lights behind, left and right: an outline of light on the hair and shoulders. Good against a dark background or with a key of your own.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Rim left",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            17.0,
+            19.0,
+            21.0
+          ],
+          "Intensity": 1.2,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 5.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -1.22474,
+            1.0,
+            -1.22474
+          ],
+          "Rotation": [
+            0.23912,
+            0.36964,
+            -0.09905,
+            0.8924
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Rim right",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            17.0,
+            19.0,
+            21.0
+          ],
+          "Intensity": 1.2,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 5.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            1.22474,
+            1.0,
+            -1.22474
+          ],
+          "Rotation": [
+            0.23912,
+            -0.36964,
+            0.09905,
+            0.8924
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "High-key",
+      "Description": "Bright and airy: a key and a nearly equal fill near the camera, and two lights behind that brighten the background.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 45.0,
+          "AngularFalloffDegrees": 10.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            0.72681,
+            0.5694,
+            1.99688
+          ],
+          "Rotation": [
+            0.02267,
+            -0.97638,
+            0.12854,
+            0.17216
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Fill",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 0.85,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 45.0,
+          "AngularFalloffDegrees": 10.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -0.74101,
+            0.38203,
+            2.03592
+          ],
+          "Rotation": [
+            0.01513,
+            0.98106,
+            -0.08583,
+            0.17299
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Background left",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "PointLight",
+          "LightFlags": 1,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 0.8,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 5.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -1.04049,
+            0.43412,
+            -2.23135
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Background right",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "PointLight",
+          "LightFlags": 1,
+          "Color": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "Intensity": 0.8,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 5.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            1.04049,
+            0.43412,
+            -2.23135
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Low-key",
+      "Description": "One narrow light from the side and up, the rest in shadow. Use it with Darken surroundings at about 80 %.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Key",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            18.5,
+            16.5
+          ],
+          "Intensity": 1.2,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 18.0,
+          "AngularFalloffDegrees": 4.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            1.6276,
+            1.0,
+            0.5924
+          ],
+          "Rotation": [
+            0.14845,
+            -0.79124,
+            0.21201,
+            0.55403
+          ]
+        }
+      ]
+    },
+    {
+      "Version": 1,
+      "Name": "Two-colour",
+      "Description": "Teal from the left and orange from the right, both a little behind the face: a stylised, cinematic look.",
+      "Lights": [
+        {
+          "Version": 1,
+          "Name": "Teal",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 1,
+          "Color": [
+            2.0,
+            15.0,
+            18.0
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            -1.93969,
+            0.3473,
+            -0.34202
+          ],
+          "Rotation": [
+            0.06677,
+            0.64034,
+            -0.05602,
+            0.76313
+          ]
+        },
+        {
+          "Version": 1,
+          "Name": "Orange",
+          "Anchor": "None",
+          "Visible": true,
+          "LightShape": "SpotLight",
+          "LightFlags": 7,
+          "Color": [
+            20.0,
+            9.0,
+            2.0
+          ],
+          "Intensity": 1.0,
+          "ShadowPlaneNear": 0.01,
+          "ShadowPlaneFar": 17,
+          "FalloffType": 1,
+          "FlatLightSkewAngleDegrees": [
+            0,
+            0
+          ],
+          "FalloffFactor": 1,
+          "SpotLightAngleDegrees": 35.0,
+          "AngularFalloffDegrees": 6.0,
+          "Range": 6.0,
+          "CharacterShadowRange": 110,
+          "Position": [
+            1.93969,
+            0.3473,
+            -0.34202
+          ],
+          "Rotation": [
+            0.06677,
+            -0.64034,
+            0.05602,
+            0.76313
+          ]
+        }
+      ]
+    }
+  ]
 }

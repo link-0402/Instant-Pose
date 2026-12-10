@@ -37,8 +37,8 @@ internal static class LightSetupFiles
 }
 
 /// <summary>
-/// The built-in lighting setups: <c>Resources/Data/LightSetups.json</c>, embedded and read once, read-only (lighting-setups-map L6 fills it in
-/// game; it ships empty until then). Listed apart from yours, so a name may be in both. No game access: the offline tests compile this file.
+/// The built-in lighting setups: <c>Resources/Data/LightSetups.json</c>, embedded and read once, read-only (lighting-setups-map L6: ten setups
+/// written offline from section 5, to be tuned by eye in game). Listed apart from yours, so a name may be in both. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class LightSetupCatalog(IReadOnlyList<LightSetupRecord> setups, string? problem = null)
 {
