@@ -9,7 +9,7 @@ namespace InstantPose.Windows;
 /// <summary>
 /// The light overlay (P6.6b), while a light or the world lights are picked in GPose: each light Instant Pose made as its small shape (<see cref="LightShapes"/>,
 /// Brio's <c>DrawLightOverlays</c>, <c>UI/Windows/Specialized/PosingOverlayWindow.cs</c>, GPL-3.0, from Stagehand by universalconquistador),
-/// the picked light (one made or a camera light) with its reach and a translate and rotate gizmo of its own ImGuizmo id, and the world
+/// the picked light (one made; GPose's camera lights draw nothing) with its reach and a translate and rotate gizmo of its own ImGuizmo id, and the world
 /// lights of the last walk within range as Ktisis's markers (<c>Interface/Overlay/SceneDraw.cs</c>, <c>DrawWorldLights</c>, GPL-3.0). A click
 /// on a light's shape picks it in the light editor (Brio's <c>AutoSelectLightWhenClickingOnALight</c>, always on); a click on a marker imports that
 /// light and picks the copy. The colours are fixed: Brio's light colours (<c>Config/PosingConfiguration.cs</c>, lines 17 to 19) and Ktisis's
@@ -65,13 +65,12 @@ internal sealed partial class PosingOverlay
         var toClip = camera.View * camera.Projection;
         var picked = panel.Picked;
 
-        // Every light made, then the picked camera light (an unpicked one has no shape: it can't be clicked from here).
+        // Every light made. GPose's camera lights get no shape or gizmo, picked or not: the game holds them relative to the camera, so their
+        // place as a world point is nowhere near where they light from, and they are edited from the panel's fields alone.
         var targets = new List<LightTarget>();
         foreach (var view in lights.Views)
             if (lights.Read(view.Id) is { } read)
                 targets.Add(new LightTarget(new LightPanel.Pick(view.Id, null), view.Label, read.Values));
-        if (picked is { Camera: { } slot } pick && lights.ReadCamera(slot) is { } cameraLight)
-            targets.Add(new LightTarget(pick, LightList.CameraLabel(slot), cameraLight.Values));
 
         // Each light's strokes on the screen; its small shape's runs are what a click hits.
         var drawn = new List<(LightStrokeKind Kind, List<Vector2[]> Runs)>[targets.Count];
