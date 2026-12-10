@@ -25,6 +25,7 @@ internal static class ExtrasScenarios
         Scenarios.Run(AttachedRootShows);
         Scenarios.Run(PhysicsBonesLeftOut);
         Scenarios.Run(HotkeyTakesExactModifiers);
+        Scenarios.Run(HotkeysListenWithGameInFront);
         Scenarios.Run(TwinIkAims);
         Scenarios.Run(TwinIkSharedBonesFallBack);
         Scenarios.Run(TwinIkBendMirrors);
@@ -59,6 +60,29 @@ internal static class ExtrasScenarios
         Assertions.Check(!Hotkeys.Takes(0x51, asked, none), "with nothing selected, Clear selection's plain Q is the game's again");
         var shared = new Dictionary<HotkeyAction, HotkeyBinding>(onQ) { [HotkeyAction.Undo] = new(0x51) };
         Assertions.Check(Hotkeys.Unasked(shared, false) == null, "a key an earlier action runs (Undo on Q) stays taken");
+    }
+
+    static void HotkeysListenWithGameInFront()
+    {
+        // Listening(windowFocused, wantText, gposing, gameInFront, wantKeyboard, gameTyping)
+        Assertions.Check(Hotkeys.Listening(true, false, false, false, true, false), "the window in front listens, even with ImGui wanting the keyboard");
+        Assertions.Check(Hotkeys.Listening(false, false, true, true, false, false), "the game in front in GPose, no ImGui keyboard: the window listens");
+        Assertions.Check(!Hotkeys.Listening(false, false, false, true, false, false), "outside GPose the game keeps its keys");
+        Assertions.Check(!Hotkeys.Listening(false, false, true, false, false, false), "another program in front: nothing");
+        Assertions.Check(!Hotkeys.Listening(false, false, true, true, false, true), "typing into the game's chat: nothing");
+        Assertions.Check(!Hotkeys.Listening(false, false, true, true, true, false), "another ImGui window wanting the keyboard: nothing");
+        Assertions.Check(!Hotkeys.Listening(true, true, true, true, false, false) && !Hotkeys.Listening(false, true, true, true, false, false),
+            "a field taking text: never");
+
+        var table = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [HotkeyAction.SelectParent] = new(Hotkeys.E) };
+        Assertions.Check(Hotkeys.YieldsToCamera(table, Hotkeys.E, false, true, false), "with the game in front, a flying camera keeps its E");
+        Assertions.Check(!Hotkeys.YieldsToCamera(table, Hotkeys.E, true, true, false), "with the window in front, the action on E runs too");
+        Assertions.Check(!Hotkeys.YieldsToCamera(table, Hotkeys.E, false, false, false), "no camera flying: the action on E runs");
+        Assertions.Check(!Hotkeys.YieldsToCamera(table, Hotkeys.Z, false, true, false) && !Hotkeys.YieldsToCamera(table, Hotkeys.CloseBracket, false, true, false),
+            "keys the camera doesn't fly on run while it flies");
+        Assertions.Check(Hotkeys.YieldsToCamera(table, Hotkeys.Escape, false, false, true) && !Hotkeys.YieldsToCamera(table, Hotkeys.Escape, false, false, false),
+            "the Escape that left the free camera doesn't clear the selection too");
+        Assertions.Check(!Hotkeys.YieldsToCamera(table, Hotkeys.Escape, true, false, true), "with the window in front, Escape is the window's");
     }
 
     static void TwinIkAims()

@@ -368,13 +368,15 @@ internal sealed class PosingWindow : ToolWindow
             Ui.EmptyState(FontAwesomeIcon.Child, "Loading…");
             return;
         }
-        // Escape closes the open popup, and on the actor's pose runs the action bound to it (clearing the selection) when that fires: it
-        // mustn't close the window as well, nor reach the game (GPose would end), on any frame it stays held after it did one of those. The
-        // game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes the window as usual.
+        // Escape closes the open popup (with the window in front), and on the actor's pose runs the action bound to it (clearing the
+        // selection) when that fires, with the window or the game in front (HotkeysListen): it mustn't close the window as well, nor reach
+        // the game (GPose would end), on any frame it stays held after it did one of those. The game's Escape is taken on those frames
+        // whatever has the keyboard; on every other frame it closes the window as usual.
         var escapeDown = ShortcutKeys.Down(VirtualKey.ESCAPE);
-        var guarded = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) &&
-                      (ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
-                       Pick == ScenePick.Actor && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive() && Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0));
+        var popupOpen = ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel);
+        var guarded = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && popupOpen ||
+                      Pick == ScenePick.Actor && HotkeysListen(editor).Listening && !popupOpen && !ImGui.IsAnyItemActive() &&
+                      Hotkeys.EscapeFires(editor.HotkeyTable, editor.Selection.Count > 0);
         escapeHeld = escapeDown && (escapeHeld || guarded);
         RespectCloseHotkey = !(guarded || escapeHeld);
         if (!RespectCloseHotkey)
@@ -1667,28 +1669,44 @@ internal sealed class PosingWindow : ToolWindow
     // ---- Keys ----
 
     /// <summary>
-    /// The hotkeys (<see cref="Hotkeys"/>, Brio's action table polled as its <c>InputManagerService</c> does), while the window has focus and
-    /// no field takes text: each bound key is asked about once a frame, and only when a binding on it matches the modifiers held, so a
-    /// plain Z or Y stays the game's (as Instant Edit's Bones panel). The action runs through <see cref="PoseEditor.Run"/>.
+    /// The hotkeys (<see cref="Hotkeys"/>, Brio's action table polled as its <c>InputManagerService</c> does), while the window has focus, or
+    /// the game has the keyboard in GPose (<see cref="Hotkeys.Listening"/>, so a bone clicked in the scene keeps them), and no field takes
+    /// text: each bound key is asked about once a frame, and only when a binding on it matches the modifiers held, so a plain Z or Y stays
+    /// the game's (as Instant Edit's Bones panel). With the game in front, a flying free camera's keys stay the camera's
+    /// (<see cref="Hotkeys.YieldsToCamera"/>). The action runs through <see cref="PoseEditor.Run"/>.
     /// </summary>
     private void HandleKeys(PoseEditor editor)
     {
         // Clear selection's key, asked about while bones were selected, is the game's again once none is.
         if (Hotkeys.Unasked(editor.HotkeyTable, editor.Selection.Count > 0) is { } unasked)
             keys.Unask(unasked);
-        if (!ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) || ImGui.GetIO().WantTextInput)
+        var (listening, focused) = HotkeysListen(editor);
+        if (!listening)
             return;
         keys.Claim();
         if (ImGui.IsAnyItemActive() || ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel))
             return;
         var table = editor.HotkeyTable;
+        var flying = FreeKeys?.Flying == true;
+        var leftOnEscape = FreeKeys?.EscapeHeld == true;
         foreach (var key in Hotkeys.Keys(table))
         {
+            if (Hotkeys.YieldsToCamera(table, key, focused, flying, leftOnEscape))
+                continue;
             // Clear selection with nothing selected isn't asked about: asked, its key would be taken, and an Escape couldn't close the window.
             if (Hotkeys.Match(table, key, keys.Ctrl, keys.Shift, keys.Alt) is { } action && (action != HotkeyAction.ClearSelection || editor.Selection.Count > 0) &&
                 keys.Pressed(editor.HotkeyOf(action)))
                 editor.Run(action);
         }
+    }
+
+    /// <summary>Whether the hotkeys run now (<see cref="Hotkeys.Listening"/>), and whether through the window's focus rather than the game's keyboard.</summary>
+    private static (bool Listening, bool Focused) HotkeysListen(PoseEditor editor)
+    {
+        var io = ImGui.GetIO();
+        var focused = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
+        return (Hotkeys.Listening(focused, io.WantTextInput, editor.Session.GPose.IsGPosing, FreeCameraKeys.GameInFront(), io.WantCaptureKeyboard,
+            ShortcutKeys.GameTyping()), focused);
     }
 
     /// <summary>A hotkey was bound again: the keys taken from the game start over.</summary>

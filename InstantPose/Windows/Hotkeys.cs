@@ -90,7 +90,8 @@ public sealed record HotkeyBinding(int Key, bool Ctrl = false, bool Shift = fals
 /// bindings two actions share. The free camera's keys are apart: held, not pressed, each counting while its key and at least its modifiers
 /// are down (<see cref="FlightInput"/>), and never polled or matched as the pressed ones are. The cutscene's keys are apart too: pressed, but
 /// read on the framework tick with the game or the posing window in front (<c>CutsceneKeys</c>), so they work with the windows hidden,
-/// and never by the window's own key handling. Pure; the offline tests compile this file.
+/// and never by the window's own key handling. The pressed ones run while the posing window is open and has the keyboard, or the game
+/// has it in GPose (<see cref="Listening"/>). Pure; the offline tests compile this file.
 /// </summary>
 internal static class Hotkeys
 {
@@ -122,7 +123,7 @@ internal static class Hotkeys
             .SelectMany(action => action == HotkeyAction.ToggleAxes ? [action, HotkeyAction.ToggleBallAxes] : new[] { action }),
     ];
 
-    /// <summary>The actions a key press in the posing window runs, in <see cref="Order"/>.</summary>
+    /// <summary>The actions a key press runs while the posing window listens (<see cref="Listening"/>), in <see cref="Order"/>.</summary>
     public static readonly HotkeyAction[] Pressing = [.. Order.Where(action => !IsFlight(action) && !IsCutscene(action) && !IsGuides(action))];
 
     /// <summary>The free camera's keys, held while it flies.</summary>
@@ -239,8 +240,8 @@ internal static class Hotkeys
 
     /// <summary>
     /// The pairs of pressed actions (the cutscene's among them), or of free camera keys, bound to the same key with the same modifiers: only the
-    /// first of each pair fires. A free camera key and a pressed action never meet: one is read while the camera flies with the game in front,
-    /// the other in the window.
+    /// first of each pair fires. A free camera key and a pressed action aren't listed: with the game in front, a flying camera's key is the
+    /// camera's (<see cref="YieldsToCamera"/>), and with the posing window in front, both run.
     /// </summary>
     public static List<(HotkeyAction First, HotkeyAction Second)> Conflicts(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table)
     {
@@ -290,6 +291,23 @@ internal static class Hotkeys
     /// action (<see cref="EscapeFires"/>).
     /// </summary>
     public static bool Takes(int key, IReadOnlySet<int> asked, int held) => !(key == Escape && held == 0) && asked.Contains(held);
+
+    /// <summary>
+    /// Whether the posing window runs its pressed actions now: never while a field takes text (<paramref name="wantText"/>); with the window
+    /// in front (<paramref name="windowFocused"/>, itself or a child), or with the game in front in GPose when no other window or field wants
+    /// the keyboard and no game text field has it (as the cutscene's keys are read). So a bone clicked in the scene, which leaves the window,
+    /// keeps the keys; outside GPose the game keeps its plain keys, such as [ and ].
+    /// </summary>
+    public static bool Listening(bool windowFocused, bool wantText, bool gposing, bool gameInFront, bool wantKeyboard, bool gameTyping) =>
+        !wantText && (windowFocused || gposing && gameInFront && !wantKeyboard && !gameTyping);
+
+    /// <summary>
+    /// Whether a pressed action on <paramref name="key"/> stands aside for the free camera: only with the game in front (not
+    /// <paramref name="windowFocused"/>), while the camera is <paramref name="flying"/> and the key is one of its held keys
+    /// (<see cref="FlightKeys"/>), or on the Escape that just left it (<paramref name="leftOnEscape"/>), so one press doesn't do both.
+    /// </summary>
+    public static bool YieldsToCamera(IReadOnlyDictionary<HotkeyAction, HotkeyBinding> table, int key, bool windowFocused, bool flying, bool leftOnEscape) =>
+        !windowFocused && (flying && FlightKeys(table).Contains(key) || leftOnEscape && key == Escape);
 
     public static string Name(HotkeyAction action) => action switch
     {

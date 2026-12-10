@@ -335,7 +335,7 @@ internal sealed class SettingsWindow : ToolWindow
         if (conflicts.Count > 0)
             Ui.Banner("hotkey-conflicts", Severity.Warning, "These share a key, so only the first runs: " +
                 string.Join("; ", conflicts.Select(pair => $"{Hotkeys.Name(pair.First)} and {Hotkeys.Name(pair.Second)}")));
-        Ui.HintWrapped("Keys work while the posing window is in front, except the free camera's, the cutscene's and the guides'.");
+        Ui.HintWrapped("Keys work while the posing window is open, with it or the game in front (in GPose). The free camera's, the cutscene's and the guides' work with the windows closed too.");
         if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
             Ui.HintWrapped("Escape also closes popups. With bones selected, it clears the selection and the window stays open.");
         if (!ImGui.BeginTable("hotkeys", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))

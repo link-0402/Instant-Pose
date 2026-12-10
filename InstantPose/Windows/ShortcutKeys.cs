@@ -10,7 +10,8 @@ namespace InstantPose.Windows;
 /// The posing window's shortcut keys. Real key presses don't always reach ImGui: in GPose the game's key state had C and
 /// Q down while ImGui never saw them, and Q lowered the camera instead. So a key also counts when the game's key state has
 /// it, and a key taken from there is cleared so the game doesn't act on it as well. Clearing it while drawing is too late,
-/// though: the game has already acted on it that frame. So while the window has the keyboard (<see cref="Claim"/>), the
+/// though: the game has already acted on it that frame. So while the window listens for them (<see cref="Claim"/>: it has the
+/// keyboard, or the game has it in GPose), the
 /// shortcut keys are taken from the game's state at the start of the next game frame, before the camera reads them, and
 /// kept for the draw. Copied from Instant Edit's <c>Ui/Timeline/ShortcutKeys.cs</c>, with its exact-modifier key bindings
 /// (<see cref="Pressed(HotkeyBinding)"/>) and its <c>ClaimOnly</c> as <see cref="Withhold"/> (one key, whatever has the keyboard),
@@ -20,7 +21,7 @@ internal sealed partial class ShortcutKeys : IDisposable
 {
     private readonly IKeyState keys;
     private readonly IFramework framework;
-    // Keys a shortcut has asked about: the ones taken from the game while the window has the keyboard, each only
+    // Keys a shortcut has asked about: the ones taken from the game while the window listens (Claim), each only
     // with exactly the modifiers one of its shortcuts needs held (Hotkeys.Modifiers, Hotkeys.Takes).
     private readonly Dictionary<VirtualKey, HashSet<int>> watched = [];
     // Keys the next game frame takes whatever has the keyboard (Withhold).
@@ -46,8 +47,8 @@ internal sealed partial class ShortcutKeys : IDisposable
     public void Dispose() => framework.Update -= Take;
 
     /// <summary>
-    /// The window has the keyboard this frame; the next game frame takes the shortcut keys from the game.
-    /// Key handlers call it each frame, where they tell ImGui they want the keyboard.
+    /// The window listens for its shortcut keys this frame (it has the keyboard, or the game has it in GPose); the next game frame
+    /// takes the shortcut keys from the game. Key handlers call it each frame they listen.
     /// </summary>
     public void Claim() => claimed = true;
 

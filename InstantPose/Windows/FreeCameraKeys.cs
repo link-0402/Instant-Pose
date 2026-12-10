@@ -42,6 +42,9 @@ internal sealed unsafe partial class FreeCameraKeys(PoseSession session, PoseEdi
     /// <summary>Whether the keys move a free camera now: one flies, its hook is on and the camera can be set.</summary>
     public bool Flying => session.CameraControl.Flight != null && session.GPose.IsGPosing && session.CameraHooks.UpdateOn && session.CameraControl.Problem == null;
 
+    /// <summary>Whether the Escape that left the free camera is still held: the posing window's keys leave it alone too.</summary>
+    public bool EscapeHeld => escapeHeld;
+
     /// <summary>A new free camera's speed, metres a second; saved.</summary>
     public float Speed
     {
