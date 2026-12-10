@@ -14,7 +14,7 @@ namespace InstantPose.Testing;
 /// </summary>
 internal sealed partial class BridgeTools
 {
-    /// <summary>The button that opens the posing window again in GPose (P9.2), set once the posing core runs.</summary>
+    /// <summary>The button that opens the main window again in GPose (P9.2), set once the posing core runs.</summary>
     public ReopenButton? Reopen { get; init; }
 
     /// <summary>Runs on the bridge's worker thread: begin-type actions wait for the writer to copy the primary bone's partial.</summary>
@@ -23,8 +23,12 @@ internal sealed partial class BridgeTools
         var action = String(arguments, "action") ?? "state";
         var (primary, body) = OnFramework(() =>
         {
-            // The overlay draws, and the editor watches the primary bone's partial and the body, while the window is open.
-            window.IsOpen = action != "close";
+            // The overlay draws, and the editor watches the primary bone's partial and the body, while the main window is open (the plugin on);
+            // the Posing window opens with it, the bone editor these actions drive. Close closes the main window, the plugin off.
+            if (window.MainWindow != null)
+                window.MainWindow.IsOpen = action != "close";
+            if (action != "close")
+                window.IsOpen = true;
             editor.Refresh();
             return (editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, editor.Slot, bone.PartialIndex) : (PartialKey?)null,
                 editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null);
@@ -434,7 +438,8 @@ internal sealed partial class BridgeTools
             ["settingsHeld"] = settings.Held,
             ["gposing"] = session.GPose.IsGPosing,
             ["frame"] = session.Frame,
-            ["windowOpen"] = window.IsOpen,
+            ["windowOpen"] = window.MainOpen,
+            ["posingWindowOpen"] = window.IsOpen,
             ["actor"] = editor.Actor is { } actor ? new JsonObject { ["index"] = actor.ObjectIndex, ["name"] = actor.Name } : null,
             ["slot"] = new JsonObject
             {

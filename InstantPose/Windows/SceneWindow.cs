@@ -1,45 +1,28 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
+using Dalamud.Interface.Windowing;
 using InstantPose.Game;
 using LinkUi;
 
 namespace InstantPose.Windows;
 
 /// <summary>
-/// What the main window shows (U2): the kind of part picked in the Scene window. Which actor, prop, light or camera it is stays the owner's own
-/// pick (the posed actor, <see cref="PropPanel.Picked"/>, <see cref="LightPanel.Picked"/>, the current camera), which the overlay, the hotkeys
-/// and the GPose target sync change too. SceneFile is the view a scene Save as or Load opens; Presets the actor presets; LightFolder a Lights
-/// folder (<see cref="LightFolderPanel.Folder"/>), whose lighting setup panel the main window shows (lighting-setups-map L3).
-/// </summary>
-internal enum ScenePick
-{
-    None,
-    World,
-    Camera,
-    Actor,
-    Prop,
-    Light,
-    WorldLights,
-    Presets,
-    SceneFile,
-    LightFolder,
-}
-
-/// <summary>
-/// The Scene window (U2, docs/research/ui-redesign-map.md), beside the main window and drawn while it is open: the scene file buttons on top,
-/// then one tree of World, Cameras, Actors, Props and Lights. A click on a row picks it (<see cref="ScenePick"/>) and the main window shows its
-/// editor; an actor's click is the old actor list's (the actor to pose, Ctrl or Shift picks several). Each group folds (kept for the session),
-/// has a + to add one, and a right-click for New folder and Delete all. Each row has its kind's glyph, its name, a state mark, the eye (a
-/// camera's lock) on the right, and a right-click menu: Rename, Clone, Move to you, Move to camera and Delete (asked first), as the part allows.
-/// Folders (<see cref="SceneTree"/>) live in one group each: parts and folders are dragged onto a folder to go in it, onto a part to go before
-/// it, or onto the group's header to come out. A Lights folder's click picks it (<see cref="ScenePick.LightFolder"/>): the main window shows its
-/// lighting setup panel (<see cref="LightFolders"/>). The Lights + menu's Lighting setup... lists the built-in setups, then yours (renamed and
-/// deleted there), and places the one clicked at the subject: the actor picked here, else the GPose target, else you (lighting-setups-map L3).
-/// Every action is the owner's own (<see cref="ActorRoster"/>, <see cref="PropSpawns"/>, <see cref="LightList"/>, <see cref="CameraList"/>,
-/// <see cref="SceneTreeActions"/>, <see cref="LightSetupActions"/>). Framework thread only.
+/// The main window (R1a, docs/research/ui-redesign-map.md; the U2 Scene window grown into it): while it is open the plugin is on. A toolbar
+/// (the Posing window, the pose library and the Scene menu), then the scene's tree of World, Cameras, Actors, Props and Lights, a splitter, and
+/// under it the picked row's details: a header naming it, then its editor (<see cref="DrawDetails"/>). A click on a row picks it
+/// (<see cref="ScenePick"/>) and changes only the details; an actor's click is the old actor list's (the actor to pose, Ctrl or Shift picks
+/// several), and a double-click opens the Posing window. Each group folds (kept for the session), has a + to add one, and a right-click for New
+/// folder and Delete all. Each row has its kind's glyph, its name, a state mark, the eye (a camera's lock) on the right, and a right-click
+/// menu: Rename, Clone, Move to you, Move to camera and Delete (asked first), as the part allows. Folders (<see cref="SceneTree"/>) live in one
+/// group each: parts and folders are dragged onto a folder to go in it, onto a part to go before it, or onto the group's header to come out. A
+/// Lights folder's click picks it (<see cref="ScenePick.LightFolder"/>): the details show its lighting setup panel. The Lights + menu's
+/// Lighting setup... lists the built-in setups, then yours (renamed and deleted there), and places the one clicked at the subject: the actor
+/// picked here, else the GPose target, else you (lighting-setups-map L3). Created with the plugin, so it shows Loading… and the start error;
+/// the posing core's parts arrive later (<see cref="Actions"/> and the <see cref="PosingWindow"/>'s). Every action is the owner's own
+/// (<see cref="ActorRoster"/>, <see cref="PropSpawns"/>, <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="SceneTreeActions"/>,
+/// <see cref="LightSetupActions"/>). Framework thread only.
 /// </summary>
 internal sealed class SceneWindow : ToolWindow
 {
@@ -49,20 +32,29 @@ internal sealed class SceneWindow : ToolWindow
     private const string FolderDeletePopup = "scene-delete-folder";
     private const string WorldPopup = "scene-world-actors";
     private const string SetupsPopup = "scene-light-setups";
+    private const string ReferencesPopup = "reference-images";
+    private const string SceneMenu = "scene-menu";
+    // The list's and the details' least heights, in pixels at 100 %.
+    private const float MinList = 80;
+    private const float MinDetails = 180;
 
     /// <summary>What the rename popup renames: the hint, the most characters, the rename, and for an actor the button back to the game's name.</summary>
     private sealed record Renaming(string Hint, int MaxLength, Func<string, string?> Apply, Func<string?>? Clear = null, string? ClearTip = null);
 
     private readonly PosingWindow posing;
-    private readonly PoseSession session;
-    private readonly ActorRoster roster;
-    private readonly PoseEditor editor;
-    private readonly SceneTreeActions actions;
     private readonly Configuration config;
     private readonly Action save;
     private readonly ShortcutKeys keys;
     private readonly FileDialogManager dialogs = new();
-    private readonly LightSetupActions setups;
+    private readonly EscapeGuard escape;
+
+    // The posing core's parts, bound on the first draw after it started (Bind).
+    private PoseSession session = null!;
+    private ActorRoster roster = null!;
+    private PoseEditor editor = null!;
+    private SceneTreeActions actions = null!;
+    private LightSetupActions setups = null!;
+    private LightFolderPanel lightFolders = null!;
 
     // Your lighting setup being renamed in the list, and its new name.
     private string? setupRenaming;
@@ -76,7 +68,7 @@ internal sealed class SceneWindow : ToolWindow
     private IReadOnlyList<PropView> propViews = [];
     private IReadOnlyList<LightView> lightViews = [];
 
-    // The node being dragged, a popup to open at the window's level, the last action's problem.
+    // The node being dragged, a popup to open at the list's level, the last action's problem.
     private SceneNode? dragging;
     private string? opening;
     private string? problem;
@@ -86,45 +78,34 @@ internal sealed class SceneWindow : ToolWindow
     private Guid? folderDeleting;
     private string worldSearch = string.Empty;
     private bool openCatalog;
-    // Escape went down while it closed a popup: the window ignores it until it is let go.
-    private bool escapeHeld;
+    // The header's reference images button was clicked: its popup opens in the content's scope.
+    private bool openReferences;
+    // The splitter moved the list's height during the drag under way: saved when it is let go.
+    private bool splitMoved;
 
-    public SceneWindow(PosingWindow posing, PoseSession session, ActorRoster roster, PoseEditor editor, SceneTreeActions actions, Configuration config,
-        Action save, ShortcutKeys keys)
-        : base("Scene###instantpose-scene")
+    public SceneWindow(PosingWindow posing, Configuration config, Action save, ShortcutKeys keys)
+        : base("Instant Pose###instantpose-scene", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         this.posing = posing;
-        this.session = session;
-        this.roster = roster;
-        this.editor = editor;
-        this.actions = actions;
         this.config = config;
         this.save = save;
         this.keys = keys;
-        setups = new LightSetupActions(session, roster);
-        LightFolders = new LightFolderPanel(setups);
-        Size = new Vector2(260, 560);
+        escape = new EscapeGuard(keys, () => posing.EscapeRanThisFrame);
+        Size = new Vector2(340, 720);
         SizeCondition = ImGuiCond.FirstUseEver;
-        IsOpen = config.ShowSceneWindow;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(320, 420), MaximumSize = new Vector2(float.MaxValue, float.MaxValue) };
+        // Plugin adds Settings and Window size after this.
+        HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Image, "Reference images", () => openReferences = true));
     }
 
-    /// <summary>The picked Lights folder's panel, which the main window draws while <see cref="ScenePick.LightFolder"/> is picked.</summary>
-    public LightFolderPanel LightFolders { get; }
+    /// <summary>The scene tree's actions, once the posing core has started; the rest of the core comes through the <see cref="PosingWindow"/>.</summary>
+    public SceneTreeActions? Actions { get; set; }
 
-    /// <summary>Drawn only while the main window is open, whose editor it picks for.</summary>
-    public override bool DrawConditions() => posing.IsOpen;
+    /// <summary>The details' tab of each kind with tabs (<see cref="DetailTabNames"/>), held between rows of one kind and across picks.</summary>
+    internal DetailTabs Tabs { get; } = new();
 
-    public override void OnOpen() => Remember(true);
-
-    public override void OnClose() => Remember(false);
-
-    private void Remember(bool open)
-    {
-        if (config.ShowSceneWindow == open)
-            return;
-        config.ShowSceneWindow = open;
-        save();
-    }
+    /// <summary>The main window closed, which turns the plugin off (<see cref="PosingWindow.MainClosed"/>).</summary>
+    public override void OnClose() => posing.MainClosed();
 
     protected override void DrawContent()
     {
@@ -134,32 +115,118 @@ internal sealed class SceneWindow : ToolWindow
 
     private void DrawWindow()
     {
-        // As the main window: Escape that closes a popup mustn't close the window or reach the game (GPose would end).
-        var focused = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
-        var guarded = focused && ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel);
-        escapeHeld = ShortcutKeys.Down(VirtualKey.ESCAPE) && (escapeHeld || guarded);
-        RespectCloseHotkey = !(guarded || escapeHeld);
-        if (!RespectCloseHotkey)
-            keys.Withhold(VirtualKey.ESCAPE);
-        if (focused && !ImGui.GetIO().WantTextInput && !ImGui.IsAnyItemActive())
+        if (posing.StartError is { } error)
         {
-            posing.FreeKeys?.WindowHasKeyboard();
-            posing.Cutscene?.WindowHasKeyboard();
+            Ui.Banner("start-error", Severity.Error, error);
+            return;
         }
+        if (posing.Editor is not { } posed || posing.Roster is not { } actors || Actions is not { } tree)
+        {
+            Ui.EmptyState(FontAwesomeIcon.Child, "Loading…");
+            return;
+        }
+        Bind(posed, actors, tree);
+        posing.MainDrawn();
+        // The editor follows the session every frame the plugin is on: the posed actor moves on when its own goes, GPose's end clears the locks.
+        editor.Refresh();
+        // Escape closes the open popup with the window in front, and with an actor picked runs the action bound to it when that fires with the
+        // game in front (the list's focus doesn't count for the hotkeys): it mustn't close the window as well, nor reach the game.
+        RespectCloseHotkey = escape.Respect(EscapeGuard.PopupFocused() || posing.EscapeRunsHotkey(editor, false));
+        posing.ShareKeyboard();
+        // While Brio or Ktisis is loaded (p8-map decision 10): they pose the same bones and camera; nothing switches either off.
+        if (posing.OtherPlugins?.Banner is { } banner)
+            Ui.Banner("posing-plugins", banner.Warning ? Severity.Warning : Severity.Info, banner.Text);
+        DrawReferences();
+        DrawToolbar();
         if (!session.GPose.IsGPosing)
         {
             Ui.EmptyState(FontAwesomeIcon.Sitemap, "Not in GPose", "Enter GPose to see the scene.");
             ImGui.Spacing();
             if (Ui.IconTextButton(FontAwesomeIcon.Users, "Actor presets", "Make and edit actor presets. They spawn in GPose."))
-                Show(ScenePick.Presets);
+                ShowPresets();
             return;
         }
-        if (posing.Scene is { } scene && scene.DrawButtons(posing.SceneLoadPanel, dialogs, () => posing.Library?.ShowScenes()))
-            Show(ScenePick.SceneFile);
         if (problem != null)
             Ui.Banner("scene-window-problem", Severity.Warning, problem);
-        ImGui.Spacing();
+        DrawSplit();
+    }
 
+    /// <summary>Takes the posing core's parts once it has started.</summary>
+    private void Bind(PoseEditor posed, ActorRoster actors, SceneTreeActions tree)
+    {
+        if (posed == editor && actors == roster && tree == actions)
+            return;
+        editor = posed;
+        session = posed.Session;
+        roster = actors;
+        actions = tree;
+        setups = new LightSetupActions(session, roster);
+        lightFolders = new LightFolderPanel(setups);
+    }
+
+    /// <summary>
+    /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library) and the Scene menu (Save, Save as, Load, the
+    /// scene library); then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
+    /// save did.
+    /// </summary>
+    private void DrawToolbar()
+    {
+        var bones = posing.IsOpen;
+        if (Ui.ToggleButton("Posing##posing-window", ref bones))
+            posing.IsOpen = bones;
+        Ui.Tooltip("Show or hide the Posing window, where you pose bones.");
+        ImGui.SameLine();
+        var library = posing.Library?.IsOpen == true;
+        if (Ui.ToggleButton("Library##pose-library", ref library))
+            posing.ToggleLibrary();
+        Ui.Tooltip("Show or hide the pose library.");
+        ImGui.SameLine();
+        if (UiHelpers.MenuButton("Scene##scene-menu-open", posing.Scene != null))
+            ImGui.OpenPopup(SceneMenu);
+        if (ImGui.BeginPopup(SceneMenu))
+        {
+            posing.CloseOnEscape();
+            if (posing.Scene is { } scene && scene.DrawMenu(posing.SceneLoadPanel, dialogs, () => posing.Library?.ShowScenes()))
+                posing.SceneFileWindow?.Show();
+            ImGui.EndPopup();
+        }
+        if (posing.Scene is { HasStatus: true } saver)
+            saver.DrawStatus();
+        ImGui.Spacing();
+    }
+
+    /// <summary>
+    /// The list over the details, each scrolling on its own, with a splitter between them. The list's height is the stored one
+    /// (<see cref="Configuration.SceneListHeight"/>), which only a drag changes, drawn within what leaves the details their room
+    /// (<see cref="ScenePicks.ListHeight"/>).
+    /// </summary>
+    private void DrawSplit()
+    {
+        var scale = Theme.Current.Metrics.Scale;
+        var room = ImGui.GetContentRegionAvail().Y - Theme.Current.Metrics.SplitterHit - ImGui.GetStyle().ItemSpacing.Y * 2;
+        var height = ScenePicks.ListHeight(config.SceneListHeight * scale, room, MinList * scale, MinDetails * scale);
+        if (ImGui.BeginChild("scene-list", new Vector2(0, height)))
+            DrawList();
+        ImGui.EndChild();
+        var dragged = height;
+        var released = Ui.Splitter("scene-split", ref dragged, MathF.Min(MinList * scale, height), MathF.Max(height, room - MinDetails * scale),
+            ImGui.GetContentRegionAvail().X, vertical: false);
+        if (dragged != height)
+        {
+            config.SceneListHeight = dragged / scale;
+            splitMoved = true;
+        }
+        if (released && splitMoved)
+        {
+            splitMoved = false;
+            save();
+        }
+        DrawDetails();
+    }
+
+    /// <summary>The tree, then the popups its rows and menus open, at the list's level where they are drawn.</summary>
+    private void DrawList()
+    {
         actorRows = roster.Rows();
         propViews = session.Props.Views;
         lightViews = session.Lights.Views;
@@ -179,7 +246,7 @@ internal sealed class SceneWindow : ToolWindow
         if (!ImGui.IsMouseDown(ImGuiMouseButton.Left) && ImGui.GetDragDropPayload().IsNull)
             dragging = null;
 
-        // Popups asked for from menus and rows open here, at the window's level, where they are drawn.
+        // Popups asked for from menus and rows open here, at the list's level, where they are drawn.
         if (opening != null)
         {
             ImGui.OpenPopup(opening);
@@ -192,7 +259,7 @@ internal sealed class SceneWindow : ToolWindow
         }
         if (posing.Props is { } props)
         {
-            // A placing the catalog refused shows here: the prop editor's banner shows only while a prop is picked.
+            // A placing the catalog refused shows in the window's banner: the prop editor's shows only while a prop is picked.
             if (props.DrawCatalog(session, out var refused))
                 Show(ScenePick.Prop);
             if (refused != null)
@@ -205,11 +272,139 @@ internal sealed class SceneWindow : ToolWindow
         DrawSetups();
     }
 
-    /// <summary>Picks what the main window shows, and opens it.</summary>
-    private void Show(ScenePick pick)
+    // ---- Details ----
+
+    /// <summary>
+    /// The picked row's details: a header (its kind's glyph, its name, the kind on the right), then its editor, scrolling on its own; a hint
+    /// while nothing is picked.
+    /// </summary>
+    private void DrawDetails()
     {
-        posing.Pick = pick;
-        posing.IsOpen = true;
+        if (posing.Pick == ScenePick.None)
+        {
+            Ui.Hint("Pick an item in the list to edit it.");
+            return;
+        }
+        DrawDetailsHeader();
+        // The kind's tabs, outside the scrolling child so they never scroll away; each kind keeps its own (Tabs), between rows and picks.
+        var tab = 0;
+        if (DetailTabNames() is { Length: > 0 } names)
+        {
+            tab = Tabs.Get(posing.Pick, names.Length);
+            if (Ui.TabStrip("details-tabs", names, ref tab))
+                Tabs.Set(posing.Pick, tab, names.Length);
+        }
+        if (ImGui.BeginChild("scene-details", Vector2.Zero))
+        {
+            switch (posing.Pick)
+            {
+                case ScenePick.Actor:
+                    posing.ActorPanel.Draw(editor);
+                    break;
+                case ScenePick.Prop:
+                    posing.Props?.Draw(session, editor, posing.Places);
+                    break;
+                case ScenePick.Light:
+                    posing.Lights.Draw(session, roster, editor, tab);
+                    break;
+                case ScenePick.WorldLights:
+                    posing.Lights.DrawWorldLights(session);
+                    break;
+                case ScenePick.Camera:
+                    posing.Camera.Draw(session, posing.FreeKeys, editor.HotkeyTable, roster, posing.Cutscene, dialogs, editor, posing.Places);
+                    break;
+                case ScenePick.World:
+                    posing.World.Draw(session);
+                    break;
+                case ScenePick.LightFolder:
+                    lightFolders.Draw(session, roster);
+                    break;
+            }
+        }
+        ImGui.EndChild();
+    }
+
+    /// <summary>
+    /// The picked kind's tab names, or null for a single page (R1b: the Light editor's; R2 adds Camera, World and Actor here, each with its
+    /// editor taking the tab). The world lights row and a lights folder stay single pages.
+    /// </summary>
+    private string[]? DetailTabNames() => posing.Pick switch
+    {
+        ScenePick.Light => posing.Lights.Tabs(session),
+        _ => null,
+    };
+
+    /// <summary>The details' header: the kind's glyph, the picked item's name (the kind's while none is), and the kind in the muted colour on the right.</summary>
+    private void DrawDetailsHeader()
+    {
+        var (icon, kind) = posing.Pick switch
+        {
+            ScenePick.Actor => (FontAwesomeIcon.User, "Actor"),
+            ScenePick.Prop => (FontAwesomeIcon.Cube, "Prop"),
+            ScenePick.Light => (FontAwesomeIcon.Lightbulb, "Light"),
+            ScenePick.WorldLights => (FontAwesomeIcon.Globe, "Lights"),
+            ScenePick.LightFolder => (FontAwesomeIcon.FolderOpen, "Lights folder"),
+            ScenePick.Camera => (session.Cameras.Current.Kind == CameraKind.Free ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, "Camera"),
+            _ => (FontAwesomeIcon.Globe, "World"),
+        };
+        var name = PickedName() ?? kind;
+        ImGui.AlignTextToFramePadding();
+        Ui.Icon(icon, Theme.Current.Palette.Accent);
+        ImGui.SameLine();
+        ImGui.TextUnformatted(name);
+        if (name != kind)
+        {
+            Ui.AlignRight(ImGui.CalcTextSize(kind).X);
+            Ui.Muted(kind);
+        }
+        ImGui.Separator();
+    }
+
+    /// <summary>The picked item's name for the details' header; null for none.</summary>
+    private string? PickedName() => posing.Pick switch
+    {
+        ScenePick.Actor => editor.Actor is { } actor ? roster.Row(actor.ObjectIndex)?.Shown : null,
+        ScenePick.Prop => session.Props.Views.FirstOrDefault(view => view.Id == posing.Props?.Picked)?.Label,
+        ScenePick.Light => posing.Lights.Picked is { } pick
+            ? pick.Id is { } id ? session.Lights.Views.FirstOrDefault(view => view.Id == id)?.Label : LightList.CameraLabel(pick.Camera!.Value)
+            : null,
+        ScenePick.Camera => session.Cameras.Current.Name,
+        ScenePick.World => "World",
+        ScenePick.WorldLights => "World lights",
+        ScenePick.LightFolder => lightFolders.Folder is { } folder ? session.Tree.Find(folder)?.Name : null,
+        _ => null,
+    };
+
+    /// <summary>The header's reference images popup, opened in the content's scope.</summary>
+    private void DrawReferences()
+    {
+        if (openReferences)
+        {
+            ImGui.OpenPopup(ReferencesPopup);
+            openReferences = false;
+        }
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextWindowSizeConstraints(new Vector2(320 * scale, 0), new Vector2(520 * scale, 600 * scale));
+        if (!ImGui.BeginPopup(ReferencesPopup))
+            return;
+        posing.CloseOnEscape();
+        if (posing.References is { } references)
+            references.DrawSection(dialogs);
+        else
+            Ui.Hint("Loading…");
+        ImGui.EndPopup();
+    }
+
+    /// <summary>Picks what the details show.</summary>
+    private void Show(ScenePick pick) => posing.Pick = pick;
+
+    /// <summary>Opens the actor presets window, in front.</summary>
+    private void ShowPresets()
+    {
+        if (posing.PresetsWindow is not { } window)
+            return;
+        window.IsOpen = true;
+        window.BringToFront();
     }
 
     /// <summary>Whether a folder's item is still there: your GPose character and our spawns, the props, the lights and the cameras.</summary>
@@ -251,9 +446,9 @@ internal sealed class SceneWindow : ToolWindow
         {
             posing.CloseOnEscape();
             var flying = list.Current.Kind == CameraKind.Free;
-            if (MenuItem("New camera", flying ? CameraList.FlyingRefused : null, "Add a camera at the current view and switch to it."))
+            if (UiHelpers.MenuItem("New camera", flying ? CameraList.FlyingRefused : null, "Add a camera at the current view and switch to it."))
                 Made(list.Create());
-            if (MenuItem("Free camera", null, "Add a flying camera at the current view."))
+            if (UiHelpers.MenuItem("Free camera", null, "Add a flying camera at the current view."))
                 Made(list.CreateFree(posing.FreeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, posing.FreeKeys?.Moves ?? true));
             ImGui.EndPopup();
         }
@@ -320,7 +515,7 @@ internal sealed class SceneWindow : ToolWindow
             foreach (var shape in LightPanel.Shapes)
             {
                 var name = LightPanel.ShapeName(shape);
-                if (MenuItem(name, null, $"Add a {name.ToLowerInvariant()} light at the camera, facing where it faces."))
+                if (UiHelpers.MenuItem(name, null, $"Add a {name.ToLowerInvariant()} light at the camera, facing where it faces."))
                 {
                     var made = lights.Add(shape);
                     posing.Lights.Made(made);
@@ -330,7 +525,7 @@ internal sealed class SceneWindow : ToolWindow
                 }
             }
             ImGui.Separator();
-            if (MenuItem("Lighting setup...", null, "Place a set of lights around an actor's head, facing the camera."))
+            if (UiHelpers.MenuItem("Lighting setup...", null, "Place a set of lights around an actor's head, facing the camera."))
                 opening = SetupsPopup;
             ImGui.EndPopup();
         }
@@ -374,7 +569,7 @@ internal sealed class SceneWindow : ToolWindow
         if (ImGui.BeginPopupContextItem("group-menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("New folder"))
+            if (UiHelpers.MenuItem("New folder"))
                 NewFolder(group, null);
             DeleteAllItem(group);
             ImGui.EndPopup();
@@ -406,7 +601,7 @@ internal sealed class SceneWindow : ToolWindow
                 return null;
             }),
         };
-        if (!MenuItem($"Delete all {label}...", count > 0 ? null : $"There are no {label} to delete."))
+        if (!UiHelpers.MenuItem($"Delete all {label}...", count > 0 ? null : $"There are no {label} to delete."))
             return;
         Confirm(count == 1 ? $"Delete 1 {label.TrimEnd('s')}?" : $"Delete {count} {label}?", "Delete all", run);
     }
@@ -425,14 +620,14 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.PushID(folder.Id.ToString("N"));
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        // A Lights folder is picked by a click on its name (the arrow folds it); its panel is the main window's.
+        // A Lights folder is picked by a click on its name (the arrow folds it); its panel shows in the details.
         var pickable = LightSetupGroups.Pickable(folder);
-        var picked = pickable && posing.Pick == ScenePick.LightFolder && LightFolders.Folder == folder.Id;
+        var picked = pickable && posing.Pick == ScenePick.LightFolder && lightFolders.Folder == folder.Id;
         var open = ImGui.TreeNodeEx($"{folder.Name} ({tree.ItemsIn(folder.Id).Count})###folder",
             ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.OpenOnArrow | (picked ? ImGuiTreeNodeFlags.Selected : ImGuiTreeNodeFlags.None));
         if (pickable && ImGui.IsItemClicked(ImGuiMouseButton.Left) && !ImGui.IsItemToggledOpen())
         {
-            LightFolders.Folder = folder.Id;
+            lightFolders.Folder = folder.Id;
             Show(ScenePick.LightFolder);
         }
         if (pickable)
@@ -442,12 +637,12 @@ internal sealed class SceneWindow : ToolWindow
         if (ImGui.BeginPopupContextItem("folder-menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Rename"))
+            if (UiHelpers.MenuItem("Rename"))
                 RenameFolder(folder.Id);
-            if (MenuItem("New folder inside"))
+            if (UiHelpers.MenuItem("New folder inside"))
                 NewFolder(folder.Kind, folder.Id);
             ImGui.Separator();
-            if (MenuItem("Delete..."))
+            if (UiHelpers.MenuItem("Delete..."))
             {
                 folderDeleting = folder.Id;
                 opening = FolderDeletePopup;
@@ -551,16 +746,16 @@ internal sealed class SceneWindow : ToolWindow
         if (saved && ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Rename"))
+            if (UiHelpers.MenuItem("Rename"))
             {
                 renaming = new Renaming($"Camera {camera.Id}", CameraList.MaxName, text => list.Rename(camera.Id, text));
                 renameText = camera.Name;
                 opening = RenamePopup;
             }
-            if (MenuItem("Clone", null, "Duplicate this camera and switch to it."))
+            if (UiHelpers.MenuItem("Clone", null, "Duplicate this camera and switch to it."))
                 Made(list.Clone(camera.Id));
             ImGui.Separator();
-            if (MenuItem("Delete...", null, current ? "The default camera takes over." : null))
+            if (UiHelpers.MenuItem("Delete...", null, current ? "The default camera takes over." : null))
                 Confirm($"Delete {camera.Name}?", "Delete", () => actions.Delete(item));
             ImGui.EndPopup();
         }
@@ -603,6 +798,12 @@ internal sealed class SceneWindow : ToolWindow
             problem = roster.Click(row, keys.Ctrl, keys.Shift, actorRows);
             Show(ScenePick.Actor);
         }
+        // A double-click poses it: its first click picked it, the second opens the Posing window.
+        if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
+        {
+            posing.IsOpen = true;
+            posing.BringToFront();
+        }
         Ui.Tooltip(ActorTip(row));
         if (item is { } part)
         {
@@ -640,7 +841,7 @@ internal sealed class SceneWindow : ToolWindow
             foreach (var note in spawn.Notes)
                 tip += "\n" + note;
         }
-        return tip + "\nCtrl+click or Shift+click to select several.";
+        return tip + "\nCtrl+click or Shift+click to select several. Double-click to open the Posing window.";
     }
 
     /// <summary>
@@ -652,7 +853,7 @@ internal sealed class SceneWindow : ToolWindow
     private void DrawActorMenu(ActorRow row)
     {
         var id = row.Id;
-        if (MenuItem("Rename", roster.Refusal(row, ActorAction.Rename), "Only these lists show the new name."))
+        if (UiHelpers.MenuItem("Rename", roster.Refusal(row, ActorAction.Rename), "Only these lists show the new name."))
         {
             renaming = new Renaming(row.GameShown, ActorNames.MaxLength, text => Still(id, () => roster.Rename(id.ObjectIndex, text)),
                 () => Still(id, () => roster.Rename(id.ObjectIndex, null)), $"Show \"{row.GameShown}\" again.");
@@ -660,20 +861,20 @@ internal sealed class SceneWindow : ToolWindow
             renameText = row.Renamed || row.GameShown == row.GameName ? row.Name : string.Empty;
             opening = RenamePopup;
         }
-        if (MenuItem("Clone", roster.Refusal(row, ActorAction.Clone), "Spawn a copy, with the + menu's options."))
+        if (UiHelpers.MenuItem("Clone", roster.Refusal(row, ActorAction.Clone), "Spawn a copy, with the + menu's options."))
             problem = roster.Clone(row.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
-        if (MenuItem("Move to you", roster.Refusal(row, ActorAction.MoveToYou), "Move it to your character, facing the same way."))
+        if (UiHelpers.MenuItem("Move to you", roster.Refusal(row, ActorAction.MoveToYou), "Move it to your character, facing the same way."))
             problem = roster.MoveToYou(row.Index);
-        if (MenuItem("Move to camera", roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked, "Move it under the camera at its own height."))
+        if (UiHelpers.MenuItem("Move to camera", roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked, "Move it under the camera at its own height."))
             problem = roster.MoveToCamera(row.Index);
         var picked = session.Picks.Count;
         if (picked > 1)
         {
             ImGui.Separator();
-            if (MenuItem($"Clone selected ({picked})"))
+            if (UiHelpers.MenuItem($"Clone selected ({picked})"))
                 problem = roster.ClonePicked().Problem;
             var ours = roster.PickedOurs;
-            if (MenuItem($"Delete selected ({ours})...", ours > 0 ? null : "None of the selected actors is a spawned actor."))
+            if (UiHelpers.MenuItem($"Delete selected ({ours})...", ours > 0 ? null : "None of the selected actors is a spawned actor."))
                 Confirm(ours == 1 ? "Delete 1 selected spawned actor? The others stay." : $"Delete {ours} selected spawned actors? The others stay.", "Delete", () =>
                 {
                     roster.DeletePicked();
@@ -681,7 +882,7 @@ internal sealed class SceneWindow : ToolWindow
                 });
         }
         ImGui.Separator();
-        if (MenuItem("Delete...", roster.Refusal(row, ActorAction.Delete)))
+        if (UiHelpers.MenuItem("Delete...", roster.Refusal(row, ActorAction.Delete)))
             Confirm($"Delete {row.Shown}?", "Delete", () => Still(id, () => roster.Delete(id.ObjectIndex)));
     }
 
@@ -692,12 +893,12 @@ internal sealed class SceneWindow : ToolWindow
             return;
         posing.CloseOnEscape();
         var you = actorRows.FirstOrDefault(row => row.Kind == ActorKind.Yours);
-        if (MenuItem("New actor", you == null ? "Your character isn't loaded yet." : roster.Refusal(you, ActorAction.Clone), "Spawn a copy of your character."))
+        if (UiHelpers.MenuItem("New actor", you == null ? "Your character isn't loaded yet." : roster.Refusal(you, ActorAction.Clone), "Spawn a copy of your character."))
             problem = roster.Clone(you!.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
         var picked = session.Picks.Count;
-        if (MenuItem($"Clone selected ({picked})", picked > 0 ? null : "Ctrl+click or Shift+click rows to select actors first."))
+        if (UiHelpers.MenuItem($"Clone selected ({picked})", picked > 0 ? null : "Ctrl+click or Shift+click rows to select actors first."))
             problem = roster.ClonePicked().Problem;
-        if (MenuItem("From the world...", null, "Spawn a copy of a nearby player or NPC."))
+        if (UiHelpers.MenuItem("From the world...", null, "Spawn a copy of a nearby player or NPC."))
         {
             worldSearch = string.Empty;
             opening = WorldPopup;
@@ -712,8 +913,8 @@ internal sealed class SceneWindow : ToolWindow
                     problem = roster.SpawnPreset(preset.Id).Problem;
             ImGui.EndMenu();
         }
-        if (MenuItem("Presets...", null, "Make and edit actor presets."))
-            Show(ScenePick.Presets);
+        if (UiHelpers.MenuItem("Presets...", null, "Make and edit actor presets."))
+            ShowPresets();
         ImGui.Separator();
         var reserve = roster.ReserveCompanion;
         if (ImGui.MenuItem("Reserve companion", reserve, true))
@@ -745,7 +946,7 @@ internal sealed class SceneWindow : ToolWindow
         if (ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Clone", props.Count < PropSpawns.MaxProps ? null : $"At most {PropSpawns.MaxProps} props.", "Duplicate with the same model, dyes and position."))
+            if (UiHelpers.MenuItem("Clone", props.Count < PropSpawns.MaxProps ? null : $"At most {PropSpawns.MaxProps} props.", "Duplicate with the same model, dyes and position."))
             {
                 var (copy, why) = props.Duplicate(prop.Id);
                 problem = why;
@@ -755,12 +956,12 @@ internal sealed class SceneWindow : ToolWindow
                     Show(ScenePick.Prop);
                 }
             }
-            if (MenuItem("Move to you", null, "Move it to your character. Rotation and scale stay."))
+            if (UiHelpers.MenuItem("Move to you", null, "Move it to your character. Rotation and scale stay."))
                 problem = props.MoveToYou(prop.Id);
-            if (MenuItem("Move to camera", null, "Move it under the camera at its own height. Rotation and scale stay."))
+            if (UiHelpers.MenuItem("Move to camera", null, "Move it under the camera at its own height. Rotation and scale stay."))
                 problem = props.MoveToCamera(prop.Id);
             ImGui.Separator();
-            if (MenuItem("Delete..."))
+            if (UiHelpers.MenuItem("Delete..."))
                 Confirm($"Delete {prop.Label}?", "Delete", () => actions.Delete(item));
             ImGui.EndPopup();
         }
@@ -792,12 +993,12 @@ internal sealed class SceneWindow : ToolWindow
         if (ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Clone", null, "Duplicate this light, switched on."))
+            if (UiHelpers.MenuItem("Clone", null, "Duplicate this light, switched on."))
                 Picked(lights.Clone(light.Id));
-            if (MenuItem("Move to camera", null, "Move it to the camera, facing where it faces."))
+            if (UiHelpers.MenuItem("Move to camera", null, "Move it to the camera, facing where it faces."))
                 problem = lights.MoveToCamera(light.Id);
             ImGui.Separator();
-            if (MenuItem("Delete...", null, light.Import != null ? "The original world light shows again." : null))
+            if (UiHelpers.MenuItem("Delete...", null, light.Import != null ? "The original world light shows again." : null))
                 Confirm($"Delete {light.Label}?", "Delete", () => actions.Delete(item));
             ImGui.EndPopup();
         }
@@ -825,7 +1026,7 @@ internal sealed class SceneWindow : ToolWindow
         if (ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (MenuItem("Clone", null, "Duplicate as a new light."))
+            if (UiHelpers.MenuItem("Clone", null, "Duplicate as a new light."))
                 Picked(session.Lights.CloneCamera(light.Index));
             ImGui.EndPopup();
         }
@@ -868,15 +1069,6 @@ internal sealed class SceneWindow : ToolWindow
         var clicked = ImGui.Selectable($"{name}##row", selected);
         if (mark != null)
             ImGui.GetWindowDrawList().AddText(text + new Vector2(ImGui.CalcTextSize(name).X + ImGui.GetStyle().ItemSpacing.X, 0), ImGui.GetColorU32(p.Hint), mark);
-        return clicked;
-    }
-
-    /// <summary>A menu item, disabled with why when refused; the why, else the tip, as its tooltip.</summary>
-    private static bool MenuItem(string label, string? refused = null, string? tip = null)
-    {
-        var clicked = ImGui.MenuItem(label, false, refused == null);
-        if ((refused ?? tip) is { } shown && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(shown);
         return clicked;
     }
 
@@ -1119,7 +1311,7 @@ internal sealed class SceneWindow : ToolWindow
         problem = why ?? note;
         if (folder is not { } id)
             return;
-        LightFolders.Folder = id;
+        lightFolders.Folder = id;
         Show(ScenePick.LightFolder);
     }
 

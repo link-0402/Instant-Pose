@@ -17,11 +17,11 @@ internal static class BoneLinkRow
     {
         refusal = null;
         if (editor?.Actor is not { } actor)
-            refusal = "Pick an actor in the Scene window and select one of its bones.";
+            refusal = "No actor to pose yet.";
         else if (editor.Slot != SkeletonSlot.Body)
             refusal = "Select a body bone. Weapon, prop and ornament bones can't hold anything.";
         else if (editor.Selection.Primary is not { } bone)
-            refusal = "Select a bone on the posed actor first.";
+            refusal = "Select a bone in the Posing window, or on the character while bones are shown.";
         else
             return (new ActorId(actor.ObjectIndex, actor.Address), bone);
         return null;
@@ -54,11 +54,7 @@ internal static class BoneLinkRow
         if (linked != null)
         {
             // Beside Attach when it fits, else on the next line (a long bone or actor name on a narrow window).
-            var attachEnd = ImGui.GetItemRectMax().X;
-            var rowEnd = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-            var detachWidth = ImGui.CalcTextSize("Detach").X + ImGui.GetFrameHeight() + ImGui.GetStyle().FramePadding.X * 2;
-            if (attachEnd + ImGui.GetStyle().ItemSpacing.X + detachWidth <= rowEnd)
-                ImGui.SameLine();
+            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Unlink, "Detach"));
             if (Ui.IconTextButton(FontAwesomeIcon.Unlink, "Detach", "It stays where it is now."))
                 links.Detach(target);
         }

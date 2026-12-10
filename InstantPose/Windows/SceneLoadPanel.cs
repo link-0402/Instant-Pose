@@ -136,11 +136,10 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         return name;
     }
 
-    /// <summary>The Load button on the Scene window's top row: picks the file and starts reading it. True on the frame it was clicked.</summary>
-    public bool DrawButton(FileDialogManager dialogs)
+    /// <summary>The Load item of the main window's Scene menu: picks the file and starts reading it. True on the frame it was clicked.</summary>
+    public bool DrawMenuItem(FileDialogManager dialogs)
     {
-        var refusal = Refusal;
-        if (!Ui.IconButton("scene-load", FontAwesomeIcon.FolderOpen, refusal ?? "Load a scene file", refusal == null))
+        if (!UiHelpers.MenuItem("Load...##scene-load", Refusal, "Load a scene file"))
             return false;
         dialogs.OpenFileDialog("Load a scene", $"Scene files{{{SceneRecords.Extension}}}", (ok, paths) =>
         {

@@ -279,9 +279,9 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
     public bool Tracked(int objectIndex) => session.Tracker.Find(objectIndex) != null;
 
     public string? Busy =>
-        editor.ModelEditing ? "The actor's model transform is being edited in the posing window: try again later." :
-        editor.FieldEditing ? "A value is being typed in the posing window: try again later." :
-        import.Pending ? "An import is about to open its preview in the posing window: try again later." :
+        editor.ModelEditing ? "The actor's position is being edited in the main window: try again later." :
+        editor.FieldEditing ? "A value is being typed in the Posing window: try again later." :
+        import.Pending ? "An import is about to open its preview in the Posing window: try again later." :
         sceneLoad?.Loader.Running == true ? "A scene is loading: try again once it ends." : null;
 
     public bool Copied(int objectIndex)

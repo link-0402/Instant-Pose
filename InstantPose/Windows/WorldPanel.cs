@@ -77,7 +77,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     private void DrawCopyPaste(PoseSession session, WorldLocks locks)
     {
         var holds = Holds(session);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Copy, "Copy"));
         if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy", holds
                     ? "Copy the locked time, weather, water and environment overrides to the clipboard."
                     : "Lock the time or weather, freeze the water or override a section first.",
@@ -87,7 +87,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             if (EnvironmentRecords.ToText(record, out problem) is { } text)
                 ImGui.SetClipboardText(text);
         }
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Paste, "Paste"));
         if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste", "Apply copied world settings. A weather this zone doesn't have is skipped."))
         {
             if (EnvironmentRecords.FromText(ImGui.GetClipboardText() ?? string.Empty, out problem) is { } record)
@@ -117,10 +117,10 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             Ui.Hint("Test changes, not saved.");
         if (store.Problem is { } stored)
             Ui.Banner("world-preset-store", Severity.Warning, stored);
-        var scale = Theme.Current.Metrics.Scale;
-        ImGui.SetNextItemWidth(MathF.Max(80 * scale, ImGui.GetContentRegionAvail().X - 90 * scale - ImGui.GetStyle().ItemSpacing.X));
+        var buttonWidth = UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Save, "Replace");
+        ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
         var enter = ImGui.InputTextWithHint("##world-preset-name", "Preset name", ref presetName, EnvironmentPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(buttonWidth);
         var refusal = Holds(session) ? EnvironmentPresetStore.NameProblem(presetName) : EnvironmentPresetStore.Empty;
         var replaces = refusal == null && store.Find(presetName) != null;
         if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace##world-preset-save" : "Save##world-preset-save",
@@ -222,12 +222,12 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             if (festival.Id == 0)
                 continue;
             ImGui.PushID($"world-festival-{slot}");
+            // The name on its own line, so a long one doesn't push the row past the main window's 340 px.
+            Ui.Label($"{catalog.Name(festival.Id)} ({festival.Id})");
             if (Ui.IconButton("off", FontAwesomeIcon.Times, "Remove this festival."))
                 problem = festivals.Remove(festival.Id);
             ImGui.SameLine();
             DrawPhase(festivals, festival);
-            ImGui.SameLine();
-            ImGui.TextUnformatted($"{catalog.Name(festival.Id)} ({festival.Id})");
             ImGui.PopID();
         }
         if (on == 0)
@@ -241,7 +241,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
             ImGui.OpenPopup("world-festival-picker");
         }
         DrawFestivalPicker(festivals, slots);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Restore festivals"));
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Restore festivals", enabled: festivals.Changed))
             problem = Released(festivals.Release(ReleasedHere));
         Ui.HelpTip("Moonfire Faire can't change while you stand in its event area at Costa del Sol.");
@@ -253,7 +253,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         var phases = festivals.Catalog.IsOffered(festival.Id) ? festivals.Catalog.Find(festival.Id)!.Phases : [];
         var current = Array.FindIndex(phases, phase => phase.Id == festival.Phase);
         var label = current >= 0 ? phases[current].Name : $"Phase {festival.Phase}";
-        ImGui.SetNextItemWidth(140 * Theme.Current.Metrics.Scale);
+        ImGui.SetNextItemWidth(-1);
         using (Ui.Disabled(phases.Length == 0))
         {
             if (!ImGui.BeginCombo("##phase", label))
@@ -352,7 +352,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.SameLine();
         var minute = EorzeaClock.MinuteOfDay(time);
         ImGui.AlignTextToFramePadding();
-        Ui.Hint($"Eorzea {EorzeaClock.Text(minute)}, day {EorzeaClock.DayOfMonth(time)} of month {EorzeaClock.MonthOfYear(time)}, year {EorzeaClock.YearOf(time)}");
+        Ui.HintWrapped($"Eorzea {EorzeaClock.Text(minute)}, day {EorzeaClock.DayOfMonth(time)} of month {EorzeaClock.MonthOfYear(time)}, year {EorzeaClock.YearOf(time)}");
 
         Ui.Label("Time of day", "Changing it locks the time. Ctrl+click to type the minute of the day (0-1439).");
         ImGui.SetNextItemWidth(-1);

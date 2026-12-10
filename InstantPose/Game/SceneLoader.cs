@@ -931,7 +931,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             return;
         }
         if (made > 0)
-            done.Add($"Restored the scene's {Count(made, "folder")} in the Scene window.");
+            done.Add($"Restored the scene's {Count(made, "folder")} in the list.");
         if (made < loading.Folders.Count)
             left.Add($"Skipped {Count(loading.Folders.Count - made, "folder")}: nothing in them was loaded.");
         left.AddRange(problems.Select(problem => $"Folders: {problem.TrimEnd('.')}."));
@@ -978,7 +978,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (Rest(stage) is { } rest)
                 left.Add($"{why}: {rest}");
         if (scene!.Folders.Count > 0)
-            left.Add($"{why}: the scene's folders weren't created in the Scene window.");
+            left.Add($"{why}: the scene's folders weren't created in the list.");
     }
 
     /// <summary>What a stage not finished leaves undone, or null when it had nothing to do.</summary>

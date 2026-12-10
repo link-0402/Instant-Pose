@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using LinkUi;
 
@@ -7,7 +8,8 @@ namespace InstantPose.Windows;
 
 /// <summary>
 /// Small widgets LinkUi doesn't have, drawn in its look (U2). LinkUi is a shared, pinned submodule, so they live here: a glyph toggle that looks
-/// pressed while on, and a confirm popup whose button names the action.
+/// pressed while on, a confirm popup whose button names the action, a menu button and a menu item with its disabled reason, and tooltips for
+/// each segment of a tab strip.
 /// </summary>
 internal static class UiHelpers
 {
@@ -80,5 +82,147 @@ internal static class UiHelpers
             ImGui.CloseCurrentPopup();
         ImGui.EndPopup();
         return confirmed;
+    }
+
+    /// <summary>
+    /// The next item on the same row when <paramref name="width"/> fits in what is left of it, else at the start of the next row: rows of buttons
+    /// wrap in the main window's 340 px rather than clip (R1b).
+    /// </summary>
+    public static void SameLineIfFits(float width)
+    {
+        ImGui.SameLine();
+        if (ImGui.GetContentRegionAvail().X < width)
+            ImGui.NewLine();
+    }
+
+    /// <summary>The width of an <c>ImGui.Button</c> or a <c>Ui.ToggleButton</c> showing <paramref name="label"/> (its text before any ##).</summary>
+    public static float ButtonWidth(string label) => ImGui.CalcTextSize(Visible(label)).X + ImGui.GetStyle().FramePadding.X * 2;
+
+    /// <summary>The width of a <c>Ui.IconTextButton</c> (or <c>Ui.PrimaryButton</c>) with <paramref name="icon"/> and <paramref name="label"/>.</summary>
+    public static float IconTextButtonWidth(FontAwesomeIcon icon, string label)
+    {
+        float glyph;
+        using (Fonts.Icons())
+            glyph = ImGui.CalcTextSize(icon.ToIconString()).X;
+        return ButtonWidth(label) + glyph + (Visible(label).Length > 0 ? ImGui.GetStyle().ItemInnerSpacing.X : 0);
+    }
+
+    /// <summary>The width of a <c>Ui.Checkbox</c> showing <paramref name="label"/>.</summary>
+    public static float CheckboxWidth(string label) =>
+        ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(Visible(label)).X;
+
+    /// <summary>A label's shown text: what comes before its ## id.</summary>
+    private static string Visible(string label)
+    {
+        var hash = label.IndexOf("##", StringComparison.Ordinal);
+        return hash >= 0 ? label[..hash] : label;
+    }
+
+    /// <summary>The width of a <see cref="MenuButton"/> showing <paramref name="label"/>.</summary>
+    public static float MenuButtonWidth(string label)
+    {
+        float caret;
+        using (Fonts.Icons())
+            caret = ImGui.CalcTextSize(FontAwesomeIcon.CaretDown.ToIconString()).X;
+        return ImGui.CalcTextSize(label).X + ImGui.GetStyle().FramePadding.X * 2 + ImGui.GetStyle().ItemInnerSpacing.X + caret;
+    }
+
+    /// <summary>A button that opens a menu: its label, then a caret on the right. True on the frame it was clicked.</summary>
+    public static bool MenuButton(string label, bool enabled = true)
+    {
+        var hash = label.IndexOf("##", StringComparison.Ordinal);
+        var text = hash >= 0 ? label[..hash] : label;
+        bool clicked;
+        using (Style.Override().Var(ImGuiStyleVar.ButtonTextAlign, new Vector2(0, .5f)))
+        using (Ui.Disabled(!enabled))
+            clicked = ImGui.Button(label, new Vector2(MenuButtonWidth(text), 0));
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var p = Theme.Current.Palette;
+        var caret = FontAwesomeIcon.CaretDown.ToIconString();
+        using (Fonts.Icons())
+        {
+            var size = ImGui.CalcTextSize(caret);
+            ImGui.GetWindowDrawList().AddText(new Vector2(max.X - ImGui.GetStyle().FramePadding.X - size.X, (min.Y + max.Y - size.Y) / 2),
+                ImGui.GetColorU32(enabled ? p.Text : p.Disabled), caret);
+        }
+        return clicked;
+    }
+
+    /// <summary>A menu item, disabled with why when refused; the why, else the tip, as its tooltip.</summary>
+    public static bool MenuItem(string label, string? refused = null, string? tip = null)
+    {
+        var clicked = ImGui.MenuItem(label, false, refused == null);
+        if ((refused ?? tip) is { } shown && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(shown);
+        return clicked;
+    }
+
+    /// <summary>
+    /// Tooltips for each segment of the <see cref="Ui.TabStrip"/> just drawn from <paramref name="start"/>, sized as it sizes them: a tooltip
+    /// after the strip reaches only its last segment.
+    /// </summary>
+    public static void SegmentTips(Vector2 start, string[] items, string[] tips)
+    {
+        if (!ImGui.IsWindowHovered())
+            return;
+        var mouse = ImGui.GetMousePos();
+        if (mouse.Y < start.Y || mouse.Y >= start.Y + ImGui.GetFrameHeight())
+            return;
+        var padding = ImGui.GetStyle().FramePadding.X * 2;
+        var x = start.X;
+        for (var i = 0; i < items.Length; i++)
+        {
+            var width = ImGui.CalcTextSize(items[i]).X + padding;
+            if (mouse.X >= x && mouse.X < x + width)
+            {
+                ShowTip(tips[i]);
+                return;
+            }
+            x += width;
+        }
+    }
+
+    /// <summary>A tooltip in <see cref="Ui.Tooltip"/>'s look, shown now.</summary>
+    private static void ShowTip(string text)
+    {
+        var p = Theme.Current.Palette;
+        using var _ = Style.Override()
+            .Colour(ImGuiCol.PopupBg, p.Tooltip)
+            .Colour(ImGuiCol.Border, p.TooltipBorder)
+            .Colour(ImGuiCol.Text, p.Text)
+            .Var(ImGuiStyleVar.WindowPadding, Theme.Current.Metrics.WindowPadding);
+        ImGui.BeginTooltip();
+        ImGui.TextUnformatted(text);
+        ImGui.EndTooltip();
+    }
+}
+
+/// <summary>
+/// A window's Escape guard: Escape that closed a popup (or ran a hotkey) mustn't close the window as well, nor reach the game (GPose would end),
+/// on any frame it stays held after it did. The game's Escape is taken on those frames whatever has the keyboard; on every other frame it closes
+/// the window as usual.
+/// </summary>
+internal sealed class EscapeGuard(ShortcutKeys keys, Func<bool> escapeRan)
+{
+    // Escape went down while it did something else: the window ignores it until it is let go.
+    private bool held;
+
+    /// <summary>Whether the window being drawn has focus with a popup open, the usual reason Escape does something else.</summary>
+    public static bool PopupFocused() =>
+        ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows) && ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel);
+
+    /// <summary>
+    /// Whether the window may close on Escape this frame (its <c>RespectCloseHotkey</c>), with <paramref name="doesElse"/> when Escape does
+    /// something else here now; an action Escape already ran this frame, in any window (<c>escapeRan</c>), guards it too (<see cref="EscapeRule"/>).
+    /// </summary>
+    public bool Respect(bool doesElse)
+    {
+        var guarded = EscapeRule.Guarded(doesElse, escapeRan());
+        (held, var respect) = EscapeRule.Next(ShortcutKeys.Down(VirtualKey.ESCAPE), held, guarded);
+        if (respect)
+            return true;
+        keys.Withhold(VirtualKey.ESCAPE);
+        return false;
     }
 }

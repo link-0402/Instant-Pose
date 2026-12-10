@@ -99,7 +99,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         if (session.Props.Views.FirstOrDefault(view => view.Id == picked) is { } prop)
             DrawEditor(session, prop, editor);
         else
-            Ui.EmptyState(FontAwesomeIcon.Cube, "No prop picked", "Pick a prop in the Scene window, or add one with + on Props.");
+            Ui.EmptyState(FontAwesomeIcon.Cube, "No prop picked", "Pick a prop in the list, or add one with the + next to Props.");
     }
 
     /// <summary>Opens the catalog popup (Add prop), drawn by <see cref="DrawCatalog"/> in the same window and ID scope.</summary>
@@ -156,14 +156,15 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         if (changed)
             problem = session.Props.SetTransform(prop.Id, new ActorTransform(position, BoneOffset.FromEuler(euler), scale));
 
+        // The row wraps in the main window's 340 px.
         if (Ui.IconTextButton(FontAwesomeIcon.Magnet, "Move to you", "Rotation and scale stay as they are."))
             problem = session.Props.MoveToYou(prop.Id);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Video, "Move to camera"));
         if (Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Moves it under the camera at its own height. Rotation and scale stay."))
             problem = session.Props.MoveToCamera(prop.Id);
         if (places != null)
         {
-            ImGui.SameLine();
+            UiHelpers.SameLineIfFits(ImGui.GetFrameHeight());
             var id = prop.Id;
             places.Toggle($"prop:{id}", () => new PlaceTarget
             {

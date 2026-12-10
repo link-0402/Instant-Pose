@@ -30,7 +30,7 @@ internal sealed partial class BridgeTools
         {
             var pose = index is { } wanted
                 ? session.Tracker.Find(wanted) ?? throw new ArgumentException($"Object {wanted} isn't a tracked actor.")
-                : editor.Actor ?? throw new ArgumentException("Give index, or pick an actor in the Scene window.");
+                : editor.Actor ?? throw new ArgumentException("Give index, or pick an actor in the list.");
             actor = new ActorId(pose.ObjectIndex, pose.Address);
             var picked = editor.Actor?.ObjectIndex == pose.ObjectIndex && editor.Slot == SkeletonSlot.Body ? editor.Selection.Primary : null;
             bone = named ?? picked ?? throw new ArgumentException("Give bone, or select one of the actor's body bones in the pose editor.");

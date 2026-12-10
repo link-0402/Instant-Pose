@@ -14,8 +14,8 @@ using Newtonsoft.Json;
 namespace InstantPose;
 
 /// <summary>
-/// Instant Pose: the plugin entry, which sets up the LinkUi host, the posing window, its overlay, the posing core, the window size feature and
-/// the first-time setup. It unloads asynchronously so the window size can put the game window back over the frames that takes.
+/// Instant Pose: the plugin entry, which sets up the LinkUi host, the main window (open = the plugin on), the Posing window, its overlay, the
+/// posing core, the window size feature and the first-time setup. It unloads asynchronously so the window size can put the game window back over the frames that takes.
 /// </summary>
 public sealed class Plugin : IAsyncDalamudPlugin
 {
@@ -43,10 +43,13 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly SettingsHold<Configuration> settings;
     private readonly ShortcutKeys keys;
     private readonly PosingWindow posingWindow;
+    private readonly SceneWindow sceneWindow;
+    private readonly SceneFileWindow sceneFileWindow;
+    private readonly PresetsWindow presetsWindow;
     private readonly ExportDetailsWindow detailsWindow;
     private readonly PoseBrowserWindow browserWindow;
     private readonly SettingsWindow settingsWindow;
-    private readonly Action togglePosing;
+    private readonly Action toggleMain;
     private readonly Action toggleSettings;
     private readonly CancellationTokenSource stop = new();
     private PoseSession? session;
@@ -60,7 +63,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private SceneSaver? scene;
     private SceneLoading? sceneLoad;
     private SceneLoadPanel? sceneLoadPanel;
-    private SceneWindow? sceneWindow;
     private BridgeTools? bridgeTools;
     private PoseIpc? ipc;
     private OtherPlugins? otherPlugins;
@@ -101,12 +103,23 @@ public sealed class Plugin : IAsyncDalamudPlugin
         keys = new ShortcutKeys(keyState, framework);
         // The host comes first: a ToolWindow throws without one.
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
-        posingWindow = new PosingWindow(keys, textures) { SettingsHeld = () => settings.Held };
+        posingWindow = new PosingWindow(keys, textures, configuration, settings.Save) { SettingsHeld = () => settings.Held };
+        // The main window (R1a), made now so it shows Loading… and the start error; the posing core's parts reach it once it has started.
+        // Registered (so drawn) before the Posing window: its Escape guard is worked out before the Posing window runs the hotkeys.
+        sceneWindow = new SceneWindow(posingWindow, configuration, settings.Save, keys);
+        windowSystem.AddWindow(sceneWindow);
         windowSystem.AddWindow(posingWindow);
-        // Dalamud's settings button and the posing window's cog open the settings.
+        posingWindow.MainWindow = sceneWindow;
+        sceneFileWindow = new SceneFileWindow(posingWindow, keys);
+        windowSystem.AddWindow(sceneFileWindow);
+        posingWindow.SceneFileWindow = sceneFileWindow;
+        presetsWindow = new PresetsWindow(posingWindow, keys);
+        windowSystem.AddWindow(presetsWindow);
+        posingWindow.PresetsWindow = presetsWindow;
+        // Dalamud's settings button and the main window's cog open the settings.
         settingsWindow = new SettingsWindow(posingWindow);
         windowSystem.AddWindow(settingsWindow);
-        posingWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Cog, "Settings", settingsWindow.Toggle, () => settingsWindow.IsOpen));
+        sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Cog, "Settings", settingsWindow.Toggle, () => settingsWindow.IsOpen));
         detailsWindow = new ExportDetailsWindow(textures);
         windowSystem.AddWindow(detailsWindow);
         posingWindow.Details = detailsWindow;
@@ -119,8 +132,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         windowSystem.AddWindow(browserWindow);
         posingWindow.Library = browserWindow;
         host.Draw += DrawWindows;
-        togglePosing = posingWindow.Toggle;
-        pluginInterface.UiBuilder.OpenMainUi += togglePosing;
+        toggleMain = sceneWindow.Toggle;
+        pluginInterface.UiBuilder.OpenMainUi += toggleMain;
         toggleSettings = settingsWindow.Toggle;
         pluginInterface.UiBuilder.OpenConfigUi += toggleSettings;
         // Posing happens in GPose, where Dalamud hides plugin windows unless told not to.
@@ -133,7 +146,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         ImportWindowResizeSettings();
         reshadeAddon = new ReShadeAddonPanel(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName!, "Resources", "ReShade"), log);
         toggleWindowSize = () => windowSizeWindow?.Toggle();
-        posingWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Expand, "Window size", toggleWindowSize, () => windowSizeWindow?.IsOpen == true));
+        sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Expand, "Window size", toggleWindowSize, () => windowSizeWindow?.IsOpen == true));
         setupWindow = new SetupWindow(reshadeAddon, () =>
         {
             if (configuration.SetupDone)
@@ -238,7 +251,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         session?.Dispose();
         keys.Dispose();
         commands.RemoveHandler(Command);
-        pluginInterface.UiBuilder.OpenMainUi -= togglePosing;
+        pluginInterface.UiBuilder.OpenMainUi -= toggleMain;
         pluginInterface.UiBuilder.OpenConfigUi -= toggleSettings;
         host.Draw -= DrawWindows;
         windowSystem.RemoveAllWindows();
@@ -267,7 +280,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             framework.Update += autoSaver.Tick;
             session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
             // After the session's handler, so the tracker has run this tick.
-            roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => posingWindow.IsOpen,
+            roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => sceneWindow.IsOpen,
                 new CompanionCatalog(data, strings, log), log);
             framework.Update += roster.Tick;
             freeKeys = new FreeCameraKeys(session, editor, configuration, settings.Save, keys);
@@ -308,17 +321,14 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // The gizmo's ray snap: the world surface under the mouse, by the game's collision (Dalamud's, no signature).
             var overlay = new PosingOverlay(posingWindow, editor, keys, at => gameGui.ScreenToWorld(at, out var hit) ? hit : null);
             // Drawn with the other windows, so a cutscene's hide skips it too.
-            var reopen = new ReopenButton(posingWindow, gpose, configuration, settings.Save);
+            var reopen = new ReopenButton(sceneWindow, gpose, configuration, settings.Save);
             posingWindow.Reopen = reopen;
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
                     references.Images) { OtherPlugins = otherPlugins, Reopen = reopen };
             windowSystem.AddWindow(overlay);
             windowSystem.AddWindow(reopen);
-            // The scene's tree beside the posing window (U2), drawn while that is open.
-            sceneWindow = new SceneWindow(posingWindow, session, roster, editor, treeActions, configuration, settings.Save, keys);
-            windowSystem.AddWindow(sceneWindow);
-            posingWindow.SceneWindow = sceneWindow;
+            sceneWindow.Actions = treeActions;
             posingWindow.Import = import;
             detailsWindow.Import = import;
             browserWindow.Import = import;
@@ -352,10 +362,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             posingWindow.Scene = null;
             posingWindow.SceneLoad = null;
             posingWindow.SceneLoadPanel = null;
-            posingWindow.SceneWindow = null;
-            if (sceneWindow != null)
-                windowSystem.RemoveWindow(sceneWindow);
-            sceneWindow = null;
+            sceneWindow.Actions = null;
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             posingWindow.Reopen = null;
@@ -475,7 +482,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         if (cutsceneKeys?.Hiding == true)
             return;
+        // Before any window draws: whether a popup is open as the frame begins, so its closing press runs no hotkey too.
+        posingWindow.FrameStart();
         windowSystem.Draw();
+        // Once every window drew: the ends of the frame's gestures, and the hotkeys while the Posing window is closed.
+        posingWindow.FrameEnd();
         references?.Draw();
     }
 
@@ -486,14 +497,14 @@ public sealed class Plugin : IAsyncDalamudPlugin
     /// <summary>The game's version as its data files give it (the support info's line), or null.</summary>
     private string? GameVersion() => data.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
 
-    /// <summary><c>/ipose</c> toggles the posing window, <c>/ipose size</c> the Window size window, <c>/ipose setup</c> opens the setup.</summary>
+    /// <summary><c>/ipose</c> toggles the main window, <c>/ipose size</c> the Window size window, <c>/ipose setup</c> opens the setup.</summary>
     private void OnCommand(string command, string args)
     {
         var words = args.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         switch (words.FirstOrDefault()?.ToLowerInvariant())
         {
             case null:
-                posingWindow.Toggle();
+                sceneWindow.Toggle();
                 break;
             case "size" when words.Length > 1 && windowSizer != null:
                 // WindowResize+'s undocumented diagnostics, into the Dalamud log.

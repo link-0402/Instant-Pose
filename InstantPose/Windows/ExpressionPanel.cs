@@ -41,10 +41,13 @@ internal sealed class ExpressionPanel
                 editor.CanChange && editor.ExpressionsHeld))
             editor.ExpressionReset();
         var (face, blink) = editor.ExpressionFace;
-        ImGui.SameLine();
-        Ui.Hint(blink == face ? $"Face {face}" : $"Face {face} (blinks as face {blink})");
+        var faceText = blink == face ? $"Face {face}" : $"Face {face} (blinks as face {blink})";
+        UiHelpers.SameLineIfFits(ImGui.CalcTextSize(faceText).X);
+        ImGui.AlignTextToFramePadding();
+        Ui.Hint(faceText);
         Ui.Tooltip("The actor's face type. Faces without their own blink use the first face's.");
 
+        // Each slider's name over it, so the sliders keep the width of the main window's 340 px (R1b); a pair's two sides share the row.
         var spacing = ImGui.GetStyle().ItemInnerSpacing.X;
         var drawn = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in set.Expressions.OrderBy(entry => entry.Priority))
@@ -57,22 +60,19 @@ internal sealed class ExpressionPanel
                 drawn.Add(pair);
                 var other = ExpressionData.IndexOf(pair);
                 var (left, right) = entry.Id[^1] == 'R' ? (other, index) : (index, other);
-                ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X / 3);
+                Ui.Label(ExpressionData.Label(entry.Id, false));
+                var half = MathF.Max(1, (ImGui.GetContentRegionAvail().X - spacing) / 2);
+                ImGui.SetNextItemWidth(half);
                 Slider(editor, weights, left, right, "L");
                 ImGui.SameLine(0, spacing);
-                ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X / 2);
+                ImGui.SetNextItemWidth(half);
                 Slider(editor, weights, right, left, "R");
-                ImGui.SameLine(0, spacing);
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted(ExpressionData.Label(entry.Id, false));
             }
             else
             {
-                ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X * 2 / 3 + spacing);
+                Ui.Label(ExpressionData.Label(entry.Id));
+                ImGui.SetNextItemWidth(-1);
                 Slider(editor, weights, index, -1, "");
-                ImGui.SameLine(0, spacing);
-                ImGui.AlignTextToFramePadding();
-                ImGui.TextUnformatted(ExpressionData.Label(entry.Id));
             }
         }
         ImGui.Separator();

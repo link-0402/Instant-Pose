@@ -142,6 +142,8 @@
     <Compile Include="..\InstantPose\Posing\SlotChoice.cs" Link="Plugin\SlotChoice.cs" />
     <Compile Include="..\InstantPose\Windows\DotOffsets.cs" Link="Plugin\DotOffsets.cs" />
     <Compile Include="..\InstantPose\Windows\ReopenRule.cs" Link="Plugin\ReopenRule.cs" />
+    <Compile Include="..\InstantPose\Windows\ScenePick.cs" Link="Plugin\ScenePick.cs" />
+    <Compile Include="..\InstantPose\Windows\EscapeRule.cs" Link="Plugin\EscapeRule.cs" />
     <Compile Include="..\InstantPose\Windows\Hotkeys.cs" Link="Plugin\Hotkeys.cs" />
     <Compile Include="..\InstantPose\Posing\AnamnesisBoneNames.cs" Link="Plugin\AnamnesisBoneNames.cs" />
     <Compile Include="..\InstantPose\Posing\PoseFiles.cs" Link="Plugin\PoseFiles.cs" />

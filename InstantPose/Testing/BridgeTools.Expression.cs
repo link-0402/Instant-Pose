@@ -17,7 +17,8 @@ internal sealed partial class BridgeTools
             throw new ArgumentException($"Unknown action '{action}': get, set or reset.");
         var face = OnFramework(() =>
         {
-            window.IsOpen = true;
+            if (window.MainWindow != null)
+                window.MainWindow.IsOpen = true;
             if (Int(arguments, "index") is { } index && index != editor.ActorIndex)
             {
                 if (editor.Editing)

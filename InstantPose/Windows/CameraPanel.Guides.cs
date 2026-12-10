@@ -28,12 +28,13 @@ internal sealed partial class CameraPanel
             ? $"Drawn over the game in GPose ({Hotkeys.Describe(key, code => ((VirtualKey)code).GetFancyName())})."
             : "Drawn over the game in GPose. Set a key in Settings.");
 
+        // The toggles wrap in the main window's 340 px.
         Toggle("Thirds", "thirds", settings.Thirds, on => settings.Thirds = on, "Rule of thirds.");
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Golden"));
         Toggle("Golden", "golden", settings.Golden, on => settings.Golden = on, "Golden ratio grid, lines at 0.382 and 0.618.");
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Centre"));
         Toggle("Centre", "centre", settings.Centre, on => settings.Centre = on, "Lines through the centre.");
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Diagonals"));
         Toggle("Diagonals", "diagonals", settings.Diagonals, on => settings.Diagonals = on, null);
         Toggle("Spiral", "spiral", settings.Spiral, on => settings.Spiral = on, "Golden spiral.");
         ImGui.SameLine();

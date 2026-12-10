@@ -298,7 +298,7 @@ internal sealed partial class BridgeTools
             return LightTarget(arguments);
         return window.Lights.Picked is { } pick
             ? (pick.Id, pick.Camera)
-            : throw new ArgumentException("Give id (a light Instant Pose made) or camera (1 to 3), or pick a light in the Scene window.");
+            : throw new ArgumentException("Give id (a light Instant Pose made) or camera (1 to 3), or pick a light in the list.");
     }
 
     private LightPresetActions? lightPresetGlue;

@@ -10,7 +10,7 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// Instant Pose's settings, opened by Dalamud's settings button (<c>UiBuilder.OpenConfigUi</c>) and the posing window's cog, in five tabs:
+/// Instant Pose's settings, opened by Dalamud's settings button (<c>UiBuilder.OpenConfigUi</c>) and the main window's cog, in five tabs:
 /// General (the GPose target, the reopen button, the autosave, pose files' apply on open, the free camera and the camera undo size), Gizmo
 /// and overlay (the gizmo's switches and the dot offsets), Hotkeys, Plugins (the IPC and the other plugins' switches, Copy support info) and
 /// Debug (the P0 debug view). It reads the posing core's parts from the posing window, which holds them while the core runs.
@@ -175,7 +175,7 @@ internal sealed class SettingsWindow : ToolWindow
             var shown = reopen.Enabled;
             if (Ui.Checkbox("Show reopen button##reopen", ref shown))
                 reopen.Enabled = shown;
-            Ui.Tooltip("In GPose, a small button over the game reopens the posing window when it's closed. Drag it to move it.");
+            Ui.Tooltip("In GPose, a small button over the game reopens the main window when it's closed. Drag it to move it.");
             ImGui.Spacing();
         }
         if (posing.AutoSaver is { } autoSaver)
@@ -335,7 +335,7 @@ internal sealed class SettingsWindow : ToolWindow
         if (conflicts.Count > 0)
             Ui.Banner("hotkey-conflicts", Severity.Warning, "These share a key, so only the first runs: " +
                 string.Join("; ", conflicts.Select(pair => $"{Hotkeys.Name(pair.First)} and {Hotkeys.Name(pair.Second)}")));
-        Ui.HintWrapped("Keys work while the posing window is open, with it or the game in front (in GPose). The free camera's, the cutscene's and the guides' work with the windows closed too.");
+        Ui.HintWrapped("Keys work with the Posing window in front, or with the game in front while an actor is picked (in GPose). The free camera's, the cutscene's and the guides' work with the windows closed too.");
         if (Hotkeys.UsesPlainEscape(editor.HotkeyTable))
             Ui.HintWrapped("Escape also closes popups. With bones selected, it clears the selection and the window stays open.");
         if (!ImGui.BeginTable("hotkeys", 6, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit))

@@ -74,6 +74,15 @@ internal static class ExtrasScenarios
         Assertions.Check(!Hotkeys.Listening(true, true, true, true, false, false) && !Hotkeys.Listening(false, true, true, true, false, false),
             "a field taking text: never");
 
+        // BonesListening(windowFocused, actorPicked, ...): the Posing window in front listens whatever the main window has picked; the game in
+        // front (the main window, a small window or the game itself focused) only while an actor is picked (R1b).
+        Assertions.Check(Hotkeys.BonesListening(true, false, false, true, true, false, false), "the Posing window in front, a prop picked: the bone keys listen");
+        Assertions.Check(Hotkeys.BonesListening(true, true, false, true, true, false, false), "the Posing window in front, an actor picked: they listen");
+        Assertions.Check(Hotkeys.BonesListening(false, true, false, true, true, false, false), "the game in front, an actor picked: they listen");
+        Assertions.Check(!Hotkeys.BonesListening(false, false, false, true, true, false, false), "the game in front, a prop picked: they don't");
+        Assertions.Check(!Hotkeys.BonesListening(true, false, true, true, true, false, false), "the Posing window in front with a field taking text: they don't");
+        Assertions.Check(!Hotkeys.BonesListening(false, true, false, true, true, true, false), "the game in front, an actor picked, another window wanting the keyboard: they don't");
+
         var table = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [HotkeyAction.SelectParent] = new(Hotkeys.E) };
         Assertions.Check(Hotkeys.YieldsToCamera(table, Hotkeys.E, false, true, false), "with the game in front, a flying camera keeps its E");
         Assertions.Check(!Hotkeys.YieldsToCamera(table, Hotkeys.E, true, true, false), "with the window in front, the action on E runs too");

@@ -154,8 +154,8 @@ internal sealed partial class BridgeTools
                     // A pick, as a row's click: the GPose target follows it when its setting is on.
                     if (!editor.PickActor(index))
                         return "A gesture is under way; end it first.";
-                    // With the window closed nothing needs the editor's watches on the new actor's bones.
-                    if (!window.IsOpen)
+                    // With the main window closed (the plugin off) nothing needs the editor's watches on the new actor's bones.
+                    if (!window.MainOpen)
                         editor.Release();
                     return null;
                 }, $"Posing object {index}.");

@@ -20,7 +20,7 @@ internal sealed partial class PosingOverlay
     private Matrix4x4 placeHeld;
 
     /// <summary>Whether the overlay draws a place gizmo: the posing window open, in GPose, with a place shown that still applies.</summary>
-    public bool PlacesWanted => window.IsOpen && editor.Session.GPose.IsGPosing && window.Places.Valid() != null;
+    public bool PlacesWanted => window.MainOpen && editor.Session.GPose.IsGPosing && window.Places.Valid() != null;
 
     /// <summary>The place gizmo's matrix (world) at the last draw; null when it didn't draw.</summary>
     public Matrix4x4? PlaceMatrix { get; private set; }
@@ -79,7 +79,7 @@ internal sealed partial class PosingOverlay
             {
                 EndPlaceDrag(abandon: false);
                 // As after a dot's click: the drag's click fell on nothing, so the window takes the keyboard back.
-                window.BringToFront();
+                window.MainWindow?.BringToFront();
             }
             return;
         }

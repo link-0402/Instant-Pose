@@ -108,7 +108,7 @@ internal sealed partial class CameraPanel
             Ui.HintWrapped(CameraList.DefaultHint);
         using var disabled = Ui.Disabled(refusal != null);
         DrawUndo(list, hotkeys);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the camera to how GPose started, with every option off."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
         Ui.HelpTip("Camera changes have their own undo, separate from the pose's. They reset when you leave GPose.");
@@ -137,7 +137,7 @@ internal sealed partial class CameraPanel
         if (Ui.ToggleButton("Portrait##camera-portrait", ref portrait))
             Edit(list, camera => camera.SetPortrait(portrait));
         Ui.Tooltip("Rotates the view 90° for a tall shot.");
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Orthographic"));
         var ortho = setup.Ortho;
         if (Ui.ToggleButton("Orthographic##camera-ortho", ref ortho))
             Edit(list, camera => camera.SetOrtho(ortho));
@@ -223,14 +223,15 @@ internal sealed partial class CameraPanel
                     : "The keys don't move it.\n") +
                 (flight.Locked ? "The camera is locked and can't rotate.\n" : "Drag over the game to rotate it.\n") +
                 "Escape with the game in front leaves the free camera.");
-            ImGui.SameLine();
+            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.SignOutAlt, "Leave"));
         }
         if (Ui.IconTextButton(FontAwesomeIcon.SignOutAlt, "Leave", "Return to the previous camera. Escape with the game in front does the same."))
             problem = list.Leave();
-        ImGui.SameLine();
+        // Undo and redo stay together.
+        UiHelpers.SameLineIfFits(ImGui.GetFrameHeight() * 2 + ImGui.GetStyle().ItemSpacing.X);
         using var disabled = Ui.Disabled(refusal != null);
         DrawUndo(list, hotkeys);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset lens, roll and portrait. The free camera stays where it is."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
 
@@ -255,7 +256,7 @@ internal sealed partial class CameraPanel
         if (Ui.ToggleButton("Move 2D##free-move2d", ref move2D))
             Edit(list, camera => camera.SetMove2D(move2D));
         Ui.Tooltip("Forward and back stay level, wherever it looks.");
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Keys move"));
         var moves = flight.Moves;
         if (Ui.ToggleButton("Keys move##free-moves", ref moves))
             Edit(list, camera => camera.SetFreeMoves(moves));
@@ -301,10 +302,10 @@ internal sealed partial class CameraPanel
             Ui.Hint("Test changes, not saved.");
         if (presetNote != null)
             Ui.Banner("camera-preset-note", Severity.Info, presetNote);
-        var buttonWidth = 90 * Theme.Current.Metrics.Scale;
+        var buttonWidth = UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Save, "Replace");
         ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
         var enter = ImGui.InputTextWithHint("##camera-preset-name", "Preset name", ref presetName, CameraList.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(buttonWidth);
         var nameProblem = CameraPresetStore.NameProblem(presetName);
         var replaces = nameProblem == null && store.Find(presetName) != null;
         if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace" : "Save",
@@ -461,7 +462,8 @@ internal sealed partial class CameraPanel
                     : "The base actor can't be read.",
                 Live = () => player.Path != null,
             }, turns: false);
-            ImGui.SameLine();
+            UiHelpers.SameLineIfFits(ImGui.CalcTextSize("Offset on the game screen").X);
+            ImGui.AlignTextToFramePadding();
             Ui.Hint("Offset on the game screen");
             if (places.Shows("cutscene-offset") && places.Problem is { } placeProblem)
                 problem = placeProblem;
@@ -469,7 +471,7 @@ internal sealed partial class CameraPanel
         var loop = settings.Loop;
         if (Ui.Checkbox("Loop##cutscene-loop", ref loop))
             problem = player.SetSettings(settings with { Loop = loop });
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.CheckboxWidth("Use file FoV"));
         var fov = settings.FoV;
         if (Ui.Checkbox("Use file FoV##cutscene-fov", ref fov))
             problem = player.SetSettings(settings with { FoV = fov });
@@ -483,10 +485,10 @@ internal sealed partial class CameraPanel
         if (Ui.PrimaryButton(player.State == CutsceneState.Paused ? "Resume" : "Play", FontAwesomeIcon.Play, enabled: !playing))
             cutscene.Play();
         Ui.Tooltip($"Play from the start, or resume a pause ({Key(HotkeyAction.CutscenePlayStop)}).");
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Pause, "Pause"));
         if (Ui.IconTextButton(FontAwesomeIcon.Pause, "Pause", "Holds the camera on the current frame.", enabled: playing))
             cutscene.Pause();
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Stop, "Stop"));
         if (Ui.IconTextButton(FontAwesomeIcon.Stop, "Stop", $"Restores the camera and its FoV ({Key(HotkeyAction.CutsceneStop)}).", enabled: player.State != CutsceneState.Stopped))
             cutscene.Stop();
         var time = (float)player.Time;
@@ -516,11 +518,11 @@ internal sealed partial class CameraPanel
     {
         refusal = null;
         if (editor?.Actor is not { } actor)
-            refusal = "Pick an actor and select some of its bones first.";
+            refusal = "No actor to pose yet.";
         else if (editor.Slot != SkeletonSlot.Body)
             refusal = "Select body bones. Weapon, prop and ornament bones can't be tracked.";
         else if (editor.Selection.Count == 0)
-            refusal = "Select some bones first.";
+            refusal = "Select bones in the Posing window, or on the character while bones are shown.";
         else if (editor.Selection.Count > CameraTrack.MaxBones)
             refusal = $"Select at most {CameraTrack.MaxBones} bones to track.";
         else
@@ -559,7 +561,7 @@ internal sealed partial class CameraPanel
             Ui.Hint("No bones tracked.");
             return;
         }
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Times, "Clear"));
         if (Ui.IconTextButton(FontAwesomeIcon.Times, "Clear", "Stop tracking these bones."))
             Edit(list, camera => camera.SetTracking(null));
         Ui.HintWrapped($"{string.Join(", ", track.Bones.Select(BoneNames.Readable))} of {ActorName(session, track.Actor)}.");

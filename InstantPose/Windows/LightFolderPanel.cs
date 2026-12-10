@@ -39,7 +39,7 @@ internal sealed class LightFolderPanel(LightSetupActions actions)
         if (Folder is not { } id || session.Tree.Find(id) is not { } folder || !LightSetupGroups.Pickable(folder))
         {
             Folder = null;
-            Ui.EmptyState(FontAwesomeIcon.FolderOpen, "No folder picked", "Pick a lights folder in the Scene window.");
+            Ui.EmptyState(FontAwesomeIcon.FolderOpen, "No folder picked", "Pick a lights folder in the list.");
             return;
         }
         if (shownFor != id)
@@ -111,7 +111,7 @@ internal sealed class LightFolderPanel(LightSetupActions actions)
             Act(groups.SetStrength(id, strength));
         if (Ui.IconTextButton(FontAwesomeIcon.Video, "Turn to camera##light-folder-turn-to", "Turn the lights so their front faces the camera again."))
             (problem, note) = actions.TurnToCamera(id);
-        ImGui.SameLine();
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.User, "Move to actor"));
         if (Ui.IconTextButton(FontAwesomeIcon.User, "Move to actor##light-folder-move-to", "Move the lights to the subject's head."))
             Act(actions.MoveToActor(id, subject));
     }

@@ -8,7 +8,7 @@ using LinkUi;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// A small button over the game that opens the posing window again, shown in GPose while that window is closed and the setting is on
+/// A small button over the game that opens the main window again (R1a: the plugin on), shown in GPose while that window is closed and the setting is on
 /// (<see cref="ReopenRule.Shows"/>): a click opens the window, a drag moves the button, its spot saved when let go. Ktisis's tray icon
 /// (<c>Interface/Windows/TrayIcon.cs</c>, GPL-3.0, see THIRD-PARTY-NOTICES.md), its behaviour only: here a FontAwesome glyph rather than
 /// its art, a drag told by distance rather than by a quarter-second hold, and no right-click menu. It never reads the posing editor, so
@@ -23,7 +23,7 @@ internal sealed class ReopenButton : Window
     /// <summary>The button's side, in pixels at 100 %.</summary>
     private const float Side = 40;
 
-    private readonly PosingWindow window;
+    private readonly Window window;
     private readonly GPoseService gpose;
     private readonly Configuration config;
     private readonly Action save;
@@ -33,7 +33,7 @@ internal sealed class ReopenButton : Window
     private Vector2 grab;
     private Vector2? dragged;
 
-    public ReopenButton(PosingWindow window, GPoseService gpose, Configuration config, Action save)
+    public ReopenButton(Window window, GPoseService gpose, Configuration config, Action save)
         : base("##InstantPoseReopen", Still, true)
     {
         this.window = window;
@@ -50,7 +50,7 @@ internal sealed class ReopenButton : Window
         DisableFadeInFadeOut = true;
     }
 
-    /// <summary>The setting: whether the button shows in GPose while the posing window is closed (on by default).</summary>
+    /// <summary>The setting: whether the button shows in GPose while the main window is closed (on by default).</summary>
     public bool Enabled
     {
         get => config.ShowReopenButton;
@@ -123,6 +123,6 @@ internal sealed class ReopenButton : Window
             dragged = null;
         }
         if (dragged == null)
-            Ui.Tooltip("Show or hide the posing window. Drag to move this button.");
+            Ui.Tooltip("Show or hide the main window. Drag to move this button.");
     }
 }

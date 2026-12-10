@@ -38,7 +38,7 @@ internal sealed partial class PosingOverlay
     private bool lightGizmoOver;
 
     /// <summary>Whether the overlay draws the lights: the posing window showing a light or the world lights, in GPose (whatever the bones' overlay switch says).</summary>
-    public bool LightsWanted => window.IsOpen && window.LightsShown && editor.Session.GPose.IsGPosing;
+    public bool LightsWanted => window.MainOpen && window.LightsShown && editor.Session.GPose.IsGPosing;
 
     /// <summary>How many lights' shapes the last draw showed.</summary>
     public int LightsDrawn { get; private set; }
@@ -157,7 +157,7 @@ internal sealed partial class PosingOverlay
                 // The main window shows the light's editor (not the import list) and the Scene window highlights its row.
                 window.Pick = ScenePick.Light;
                 // As after a dot's click: the click fell on nothing to ImGui, so the posing window takes the keyboard back.
-                window.BringToFront();
+                window.MainWindow?.BringToFront();
             }
         }
         else if (markerHover >= 0)
@@ -169,7 +169,7 @@ internal sealed partial class PosingOverlay
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 panel.Made(lights.Import(marker.Light.Address));
-                window.BringToFront();
+                window.MainWindow?.BringToFront();
             }
         }
     }
@@ -240,7 +240,7 @@ internal sealed partial class PosingOverlay
             {
                 lightDrag = null;
                 // As after a dot's click: the drag's click fell on nothing, so the window takes the keyboard back.
-                window.BringToFront();
+                window.MainWindow?.BringToFront();
             }
             return;
         }

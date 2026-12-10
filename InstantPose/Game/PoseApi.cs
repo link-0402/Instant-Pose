@@ -276,7 +276,7 @@ internal sealed class PoseApi(IPoseApiGame game, PoseGestures gestures, PoseHist
         if (need == Need.PoseRead)
             return null;
         if (gestures.Active != null)
-            return new PoseApiResult(PoseApiCode.Busy, "A bone is being edited in the posing window: try again later.");
+            return new PoseApiResult(PoseApiCode.Busy, "A bone is being edited in the Posing window: try again later.");
         return game.Busy is { } busy ? new PoseApiResult(PoseApiCode.Busy, busy) : null;
     }
 

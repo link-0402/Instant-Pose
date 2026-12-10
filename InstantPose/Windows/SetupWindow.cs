@@ -108,7 +108,7 @@ internal sealed class SetupWindow : ToolWindow
         ImGui.Spacing();
         if (Ui.IconTextButton(Dalamud.Interface.FontAwesomeIcon.Expand, "Open Window size", "Set the target size, the hotkey and the rest."))
             openWindowSize();
-        Ui.HintWrapped("It's also in the posing window's header, and /ipose size opens it.");
+        Ui.HintWrapped("It's also in the main window's header, and /ipose size opens it.");
     }
 
     private void DrawFooter()

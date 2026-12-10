@@ -211,41 +211,44 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     }
 
     /// <summary>
-    /// The Scene window's top row (U2): Save over the scene opened or saved last, Save as (a capture whose summary the main window shows), Load
-    /// (<see cref="SceneLoadPanel.DrawButton"/>) and the scene library (<paramref name="openLibrary"/>), then what a save under way or the last
-    /// one did. True on the frame Save as or Load was clicked, so the main window shows the scene file view.
+    /// The main window's Scene menu (R1a), drawn inside its popup: Save over the scene opened or saved last, Save as (a capture whose summary the
+    /// scene file window shows), Load (<see cref="SceneLoadPanel.DrawMenuItem"/>) and the scene library (<paramref name="openLibrary"/>), each
+    /// disabled with why. True on the frame Save as or Load was clicked, so the scene file window opens.
     /// </summary>
-    public bool DrawButtons(SceneLoadPanel? load, FileDialogManager dialogs, Action openLibrary)
+    public bool DrawMenu(SceneLoadPanel? load, FileDialogManager dialogs, Action openLibrary)
     {
         var current = target.Current;
         var why = target.SaveProblem ?? (Busy ? "Still saving the scene." : Refusal);
-        if (Ui.IconButton("scene-save", FontAwesomeIcon.Save, why ?? $"Save over {Path.GetFileNameWithoutExtension(current)}. Its thumbnail stays.", why == null))
+        if (UiHelpers.MenuItem("Save##scene-save", why, $"Save over {Path.GetFileNameWithoutExtension(current)}. Its thumbnail stays."))
             Problem = SaveCurrent();
-        ImGui.SameLine();
-        var refusal = Refusal;
+        var refusal = Refusal ?? (Capturing || writing != null ? "Still saving the scene." : null);
         var show = false;
-        if (Ui.IconButton("scene-save-as", FontAwesomeIcon.FileExport, refusal ?? "Save as a new file. Shows what won't be saved first.",
-                refusal == null && !Capturing && writing == null))
+        if (UiHelpers.MenuItem("Save as...##scene-save-as", refusal, "Save as a new file. Shows what won't be saved first."))
         {
             Start();
             show = true;
         }
         if (load != null)
-        {
-            ImGui.SameLine();
-            show |= load.DrawButton(dialogs);
-        }
-        ImGui.SameLine();
-        if (Ui.IconButton("scene-library", FontAwesomeIcon.Images, "Scene library"))
+            show |= load.DrawMenuItem(dialogs);
+        ImGui.Separator();
+        if (ImGui.MenuItem("Scene library##scene-library"))
             openLibrary();
-        ImGui.SameLine();
+        return show;
+    }
+
+    /// <summary>Whether <see cref="DrawStatus"/> has anything to show: a save under way, the scene opened or saved last, or what the last save did.</summary>
+    public bool HasStatus => Busy || target.Current != null || Message != null || Problem != null;
+
+    /// <summary>The main window's line under its toolbar (R1a): a save under way or the scene opened or saved last, then what the last save did.</summary>
+    public void DrawStatus()
+    {
         if (Busy)
         {
             Ui.Spinner();
             ImGui.SameLine();
             Ui.Hint(Capturing ? "Reading…" : "Saving…");
         }
-        else if (current != null)
+        else if (target.Current is { } current)
         {
             ImGui.AlignTextToFramePadding();
             Ui.Hint(Path.GetFileNameWithoutExtension(current));
@@ -255,7 +258,6 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             Ui.HintWrapped(Message);
         if (Problem != null)
             Ui.Banner("scene-problem", Severity.Error, Problem);
-        return show;
     }
 
     /// <summary>Whether <see cref="DrawCapture"/> has anything to show: a capture under way or waiting for Save as, or what the last save did.</summary>

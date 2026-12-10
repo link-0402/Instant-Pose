@@ -293,13 +293,22 @@ internal static class Hotkeys
     public static bool Takes(int key, IReadOnlySet<int> asked, int held) => !(key == Escape && held == 0) && asked.Contains(held);
 
     /// <summary>
-    /// Whether the posing window runs its pressed actions now: never while a field takes text (<paramref name="wantText"/>); with the window
-    /// in front (<paramref name="windowFocused"/>, itself or a child), or with the game in front in GPose when no other window or field wants
-    /// the keyboard and no game text field has it (as the cutscene's keys are read). So a bone clicked in the scene, which leaves the window,
-    /// keeps the keys; outside GPose the game keeps its plain keys, such as [ and ].
+    /// The keyboard half of the hotkeys' rule (<see cref="BonesListening"/> adds the pick): never while a field takes text
+    /// (<paramref name="wantText"/>); with the Posing window in front (<paramref name="windowFocused"/>, itself or a child), or with the game
+    /// in front in GPose when no other window or field wants the keyboard and no game text field has it (as the cutscene's keys are read).
+    /// Outside GPose the game keeps its plain keys, such as [ and ].
     /// </summary>
     public static bool Listening(bool windowFocused, bool wantText, bool gposing, bool gameInFront, bool wantKeyboard, bool gameTyping) =>
         !wantText && (windowFocused || gposing && gameInFront && !wantKeyboard && !gameTyping);
+
+    /// <summary>
+    /// Whether the bone hotkeys, Escape's action among them, run now (R1b): as <see cref="Listening"/>, and with the game in front only while
+    /// the main window has an actor picked (<paramref name="actorPicked"/>). With the Posing window in front they run whatever is picked, so
+    /// its keys work while the prop, light or camera editor stays open; with the game in front a key left for another editor's handles
+    /// doesn't move the bones.
+    /// </summary>
+    public static bool BonesListening(bool windowFocused, bool actorPicked, bool wantText, bool gposing, bool gameInFront, bool wantKeyboard, bool gameTyping) =>
+        (windowFocused || actorPicked) && Listening(windowFocused, wantText, gposing, gameInFront, wantKeyboard, gameTyping);
 
     /// <summary>
     /// Whether a pressed action on <paramref name="key"/> stands aside for the free camera: only with the game in front (not

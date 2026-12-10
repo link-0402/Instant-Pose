@@ -65,7 +65,7 @@ internal sealed partial class PosingOverlay : Window
     }
 
     /// <summary>Whether the overlay draws: the posing window open, in GPose, with bones to show.</summary>
-    public bool Wanted => window.IsOpen && editor.Session.GPose.IsGPosing && editor.OverlayMode != BoneOverlayMode.Off;
+    public bool Wanted => window.MainOpen && editor.Session.GPose.IsGPosing && editor.OverlayMode != BoneOverlayMode.Off;
 
     /// <summary>How many dots the last draw showed.</summary>
     public int DotsShown { get; private set; }
@@ -176,9 +176,9 @@ internal sealed partial class PosingOverlay : Window
         if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
             editor.Click(hovered, keys.Ctrl, keys.Shift);
-            // The overlay takes no input, so to ImGui the click fell on nothing and the posing window lost the keyboard: it gets it
-            // back, so Escape and the hotkeys stay the window's rather than reaching the game.
-            window.BringToFront();
+            // The overlay takes no input, so to ImGui the click fell on nothing and the Posing window (else the main one) lost the keyboard:
+            // it gets it back, so Escape and the hotkeys stay the window's rather than reaching the game. The pick stays as it is.
+            window.BringBonesToFront();
         }
     }
 
@@ -324,7 +324,7 @@ internal sealed partial class PosingOverlay : Window
         {
             editor.GizmoEnd();
             // As after a dot's click: the drag's click fell on nothing, so the window takes the keyboard back.
-            window.BringToFront();
+            window.BringBonesToFront();
             return;
         }
         // The ray snap puts the gizmo as it shows on the hit; the dot offset comes off below as after any drag.

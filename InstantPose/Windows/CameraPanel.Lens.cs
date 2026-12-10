@@ -24,10 +24,13 @@ internal sealed partial class CameraPanel
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var presets = CameraLens.Presets;
         Ui.Label("Lens", "Full-frame focal lengths, in mm.");
-        var width = MathF.Max(1, (ImGui.GetContentRegionAvail().X - spacing * (presets.Length - 1)) / presets.Length);
+        // As many equal buttons to a row as fit the widest label, so a narrow window wraps them rather than cutting their text.
+        var widest = presets.Max(preset => UiHelpers.ButtonWidth(preset.ToString()));
+        var perRow = Math.Clamp((int)((ImGui.GetContentRegionAvail().X + spacing) / (widest + spacing)), 1, presets.Length);
+        var width = MathF.Max(widest, (ImGui.GetContentRegionAvail().X - spacing * (perRow - 1)) / perRow);
         for (var i = 0; i < presets.Length; i++)
         {
-            if (i > 0)
+            if (i % perRow != 0)
                 ImGui.SameLine();
             if (ImGui.Button($"{presets[i]}##lens-{presets[i]}", new Vector2(width, 0)))
                 SetLens(list, presets[i], keep);
@@ -35,20 +38,19 @@ internal sealed partial class CameraPanel
         var focal = CameraLens.Focal(live.FoV + live.Zoom);
         Ui.Label("Focal", "The FoV as a full-frame focal length, matched on the view's height.");
         var button = ImGui.GetFrameHeight();
-        var box = button + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize("Keep framing").X;
-        ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - box - button - 2 * spacing));
+        ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - button - spacing));
         if (ImGui.DragFloat("##lens-focal", ref focal, .5f, 1, 2000, "%.0f mm"))
             SetLens(list, focal, keep);
         ImGui.SameLine();
+        if (Ui.IconButton($"camera-reset-{CameraProperty.Zoom}", FontAwesomeIcon.UndoAlt, "Reset lens", control.Changed(CameraProperty.Zoom)))
+            problem = list.Edit(camera => camera.Reset(CameraProperty.Zoom), reset: true);
+        // Its own line, so the focal field keeps the row's width.
         using (Ui.Disabled(refusal != null))
         {
             if (Ui.Checkbox("Keep framing##lens-keep", ref keep))
                 keepFraming = keep;
         }
         Ui.Tooltip(refusal ?? "Moves the camera with each lens change, so the subject keeps its size.");
-        ImGui.SameLine();
-        if (Ui.IconButton($"camera-reset-{CameraProperty.Zoom}", FontAwesomeIcon.UndoAlt, "Reset lens", control.Changed(CameraProperty.Zoom)))
-            problem = list.Edit(camera => camera.Reset(CameraProperty.Zoom), reset: true);
         if (lensNote != null)
             Ui.HintWrapped(lensNote);
     }

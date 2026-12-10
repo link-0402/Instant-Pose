@@ -200,8 +200,9 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     {
         if (Import == null || Editor is not { } editor)
             return NotStarted;
-        // Only while the posing window is open: a refresh takes back the watches its closing let go (PoseEditor.Release). A pick opens it.
-        if (posing.IsOpen)
+        // Only while the main window is open (the plugin on): a refresh takes back the watches its closing let go (PoseEditor.Release). A pick
+        // opens it.
+        if (posing.MainOpen)
             editor.Refresh();
         if (!editor.Session.GPose.IsGPosing)
             return "Enter GPose to pose an actor.";

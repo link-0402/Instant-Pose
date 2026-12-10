@@ -44,14 +44,17 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the bone list and the dots show only moved bones and the selection (moved past Instant Edit's thresholds, <see cref="Posing.BoneMoved"/>; off by default).</summary>
     public bool OnlyMovedBones { get; set; }
 
-    /// <summary>Whether a button to open the posing window shows in GPose while it is closed (Ktisis's <c>OpenTrayOnWorkspaceClose</c>, on by default).</summary>
+    /// <summary>Whether a button to open the main window shows in GPose while it is closed (Ktisis's <c>OpenTrayOnWorkspaceClose</c>, on by default).</summary>
     public bool ShowReopenButton { get; set; } = true;
 
     /// <summary>Where the reopen button was last dragged to, in pixels from the game window's top left; null before the first drag.</summary>
     public Vector2? ReopenButtonPosition { get; set; }
 
-    /// <summary>Whether the Scene window (U2) is open beside the posing window; on by default, saved when it opens or closes.</summary>
-    public bool ShowSceneWindow { get; set; } = true;
+    /// <summary>Whether the Posing window (R1a) shows beside the main window; on by default, saved when it opens or closes.</summary>
+    public bool ShowPosingWindow { get; set; } = true;
+
+    /// <summary>The main window's list height above its details, in pixels at 100 %; changed only by dragging the splitter between them.</summary>
+    public float SceneListHeight { get; set; } = 300;
 
     /// <summary>Named category presets: a name to the enabled categories' ids (Ktisis's presets, on Brio's categories).</summary>
     public Dictionary<string, List<string>> CategoryPresets { get; set; } = [];

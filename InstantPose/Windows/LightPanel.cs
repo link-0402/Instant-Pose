@@ -16,9 +16,9 @@ namespace InstantPose.Windows;
 /// from its row; "Camera light 1" to 3 for each slot that holds a light Instant Pose can follow, cloned from its row (it has no on and off
 /// here). The editor is Ktisis's light window (<c>Interface/Windows/Editors/LightWindow.cs</c>, GPL-3.0) with Brio's light editor's fields and
 /// ranges (<c>UI/Controls/Editors/LightEditor.cs</c>, GPL-3.0): every <c>Render.Light</c> field, the colour as plain HDR (Ktisis's, not Brio's
-/// <c>sqrt(colour / 6)</c>), only the fields the shape uses (<see cref="LightDefaults.Shown"/>). Since U4 it reads top to bottom: the light's
+/// <c>sqrt(colour / 6)</c>), only the fields the shape uses (<see cref="LightDefaults.Shown"/>). Since R1b it is four tabs (<see cref="TabNames"/>): the light's
 /// own fields and its texture, then the place and turn (degrees) with Move to camera (Brio's <c>LightLifetimeCapability.MoveToCamera</c>) and
-/// the bone link, then Shadows and Advanced (the flags no editor shows, effect unmeasured) folded. Every value is the game's, read each frame;
+/// the bone link, then Shadows and Advanced (the flags no editor shows, effect unmeasured), then the presets. Every value is the game's, read each frame;
 /// a change writes that one field through <see cref="LightList"/>, once per frame it changes, as the World editor's sections do. Each row's reset
 /// puts the field back to a new light's value for its shape, or for a camera light back as GPose had it. Lights made go when GPose ends; the
 /// camera lights go back as found.
@@ -76,7 +76,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private string presetRenameText = string.Empty;
     private LightPresetActions? presets;
 
-    /// <summary>The picked light (the Scene window's and the overlay's clicks set it); null for none.</summary>
+    /// <summary>The picked light (the list's and the overlay's clicks set it); null for none.</summary>
     public Pick? Picked
     {
         get => picked;
@@ -84,11 +84,26 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     }
 
     /// <summary>
-    /// The picked light's editor, which the main window draws while a light is picked in the Scene window (U2), with the presets above it (Load
-    /// needs no pick); the list, Add and Delete all are the Scene window's Lights group. A pick that is gone is dropped: an empty state then.
+    /// The editor's tabs (R1b), which the main window's details draw over it: the light's own fields and texture; its place, turn, Move to
+    /// camera and bone link; its shadows and the advanced switches; the presets. A camera light has content on each (its place and turn, its
+    /// shadows, and Save takes it as a preset), so every light shows all four.
+    /// </summary>
+    internal static readonly string[] TabNames = ["Light", "Transform", "Shadows", "Presets"];
+
+    private const int TransformTab = 1;
+    private const int ShadowsTab = 2;
+    private const int PresetsTab = 3;
+
+    /// <summary>The tabs the details show over the editor, or null while there is nothing to edit (outside GPose).</summary>
+    public string[]? Tabs(PoseSession session) => session.GPose.IsGPosing ? TabNames : null;
+
+    /// <summary>
+    /// The picked light's editor on <paramref name="tab"/> (<see cref="TabNames"/>), which the main window draws while a light is picked in its
+    /// list; the list, Add and Delete all are the list's Lights group. The Presets tab draws without a pick (Load needs none); a pick that is
+    /// gone is dropped, and the other tabs show an empty state then.
     /// </summary>
     /// <param name="editor">The posed actor's editor, whose actor and primary bone a light attaches to (<see cref="BoneLinkRow"/>).</param>
-    public void Draw(PoseSession session, ActorRoster? roster, PoseEditor? editor = null)
+    public void Draw(PoseSession session, ActorRoster? roster, PoseEditor? editor, int tab)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -98,22 +113,26 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         var lights = session.Lights;
         if (problem != null)
             Ui.Banner("lights-problem", Severity.Warning, problem);
-        // The pick before the presets header, so Save offers the light picked now.
+        // The pick before the presets, so Save offers the light picked now.
         if (picked is { } pick && !Exists(lights, pick))
             picked = null;
-        if (roster != null)
-            DrawPresets(session, presets ??= new LightPresetActions(session, new CameraPresetActions(session, roster)));
+        if (tab == PresetsTab)
+        {
+            if (roster != null)
+                DrawPresets(session, presets ??= new LightPresetActions(session, new CameraPresetActions(session, roster)));
+            return;
+        }
         if (picked is { } now)
-            DrawEditor(session, now, editor);
+            DrawEditor(session, now, editor, tab);
         else
-            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "No light picked", "Pick a light in the Scene window, or add one with the + next to Lights.");
+            Ui.EmptyState(FontAwesomeIcon.Lightbulb, "No light picked", "Pick a light in the list, or add one with the + next to Lights.");
     }
 
     /// <summary>Whether the light is still in the list: one made by its id, a camera light while its slot holds a light.</summary>
     internal static bool Exists(LightList lights, Pick pick) =>
         pick.Id is { } id ? lights.Views.Any(view => view.Id == id) : lights.CameraViews.Any(view => view.Index == pick.Camera && view.Address != 0);
 
-    /// <summary>The world lights' list (the Scene window's World lights row): the last walk's lights with their switches and imports.</summary>
+    /// <summary>The world lights' list (the list's World lights row, one page): the last walk's lights with their switches and imports.</summary>
     public void DrawWorldLights(PoseSession session)
     {
         if (!session.GPose.IsGPosing)
@@ -143,28 +162,27 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     }
 
     /// <summary>
-    /// The presets (P6.7), as the camera editor's: a name and Save (the picked light, every value, its place relative to the GPose target, else your
-    /// GPose character; replacing a preset of that name), then a row per preset with Load (a new light at the same place relative to the
-    /// anchor now, picked), Rename and Delete (confirmed). The file's problem, and a test's unsaved changes, show above.
+    /// The presets (P6.7), as the camera editor's, the Presets tab: a name and Save (the picked light, every value, its place relative to the
+    /// GPose target, else your GPose character; replacing a preset of that name), then a row per preset with Load (a new light at the same place
+    /// relative to the anchor now, picked), Rename and Delete (confirmed). The file's problem, and a test's unsaved changes, show above.
     /// </summary>
     private void DrawPresets(PoseSession session, LightPresetActions actions)
     {
         var store = session.LightPresets;
-        if (!ImGui.CollapsingHeader($"Presets ({store.Presets.Count})###light-presets"))
-            return;
         if (store.Unsaved)
             Ui.Hint("Test changes, not saved.");
         if (store.Problem is { } stored)
             Ui.Banner("light-preset-store", Severity.Warning, stored);
         var lights = session.Lights;
         var source = picked is { } pick ? pick.Id is { } id ? lights.Find(id)?.Label : LightList.CameraLabel(pick.Camera!.Value) : null;
-        var buttonWidth = 90 * Theme.Current.Metrics.Scale;
-        ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
-        var enter = ImGui.InputTextWithHint("##light-preset-name", "Preset name", ref presetName, LightPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
-        ImGui.SameLine();
         var refusal = source == null ? "Pick a light first." : LightPresetStore.NameProblem(presetName);
         var replaces = refusal == null && store.Find(presetName) != null;
-        if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace##light-preset-save" : "Save##light-preset-save",
+        var saveLabel = replaces ? "Replace##light-preset-save" : "Save##light-preset-save";
+        var buttonWidth = UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Save, "Replace");
+        ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
+        var enter = ImGui.InputTextWithHint("##light-preset-name", "Preset name", ref presetName, LightPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
+        UiHelpers.SameLineIfFits(buttonWidth);
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, saveLabel,
                 refusal ?? $"{(replaces ? $"Replace the preset {presetName.Trim()} with {source}." : $"Save {source} as a preset.")}\nIts position is kept relative to the GPose target, or your character.",
                 enabled: refusal == null) || enter && refusal == null)
             problem = picked is { } chosen ? actions.Save(presetName, chosen.Id, chosen.Camera).Problem : null;
@@ -255,13 +273,13 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         var shown = found.Take(LightList.WorldListCap).Select(view => view.Address).ToArray();
         worldPicks.Prune(shown.Contains);
         DrawWorldSwitches(lights, found);
-        if (!ImGui.BeginTable("world-light-list", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY,
+        // Four columns, so the name keeps its room in the main window's 340 px: the state is the row's tooltip, and the switch shows it too.
+        if (!ImGui.BeginTable("world-light-list", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY,
                 new Vector2(0, MathF.Min(found.Count, 8) * ImGui.GetFrameHeightWithSpacing() + ImGui.GetFrameHeight())))
             return;
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Light", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Distance", ImGuiTableColumnFlags.WidthFixed);
-        ImGui.TableSetupColumn("State", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableSetupColumn("##switch", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableSetupColumn("##import", ImGuiTableColumnFlags.WidthFixed);
         ImGui.TableHeadersRow();
@@ -270,17 +288,15 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             ImGui.PushID($"world-{view.Address:X}");
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
+            var copy = lights.ImportedBy(view.Address);
+            var off = lights.WorldOff.ContainsKey(view.Address);
             if (ImGui.Selectable($"{ShapeName(view.Values.LightShape)} light##world-row", worldPicks.Contains(view.Address),
                     ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap, new Vector2(0, ImGui.GetFrameHeight())))
                 worldPicks.Click(view.Address, keys.Ctrl, keys.Shift, shown);
+            Ui.Tooltip(copy != null ? $"Imported as {copy.Label}." : off ? "Turned off." : view.Visible ? "On." : "Off in the zone itself.");
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(view.Distance is { } distance ? $"{distance:0.0} m" : "?");
-            ImGui.TableNextColumn();
-            var copy = lights.ImportedBy(view.Address);
-            var off = lights.WorldOff.ContainsKey(view.Address);
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(copy != null ? $"imported ({copy.Label})" : off ? "turned off" : view.Visible ? "on" : "off");
             ImGui.TableNextColumn();
             // Pressed while it shines; a click flips it (off here comes back on, on goes off), as the eye did.
             var shining = copy == null && !off && view.Visible;
@@ -310,23 +326,25 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         Ui.Label($"Selected ({picks.Count})");
         if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, $"Turn off ({pickedOn})##world-picked-off", "Turn off the selected lights that are on.", enabled: pickedOn > 0))
             problem = lights.SetWorldOnMany(picks, false).Problem;
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"Turn on ({pickedOff})##world-picked-on", "Turn the selected lights back on.", enabled: pickedOff > 0))
+        var pickedOnLabel = $"Turn on ({pickedOff})##world-picked-on";
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Eye, pickedOnLabel));
+        if (Ui.IconTextButton(FontAwesomeIcon.Eye, pickedOnLabel, "Turn the selected lights back on.", enabled: pickedOff > 0))
             problem = lights.SetWorldOnMany(picks, true).Problem;
         var anyOn = found.Any(view => view.Visible && !lights.WorldOff.ContainsKey(view.Address) && lights.ImportedBy(view.Address) == null);
         Ui.Label("All lights");
         if (Ui.IconTextButton(FontAwesomeIcon.EyeSlash, "Turn off##world-all-off", "Turn off every light in the zone. Leaving GPose turns them back on.", enabled: anyOn))
             problem = lights.SetWorldOnMany(null, false).Problem;
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Eye, $"Turn on ({lights.WorldOff.Count})##world-all-on", "Turn every light you turned off back on.", enabled: lights.WorldOff.Count > 0))
+        var allOnLabel = $"Turn on ({lights.WorldOff.Count})##world-all-on";
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Eye, allOnLabel));
+        if (Ui.IconTextButton(FontAwesomeIcon.Eye, allOnLabel, "Turn every light you turned off back on.", enabled: lights.WorldOff.Count > 0))
             problem = lights.SetWorldOnMany(null, true).Problem;
     }
 
     /// <summary>
-    /// The picked light's fields: its own fields and texture, then the transform and for a light made its bone link, then Shadows and Advanced
-    /// folded. The folded headers sit outside the light's ID scope, so they stay open or shut as the pick changes.
+    /// The picked light's fields on one tab: Light (its own fields, then for a light made its texture), Transform (the place and turn with Move
+    /// to camera, then for a light made its bone link), or Shadows (the shadow fields, then the advanced switches), each under its section header.
     /// </summary>
-    private void DrawEditor(PoseSession session, Pick pick, PoseEditor? editor)
+    private void DrawEditor(PoseSession session, Pick pick, PoseEditor? editor, int tab)
     {
         var lights = session.Lights;
         var view = pick.Id is { } id ? lights.Find(id) : null;
@@ -343,36 +361,38 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         touched = camera?.Touched ?? LightFields.None;
         var shape = live.LightShape;
         var scope = pick.Id is { } key ? $"light-{key}" : $"camera-light-{pick.Camera}";
-        Ui.SectionHeader("Light", $"{ShapeName(shape)}{(view?.Hidden == true ? ", off" : now.Visible ? string.Empty : ", not shown")}");
-        if (camera != null)
-        {
-            if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all##camera-light-reset", "Reset every value changed here to GPose's.", enabled: touched != LightFields.None))
-                problem = lights.RestoreCamera(camera.Index, LightFields.All);
-            Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu; changes reset when you leave GPose.");
-        }
         ImGui.PushID(scope);
-        DrawLight(lights, shape);
-        // A camera light is GPose's own: only a light made here takes a texture.
-        if (pick.Id is { } own)
-            DrawTexture(session, own, view?.Gobo, shape);
-        DrawPlace(lights, pick);
-        // A camera light is GPose's own: only a light made here goes on a bone.
-        if (pick.Id is { } made && BoneLinkRow.Draw(session, editor, BoneLinkTarget.Light(made)) is { } linkProblem)
-            problem = linkProblem;
+        switch (tab)
+        {
+            case TransformTab:
+                DrawPlace(lights, pick);
+                // A camera light is GPose's own: only a light made here goes on a bone.
+                if (pick.Id is { } made && BoneLinkRow.Draw(session, editor, BoneLinkTarget.Light(made)) is { } linkProblem)
+                    problem = linkProblem;
+                break;
+            case ShadowsTab:
+                Ui.SectionHeader("Shadows");
+                DrawShadows(lights);
+                Ui.SectionHeader("Advanced");
+                Ui.HintWrapped("Effect unknown: these switches haven't been tested.");
+                Flags(lights, AdvancedFlagsShown);
+                break;
+            default:
+                Ui.SectionHeader("Light", $"{ShapeName(shape)}{(view?.Hidden == true ? ", off" : now.Visible ? string.Empty : ", not shown")}");
+                if (camera != null)
+                {
+                    if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all##camera-light-reset", "Reset every value changed here to GPose's.",
+                            enabled: touched != LightFields.None))
+                        problem = lights.RestoreCamera(camera.Index, LightFields.All);
+                    Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu; changes reset when you leave GPose.");
+                }
+                DrawLight(lights, shape);
+                // A camera light is GPose's own: only a light made here takes a texture.
+                if (pick.Id is { } own)
+                    DrawTexture(session, own, view?.Gobo, shape);
+                break;
+        }
         ImGui.PopID();
-        if (ImGui.CollapsingHeader("Shadows###light-shadows"))
-        {
-            ImGui.PushID(scope);
-            DrawShadows(lights);
-            ImGui.PopID();
-        }
-        if (ImGui.CollapsingHeader("Advanced###light-advanced"))
-        {
-            ImGui.PushID(scope);
-            Ui.Hint("Effect unknown: these switches haven't been tested.");
-            Flags(lights, AdvancedFlagsShown);
-            ImGui.PopID();
-        }
     }
 
     private void DrawLight(LightList lights, uint shape)
@@ -487,7 +507,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     /// <summary>The place and turn (degrees in the world), held while a field is taken; Move to camera for a light made.</summary>
     private void DrawPlace(LightList lights, Pick pick)
     {
-        Ui.SectionHeader("Transform");
+        Ui.SectionHeader("Position");
         if (!placeHeld || placeFor != pick)
         {
             placeFor = pick;
@@ -514,13 +534,13 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             problem = lights.MoveToCamera(id);
     }
 
-    /// <summary>The flags as checkboxes by readable names, two to a line; a click flips that bit alone.</summary>
+    /// <summary>The flags as checkboxes by readable names, beside each other while they fit, else a line each; a click flips that bit alone.</summary>
     private void Flags(LightList lights, CsLightFlags[] flags)
     {
         for (var i = 0; i < flags.Length; i++)
         {
-            if (i % 2 == 1)
-                ImGui.SameLine();
+            if (i > 0)
+                UiHelpers.SameLineIfFits(UiHelpers.CheckboxWidth(FlagName(flags[i])));
             var bit = (uint)flags[i];
             var on = (live.LightFlags & bit) != 0;
             if (Ui.Checkbox($"{FlagName(flags[i])}##flag-{bit}", ref on))
