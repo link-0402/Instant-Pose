@@ -1,14 +1,15 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using InstantPose.Game;
 using LinkUi;
 
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The lens row under the FoV row (<see cref="CameraLens"/>): preset focal lengths, the current FoV as a full-frame focal length (dragged or
-/// typed to set one), and Keep framing, the dolly zoom, for orbit cameras. A lens change goes through the FoV row's own setter, so the FoV
-/// reset and the camera's undo take it back; with Keep framing the distance changes in the same step.
+/// The lens rows, the camera's only FoV control (<see cref="CameraLens"/>): preset focal lengths, the current FoV as a full-frame focal length
+/// (dragged or typed to set one), Keep framing, the dolly zoom, for orbit cameras, and the FoV offset's reset. A lens change goes through the
+/// FoV offset's setter, so the reset and the camera's undo take it back; with Keep framing the distance changes in the same step.
 /// </summary>
 internal sealed partial class CameraPanel
 {
@@ -33,8 +34,9 @@ internal sealed partial class CameraPanel
         }
         var focal = CameraLens.Focal(live.FoV + live.Zoom);
         Ui.Label("Focal", "The FoV as a full-frame focal length, matched on the view's height.");
-        var box = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize("Keep framing").X;
-        ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - box - spacing));
+        var button = ImGui.GetFrameHeight();
+        var box = button + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize("Keep framing").X;
+        ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - box - button - 2 * spacing));
         if (ImGui.DragFloat("##lens-focal", ref focal, .5f, 1, 2000, "%.0f mm"))
             SetLens(list, focal, keep);
         ImGui.SameLine();
@@ -44,6 +46,9 @@ internal sealed partial class CameraPanel
                 keepFraming = keep;
         }
         Ui.Tooltip(refusal ?? "Moves the camera with each lens change, so the subject keeps its size.");
+        ImGui.SameLine();
+        if (Ui.IconButton($"camera-reset-{CameraProperty.Zoom}", FontAwesomeIcon.UndoAlt, "Reset lens", control.Changed(CameraProperty.Zoom)))
+            problem = list.Edit(camera => camera.Reset(CameraProperty.Zoom), reset: true);
         if (lensNote != null)
             Ui.HintWrapped(lensNote);
     }

@@ -15,8 +15,8 @@ namespace InstantPose.Windows;
 /// (<see cref="CameraControl"/>). The camera list (<see cref="CameraList"/>: add, clone, rename, lock, delete, a click switches to it) is the
 /// Scene window's Cameras group (<see cref="SceneWindow"/>). The properties are after Brio's camera editor (<c>UI/Controls/Editors/CameraEditor.cs</c>, <c>DrawBrioCam</c>, GPL-3.0) and
 /// Ktisis's camera window (<c>Interface/Windows/CameraWindow.cs</c>, GPL-3.0). Top to bottom (U5): undo, redo and Reset all in one row; the
-/// view (angle and pan in degrees, distance, FoV offset in degrees, roll, the portrait and orthographic toggles and the orthographic height, row
-/// 104, the FoV row disabled while it is on); the position (the offset and the fixed position behind a lock, as Ktisis's, and the orbit target,
+/// view (angle and pan in degrees, distance, the lens, roll, the portrait and orthographic toggles and the orthographic height, row
+/// 104, the lens disabled while it is on); the position (the offset and the fixed position behind a lock, as Ktisis's, and the orbit target,
 /// Ktisis's <c>DrawOrbitTarget</c>, here a pick of the tracked actors); lifted distance and pitch limits and collision; the tracked bones
 /// (Ktisis's <c>DrawTracking</c>: aim at or follow the pose editor's selected bones, <see cref="DrawTracking"/>); then the presets and the
 /// cutscene as folded headers. Each row has its reset, and Reset all puts the camera back as GPose began with it. The values are the game's,
@@ -28,8 +28,8 @@ namespace InstantPose.Windows;
 /// header) save the current camera by name and load one as a new camera (<see cref="CameraPresetActions"/>). A free camera (Brio's free camera editor,
 /// <c>CameraEditor.cs</c> lines 26 to 229: position, speed, Move2D, movement, FoV, roll, portrait) shows that it flies, its keys behind a help
 /// mark, and its own rows in place of the game camera's. The cutscene header (<see cref="DrawCutscene"/>) plays an .xcp over the camera. The
-/// presets and the cutscene draw whatever the camera above shows (blocked, free or not) and aren't disabled by a locked camera. The lens row
-/// sits under the FoV row (CameraPanel.Lens.cs) and the composition guides' header comes before the presets (CameraPanel.Guides.cs).
+/// presets and the cutscene draw whatever the camera above shows (blocked, free or not) and aren't disabled by a locked camera. The lens rows,
+/// the only FoV control, are CameraPanel.Lens.cs and the composition guides' header comes before the presets (CameraPanel.Guides.cs).
 /// </summary>
 internal sealed partial class CameraPanel
 {
@@ -126,17 +126,9 @@ internal sealed partial class CameraPanel
         if (Row("Distance", $"Distance from the target ({live.MinDistance:0.##} to {live.MaxDistance:0.##}).", CameraProperty.Distance, list, control,
                 () => ImGui.SliderFloat("##camera-distance", ref distance, live.MinDistance, live.MaxDistance, "%.2f", ImGuiSliderFlags.AlwaysClamp)))
             Edit(list, camera => camera.SetDistance(distance));
-        var (zoomMin, zoomMax) = CameraMaths.ZoomRange(live.FoV);
-        var zoom = live.Zoom * Degrees;
         // An orthographic view has no field of view: its height is the zoom.
         using (Ui.Disabled(setup.Ortho))
-        {
-            if (Row("FoV", setup.Ortho ? "Orthographic views zoom with Height instead." : $"Added to the game's field of view ({live.FoV * Degrees:0.#}°).",
-                    CameraProperty.Zoom, list, control,
-                    () => ImGui.SliderFloat("##camera-zoom", ref zoom, zoomMin * Degrees, zoomMax * Degrees, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
-                Edit(list, camera => camera.SetZoom(zoom / Degrees));
             DrawLens(list, control, live);
-        }
         var roll = CameraMaths.UserRoll(live.Roll, setup.Portrait) * Degrees;
         if (Row("Roll", "Rotates the view around its centre.", CameraProperty.Roll, list, control,
                 () => ImGui.SliderFloat("##camera-roll", ref roll, -180, 180, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
@@ -157,7 +149,7 @@ internal sealed partial class CameraPanel
             ImGui.SetNextItemWidth(-1);
             if (ImGui.SliderFloat("##camera-ortho-height", ref height, CameraOrtho.MinHeight, CameraOrtho.MaxHeight, "%.2f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
                 Edit(list, camera => camera.SetOrtho(true, height));
-            Ui.HintWrapped("Only Height zooms now. FoV, distance and the mouse wheel don't change the view.");
+            Ui.HintWrapped("Only Height zooms now. Lens, distance and the mouse wheel don't change the view.");
         }
 
         Ui.SectionHeader("Position");
@@ -239,7 +231,7 @@ internal sealed partial class CameraPanel
         using var disabled = Ui.Disabled(refusal != null);
         DrawUndo(list, hotkeys);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset FoV, roll and portrait. The free camera stays where it is."))
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset lens, roll and portrait. The free camera stays where it is."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
 
         Ui.SectionHeader("Flight");
@@ -270,11 +262,6 @@ internal sealed partial class CameraPanel
         Ui.Tooltip("Off, the movement keys stay the game's. Dragging over the game still rotates it.");
 
         Ui.SectionHeader("View");
-        var (zoomMin, zoomMax) = CameraMaths.ZoomRange(live.FoV);
-        var zoom = live.Zoom * Degrees;
-        if (Row("FoV", $"Added to the game's field of view ({live.FoV * Degrees:0.#}°).", CameraProperty.Zoom, list, control,
-                () => ImGui.SliderFloat("##camera-zoom", ref zoom, zoomMin * Degrees, zoomMax * Degrees, "%.1f°", ImGuiSliderFlags.AlwaysClamp)))
-            Edit(list, camera => camera.SetZoom(zoom / Degrees));
         DrawLens(list, control, live);
         var roll = flight.Roll * Degrees;
         if (Row("Roll", "Rotates the view around its centre.", CameraProperty.Roll, list, control,
@@ -595,7 +582,7 @@ internal sealed partial class CameraPanel
         ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - button - ImGui.GetStyle().ItemSpacing.X));
         var changed = widget();
         ImGui.SameLine();
-        if (Ui.IconButton($"camera-reset-{property}", FontAwesomeIcon.UndoAlt, $"Reset {(label == "FoV" ? label : label.ToLowerInvariant())}", control.Changed(property)))
+        if (Ui.IconButton($"camera-reset-{property}", FontAwesomeIcon.UndoAlt, $"Reset {label.ToLowerInvariant()}", control.Changed(property)))
             problem = list.Edit(camera => camera.Reset(property), reset: true);
         return changed;
     }
