@@ -69,9 +69,9 @@ $setups = @(
         (New-Light 'Background right' 'PointLight' 155 10 2.5 $white 0.2 5 $fillFlags))),
     (New-Setup 'Low-key' 'One narrow light from the side and up, the rest in shadow. Use it with Darken surroundings at about 80 %.' @(
         (New-Light 'Key' 'SpotLight' 70 30 2 $warm 0.3 6 $keyFlags 18 4))),
-    (New-Setup 'Two-colour' 'Teal from the left and orange from the right, both a little behind the face: a stylised, cinematic look.' @(
-        (New-Light 'Teal' 'SpotLight' -100 10 2 @(2, 15, 18) 0.25 6 $rimFlags)
-        (New-Light 'Orange' 'SpotLight' 100 10 2 @(20, 9, 2) 0.25 6 $keyFlags)))
+    (New-Setup 'Two-colour' 'Teal from the left and orange from the right, one on each cheek: a stylised, cinematic look.' @(
+        (New-Light 'Teal' 'SpotLight' -75 10 2 @(2, 15, 18) 0.25 6 $rimFlags)
+        (New-Light 'Orange' 'SpotLight' 75 10 2 @(20, 9, 2) 0.25 6 $keyFlags)))
 )
 
 $json = [ordered]@{ Version = 1; Setups = $setups } | ConvertTo-Json -Depth 8

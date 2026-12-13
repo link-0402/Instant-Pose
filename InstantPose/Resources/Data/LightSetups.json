@@ -733,7 +733,7 @@
     {
       "Version": 1,
       "Name": "Two-colour",
-      "Description": "Teal from the left and orange from the right, both a little behind the face: a stylised, cinematic look.",
+      "Description": "Teal from the left and orange from the right, one on each cheek: a stylised, cinematic look.",
       "Lights": [
         {
           "Version": 1,
@@ -761,15 +761,15 @@
           "Range": 6.0,
           "CharacterShadowRange": 110,
           "Position": [
-            -1.93969,
+            -1.9025,
             0.3473,
-            -0.34202
+            0.50977
           ],
           "Rotation": [
-            0.06677,
-            0.64034,
-            -0.05602,
-            0.76313
+            0.05306,
+            0.79033,
+            -0.06915,
+            0.60644
           ]
         },
         {
@@ -798,15 +798,15 @@
           "Range": 6.0,
           "CharacterShadowRange": 110,
           "Position": [
-            1.93969,
+            1.9025,
             0.3473,
-            -0.34202
+            0.50977
           ],
           "Rotation": [
-            0.06677,
-            -0.64034,
-            0.05602,
-            0.76313
+            0.05306,
+            -0.79033,
+            0.06915,
+            0.60644
           ]
         }
       ]
