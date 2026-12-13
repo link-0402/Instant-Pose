@@ -18,7 +18,7 @@
             18.5,
             16.5
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.25,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -55,7 +55,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 0.35,
+          "Intensity": 0.0875,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -86,13 +86,13 @@
           "Anchor": "None",
           "Visible": true,
           "LightShape": "SpotLight",
-          "LightFlags": 1,
+          "LightFlags": 5,
           "Color": [
             17.0,
             19.0,
             21.0
           ],
-          "Intensity": 0.8,
+          "Intensity": 0.2,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -136,7 +136,7 @@
             18.5,
             16.5
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.25,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -173,7 +173,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 0.15,
+          "Intensity": 0.0375,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -217,7 +217,7 @@
             18.5,
             16.5
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.25,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -254,7 +254,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 0.33,
+          "Intensity": 0.0825,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -298,7 +298,7 @@
             18.5,
             16.5
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.25,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -342,7 +342,7 @@
             18.5,
             16.5
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.18,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -379,7 +379,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 0.5,
+          "Intensity": 0.09,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -423,7 +423,7 @@
             18.5,
             16.5
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.25,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -461,13 +461,13 @@
           "Anchor": "None",
           "Visible": true,
           "LightShape": "SpotLight",
-          "LightFlags": 1,
+          "LightFlags": 5,
           "Color": [
             17.0,
             19.0,
             21.0
           ],
-          "Intensity": 1.2,
+          "Intensity": 0.3,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -498,13 +498,13 @@
           "Anchor": "None",
           "Visible": true,
           "LightShape": "SpotLight",
-          "LightFlags": 1,
+          "LightFlags": 5,
           "Color": [
             17.0,
             19.0,
             21.0
           ],
-          "Intensity": 1.2,
+          "Intensity": 0.3,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -548,7 +548,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.18,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -585,7 +585,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 0.85,
+          "Intensity": 0.153,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -622,7 +622,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 0.8,
+          "Intensity": 0.2,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -659,7 +659,7 @@
             20.0,
             20.0
           ],
-          "Intensity": 0.8,
+          "Intensity": 0.2,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -703,7 +703,7 @@
             18.5,
             16.5
           ],
-          "Intensity": 1.2,
+          "Intensity": 0.3,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -741,13 +741,13 @@
           "Anchor": "None",
           "Visible": true,
           "LightShape": "SpotLight",
-          "LightFlags": 1,
+          "LightFlags": 5,
           "Color": [
             2.0,
             15.0,
             18.0
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.25,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,
@@ -784,7 +784,7 @@
             9.0,
             2.0
           ],
-          "Intensity": 1.0,
+          "Intensity": 0.25,
           "ShadowPlaneNear": 0.01,
           "ShadowPlaneFar": 17,
           "FalloffType": 1,

@@ -97,7 +97,7 @@ internal sealed class LightFolderPanel(LightSetupActions actions)
         var group = groups.Find(id);
         Ui.SectionHeader("Lights");
         var size = group?.Size ?? 1;
-        Ui.Label("Size", "Moves the lights nearer or farther and scales their range.");
+        Ui.Label("Size", "Moves the lights nearer or farther, scaling range and intensity so the brightness holds.");
         if (ImGui.SliderFloat("##light-folder-size", ref size, LightSetupMath.MinSize, LightSetupMath.MaxSize, "×%.2f", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
             Act(groups.SetSize(id, size));
         var turn = group?.Turn ?? 0;

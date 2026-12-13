@@ -9,10 +9,11 @@ namespace InstantPose.Tests;
 /// Lighting setups, L1 and L2 (lighting-setups-map section 6): placing a setup's lights in a frame and capturing them back gives the setup; a light
 /// at +X lands on the shot's right as the free camera's own right has it; the front falls back to the actor's facing with the camera overhead;
 /// a setup round-trips through JSON and each refusal is said; your store keeps the light presets' unsaved copy and backup; the shipped built-in
-/// list reads whole, every beam aimed at the centre. The group: placing is all or nothing (a third light that fails, or a folder that can't be made, leaves no light, no folder
+/// list reads whole, every beam aimed at the centre, rims and backs casting only character shadows. The group: placing is all or nothing (a third light that fails, or a folder that can't be made, leaves no light, no folder
 /// and no centre); the controls act on the lights as they are now, about the centre, so a light moved by hand keeps its offset; Size scales the
-/// range and not the intensity (a world light has no range); the lights are whichever the folder holds; saving a changed group gives the setup
-/// placed, the intensities with the Strength in them.
+/// range by the ratio and the intensity by its square (a world light has no range and keeps its intensity); the lights are whichever the folder
+/// holds; saving a changed group gives the setup placed, the intensities with the Strength in them, so place, resize, save and place again
+/// gives the same lights.
 /// </summary>
 internal static class LightSetupScenarios
 {
@@ -32,9 +33,10 @@ internal static class LightSetupScenarios
         Scenarios.Run(FailedThirdLightLeavesNothing);
         Scenarios.Run(FolderRefusedLeavesNothing);
         Scenarios.Run(ControlsOnCurrentValues);
-        Scenarios.Run(SizeScalesRangeNotIntensity);
+        Scenarios.Run(SizeScalesRangeAndIntensity);
         Scenarios.Run(MembershipFollowsTheFolder);
         Scenarios.Run(SaveFromAChangedGroup);
+        Scenarios.Run(PlaceResizeSaveRoundTrips);
         Scenarios.Run(CentreTurnToAndMoveTo);
         Scenarios.Run(PruneAndClear);
         Scenarios.Run(PickAndPanelState);
@@ -79,10 +81,11 @@ internal static class LightSetupScenarios
         }
         var placed = LightSetupMath.Place(ThreePoint.Lights[0].Values, centre, 0.5f, 2);
         Assertions.Check(Same(Vector3.Distance(placed.Position, centre), 2 * ThreePoint.Lights[0].Values.Position.Length()) && Same(placed.Range, 24) &&
-                         Same(placed.Intensity, 3),
-            "frame: size 2 puts the light twice as far from the centre with twice the range, at the same intensity");
+                         Same(placed.Intensity, 12),
+            "frame: size 2 puts the light twice as far from the centre with twice the range and four times the intensity");
         var world = LightSetupMath.Place(ThreePoint.Lights[2].Values, centre, 0.5f, 2);
-        Assertions.Check(world.Range == ThreePoint.Lights[2].Values.Range, "frame: a world light's range isn't scaled");
+        Assertions.Check(world.Range == ThreePoint.Lights[2].Values.Range && world.Intensity == ThreePoint.Lights[2].Values.Intensity,
+            "frame: a world light's range and intensity aren't scaled");
         Assertions.Check(Same(LightSetupMath.Place(ThreePoint.Lights[0].Values, centre, 0.5f, 1).Position.Y - centre.Y, 0.9f),
             "frame: the height above the centre stays, whatever the yaw");
     }
@@ -294,6 +297,14 @@ internal static class LightSetupScenarios
             Assertions.Check(setup.Lights.All(light => light.Values.LightShape == (uint)LightShapeId.PointLight || AimsAt(light.Values, Vector3.Zero)),
                 $"built in: every beam of {setup.Name} aims at the centre");
         }
+        // Flags: 1 reflections, 2 dynamic shadows, 4 character shadows. Rims and backs cast character shadows so they don't light through the head.
+        var lights = catalog.Setups.SelectMany(setup => setup.Lights.Select(light => (Where: $"{setup.Name}/{light.Name}", light.Values.LightFlags))).ToList();
+        string[] rims = ["Three-point/Back", "Rim/Rim left", "Rim/Rim right", "Two-colour/Teal"];
+        Assertions.Check(lights.Where(light => light.LightFlags == 5).Select(light => light.Where).SequenceEqual(rims),
+            $"built in: the rims, the back and the teal light, and only they, reflect and cast character shadows ({string.Join(", ", lights.Where(light => light.LightFlags == 5).Select(light => light.Where))})");
+        Assertions.Check(lights.Where(light => light.Where.EndsWith("/Key") || light.Where == "Two-colour/Orange").All(light => light.LightFlags == 7) &&
+                         lights.Where(light => light.Where.EndsWith("/Fill")).All(light => light.LightFlags == 1),
+            "built in: keys cast every shadow, front fills only reflect");
         var both = new LightSetupCatalog([ThreePoint]);
         var yours = new LightSetupStore(null);
         yours.Save(ThreePoint with { Description = "Mine" });
@@ -435,7 +446,8 @@ internal static class LightSetupScenarios
                          Same(f.Read(key).Position.Y, Centre.Y + 2 * (moved.Y - Centre.Y)),
             "controls: Turn 90 turns it about the centre's vertical axis, its height kept");
         Assertions.Check(Same(f.Read(key).Rotation, ScenePlacement.Turn(MathF.PI / 2) * before[0].Rotation), "controls: and turns the light with it");
-        Assertions.Check(f.Groups.SetStrength(folder, 3) == null && Same(f.Read(key).Intensity, 3 * before[0].Intensity), "controls: Strength 3 triples the intensity");
+        Assertions.Check(f.Groups.SetStrength(folder, 3) == null && Same(f.Read(key).Intensity, 3 * 4 * before[0].Intensity),
+            "controls: Strength 3 triples the intensity Size 2 quadrupled");
         Assertions.Check(f.Groups.Find(folder) is { Size: 2, Turn: 90, Strength: 3 }, "controls: the group shows the values");
 
         Assertions.Check(f.Groups.SetSize(folder, 1) == null && f.Groups.SetTurn(folder, 0) == null && f.Groups.SetStrength(folder, 1) == null &&
@@ -453,17 +465,23 @@ internal static class LightSetupScenarios
         Assertions.Check(f.Groups.Lights(folder).Select(f.Read).Zip(before).All(pair => Alike(pair.Second, pair.First)), "controls: from the limits back to the start, every light as it was");
     }
 
-    static void SizeScalesRangeNotIntensity()
+    static void SizeScalesRangeAndIntensity()
     {
         var f = new Fixture();
         var folder = f.Groups.Place(ThreePoint, Centre, 0, Alice).Folder!.Value;
         var before = f.Groups.Lights(folder).Select(f.Read).ToList();
         f.Groups.SetSize(folder, 0.5f);
         var after = f.Groups.Lights(folder).Select(f.Read).ToList();
-        Assertions.Check(Same(after[0].Range, before[0].Range * 0.5f) && Same(after[1].Range, before[1].Range * 0.5f) && after.Zip(before).All(pair => pair.First.Intensity == pair.Second.Intensity),
-            "size: Size 0.5 halves the spot's and point's ranges and leaves every intensity");
-        Assertions.Check(after[2].Range == before[2].Range && Same(after[2].Position, Centre + 0.5f * (before[2].Position - Centre)),
-            "size: a world light moves in and keeps its range");
+        Assertions.Check(Same(after[0].Range, before[0].Range * 0.5f) && Same(after[1].Range, before[1].Range * 0.5f),
+            "size: Size 0.5 halves the spot's and point's ranges");
+        Assertions.Check(Same(after[0].Intensity, before[0].Intensity * 0.25f) && Same(after[1].Intensity, before[1].Intensity * 0.25f),
+            "size: Size 0.5 quarters the spot's and point's intensities");
+        Assertions.Check(after[2].Range == before[2].Range && after[2].Intensity == before[2].Intensity && Same(after[2].Position, Centre + 0.5f * (before[2].Position - Centre)),
+            "size: a world light moves in and keeps its range and intensity");
+        f.Groups.SetSize(folder, 2);
+        var doubled = f.Groups.Lights(folder).Select(f.Read).ToList();
+        Assertions.Check(Same(doubled[0].Range, before[0].Range * 2) && Same(doubled[0].Intensity, before[0].Intensity * 4) && Same(doubled[1].Intensity, before[1].Intensity * 4),
+            "size: then Size 2, against Size 1: twice the range, four times the intensity");
     }
 
     static void MembershipFollowsTheFolder()
@@ -515,6 +533,23 @@ internal static class LightSetupScenarios
         foreach (var _ in Enumerable.Range(0, 9))
             f.Tree.Move(SceneNode.Of(SceneItem.Light(f.Lights.Load(Shape(LightShapeId.PointLight), true).Light!.Id)), empty);
         Assertions.Check(f.Groups.Capture(empty, "x", "").Problem?.Contains("up to 8") == true, "save: more than eight lights is refused");
+    }
+
+    static void PlaceResizeSaveRoundTrips()
+    {
+        var f = new Fixture();
+        var first = f.Groups.Place(ThreePoint, Centre, 0.6f, Alice).Folder!.Value;
+        f.Groups.SetSize(first, 2.5f);
+        var resized = f.Groups.Lights(first).Select(f.Read).ToList();
+        var (saved, problem) = f.Groups.Capture(first, "Resized", "");
+        Assertions.Check(problem == null && saved != null && saved.Lights.Zip(ThreePoint.Lights).All(pair => Alike(pair.Second.Values, pair.First.Values)),
+            $"round trip: a group saved at Size 2.5 is the setup as placed, intensities divided by 6.25 ({problem})");
+        var second = f.Groups.Place(saved!, Centre, 0.6f, Alice).Folder!.Value;
+        Assertions.Check(f.Groups.Lights(second).Select(f.Read).Zip(ThreePoint.Lights).All(pair => Alike(LightSetupMath.Place(pair.Second.Values, Centre, 0.6f, 1), pair.First)),
+            "round trip: placed again, it lands as the setup did at Size 1");
+        f.Groups.SetSize(second, 2.5f);
+        Assertions.Check(f.Groups.Lights(second).Select(f.Read).Zip(resized).All(pair => Alike(pair.Second, pair.First)),
+            "round trip: sized to 2.5 again, every light matches the first group's");
     }
 
     static void CentreTurnToAndMoveTo()
@@ -600,6 +635,9 @@ internal static class LightSetupScenarios
         f.Groups.SetSize(outer, 2);
         Assertions.Check(f.Groups.Find(inner) is { } sized && Same(sized.Centre, Centre + 2 * (start.Centre - Centre)) && Same(sized.Size, 2) && sized.Yaw == start.Yaw,
             "nested: the outer Size 2 doubles the inner centre's offset from the outer centre and its Size");
+        Assertions.Check(Same(f.Read(f.Groups.Lights(inner)[0]).Intensity, 4 * ThreePoint.Lights[0].Values.Intensity) &&
+                         f.Read(f.Groups.Lights(inner)[2]).Intensity == ThreePoint.Lights[2].Values.Intensity,
+            "nested: the outer Size 2 quadruples the inner key's intensity, the inner world light's kept");
         Kept("Size");
         f.Groups.SetTurn(outer, 70);
         var turn = LightSetupMath.Radians(70);

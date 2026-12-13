@@ -108,10 +108,12 @@ internal static class LightSetupRecords
 /// <summary>
 /// A lighting setup's frame maths (lighting-setups-map section 3, "Maths"), with no game access: the offline tests compile this file. A frame is
 /// a centre, a yaw (radians, about +Y, 0 facing +Z: the game's, <see cref="ScenePlacement.Turn"/>) and a size. Placing turns a light's frame
-/// position by the yaw, scales it and its range by the size and adds the centre; its turn is pre-multiplied by the yaw. Capturing is the
-/// inverse. The group's controls act on the lights' values as they are now, about the group's centre: Size scales the position about the
-/// centre and the range (a world light has none) and leaves the intensity; Turn turns the position and the turn about the centre's vertical
-/// axis; Strength scales the intensity. The front is the horizontal direction from the centre to the camera; with the camera within
+/// position by the yaw, scales it and its range by the size and its intensity by the size squared, and adds the centre; its turn is
+/// pre-multiplied by the yaw. Capturing is the inverse. The game's light falls off about as the inverse square of the distance even with the
+/// range scaled (lighting-setups-map section 7, round 1), so the size squared keeps a group's look as it grows; a world light has no range,
+/// so neither is scaled. The group's controls act on the lights' values as they are now, about the
+/// group's centre: Size scales the position about the centre, the range and, squared, the intensity; Turn turns the position and the turn
+/// about the centre's vertical axis; Strength scales the intensity. The front is the horizontal direction from the centre to the camera; with the camera within
 /// <see cref="Overhead"/> of straight above or below it is the actor's own facing.
 /// </summary>
 internal static class LightSetupMath
@@ -134,8 +136,11 @@ internal static class LightSetupMath
 
     public static float Radians(float degrees) => degrees * MathF.PI / 180;
 
-    /// <summary>Whether a light of the shape has a range a size scales: all but a world light.</summary>
+    /// <summary>Whether a light of the shape has a range and an intensity a size scales: all but a world light.</summary>
     public static bool Ranged(uint shape) => shape != (uint)LightShapeId.WorldLight;
+
+    /// <summary>The intensity of a light of the shape at <paramref name="size"/> times its distance: by the size squared, a world light's as it is.</summary>
+    private static float Falloff(float intensity, uint shape, float size) => Ranged(shape) ? intensity * size * size : intensity;
 
     /// <summary>
     /// The setup's front at <paramref name="centre"/> with the camera at <paramref name="camera"/>: the yaw of the horizontal direction from the
@@ -160,6 +165,7 @@ internal static class LightSetupMath
             Position = centre + Vector3.Transform(local.Position * size, turn),
             Rotation = Quaternion.Normalize(turn * local.Rotation),
             Range = Ranged(local.LightShape) ? local.Range * size : local.Range,
+            Intensity = Falloff(local.Intensity, local.LightShape, size),
         };
     }
 
@@ -172,14 +178,16 @@ internal static class LightSetupMath
             Position = Vector3.Transform(world.Position - centre, back) / size,
             Rotation = Quaternion.Normalize(back * world.Rotation),
             Range = Ranged(world.LightShape) ? world.Range / size : world.Range,
+            Intensity = Falloff(world.Intensity, world.LightShape, 1 / size),
         };
     }
 
-    /// <summary>Size by <paramref name="ratio"/>: the position scaled about the centre and the range with it; the intensity untouched.</summary>
+    /// <summary>Size by <paramref name="ratio"/>: the position scaled about the centre, the range with it and the intensity by the ratio squared.</summary>
     public static LightValues Scale(LightValues now, Vector3 centre, float ratio) => now with
     {
         Position = centre + (now.Position - centre) * ratio,
         Range = Ranged(now.LightShape) ? now.Range * ratio : now.Range,
+        Intensity = Falloff(now.Intensity, now.LightShape, ratio),
     };
 
     /// <summary>Turn by <paramref name="radians"/> about the centre's vertical axis: the position and the turn.</summary>

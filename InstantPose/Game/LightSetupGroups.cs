@@ -23,7 +23,7 @@ internal sealed record LightSetupGroup(Vector3 Centre, float Yaw, float Size, fl
 /// inside it with a centre of its own has that centre moved, turned or scaled about the outer centre with its lights, its Size by the same ratio
 /// (unheld, so its own saving still divides its lights by what they were scaled by) and its yaw turned by the same change, so it never goes
 /// stale. Saving (<see cref="Capture"/>) takes the folder's lights into the frame of the centre and the front as it stands, positions and ranges
-/// divided by the Size, intensities as they are. A scene load gives a folder its saved centre whole (<see cref="Restore"/>). No game access: the
+/// divided by the Size and intensities by the Size squared, the Strength left in them. A scene load gives a folder its saved centre whole (<see cref="Restore"/>). No game access: the
 /// offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
@@ -123,7 +123,10 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         return null;
     }
 
-    /// <summary>Size to <paramref name="size"/> (held to 0.25 to 4): the lights' positions about the centre and their ranges by the ratio to the Size before. Why not, or null.</summary>
+    /// <summary>
+    /// Size to <paramref name="size"/> (held to 0.25 to 4): the lights' positions about the centre and their ranges by the ratio to the Size
+    /// before, their intensities by the ratio squared. Why not, or null.
+    /// </summary>
     public string? SetSize(Guid folder, float size)
     {
         if (Get(folder, out var group) is { } why)
@@ -182,7 +185,8 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
 
     /// <summary>
     /// The folder's lights as a setup named <paramref name="name"/>: each light (its label its name, on or off, its texture) in the frame of the
-    /// centre and the front as it stands, positions and ranges divided by the Size, intensities as they are. The setup, or null with why: no
+    /// centre and the front as it stands, positions and ranges divided by the Size and intensities by the Size squared (the Strength left in
+    /// them), so the setup is saved as it would look at Size 1. The setup, or null with why: no
     /// centre, no lights or more than eight, or values a setup can't hold.
     /// </summary>
     public (LightSetupRecord? Setup, string? Problem) Capture(Guid folder, string name, string description)
