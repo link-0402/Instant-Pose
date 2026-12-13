@@ -46,6 +46,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly SceneWindow sceneWindow;
     private readonly SceneFileWindow sceneFileWindow;
     private readonly PresetsWindow presetsWindow;
+    private readonly AnimationWindow animationWindow;
     private readonly ExportDetailsWindow detailsWindow;
     private readonly PoseBrowserWindow browserWindow;
     private readonly SettingsWindow settingsWindow;
@@ -116,6 +117,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         presetsWindow = new PresetsWindow(posingWindow, keys);
         windowSystem.AddWindow(presetsWindow);
         posingWindow.PresetsWindow = presetsWindow;
+        animationWindow = new AnimationWindow(posingWindow, configuration, settings.Save, data, keys);
+        windowSystem.AddWindow(animationWindow);
+        posingWindow.AnimationWindow = animationWindow;
         // Dalamud's settings button and the main window's cog open the settings.
         settingsWindow = new SettingsWindow(posingWindow);
         windowSystem.AddWindow(settingsWindow);
@@ -140,7 +144,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Instant Pose. /ipose size opens Window size, /ipose setup the first-time setup.",
+            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose size Window size, /ipose setup the first-time setup.",
         });
         // The window size feature (from WindowResize+) and its ReShade add-on, set up by the first-time setup and the Window size window.
         ImportWindowResizeSettings();
@@ -497,7 +501,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
     /// <summary>The game's version as its data files give it (the support info's line), or null.</summary>
     private string? GameVersion() => data.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
 
-    /// <summary><c>/ipose</c> toggles the main window, <c>/ipose size</c> the Window size window, <c>/ipose setup</c> opens the setup.</summary>
+    /// <summary>
+    /// <c>/ipose</c> toggles the main window, <c>/ipose anim</c> the Animation window, <c>/ipose size</c> the Window size window, <c>/ipose setup</c>
+    /// opens the setup.
+    /// </summary>
     private void OnCommand(string command, string args)
     {
         var words = args.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -516,8 +523,19 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "setup":
                 setupWindow.IsOpen = true;
                 break;
+            case "anim":
+                // Drawn only with the main window: open but hidden behind a closed main window, it shows by opening that; opened, it opens that too.
+                if (animationWindow.IsOpen && !sceneWindow.IsOpen)
+                    sceneWindow.IsOpen = true;
+                else
+                {
+                    animationWindow.Toggle();
+                    if (animationWindow.IsOpen)
+                        sceneWindow.IsOpen = true;
+                }
+                break;
             default:
-                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose size or /ipose setup.");
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose size or /ipose setup.");
                 break;
         }
     }

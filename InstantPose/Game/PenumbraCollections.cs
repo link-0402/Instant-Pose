@@ -135,6 +135,35 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
         }
     }
 
+    /// <summary>
+    /// The file <paramref name="collection"/>, the collection of the actor at <paramref name="objectIndex"/>, loads for <paramref name="gamePath"/>
+    /// (a path on disk, or a game path), for the Animation window's skeleton check, after Instant Edit's
+    /// <c>Services/PenumbraMods/AnimationModService.cs</c> (<c>ResolveAnimationPathOnFramework</c>): <c>ResolvePath</c> in the collection,
+    /// and through the actor when Penumbra doesn't know the collection by id (a temporary one). Throws <see cref="IOException"/> when it can't
+    /// be told.
+    /// </summary>
+    public string Resolve(Guid collection, int objectIndex, string gamePath)
+    {
+        try
+        {
+            var code = (resolvePath ??= new ResolvePath(pi)).Invoke(collection, gamePath, out var resolved);
+            if (code == PenumbraApiEc.CollectionMissing &&
+                (resolveThroughObject ??= new ResolveGameObjectPath(pi)).Invoke(gamePath, objectIndex) is { Length: > 0 } through &&
+                !string.IsNullOrWhiteSpace(through))
+                return through;
+            if (code != PenumbraApiEc.Success || string.IsNullOrWhiteSpace(resolved))
+                throw new IOException($"Penumbra could not resolve {gamePath} ({code}).");
+            return resolved;
+        }
+        catch (IpcNotReadyError e)
+        {
+            throw new IOException("Penumbra isn't ready.", e);
+        }
+    }
+
+    private ResolvePath? resolvePath;
+    private ResolveGameObjectPath? resolveThroughObject;
+
     public AssignOutcome Assign(int objectIndex, Guid? collection, bool allowCreate, bool allowDelete)
     {
         try { return Outcome(setCollection.Invoke(objectIndex, collection, allowCreate, allowDelete).Item1); }

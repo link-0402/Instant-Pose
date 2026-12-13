@@ -52,6 +52,10 @@ internal sealed class PoseSession : IDisposable
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, hooks, log);
             Collections = new PenumbraCollections(pluginInterface, log);
+            Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, new AnimationFit(data, Collections, log), log);
+            // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.
+            Spawner.BeforeDelete = Animations.ActorGone;
+            Slappy = new SlappyIpc(pluginInterface, log);
             Looks = new GlamourerStates(pluginInterface, log);
             Profiles = new CustomizePlusProfiles(pluginInterface, log);
             Assignments = new SpawnAssignments(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
@@ -204,6 +208,12 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The game calls that spawn and delete actors, and the <c>HeightScaleUpdate</c> guard.</summary>
     public ActorSpawner Spawner { get; } = null!;
+
+    /// <summary>The Animation window's game animations on GPose actors.</summary>
+    public AnimationPlayer Animations { get; } = null!;
+
+    /// <summary>Slappy &amp; Grabby's pairs, for the Animation window's form.</summary>
+    public SlappyIpc Slappy { get; } = null!;
 
     /// <summary>The Settings window's Allow switches for Penumbra, Glamourer and Customize+ (P8.7a), which the spawns and the plugin panels ask before a new call.</summary>
     public PluginSwitches Switches { get; }
@@ -444,6 +454,8 @@ internal sealed class PoseSession : IDisposable
             }
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
+            // After the tracker: a playback whose actor went is forgotten, a redraw releases its hold, then the speeds are held.
+            Animations.Step();
             // An orbit target the orbit hook found gone before the tracker saw it go: the cameras orbit the game's target again.
             if (CameraHooks.TakeLostOrbit() is { } lost)
                 Cameras.OrbitGone(lost.ObjectIndex, lost.Address);
@@ -498,6 +510,8 @@ internal sealed class PoseSession : IDisposable
             Tracker.Walk("walk at GPose start");
             return;
         }
+        // The animations first, before any redraw a restore below starts: each actor still there gets its own base and mode back as fields.
+        Animations.GPoseEnded();
         // The bone links first and silently: the lights and props they move go below, and the actors' removal would note each one.
         BoneLinks.Clear();
         // The game has taken its camera lights down by now: their baselines are dropped unwritten. The imported world lights are shown again
@@ -742,6 +756,7 @@ internal sealed class PoseSession : IDisposable
         Collections?.Recheck();
         Looks?.Recheck();
         Profiles?.Recheck();
+        Slappy?.Recheck();
     }
 
     private void DestroyProps(string reason)
@@ -760,6 +775,8 @@ internal sealed class PoseSession : IDisposable
 
     private void OnActorRemoved(int objectIndex)
     {
+        // Its playback is forgotten with no game call: the actor is gone.
+        Animations.ActorGone(objectIndex);
         Spawns.ActorGone(objectIndex);
         // Its route is forgotten; a plugin change left with no actor goes back by the player's name.
         Links.ActorGone(objectIndex);
@@ -831,6 +848,10 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
+        // The animations first, while the actors are tracked and before any restore below redraws one: each actor still there in GPose gets
+        // its speeds, base and mode back and plays its own base again; not while the game shuts down (nothing is touched then).
+        if (Animations != null && !framework.IsFrameworkUnloading)
+            Animations.RestoreAll();
         // An MCDF read under way stops first; its result is dropped, and the folder is emptied once our spawns are gone (below).
         mcdfStopping.Cancel();
         // The camera first: a cutscene stopped and its hooks let go (the orbit hook too), then what a camera feature changed goes back while the

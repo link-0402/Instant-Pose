@@ -1,7 +1,8 @@
 # Third-party notices
 
 Instant Pose is licensed under GPL-3.0; see [LICENSE](LICENSE). It adapts code from the projects below (Brio,
-Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
+Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT), and the Havok load of the Animation window's skeleton check follows VFXEditor (GPL-3.0) through
+Instant Edit; see [VFXEditor](#vfxeditor). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
 It also ships the binaries of the LuminaSupplemental.Excel and K4os.Compression.LZ4.Legacy packages and those of their dependencies, unmodified;
 see [Packages](#packages) at the end. Window size comes from WindowResize+; see [WindowResize+](#windowresize). The MCDF character file format is Mare's (MIT); see [MCDF](#mcdf).
 
@@ -884,6 +885,29 @@ for the Only moved bones box, in `InstantPose/Posing/BoneMoved.cs`. From the sam
 brought to the range's edge, here as a one-shot clamp on a still pose with Instant Pose's copied `JointLimits` table, without the tighter
 neck, head and clavicle ranges, the spin and stretch handling and the hand and foot holds, in `InstantPose/Posing/NaturalPose.cs`.
 
+From Instant Edit revision `6279d08a`, the Animation window: `Services/Animations/Preview/AnimationPlayback.cs` (`StartBody`, `Apply`,
+`StopSession`, `ClearOverlay`, `Release`, `Resume`, `BodyDrawn`, `Problem`: AnimLock, the base override and its upper body or additive
+slot, the slot speeds, the stop that puts the actor's speeds, base and mode back and plays its base again, and the redraw's release and
+checked replay; without the seek, the sounds, the held draw offsets, the face and expression rows and the timeline fingerprints) and
+`Services/Animations/Preview/AnimationPreviewStore.cs` (`ClampSpeed`, `SlotOf`, `BodyPlayProblem`, `Redraw`), in
+`InstantPose/Game/AnimationPlayer.cs` and `InstantPose/Game/AnimationRules.cs`; the skeleton check of `Services/Animations/AnimationEditService.cs`
+(`PlayProblemNow`, `FitsNow`, `SkeletonTooSmall`) with `Services/Animations/AnimationRuntime.cs` (`PartialSize`, `RaceCode`),
+`Services/Animations/AnimationResources.cs` (`ReadResolvedNow`), `Services/Animations/AnimationSkeleton.cs` (`TracksFit`, `FitsSize`,
+`PapFitsSize`, without the fingerprint), `Services/Animations/AnimationNative.cs` (`Document`, `ValidateArray`),
+`Services/Animations/AnimationPap.cs` (the envelope's checks), `Services/Animations/AnimationDependencies.cs` (`SafeGamePath`),
+`Services/Animations/AnimationCatalog.cs` (the movement rows, `PapKeys`, the body paths of `CandidatePapPaths`, `IsExpressionKey`) and
+`Services/PenumbraMods/AnimationModService.cs` (`ResolveAnimationPathOnFramework`), in `InstantPose/Game/AnimationFit.cs`,
+`InstantPose/Game/AnimationRules.cs` and `InstantPose/Game/PenumbraCollections.cs`; `Services/Animations/PapLoadTable.cs` (the read and
+`Resolve`), in `InstantPose/Game/PapLoadTable.cs`; `Services/Animations/AnimationLibrary.cs` (without the expressions and the read of each
+start's timeline file), in `InstantPose/Game/AnimationLibrary.cs` and `InstantPose/Game/AnimationLibrary.Sheets.cs`; the list of
+`Ui/Timeline/AnimationPicker.cs`, in `InstantPose/Windows/AnimationWindow.cs`; `Services/SlappyIpc.cs` and `Ui/Timeline/SlappyPairs.cs`
+(without the You actor), in `InstantPose/Game/SlappyIpc.cs`, `InstantPose/Game/SlappyPairs.cs` and `InstantPose/Windows/AnimationWindow.cs`;
+and the cases of `Tests/AnimationRegression/AnimationPreviewFixture.cs`, `SkeletonRepairFixture.cs`, `AnimationMatchingFixture.cs`,
+`PapLoadTableFixture.cs`, `TimelineToolsFixture.cs` (`Library`) and `Tests/ExportContextRegression/UiViewModelScenarios.cs`
+(`RunSlappyPairs`), in `InstantPose.Tests/AnimationScenarios.cs` and `InstantPose.Tests/SlappyScenarios.cs`. As Instant Edit's playback does,
+the Animation window's calls follow [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision `700705a`:
+`Brio/Capabilities/Actor/ActionTimelineCapability.cs` (`ApplyBaseOverride`, `ResetBaseOverride`, `SetSlotSpeedOverride`, `BlendTimeline`).
+
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
 `73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` (the dots and the gizmo)
@@ -901,6 +925,14 @@ Brio revision `fd01093cae9f7145025d854c1bdd51a68c4d9f0f`: the head pictures (`Br
 `PoseHeadMiqote.png`, `PoseHeadHroth.png` and `PoseHeadVieraFloppy.png`), unmodified in `InstantPose/Resources/Pose`, and their bone
 positions (`human_head`, `miqote_head`, `hrothgar_head`, `viera_head_base` and the Viera ear variants) from that revision's
 `GraphicalBonePosePositions.json`.
+
+# VFXEditor
+
+The Animation window's skeleton check (`InstantPose/Game/AnimationFit.cs`, `HavokDocument`, and `InstantPose/Game/AnimationRules.cs`,
+`PapHavok`) loads a PAP's Havok data and checks its envelope as Instant Edit does, whose code adapts
+[VFXEditor](https://github.com/0ceal0t/Dalamud-VFXEditor) by 0ceal0t and contributors (GPL-3.0): `Formats/PapFormat` (the PAP envelope) and
+`Interop/Havok` (the load through the game's Havok), as checked out in the
+[link-0402 fork](https://github.com/link-0402/Dalamud-VFXEditor), revision `cebfba38a0b09ef5318f1a86e90c6d96d41a2717`.
 
 # WindowResize+
 

@@ -165,7 +165,7 @@ internal sealed class SceneWindow : ToolWindow
     }
 
     /// <summary>
-    /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library) and the Scene menu (Save, Save as, Load, the
+    /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library), Animation and the Scene menu (Save, Save as, Load, the
     /// scene library); then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
     /// save did.
     /// </summary>
@@ -181,6 +181,11 @@ internal sealed class SceneWindow : ToolWindow
             posing.ToggleLibrary();
         Ui.Tooltip("Show or hide the pose library.");
         ImGui.SameLine();
+        var animation = posing.AnimationWindow?.IsOpen == true;
+        if (Ui.ToggleButton("Animation##animation-window", ref animation) && posing.AnimationWindow is { } animationWindow)
+            animationWindow.IsOpen = animation;
+        Ui.Tooltip("Show or hide the Animation window, where actors play game animations.");
+        UiHelpers.SameLineIfFits(UiHelpers.MenuButtonWidth("Scene"));
         if (UiHelpers.MenuButton("Scene##scene-menu-open", posing.Scene != null))
             ImGui.OpenPopup(SceneMenu);
         if (ImGui.BeginPopup(SceneMenu))

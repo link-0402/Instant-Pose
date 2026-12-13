@@ -303,6 +303,9 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
             character->GameObject.DrawObject->Object.Position = character->GameObject.Position;
     }
 
+    /// <summary>Told the object index of a spawn about to be deleted, before any game call: what plays on it is forgotten (the animations).</summary>
+    public Action<int>? BeforeDelete { get; set; }
+
     /// <summary>Takes the actor out of GPose and deletes it while its slot still holds it; never throws.</summary>
     public void Delete(SpawnedActor actor)
     {
@@ -311,6 +314,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
             var character = Held(actor);
             if (character == null)
                 return;
+            BeforeDelete?.Invoke(actor.ObjectIndex);
             var events = EventFramework.Instance();
             if (events != null)
                 events->EventSceneModule.EventGPoseController.RemoveCharacterFromGPose(character);

@@ -53,6 +53,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the Posing window (R1a) shows beside the main window; on by default, saved when it opens or closes.</summary>
     public bool ShowPosingWindow { get; set; } = true;
 
+    /// <summary>Whether the Animation window is open; off by default, saved when it opens or closes.</summary>
+    public bool ShowAnimationWindow { get; set; }
+
     /// <summary>The main window's list height above its details, in pixels at 100 %; changed only by dragging the splitter between them.</summary>
     public float SceneListHeight { get; set; } = 300;
 
