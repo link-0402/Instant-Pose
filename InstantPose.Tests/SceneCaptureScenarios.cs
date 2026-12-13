@@ -292,7 +292,7 @@ internal static class SceneCaptureScenarios
         Assertions.Check(!captured.LeftOut.Any(item => item.Contains("205", StringComparison.Ordinal)), "capture: a spawn's companion goes with its spawn, not listed as left out");
         Assertions.Check(captured.Scene!.Actors[0] is { Links: null, Companion: null, Pose: not null, Look: not null } && captured.Scene.Actors[2].Hidden && !captured.Scene.Actors[1].Hidden,
             "capture: You has no links or companion; pose, look and hidden are kept");
-        var weights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[19]]);
+        var weights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[ExpressionData.Ids.Length - 1]]);
         var actors = Actors();
         actors[2] = actors[2] with { Expressions = weights };
         Assertions.Check(Capture(Input(actors), Fake()).Scene!.Actors[0].Expressions == weights && captured.Scene.Actors.All(actor => actor.Expressions == null),

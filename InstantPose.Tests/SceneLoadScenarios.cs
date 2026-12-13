@@ -77,7 +77,7 @@ internal static class SceneLoadScenarios
     private static CameraRecord Camera(string name) => new(CameraKind.Game, name, new CameraSetup(new Vector3(0, 0.1f, 0), null, true, false, true, false), View);
 
     /// <summary>Your face expression weights (P9.8b): a Miqo'te F's brow half up.</summary>
-    private static readonly ExpressionWeights YourWeights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[19]])!;
+    private static readonly ExpressionWeights YourWeights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[ExpressionData.Ids.Length - 1]])!;
 
     /// <summary>You (renamed "Hero", a model edit, links a forged file could hold, expression weights), "Actor 2" (hidden, every link and an MCDF) and "Bard" (a design).</summary>
     private static SceneRecord Scene(SceneLinks? yourLinks = null) => new(new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), SavedIn, 2, SavedOrigin,

@@ -20,6 +20,8 @@ internal static class ExpressionScenarios
     {
         Scenarios.Run(DataReads);
         Scenarios.Run(CorruptDataRefused);
+        Scenarios.Run(LipBite);
+        Scenarios.Run(LipBiteRefused);
         Scenarios.Run(BlendMatchesKtisis);
         Scenarios.Run(DragsThroughTheGesture);
         Scenarios.Run(GizmoEditKept);
@@ -35,6 +37,7 @@ internal static class ExpressionScenarios
         Scenarios.Run(Refusals);
         Scenarios.Run(SceneKeepsWeights);
         Scenarios.Run(SceneKeepsBoneWeights);
+        Scenarios.Run(SceneKeepsLipBite);
     }
 
     static readonly IReadOnlyDictionary<ushort, ExpressionSet> Data = ExpressionData.Load();
@@ -259,7 +262,9 @@ internal static class ExpressionScenarios
     static void DataReads()
     {
         Assertions.Check(Data.Count == 18, $"the data holds 18 races and sexes ({Data.Count})");
-        Assertions.Check(Data.Values.All(set => set.Expressions.Select(entry => entry.Id).SequenceEqual(ExpressionData.Ids)), "each holds the 20 sliders in order");
+        Assertions.Check(ExpressionData.Ids.Length == ExpressionData.FileIds.Length + 2 && ExpressionData.Ids.Take(ExpressionData.FileIds.Length).SequenceEqual(ExpressionData.FileIds),
+            "the sliders are the file's and then the lip bite pair");
+        Assertions.Check(Data.Values.All(set => set.Expressions.Select(entry => entry.Id).SequenceEqual(ExpressionData.Ids)), "each holds every slider in order");
         Assertions.Check(Data.Values.All(set => set.Expressions.All(entry => entry.Faces.IsEmpty != entry.Id.StartsWith("Blink", StringComparison.Ordinal))),
             "Blink alone has its bones per face");
         byte[] Keys(ushort race) => [.. Data[race].Expressions[Slider("BlinkL")].Faces.Select(face => face.Face)];
@@ -278,7 +283,8 @@ internal static class ExpressionScenarios
                          brow.Rotation == new Quaternion(-0.013816398f, -0.003799502f, 0.055265587f, 0.9983689f) && brow.Scale == new Vector3(1, 0.9373886f, 1),
             "Miqo'te F's BrowUpL on j_f_mayu_l, bit for bit as the JSON has it");
         var again = ExpressionData.Read(new MemoryStream(ExpressionData.Write([.. Data.Values])));
-        Assertions.Check(again.Count == 18 && again.All(pair => Same(pair.Value, Data[pair.Key])), "written and read again, every number comes back bit for bit");
+        Assertions.Check(again.Count == 18 && again.All(pair => pair.Value.Expressions.Length == ExpressionData.Ids.Length && Same(pair.Value, Data[pair.Key])),
+            "written and read again, every slider and number comes back bit for bit");
         Assertions.Check(ExpressionData.Label("BrowUpL") == "Brow up (L)" && ExpressionData.Label("BrowUpL", false) == "Brow up" &&
                          ExpressionData.Label("UpperLipOpen") == "Upper lip open", "labels in Ktisis's words");
     }
@@ -348,6 +354,116 @@ internal static class ExpressionScenarios
         Assertions.Check(Refused(Pack(pair)), "a slider other than Ktisis's is refused");
     }
 
+    // ---- Lip bite: the pair made from each race and sex's own Ktisis sliders ----
+
+    static readonly string[] LowerLip = ["j_f_dlip_01", "j_f_dlip_02", "j_f_dmlip_01", "j_f_dmlip_02", "j_f_dslip"];
+    static readonly string[] UpperLip = ["j_f_ulip_01", "j_f_ulip_02", "j_f_umlip_01", "j_f_umlip_02"];
+
+    static MotionTransform? TargetOf(ExpressionSet set, string id, string bone) =>
+        set.Expressions[Slider(id)].Bones.FirstOrDefault(entry => entry.Bone == bone) is { Bone: not null } found ? found.Target : null;
+
+    /// <summary>How far a <c>_l</c> bone's move is from its <c>_r</c> twin's mirrored across the face (z flips, as in Ktisis's rows); 0 for a bone the row lacks.</summary>
+    static float Asymmetry(ExpressionSet set, string id, string bone)
+    {
+        var left = TargetOf(set, id, bone + "_l")?.Position ?? Vector3.Zero;
+        var right = TargetOf(set, id, bone + "_r")?.Position ?? Vector3.Zero;
+        return Vector3.Distance(left, right with { Z = -right.Z });
+    }
+
+    static void LipBite()
+    {
+        foreach (var (race, set) in Data.OrderBy(pair => pair.Key))
+        {
+            var left = set.Expressions[Slider("LipBiteL")];
+            var right = set.Expressions[Slider("LipBiteR")];
+            Assertions.Check(left.Pair == "LipBiteR" && right.Pair == "LipBiteL" && left.Priority == 20 && right.Priority == 21 && left.Faces.IsEmpty && right.Faces.IsEmpty,
+                $"{race}: Lip bite L and R pair up, priorities 20 and 21, one list of bones each");
+            HashSet<string> Expected(string side) => [.. LowerLip.Concat(UpperLip).Select(bone => bone + side), "j_f_ago"];
+            Assertions.Check(left.Bones.Select(bone => bone.Bone).ToHashSet().SetEquals(Expected("_l")) && right.Bones.Select(bone => bone.Bone).ToHashSet().SetEquals(Expected("_r")),
+                $"{race}: each side moves its own five lower and four upper lip bones and j_f_ago ({string.Join(" ", left.Bones.Select(bone => bone.Bone))})");
+            Assertions.Check(TargetOf(set, "LipBiteL", "j_f_ago") == TargetOf(set, "LipBiteR", "j_f_ago") &&
+                             Vector3.Dot(TargetOf(set, "LipBiteL", "j_f_ago")!.Value.Position, TargetOf(set, "JawOpen", "j_f_ago")!.Value.Position) > 0,
+                $"{race}: both sides open the jaw the same little way JawOpen does");
+
+            // Positions are sums of the rows' scaled moves, so each side's mirror can be off by no more than its rows' own (z is across the face).
+            var unmirrored = new List<string>();
+            foreach (var bone in LowerLip.Concat(UpperLip))
+            {
+                var l = TargetOf(set, "LipBiteL", bone + "_l")!.Value.Position;
+                var r = TargetOf(set, "LipBiteR", bone + "_r")!.Value.Position;
+                var off = Vector3.Distance(l, r with { Z = -r.Z });
+                var allowed = LowerLip.Contains(bone)
+                    ? Asymmetry(set, "LowerLipOpen", bone) + Asymmetry(set, "LipPucker", bone)
+                    : Asymmetry(set, "UpperLipOpen", bone);
+                if (off > allowed + 1e-7f)
+                    unmirrored.Add($"{bone} {off:E2} against {allowed:E2}");
+            }
+            Assertions.Check(unmirrored.Count == 0, $"{race}: Lip bite L mirrors R as closely as Ktisis's rows do ({string.Join(", ", unmirrored)})");
+
+            // The lip goes up: j_f_dlip_01, the lower lip's main bone, against LowerLipOpen on y; the upper lip the way UpperLipOpen takes it.
+            var wrong = new List<string>();
+            foreach (var side in new[] { "_l", "_r" })
+            {
+                var bite = set.Expressions[Slider(side == "_l" ? "LipBiteL" : "LipBiteR")];
+                var open = TargetOf(set, "LowerLipOpen", "j_f_dlip_01" + side)!.Value.Position.Y;
+                var lift = TargetOf(set, bite.Id, "j_f_dlip_01" + side)!.Value.Position.Y;
+                if (open == 0 || MathF.Sign(lift) != -MathF.Sign(open))
+                    wrong.Add($"j_f_dlip_01{side} {lift:E2} against {open:E2}");
+                foreach (var bone in UpperLip.Select(bone => bone + side))
+                    if (Vector3.Dot(TargetOf(set, bite.Id, bone)!.Value.Position, TargetOf(set, "UpperLipOpen", bone)!.Value.Position) <= 0)
+                        wrong.Add(bone);
+            }
+            Assertions.Check(wrong.Count == 0, $"{race}: the lower lip goes up against LowerLipOpen, the upper lip the way UpperLipOpen takes it ({string.Join(", ", wrong)})");
+        }
+
+        // On Miqo'te F every lower lip bone LowerLipOpen moves goes the other way on y.
+        var miqo = Data[MiqoF];
+        var lifts = new List<string>();
+        var opposite = true;
+        foreach (var side in new[] { "_l", "_r" })
+            foreach (var bone in LowerLip.Select(bone => bone + side))
+                if (TargetOf(miqo, "LowerLipOpen", bone) is { } open)
+                {
+                    var lift = TargetOf(miqo, side == "_l" ? "LipBiteL" : "LipBiteR", bone)!.Value.Position.Y;
+                    opposite &= MathF.Sign(lift) == -MathF.Sign(open.Position.Y);
+                    lifts.Add($"{bone} {lift:E2} against {open.Position.Y:E2}");
+                }
+        Assertions.Check(opposite && lifts.Count == 8, $"Miqo'te F: each of the 8 lower lip bones LowerLipOpen moves goes the other way on y ({string.Join(", ", lifts)})");
+
+        // The file holds Ktisis's sliders only: a set written with or without the pair is the same file, and reading it makes the pair again.
+        var full = ExpressionData.Write([.. Data.Values]);
+        var filed = ExpressionData.Write([.. Data.Values.Select(set => set with { Expressions = [.. set.Expressions.Take(ExpressionData.FileIds.Length)] })]);
+        Assertions.Check(full.SequenceEqual(filed), "Write leaves the lip bite pair out");
+        var again = ExpressionData.Read(new MemoryStream(full));
+        Assertions.Check(again.Values.All(set => set.Expressions.Length == ExpressionData.Ids.Length &&
+                                                 set.Expressions[^2].Bones.SequenceEqual(Data[set.RaceSexId].Expressions[^2].Bones) &&
+                                                 set.Expressions[^1].Bones.SequenceEqual(Data[set.RaceSexId].Expressions[^1].Bones)),
+            "read again, every race and sex has 22 sliders and the same lip bite targets");
+    }
+
+    static void LipBiteRefused()
+    {
+        // A lip move at float's largest on both rows Lip bite undoes sums past it: the made target isn't finite, refused naming the bone.
+        static ExpressionSet Moved(ExpressionSet set, string id, string bone, Vector3 position) => set with
+        {
+            Expressions = [.. set.Expressions.Select(entry => entry.Id != id ? entry : new ExpressionEntry(entry.Id, entry.Priority, entry.Pair,
+                [.. entry.Bones.Select(found => found.Bone == bone ? found with { Target = found.Target with { Position = position } } : found)], entry.Faces))],
+        };
+        var huge = new Vector3(float.MaxValue, 0, 0);
+        var broken = Moved(Moved(Data[MiqoF], "LowerLipOpen", "j_f_dlip_01_l", huge), "LipPucker", "j_f_dlip_01_l", huge);
+        string? why = null;
+        try
+        {
+            ExpressionData.Read(new MemoryStream(ExpressionData.Write([broken])));
+        }
+        catch (InvalidDataException e)
+        {
+            why = e.Message;
+        }
+        Assertions.Check(why != null && why.Contains("LipBiteL", StringComparison.Ordinal) && why.Contains("j_f_dlip_01_l", StringComparison.Ordinal),
+            $"a lip bite target that isn't finite is refused, naming the slider and bone ({why})");
+    }
+
     // ---- The blend ----
 
     static void BlendMatchesKtisis()
@@ -361,7 +477,7 @@ internal static class ExpressionScenarios
     {
         var basePose = BasePose(face);
         var set = Data[MiqoF];
-        foreach (var id in new[] { "BrowUpL", "BlinkL", "JawOpen", "SmileR" })
+        foreach (var id in new[] { "BrowUpL", "BlinkL", "JawOpen", "SmileR", "LipBiteL" })
         {
             var ktisis = new Ktisis(face, set, ProbeFace);
             var model = (MotionTransform[])basePose.Clone();
@@ -821,7 +937,8 @@ internal static class ExpressionScenarios
         var old = SkeletonOf(PoseFixture.Partial(), FacePartial(dawntrail: false));
         Assertions.Check(ExpressionSliders.FacePartial(old) == null && ExpressionSliders.Refusal(true, MiqoF, old, Data) is { } face && face.Contains("Dawntrail", StringComparison.Ordinal),
             "a face without j_f_face: off, saying why");
-        Assertions.Check(ExpressionWeights.Of(MiqoF, 1, new float[20]) == null && ExpressionWeights.Same(null, new ExpressionWeights(MiqoF, 1, [.. new float[20]])),
+        Assertions.Check(ExpressionWeights.Of(MiqoF, 1, new float[ExpressionData.Ids.Length]) == null &&
+                         ExpressionWeights.Same(null, new ExpressionWeights(MiqoF, 1, [.. new float[ExpressionData.Ids.Length]])),
             "all 0 is no weights");
     }
 
@@ -855,7 +972,7 @@ internal static class ExpressionScenarios
         Assertions.Check(older.Scene is { } plain && plain.Actors.All(actor => actor.Expressions == null) && older.LeftOut.Count == 0, "an older scene reads with weights 0");
 
         Assertions.Check(LeftOut(bytes, "LipPucker", 1.5) && LeftOut(bytes, "Sneer", 0.5), "a weight past 1 or an unknown slider leaves the actor out, said");
-        Assertions.Check(SceneRecords.Write(scene with { Actors = [scene.Actors[0] with { Expressions = kept with { Weights = [.. new float[19]] } }] }, out var bad) == null &&
+        Assertions.Check(SceneRecords.Write(scene with { Actors = [scene.Actors[0] with { Expressions = kept with { Weights = [.. new float[ExpressionData.Ids.Length - 1]] } }] }, out var bad) == null &&
                          bad != null, "weights that aren't one per slider aren't written");
     }
 
@@ -902,6 +1019,18 @@ internal static class ExpressionScenarios
             "a bone written at its slider's own weight reads as no exception");
         Assertions.Check(SceneRecords.Write(scene with { Actors = [scene.Actors[0] with { Expressions = kept with { Bones = kept.Bones.SetItem((Slider("SmileL"), "j_f_hana"), 2) } }] },
                              out var bad) == null && bad != null, "a bone weight past 1 isn't written");
+    }
+
+    static void SceneKeepsLipBite()
+    {
+        var kept = ExpressionWeights.Of(MiqoF, ProbeFace, Weights(("LipBiteL", 0.75f), ("SmileR", 0.5f)))!;
+        var scene = new SceneRecord(new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc), 132, 2, new SceneOrigin(Vector3.Zero, 0),
+            [new SceneActor(Guid.NewGuid(), true, "Hero", Vector3.Zero, 0, null, null, null, Expressions: kept)], [], [], [], null, []);
+        var bytes = SceneRecords.Write(scene, out var problem)!;
+        Assertions.Check(problem == null && JsonNode.Parse(bytes)!["Actors"]![0]!["Expressions"]!["Weights"]!["LipBiteL"]!.GetValue<float>() == 0.75f,
+            $"a scene writes Lip bite L by its id ({problem})");
+        Assertions.Check(SceneRecords.Read(bytes).Scene?.Actors[0].Expressions is { } back && ExpressionWeights.Same(back, kept) && back.Weights[Slider("LipBiteL")] == 0.75f,
+            "and reads it back to the same slider");
     }
 
     static bool LeftOut(byte[] bytes, string id, double weight)

@@ -59,12 +59,14 @@ internal sealed class ExpressionEntry(string id, int priority, string? pair, Imm
 internal sealed record ExpressionSet(ushort RaceSexId, ImmutableArray<ExpressionEntry> Expressions);
 
 /// <summary>
-/// The face expression sliders' data (p9-map rows 47 and 89): Ktisis's <c>Data/Library/Expressions/*.json</c> (GPL-3.0, rev 2c8015c6), 18 files,
-/// one per race and sex, each with the same 20 sliders over 55 <c>j_f_*</c> bones, captured in game by Ktisis's face library generator. Converted
-/// once, losslessly, to one compact file, <c>Resources/Data/Expressions.bin</c>: every number is the JSON's float32, bit for bit. The file is
-/// <c>IPEX</c>, a version byte, then a raw Deflate stream of: the bone names; the sliders' ids, priorities and pairs; then per race and sex its
-/// id and, slider by slider, its bones (or per face byte its bones), each a bone index and ten float32s (position xyz, rotation xyzw, scale xyz),
-/// little-endian. <see cref="Read"/> trusts nothing and refuses the whole file with why. No game access: the offline tests compile this file.
+/// The face expression sliders' data (p9-map rows 47 and 89): Ktisis's 20 sliders and two of our own made from them, Lip bite L and R.
+/// Ktisis's are its <c>Data/Library/Expressions/*.json</c> (GPL-3.0, rev 2c8015c6), 18 files, one per race and sex, each with the same 20
+/// sliders over 55 <c>j_f_*</c> bones, captured in game by Ktisis's face library generator. Converted once, losslessly, to one compact file,
+/// <c>Resources/Data/Expressions.bin</c>: every number in the file is the JSON's float32, bit for bit. The file is <c>IPEX</c>, a version byte,
+/// then a raw Deflate stream of: the bone names; the sliders' ids, priorities and pairs; then per race and sex its id and, slider by slider, its
+/// bones (or per face byte its bones), each a bone index and ten float32s (position xyz, rotation xyzw, scale xyz), little-endian.
+/// <see cref="Read"/> trusts nothing and refuses the whole file with why, then adds the lip bite pair to every race and sex, built from that
+/// race and sex's own Ktisis sliders (<see cref="LipBite"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal static class ExpressionData
 {
@@ -73,12 +75,26 @@ internal static class ExpressionData
 
     public const byte Version = 1;
 
-    /// <summary>The sliders by id in Ktisis's file order: the order the weights are kept in.</summary>
-    public static readonly ImmutableArray<string> Ids =
+    /// <summary>The sliders the file holds, by id in Ktisis's file order.</summary>
+    public static readonly ImmutableArray<string> FileIds =
     [
         "BrowUpL", "BrowUpR", "BrowFurrowL", "BrowFurrowR", "BlinkL", "BlinkR", "EyeWideL", "EyeWideR", "JawOpen", "CheekRaiseL", "CheekRaiseR",
         "SmileL", "SmileR", "GrinL", "GrinR", "FrownL", "FrownR", "UpperLipOpen", "LowerLipOpen", "LipPucker",
     ];
+
+    /// <summary>Every slider by id: the file's (<see cref="FileIds"/>), then the lip bite pair <see cref="Read"/> adds. The order the weights are kept in.</summary>
+    public static readonly ImmutableArray<string> Ids = [.. FileIds, "LipBiteL", "LipBiteR"];
+
+    // Lip bite, per side: the lower lip's bones lifted (LowerLipOpen undone at LipBiteLift) and drawn in (LipPucker undone at LipBiteTuck), the
+    // upper lip's raised off the teeth (UpperLipOpen at LipBiteTeeth), and the jaw opened a little (JawOpen at LipBiteJaw per side, about twice
+    // that with both) so the lip has room in front of the lower teeth. The bones are named without their side's "_l" or "_r". First guesses, to tune after a look in game.
+    private const float LipBiteLift = 1.0f;
+    private const float LipBiteTuck = 0.6f;
+    private const float LipBiteTeeth = 0.4f;
+    private const float LipBiteJaw = 0.1f;
+    private static readonly string[] LipBiteLower = ["j_f_dlip_01", "j_f_dlip_02", "j_f_dmlip_01", "j_f_dmlip_02", "j_f_dslip"];
+    private static readonly string[] LipBiteUpper = ["j_f_ulip_01", "j_f_ulip_02", "j_f_umlip_01", "j_f_umlip_02"];
+    private const string LipBiteJawBone = "j_f_ago";
 
     private static ReadOnlySpan<byte> Magic => "IPEX"u8;
 
@@ -115,11 +131,12 @@ internal static class ExpressionData
     }
 
     /// <summary>
-    /// The sets in <paramref name="stream"/> by race and sex. Refused whole (<see cref="InvalidDataException"/>) for another magic or version, a
-    /// stream that doesn't unpack or unpacks past 4 MB, a bone name that is empty, not printable ASCII or repeated, sliders other than
-    /// <see cref="Ids"/> in their order, a pair that isn't another slider pairing back, a race and sex of 0 or repeated, a bone index past the
-    /// names or repeated in a list, a face byte repeated, a number that isn't finite, a turn that isn't a unit quaternion, a scale not above
-    /// 0.001 (the blend divides by it), or a byte left over.
+    /// The sets in <paramref name="stream"/> by race and sex, each with the file's sliders and then the lip bite pair (<see cref="Ids"/>). Refused
+    /// whole (<see cref="InvalidDataException"/>) for another magic or version, a stream that doesn't unpack or unpacks past 4 MB, a bone name
+    /// that is empty, not printable ASCII or repeated, sliders other than <see cref="FileIds"/> in their order, a pair that isn't another slider
+    /// pairing back, a race and sex of 0 or repeated, a bone index past the names or repeated in a list, a face byte repeated, a number that isn't
+    /// finite, a turn that isn't a unit quaternion, a scale not above 0.001 (the blend divides by it), or a byte left over; and for a lip bite
+    /// target that fails the same checks.
     /// </summary>
     public static IReadOnlyDictionary<ushort, ExpressionSet> Read(Stream stream)
     {
@@ -149,14 +166,57 @@ internal static class ExpressionData
             throw new InvalidDataException($"The expression data doesn't unpack: {e.Message}");
         }
         using var reader = new BinaryReader(new MemoryStream(body), Encoding.ASCII);
+        Dictionary<ushort, ExpressionSet> sets;
         try
         {
-            return Parse(reader, body.Length);
+            sets = Parse(reader, body.Length);
         }
         catch (EndOfStreamException)
         {
             throw new InvalidDataException("The expression data ends too soon.");
         }
+        foreach (var (race, set) in sets.ToArray())
+            sets[race] = set with { Expressions = [.. set.Expressions, LipBite(set, "L"), LipBite(set, "R")] };
+        return sets;
+    }
+
+    /// <summary>
+    /// The lip bite slider of side <paramref name="side"/> ("L" or "R") for <paramref name="set"/>, the file's sliders, from that race and sex's
+    /// own rows: on each of the side's lower lip bones LowerLipOpen's delta at <see cref="LipBiteLift"/> undone, then LipPucker's at
+    /// <see cref="LipBiteTuck"/> undone; on the side's upper lip bones UpperLipOpen's delta at <see cref="LipBiteTeeth"/>; on <c>j_f_ago</c>
+    /// JawOpen's at <see cref="LipBiteJaw"/>. A bone takes only the rows that list it and is left out when none does.
+    /// </summary>
+    private static ExpressionEntry LipBite(ExpressionSet set, string side)
+    {
+        var suffix = side == "L" ? "_l" : "_r";
+        var (id, pair, priority) = side == "L" ? ("LipBiteL", "LipBiteR", 20) : ("LipBiteR", "LipBiteL", 21);
+        ImmutableArray<ExpressionBone> Row(string row) => set.Expressions[FileIds.IndexOf(row)].Bones;
+        var bones = ImmutableArray.CreateBuilder<ExpressionBone>();
+        void Add(string bone, params (string Row, float Weight, bool Undo)[] parts)
+        {
+            MotionTransform? target = null;
+            foreach (var (row, weight, undo) in parts)
+            {
+                if (Row(row).FirstOrDefault(entry => entry.Bone == bone) is not { Bone: not null } source)
+                    continue;
+                var delta = ExpressionBlend.At(source.Target, weight);
+                if (undo)
+                    delta = new MotionTransform(-delta.Position, Quaternion.Conjugate(delta.Rotation), Vector3.One / delta.Scale);
+                target = target is { } before
+                    ? new MotionTransform(before.Position + delta.Position, Quaternion.Normalize(before.Rotation * delta.Rotation), before.Scale * delta.Scale)
+                    : delta;
+            }
+            if (target is not { } done)
+                return;
+            Check(done, $"{set.RaceSexId} {id} {bone}");
+            bones.Add(new ExpressionBone(bone, done));
+        }
+        foreach (var bone in LipBiteLower)
+            Add(bone + suffix, ("LowerLipOpen", LipBiteLift, true), ("LipPucker", LipBiteTuck, true));
+        foreach (var bone in LipBiteUpper)
+            Add(bone + suffix, ("UpperLipOpen", LipBiteTeeth, false));
+        Add(LipBiteJawBone, ("JawOpen", LipBiteJaw, false));
+        return new ExpressionEntry(id, priority, pair, bones.ToImmutable(), []);
     }
 
     private static Dictionary<ushort, ExpressionSet> Parse(BinaryReader reader, long length)
@@ -169,14 +229,14 @@ internal static class ExpressionData
                 throw new InvalidDataException($"The bone {bones[b]} is named twice.");
         }
         var count = reader.ReadByte();
-        if (count != Ids.Length)
-            throw new InvalidDataException($"The data has {count} sliders, not {Ids.Length}.");
+        if (count != FileIds.Length)
+            throw new InvalidDataException($"The data has {count} sliders, not {FileIds.Length}.");
         var heads = new (string Id, int Priority, int Pair)[count];
         for (var e = 0; e < count; e++)
         {
             var id = Name(reader, "slider id");
-            if (id != Ids[e])
-                throw new InvalidDataException($"Slider {e + 1} is {id}, not {Ids[e]}.");
+            if (id != FileIds[e])
+                throw new InvalidDataException($"Slider {e + 1} is {id}, not {FileIds[e]}.");
             heads[e] = (id, reader.ReadByte(), reader.ReadByte());
         }
         for (var e = 0; e < count; e++)
@@ -232,15 +292,23 @@ internal static class ExpressionData
             var position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             var rotation = new Quaternion(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             var scale = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-            if (!Finite(position) || !Finite(scale) || !float.IsFinite(rotation.X) || !float.IsFinite(rotation.Y) || !float.IsFinite(rotation.Z) || !float.IsFinite(rotation.W))
-                throw new InvalidDataException($"{bone} holds a number that isn't finite.");
-            if (MathF.Abs(rotation.Length() - 1) > 1e-3f)
-                throw new InvalidDataException($"{bone}'s turn isn't a unit quaternion.");
-            if (scale.X <= 1e-3f || scale.Y <= 1e-3f || scale.Z <= 1e-3f)
-                throw new InvalidDataException($"{bone}'s scale isn't above 0.001.");
-            list.Add(new ExpressionBone(bone, new MotionTransform(position, rotation, scale)));
+            var target = new MotionTransform(position, rotation, scale);
+            Check(target, bone);
+            list.Add(new ExpressionBone(bone, target));
         }
         return list.MoveToImmutable();
+    }
+
+    /// <summary>Refuses a target (<paramref name="what"/> names its bone) with a number that isn't finite, a turn that isn't a unit quaternion or a scale not above 0.001.</summary>
+    private static void Check(MotionTransform target, string what)
+    {
+        var (position, rotation, scale) = target;
+        if (!Finite(position) || !Finite(scale) || !float.IsFinite(rotation.X) || !float.IsFinite(rotation.Y) || !float.IsFinite(rotation.Z) || !float.IsFinite(rotation.W))
+            throw new InvalidDataException($"{what} holds a number that isn't finite.");
+        if (MathF.Abs(rotation.Length() - 1) > 1e-3f)
+            throw new InvalidDataException($"{what}'s turn isn't a unit quaternion.");
+        if (scale.X <= 1e-3f || scale.Y <= 1e-3f || scale.Z <= 1e-3f)
+            throw new InvalidDataException($"{what}'s scale isn't above 0.001.");
     }
 
     private static string Name(BinaryReader reader, string what)
@@ -257,14 +325,16 @@ internal static class ExpressionData
     private static bool Finite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
 
     /// <summary>
-    /// The sets as an IPEX file (<see cref="Read"/>'s layout), the sliders' priorities and pairs taken from the first set. What the one-off
-    /// conversion wrote and the tests build corrupt files from. <see cref="ArgumentException"/> for sets that don't fit the layout.
+    /// The sets as an IPEX file (<see cref="Read"/>'s layout), the sliders' priorities and pairs taken from the first set, the lip bite pair left
+    /// out (<see cref="Read"/> makes it). What the one-off conversion wrote and the tests build corrupt files from. <see cref="ArgumentException"/>
+    /// for sets that don't fit the layout.
     /// </summary>
     public static byte[] Write(IReadOnlyList<ExpressionSet> sets)
     {
         if (sets.Count is 0 or > byte.MaxValue)
             throw new ArgumentException("Give 1 to 255 sets.");
-        var names = sets.SelectMany(set => set.Expressions)
+        var filed = sets.Select(set => set.Expressions.Where(entry => IndexOf(entry.Id) < FileIds.Length).ToList()).ToList();
+        var names = filed.SelectMany(entries => entries)
             .SelectMany(entry => entry.Bones.Concat(entry.Faces.SelectMany(face => face.Bones)))
             .Select(bone => bone.Bone).Distinct().ToList();
         if (names.Count > byte.MaxValue)
@@ -275,19 +345,19 @@ internal static class ExpressionData
             writer.Write((byte)names.Count);
             foreach (var name in names)
                 WriteName(writer, name);
-            var first = sets[0].Expressions;
-            writer.Write((byte)first.Length);
+            var first = filed[0];
+            writer.Write((byte)first.Count);
             foreach (var entry in first)
             {
                 WriteName(writer, entry.Id);
                 writer.Write((byte)entry.Priority);
-                writer.Write(entry.Pair is { } pair ? (byte)first.ToList().FindIndex(other => other.Id == pair) : byte.MaxValue);
+                writer.Write(entry.Pair is { } pair ? (byte)first.FindIndex(other => other.Id == pair) : byte.MaxValue);
             }
             writer.Write((byte)sets.Count);
-            foreach (var set in sets)
+            for (var s = 0; s < sets.Count; s++)
             {
-                writer.Write(set.RaceSexId);
-                foreach (var entry in set.Expressions)
+                writer.Write(sets[s].RaceSexId);
+                foreach (var entry in filed[s])
                 {
                     writer.Write((byte)entry.Faces.Length);
                     if (entry.Faces.IsEmpty)
