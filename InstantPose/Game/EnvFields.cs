@@ -211,7 +211,7 @@ internal static class EnvFields
 
         EnvField.Angle(WorldParts.Wind, "direction", "Direction", "Where the wind blows to.", -180, 180, (ref EnvLayout s) => ref s.Wind.Direction),
         EnvField.Angle(WorldParts.Wind, "angle", "Angle", "The wind's tilt, from level (0°) to straight down (90°).", 0, 180, (ref EnvLayout s) => ref s.Wind.Angle),
-        EnvField.Float(WorldParts.Wind, "speed", "Speed", "How fast the wind blows.", 0, 1.5f, (ref EnvLayout s) => ref s.Wind.Speed),
+        EnvField.Float(WorldParts.Wind, "speed", "Speed", "How fast the wind blows.", 0, 150, (ref EnvLayout s) => ref s.Wind.Speed),
     ];
 
     /// <summary>The section's fields in the editor's order.</summary>

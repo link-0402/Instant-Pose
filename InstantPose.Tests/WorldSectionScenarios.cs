@@ -265,8 +265,8 @@ internal static class WorldSectionScenarios
             "fields: parts named as the World editor shows them, one by one in order, never the enum's names or groups");
         Assertions.Check(EnvFields.Find(WorldParts.Fog, "skyVisibility") != null && !EnvFields.Of(WorldParts.Sky).Any(field => field.Name == "skyVisibility"),
             "fields: the sun's visibility is the fog's, the sky is its id alone");
-        Assertions.Check(EnvFields.Find(WorldParts.Fog, "opacity")!.Max == 10 && EnvFields.Find(WorldParts.Fog, "thickness")!.Max == 50 && EnvFields.Find(WorldParts.Wind, "speed")!.Max == 1.5f,
-            "fields: Brio's ranges where they differ, the wind speed Ktisis's until open check 5");
+        Assertions.Check(EnvFields.Find(WorldParts.Fog, "opacity")!.Max == 10 && EnvFields.Find(WorldParts.Fog, "thickness")!.Max == 50 && EnvFields.Find(WorldParts.Wind, "speed")!.Max == 150,
+            "fields: Brio's ranges where they differ, the wind speed widened to 150 (Ktisis's 1.5 barely showed)");
         // Measured in game 2026-12-05: the wind's direction and angle are radians (the game's own direction is -pi); the slider shows degrees.
         var direction = EnvFields.Find(WorldParts.Wind, "direction")!;
         var angle = EnvFields.Find(WorldParts.Wind, "angle")!;
@@ -324,7 +324,7 @@ internal static class WorldSectionScenarios
         var sky = EnvFields.Find(WorldParts.Sky, "skyId")!;
         Assertions.Check(color.Refusal([1, 2, 3, 4]) == null && color.Refusal([1, 2, 3]) != null && speed.Refusal([1, 2]) != null, "refusal: the count of numbers");
         Assertions.Check(speed.Refusal([float.NaN]) != null && color.Refusal([1, float.PositiveInfinity, 0, 0]) != null, "refusal: numbers that aren't finite");
-        Assertions.Check(speed.Refusal([60]) == null && speed.Refusal([-30]) == null, "refusal: any finite number past the slider's range (open check 5)");
+        Assertions.Check(speed.Refusal([600]) == null && speed.Refusal([-30]) == null, "refusal: any finite number past the slider's range (open check 5)");
         Assertions.Check(sky.Refusal([12]) == null && sky.Refusal([0]) == null && sky.Refusal([999]) == null && sky.Refusal([1.5f]) != null && sky.Refusal([-1]) != null
             && sky.Refusal([1000]) != null, "refusal: a texture id is a whole number from 0 to 999");
     }
