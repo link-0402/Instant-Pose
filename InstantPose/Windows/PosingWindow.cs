@@ -245,6 +245,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The reference images, which the main window's header button opens; null until the posing core starts.</summary>
     public ReferenceImageWindows? References { get; set; }
 
+    /// <summary>Pose from picture (the "From picture" sources and the Settings block); null until the posing core starts.</summary>
+    public ImagePose.ImagePoseService? ImagePose { get; set; }
+
     /// <summary>Instant Pose's own IPC (P8.6), whose switch the Settings window shows; null until the posing core starts.</summary>
     public PoseIpc? Ipc { get; set; }
 
@@ -1745,7 +1748,7 @@ internal sealed class PosingWindow : ToolWindow
             }, 1, import.Folder, false);
         Ui.Tooltip("Open a .pose (Brio, Ktisis or Anamnesis), .cmp or .livepose file. It shows on the actor at once; Cancel takes it back.");
         ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
-        if (Ui.IconButton("import-sources", FontAwesomeIcon.ChevronDown, "Other sources: the clipboard, another actor, the last import, the A-pose and the T-pose.",
+        if (Ui.IconButton("import-sources", FontAwesomeIcon.ChevronDown, "Other sources: the clipboard, another actor, a reference picture, the last import, the A-pose and the T-pose.",
                 !import.Loading))
             ImGui.OpenPopup("import-sources-menu");
         DrawImportSources(editor, import);
@@ -1755,7 +1758,7 @@ internal sealed class PosingWindow : ToolWindow
 
         ImGui.Spacing();
         if (import.Loading)
-            Ui.Hint("Loading…");
+            Ui.Hint(import.Working ?? "Loading…");
         else if (import.Error is { } error)
             Ui.Banner("import-error", Severity.Error, error);
         else if (import.File is { } file)
@@ -1788,6 +1791,7 @@ internal sealed class PosingWindow : ToolWindow
                 Ui.Hint("No other actors.");
             ImGui.EndMenu();
         }
+        ImagePoseUi.DrawMenu(ImagePose, References);
         if (ImGui.MenuItem("Last import again", false, import.CanReapply))
             import.Reapply();
         Ui.Tooltip(import.CanReapply
@@ -2089,7 +2093,7 @@ internal sealed class PosingWindow : ToolWindow
         // leaves Selected. Options of selected bones with another mode show as Selected until a segment is clicked.
         ImGui.Spacing();
         Ui.SectionHeader("Bones");
-        var builtIn = import.Source?.Kind == SourceKind.Builtin;
+        var builtIn = import.Source?.BodyOnly == true;
         var part = options.SelectedBones ? -1 : (int)shown.Mode;
         var selected = options.SelectedBones ? 0 : -1;
         var bonesStart = ImGui.GetCursorScreenPos();

@@ -88,6 +88,8 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_refs"] = RefsTool,
             ["instantpose_scene"] = SceneTool,
             ["instantpose_ipc"] = IpcTool,
+            // Makes ONNX Runtime sessions, which takes a moment: stays on the bridge's worker thread.
+            ["instantpose_imagepose"] = ImagePoseTool,
         };
         WatchIpcEvents();
 
@@ -447,7 +449,15 @@ internal sealed partial class BridgeTools : IDisposable
               "index": { "type": "integer", "description": "The actor's object index. Default: the posed actor." },
               "id": { "type": ["string", "array"], "items": { "type": "string" }, "description": "set: the slider ids (BrowUpL ... LipPucker)." },
               "pair": { "type": "boolean", "description": "set: also move each slider's other side. Default false." },
-              "weight": { "type": "number", "description": "set: the weight, clamped to 0 to 1." } } } }
+              "weight": { "type": "number", "description": "set: the weight, clamped to 0 to 1." } } } },
+          { "name": "instantpose_imagepose",
+            "description": "Pose from picture checks, both read-only (no import, no pose applied, no consent or download). probe (default): ONNX Runtime inside the game process; it makes its own runtime on the bridge's worker thread from models (a folder holding mhr-body.onnx), loading the plugin's own onnxruntime.dll by its full path first, runs the MHR body graph runs times on the parity fixture's fixed parameters (fixture: InstantPose.Tests\\Data\\ImagePoseFixture.json's full path) and disposes the runtime. Replies loaded (the module at the handle the runtime's imports resolve to), ours (true when that module is the one beside the plugin, the only onnxruntime.dll in the process, and runtimeVersion, asked through the imports, matches its fileVersion), fileVersion, runtimeVersion, modules (every onnxruntime.dll loaded in the process: Windows ships an older one in System32), onFrameworkThread (false), threads, describeMs (the native load), bodySessionMs, runMs (each run), maxDifference (metres, against the fixture's joints_3d from Python) and joints (70). picture: an open reference picture (name, default the first open one) read back through pose from picture's own readback (R8G8B8A8, longest side at most 1024); replies name, rotation, width, height, dxgiFormat, pitch, rawBytes, readbackMs and means (the RGBA's byte mean per channel R, G, B, A); with models, a runtime of its own runs the whole chain on it as the feature does (the picture as shown, turned) and replies estimateMs, notes and bones ({bone: [x, y, z, w]}); with fixture (ImagePoseFixture.json's full path), compares with its picture section (open InstantPose.Tests\\Data\\ImagePoseWide.png as the reference picture): fixtureSize, meansDifference, bonesNotInBoth, worstBone and worstBoneDegrees.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["probe", "picture"], "description": "Default probe." },
+              "models": { "type": "string", "description": "The folder holding mhr-body.onnx (probe) or both model files (picture, optional)." },
+              "fixture": { "type": "string", "description": "The parity fixture's full path (InstantPose.Tests\\Data\\ImagePoseFixture.json); optional for picture." },
+              "name": { "type": "string", "description": "picture: the open reference picture's name. Default the first open one." },
+              "runs": { "type": "integer", "description": "Body graph runs, 1 to 50. Default 5." } } } }
         ]
         """;
 
@@ -508,7 +518,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_look:extended_get", "instantpose_look:shader_get", "instantpose_look:npc_list", "instantpose_look:chara_read", "instantpose_look:links_get",
         "instantpose_look:mcdf_read", "instantpose_refs:refs_list", "instantpose_scene:capture", "instantpose_scene:status", "instantpose_scene:library",
         "instantpose_ipc:list", "instantpose_ipc:plugins", "instantpose_expression:get", "instantpose_lightsetup:list", "instantpose_lightsetup:get",
-        "instantpose_world:preset_list",
+        "instantpose_world:preset_list", "instantpose_imagepose",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>

@@ -19,6 +19,9 @@ internal enum SourceKind
 
     /// <summary>A LivePose file (.livepose): adjustments on the game's pose, not a pose.</summary>
     LivePose,
+
+    /// <summary>A pose estimated from a reference picture (pose from picture): body turns only, posed on the T-pose.</summary>
+    Image,
 }
 
 /// <summary>
@@ -39,18 +42,24 @@ internal sealed record ImportSource(SourceKind Kind, string Label, PoseFile File
 
     public static ImportSource Of(PoseFile file, string label = "") => new(SourceKind.File, label, file);
 
-    /// <summary>Whether the source gives turns only: a .cmp has no positions, and Brio imports its A-pose and T-pose as turns.</summary>
-    public bool RotationOnly => Kind is SourceKind.Cmp or SourceKind.Builtin;
+    /// <summary>
+    /// Whether the source gives turns only: a .cmp has no positions, Brio imports its A-pose and T-pose as turns, and a pose from a picture
+    /// is turns on the T-pose's proportions.
+    /// </summary>
+    public bool RotationOnly => Kind is SourceKind.Cmp or SourceKind.Builtin or SourceKind.Image;
+
+    /// <summary>Whether the source fixes the import to the body (the A-pose, the T-pose and a pose from a picture): its Bones mode can't change.</summary>
+    public bool BodyOnly => Kind is SourceKind.Builtin or SourceKind.Image;
 
     /// <summary>
     /// The options an import of this source runs with: a .cmp takes rotations only (Brio's <c>DefaultCMPImporterOptions</c>, Ktisis turns
-    /// Position and Scale off for one), the A-pose and the T-pose rotations only on the body (Brio's <c>LoadResourcesPose</c> as a body).
-    /// Neither poses the weapons and props or moves the actor.
+    /// Position and Scale off for one), the A-pose, the T-pose and a pose from a picture rotations only on the body (Brio's
+    /// <c>LoadResourcesPose</c> as a body). None poses the weapons and props or moves the actor.
     /// </summary>
     public ImportOptions Effective(ImportOptions options) => Kind switch
     {
         SourceKind.Cmp => options with { Rotation = true, Position = false, Scale = false, Weapons = false, Prop = false, Ornament = false, ModelTransform = false },
-        SourceKind.Builtin => options with
+        SourceKind.Builtin or SourceKind.Image => options with
         {
             Rotation = true, Position = false, Scale = false, Mode = ImportMode.Body, Weapons = false, Prop = false, Ornament = false, ModelTransform = false,
         },
@@ -62,6 +71,7 @@ internal sealed record ImportSource(SourceKind Kind, string Label, PoseFile File
     {
         SourceKind.Cmp => "A .cmp file has no positions, so only rotations are imported.",
         SourceKind.Builtin => "The A-pose and T-pose import body rotations only.",
+        SourceKind.Image => "A pose from a picture has body rotations only.",
         _ => null,
     };
 }

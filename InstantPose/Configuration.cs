@@ -189,4 +189,10 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The window size feature (from WindowResize+): target size, hotkeys, frame limit and the ReShade add-on's preview and depth.</summary>
     public Resize.WindowSizeSettings WindowSize { get; set; } = new();
+
+    /// <summary>The folder pose from picture reads its model files from, one the user picked that has them; null for the plugin's own (<c>ImagePose</c> in its config folder).</summary>
+    public string? ImagePoseFolder { get; set; }
+
+    /// <summary>Whether the user accepted pose from picture's model files and their licence (the consent); until then the consent opens first.</summary>
+    public bool ImagePoseAccepted { get; set; }
 }

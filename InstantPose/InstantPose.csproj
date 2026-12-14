@@ -21,6 +21,15 @@
         <PackageReference Include="LuminaSupplemental.Excel" Version="7.0.1" />
         <!-- MCDF files' LZ4 legacy stream (Game/McdfFile.cs), MIT, the version Brio and Ktisis use; see THIRD-PARTY-NOTICES.md. -->
         <PackageReference Include="K4os.Compression.LZ4.Legacy" Version="1.3.8" />
+        <!-- Pose from image (ImagePose/ImagePoseRuntime.cs): InstantHMR's graphs on the CPU, MIT; see THIRD-PARTY-NOTICES.md. Its runtimes
+             folder (every platform's native library) is left out: the package's own build props copy the win-x64 onnxruntime.dll and
+             onnxruntime_providers_shared.dll next to the plugin, and nothing else is needed. -->
+        <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" ExcludeAssets="native" GeneratePathProperty="true" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- ONNX Runtime's licence and its own third-party notices, from the restored package, shipped next to its DLLs. -->
+        <Content Include="$(PkgMicrosoft_ML_OnnxRuntime)\LICENSE" Link="OnnxRuntime-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+        <Content Include="$(PkgMicrosoft_ML_OnnxRuntime)\ThirdPartyNotices.txt" Link="OnnxRuntime-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     </ItemGroup>
     <ItemGroup>
         <!-- The bone map's pictures (Brio's and Instant Edit's, see THIRD-PARTY-NOTICES.md), Brio's bone categories, its A-pose and T-pose, Anamnesis's prop list as Brio ships it, Brio's festival list, Ktisis's light texture list and the built-in lighting setups. -->

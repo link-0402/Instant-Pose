@@ -5,12 +5,18 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// Runs every <c>*Scenarios</c> type that has a parameterless <c>public static void Run()</c>, in name order.
-/// New test files only add such a type, so tasks never edit this file.
+/// New test files only add such a type, so tasks never edit this file. <c>joints &lt;input.json&gt; &lt;outputDir&gt;</c> runs the
+/// joint converter (<see cref="JointConverter"/>) instead, and <c>imagepose-bones &lt;modelsDir&gt; &lt;bones.json&gt;</c> writes the bones
+/// the image pose fixture's picture gives (<see cref="ImagePoseSourceScenarios.WriteBones"/>).
 /// </summary>
 internal static class Program
 {
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "joints")
+            return JointConverter.Run(args[1..]);
+        if (args.Length > 0 && args[0] == "imagepose-bones")
+            return ImagePoseSourceScenarios.WriteBones(args[1..]);
         var suites = typeof(Program).Assembly.GetTypes()
             .Where(t => t.Name.EndsWith("Scenarios", StringComparison.Ordinal))
             .Select(t => (Type: t, Run: t.GetMethod("Run", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes)))

@@ -11,7 +11,8 @@ namespace InstantPose.Windows;
 
 /// <summary>
 /// Instant Pose's settings, opened by Dalamud's settings button (<c>UiBuilder.OpenConfigUi</c>) and the main window's cog, in five tabs:
-/// General (the GPose target, the reopen button, the autosave, pose files' apply on open, the free camera and the camera undo size), Gizmo
+/// General (the GPose target, the reopen button, the autosave, pose files' apply on open, the free camera, the camera undo size and pose
+/// from picture's model files), Gizmo
 /// and overlay (the gizmo's switches and the dot offsets), Hotkeys, Plugins (the IPC and the other plugins' switches, Copy support info) and
 /// Debug (the P0 debug view). It reads the posing core's parts from the posing window, which holds them while the core runs.
 /// </summary>
@@ -36,6 +37,8 @@ internal sealed class SettingsWindow : ToolWindow
     private int? heldUndoSize;
     // The dot offset's bone being typed.
     private string offsetBone = string.Empty;
+    // Pose from picture's folder pick.
+    private readonly Dalamud.Interface.ImGuiFileDialog.FileDialogManager imagePoseDialogs = new();
 
     /// <summary>Opens the first-time setup (General tab's button); set by the plugin.</summary>
     public Action? OpenSetup { get; set; }
@@ -212,6 +215,11 @@ internal sealed class SettingsWindow : ToolWindow
             if (heldUndoSize is { } let)
                 editor.CameraUndoSize = let;
             heldUndoSize = null;
+        }
+        if (posing.ImagePose is { } imagePose)
+        {
+            ImGui.Spacing();
+            ImagePoseUi.DrawSettings(imagePose, imagePoseDialogs, picture => imagePose.ShowConsent?.Invoke(picture));
         }
         if (OpenSetup is { } openSetup)
         {

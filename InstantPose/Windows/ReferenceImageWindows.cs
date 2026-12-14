@@ -69,7 +69,7 @@ internal sealed class DalamudReferenceTextures : IReferenceTextureSource
 /// The reference images' windows and the section that opens them (in the main window's header popup) (p7-map row P7.10), after Brio's
 /// <c>Services/ReferenceImageService.cs</c> (<c>DrawEntityWindow</c>, <c>DrawOverlayToolbar</c>, <c>DrawZoomedImage</c>, GPL-3.0): a window
 /// per image with no title bar, see-through until the mouse is over it, which then shows the toolbar (close, lock, the name, opacity, zoom,
-/// turn and a reset); a drag moves the window, a right drag pans the picture, the wheel zooms. Here a locked window lets every click through
+/// turn and a reset, then Instant Pose's pose from this picture); a drag moves the window, a right drag pans the picture, the wheel zooms. Here a locked window lets every click through
 /// (Brio's only stops it moving), so it is unlocked from the section, which lists the images with their lock and close. The view maths and the
 /// lifetime are <see cref="ReferenceView"/> and <see cref="ReferenceImages"/>; nothing is saved.
 /// </summary>
@@ -80,6 +80,9 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
                                           ImGuiWindowFlags.NoFocusOnAppearing;
 
     public ReferenceImages Images => images;
+
+    /// <summary>Pose from picture, whose button the toolbar shows; null without it.</summary>
+    public ImagePose.ImagePoseService? ImagePose { get; set; }
 
     /// <summary>Takes finished loads, every framework tick.</summary>
     public void Tick(IFramework _) => images.Poll();
@@ -275,6 +278,11 @@ internal sealed class ReferenceImageWindows(ReferenceImages images) : IDisposabl
             image.Zoom = 1f;
             image.Pan = Vector2.Zero;
             image.Rotation = 0f;
+        }
+        if (ImagePose != null)
+        {
+            ImGui.SameLine();
+            ImagePoseUi.DrawToolbarButton(ImagePose, image);
         }
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();

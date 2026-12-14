@@ -127,6 +127,11 @@
     <Compile Include="..\InstantPose\Posing\LimbSwing.cs" Link="Plugin\LimbSwing.cs" />
     <Compile Include="..\InstantPose\Posing\PinChains.cs" Link="Plugin\PinChains.cs" />
     <Compile Include="..\InstantPose\Posing\PinSolver.cs" Link="Plugin\PinSolver.cs" />
+    <Compile Include="..\InstantPose\Posing\JointPose.cs" Link="Plugin\JointPose.cs" />
+    <Compile Include="..\InstantPose\ImagePose\ImagePoseMath.cs" Link="Plugin\ImagePoseMath.cs" />
+    <Compile Include="..\InstantPose\ImagePose\ImagePoseRuntime.cs" Link="Plugin\ImagePoseRuntime.cs" />
+    <Compile Include="..\InstantPose\ImagePose\ImagePoseImport.cs" Link="Plugin\ImagePoseImport.cs" />
+    <Compile Include="..\InstantPose\ImagePose\ImagePoseModels.cs" Link="Plugin\ImagePoseModels.cs" />
     <Compile Include="..\InstantPose\Posing\TurnSolver.cs" Link="Plugin\TurnSolver.cs" />
     <Compile Include="..\InstantPose\Posing\HipSolver.cs" Link="Plugin\HipSolver.cs" />
     <Compile Include="..\InstantPose\Posing\HeadSolver.cs" Link="Plugin\HeadSolver.cs" />
@@ -185,6 +190,14 @@
   <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->
   <ItemGroup>
     <PackageReference Include="K4os.Compression.LZ4.Legacy" Version="1.3.8" />
+  </ItemGroup>
+
+  <!-- The image pose runtime's graphs, as the plugin references it (the win-x64 native beside the tests, no runtimes folder), and the
+       parity fixture made by the Python reference (ImagePoseScenarios, scripts/make_imagepose_fixture.py) with its picture. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" ExcludeAssets="native" />
+    <EmbeddedResource Include="Data\ImagePoseFixture.json" LogicalName="InstantPose.Tests.ImagePoseFixture.json" />
+    <EmbeddedResource Include="Data\ImagePoseWide.png" LogicalName="InstantPose.Tests.ImagePoseWide.png" />
   </ItemGroup>
 
   <!-- Brio's categories, its A-pose and T-pose, the prop list, the festival list, Ktisis's light texture list and the built-in lighting setups, under the names the plugin embeds them by: BoneCategories.Load, BuiltInPoses.Load, FestivalCatalog.Load, GoboCatalog.Load and LightSetupCatalog.Load read the compiling assembly's. -->

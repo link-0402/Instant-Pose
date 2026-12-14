@@ -60,6 +60,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private FreeCameraKeys? freeKeys;
     private CutsceneKeys? cutsceneKeys;
     private ReferenceImageWindows? references;
+    private readonly ITextureReadbackProvider readback;
+    private readonly ImagePoseConsentWindow imagePoseConsent;
+    private ImagePose.ImagePoseService? imagePose;
     private SceneSaver? scene;
     private SceneLoading? sceneLoad;
     private SceneLoadPanel? sceneLoadPanel;
@@ -78,8 +81,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
         IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui,
-        ITargetManager targets, IDataManager data, IAddonLifecycle addonLifecycle, IChatGui chat)
+        ITargetManager targets, IDataManager data, IAddonLifecycle addonLifecycle, IChatGui chat, ITextureReadbackProvider readback)
     {
+        this.readback = readback;
         this.keyState = keyState;
         this.addonLifecycle = addonLifecycle;
         this.chat = chat;
@@ -158,6 +162,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         }, () => windowSizeWindow?.Toggle(), () => WindowSizer.KeyName(configuration.WindowSize.ToggleHotkey));
         windowSystem.AddWindow(setupWindow);
         settingsWindow.OpenSetup = () => setupWindow.IsOpen = true;
+        // Pose from picture's consent; its service comes with the posing core.
+        imagePoseConsent = new ImagePoseConsentWindow();
+        windowSystem.AddWindow(imagePoseConsent);
         if (!configuration.SetupDone)
             setupWindow.IsOpen = true;
         // Apart from the posing core, so neither failing stops the other.
@@ -233,6 +240,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         bridgeTools?.Dispose();
         StopOtherPlugins();
         StopActorRemoved();
+        StopImagePose();
         StopReferences();
         StopScene();
         if (cutsceneKeys != null)
@@ -302,6 +310,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             gpose.StateChanged += references.Images.GPoseChanged;
             framework.Update += references.Tick;
             posingWindow.References = references;
+            StartImagePose(gpose);
             // The scene Save writes over, never an autosave's.
             var sceneTarget = new SceneTarget(browserWindow.SceneLibrary.ReadOnly);
             scene = new SceneSaver(session, import, roster, posingWindow.Charas!, sceneTarget);
@@ -328,7 +337,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             posingWindow.Reopen = reopen;
             if (pluginInterface.IsDev)
                 bridgeTools = new BridgeTools(pluginInterface, framework, log, session, editor, posingWindow, overlay, import, browserWindow, autoSaver, roster, freeKeys, cutsceneKeys, settings,
-                    references.Images) { OtherPlugins = otherPlugins, Reopen = reopen };
+                    references.Images) { OtherPlugins = otherPlugins, Reopen = reopen, ImagePose = imagePose };
             windowSystem.AddWindow(overlay);
             windowSystem.AddWindow(reopen);
             sceneWindow.Actions = treeActions;
@@ -372,6 +381,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             StopIpc();
             StopOtherPlugins();
             StopActorRemoved();
+            StopImagePose();
             StopReferences();
             StopScene();
             if (cutsceneKeys != null)
@@ -434,6 +444,44 @@ public sealed class Plugin : IAsyncDalamudPlugin
             session.Tracker.ActorRemoved -= import.ActorRemoved;
         if (autoSaver != null)
             session.Tracker.ActorRemoved -= autoSaver.ActorRemoved;
+    }
+
+    /// <summary>
+    /// Pose from picture (<see cref="ImagePose.ImagePoseService"/>): the reference pictures' button, the pose file panel's "From picture" and the
+    /// Settings block, the consent; its runtime closed when GPose ends. Nothing is downloaded or loaded until the user asks.
+    /// </summary>
+    private void StartImagePose(GPoseService gpose)
+    {
+        imagePose = new ImagePose.ImagePoseService(configuration, settings.Save, framework, readback, references!.Images, () => editor, () => import,
+            posingWindow.ShowImport, pluginInterface.GetPluginConfigDirectory(), pluginInterface.AssemblyLocation.DirectoryName!, log)
+        {
+            ShowConsent = imagePoseConsent.Open,
+            ConsentOpen = () => imagePoseConsent.IsOpen,
+        };
+        gpose.StateChanged += imagePose.GPoseChanged;
+        framework.Update += imagePose.Tick;
+        posingWindow.ImagePose = imagePose;
+        references.ImagePose = imagePose;
+        imagePoseConsent.Service = imagePose;
+    }
+
+    /// <summary>Pose from picture let go: its tick and GPose handler, the windows' hold on it, its download and runtime.</summary>
+    private void StopImagePose()
+    {
+        if (imagePose == null)
+            return;
+        posingWindow.ImagePose = null;
+        if (bridgeTools != null)
+            bridgeTools.ImagePose = null;
+        imagePoseConsent.Service = null;
+        imagePoseConsent.IsOpen = false;
+        if (references != null)
+            references.ImagePose = null;
+        framework.Update -= imagePose.Tick;
+        if (session != null)
+            session.GPose.StateChanged -= imagePose.GPoseChanged;
+        imagePose.Dispose();
+        imagePose = null;
     }
 
     /// <summary>The reference images' tick and GPose handler let go, and every picture freed.</summary>

@@ -6,5 +6,6 @@ obj/
 docs/superpowers/
 .superpowers/
 .claude/
+spike-image-pose/
 ReShadeAddon/vendor/
 ReShadeAddon/build/

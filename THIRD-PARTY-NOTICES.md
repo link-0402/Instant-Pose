@@ -3,8 +3,8 @@
 Instant Pose is licensed under GPL-3.0; see [LICENSE](LICENSE). It adapts code from the projects below (Brio,
 Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT), and the Havok load of the Animation window's skeleton check follows VFXEditor (GPL-3.0) through
 Instant Edit; see [VFXEditor](#vfxeditor). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
-It also ships the binaries of the LuminaSupplemental.Excel and K4os.Compression.LZ4.Legacy packages and those of their dependencies, unmodified;
-see [Packages](#packages) at the end. Window size comes from WindowResize+; see [WindowResize+](#windowresize). The MCDF character file format is Mare's (MIT); see [MCDF](#mcdf).
+It also ships the binaries of the LuminaSupplemental.Excel, K4os.Compression.LZ4.Legacy and Microsoft.ML.OnnxRuntime packages and those of their
+dependencies, unmodified; see [Packages](#packages) at the end. Pose from image ports InstantHMR's preprocessing (Apache-2.0); see [InstantHMR](#instanthmr). Window size comes from WindowResize+; see [WindowResize+](#windowresize). The MCDF character file format is Mare's (MIT); see [MCDF](#mcdf).
 
 # Brio
 
@@ -933,6 +933,21 @@ The ReShade add-on uses ReShade 6.8.0's add-on SDK headers and mirrors the data 
 [ReShadeAddon/THIRD-PARTY-NOTICES.md](ReShadeAddon/THIRD-PARTY-NOTICES.md); both licences ship next to the add-on in
 `Resources/ReShade` (`ReShade-LICENSE.md`, `ImGui-LICENSE.txt`).
 
+# InstantHMR
+
+Pose from image (`InstantPose/ImagePose/ImagePoseMath.cs`) ports the preprocessing of
+[InstantHMR](https://github.com/Naturalpad-studio/InstantHMR) v1.0 by Naturalpad-studio (Apache-2.0), `instanthmr/inference.py` (`_crop`,
+`_normalise`: the crop square, the warp to 288 x 288, the normalisation and the camera condition), revision
+`6b187eada5cf1deac6a2eaa1a85edcad7bfba660`; changes: rewritten in C#, the bilinear warp done by hand instead of OpenCV's, a turn of the
+picture folded into the same warp. The model
+weights (InstantHMR's network and the MHR body graph) are not shipped with Instant Pose.
+
+The model files are downloaded only on the user's request, after a consent that shows their licence (`InstantPose/ImagePose/ImagePoseModels.cs`,
+`InstantPose/Windows/ImagePoseUi.cs`), from [huggingface.co/momolesang/InstantHMR](https://huggingface.co/momolesang/InstantHMR) at revision
+`fcde80ffe1181c946ef99251484c80083e8faede`: `instanthmr-medium.onnx` and `mhr-body.onnx`, pinned by size and SHA-256, with the repository's
+`LICENSE` kept beside them. They are under the SAM License, and the model card states "the nano, tiny, small and medium weights are for
+non-commercial use only". The user may instead point Instant Pose at a folder that already has them; the same check applies.
+
 # Packages
 
 Instant Pose references these NuGet packages and ships their binaries unmodified. Licences as each package declares it (read from the
@@ -976,3 +991,10 @@ packages, 2026-12-05).
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
   ```
+- [Microsoft.ML.OnnxRuntime](https://github.com/Microsoft/onnxruntime) 1.32.0 by Microsoft, MIT (the package's `LICENSE`, "Copyright (c)
+  Microsoft Corporation"), read 2026-12-14. Pose from image runs its graphs with it (`InstantPose/ImagePose/ImagePoseRuntime.cs`); of its
+  native libraries only the win-x64 `onnxruntime.dll` and `onnxruntime_providers_shared.dll` ship. Its licence and its own third-party
+  notices (the package's `LICENSE` and `ThirdPartyNotices.txt`) ship next to them as `OnnxRuntime-LICENSE.txt` and
+  `OnnxRuntime-ThirdPartyNotices.txt`. Its dependencies, both by Microsoft, MIT:
+  - Microsoft.ML.OnnxRuntime.Managed 1.32.0 (the package's `LICENSE.txt`).
+  - System.Numerics.Tensors 9.0.0 (the package's licence expression).

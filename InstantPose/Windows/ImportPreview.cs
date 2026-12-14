@@ -244,6 +244,29 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     public void Paste(string text) =>
         Read("Clipboard", null, _ => new ImportSource(SourceKind.Clipboard, "Clipboard", PoseClipboard.Decode(text)));
 
+    /// <summary>
+    /// Estimates a pose from a reference picture on a task as the source (<see cref="SourceKind.Image"/>), as a file is read: a new source
+    /// cancels it, and its failure is <see cref="Error"/>. <see cref="Working"/> says what runs meanwhile.
+    /// </summary>
+    public void LoadPicture(string label, Func<CancellationToken, ImportSource> estimate)
+    {
+        Read(label, null, estimate);
+        Working = "Estimating the pose…";
+    }
+
+    /// <summary>What the source being read is doing, for the loading line; null for a plain read.</summary>
+    public string? Working { get; private set; }
+
+    /// <summary>How many sources began (<see cref="Begin(string?, string?)"/>): a picture waiting to be posed from is dropped once another begins.</summary>
+    public int Begun { get; private set; }
+
+    /// <summary>A source that can't start (a picture waiting, no actor picked): named, <paramref name="why"/> its <see cref="Error"/>, the source shown kept.</summary>
+    public void Refuse(string label, string why)
+    {
+        Begin(label, null);
+        Failed(why);
+    }
+
     /// <summary>Takes Brio's A-pose or T-pose (<see cref="BuiltInPoses"/>).</summary>
     public void LoadBuiltIn(string name)
     {
@@ -322,6 +345,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Path = path;
         Error = null;
         Message = null;
+        Working = null;
+        Begun++;
     }
 
     /// <summary>
