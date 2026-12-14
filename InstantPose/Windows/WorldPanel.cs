@@ -223,7 +223,8 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
                 continue;
             ImGui.PushID($"world-festival-{slot}");
             // The name on its own line, so a long one doesn't push the row past the main window's 340 px.
-            Ui.Label($"{catalog.Name(festival.Id)} ({festival.Id})");
+            // Not Ui.Label: that keeps the line open and puts the next widget over the name.
+            Ui.Muted($"{catalog.Name(festival.Id)} ({festival.Id})");
             if (Ui.IconButton("off", FontAwesomeIcon.Times, "Remove this festival."))
                 problem = festivals.Remove(festival.Id);
             ImGui.SameLine();
