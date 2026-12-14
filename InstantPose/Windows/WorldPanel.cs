@@ -16,8 +16,8 @@ namespace InstantPose.Windows;
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
 /// weathers with their icons, and Brio's id field (only the zone's are taken); a pick locks the weather. The values are the game's, read every
 /// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, only inside a housing interior, the
-/// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the festivals folded (<see cref="WorldFestivalEdits"/>), Brio's festival
-/// widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment
+/// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the void (<see cref="WorldVoid"/>), then the festivals folded
+/// (<see cref="WorldFestivalEdits"/>), Brio's festival widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment
 /// sections folded (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with
 /// its Override toggle (the editing is off until it is on, on takes the section's values as they are, off restores the game's), and its fields
 /// from <see cref="EnvFields"/> (colours as colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>). While a section is off its fields
@@ -50,10 +50,11 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             return;
         }
         var locks = session.WorldLocks;
-        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the time, weather, water, house, festivals and environment to the game's.",
-                enabled: session.WorldBaseline.Touched != WorldParts.None))
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the time, weather, water, house, festivals and environment to the game's, and show the zone again.",
+                enabled: session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On))
         {
             locks.ReleaseAll(ReleasedHere);
+            session.WorldVoid.Restore(ReleasedHere);
             problem = null;
         }
         DrawCopyPaste(session, locks);
@@ -65,6 +66,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawWeather(session, locks);
         DrawWater(session, session.WorldWaterHousing);
         DrawHouse(session, session.WorldWaterHousing);
+        DrawVoid(session.WorldVoid);
         DrawFestivals(session.Festivals);
         DrawSections(session);
     }
@@ -333,6 +335,31 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Banner("world-ssao-function", Severity.Warning, ssaoMissing);
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Restore house", "Restore the brightness and ambient occlusion you had before changing them.", enabled: touched != WorldParts.None))
             problem = Released(water.ReleaseHousing(ReleasedHere));
+    }
+
+    /// <summary>
+    /// Void mode (<see cref="WorldVoid"/>): the zone's scenery hidden, the sky and fog kept. The first draw starts the plates' scans on a worker
+    /// thread, so an on never waits for them; their problem shows once they are done.
+    /// </summary>
+    private void DrawVoid(WorldVoid scenery)
+    {
+        scenery.Prepare();
+        var on = scenery.On;
+        Ui.SectionHeader("Void", on ? "Hidden" : "The zone's");
+        if (Ui.Checkbox("Hide the zone##world-void", ref on))
+        {
+            if (on)
+                problem = scenery.Enable();
+            else
+            {
+                scenery.Restore(ReleasedHere);
+                problem = null;
+            }
+        }
+        Ui.Tooltip("Hide the buildings, ground and water around your character.");
+        Ui.HintWrapped("The sky and fog stay, so it pairs well with a studio preset.");
+        if (scenery.PlateProblem is { } missing)
+            Ui.Banner("world-void-plates", Severity.Warning, missing);
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)

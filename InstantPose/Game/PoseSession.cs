@@ -119,6 +119,8 @@ internal sealed class PoseSession : IDisposable
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
             WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), () => GPose.IsGPosing, message => log.Warning(message));
             WorldHooks = new WorldHooks(hooks, WorldBaseline, log);
+            VoidGame = new VoidGame(() => WorldState.Territory, hooks);
+            WorldVoid = new WorldVoid(VoidGame, () => GPose.IsGPosing, message => log.Warning(message));
             WeatherSheet = new WeatherCatalog(data, log);
             WorldLocks = new WorldLocks(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing, id => WeatherSheet.Find(id) != null);
             WorldSections = new WorldSectionEdits(WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing);
@@ -359,6 +361,12 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The world hooks (state copy, environment update, water, Eorzea time), each on only while the world plan needs it, and the signature scans for the report.</summary>
     public WorldHooks WorldHooks { get; } = null!;
 
+    /// <summary>The layout and terrain calls behind the void, and its signature scans for the report. Framework thread only.</summary>
+    public VoidGame VoidGame { get; } = null!;
+
+    /// <summary>Void mode: the zone's scenery hidden, put back with the rest of the world. Framework thread only.</summary>
+    public WorldVoid WorldVoid { get; } = null!;
+
     /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>
     public WeatherCatalog WeatherSheet { get; } = null!;
 
@@ -498,6 +506,8 @@ internal sealed class PoseSession : IDisposable
             WeatherSheet.Tick();
             // In and out of GPose: a festival set waits here for the layout, the put back after GPose's end too.
             WorldBaseline.FestivalQueue.Step();
+            // In GPose while on: scenery the game switched on again or streamed in is hidden again every half second.
+            WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             Models.Tick();
         }
         catch (Exception error)
@@ -615,13 +625,17 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>
     /// The world's exit path: the world hooks let go, then the parts a world feature changed put back as the restore table says for
-    /// <paramref name="exit"/> (<see cref="WorldBaseline.Restore"/>). The Bridge's restore_check runs it too. Framework thread.
+    /// <paramref name="exit"/> (<see cref="WorldBaseline.Restore"/>), then the void's scenery shown again or, on a zone change and logout,
+    /// forgotten (<see cref="WorldVoid.Exit"/>). The Bridge's restore_check runs it too. Framework thread.
     /// </summary>
     public WorldRestore RestoreWorld(WorldExit exit, string reason)
     {
         var result = WorldBaseline.Restore(exit, reason);
         if (result != default)
             log.Information($"The world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}: {reason}.");
+        // Null when the constructor failed before it.
+        if (WorldVoid?.Exit(exit, reason) is { } done && done != default)
+            log.Information($"The void: showed {done.Shown} instances, raised {done.Raised} plates, forgot {done.Dropped} unwritten: {reason}.");
         return result;
     }
 

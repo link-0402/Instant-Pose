@@ -17,6 +17,7 @@ namespace InstantPose.Testing;
 /// (<see cref="EnvironmentRecords"/>) through the same classes as the World editor's Copy and Paste environment. preset_list (read only),
 /// preset_save, preset_apply, preset_rename and preset_delete work on the environment presets (<see cref="EnvironmentPresetStore"/>) through
 /// <see cref="EnvironmentPresetActions"/> as the World editor does; changes go only to the store's unsaved copy, which release_settings drops.
+/// void_get (read only), void_on and void_off read and switch the void (<see cref="WorldVoid"/>) as the World editor's checkbox does.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -60,8 +61,35 @@ internal sealed partial class BridgeTools
                 return OnFramework(() =>
                 {
                     var result = session.WorldLocks.ReleaseAll("instantpose_world release_all");
-                    return WorldReply(arguments, scans, $"Released all world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}.", false);
+                    var shown = session.WorldVoid.Restore("instantpose_world release_all");
+                    return WorldReply(arguments, scans, $"Released all world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}; "
+                        + $"the void showed {shown.Shown} instances and raised {shown.Raised} plates.", false);
                 });
+            case "void_get":
+            case "void_on":
+            case "void_off":
+            {
+                // The four scans run (or are waited for) here the first time, off the framework thread.
+                var voidScans = session.VoidGame.Scans;
+                return OnFramework(() =>
+                {
+                    var scenery = session.WorldVoid;
+                    string message;
+                    if (action == "void_on")
+                    {
+                        Refuse(scenery.Enable());
+                        message = "The zone is hidden.";
+                    }
+                    else if (action == "void_off")
+                    {
+                        var done = scenery.Restore("instantpose_world void_off");
+                        message = done == default ? "The void wasn't on." : $"Showed {done.Shown} instances again, raised {done.Raised} plates, forgot {done.Dropped} unwritten.";
+                    }
+                    else
+                        message = scenery.On ? "The zone is hidden." : "The void is off.";
+                    return (JsonNode)VoidNode(message, voidScans);
+                });
+            }
             case "restore_check":
                 return OnFramework(() =>
                 {
@@ -155,8 +183,44 @@ internal sealed partial class BridgeTools
             }
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record, env_apply, "
-                    + "preset_list, preset_save, preset_apply, preset_rename or preset_delete.");
+                    + "preset_list, preset_save, preset_apply, preset_rename, preset_delete, void_get, void_on or void_off.");
         }
+    }
+
+    /// <summary>
+    /// The void: on, gposing, territory now and the on's, hidden (instances switched off and kept, per kind), sunk (plates, per kind),
+    /// plateProblem, platesReady, the terrain virtual table learned (and offline), and the four scans with their matches, targets and the offline
+    /// offsets expected. Framework thread.
+    /// </summary>
+    private JsonObject VoidNode(string message, IReadOnlyList<WorldScan> scans)
+    {
+        var scenery = session.WorldVoid;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["on"] = scenery.On,
+            ["gposing"] = session.GPose.IsGPosing,
+            ["territory"] = session.WorldState.Territory,
+            ["voidTerritory"] = scenery.On ? scenery.Territory : null,
+            ["hidden"] = new JsonObject { ["bgPart"] = scenery.Hidden(VoidKind.BgPart), ["vfx"] = scenery.Hidden(VoidKind.Vfx) },
+            ["sunk"] = new JsonObject { ["terrain"] = scenery.Sunk(VoidPlateKind.Terrain), ["water"] = scenery.Sunk(VoidPlateKind.Water) },
+            ["plateProblem"] = scenery.PlateProblem,
+            ["platesReady"] = session.VoidGame.PlatesReady,
+            ["terrainTable"] = session.VoidGame.TerrainTable is var table and not 0 ? Hex(table - session.VoidGame.ModuleBase) : null,
+            ["offlineTerrainTable"] = Hex((nint)VoidGame.OfflineTerrainTable),
+            ["scans"] = new JsonArray([.. scans.Select(scan => (JsonNode)new JsonObject
+            {
+                ["name"] = scan.Name,
+                ["source"] = scan.Source,
+                ["signature"] = scan.Scan.Signature,
+                ["matches"] = scan.Scan.Matches,
+                ["targets"] = new JsonArray([.. scan.Scan.Targets.Select(target => (JsonNode?)Hex(target))]),
+                ["offset"] = scan.Scan.Offset is { } offset ? Hex(offset) : null,
+                ["expected"] = new JsonArray([.. scan.Expected.Select(target => (JsonNode?)Hex(target))]),
+                ["asExpected"] = scan.Scan.Problem == null && scan.Scan.Targets.Order().SequenceEqual(scan.Expected.Order()),
+                ["problem"] = scan.Scan.Problem,
+            })]),
+        };
     }
 
     /// <summary>The environment presets: the file, the test's unsaved copy or not, the file's problem, and the built-in and user lists with each record. Framework thread.</summary>
