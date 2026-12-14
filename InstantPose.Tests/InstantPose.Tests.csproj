@@ -60,6 +60,8 @@
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\WorldVoid.cs" Link="Plugin\WorldVoid.cs" />
     <Compile Include="..\InstantPose\Game\StudioSets.cs" Link="Plugin\StudioSets.cs" />
+    <Compile Include="..\InstantPose\Game\StageCatalog.cs" Link="Plugin\StageCatalog.cs" />
+    <Compile Include="..\InstantPose\Game\WorldStage.cs" Link="Plugin\WorldStage.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentRecord.cs" Link="Plugin\EnvironmentRecord.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentPresets.cs" Link="Plugin\EnvironmentPresets.cs" />
     <Compile Include="..\InstantPose\Game\WorldFestivalEdits.cs" Link="Plugin\WorldFestivalEdits.cs" />
@@ -213,6 +215,7 @@
     <EmbeddedResource Include="..\InstantPose\Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\LightSetups.json" LogicalName="InstantPose.Data.LightSetups.json" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\Stages\*.json" LogicalName="InstantPose.Data.Stages.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

@@ -23,6 +23,8 @@ internal static class VoidScenarios
         Scenarios.Run(LateGPoseEnd);
         Scenarios.Run(ScansStillRunning);
         Scenarios.Run(RefusedOutsideGPose);
+        Scenarios.Run(ExcludedPassedBy);
+        Scenarios.Run(LeavingRunsFirst);
     }
 
     private const uint Empyreum = 979, Gridania = 132;
@@ -116,6 +118,79 @@ internal static class VoidScenarios
         g.Game.Odd.Clear();
         g.Void.Tick(WorldVoid.SweepSeconds);
         Assertions.Check(g.Void.Sunk(VoidPlateKind.Water) == 1, "sweep: the plate is sunk once its bounds read");
+    }
+
+    static void ExcludedPassedBy()
+    {
+        // Another feature's instances (the stage's) are never switched off or kept, on, in the sweep or in the off.
+        var f = new Fixture();
+        var owned = new HashSet<nint> { Ruin };
+        f.Void.Excluded = () => owned;
+        f.Void.Enable();
+        Assertions.Check(f.Active(Ruin) && f.Void.Found(Ruin) == null && !f.Game.Log.Contains($"set 0x{Ruin:X} False"),
+            $"on: an excluded instance isn't switched off or kept ({f.Writes})");
+        Assertions.Check(!f.Active(House) && !f.Active(Puddle) && f.Void.ExcludedCount == 1, "on: the rest hidden, the excluded count reported");
+
+        // Switched off before it was owned: forgotten unwritten, the owner decides its state.
+        owned.Add(House);
+        f.Game.Log.Clear();
+        f.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(!f.Active(House) && f.Void.Found(House) == null && !f.Game.Log.Contains($"set 0x{House:X} True"),
+            $"sweep: an instance hidden before it was owned is forgotten unwritten ({f.Writes})");
+
+        // Owned but at an address once kept for another instance (another key): not written, only forgotten.
+        var g = new Fixture();
+        var gOwned = new HashSet<nint>();
+        g.Void.Excluded = () => gOwned;
+        g.Void.Enable();
+        g.Game.Put(House, VoidKind.BgPart, false, key: 0xBEEF);
+        gOwned.Add(House);
+        g.Game.Log.Clear();
+        g.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(!g.Active(House) && g.Void.Found(House) == null && g.Game.Log.Count == 0, $"sweep: a reused address owned now is forgotten unwritten ({g.Writes})");
+
+        // The owner switched its own instance off (its timeline): the off leaves it.
+        f.Game.Put(Ruin, VoidKind.BgPart, false);
+        f.Game.Log.Clear();
+        f.Void.Restore("test");
+        Assertions.Check(!f.Active(Ruin) && !f.Game.Log.Contains($"set 0x{Ruin:X} True"), $"off: an excluded instance isn't written ({f.Writes})");
+        Assertions.Check(f.Active(Puddle), "off: the zone's hidden instances shown again");
+    }
+
+    static void LeavingRunsFirst()
+    {
+        // Every off while on runs Leaving first, before anything is written back: true when it is forgotten unwritten.
+        var f = new Fixture();
+        var calls = new List<string>();
+        f.Void.Leaving = (dropped, reason) => calls.Add($"{dropped} {reason} {f.Void.On} {f.Active(House)}");
+        f.Void.Restore("while off");
+        Assertions.Check(calls.Count == 0, "an off while off doesn't run Leaving");
+        f.Void.Enable();
+        f.Void.Restore("checkbox");
+        Assertions.Check(calls.Count == 1 && calls[0] == "False checkbox True False", $"off: Leaving runs first, while on and still hidden ({string.Join("; ", calls)})");
+        f.Void.Enable();
+        f.Void.Exit(WorldExit.ZoneChanged, "zone");
+        Assertions.Check(calls.Count == 2 && calls[1].StartsWith("True zone True", StringComparison.Ordinal), "zone change: Leaving runs, dropped");
+        f.Game.Put(House, VoidKind.BgPart, true);
+        f.Void.Enable();
+        f.Void.Exit(WorldExit.Logout, "logout");
+        Assertions.Check(calls.Count == 3 && calls[2].StartsWith("True logout", StringComparison.Ordinal), "logout: Leaving runs, dropped");
+        f.Void.Enable();
+        f.Game.Territory = Gridania;
+        f.Void.Restore("elsewhere");
+        Assertions.Check(calls.Count == 4 && calls[3].StartsWith("True elsewhere", StringComparison.Ordinal), "an off in another zone: Leaving runs, dropped");
+        f.Game.Territory = Empyreum;
+        f.Void.Enable();
+        f.GPosing = false;
+        f.Void.Tick(0.01);
+        Assertions.Check(calls.Count == 5 && calls[4].StartsWith("False GPose ended", StringComparison.Ordinal), "the late GPose end: Leaving runs");
+
+        // A Leaving that throws is warned about; the off still runs.
+        var g = new Fixture();
+        g.Void.Leaving = (_, _) => throw new InvalidOperationException("boom");
+        g.Void.Enable();
+        g.Void.Restore("throws");
+        Assertions.Check(!g.Void.On && g.Active(House) && g.Warnings.Any(warning => warning.Contains("boom", StringComparison.Ordinal)), "a failing Leaving: warned, the zone still shown");
     }
 
     static void SweepHidesNewAndStreamedIn()

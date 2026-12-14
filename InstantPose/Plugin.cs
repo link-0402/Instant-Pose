@@ -283,6 +283,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             otherPlugins = new OtherPlugins(pluginInterface, session, configuration, settings.Save, GameVersion, log);
             posingWindow.OtherPlugins = otherPlugins;
             editor = new PoseEditor(session, configuration, settings.Save);
+            // The stage goes to the selected actor: the picks first, then the posed actor.
+            session.PosedActor = () => editor.ActorIndex;
             import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;
             // After the session's own handler: an actor that went leaves no index-keyed state behind for the next one at its index.

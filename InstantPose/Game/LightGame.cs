@@ -519,7 +519,7 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
     }
 
     /// <summary>The first word at the address, or 0 when it can't be read: an address that no longer maps reads as nothing rather than crashing the game.</summary>
-    private static nint FirstWord(nint address)
+    internal static nint FirstWord(nint address)
     {
         nint word = 0;
         return ReadProcessMemory(GetCurrentProcess(), address, &word, (nuint)sizeof(nint), out var read) && read == (nuint)sizeof(nint) ? word : 0;

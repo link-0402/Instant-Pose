@@ -18,6 +18,8 @@ namespace InstantPose.Testing;
 /// preset_save, preset_apply, preset_rename and preset_delete work on the environment presets (<see cref="EnvironmentPresetStore"/>) through
 /// <see cref="EnvironmentPresetActions"/> as the World editor does; changes go only to the store's unsaved copy, which release_settings drops.
 /// void_get (read only), void_on and void_off read and switch the void (<see cref="WorldVoid"/>) as the World editor's checkbox does.
+/// stage_get (read only), stage_on, stage_off, stage_floor and stage_move read, show, remove, switch the floor of and move the stage
+/// (<see cref="WorldStage"/>) as the World editor's Stage section does.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -88,6 +90,49 @@ internal sealed partial class BridgeTools
                     else
                         message = scenery.On ? "The zone is hidden." : "The void is off.";
                     return (JsonNode)VoidNode(message, voidScans);
+                });
+            }
+            case "stage_get":
+            case "stage_on":
+            case "stage_off":
+            case "stage_floor":
+            case "stage_move":
+            {
+                // The six scans run (or are waited for) here the first time, off the framework thread.
+                var stageScans = session.StageGame.Scans;
+                var stageId = String(arguments, "stage");
+                bool? ice = arguments["ice"] is JsonValue iceValue && iceValue.TryGetValue<bool>(out var iceFlag) ? iceFlag : null;
+                if (action == "stage_floor" && ice == null)
+                    throw new ArgumentException("stage_floor: give ice, true for the ice floor or false for the dark floor.");
+                return OnFramework(() =>
+                {
+                    var stage = session.Stage;
+                    string message;
+                    switch (action)
+                    {
+                        case "stage_on":
+                            Refuse(stage.Show(stageId ?? stage.Selected));
+                            message = $"Showing {stage.Scene?.Name} at offset {stage.Offset}.";
+                            break;
+                        case "stage_off":
+                            var was = stage.On;
+                            stage.Hide();
+                            message = was ? "Removed the stage." : "No stage was shown.";
+                            break;
+                        case "stage_floor":
+                            Refuse(stage.SetIceFloor(ice!.Value));
+                            message = stage.On ? $"The {(ice.Value ? "ice" : "dark")} floor {(stage.FloorPending ? "waits for its group to load" : "was played")}."
+                                : $"The {(ice.Value ? "ice" : "dark")} floor is picked for the next show.";
+                            break;
+                        case "stage_move":
+                            Refuse(stage.On ? stage.Move() : "No stage is shown.");
+                            message = $"Moved the stage to offset {stage.Offset}.";
+                            break;
+                        default:
+                            message = stage.On ? $"{stage.Scene!.Name} is shown." : "No stage is shown.";
+                            break;
+                    }
+                    return (JsonNode)StageNode(message, stageScans);
                 });
             }
             case "restore_check":
@@ -183,8 +228,88 @@ internal sealed partial class BridgeTools
             }
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record, env_apply, "
-                    + "preset_list, preset_save, preset_apply, preset_rename, preset_delete, void_get, void_on or void_off.");
+                    + "preset_list, preset_save, preset_apply, preset_rename, preset_delete, void_get, void_on, void_off, stage_get, stage_on, stage_off, "
+                    + "stage_floor or stage_move.");
         }
+    }
+
+    /// <summary>
+    /// The stage: on, the scene, the picker's id and the stages offered, the offset, the floor (ice, pending, the slot played and what the game
+    /// returned), the duty lights and their ids, the problem; each group (address, alive, loaded, its instances), model (address, alive, load
+    /// state, placed) and VFX (address, alive); the instances owned and how many the void passes by; ready, the game's problem and the six scans.
+    /// Framework thread.
+    /// </summary>
+    private JsonObject StageNode(string message, IReadOnlyList<WorldScan> scans)
+    {
+        var stage = session.Stage;
+        var game = session.StageGame;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["on"] = stage.On,
+            ["gposing"] = session.GPose.IsGPosing,
+            ["scene"] = stage.Scene?.Id,
+            ["selected"] = stage.Selected,
+            ["stages"] = new JsonArray([.. stage.Catalog.Scenes.Select(scene => (JsonNode)new JsonObject { ["id"] = scene.Id, ["name"] = scene.Name, ["territory"] = scene.Territory })]),
+            ["catalogProblem"] = stage.Catalog.Problem,
+            ["offset"] = stage.On ? new JsonArray(stage.Offset.X, stage.Offset.Y, stage.Offset.Z) : null,
+            ["target"] = session.StageTarget() is { } spot ? new JsonArray(spot.X, spot.Y, spot.Z) : null,
+            ["stageTerritory"] = stage.On ? stage.Territory : null,
+            ["heldTime"] = session.WorldLocks.HeldTime,
+            ["iceFloor"] = stage.IceFloor,
+            ["floorPending"] = stage.FloorPending,
+            ["floorPlayed"] = stage.FloorPlayed is { } played ? new JsonObject { ["slot"] = played.Slot, ["returned"] = played.Returned } : null,
+            ["dutyLights"] = stage.DutyLights,
+            ["lightIds"] = new JsonArray([.. stage.LightIds.Select(id => (JsonNode)id)]),
+            ["problem"] = stage.Problem,
+            ["groups"] = new JsonArray([.. stage.Groups.Select(group =>
+            {
+                var alive = group.Address != 0 && game.GroupAlive(group.Address);
+                var instances = new HashSet<nint>();
+                if (alive)
+                    game.AddInstances(group.Address, instances);
+                return (JsonNode)new JsonObject
+                {
+                    ["key"] = group.Key,
+                    ["address"] = Hex(group.Address),
+                    ["listed"] = group.Address != 0 && game.GroupListed(group.Address),
+                    ["alive"] = alive,
+                    ["loaded"] = alive && game.GroupLoaded(group.Address),
+                    ["instances"] = instances.Count,
+                };
+            })]),
+            ["models"] = new JsonArray([.. stage.Models.Select(model => (JsonNode)new JsonObject
+            {
+                ["key"] = model.Key,
+                ["address"] = Hex(model.Address),
+                ["alive"] = model.Address != 0 && game.ModelAlive(model.Address),
+                ["loadState"] = model.Address != 0 ? game.ModelLoadState(model.Address) : null,
+                ["placed"] = model.Placed,
+            })]),
+            ["vfx"] = new JsonArray([.. stage.Vfx.Select(vfx => (JsonNode)new JsonObject
+            {
+                ["key"] = vfx.Key,
+                ["address"] = Hex(vfx.Address),
+                ["alive"] = vfx.Address != 0 && game.VfxAlive(vfx.Address),
+            })]),
+            ["owned"] = stage.Owned.Count,
+            ["voidOn"] = session.WorldVoid.On,
+            ["voidExcluded"] = session.WorldVoid.ExcludedCount,
+            ["ready"] = game.Ready,
+            ["gameProblem"] = game.Problem,
+            ["scans"] = new JsonArray([.. scans.Select(scan => (JsonNode)new JsonObject
+            {
+                ["name"] = scan.Name,
+                ["source"] = scan.Source,
+                ["signature"] = scan.Scan.Signature,
+                ["matches"] = scan.Scan.Matches,
+                ["targets"] = new JsonArray([.. scan.Scan.Targets.Select(target => (JsonNode?)Hex(target))]),
+                ["offset"] = scan.Scan.Offset is { } offset ? Hex(offset) : null,
+                ["expected"] = new JsonArray([.. scan.Expected.Select(target => (JsonNode?)Hex(target))]),
+                ["asExpected"] = scan.Scan.Problem == null && scan.Scan.Targets.Order().SequenceEqual(scan.Expected.Order()),
+                ["problem"] = scan.Scan.Problem,
+            })]),
+        };
     }
 
     /// <summary>

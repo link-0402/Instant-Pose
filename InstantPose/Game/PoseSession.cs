@@ -133,6 +133,10 @@ internal sealed class PoseSession : IDisposable
             WorldVoid = new WorldVoid(VoidGame, () => GPose.IsGPosing, message => log.Warning(message));
             WeatherSheet = new WeatherCatalog(data, log);
             WorldLocks = new WorldLocks(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing, id => WeatherSheet.Find(id) != null);
+            // The stage sits on the void: it registers what the void passes by and what goes before the void's off.
+            StageGame = new StageGame(hooks, objects);
+            Stage = new WorldStage(StageGame, LoadStages(log), WorldVoid, new StageLightList(Lights), new StageTimeLocks(WorldLocks),
+                () => WorldState.Territory, () => GPose.IsGPosing, StageTarget, message => log.Warning(message));
             WorldSections = new WorldSectionEdits(WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing);
             // The SSAO function is found by the hooks' scan, after the state the baseline reads was made.
             WorldState.SsaoFunction = WorldHooks.SsaoAddress;
@@ -383,6 +387,19 @@ internal sealed class PoseSession : IDisposable
     /// <summary>Void mode: the zone's scenery hidden, put back with the rest of the world. Framework thread only.</summary>
     public WorldVoid WorldVoid { get; } = null!;
 
+    /// <summary>The shared group, model and VFX calls behind the stage, and its signature scans for the report. Framework thread only.</summary>
+    public StageGame StageGame { get; } = null!;
+
+    /// <summary>A duty scene rebuilt around the selected actor on top of the void, removed with it. Framework thread only.</summary>
+    public WorldStage Stage { get; } = null!;
+
+    /// <summary>The posing window's posed actor's object index (-1 for none), set by the plugin once the editor exists; the stage's placement asks it.</summary>
+    public Func<int>? PosedActor { get; set; }
+
+    /// <summary>Where the stage goes: the first picked actor, else the posed one, else the GPose target, else your GPose actor (<see cref="StagePlacement.Target"/>).</summary>
+    public Vector3? StageTarget() => StagePlacement.Target([.. Picks.Picked.Select(picked => (int)picked.ObjectIndex)], PosedActor?.Invoke() ?? -1,
+        StageGame.GPoseTargetIndex, GPoseIndices.First, StageGame.Position);
+
     /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>
     public WeatherCatalog WeatherSheet { get; } = null!;
 
@@ -524,6 +541,8 @@ internal sealed class PoseSession : IDisposable
             WeatherSheet.Tick();
             // In and out of GPose: a festival set waits here for the layout, the put back after GPose's end too.
             WorldBaseline.FestivalQueue.Step();
+            // Before the void's sweep: the stage's loaded pieces placed and its instances walked, so the sweep passes them by.
+            Stage.Tick(framework.UpdateDelta.TotalSeconds);
             // In GPose while on: scenery the game switched on again or streamed in is hidden again every half second.
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             Models.Tick();
@@ -570,6 +589,22 @@ internal sealed class PoseSession : IDisposable
         DropAll();
         Writer.SetProbe(null);
         Physics.Disable("GPose ended");
+    }
+
+    private static StageCatalog LoadStages(IPluginLog log)
+    {
+        try
+        {
+            var catalog = StageCatalog.Load();
+            if (catalog.Problem != null)
+                log.Warning(catalog.Problem);
+            return catalog;
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "The stages couldn't be read: no stage is offered.");
+            return new StageCatalog([]);
+        }
     }
 
     private static FestivalCatalog LoadFestivals(IPluginLog log)
@@ -648,14 +683,23 @@ internal sealed class PoseSession : IDisposable
     /// <summary>
     /// The world's exit path: the world hooks let go, then the parts a world feature changed put back as the restore table says for
     /// <paramref name="exit"/> (<see cref="WorldBaseline.Restore"/>), then the void's scenery shown again or, on a zone change and logout,
-    /// forgotten (<see cref="WorldVoid.Exit"/>). The Bridge's restore_check runs it too. Framework thread.
+    /// forgotten (<see cref="WorldVoid.Exit"/>), the stage removed before it (<see cref="WorldStage.Exit"/>). The Bridge's restore_check runs
+    /// it too. Framework thread.
     /// </summary>
     public WorldRestore RestoreWorld(WorldExit exit, string reason)
     {
         var result = WorldBaseline.Restore(exit, reason);
         if (result != default)
             log.Information($"The world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}: {reason}.");
-        // Null when the constructor failed before it.
+        // Null when the constructor failed before them. The stage goes before the void shows the zone again.
+        try
+        {
+            Stage?.Exit(exit, reason);
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"The stage's exit failed: {reason}.");
+        }
         if (WorldVoid?.Exit(exit, reason) is { } done && done != default)
             log.Information($"The void: showed {done.Shown} instances, raised {done.Raised} plates, forgot {done.Dropped} unwritten: {reason}.");
         return result;

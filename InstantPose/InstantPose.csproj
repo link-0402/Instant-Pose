@@ -43,6 +43,8 @@
         <EmbeddedResource Include="Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
         <EmbeddedResource Include="Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
         <EmbeddedResource Include="Resources\Data\LightSetups.json" LogicalName="InstantPose.Data.LightSetups.json" />
+        <!-- The stages, one duty scene per file (Game/StageCatalog.cs). -->
+        <EmbeddedResource Include="Resources\Data\Stages\*.json" LogicalName="InstantPose.Data.Stages.%(Filename)%(Extension)" />
     </ItemGroup>
     <ItemGroup>
         <!-- The ReShade add-on and its shader (ReShadeAddon/, built by scripts/build-reshade-addon.ps1 -Ship), copied into the game by the setup. -->

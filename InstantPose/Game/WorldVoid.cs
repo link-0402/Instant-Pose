@@ -74,12 +74,28 @@ internal interface IVoidGame
 /// <item>Off (the checkbox, Reset all, GPose end, the unload): the maps read again, and only instances still there whose <c>IsActive</c> now
 /// differs from the one kept are written back; then each plate sunk that is still there gets its own bounds again.</item>
 /// <item>A zone change and logout forget it all unwritten (the layout is gone), and so does an off in another zone than the on's.</item>
+/// <item>The instances another feature owns (<see cref="Excluded"/>, the stage's spawned groups' children, which land in the global layout)
+/// are never switched off or kept: the sweep and the off pass them by, and one the sweep had switched off before it was owned is forgotten
+/// unwritten. Before any off, written or forgotten, <see cref="Leaving"/> runs first, so the stage goes before the
+/// zone comes back.</item>
 /// </list>
 /// Not a <see cref="WorldParts"/> part: it holds per-instance state over its own game seam, not values the baseline reads. No game access: the
 /// offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class WorldVoid(IVoidGame game, Func<bool> gposing, Action<string>? warn = null)
 {
+    /// <summary>The instance addresses another feature owns, asked at each sweep and off; null for none.</summary>
+    public Func<IReadOnlySet<nint>>? Excluded { get; set; }
+
+    /// <summary>
+    /// Runs at the start of every off while on, before anything is written: true when the void is forgotten unwritten (a zone change, logout, an
+    /// off in another zone), with the reason.
+    /// </summary>
+    public Action<bool, string>? Leaving { get; set; }
+
+    /// <summary>How many instance addresses <see cref="Excluded"/> holds now.</summary>
+    public int ExcludedCount => Excluded?.Invoke().Count ?? 0;
+
     /// <summary>How often, while on, newly active and streamed-in scenery is hidden.</summary>
     public const double SweepSeconds = 0.5;
 
@@ -145,7 +161,7 @@ internal sealed class WorldVoid(IVoidGame game, Func<bool> gposing, Action<strin
         // The zone change's event normally drops it first; another zone's layout is never written.
         if (game.Territory != Territory)
         {
-            Drop();
+            Drop("the zone changed");
             return;
         }
         Sweep();
@@ -159,9 +175,16 @@ internal sealed class WorldVoid(IVoidGame game, Func<bool> gposing, Action<strin
     {
         var instances = game.ReadInstances();
         var listed = new HashSet<nint>(instances.Count);
+        var owned = Excluded?.Invoke();
         foreach (var instance in instances)
         {
             listed.Add(instance.Address);
+            // Another feature's: never switched off or kept. Kept here before it was owned, it is forgotten unwritten (the owner decides its state).
+            if (owned != null && owned.Contains(instance.Address))
+            {
+                found.Remove(instance.Address);
+                continue;
+            }
             // An address handed out again to another instance (another kind or key) is that instance: what was kept for the old one goes.
             var known = found.TryGetValue(instance.Address, out var entry) && Same(entry, instance);
             if (!known)
@@ -190,17 +213,20 @@ internal sealed class WorldVoid(IVoidGame game, Func<bool> gposing, Action<strin
         if (game.Territory != Territory)
         {
             warn?.Invoke($"The zone changed ({reason}): the hidden scenery was left to the zone.");
-            return Drop();
+            return Drop(reason);
         }
+        Leave(false, reason);
         var kept = new Dictionary<nint, (VoidKind Kind, ulong Key, bool Active)>(found);
         var plates = sunk.Values.ToList();
+        var owned = Excluded?.Invoke();
         Forget();
         var shown = 0;
         var raised = 0;
         try
         {
             foreach (var instance in game.ReadInstances())
-                if (kept.TryGetValue(instance.Address, out var entry) && Same(entry, instance) && entry.Active != instance.Active)
+                if (kept.TryGetValue(instance.Address, out var entry) && Same(entry, instance) && entry.Active != instance.Active
+                    && (owned == null || !owned.Contains(instance.Address)))
                 {
                     game.SetActive(instance.Address, entry.Active);
                     shown++;
@@ -230,14 +256,29 @@ internal sealed class WorldVoid(IVoidGame game, Func<bool> gposing, Action<strin
     private static bool Same((VoidKind Kind, ulong Key, bool Active) entry, VoidInstance instance) => entry.Kind == instance.Kind && entry.Key == instance.Key;
 
     /// <summary>The world's exit: shown again on GPose end and unload, forgotten unwritten on a zone change and logout.</summary>
-    public VoidExit Exit(WorldExit exit, string reason) => exit is WorldExit.ZoneChanged or WorldExit.Logout ? Drop() : Restore(reason);
+    public VoidExit Exit(WorldExit exit, string reason) => exit is WorldExit.ZoneChanged or WorldExit.Logout ? Drop(reason) : Restore(reason);
 
     /// <summary>Forgets everything kept, writing nothing; the count of entries forgotten.</summary>
-    private VoidExit Drop()
+    private VoidExit Drop(string reason)
     {
+        if (On)
+            Leave(true, reason);
         var dropped = found.Count + sunk.Count;
         Forget();
         return new VoidExit(0, 0, dropped);
+    }
+
+    /// <summary><see cref="Leaving"/>; a failure is warned about and the off still runs.</summary>
+    private void Leave(bool dropped, string reason)
+    {
+        try
+        {
+            Leaving?.Invoke(dropped, reason);
+        }
+        catch (Exception e)
+        {
+            warn?.Invoke($"What goes before the void's off failed ({reason}): {e.GetType().Name}: {e.Message}");
+        }
     }
 
     private void Forget()

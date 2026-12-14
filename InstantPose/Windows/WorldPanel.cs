@@ -16,8 +16,8 @@ namespace InstantPose.Windows;
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
 /// weathers with their icons, and Brio's id field (only the zone's are taken); a pick locks the weather. The values are the game's, read every
 /// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, only inside a housing interior, the
-/// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the void (<see cref="WorldVoid"/>), the studio sets
-/// (<see cref="StudioSets"/>), then the festivals folded
+/// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the void (<see cref="WorldVoid"/>) and the stage on it
+/// (<see cref="WorldStage"/>), the studio sets (<see cref="StudioSets"/>), then the festivals folded
 /// (<see cref="WorldFestivalEdits"/>), Brio's festival widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment
 /// sections folded (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with
 /// its Override toggle (the editing is off until it is on, on takes the section's values as they are, off restores the game's), and its fields
@@ -34,6 +34,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
 
     private readonly EnvTexturePicker picker = new(textures, data, closeOnEscape);
     private string? problem;
+    // Why the stage's last show, switch or move was refused.
+    private string? stageProblem;
     // The id field's value while typed; set on Enter.
     private int weatherId;
     private bool weatherIdTyping;
@@ -73,6 +75,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawWater(session, session.WorldWaterHousing);
         DrawHouse(session, session.WorldWaterHousing);
         DrawVoid(session.WorldVoid);
+        DrawStage(session.Stage);
         DrawStudio(session.StudioSets);
         DrawFestivals(session.Festivals);
         DrawSections(session);
@@ -435,6 +438,57 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             if (ImGui.Selectable($"{StudioMath.Label(option)}##world-studio-{group.Name}-{option}", option == chosen))
                 problem = studio.SetChoice(group.Name, option);
         ImGui.EndCombo();
+    }
+
+    /// <summary>
+    /// The stage (<see cref="WorldStage"/>): a duty scene rebuilt around the selected actor on top of the void, its floor and lights switched,
+    /// and moved onto the selected actor again. The first draw starts its scans on a worker thread; a show refused (or a piece that didn't load) shows here.
+    /// </summary>
+    private void DrawStage(WorldStage stage)
+    {
+        stage.Prepare();
+        var on = stage.On;
+        Ui.SectionHeader("Stage", on ? "Shown" : "Off");
+        if (stage.Catalog.Scenes.Count == 0)
+        {
+            Ui.Hint("No stages could be read.");
+            return;
+        }
+        var selected = stage.Catalog.Find(stage.Selected) ?? stage.Catalog.Scenes[0];
+        Ui.Label("Scene");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##world-stage-scene", selected.Name))
+        {
+            closeOnEscape();
+            foreach (var scene in stage.Catalog.Scenes)
+                if (ImGui.Selectable($"{scene.Name}##world-stage-{scene.Id}", scene.Id == selected.Id) && scene.Id != selected.Id)
+                {
+                    stage.Selected = scene.Id;
+                    stageProblem = on ? stage.Show(scene.Id) : null;
+                }
+            ImGui.EndCombo();
+        }
+        if (Ui.Checkbox("Show the stage##world-stage", ref on))
+            if (on)
+                stageProblem = stage.Show(stage.Selected);
+            else
+            {
+                stage.Hide();
+                stageProblem = null;
+            }
+        Ui.Tooltip("Build the scene around the selected actor. This also hides the zone.");
+        var ice = stage.IceFloor;
+        if (Ui.Checkbox("Ice floor##world-stage-floor", ref ice))
+            stageProblem = stage.SetIceFloor(ice);
+        Ui.Tooltip("The duty's ice floor. Untick for the dark floor.");
+        var lit = stage.DutyLights;
+        if (Ui.Checkbox("Duty lights##world-stage-lights", ref lit))
+            stageProblem = stage.SetDutyLights(lit);
+        Ui.Tooltip("Add the duty's two lights. You can edit them in Lights.");
+        if (Ui.IconTextButton(FontAwesomeIcon.Crosshairs, "Move to the selected actor", "Rebuild the stage around the selected actor.", enabled: on))
+            stageProblem = stage.Move();
+        if ((stageProblem ?? stage.Problem) is { } trouble)
+            Ui.Banner("world-stage-problem", Severity.Warning, trouble);
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)

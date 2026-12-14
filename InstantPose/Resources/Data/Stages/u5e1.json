@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "u5e1",
+  "name": "Beyond the Stars",
+  "territory": 1013,
+  "notes": [
+    "The solo duty Endwalker, bg/ex4/04_uvs_u5/evt/u5e1. Generated 2026-12-14 from the Lumina manifest of the stage spikes (u5e1.json), world space; only the pieces Bridge spike 2 showed.",
+    "start: the duty's player start (the PC PopRange, 100, 0, 108). The stage is placed by moving this point onto the GPose target: translation only.",
+    "groups: the battle layer's top-level shared groups battle_floor lsa02, lsa03, sta00 and battle_gim gmc01. lsa02 is lowered 0.02 m from y 0, against z-fighting with gmc01's ice01 (the black floor flicker, to be confirmed in game).",
+    "models: battle_floor's top-level BG part a2_flor1.",
+    "vfx: one of the two identical VFX_001 starfields b2461ginga_f1, with the layout's fade (near end, near start, far start, far end at +0x280, +0x284, +0x288, +0x290).",
+    "floor: gmc01's timeline slots, 0 floor_on (the ice floor) and 2 floor_off (the dark floor); allowed lists the only slots that may play (1 floor_on_a and 3 floor_off_a fire the battle burst).",
+    "lights: battle_light's two spots as render values (colour (byte/255 x intensity)^2), the overhead one linear, the side one quadratic.",
+    "Left out: the arena frame line sgvf_u5f1_b2460 (a combat-arena edge marker) and every battle gimmick; the exit marker sgvf_w_evt_0150 (viaEObj 2012385) with its target markers; the dummy terrain plates (bgplate/terrain.tera, at -64..64, not under the arena); the event_floor and event_light layers, which repeat the battle ones (event_floor's flor1 group included); the second starfield; env_location's point light. b2343ice01_c1 is a child of gmc01, so it comes with that group and isn't spawned on its own."
+  ],
+  "start": [100, 0, 108],
+  "minute": 0,
+  "groups": [
+    { "key": "lsa02", "path": "bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_lsa02.sgb", "position": [100, -0.02, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+    { "key": "lsa03", "path": "bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a2_lsa03.sgb", "position": [100, 0, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+    { "key": "sta00", "path": "bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a3_sta00.sgb", "position": [100, 0, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+    { "key": "gmc01", "path": "bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a0_gmc01.sgb", "position": [100, -2, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] }
+  ],
+  "models": [
+    { "key": "flor1", "path": "bg/ex4/04_uvs_u5/evt/u5e1/bgparts/u5e1_a2_flor1.mdl", "position": [100, 0.19, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] }
+  ],
+  "vfx": [
+    { "key": "ginga", "path": "bg/ex4/04_uvs_u5/common/vfx/eff/b2461ginga_f1.avfx", "position": [100, 0, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "fade": [0, 0, 550, 600] }
+  ],
+  "floor": { "group": "gmc01", "on": 0, "off": 2, "allowed": [0, 2] },
+  "lights": [
+    {
+      "label": "Stage overhead light",
+      "falloff": "linear",
+      "falloffFactor": 1,
+      "color": [178.3, 175.2, 225.0],
+      "intensity": 1,
+      "spotAngle": 50,
+      "angularFalloff": 20,
+      "specular": true,
+      "range": 250,
+      "position": [100, 191.3802, 59.32044],
+      "rotation": [0.64279, 0, 0, 0.76604]
+    },
+    {
+      "label": "Stage side light",
+      "falloff": "quadratic",
+      "falloffFactor": 3,
+      "color": [6400, 1663, 1957],
+      "intensity": 1,
+      "spotAngle": 40,
+      "angularFalloff": 20,
+      "specular": false,
+      "range": 330,
+      "position": [254.4274, 7.6759, 96.20413],
+      "rotation": [0.73659, 0.014, -0.67335, 0.06198]
+    }
+  ]
+}
