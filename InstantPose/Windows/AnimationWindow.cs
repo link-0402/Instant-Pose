@@ -42,6 +42,9 @@ internal sealed unsafe class AnimationWindow : ToolWindow
     private PoseSession? slappySession;
     private IReadOnlyList<SlappyActor> offered = [];
 
+    /// <summary>Last frame's height of what follows the animation list, which the list leaves room for.</summary>
+    private float belowListHeight;
+
     public AnimationWindow(PosingWindow posing, Configuration config, Action save, IDataManager data, ShortcutKeys keys)
         : base("Animation###instantpose-animation")
     {
@@ -98,8 +101,10 @@ internal sealed unsafe class AnimationWindow : ToolWindow
         DrawTransport(session.Animations, targets);
         ImGui.Spacing();
         DrawPicker(session, targets);
+        var belowList = ImGui.GetCursorPosY();
         ImGui.Spacing();
         DrawSlappy(session, actors);
+        belowListHeight = ImGui.GetCursorPosY() - belowList;
     }
 
     /// <summary>The checklist of tracked actors, each with what it plays and why its last play was refused.</summary>
@@ -214,7 +219,9 @@ internal sealed unsafe class AnimationWindow : ToolWindow
             Ui.Hint(NoTicks);
 
         var shown = Rows(text);
-        using var list = ImRaii.Child("##animation-list", new Vector2(0, ImGui.GetTextLineHeightWithSpacing() * 12), true);
+        // The list takes the height the rest leaves, so hints coming and going resize it instead of overflowing the window into a scrollbar.
+        var height = MathF.Max(ImGui.GetTextLineHeightWithSpacing() * 4, MathF.Floor(ImGui.GetContentRegionAvail().Y - belowListHeight));
+        using var list = ImRaii.Child("##animation-list", new Vector2(0, height), true);
         if (!list.Success)
             return;
         if (shown.Length == 0)
