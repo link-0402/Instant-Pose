@@ -276,9 +276,28 @@ internal static class EnvTextures
         _ => 20,
     };
 
-    /// <summary>The ids from 0 to <see cref="MaxId"/> whose texture exists, in order.</summary>
+    /// <summary>
+    /// Ids whose file exists but holds a placeholder, measured from the game's files 2026-12-14: skies of alternating grey/white stripes (two
+    /// shared files) or one flat near-black colour, clouds of flat grey with a checkerboard or empty alpha, a checkerboard cloud side. The flat
+    /// black, white and grey skies 110, 111 and 114 stay: the studio presets use them. Still taken typed or from the Bridge.
+    /// </summary>
+    private static readonly HashSet<uint> SkyPlaceholders =
+        [81, 116, 204, 210, 234, 253, 267, 278, 302, 343, 380, 382, 383, 387, 400, .. Enumerable.Range(410, 41).Select(id => (uint)id)];
+
+    private static readonly HashSet<uint> CloudPlaceholders = [10, 14, 15, .. Enumerable.Range(17, 14).Select(id => (uint)id)];
+
+    /// <summary>Whether the id's texture is a placeholder the picker leaves out (<see cref="SkyPlaceholders"/>).</summary>
+    public static bool IsPlaceholder(EnvTexture kind, uint id) => kind switch
+    {
+        EnvTexture.Sky => SkyPlaceholders.Contains(id),
+        EnvTexture.Cloud => CloudPlaceholders.Contains(id),
+        EnvTexture.CloudSide => id == 70,
+        _ => false,
+    };
+
+    /// <summary>The ids from 0 to <see cref="MaxId"/> whose texture exists and isn't a placeholder (<see cref="IsPlaceholder"/>), in order.</summary>
     public static uint[] Existing(EnvTexture kind, Func<string, bool> exists) =>
-        [.. Enumerable.Range(0, MaxId(kind) + 1).Select(id => (uint)id).Where(id => exists(Path(kind, id)))];
+        [.. Enumerable.Range(0, MaxId(kind) + 1).Select(id => (uint)id).Where(id => !IsPlaceholder(kind, id) && exists(Path(kind, id)))];
 
     /// <summary>How many of <paramref name="count"/> textures the picker shows on its <paramref name="frame"/>th frame open (0 the first): five more each frame.</summary>
     public static int Revealed(int count, int frame) => Math.Clamp((Math.Max(0, frame) + 1) * PerFrame, 0, Math.Max(0, count));

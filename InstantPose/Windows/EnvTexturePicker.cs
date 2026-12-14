@@ -41,8 +41,10 @@ internal sealed class EnvTexturePicker(ITextureProvider textures, Action closeOn
         }
         Ui.Tooltip($"{EnvTextures.Path(kind, value)}{(enabled ? "\nClick to choose another." : "\nTurn Override on to change it.")}");
         var style = ImGui.GetStyle();
-        ImGui.SetNextWindowSizeConstraints(Vector2.Zero, new Vector2((option.X + style.ItemSpacing.X) * Columns + style.WindowPadding.X * 2 + style.ScrollbarSize,
-            (option.Y + style.ItemSpacing.Y) * Rows + style.WindowPadding.Y * 2));
+        // An image button is its image plus the frame padding on each side.
+        var cell = option + style.FramePadding * 2;
+        ImGui.SetNextWindowSizeConstraints(Vector2.Zero, new Vector2(cell.X * Columns + style.ItemSpacing.X * (Columns - 1) + style.WindowPadding.X * 2 + style.ScrollbarSize,
+            cell.Y * Rows + style.ItemSpacing.Y * (Rows - 1) + style.WindowPadding.Y * 2));
         if (ImGui.BeginPopup(Popup, ImGuiWindowFlags.AlwaysAutoResize))
         {
             closeOnEscape();

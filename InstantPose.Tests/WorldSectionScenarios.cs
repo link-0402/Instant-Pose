@@ -201,6 +201,13 @@ internal static class WorldSectionScenarios
         var files = new HashSet<string> { EnvTextures.Path(EnvTexture.Dust, 1), EnvTextures.Path(EnvTexture.Dust, 5), EnvTextures.Path(EnvTexture.Dust, 20), "bgcommon/nature/dust/texture/dust_030.tex" };
         var found = EnvTextures.Existing(EnvTexture.Dust, path => { asked.Add(path); return files.Contains(path); });
         Assertions.Check(found.SequenceEqual(new uint[] { 1, 5, 20 }) && asked.Count == 21, "picker: only the ids whose texture exists, 0 to the highest, in order");
+        var skies = EnvTextures.Existing(EnvTexture.Sky, _ => true);
+        Assertions.Check(!skies.Contains(81u) && !skies.Contains(400u) && !skies.Contains(410u) && !skies.Contains(450u) && !skies.Contains(387u)
+            && skies.Contains(110u) && skies.Contains(111u) && skies.Contains(114u) && skies.Contains(409u) && skies.Length == 451 - 56,
+            "picker: the placeholder skies are left out, the flat studio skies kept");
+        var clouds = EnvTextures.Existing(EnvTexture.Cloud, _ => true);
+        Assertions.Check(!clouds.Contains(10u) && !clouds.Contains(17u) && !clouds.Contains(30u) && clouds.Contains(16u) && clouds.Contains(31u) && clouds.Length == 76 - 17
+            && !EnvTextures.Existing(EnvTexture.CloudSide, _ => true).Contains(70u), "picker: the placeholder clouds and cloud side are left out");
         Assertions.Check(EnvTextures.Revealed(23, 0) == 5 && EnvTextures.Revealed(23, 1) == 10 && EnvTextures.Revealed(23, 3) == 20 && EnvTextures.Revealed(23, 4) == 23
             && EnvTextures.Revealed(23, 100) == 23, "picker: five more each frame, never more than there are");
         Assertions.Check(EnvTextures.Revealed(0, 0) == 0 && EnvTextures.Revealed(3, 0) == 3 && EnvTextures.Revealed(23, -2) == 5, "picker: none, a few, and a frame before the first");

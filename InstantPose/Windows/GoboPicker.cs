@@ -46,12 +46,15 @@ internal sealed class GoboPicker(ITextureProvider textures, Action closeOnEscape
             ? enabled ? "No texture. Click to pick one." : "No texture."
             : $"{catalog.Name(current)}\n{current}{(enabled ? "\nClick to pick another." : string.Empty)}");
         var style = ImGui.GetStyle();
-        ImGui.SetNextWindowSizeConstraints(Vector2.Zero, new Vector2((option.X + style.ItemSpacing.X) * Columns + style.WindowPadding.X * 2 + style.ScrollbarSize,
-            (option.Y + style.ItemSpacing.Y) * Rows + ImGui.GetFrameHeightWithSpacing() + style.WindowPadding.Y * 2));
+        // An image button is its image plus the frame padding on each side.
+        var cell = option + style.FramePadding * 2;
+        var gridWidth = cell.X * Columns + style.ItemSpacing.X * (Columns - 1);
+        ImGui.SetNextWindowSizeConstraints(Vector2.Zero, new Vector2(gridWidth + style.WindowPadding.X * 2 + style.ScrollbarSize,
+            cell.Y * Rows + style.ItemSpacing.Y * (Rows - 1) + ImGui.GetFrameHeightWithSpacing() + style.WindowPadding.Y * 2));
         if (ImGui.BeginPopup(Popup, ImGuiWindowFlags.AlwaysAutoResize))
         {
             closeOnEscape();
-            ImGui.SetNextItemWidth((option.X + style.ItemSpacing.X) * Columns - style.ItemSpacing.X);
+            ImGui.SetNextItemWidth(gridWidth);
             if (ImGui.InputTextWithHint("##gobo-search", "Search by name or path", ref search, 128))
                 Filter();
             var count = EnvTextures.Revealed(shown.Length, frame++);
