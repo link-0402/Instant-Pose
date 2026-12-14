@@ -175,7 +175,12 @@ internal static class EnvironmentPresetScenarios
     static void BuiltInApart()
     {
         var warnings = new List<string>();
-        Assertions.Check(EnvironmentPresetStore.LoadBuiltIn(warnings.Add).Count == 0 && warnings.Count == 0, "env built-in: the shipped list reads, empty, with no warning");
+        var shipped = EnvironmentPresetStore.LoadBuiltIn(warnings.Add);
+        Assertions.Check(shipped.Count == 16 && warnings.Count == 0, "env built-in: the shipped list reads whole, 4 studio and 12 sky presets, with no warning");
+        Assertions.Check(shipped.Take(4).All(preset => preset.Name.StartsWith("Studio ") && preset.Record.Time?.Minute == 720
+                && preset.Record.Sections.Select(section => section.Section).Order().SequenceEqual(new[] { WorldParts.Sky, WorldParts.Clouds, WorldParts.Fog, WorldParts.Stars }.Order()))
+            && shipped.Skip(4).All(preset => preset.Name.StartsWith("Sky: ") && preset.Record.Time != null && preset.Record.Sections.Single().Section == WorldParts.Sky),
+            "env built-in: studio presets set sky, clouds, fog and stars at noon; sky presets set the sky and a time");
         var text = new JsonObject { ["Version"] = 1, ["Presets"] = new JsonArray(Entry("Noir", Noir), Entry("Golden hour", Golden), Entry("NOIR", Golden)) }.ToJsonString();
         var builtIn = EnvironmentPresetStore.ParseBuiltIn(text, out var skipped);
         Assertions.Check(Names(builtIn).SequenceEqual(["Noir", "Golden hour"]) && skipped == 1 && Text(builtIn[0].Record) == Text(Noir),

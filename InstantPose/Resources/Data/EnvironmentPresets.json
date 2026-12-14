@@ -1,4 +1,445 @@
 {
   "Version": 1,
-  "Presets": []
+  "Presets": [
+    {
+      "Name": "Studio white",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 111
+          },
+          "clouds": {
+            "cloudTexture": 0,
+            "cloudSideTexture": 0,
+            "cloudColor": [
+              1,
+              1,
+              1
+            ],
+            "color2": [
+              1,
+              1,
+              1
+            ],
+            "gradient": 1.5,
+            "sideHeight": 0.75
+          },
+          "fog": {
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "distance": 20,
+            "thickness": 50,
+            "opacity": 0,
+            "skyVisibility": 0
+          },
+          "stars": {
+            "stars": 0,
+            "starIntensity": 0,
+            "constellations": 0,
+            "constellationIntensity": 0,
+            "galaxyIntensity": 0,
+            "moonColor": [
+              0.89804,
+              0.94902,
+              1,
+              1
+            ],
+            "moonBrightness": 0
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Studio black",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 110
+          },
+          "clouds": {
+            "cloudTexture": 0,
+            "cloudSideTexture": 0,
+            "cloudColor": [
+              0,
+              0,
+              0
+            ],
+            "color2": [
+              0,
+              0,
+              0
+            ],
+            "gradient": 1.5,
+            "sideHeight": 0.75
+          },
+          "fog": {
+            "color": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "distance": 20,
+            "thickness": 50,
+            "opacity": 0,
+            "skyVisibility": 0
+          },
+          "stars": {
+            "stars": 0,
+            "starIntensity": 0,
+            "constellations": 0,
+            "constellationIntensity": 0,
+            "galaxyIntensity": 0,
+            "moonColor": [
+              0.89804,
+              0.94902,
+              1,
+              1
+            ],
+            "moonBrightness": 0
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Studio grey",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 114
+          },
+          "clouds": {
+            "cloudTexture": 0,
+            "cloudSideTexture": 0,
+            "cloudColor": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "color2": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "gradient": 1.5,
+            "sideHeight": 0.75
+          },
+          "fog": {
+            "color": [
+              0.5,
+              0.5,
+              0.5,
+              1
+            ],
+            "distance": 20,
+            "thickness": 50,
+            "opacity": 0,
+            "skyVisibility": 0
+          },
+          "stars": {
+            "stars": 0,
+            "starIntensity": 0,
+            "constellations": 0,
+            "constellationIntensity": 0,
+            "galaxyIntensity": 0,
+            "moonColor": [
+              0.89804,
+              0.94902,
+              1,
+              1
+            ],
+            "moonBrightness": 0
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Studio green screen",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 110
+          },
+          "clouds": {
+            "cloudTexture": 0,
+            "cloudSideTexture": 0,
+            "cloudColor": [
+              0,
+              1,
+              0
+            ],
+            "color2": [
+              0,
+              1,
+              0
+            ],
+            "gradient": 1.5,
+            "sideHeight": 0.75
+          },
+          "fog": {
+            "color": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "distance": 20,
+            "thickness": 50,
+            "opacity": 1,
+            "skyVisibility": 0
+          },
+          "stars": {
+            "stars": 0,
+            "starIntensity": 0,
+            "constellations": 0,
+            "constellationIntensity": 0,
+            "galaxyIntensity": 0,
+            "moonColor": [
+              0.89804,
+              0.94902,
+              1,
+              1
+            ],
+            "moonBrightness": 0
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: clear day",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 38
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: sunset",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 1110,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 38
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: peach sunset",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 1110,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 157
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: purple dusk",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 1110,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 5
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: pastel pink",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 150
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: gold",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 22
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: overcast",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 3
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: red",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 720,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 10
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: red dusk",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 1110,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 145
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: night",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 0,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 108
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: violet night",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 0,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 136
+          }
+        },
+        "WaterFrozen": false
+      }
+    },
+    {
+      "Name": "Sky: aurora night",
+      "Environment": {
+        "Version": 1,
+        "Time": {
+          "Minute": 0,
+          "Day": 4
+        },
+        "Weather": null,
+        "Sections": {
+          "sky": {
+            "skyId": 68
+          }
+        },
+        "WaterFrozen": false
+      }
+    }
+  ]
 }
