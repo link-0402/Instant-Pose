@@ -122,8 +122,17 @@ internal sealed partial class BridgeTools
                 editor.ClearSelection();
                 return "Cleared.";
             case "overlay":
-                editor.OverlayMode = Parse<BoneOverlayMode>(String(arguments, "mode") ?? throw new ArgumentException("Give the mode."));
-                return $"Overlay {editor.OverlayMode}.";
+            {
+                var mode = String(arguments, "mode");
+                if (mode == null && arguments["areas"] is not JsonArray)
+                    throw new ArgumentException("Give the mode or the areas.");
+                if (mode != null)
+                    editor.OverlayMode = Parse<BoneOverlayMode>(mode);
+                // Each name on its own: Parse refuses a mix of flags, and an empty list is none.
+                if (arguments["areas"] is JsonArray areas)
+                    editor.OverlayAreas = areas.Aggregate(OverlayAreas.None, (all, area) => all | Parse<OverlayAreas>(area?.GetValue<string>() ?? string.Empty));
+                return $"Overlay {editor.OverlayMode}, areas {editor.OverlayAreas}.";
+            }
             case "freeze_motion":
                 // The window's Freeze actor button (all: Shift+click, every GPose actor).
                 return editor.FreezeMotion(Bool(arguments, "all"));
@@ -457,6 +466,7 @@ internal sealed partial class BridgeTools
             ["overlay"] = new JsonObject
             {
                 ["mode"] = editor.OverlayMode.ToString(),
+                ["areas"] = editor.OverlayAreas.ToString(),
                 ["wanted"] = overlay.Wanted,
                 ["drawnFrame"] = overlay.DrawnFrame,
                 ["imguiFrame"] = ImGui.GetFrameCount(),

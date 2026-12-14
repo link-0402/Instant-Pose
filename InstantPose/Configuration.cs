@@ -14,6 +14,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Which bones show on the GPose character.</summary>
     public BoneOverlayMode OverlayMode { get; set; } = BoneOverlayMode.All;
 
+    /// <summary>Which areas' bones (body, face, hair) get a dot on the GPose character; all by default. Selected bones keep theirs.</summary>
+    public OverlayAreas OverlayAreas { get; set; } = OverlayAreas.All;
+
     /// <summary>Whose axes the on-actor move gizmo uses; the bone's own by default.</summary>
     public GizmoAxes GizmoAxes { get; set; } = GizmoAxes.Bone;
 

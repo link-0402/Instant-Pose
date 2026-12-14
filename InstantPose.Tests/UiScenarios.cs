@@ -21,6 +21,7 @@ internal static class UiScenarios
         Scenarios.Run(ParentAndChildSelected);
         Scenarios.Run(SelectionRules);
         Scenarios.Run(DotRules);
+        Scenarios.Run(OverlayAreaRules);
         Scenarios.Run(GestureThroughTheUi);
     }
 
@@ -199,6 +200,38 @@ internal static class UiScenarios
         Assertions.Check(BoneOverlayModes.Nearest(at, shown, new Vector2(103, 100), 10) == 1, "the nearest shown dot takes the mouse");
         Assertions.Check(BoneOverlayModes.Nearest(at, shown, new Vector2(101, 101), 10) == 0, "a hidden dot never does");
         Assertions.Check(BoneOverlayModes.Nearest(at, shown, new Vector2(150, 150), 10) == -1, "nothing beyond the reach");
+    }
+
+    static void OverlayAreaRules()
+    {
+        // A human: the body with the head, an ear and a fringe bone under it; the face partial and a hair partial hang on the head by
+        // their hidden roots, the hair's with a strand under its j_kami_a.
+        var body = PartialSkeleton.Build(0, new PartialIdentity(1, 0x100, 7), "chara/human/c1401/skeleton/base/b0001/skl_c1401b0001.sklb",
+            ["n_root", "j_kosi", "j_kubi", "j_kao", "j_mimi_l", "j_kami_f_l", "j_ude_a_l"], [-1, 0, 1, 2, 3, 3, 2], -1, -1, human: true);
+        var face = PartialSkeleton.Build(1, new PartialIdentity(2, 0x200, 3), "chara/human/c1401/skeleton/face/f0001/skl_c1401f0001.sklb",
+            ["j_kao", "j_f_face", "j_f_eye_l"], [-1, 0, 1], 3, 0, human: true);
+        var hair = PartialSkeleton.Build(2, new PartialIdentity(3, 0x300, 3), "chara/human/c1401/skeleton/hair/h0101/skl_c1401h0101.sklb",
+            ["j_kao", "j_kami_a", "strand_1"], [-1, 0, 1], 3, 0, human: true);
+        var skeleton = new Skeleton();
+        skeleton.Set(body);
+        skeleton.Set(face);
+        skeleton.Set(hair);
+        skeleton.Link();
+        OverlayAreas Area(PartialSkeleton partial, string name) => BoneOverlayModes.Area(skeleton, partial.Find(name)!);
+        Assertions.Check(Area(body, "j_kosi") == OverlayAreas.Body && Area(body, "j_ude_a_l") == OverlayAreas.Body, "the hips and the arm are body");
+        Assertions.Check(Area(body, "j_kao") == OverlayAreas.Body, "the head itself is body, as the map's body page shows it");
+        Assertions.Check(Area(face, "j_f_face") == OverlayAreas.Face && Area(face, "j_f_eye_l") == OverlayAreas.Face, "the face partial's bones are face");
+        Assertions.Check(Area(body, "j_mimi_l") == OverlayAreas.Face, "an ear under the body's head is face, as on the map's face page");
+        Assertions.Check(Area(body, "j_kami_f_l") == OverlayAreas.Hair && Area(hair, "j_kami_a") == OverlayAreas.Hair, "a hair-named bone is hair, under the head or not");
+        Assertions.Check(Area(hair, "strand_1") == OverlayAreas.Hair, "a bone under a hair bone is hair whatever its name");
+
+        Assertions.Check(!BoneOverlayModes.Dot(BoneOverlayMode.All, false, OverlayAreas.Face, OverlayAreas.Body | OverlayAreas.Hair) &&
+                         BoneOverlayModes.Dot(BoneOverlayMode.All, false, OverlayAreas.Hair, OverlayAreas.Body | OverlayAreas.Hair), "All shows the dots of the areas on only");
+        Assertions.Check(BoneOverlayModes.Dot(BoneOverlayMode.All, true, OverlayAreas.Face, OverlayAreas.None), "a selected bone keeps its dot with its area off");
+        Assertions.Check(BoneOverlayModes.Dot(BoneOverlayMode.Selected, true, OverlayAreas.Face, OverlayAreas.Body) &&
+                         !BoneOverlayModes.Dot(BoneOverlayMode.Selected, false, OverlayAreas.Body, OverlayAreas.All), "Selected shows the selection, whatever the areas");
+        Assertions.Check(!BoneOverlayModes.Dot(BoneOverlayMode.Off, true, OverlayAreas.Body, OverlayAreas.All), "Off shows none");
+        Assertions.Check(new Configuration().OverlayAreas == OverlayAreas.All, "a new configuration shows every area");
     }
 
     static void GestureThroughTheUi()

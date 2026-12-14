@@ -163,6 +163,13 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         set => Set(config.OverlayMode != value, () => config.OverlayMode = value);
     }
 
+    /// <summary>The areas whose bones get a dot on the actor (the body slot's; selected bones keep theirs).</summary>
+    public OverlayAreas OverlayAreas
+    {
+        get => config.OverlayAreas;
+        set => Set(config.OverlayAreas != value, () => config.OverlayAreas = value);
+    }
+
     /// <summary>Whose axes the on-actor move gizmo uses.</summary>
     public GizmoAxes Axes
     {

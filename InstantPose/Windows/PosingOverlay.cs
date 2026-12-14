@@ -44,6 +44,7 @@ internal sealed partial class PosingOverlay : Window
     private Vector2[] dotAt = [];
     private bool[] dotShown = [];
     private bool[] dotHelper = [];
+    private OverlayAreas[] dotArea = [];
     private bool gizmoOver;
 
     public PosingOverlay(PosingWindow window, PoseEditor editor, ShortcutKeys keys, Func<Vector2, Vector3?> worldAt)
@@ -146,11 +147,13 @@ internal sealed partial class PosingOverlay : Window
         BuildDots(live.Model!);
 
         var mode = editor.OverlayMode;
+        // The areas, like the category filter, only sort the body's bones: a weapon's or a prop's all show.
+        var areas = SlotChoice.Filtered(editor.Slot) ? editor.OverlayAreas : OverlayAreas.All;
         for (var i = 0; i < dotBones.Length; i++)
         {
             var bone = dotBones[i];
-            // The category filter decides which bones get a dot (Brio's overlay filter); the writer still applies every edit.
-            dotShown[i] = BoneOverlayModes.Dot(mode, editor.Selection.Contains(bone.Name)) && editor.Shows(bone) && live.TryGet(bone, out var transform) &&
+            // The category filter and the areas decide which bones get a dot (Brio's overlay filter); the writer still applies every edit.
+            dotShown[i] = BoneOverlayModes.Dot(mode, editor.Selection.Contains(bone.Name), dotArea[i], areas) && editor.Shows(bone) && live.TryGet(bone, out var transform) &&
                           PoseGizmo.Project(DotOffsets.Dot(transform, editor.DotOffset(bone.Name)), toClip, viewport.Pos, viewport.Size, out dotAt[i]);
             if (dotShown[i])
                 DotsShown++;
@@ -182,7 +185,7 @@ internal sealed partial class PosingOverlay : Window
         }
     }
 
-    /// <summary>The shown bones of every partial, each with the nearest shown bone above it (a face's under the body's head).</summary>
+    /// <summary>The shown bones of every partial, each with the nearest shown bone above it (a face's under the body's head) and its area.</summary>
     private void BuildDots(Skeleton model)
     {
         var same = model == dotModel && dotParts.Length == model.Partials.Count;
@@ -204,6 +207,7 @@ internal sealed partial class PosingOverlay : Window
         dotAt = new Vector2[dotBones.Length];
         dotShown = new bool[dotBones.Length];
         dotHelper = Array.ConvertAll(dotBones, bone => BoneOverlayModes.IsHelper(bone.Name));
+        dotArea = Array.ConvertAll(dotBones, bone => BoneOverlayModes.Area(model, bone));
     }
 
     /// <summary>

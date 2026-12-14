@@ -33,6 +33,8 @@ internal sealed class PosingWindow : ToolWindow
     private static readonly string[] BallAxesTips = ["The ball turns around the bone's own axes.", "The ball turns around the actor's axes."];
     private static readonly string[] OverlayNames = ["Off", "Selected", "All"];
     private static readonly string[] OverlayTips = ["Hide the dots and the gizmo.", "Show the gizmo and the selected bones' dots.", "Show the gizmo and every bone's dot."];
+    private static readonly (string Label, OverlayAreas Area)[] OverlayAreaButtons =
+        [("Body##overlay-body", OverlayAreas.Body), ("Face##overlay-face", OverlayAreas.Face), ("Hair##overlay-hair", OverlayAreas.Hair)];
     // The left pane's one strip: the map's body and face, then the bone list.
     private static readonly string[] BoneViewNames = ["Body", "Face", "Hair", "All bones"];
     private static readonly string[] MapPages = ["body", "face", "hair"];
@@ -719,7 +721,10 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.EndPopup();
     }
 
-    /// <summary>The overlay and selection row: the overlay mode, the Select and Filter menus, Only moved and the selection's count; it wraps when narrow.</summary>
+    /// <summary>
+    /// The overlay and selection row: the overlay mode and its Body, Face and Hair areas, the Select and Filter menus, Only moved and the
+    /// selection's count; it wraps when narrow.
+    /// </summary>
     private void DrawTools(PoseEditor editor)
     {
         var overlay = (int)editor.OverlayMode;
@@ -730,6 +735,14 @@ internal sealed class PosingWindow : ToolWindow
         if (Ui.TabStrip("overlay", OverlayNames, ref overlay))
             editor.OverlayMode = (BoneOverlayMode)overlay;
         UiHelpers.SegmentTips(overlayStart, OverlayNames, OverlayTips);
+        foreach (var (label, area) in OverlayAreaButtons)
+        {
+            UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(label));
+            var on = (editor.OverlayAreas & area) != 0;
+            if (Ui.ToggleButton(label, ref on, editor.OverlayMode != BoneOverlayMode.Off))
+                editor.OverlayAreas = on ? editor.OverlayAreas | area : editor.OverlayAreas & ~area;
+            Ui.Tooltip("Areas whose bones get a dot on the actor. Selected bones always keep theirs.");
+        }
 
         UiHelpers.SameLineIfFits(UiHelpers.MenuButtonWidth("Select"));
         if (UiHelpers.MenuButton("Select##select-open"))
