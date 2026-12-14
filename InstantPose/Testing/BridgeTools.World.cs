@@ -272,7 +272,7 @@ internal sealed partial class BridgeTools
                 {
                     ["key"] = group.Key,
                     ["address"] = Hex(group.Address),
-                    ["listed"] = group.Address != 0 && game.GroupListed(group.Address),
+                    ["inGlobalLayout"] = group.Address != 0 && game.GroupInGlobalLayout(group.Address),
                     ["alive"] = alive,
                     ["loaded"] = alive && game.GroupLoaded(group.Address),
                     ["instances"] = instances.Count,

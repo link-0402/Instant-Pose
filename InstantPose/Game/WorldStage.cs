@@ -21,7 +21,7 @@ internal interface IStageGame
     /// <summary>A new shared group at the transform; 0 when the game made none.</summary>
     nint CreateGroup(string path, StageTransform transform);
 
-    /// <summary>Whether the group is still this game's: listed in the layout's shared groups, with the virtual table it had at the create.</summary>
+    /// <summary>Whether the group is still this game's: the virtual table it had at the create, its layout still the global one.</summary>
     bool GroupAlive(nint group);
 
     /// <summary>Whether the group's file and its timelines have loaded, so a timeline played now plays.</summary>
@@ -128,7 +128,8 @@ internal sealed record StageSpawn(string Key, string Path, nint Address)
 /// the day locked, all moved by the translation that takes the duty's player start to the actor (<see cref="StagePlacement.Target"/>).
 /// <list type="bullet">
 /// <item>Showing one turns the void on; the void's sweep passes the stage's own instances by (<see cref="Owned"/>, refreshed each tick, since a
-/// group's children arrive as it loads). Turning the void off, any way, removes the stage first (<see cref="WorldVoid.Leaving"/>).</item>
+/// group's children arrive as it loads). Turning the void off, any way, removes the stage first (<see cref="WorldVoid.Leaving"/>). The void
+/// is handed back: when the show turned it on, the stage's checkbox turns it off again; on already, it stays on.</item>
 /// <item>Models are placed and the floor timeline played on the tick once they have loaded; a timeline played before its group has loaded
 /// reports success and does nothing. What hasn't loaded after <see cref="LoadSeconds"/> is given up on with a problem.</item>
 /// <item>Removed on its checkbox, any void off, GPose end, a zone change, logout and unload: lights deleted, the floor timeline stopped, then
@@ -172,6 +173,8 @@ internal sealed class WorldStage
     // The time held before the show (null: unlocked) and the time the show set (null: it set none).
     private long? timeBefore;
     private long? timeSet;
+    // Whether the show turned the void on (so the stage's removal turns it off again).
+    private bool voidOurs;
 
     public WorldStage(IStageGame game, StageCatalog catalog, WorldVoid world, IStageLights lights, IStageTime time, Func<uint> territory,
         Func<bool> gposing, Func<Vector3?> target, Action<string>? warn = null)
@@ -254,9 +257,12 @@ internal sealed class WorldStage
         if (target() is not { } actor)
             return NoActor;
         if (On)
-            Remove("another stage was picked", sceneGone: false, putTimeBack: true);
+            Remove("another stage was picked", sceneGone: false, putTimeBack: true, switching: true);
+        // The void turned on here goes off again with the stage; one on already stays (a switch keeps what the first show found).
+        var turnsVoidOn = !world.On;
         if (world.Enable() is { } voidRefused)
             return voidRefused;
+        voidOurs |= turnsVoidOn;
         Selected = scene.Id;
         Scene = scene;
         Territory = territory();
@@ -276,8 +282,8 @@ internal sealed class WorldStage
         return null;
     }
 
-    /// <summary>Removes the stage (its checkbox), putting the time back as it was; the void stays on.</summary>
-    public void Hide() => Remove("turned off", sceneGone: false, putTimeBack: true);
+    /// <summary>Removes the stage (its checkbox), putting the time back as it was, and the void off again when the show turned it on.</summary>
+    public void Hide() => Remove("turned off", sceneGone: false, putTimeBack: true, handBackVoid: true);
 
     /// <summary>Switches the floor between the ice floor and the dark one; played once its group has loaded. Null, or why not.</summary>
     public string? SetIceFloor(bool ice)
@@ -486,9 +492,10 @@ internal sealed class WorldStage
 
     /// <summary>
     /// Removes the stage: its lights (forgotten when the scene is gone: a zone change, logout), then its pieces (<see cref="Destroy"/>; the
-    /// groups forgotten in another zone than the show's), then the time put back when asked; nothing when none is shown.
+    /// groups forgotten in another zone than the show's), then the time put back when asked, then the void turned off again when asked and the
+    /// show turned it on; nothing when none is shown. Switching stages keeps the void's hand-back for the next one.
     /// </summary>
-    private void Remove(string reason, bool sceneGone, bool putTimeBack)
+    private void Remove(string reason, bool sceneGone, bool putTimeBack, bool handBackVoid = false, bool switching = false)
     {
         if (!On)
             return;
@@ -513,6 +520,13 @@ internal sealed class WorldStage
             Try(reason, "putting the time back", () => PutTimeBack(reason));
         timeBefore = null;
         timeSet = null;
+        if (switching)
+            return;
+        var ours = voidOurs;
+        voidOurs = false;
+        // Last, with the stage gone: the void's off runs Leaving, which finds nothing shown.
+        if (handBackVoid && ours && world.On)
+            Try(reason, "showing the zone again", () => world.Restore($"the stage was removed ({reason})"));
     }
 
     /// <summary>The time as before the show (locked at its time, or unlocked), only while it is still the time the show set.</summary>

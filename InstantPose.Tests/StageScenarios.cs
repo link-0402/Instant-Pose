@@ -35,6 +35,8 @@ internal static class StageScenarios
         Scenarios.Run(DarkFloorPickedBeforeShow);
         Scenarios.Run(MoveWhileModelLoading);
         Scenarios.Run(MoveOutsideGPoseRefused);
+        Scenarios.Run(GroupsInNoLayoutMap);
+        Scenarios.Run(VoidHandedBack);
     }
 
     private const uint Zone = 979;
@@ -75,6 +77,8 @@ internal static class StageScenarios
         public readonly string Path = path;
         public readonly StageTransform Transform = transform;
         public readonly List<nint> Children = [];
+        // Its Layout field still the global layout (a root group made natively is in no layout map, only its children are).
+        public bool InGlobalLayout = true;
         public bool Loaded;
     }
 
@@ -111,7 +115,8 @@ internal static class StageScenarios
             return child;
         }
 
-        public bool GroupAlive(nint group) => Groups.ContainsKey(group);
+        /// <summary>As the game's: made here and its layout still the global one; no layout map is asked (the group is in none).</summary>
+        public bool GroupAlive(nint group) => Groups.TryGetValue(group, out var made) && made.InGlobalLayout;
 
         public bool GroupLoaded(nint group) => Groups[group].Loaded;
 
@@ -434,8 +439,8 @@ internal static class StageScenarios
                          && order[3].StartsWith("destroy vfx", StringComparison.Ordinal) && order[4].StartsWith("destroy model", StringComparison.Ordinal)
                          && order.Skip(5).Count(line => line.StartsWith("destroy group", StringComparison.Ordinal)) == 4,
             $"hide: lights, the floor's stop, the VFX, the model, then the groups ({string.Join("; ", order)})");
-        Assertions.Check(!f.Stage.On && f.Void.On && f.Game.Groups.Count == 0 && f.Lights.Lights.Count == 0 && f.Stage.Owned.Count == 0,
-            "hide: everything gone, the void stays on");
+        Assertions.Check(!f.Stage.On && f.Game.Groups.Count == 0 && f.Lights.Lights.Count == 0 && f.Stage.Owned.Count == 0, "hide: everything gone");
+        Assertions.Check(!f.Void.On && f.Active(ZoneHouse) && f.Active(ZoneTree), "hide: the void the show turned on is off again, the zone shown");
 
         // The void's off removes the stage first, before it shows the zone again.
         f.Stage.Show("u5e1");
@@ -487,16 +492,15 @@ internal static class StageScenarios
         i.Stage.Show("u5e1");
         i.Void.Exit(WorldExit.Logout, "logout");
         Assertions.Check(!i.Stage.On && i.Game.Groups.Count == 0 && i.Game.Vfx.Count == 0 && i.Lights.Lights.Count == 2,
-            "logout in the show's zone: the listed groups destroyed, the lights forgotten");
+            "logout in the show's zone: the living groups destroyed, the lights forgotten");
 
-        // A group the layout no longer lists isn't touched.
+        // A group whose layout is no longer the global one isn't touched.
         var k = new Fixture();
         k.Stage.Show("u5e1");
-        var gone = k.Game.Groups.Keys.First();
-        k.Game.Groups.Remove(gone);
+        k.Game.Groups.Values.First().InGlobalLayout = false;
         k.Log.Clear();
         k.Stage.Exit(WorldExit.Logout, "logout");
-        Assertions.Check(k.Log.Count(line => line.StartsWith("destroy group", StringComparison.Ordinal)) == 3, "logout: only the groups still listed are destroyed");
+        Assertions.Check(k.Log.Count(line => line.StartsWith("destroy group", StringComparison.Ordinal)) == 3, "logout: only the groups still in the global layout are destroyed");
 
         // Unload: removed like GPose end.
         var j = new Fixture();
@@ -725,5 +729,59 @@ internal static class StageScenarios
         f.GPosing = false;
         f.Log.Clear();
         Assertions.Check(f.Stage.Move() == WorldStage.NotGPosing && f.Game.Groups.Count == 4 && f.Log.Count == 0, "move outside GPose: refused, nothing touched");
+    }
+
+    static void GroupsInNoLayoutMap()
+    {
+        // As in game (live probe of 866b1c0): the root groups are in no layout map, only their children are; they still count as alive.
+        var f = new Fixture();
+        f.Stage.Show("u5e1");
+        var groups = f.Game.Groups.Keys.ToList();
+        Assertions.Check(groups.Count == 4 && groups.All(group => !f.Layout.Instances.ContainsKey(group)), "groups: in no layout map, their children are");
+        Assertions.Check(f.Stage.Owned.Count == 8 && f.Stage.FloorPlayed == (0u, true) && f.Stage.Problem == null, "groups: alive by their layout, children walked, floor played");
+        f.Frame();
+        Assertions.Check(f.Game.Groups.Values.SelectMany(group => group.Children).All(f.Active), "groups: the void passes their children by");
+        f.Log.Clear();
+        f.Stage.Hide();
+        Assertions.Check(f.Game.Groups.Count == 0 && f.Log.Count(line => line.StartsWith("destroy group", StringComparison.Ordinal)) == 4 && f.Log.Contains("stop sgbg_u5e1_a0_gmc01 0"),
+            "groups: the floor stopped and all four destroyed on removal");
+    }
+
+    static void VoidHandedBack()
+    {
+        // Off before the show: the checkbox turns it off again, every time.
+        var f = new Fixture();
+        f.Stage.Show("u5e1");
+        f.Frame();
+        f.Stage.Hide();
+        Assertions.Check(!f.Void.On && f.Active(ZoneHouse), "void off before: off again after the stage");
+        f.Stage.Show("u5e1");
+        Assertions.Check(f.Void.On, "void: on again with the next show");
+        f.Stage.Hide();
+        Assertions.Check(!f.Void.On, "void: off again after the second stage");
+
+        // Move keeps it on.
+        var g = new Fixture();
+        g.Stage.Show("u5e1");
+        g.Target = Actor + Vector3.UnitZ;
+        g.Stage.Move();
+        Assertions.Check(g.Void.On && g.Stage.On, "void: a move keeps it on");
+
+        // On before the show: left on.
+        var h = new Fixture();
+        h.Void.Enable();
+        h.Stage.Show("u5e1");
+        h.Frame();
+        h.Stage.Hide();
+        Assertions.Check(h.Void.On && !h.Active(ZoneHouse), "void on before: left on after the stage");
+
+        // The void's own off removes the stage; a later show over a void turned on by hand leaves it on.
+        var i = new Fixture();
+        i.Stage.Show("u5e1");
+        i.Void.Restore("checkbox");
+        i.Void.Enable();
+        i.Stage.Show("u5e1");
+        i.Stage.Hide();
+        Assertions.Check(i.Void.On, "void: turned on by hand after the void's own off, left on");
     }
 }

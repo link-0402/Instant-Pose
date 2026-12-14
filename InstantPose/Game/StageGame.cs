@@ -24,7 +24,8 @@ namespace InstantPose.Game;
 /// run by the game's <c>(vfx, 0, -1)</c> and told again; undone like a model.</item>
 /// </list>
 /// An address is touched only while this game made it and hasn't destroyed it, its first word (read through <c>ReadProcessMemory</c>) is still
-/// the virtual table it had at the create and, for a group, <c>LayoutWorld.GlobalLayout</c>'s shared groups still list it; for a model or a
+/// the virtual table it had at the create and, for a group, its <c>Layout</c> is still <c>LayoutWorld.GlobalLayout</c> (a root group made
+/// here is in no layout map, only its children are); for a model or a
 /// VFX, the world's child ring still holds it, and a model still holds the resource handle it had (the spike's <c>BgOk</c>). The six functions are found by
 /// signature, scanned once on a worker thread (<see cref="Prepare"/>, or the Bridge's first stage call), each used only when it matches exactly
 /// once, never hooked. Framework thread only, but for the scans.
@@ -143,33 +144,24 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
         return (nint)group;
     }
 
-    /// <summary>Made here, still listed in the global layout's shared groups, and its first word still the virtual table it had.</summary>
-    public bool GroupAlive(nint group) => groups.TryGetValue(group, out var table) && Listed(group) && LightGame.FirstWord(group) == table;
+    /// <summary>
+    /// Made here, its first word (read safely) still the virtual table it had, and its <c>Layout</c> still <c>LayoutWorld.GlobalLayout</c>.
+    /// A natively created root group is never listed in the layouts' <c>InstancesByType</c> maps (live probe 2026-12-14: only its children
+    /// are), so it is tracked by its layout, not by a map. The zone is the stage's to check.
+    /// </summary>
+    public bool GroupAlive(nint group) => groups.TryGetValue(group, out var table) && LightGame.FirstWord(group) == table && InGlobalLayout(group);
 
-    /// <summary>Whether the group is listed in <c>LayoutWorld.GlobalLayout</c>'s shared group instances (<c>InstancesByType</c>).</summary>
-    private static bool Listed(nint group)
+    /// <summary>Whether the group's <c>Layout</c> field is the non-null <c>GlobalLayout</c>; read only once its virtual table checked out.</summary>
+    private static bool InGlobalLayout(nint group)
     {
         var world = LayoutWorld.Instance();
-        var layout = world == null ? null : world->GlobalLayout;
-        if (layout == null)
-            return false;
-        foreach (var byType in layout->InstancesByType)
-        {
-            if (byType.Item1 != InstanceType.SharedGroup)
-                continue;
-            var map = byType.Item2.Value;
-            if (map == null)
-                return false;
-            foreach (var entry in *map)
-                if ((nint)entry.Item2.Value == group)
-                    return true;
-            return false;
-        }
-        return false;
+        var global = world == null ? null : world->GlobalLayout;
+        return global != null && ((SharedGroupLayoutInstance*)group)->Layout == global;
     }
 
-    /// <summary>Whether the group is listed in the layout's shared groups now (the Bridge's report).</summary>
-    public bool GroupListed(nint group) => Listed(group);
+    /// <summary>Whether the group's virtual table is still its own and its <c>Layout</c> is <c>GlobalLayout</c> (the Bridge's report).</summary>
+    public bool GroupInGlobalLayout(nint group) =>
+        groups.TryGetValue(group, out var table) && LightGame.FirstWord(group) == table && InGlobalLayout(group);
 
     public bool GroupLoaded(nint group)
     {
