@@ -623,7 +623,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 settings.Save();
                 break;
         }
-        string state = config.LimitFps ? $"FPS limit on: at most {config.FpsLimit} FPS." : $"FPS limit off ({config.FpsLimit} FPS when on).";
+        string state = FrameRateLimit.Describe(config.LimitFps, config.FpsLimit);
         return windowSizer is { Disposing: false } ? state : state + " The window size feature isn't running, so it doesn't apply.";
     }
 }

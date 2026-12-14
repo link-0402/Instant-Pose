@@ -55,6 +55,7 @@ internal sealed class WindowSizer : IAsyncDisposable
     private bool hotkeyWasDown;
     private bool hideHotkeyWasDown;
     private bool rotationHotkeyWasDown;
+    private bool fpsHotkeyWasDown;
     private int retiredCheck;
 
     public WindowSizer(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IKeyState keyState,
@@ -153,6 +154,8 @@ internal sealed class WindowSizer : IAsyncDisposable
 
     private void OnFrameworkUpdate(IFramework frameworkService)
     {
+        // Before the started check: the general cap's hotkey works without the rest of the feature.
+        PollFpsHotkey();
         if (!started)
         {
             // Checked about twice a second: WindowResize+ may be unloaded while Instant Pose runs.
@@ -259,6 +262,30 @@ internal sealed class WindowSizer : IAsyncDisposable
         PacedFps = FrameRateLimit.Effective(stopping ? 0 : FrameRateLimit.Active(config.LimitFps, config.FpsLimit), scaledFps);
         framePacer.Pace(PacedFps);
     }
+
+    /// <summary>
+    /// The FPS hotkey switches the general cap on its press and says the new state in chat. It never fires on a key one of this feature's
+    /// other hotkeys has (<see cref="PreviewHotkeys.FpsKeyFree"/>), nor while unloading.
+    /// </summary>
+    private void PollFpsHotkey()
+    {
+        var key = (VirtualKey)config.FpsHotkey;
+        // Not while typing in chat or a plugin text field: End and the other choosable keys edit text there.
+        bool down = !disposing && config.FpsHotkeyEnabled && keyState.IsVirtualKeyValid(key) && keyState[key] &&
+                    !Dalamud.Bindings.ImGui.ImGui.GetIO().WantTextInput && !Windows.ShortcutKeys.GameTyping();
+        if (down && !fpsHotkeyWasDown && FpsHotkeyFree())
+        {
+            config.LimitFps = !config.LimitFps;
+            save();
+            chat.Print(new XivChatEntry { Message = $"[Instant Pose] {FrameRateLimit.Describe(config.LimitFps, config.FpsLimit)}" });
+        }
+        fpsHotkeyWasDown = down;
+    }
+
+    /// <summary>Whether the FPS hotkey's key is its own (not the size toggle's, nor the preview's hide or turn key while those fire).</summary>
+    public bool FpsHotkeyFree() => PreviewHotkeys.FpsKeyFree(config.FpsHotkey, config.HotkeyEnabled, (int)ToggleKey(),
+        config.ReShadeCompanionEnabled, config.PreviewHideHotkeyEnabled, config.PreviewHideHotkey,
+        config.PreviewRotationHotkeyEnabled, config.PreviewRotationHotkey);
 
     /// <summary>The ReShade add-on's status line, with the hide note while the preview is hidden.</summary>
     public string DescribeLink()
@@ -383,6 +410,7 @@ internal sealed class WindowSizer : IAsyncDisposable
         changed |= NormalizeKey(config.ToggleHotkey, VirtualKey.F10, key => config.ToggleHotkey = key);
         changed |= NormalizeKey(config.PreviewRotationHotkey, VirtualKey.F9, key => config.PreviewRotationHotkey = key);
         changed |= NormalizeKey(config.PreviewHideHotkey, VirtualKey.F11, key => config.PreviewHideHotkey = key);
+        changed |= NormalizeKey(config.FpsHotkey, VirtualKey.END, key => config.FpsHotkey = key);
         if (config.CompanionDepthMode is < 0 or > 2)
         {
             config.CompanionDepthMode = 2;

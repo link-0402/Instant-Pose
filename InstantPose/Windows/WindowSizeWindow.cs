@@ -118,6 +118,7 @@ internal sealed class WindowSizeWindow : ToolWindow
         ImGui.Spacing();
         Ui.SectionHeader("Frame rate");
         DrawFrameRate(width);
+        DrawFpsHotkey(width);
 
         ImGui.Spacing();
         Ui.SectionHeader("ReShade add-on");
@@ -222,7 +223,8 @@ internal sealed class WindowSizeWindow : ToolWindow
             Config.LimitFps = limitFps;
             save();
         }
-        Ui.Tooltip("Caps the game's frame rate everywhere, changeable on the fly with /ipose fps <number>, /ipose fps on or off (macros too). " +
+        Ui.Tooltip("Caps the game's frame rate everywhere, changeable on the fly with /ipose fps <number>, /ipose fps on or off (macros too), " +
+                   "or switched on and off with the hotkey below. " +
                    "With Limit FPS while larger on too, the lower cap applies. The game's own Frame Rate Threshold (System Configuration) " +
                    "still caps on top of this.");
         if (!limitFps)
@@ -246,6 +248,23 @@ internal sealed class WindowSizeWindow : ToolWindow
         }
         int paced = sizer.PacedFps;
         Ui.Hint(paced <= 0 ? "Not active" : paced < Config.FpsLimit ? $"Active: at most {paced} FPS (the cap while larger is lower)" : $"Active: at most {paced} FPS");
+    }
+
+    /// <summary>The key that switches Limit FPS, shown with the cap off too so it can switch it on.</summary>
+    private void DrawFpsHotkey(float width)
+    {
+        bool enabled = Config.FpsHotkeyEnabled;
+        if (Ui.Checkbox("Hotkey switches Limit FPS##fps-hotkey", ref enabled))
+        {
+            Config.FpsHotkeyEnabled = enabled;
+            save();
+        }
+        Ui.Tooltip("Turns Limit FPS on or off anywhere, with this window closed; chat says which.");
+        if (!enabled)
+            return;
+        KeyCombo("Key##fps-key", Config.FpsHotkey, key => Config.FpsHotkey = key, width);
+        if (!sizer.FpsHotkeyFree())
+            Ui.HintWrapped("Another Window size hotkey uses this key. Choose another key to switch the FPS limit.");
     }
 
     /// <summary>The add-on's preview and depth settings (they apply once it is loaded) and its connection line.</summary>

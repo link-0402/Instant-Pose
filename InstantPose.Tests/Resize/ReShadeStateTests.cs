@@ -323,4 +323,16 @@ public class PreviewHotkeysTests
         bool rotateEnabled, int rotateKey, bool hide, bool rotate)
         => Assert.Equal((hide, rotate),
             PreviewHotkeys.Route(resizeEnabled, resizeKey, hideEnabled, hideKey, rotateEnabled, rotateKey));
+
+    // End = 0x23 (FPS)
+    [Theory]
+    [InlineData(0x23, true, true, true, true)]    // defaults: End is its own
+    [InlineData(0x79, true, true, true, false)]   // the resize key
+    [InlineData(0x79, false, true, true, true)]   // the resize key with its hotkey off
+    [InlineData(0x7A, true, true, true, false)]   // the hide key with the preview on
+    [InlineData(0x7A, true, false, true, true)]   // the hide key with the preview off
+    [InlineData(0x78, true, true, true, false)]   // the rotation key with the preview on
+    [InlineData(0x7A, true, true, false, true)]   // the hide key with its hotkey off
+    public void FpsHotkeyYieldsToTheOtherHotkeys(int fpsKey, bool resizeEnabled, bool previewEnabled, bool hideEnabled, bool free)
+        => Assert.Equal(free, PreviewHotkeys.FpsKeyFree(fpsKey, resizeEnabled, 0x79, previewEnabled, hideEnabled, 0x7A, true, 0x78));
 }

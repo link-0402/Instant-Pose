@@ -41,4 +41,8 @@ public sealed class WindowSizeSettings
 
     /// <summary>The general cap, 5 to 360 FPS (<see cref="FrameRateLimit"/>); with the cap while larger on too, the lower one applies.</summary>
     public int FpsLimit { get; set; } = FrameRateLimit.DefaultFps;
+
+    /// <summary>Whether <see cref="FpsHotkey"/> switches <see cref="LimitFps"/> on and off (off by default).</summary>
+    public bool FpsHotkeyEnabled { get; set; }
+    public int FpsHotkey { get; set; } = 0x23; // End
 }

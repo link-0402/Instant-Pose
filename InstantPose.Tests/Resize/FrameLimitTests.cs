@@ -104,6 +104,15 @@ public class FrameLimitTests
         Assert.Equal(0, FrameRateLimit.Active(false, 144));
         Assert.Equal(144, FrameRateLimit.Active(true, 144));
         Assert.Equal(360, FrameRateLimit.Active(true, 1000));
+        Assert.False(settings.FpsHotkeyEnabled);
+        Assert.Equal(0x23, settings.FpsHotkey);
+    }
+
+    [Fact]
+    public void StateLineSaysTheCapEitherWay()
+    {
+        Assert.Equal("FPS limit on: at most 144 FPS.", FrameRateLimit.Describe(true, 144));
+        Assert.Equal("FPS limit off (60 FPS when on).", FrameRateLimit.Describe(false, 60));
     }
 
     [Fact]

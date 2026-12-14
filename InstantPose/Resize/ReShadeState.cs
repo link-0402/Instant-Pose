@@ -142,4 +142,15 @@ internal static class PreviewHotkeys
         bool rotate = rotateEnabled && !(resizeEnabled && rotateKey == resizeKey) && !(hide && rotateKey == hideKey);
         return (hide, rotate);
     }
+
+    // The FPS hotkey comes last: it doesn't fire on the resize key, nor on a
+    // hide or rotation key that fires (those only with the preview on).
+    public static bool FpsKeyFree(int fpsKey, bool resizeEnabled, int resizeKey, bool previewEnabled, bool hideEnabled, int hideKey,
+        bool rotateEnabled, int rotateKey)
+    {
+        var routed = Route(resizeEnabled, resizeKey, hideEnabled, hideKey, rotateEnabled, rotateKey);
+        return !(resizeEnabled && fpsKey == resizeKey)
+            && !(previewEnabled && routed.Hide && fpsKey == hideKey)
+            && !(previewEnabled && routed.Rotate && fpsKey == rotateKey);
+    }
 }

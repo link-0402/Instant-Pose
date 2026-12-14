@@ -17,6 +17,10 @@ internal static class FrameRateLimit
     /// <summary>The general cap as set: its normalized FPS while on, 0 while off.</summary>
     public static int Active(bool enabled, int fps) => enabled ? Normalize(fps) : 0;
 
+    /// <summary>The cap's state as <c>/ipose fps</c> and the FPS hotkey say it in chat.</summary>
+    public static string Describe(bool enabled, int fps) =>
+        enabled ? $"FPS limit on: at most {fps} FPS." : $"FPS limit off ({fps} FPS when on).";
+
     /// <summary>The cap a tick is paced to: the lower of the caps that are on (0 is off), 0 when neither is.</summary>
     public static int Effective(int general, int scaled)
     {
