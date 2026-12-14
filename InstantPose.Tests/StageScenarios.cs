@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using InstantPose.Game;
 using InstantPose.Tests.Support;
 
@@ -72,6 +73,353 @@ internal static class StageScenarios
         Scenarios.Run(BurstsNeverPlay);
         Scenarios.Run(SkyLikelyWeather);
         Scenarios.Run(WorldCapReported);
+        Scenarios.Run(TimelinesOnePerGroup);
+        Scenarios.Run(LayerToggles);
+        Scenarios.Run(LayerChoicesChecked);
+        Scenarios.Run(LayerNames);
+        Scenarios.Run(PendingShow);
+    }
+
+    static void TimelinesOnePerGroup()
+    {
+        var scene = Synthetic(groups: [Group("g", 1f, new StageTimeline(0, "idle"), new StageTimeline(2, "glow"), new StageTimeline(3, "open")), Group("k", 2f, new StageTimeline(1, "on"))]);
+        List<string> Plays(Fixture f) => [.. f.Log.Where(line => line.StartsWith("play ", StringComparison.Ordinal)).Order()];
+        var f = new Fixture(scene);
+        f.Stage.Show("big");
+        f.Stage.PlayTimeline("g", 0);
+        f.Stage.PlayTimeline("g", 2);
+        f.Stage.PlayTimeline("g", 3);
+        f.Stage.PlayTimeline("k", 1);
+        Assertions.Check(f.Stage.Playing.Order().SequenceEqual([("g", 3u), ("k", 1u)]) && f.Stage.LastPlayed["g"].Slot == 3,
+            $"one a group: only the last played kept ({string.Join(", ", f.Stage.Playing)})");
+        f.Log.Clear();
+        f.Target = Actor + Vector3.UnitX;
+        f.Stage.Move();
+        f.Frame(0.1);
+        Assertions.Check(Plays(f).SequenceEqual(["play g 3", "play k 1"]), $"one a group: a move replays just the last ({string.Join("; ", Plays(f))})");
+        Assertions.Check(f.Log.Contains("stop g 0") && f.Log.Contains("stop g 2") && f.Log.Contains("stop g 3"), "one a group: every slot played still stopped before the group goes");
+        Assertions.Check(f.Stage.StopTimeline("g", 3) == null && f.Stage.Playing.SequenceEqual([("k", 1u)]), "one a group: a stop clears it");
+        f.Log.Clear();
+        f.Stage.SetRadius(1000f);
+        f.Frame(0.1);
+        Assertions.Check(Plays(f).SequenceEqual(["play k 1"]), $"one a group: a stopped group isn't replayed ({string.Join("; ", Plays(f))})");
+
+        // Asked for while the group loads: the newer ask replaces the older, and that is what a move keeps.
+        var g = new Fixture(scene);
+        g.Game.GroupsLoaded = false;
+        g.Stage.Show("big");
+        g.Stage.PlayTimeline("g", 0);
+        g.Stage.PlayTimeline("g", 2);
+        Assertions.Check(g.Stage.PendingPlays.SequenceEqual([("g", 2u)]), "one a group: a newer ask replaces the waiting one");
+        g.Target = Actor + Vector3.UnitZ;
+        g.Stage.Move();
+        g.Stage.PlayTimeline("g", 3);
+        g.Game.GroupsLoaded = true;
+        foreach (var group in g.Game.Groups.Values)
+            group.Loaded = true;
+        g.Frame(0.1);
+        Assertions.Check(Plays(g).SequenceEqual(["play g 3"]) && g.Stage.Playing.SequenceEqual([("g", 3u)]), $"one a group: only the newest plays ({string.Join("; ", Plays(g))})");
+    }
+
+    // A generated duty, zone 997, with three layers: 0 (a group with states and a model), 1 (a model and the duty's lamp), 2 (off by default, a
+    // model); each build a new scene, as asked ("defaults" or the indices), failing for a set while broken says so.
+    private sealed class LayeredDuty
+    {
+        public readonly List<string> Asked = [];
+        public bool Broken;
+        public string? Failed;
+        // Set while the duty's files are still read: every build not ready.
+        public bool Reading;
+
+        private static readonly StageLight Lamp = new("lamp", 0, 1f, Vector3.One, 1f, 45f, 0.5f, false, 10f, new Vector3(5f, 10f, 0f), Quaternion.Identity, Layer: 1);
+
+        public StageBuild Generate(uint zone, IReadOnlySet<int>? enabled)
+        {
+            var on = enabled ?? new HashSet<int> { 0, 1 };
+            Asked.Add(enabled == null ? "defaults" : string.Join(",", on.Order()));
+            if (zone != 997)
+                return new StageBuild(null, "There is no zone.");
+            if (Reading)
+                return default;
+            if (Failed != null)
+                return new StageBuild(null, Failed);
+            if (Broken && enabled != null)
+                return new StageBuild(null, "The duty's stage couldn't be built: test.");
+            var layers = new[] { ("bg", true, 2), ("lights", true, 1), ("festival", false, 1) }
+                .Select((layer, index) => new StageLayer("bg", layer.Item1, 0, layer.Item3, on.Contains(index) ? layer.Item3 : 0, 0, 0, layer.Item2, on.Contains(index))).ToArray();
+            var models = new[] { Model("a", 1f), Model("b", 2f), Model("c", 3f) }.Where((_, index) => on.Contains(index)).ToArray();
+            var scene = Synthetic("tt997", groups: on.Contains(0) ? [Group("g", 1f, new StageTimeline(0, "idle"), new StageTimeline(2, "glow"))] : [], models: models,
+                lights: on.Contains(1) ? [Lamp] : []) with { Territory = 997, Name = "Duty", Env = new StageEnv(U5e1Env, 160, [160]), Layers = layers };
+            return new StageBuild(scene, null);
+        }
+    }
+
+    /// <summary>The layer indices kept on for the zone, as saved; null when none are.</summary>
+    private static List<int>? Kept(Configuration config, uint zone = 997) =>
+        config.StageLayerSets.TryGetValue(zone, out var set) ? [.. set.Enabled.Select(pick => pick.Index)] : null;
+
+    private static int Destroys(Fixture f) => f.Log.Count(line => line.StartsWith("destroy", StringComparison.Ordinal));
+
+    static void LayerToggles()
+    {
+        var duty = new LayeredDuty();
+        var asked = duty.Asked;
+        var config = new Configuration();
+        var saves = 0;
+        Fixture Session()
+        {
+            var made = new Fixture(duty.Generate, []);
+            made.Stage.LayerChoices = new StageLayerChoices(() => config.StageLayerSets, () => saves++);
+            return made;
+        }
+        var f = Session();
+        Assertions.Check(f.Stage.ShowTerritory(997) == null && Made(f, "model").SequenceEqual(["a", "b"]) && f.Lights.Lights.Count == 1 && f.Sky.State == StageSkyState.Shown,
+            "layers: shown with the defaults, the lamp made, the sky shown");
+        Assertions.Check(f.Stage.LayersOf(997, out _) is { } shown && shown.Select(layer => layer.On).SequenceEqual([true, true, false]), "layers: read as kept (the defaults)");
+        f.Stage.PlayTimeline("g", 2);
+        f.Log.Clear();
+
+        // A layer on whose set leaves the lights as they were: built again, the lights and the sky kept, the state replayed.
+        Assertions.Check(f.Stage.SetLayer(997, 2, true) == null && f.Stage.Scene!.Layers![2].On && Made(f, "model").Order().SequenceEqual(["a", "b", "c"])
+                         && asked[^1] == "0,1,2", $"layers: on, the stage built again with it ({string.Join(", ", Made(f, "model"))})");
+        Assertions.Check(!f.Log.Any(line => line.StartsWith("light", StringComparison.Ordinal)) && f.Lights.Lights.Count == 1 && f.Env.Loads == 1 && f.Env.Releases == 0
+                         && f.Sky.State == StageSkyState.Shown, "layers: the lights and the sky kept through the rebuild");
+        f.Frame(0.1);
+        Assertions.Check(f.Log.Contains("play g 2"), "layers: the group's state played again");
+        Assertions.Check(Kept(config)?.SequenceEqual([0, 1, 2]) == true && saves == 1, "layers: the set kept for the duty, saved");
+        var set = config.StageLayerSets[997];
+        Assertions.Check(set.LayerCount == 3 && set.Enabled.Select(pick => $"{pick.Index} {pick.File}:{pick.Name}").SequenceEqual(["0 bg:bg", "1 bg:lights", "2 bg:festival"]),
+            "layers: each kept by index, file and name, with the layout's layer count");
+
+        // No change: nothing made again.
+        f.Log.Clear();
+        Assertions.Check(f.Stage.SetLayer(997, 2, true) == null && Destroys(f) == 0 && Creates(f) == 0 && saves == 1, "layers: a layer set as it is makes nothing again");
+
+        // A layer off that held the lamp: the lights follow the new set.
+        Assertions.Check(f.Stage.SetLayer(997, 1, false) == null && f.Lights.Lights.Count == 0 && f.Stage.LightIds.Count == 0 && Kept(config)!.SequenceEqual([0, 2]),
+            "layers: off with the lamp's layer, the lamp goes");
+        f.Log.Clear();
+        Assertions.Check(f.Stage.SetLayer(997, 0, false) == null && f.Game.Groups.Count == 0 && !f.Log.Any(line => line.StartsWith("play", StringComparison.Ordinal)),
+            "layers: a group the scene no longer has isn't replayed");
+        Assertions.Check(f.Stage.SetLayer(997, 9, true) != null && f.Stage.SetLayer(997, -1, true) != null && f.Stage.SetLayers(997, new HashSet<int> { 7 }) != null,
+            "layers: a layer the stage hasn't refused");
+        f.GPosing = false;
+        Assertions.Check(f.Stage.SetLayer(997, 0, true) == WorldStage.NotGPosing && Kept(config)!.SequenceEqual([2]), "layers: refused outside GPose while shown, nothing kept");
+        f.GPosing = true;
+
+        // Hidden: a change is kept for the next show, which uses it.
+        f.Stage.Hide();
+        Assertions.Check(f.Stage.SetLayer(997, 1, true) == null && Kept(config)!.SequenceEqual([1, 2]) && f.Game.Models.Count == 0, "layers: hidden, kept for the next show");
+        Assertions.Check(f.Stage.LayersOf(997, out _) is { } saved && saved.Select(layer => layer.On).SequenceEqual([false, true, true]), "layers: hidden, read as kept");
+        f.Log.Clear();
+        f.Stage.ShowTerritory(997);
+        Assertions.Check(Made(f, "model").Order().SequenceEqual(["b", "c"]) && f.Lights.Lights.Count == 1, "layers: the next show uses the kept set");
+
+        // Another session over the same settings: the same set.
+        var g = Session();
+        g.Stage.ShowTerritory(997);
+        Assertions.Check(Made(g, "model").Order().SequenceEqual(["b", "c"]), "layers: kept in the settings, used by a new session");
+
+        // Reset: the defaults back, nothing kept; back at the defaults by hand keeps nothing either; a reset at the defaults makes nothing again.
+        var before = saves;
+        Assertions.Check(g.Stage.ResetLayers(997) == null && Kept(config) == null && saves == before + 1 && asked[^1] == "defaults"
+                         && g.Stage.Scene!.Layers!.Select(layer => layer.On).SequenceEqual([true, true, false]) && g.Lights.Lights.Count == 1, "layers: Reset to defaults");
+        g.Log.Clear();
+        Assertions.Check(g.Stage.ResetLayers(997) == null && saves == before + 1 && Destroys(g) == 0 && Creates(g) == 0, "layers: a reset at the defaults saves and makes nothing");
+        g.Stage.SetLayer(997, 2, true);
+        g.Stage.SetLayer(997, 2, false);
+        Assertions.Check(Kept(config) == null, "layers: back at the defaults by hand, nothing kept");
+
+        // A set whose build fails: said, nothing kept, the stage left as it was.
+        duty.Broken = true;
+        var scene = g.Stage.Scene;
+        before = saves;
+        Assertions.Check(g.Stage.SetLayer(997, 2, true) == "The duty's stage couldn't be built: test." && Kept(config) == null && saves == before
+                         && ReferenceEquals(g.Stage.Scene, scene), "layers: a set that doesn't build isn't kept");
+        duty.Broken = false;
+
+        // Not persisted (the Bridge's): kept in the settings object, not saved.
+        before = saves;
+        Assertions.Check(g.Stage.SetLayer(997, 2, true, persist: false) == null && Kept(config)!.SequenceEqual([0, 1, 2]) && saves == before,
+            "layers: the Bridge's change kept unsaved");
+        var hold = new SettingsHold<Configuration>(config, () => { }, settings => JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(settings))!);
+        hold.Take();
+        g.Stage.SetLayer(997, 0, false, persist: false);
+        hold.Release();
+        Assertions.Check(Kept(config)!.SequenceEqual([0, 1, 2]), "layers: release_settings puts the kept set back");
+
+        // A lights problem once the stage was built again: a warning and a problem line, not a refusal.
+        g.Lights.Refuse = "The light list is full.";
+        Assertions.Check(g.Stage.SetLayer(997, 1, false) == null && g.Stage.SetLayer(997, 1, true) == null && g.Lights.Lights.Count == 0
+                         && g.Warnings.Any(line => line.Contains("The light list is full.", StringComparison.Ordinal)) && g.Stage.Problem != null,
+            "layers: a lights problem after the rebuild is a warning");
+        g.Lights.Refuse = null;
+
+        // A hand-made stage has no layer switches; without a generator nothing can be set.
+        Assertions.Check(g.Stage.SetLayer(1013, 0, true) == WorldStage.HandMade && g.Stage.LayersOf(1013, out var handMade) == null && handMade == WorldStage.HandMade
+                         && g.Stage.ResetLayers(1013) == WorldStage.HandMade, "layers: a zone with a hand-made stage refused");
+        Assertions.Check(new Fixture().Stage.SetLayer(997, 0, true) != null, "layers: without a generator, refused");
+    }
+
+    static void LayerChoicesChecked()
+    {
+        var duty = new LayeredDuty();
+        var config = new Configuration();
+        var saves = 0;
+        Fixture Session()
+        {
+            var made = new Fixture(duty.Generate, []);
+            made.Stage.LayerChoices = new StageLayerChoices(() => config.StageLayerSets, () => saves++);
+            return made;
+        }
+        StageLayerSet Set(params (int Index, string File, string Name)[] picks) =>
+            new() { LayerCount = 3, Enabled = [.. picks.Select(pick => new StageLayerPick { Index = pick.Index, File = pick.File, Name = pick.Name })] };
+
+        // A set that fits the layout is used.
+        config.StageLayerSets[997] = Set((0, "bg", "bg"), (2, "bg", "festival"));
+        var f = Session();
+        f.Stage.ShowTerritory(997);
+        Assertions.Check(Made(f, "model").Order().SequenceEqual(["a", "c"]) && !f.Warnings.Any(line => line.Contains("another version", StringComparison.Ordinal)), "kept set: one that fits the layout is used");
+
+        // Saved against another layout (a layer renamed, another file, another count): dropped with one warning, the defaults shown.
+        foreach (var (what, stale) in new[]
+                 {
+                     ("a renamed layer", Set((0, "bg", "bg"), (2, "bg", "spring"))),
+                     ("another file", Set((0, "vfx", "bg"))),
+                     ("another layer count", Set((0, "bg", "bg"))),
+                 })
+        {
+            if (what == "another layer count")
+                stale.LayerCount = 4;
+            config.StageLayerSets[997] = stale;
+            saves = 0;
+            var g = Session();
+            g.Stage.ShowTerritory(997);
+            g.Stage.Hide();
+            g.Stage.ShowTerritory(997);
+            Assertions.Check(Made(g, "model").SequenceEqual(["a", "b", "a", "b"]) && !config.StageLayerSets.ContainsKey(997) && saves == 1
+                             && g.Warnings.Count(line => line.Contains("another version of its layout", StringComparison.Ordinal)) == 1,
+                $"kept set: {what} dropped once, with a warning, the defaults shown ({string.Join(", ", Made(g, "model"))})");
+        }
+
+        // The bare-index format of an earlier build: not read, so the defaults.
+        var old = JsonSerializer.Deserialize<Configuration>("""{ "StageLayers": { "997": [0, 2] } }""")!;
+        Assertions.Check(old.StageLayerSets.Count == 0, "kept set: the earlier bare-index format is dropped");
+
+        // Put back by release_settings while shown with another set: built again to the set put back.
+        config.StageLayerSets.Clear();
+        var h = Session();
+        h.Stage.ShowTerritory(997);
+        var hold = new SettingsHold<Configuration>(config, () => { }, settings => JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(settings))!);
+        hold.Take();
+        h.Stage.SetLayer(997, 2, true, persist: false);
+        Assertions.Check(Made(h, "model").Contains("c"), "release: the test's layer on");
+        hold.Release();
+        h.Log.Clear();
+        Assertions.Check(h.Stage.ResyncLayers() == null && h.Stage.Scene!.Layers!.Select(layer => layer.On).SequenceEqual([true, true, false]) && Destroys(h) > 0
+                         && !h.Game.Models.Values.Any(model => model.Path.EndsWith("c.mdl", StringComparison.Ordinal)), "release: the shown stage built again to the set put back");
+        h.Log.Clear();
+        Assertions.Check(h.Stage.ResyncLayers() == null && Destroys(h) == 0, "release: nothing made again when it already matches");
+
+        // A switch after a release starts from the kept set, not the shown scene's.
+        hold.Take();
+        h.Stage.SetLayer(997, 2, true, persist: false);
+        hold.Release();
+        Assertions.Check(h.Stage.SetLayer(997, 1, false) == null && config.StageLayerSets[997].Enabled.Select(pick => pick.Index).SequenceEqual([0])
+                         && !h.Game.Models.Values.Any(model => model.Path.EndsWith("c.mdl", StringComparison.Ordinal)), "release: a switch starts from the kept set");
+    }
+
+    static void LayerNames()
+    {
+        StageLayer Layer(string file, string name) => new(file, name, 0, 1, 1, 0, 0, true, true);
+        StageLayer[] layers = [Layer("bg", "a"), Layer("vfx", "a"), Layer("bg", "B")];
+        Assertions.Check(WorldStage.FindLayer(layers, "b", out _) == 2 && WorldStage.FindLayer(layers, "vfx:A", out _) == 1 && WorldStage.FindLayer(layers, "bg:a", out _) == 0,
+            "layer names: a name only one layer has, or file:name, case ignored");
+        Assertions.Check(WorldStage.FindLayer(layers, "a", out var why) == -1 && why is { } ambiguous && ambiguous.Contains("bg:a (0)", StringComparison.Ordinal)
+                         && ambiguous.Contains("vfx:a (1)", StringComparison.Ordinal), $"layer names: a name two layers have refused, both listed ({why})");
+        Assertions.Check(WorldStage.FindLayer(layers, "x", out var none) == -1 && none!.Contains("no layer x", StringComparison.Ordinal)
+                         && WorldStage.FindLayer(layers, "lgb:a", out _) == -1, "layer names: an unknown name or file refused");
+    }
+
+    static void PendingShow()
+    {
+        var duty = new LayeredDuty();
+        Fixture Waiting()
+        {
+            var made = new Fixture(duty.Generate, []);
+            duty.Reading = true;
+            duty.Failed = null;
+            Assertions.Check(made.Stage.Request("tt997") == WorldStage.Scanning && made.Stage.PendingShow == "tt997" && !made.Stage.On, "pending: kept while the duty's files are read");
+            return made;
+        }
+
+        // Shown on the tick once ready, without any window drawn.
+        var f = Waiting();
+        f.Frame();
+        Assertions.Check(f.Stage.PendingShow == "tt997" && !f.Stage.On, "pending: still waiting on the tick while read");
+        duty.Reading = false;
+        f.Frame();
+        Assertions.Check(f.Stage is { On: true, PendingShow: null, PendingProblem: null, Scene.Id: "tt997" }, "pending: shown on the tick once ready");
+
+        // A read that fails: the wait ends with why.
+        var g = Waiting();
+        duty.Reading = false;
+        duty.Failed = "The duty's layout couldn't be read: no level file.";
+        g.Frame();
+        Assertions.Check(g.Stage is { On: false, PendingShow: null } && g.Stage.PendingProblem == duty.Failed, "pending: a failed read ends it with why");
+        duty.Failed = null;
+
+        // Each way the wish goes: the wait is dropped and nothing is shown once the files are read.
+        void Dropped(string what, Action<Fixture> end)
+        {
+            var made = Waiting();
+            end(made);
+            var dropped = made.Stage.PendingShow == null;
+            duty.Reading = false;
+            made.GPosing = true;
+            made.Frame();
+            made.Frame();
+            Assertions.Check(dropped && made.Stage.Scene?.Id != "tt997", $"pending: dropped on {what}, never shown after");
+        }
+        Dropped("the untick (Hide)", made => made.Stage.Hide());
+        Dropped("Bridge stage_off (Hide)", made => made.Stage.Hide());
+        Dropped("GPose end (the tick)", made =>
+        {
+            made.GPosing = false;
+            made.Frame();
+        });
+        Dropped("GPose end (the world's exit)", made => made.Stage.Exit(WorldExit.GPoseEnded, "GPose ended"));
+        Dropped("a zone change (the tick)", made =>
+        {
+            made.Layout.Territory = 980;
+            made.Frame();
+            made.Layout.Territory = Zone;
+        });
+        Dropped("a zone change (the world's exit)", made => made.Stage.Exit(WorldExit.ZoneChanged, "the zone changed"));
+        Dropped("the void's off with the void off (Reset all, the checkbox)", made => made.Void.Restore("checkbox"));
+        Dropped("the void's off with the void on", made =>
+        {
+            made.Void.Enable();
+            made.Void.Restore("checkbox");
+        });
+        Dropped("another request that shows at once", made => made.Stage.Request("u5e1"));
+
+        // Picking the stage already shown drops a wait for another.
+        var h = new Fixture(duty.Generate, []);
+        h.Stage.Request("u5e1");
+        duty.Reading = true;
+        Assertions.Check(h.Stage.Request("tt997") == WorldStage.Scanning && h.Stage.PendingShow == "tt997" && h.Stage.Scene?.Id == "u5e1", "pending: waits while another stage is shown");
+        Assertions.Check(h.Stage.Request("u5e1") == null && h.Stage.PendingShow == null, "pending: picking the stage shown drops it");
+        duty.Reading = false;
+        h.Frame();
+        Assertions.Check(h.Stage.Scene?.Id == "u5e1", "pending: the stage shown stays");
+
+        // Waiting while another is shown, then ready: that one replaces it.
+        duty.Reading = true;
+        h.Stage.Request("tt997");
+        duty.Reading = false;
+        h.Frame();
+        Assertions.Check(h.Stage is { Scene.Id: "tt997", PendingShow: null }, "pending: once ready it replaces the stage shown");
     }
 
     static void SkyLikelyWeather()
@@ -308,8 +656,13 @@ internal static class StageScenarios
         public readonly Dictionary<int, (LightValues Values, string Label)> Lights = [];
         private int next;
 
+        // Set: every add refused with it.
+        public string? Refuse;
+
         public (int? Id, string? Problem) Add(LightValues values, string label)
         {
+            if (Refuse != null)
+                return (null, Refuse);
             Lights[++next] = (values, label);
             log.Add($"light add {label}");
             return (next, null);
@@ -454,7 +807,7 @@ internal static class StageScenarios
         }
 
         /// <summary>With the generated scenes by zone (<see cref="WorldStage.ShowTerritory"/>).</summary>
-        public Fixture(Func<uint, StageBuild>? generated, StageScene[] scenes)
+        public Fixture(Func<uint, IReadOnlySet<int>?, StageBuild>? generated, StageScene[] scenes)
         {
             Layout = new FakeVoidGame(Log);
             Layout.Instances[ZoneHouse] = (1, true);
@@ -1346,10 +1699,15 @@ internal static class StageScenarios
     static void RadiusFilters()
     {
         var scene = Synthetic(models: [Model("a", 100f), Model("b", 299f), Model("c", 301f), Model("d", 1000f), Model("e", 0f, 250f), Model("f", 212f, 212f)]);
+        // 2000 m by default (The Final Day's backdrop needs it): all six; at 300 only the pieces within 300 m (in XZ) of the start.
+        var all = new Fixture(scene);
+        all.Stage.Show("big");
+        Assertions.Check(WorldStage.DefaultRadius == 2000f && all.Stage.Radius == 2000f && Made(all, "model").Count == 6, "radius: 2000 m by default, everything in it");
         var f = new Fixture(scene);
+        f.Stage.SetRadius(300f);
         f.Stage.Show("big");
-        Assertions.Check(f.Stage.Radius == WorldStage.DefaultRadius && Made(f, "model").Order().SequenceEqual(["a", "b", "e", "f"]),
-            $"radius: by default only the pieces within 300 m (in XZ) of the start ({string.Join(", ", Made(f, "model"))})");
+        Assertions.Check(Made(f, "model").Order().SequenceEqual(["a", "b", "e", "f"]),
+            $"radius: at 300 m only the pieces within 300 m (in XZ) of the start ({string.Join(", ", Made(f, "model"))})");
         f.Log.Clear();
         Assertions.Check(f.Stage.SetRadius(2000f) == null && f.Stage.Radius == 2000f, "radius: widened");
         Assertions.Check(f.Log.Count(line => line.StartsWith("destroy model", StringComparison.Ordinal)) == 4 && Made(f, "model").Count == 6 && f.Game.Models.Count == 6,
@@ -1376,6 +1734,7 @@ internal static class StageScenarios
 
         // A floor whose group the radius leaves out: said so, not waited for.
         var h = new Fixture(Synthetic(groups: [Group("far", 500f)], floor: new StageFloor("far", 0, 2, [0, 2])));
+        h.Stage.SetRadius(300f);
         h.Stage.Show("big");
         Assertions.Check(!h.Stage.FloorPending && h.Stage.Problem is { } why && why.Contains("outside the stage's radius", StringComparison.Ordinal),
             $"radius: a floor outside it is given up with why ({h.Stage.Problem})");
@@ -1439,6 +1798,7 @@ internal static class StageScenarios
     {
         var scene = Synthetic(models: [Model("m", 1f)], plates: [Plate("p0", 16f, 16f), Plate("p1", 48f, 16f), Plate("p2", 400f, 16f)]);
         var f = new Fixture(scene);
+        f.Stage.SetRadius(300f);
         f.Stage.Show("big");
         Assertions.Check(Made(f, "model").SequenceEqual(["m", "p0", "p1"]) && f.Stage.Plates.Count == 2 && f.Stage.Ground, "plates: spawned like models, within the radius, Ground on by default");
         var plate = f.Game.Models.Values.Single(model => model.Path.EndsWith("p0.mdl", StringComparison.Ordinal));
@@ -1741,11 +2101,13 @@ internal static class StageScenarios
         Assertions.Check(Math.Abs(WorldStage.PlateDistance(scene, new Vector3(340f, 3f, 0f)) - 276f) < 1e-3f && WorldStage.PlateDistance(scene, new Vector3(60f, 3f, 60f)) == 0f,
             "plates: the distance to the nearest point of the square, 0 for the plate under the start");
         var f = new Fixture(scene);
+        f.Stage.SetRadius(300f);
         f.Stage.Show("big");
         Assertions.Check(Made(f, "model").SequenceEqual(["under", "m", "near"]), $"plates: within the radius by their square, the one under the start first ({string.Join(", ", Made(f, "model"))})");
 
         // Without a width the plate's position alone counts, as before.
         var g = new Fixture(scene with { PlateSize = 0f });
+        g.Stage.SetRadius(300f);
         g.Stage.Show("big");
         Assertions.Check(Made(g, "model").SequenceEqual(["m", "under"]), $"plates: no width, by their position ({string.Join(", ", Made(g, "model"))})");
         Assertions.Check(StageCatalog.Parse("""{ "version": 1, "id": "p", "name": "P", "territory": 1, "start": [0, 0, 0], "plateSize": 128 }""").PlateSize == 128f,
@@ -1762,7 +2124,7 @@ internal static class StageScenarios
             asked.Add(zone);
             return zone == 997 ? state : new StageBuild(null, "There is no zone.");
         }
-        var f = new Fixture(Generate, []);
+        var f = new Fixture((zone, _) => Generate(zone), []);
         Assertions.Check(f.Stage.ShowTerritory(1013) == null && f.Stage.Scene?.Id == "u5e1" && asked.Count == 0, "territory: the curated file for the zone wins, nothing generated");
         f.Stage.Hide();
         f.GPosing = false;

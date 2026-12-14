@@ -204,8 +204,11 @@ internal sealed class WorldStage
     /// <summary>The most pieces (groups, models, plates and VFX) made in one tick.</summary>
     public const int SpawnsPerTick = 32;
 
-    /// <summary>The stage's radius around the duty's start in XZ, in metres: by default, and the range it is held to.</summary>
-    public const float DefaultRadius = 300, MinRadius = 50, MaxRadius = 2000;
+    /// <summary>
+    /// The stage's radius around the duty's start in XZ, in metres: by default (all of it: The Final Day's nebula backdrop shows only at 2000;
+    /// The Final Steps of Faith at 2000, about 1170 pieces, ran fine in the game round of 2026-12-14), and the range it is held to.
+    /// </summary>
+    public const float DefaultRadius = 2000, MinRadius = 50, MaxRadius = 2000;
 
     /// <summary>The most lights a stage makes, those nearest its start.</summary>
     public const int MaxLights = 16;
@@ -227,6 +230,10 @@ internal sealed class WorldStage
 
     public const string NotGPosing = "Enter GPose to show a stage.";
     public const string NoActor = "Select an actor in GPose first.";
+    public const string HandMade = "A hand-made stage has no layer switches.";
+
+    public const string NoGenerator = "No duty's stage can be generated here.";
+
     public const string Scanning = "The stage is still getting ready. Try again in a moment.";
     public const string Unavailable = "Stages aren't available in this game version.";
     public const string NotShown = "No stage is shown.";
@@ -241,7 +248,7 @@ internal sealed class WorldStage
     private readonly Func<bool> gposing;
     private readonly Func<Vector3?> target;
     private readonly Action<string>? warn;
-    private readonly Func<uint, StageBuild>? generated;
+    private readonly Func<uint, IReadOnlySet<int>?, StageBuild>? generated;
 
     private readonly List<StageSpawn> groups = [];
     private readonly List<StageSpawn> models = [];
@@ -253,10 +260,14 @@ internal sealed class WorldStage
     private readonly List<int> lightIds = [];
     private readonly HashSet<nint> owned = [];
     private bool floorPending;
+    // The zone a waiting show was asked for in.
+    private uint pendingZone;
     // The animated states asked for and waiting for their group, those played (to stop on removal and play again after a move), and the last
-    // played per group.
+    // played per group. A group keeps one of each: its last asked for and its last played (a stop clears it), so a move replays just that.
     private readonly List<(string Group, uint Slot)> plays = [];
     private readonly HashSet<(string Group, uint Slot)> playing = [];
+    // Every slot played on the groups made since they were (one replaced included), each stopped before its group goes.
+    private readonly HashSet<(string Group, uint Slot)> started = [];
     private readonly Dictionary<string, (uint Slot, bool Returned)> lastPlayed = new(StringComparer.OrdinalIgnoreCase);
     // Whether the walk has stopped, and how long it has found nothing new.
     private bool walkDone;
@@ -274,9 +285,12 @@ internal sealed class WorldStage
     /// <summary>A piece waiting in the queue: its kind, key, path, transform in the duty's world, fade (a VFX's) and XZ distance from the start.</summary>
     private sealed record Pending(StagePieceKind Kind, string Key, string Path, StageTransform Transform, float[]? Fade, float Distance);
 
-    /// <param name="generated">A duty's generated scene by its zone (<see cref="StageGenerator.Get"/>): read in the background, so it may still be getting ready.</param>
+    /// <param name="generated">
+    /// A duty's generated scene by its zone, its layers on by default or as the set says (<see cref="StageGenerator.Get"/>): read in the
+    /// background, so it may still be getting ready.
+    /// </param>
     public WorldStage(IStageGame game, StageSky sky, StageCatalog catalog, WorldVoid world, IStageLights lights, IStageTime time, Func<uint> territory,
-        Func<bool> gposing, Func<Vector3?> target, Action<string>? warn = null, Func<uint, StageBuild>? generated = null)
+        Func<bool> gposing, Func<Vector3?> target, Action<string>? warn = null, Func<uint, IReadOnlySet<int>?, StageBuild>? generated = null)
     {
         this.generated = generated;
         this.game = game;
@@ -293,6 +307,8 @@ internal sealed class WorldStage
         world.Excluded = () => owned;
         // A void off in GPose (its checkbox, Reset all) puts the time back too; one forgotten unwritten or after GPose leaves it.
         world.Leaving = (dropped, reason) => Remove(reason, dropped, putTimeBack: !dropped && gposing());
+        // Any void off (its checkbox, Reset all, release_all), even with the void already off, ends a show still waiting.
+        world.Restoring = _ => CancelPending();
     }
 
     public StageCatalog Catalog { get; }
@@ -411,7 +427,7 @@ internal sealed class WorldStage
     {
         if (Catalog.Scenes.FirstOrDefault(scene => scene.Territory == territory) is { } curated)
             return Show(curated.Id);
-        var build = generated?.Invoke(territory);
+        var build = generated?.Invoke(territory, Chosen(territory));
         if (Refusal is { } refused)
         {
             game.Prepare();
@@ -549,6 +565,192 @@ internal sealed class WorldStage
         return null;
     }
 
+    /// <summary>The layers chosen per duty zone for its generated scene, kept in the plugin's settings; null keeps none (the defaults every time).</summary>
+    public StageLayerChoices? LayerChoices { get; set; }
+
+    /// <summary>
+    /// The zone's generated scene's layers on or off as kept for it (<see cref="LayerChoices"/>, else the builder's defaults), which a layer
+    /// switch starts from. Null, with why, for a zone with a hand-made stage, or while its scene isn't ready (or can't be generated).
+    /// </summary>
+    public StageLayer[]? LayersOf(uint territory, out string? why)
+    {
+        why = Catalog.Scenes.Any(scene => scene.Territory == territory) ? HandMade : generated == null ? NoGenerator : null;
+        if (why != null)
+            return null;
+        var build = generated!(territory, Chosen(territory));
+        why = build.Problem ?? (build.Scene == null ? Scanning : build.Scene.Layers == null ? "This stage has no layers." : null);
+        return build.Scene?.Layers;
+    }
+
+    /// <summary>
+    /// The layer <paramref name="text"/> names among <paramref name="layers"/>: <c>file:name</c>, or a bare name that only one layer has (case
+    /// ignored); -1 and why when none or more than one does.
+    /// </summary>
+    public static int FindLayer(IReadOnlyList<StageLayer> layers, string text, out string? why)
+    {
+        why = null;
+        var colon = text.IndexOf(':');
+        var file = colon >= 0 ? text[..colon] : null;
+        var name = colon >= 0 ? text[(colon + 1)..] : text;
+        var found = layers.Select((layer, index) => (layer, index)).Where(each => string.Equals(each.layer.Name, name, StringComparison.OrdinalIgnoreCase)
+            && (file == null || string.Equals(each.layer.File, file, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (found.Count == 1)
+            return found[0].index;
+        why = found.Count == 0 ? $"The stage has no layer {text}."
+            : $"More than one layer is named {text}: {string.Join(", ", found.Select(each => $"{each.layer.File}:{each.layer.Name} ({each.index})"))}. Give file:name or the index.";
+        return -1;
+    }
+
+    /// <summary>Turns one layer of the zone's generated scene on or off (<see cref="SetLayers"/>), from the set kept for it. Null, or why not.</summary>
+    public string? SetLayer(uint territory, int index, bool on, bool persist = true)
+    {
+        if (LayersOf(territory, out var why) is not { } layers)
+            return why;
+        if (index < 0 || index >= layers.Length)
+            return $"The stage has no layer {index}.";
+        var enabled = layers.Select((layer, at) => (layer, at)).Where(each => each.at == index ? on : each.layer.On).Select(each => each.at).ToHashSet();
+        return SetLayers(territory, layers.Select((layer, at) => (layer, at)).All(each => each.layer.DefaultOn == enabled.Contains(each.at)) ? null : enabled, persist);
+    }
+
+    /// <summary>
+    /// Sets the zone's generated scene's layers (null: the defaults), kept for the zone (<see cref="LayerChoices"/>, saved unless not
+    /// <paramref name="persist"/>: the Bridge's, which release_settings puts back) once the scene builds with them; when that scene is shown and
+    /// its layers change, it is made again where it is (<see cref="Rebuild"/>). A reset forgets the kept set whatever the build says. Null, or
+    /// why not.
+    /// </summary>
+    public string? SetLayers(uint territory, IReadOnlySet<int>? enabled, bool persist = true)
+    {
+        if (Catalog.Scenes.Any(scene => scene.Territory == territory))
+            return HandMade;
+        if (generated == null)
+            return NoGenerator;
+        var shown = Scene is { Layers: not null } scene && scene.Territory == territory ? scene : null;
+        if (shown != null && !gposing())
+            return NotGPosing;
+        var defaults = generated(territory, null);
+        if (defaults.Problem is { } failed)
+            return failed;
+        if (defaults.Scene is not { } plain)
+            return Scanning;
+        if (plain.Layers is not { } layers)
+            return "This stage has no layers.";
+        if (enabled?.FirstOrDefault(index => index < 0 || index >= layers.Length, -1) is { } wrong and not -1)
+            return $"The stage has no layer {wrong}.";
+        if (enabled == null)
+            LayerChoices?.Set(territory, null, layers, persist);
+        var build = generated(territory, enabled);
+        if (build.Problem is { } problem)
+            return problem;
+        if (build.Scene is not { } rebuilt)
+            return Scanning;
+        if (enabled != null)
+            LayerChoices?.Set(territory, enabled, layers, persist);
+        return shown == null ? null : Rebuild(shown, rebuilt);
+    }
+
+    /// <summary>The zone's layers back to the builder's defaults (<see cref="SetLayers"/> with none). Null, or why not.</summary>
+    public string? ResetLayers(uint territory, bool persist = true) => SetLayers(territory, null, persist);
+
+    /// <summary>
+    /// After the settings were put back (release_settings): a shown generated stage whose layers aren't the ones kept for it (or the defaults)
+    /// is built again with those. Null, or why not.
+    /// </summary>
+    public string? ResyncLayers()
+    {
+        if (Scene is not { Layers: not null } shown || generated == null || !gposing())
+            return null;
+        var build = generated(shown.Territory, Chosen(shown.Territory));
+        if (build.Problem is { } problem)
+            return problem;
+        return build.Scene is { } rebuilt ? Rebuild(shown, rebuilt) : Scanning;
+    }
+
+    /// <summary>Starts reading the zone's duty in the background (the picker's choice), so a show soon after finds it ready.</summary>
+    public void ReadAhead(uint territory) => generated?.Invoke(territory, Chosen(territory));
+
+    /// <summary>
+    /// The shown scene made again with other layers where it is: nothing when its layers are the same; its sky kept, its lights too unless the
+    /// layers changed them (a lights problem then is a warning and a problem line: the stage itself was built). Null.
+    /// </summary>
+    private string? Rebuild(StageScene shown, StageScene rebuilt)
+    {
+        if (ReferenceEquals(shown, rebuilt) || shown.Layers!.Select(layer => layer.On).SequenceEqual(rebuilt.Layers!.Select(layer => layer.On)))
+            return null;
+        Respawn(rebuilt, Offset, "the layers changed");
+        if (!SameLights(shown, rebuilt))
+        {
+            PruneLights();
+            DeleteLights();
+            if (DutyLights && AddLights(rebuilt) is { } lightsProblem)
+                warn?.Invoke($"The stage was built again with its new layers, but {lightsProblem}");
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The zone's layer set to build with: the one kept for it when it fits the zone's layout (read once its default build is ready), else null,
+    /// the defaults; a kept set saved against another layout is dropped, with a warning.
+    /// </summary>
+    private IReadOnlySet<int>? Chosen(uint territory)
+    {
+        if (LayerChoices is not { } choices || !choices.Has(territory) || generated?.Invoke(territory, null).Scene?.Layers is not { } layers)
+            return null;
+        var enabled = choices.Get(territory, layers, out var dropped);
+        if (dropped)
+            warn?.Invoke($"The layers kept for zone {territory} were chosen for another version of its layout; its stage is back to its default layers.");
+        return enabled;
+    }
+
+    /// <summary>The stage id whose show waits for its duty's files (or the scans) to be read, tried each tick (<see cref="Request"/>); null for none.</summary>
+    public string? PendingShow { get; private set; }
+
+    /// <summary>Why the last waiting show (<see cref="PendingShow"/>) didn't show once tried for good; null when it showed or none waited.</summary>
+    public string? PendingProblem { get; private set; }
+
+    /// <summary>
+    /// The user's show (the Show checkbox, the duty picker, Build duty): <see cref="Show"/> now, or, while its duty's files or the scans are
+    /// still read (<see cref="Scanning"/>), kept as <see cref="PendingShow"/> and tried each tick until it shows or fails. A new request, any removal
+    /// (the checkbox, Bridge stage_off, GPose end, a zone change, the void's off, Reset all) and leaving GPose or the zone drop it. Null when shown, else why not.
+    /// </summary>
+    public string? Request(string id)
+    {
+        CancelPending();
+        var problem = Show(id);
+        if (problem == Scanning)
+        {
+            PendingShow = id;
+            pendingZone = territory();
+        }
+        return problem;
+    }
+
+    /// <summary>Forgets the waiting show (<see cref="PendingShow"/>) and what the last one said.</summary>
+    public void CancelPending()
+    {
+        PendingShow = null;
+        PendingProblem = null;
+    }
+
+    /// <summary>The waiting show tried again (the tick): dropped out of GPose or in another zone, kept while still read, else done with its answer.</summary>
+    private void TryPending()
+    {
+        if (PendingShow is not { } id)
+            return;
+        if (!gposing() || territory() != pendingZone)
+        {
+            CancelPending();
+            return;
+        }
+        var problem = Show(id);
+        if (problem == Scanning)
+            return;
+        PendingShow = null;
+        PendingProblem = problem;
+    }
+    /// <summary>Whether two scenes make the same lights (their labels, which number them, aside).</summary>
+    private static bool SameLights(StageScene a, StageScene b) =>
+        a.Lights.Select(light => light with { Label = string.Empty, Layer = -1 }).SequenceEqual(b.Lights.Select(light => light with { Label = string.Empty, Layer = -1 }));
+
     /// <summary>
     /// Plays the group's animated state in the slot (one its <c>timelines</c> list), once the group has been made and has loaded. Null, or why
     /// not: no stage, no such group or slot, or a battle-burst variant (<see cref="StageTimeline.Burst"/>), which never plays.
@@ -559,7 +761,7 @@ internal sealed class WorldStage
             return refused;
         if (piece.Timelines!.First(timeline => timeline.Slot == slot) is { } state && StageTimeline.Burst(state.Name))
             return $"{state.Name} is a battle effect; it isn't played.";
-        plays.Remove((piece.Key, slot));
+        plays.RemoveAll(play => string.Equals(play.Group, piece.Key, StringComparison.OrdinalIgnoreCase));
         plays.Add((piece.Key, slot));
         PlayPending();
         return null;
@@ -572,6 +774,7 @@ internal sealed class WorldStage
             return refused;
         plays.Remove((piece.Key, slot));
         playing.Remove((piece.Key, slot));
+        started.Remove((piece.Key, slot));
         if (FindGroup(piece.Key) is { Address: not 0 } spawn && game.GroupAlive(spawn.Address))
         {
             game.StopTimeline(spawn.Address, slot);
@@ -603,6 +806,7 @@ internal sealed class WorldStage
     /// </summary>
     public void Tick(double seconds)
     {
+        TryPending();
         if (!On)
             return;
         game.RereadWorld();
@@ -666,8 +870,15 @@ internal sealed class WorldStage
     /// <summary>The stage made again at <paramref name="offset"/> (a move, a radius change): destroyed, queued again, the animated states played again.</summary>
     private void Respawn(StageScene scene, Vector3 offset, string reason)
     {
-        var replay = playing.Concat(plays).Distinct().ToList();
+        // One state a group: the last played, or the one asked for since (newer); a group the scene no longer has is dropped.
+        var last = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (group, slot) in playing.Concat(plays))
+            last[group] = slot;
+        var replay = last.Where(play => scene.Groups.Any(piece => string.Equals(piece.Key, play.Key, StringComparison.OrdinalIgnoreCase)))
+            .Select(play => (play.Key, play.Value)).ToList();
         Destroy(forgetGroups: territory() != Territory, reason);
+        // A layer change brings its scene, built again (the one torn down above was the old).
+        Scene = scene;
         Territory = territory();
         Offset = offset;
         ClearProblems();
@@ -919,7 +1130,9 @@ internal sealed class WorldStage
             }
             plays.Remove(play);
             lastPlayed[play.Group] = (play.Slot, game.PlayTimeline(group.Address, play.Slot));
+            playing.RemoveWhere(played => string.Equals(played.Group, play.Group, StringComparison.OrdinalIgnoreCase));
             playing.Add((play.Group, play.Slot));
+            started.Add((play.Group, play.Slot));
             Rewalk();
         }
     }
@@ -986,6 +1199,8 @@ internal sealed class WorldStage
     /// </summary>
     private void Remove(string reason, bool sceneGone, bool putTimeBack, bool handBackVoid = false, bool switching = false)
     {
+        // Any removal ends a show still waiting: the user's wish for it is gone.
+        CancelPending();
         if (!On)
             return;
         // The sky first: its active flag and the plan's sky go before its file's reference, which isn't the layout's (given back on every exit).
@@ -1050,7 +1265,7 @@ internal sealed class WorldStage
                     game.StopTimeline(group.Address, played.Slot);
             });
         if (!forgetGroups)
-            foreach (var (key, slot) in playing)
+            foreach (var (key, slot) in started)
                 if (FindGroup(key) is { Address: not 0 } spawn)
                     Try(reason, $"stopping {key}'s slot {slot}", () =>
                     {
@@ -1080,6 +1295,7 @@ internal sealed class WorldStage
         FloorPlayed = null;
         plays.Clear();
         playing.Clear();
+        started.Clear();
         lastPlayed.Clear();
         Rewalk();
     }

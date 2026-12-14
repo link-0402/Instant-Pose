@@ -63,6 +63,17 @@ internal sealed record StageLayoutTimeline(uint Slot, string Name);
 internal sealed record StageLayout(uint Territory, string Name, string Bg, string? Envb, StageLayoutWeather[] Weathers, StageLayoutLayer[] Layers,
     StageLayoutTerrain? Terrain, StageLayoutGroup[] Groups, string[] Problems);
 
+/// <summary>The ids stages go by.</summary>
+internal static class StageIds
+{
+    /// <summary>A duty's generated scene: <c>tt</c> and its zone.</summary>
+    public static string Generated(uint territory) => $"tt{territory}";
+
+    /// <summary>The zone of a generated scene's id, or null for another id.</summary>
+    public static uint? Territory(string id) =>
+        id.StartsWith("tt", StringComparison.OrdinalIgnoreCase) && uint.TryParse(id.AsSpan(2), NumberStyles.None, CultureInfo.InvariantCulture, out var zone) ? zone : null;
+}
+
 /// <summary>
 /// A <see cref="StageLayout"/> as JSON and back: one instance a line so a saved layout reads and diffs well, numbers to five decimals. No game
 /// access: the offline tests and the layout tool compile this file.

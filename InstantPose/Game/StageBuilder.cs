@@ -181,6 +181,16 @@ internal static class StageBuilder
                 timelines[group.Path] = [.. playable.Select(timeline => new StageTimeline(timeline.Slot, timeline.Name))];
         }
 
+        // Every piece's key, over every layer whether on or not (the ones on by default first, so the default scene's keys read as before): a
+        // piece keeps its key whichever layers are on, and the same piece repeated by another layer shares it (only one of them is ever made).
+        var defaults = layout.Layers.Select(layer => DefaultOn(layer, layout.Layers)).ToArray();
+        var pieceKeys = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var layer in layout.Layers.Where((_, index) => defaults[index]).Concat(layout.Layers.Where((_, index) => !defaults[index])))
+            foreach (var instance in layer.Instances)
+                if (instance.Kind is StageInstanceKind.BG or StageInstanceKind.SG or StageInstanceKind.VFX && excludes.Match(layout.Bg, instance.Path) == null
+                    && Same(instance, null, instance.Kind == StageInstanceKind.VFX ? Fade(instance.Fade) : null) is var same && !pieceKeys.ContainsKey(same))
+                    pieceKeys[same] = Key(keys, instance.Path);
+
         var groups = new List<StagePiece>();
         var models = new List<StagePiece>();
         var vfx = new List<StageVfx>();
@@ -189,7 +199,7 @@ internal static class StageBuilder
         for (var index = 0; index < layout.Layers.Length; index++)
         {
             var layer = layout.Layers[index];
-            var defaultOn = DefaultOn(layer, layout.Layers);
+            var defaultOn = defaults[index];
             var on = enabled?.Contains(index) ?? defaultOn;
             int pieces = 0, excluded = 0, duplicates = 0;
             if (on)
@@ -219,14 +229,14 @@ internal static class StageBuilder
                     switch (instance.Kind)
                     {
                         case StageInstanceKind.BG:
-                            models.Add(new StagePiece(Key(keys, instance.Path), instance.Path, transform, null, index));
+                            models.Add(new StagePiece(pieceKeys[Same(instance, null, null)], instance.Path, transform, null, index));
                             break;
                         case StageInstanceKind.SG:
-                            groups.Add(new StagePiece(Key(keys, instance.Path), instance.Path, transform, timelines.GetValueOrDefault(instance.Path), index,
+                            groups.Add(new StagePiece(pieceKeys[Same(instance, null, null)], instance.Path, transform, timelines.GetValueOrDefault(instance.Path), index,
                                 nestedExcluded.GetValueOrDefault(instance.Path)));
                             break;
                         case StageInstanceKind.VFX:
-                            vfx.Add(new StageVfx(Key(keys, instance.Path), instance.Path, transform, fade!, index));
+                            vfx.Add(new StageVfx(pieceKeys[Same(instance, null, fade)], instance.Path, transform, fade!, index));
                             break;
                         default:
                             lights.Add(light!);
@@ -319,34 +329,30 @@ internal static class StageBuilder
     }
 }
 
-/// <summary>The ids stages go by.</summary>
-internal static class StageIds
-{
-    /// <summary>A duty's generated scene: <c>tt</c> and its zone.</summary>
-    public static string Generated(uint territory) => $"tt{territory}";
-
-    /// <summary>The zone of a generated scene's id, or null for another id.</summary>
-    public static uint? Territory(string id) =>
-        id.StartsWith("tt", StringComparison.OrdinalIgnoreCase) && uint.TryParse(id.AsSpan(2), NumberStyles.None, CultureInfo.InvariantCulture, out var zone) ? zone : null;
-}
 
 /// <summary>
 /// The generated scenes (<see cref="StageBuilder"/>) by zone: the layout read once in the background (<paramref name="read"/>, the game's files),
-/// then built once and kept. Until the read has finished a scene isn't ready; a read that failed says why from then on. Framework thread only;
-/// the read itself runs on a worker.
+/// then built once and kept, with its layers on by default and with the set last asked for (one a zone besides the defaults). Until the read has
+/// finished a scene isn't ready; a read or build that failed says why from then on. Framework thread only; the read itself runs on a worker.
 /// </summary>
 internal sealed class StageGenerator(Func<uint, StageLayout> read, StageExcludes excludes)
 {
+    private const string Defaults = "*";
     private readonly Dictionary<uint, Task<StageLayout>> reads = [];
-    private readonly Dictionary<uint, StageScene> scenes = [];
-    private readonly Dictionary<uint, string> failed = [];
+    // By zone and enabled set ("*" for the defaults, else the layer indices in order: "" with every layer off).
+    private readonly Dictionary<(uint Territory, string Layers), StageScene> scenes = [];
+    private readonly Dictionary<(uint Territory, string Layers), string> failed = [];
 
     public StageExcludes Excludes { get; } = excludes;
 
-    /// <summary>The zone's scene: ready, failed with why, or still read (both null), the read started the first time.</summary>
-    public StageBuild Get(uint territory)
+    /// <summary>
+    /// The zone's scene with its layers on by default, or as <paramref name="enabled"/> (layer indices) says: ready, failed with why, or still
+    /// read (both null), the read started the first time.
+    /// </summary>
+    public StageBuild Get(uint territory, IReadOnlySet<int>? enabled = null)
     {
-        if (scenes.TryGetValue(territory, out var built))
+        var key = (territory, enabled == null ? Defaults : string.Join(",", enabled.Order()));
+        if (scenes.TryGetValue(key, out var built))
             return new StageBuild(built, null);
         if (!reads.TryGetValue(territory, out var reading))
             reads[territory] = reading = Task.Run(() => read(territory));
@@ -354,19 +360,23 @@ internal sealed class StageGenerator(Func<uint, StageLayout> read, StageExcludes
             return default;
         if (!reading.IsCompletedSuccessfully)
             return new StageBuild(null, $"The duty's layout couldn't be read: {reading.Exception?.GetBaseException().Message ?? "cancelled"}");
-        if (failed.TryGetValue(territory, out var why))
+        if (failed.TryGetValue(key, out var why))
             return new StageBuild(null, why);
         try
         {
-            var scene = StageBuilder.Build(reading.Result, Excludes);
-            scenes[territory] = scene;
+            var scene = StageBuilder.Build(reading.Result, Excludes, enabled);
+            // One set a zone besides the defaults: the one before goes.
+            if (key.Item2 != Defaults)
+                foreach (var older in scenes.Keys.Where(other => other.Territory == territory && other.Layers != Defaults).ToList())
+                    scenes.Remove(older);
+            scenes[key] = scene;
             return new StageBuild(scene, null);
         }
         catch (Exception e)
         {
             // Kept, as a failed read is: built again it would fail again.
             why = $"The duty's stage couldn't be built: {(e is InvalidDataException ? e.Message : $"{e.GetType().Name}: {e.Message}")}";
-            failed[territory] = why;
+            failed[key] = why;
             return new StageBuild(null, why);
         }
     }
@@ -376,4 +386,54 @@ internal sealed class StageGenerator(Func<uint, StageLayout> read, StageExcludes
 
     /// <summary>The zone's read, null before it was asked for (the tests wait on it).</summary>
     public Task? Reading(uint territory) => reads.GetValueOrDefault(territory);
+}
+
+/// <summary>
+/// The layers chosen per duty zone for its generated scene (the Stage section's Layers, Bridge <c>stage_layers</c>), kept in the plugin's
+/// settings (<paramref name="settings"/>, read on each call, saved through <paramref name="save"/>): each layer on by index, file and name, with
+/// the layout's layer count, so a set saved against another layout (the game patched) is told apart and dropped. A zone left at its defaults
+/// keeps none. Framework thread.
+/// </summary>
+internal sealed class StageLayerChoices(Func<Dictionary<uint, StageLayerSet>> settings, Action save)
+{
+    /// <summary>
+    /// The zone's enabled layers against its layout's <paramref name="layers"/>, or null for the builder's defaults; a set kept for another
+    /// layout (a count, file or name that differs) is dropped and saved, and <paramref name="dropped"/> says so.
+    /// </summary>
+    public IReadOnlySet<int>? Get(uint territory, IReadOnlyList<StageLayer> layers, out bool dropped)
+    {
+        dropped = false;
+        if (!settings().TryGetValue(territory, out var kept))
+            return null;
+        if (kept.LayerCount == layers.Count && kept.Enabled.All(pick => pick.Index >= 0 && pick.Index < layers.Count
+                && layers[pick.Index].File == pick.File && layers[pick.Index].Name == pick.Name))
+            return kept.Enabled.Select(pick => pick.Index).ToHashSet();
+        dropped = true;
+        Set(territory, null, layers);
+        return null;
+    }
+
+    /// <summary>Whether the zone has a set kept.</summary>
+    public bool Has(uint territory) => settings().ContainsKey(territory);
+
+    /// <summary>The layer indices kept on for the zone as saved, unchecked; null when none are.</summary>
+    public IReadOnlyList<int>? Kept(uint territory) => settings().TryGetValue(territory, out var kept) ? [.. kept.Enabled.Select(pick => pick.Index)] : null;
+
+    /// <summary>
+    /// Keeps the zone's enabled layers of its layout's <paramref name="layers"/> (null: back to the defaults, kept no more) and saves, unless
+    /// not <paramref name="persist"/>.
+    /// </summary>
+    public void Set(uint territory, IReadOnlySet<int>? enabled, IReadOnlyList<StageLayer> layers, bool persist = true)
+    {
+        var store = settings();
+        var picks = enabled?.Order().Select(index => new StageLayerPick { Index = index, File = layers[index].File, Name = layers[index].Name }).ToList();
+        if (picks == null ? !store.Remove(territory)
+            : store.TryGetValue(territory, out var kept) && kept.LayerCount == layers.Count
+              && kept.Enabled.Select(pick => (pick.Index, pick.File, pick.Name)).SequenceEqual(picks.Select(pick => (pick.Index, pick.File, pick.Name))))
+            return;
+        if (picks != null)
+            store[territory] = new StageLayerSet { LayerCount = layers.Count, Enabled = picks };
+        if (persist)
+            save();
+    }
 }

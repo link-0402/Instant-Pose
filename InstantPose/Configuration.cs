@@ -195,4 +195,33 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether the user accepted pose from picture's model files and their licence (the consent); until then the consent opens first.</summary>
     public bool ImagePoseAccepted { get; set; }
+
+    /// <summary>
+    /// The layers turned on per duty zone for its generated stage (<see cref="Game.StageLayerChoices"/>), by TerritoryType id; a zone left at
+    /// the builder's defaults isn't listed. (An earlier, unreleased build kept bare indices as <c>StageLayers</c>; that key is no longer read.)
+    /// </summary>
+    public Dictionary<uint, StageLayerSet> StageLayerSets { get; set; } = [];
+}
+
+/// <summary>
+/// A duty zone's generated stage's layers turned on (<see cref="Configuration.StageLayerSets"/>): how many layers its layout had, and each layer
+/// on by index, file and name, so a layout the game changed since reads as another (and the set is dropped).
+/// </summary>
+[Serializable]
+public sealed class StageLayerSet
+{
+    public int LayerCount { get; set; }
+
+    public List<StageLayerPick> Enabled { get; set; } = [];
+}
+
+/// <summary>One layer turned on: its index in the layout, its file (<c>bg</c>, <c>vfx</c> and so on) and its name.</summary>
+[Serializable]
+public sealed class StageLayerPick
+{
+    public int Index { get; set; }
+
+    public string File { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
 }

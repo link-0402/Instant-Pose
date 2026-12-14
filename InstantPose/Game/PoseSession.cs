@@ -405,6 +405,11 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The duties' generated stages (<see cref="StageGenerator"/>); null when the exclusions couldn't be read.</summary>
     public StageGenerator? StageGenerator { get; }
 
+    /// <summary>The Stage section's duty picker list (<see cref="DutyCatalog"/>), read from the sheets on a worker the first time it is asked for.</summary>
+    public Task<IReadOnlyList<DutyEntry>> Duties => duties ??= Task.Run(() => DutyCatalog.Build(DutyRows.Read(data.GameData)));
+
+    private Task<IReadOnlyList<DutyEntry>>? duties;
+
     /// <summary>The posing window's posed actor's object index (-1 for none), set by the plugin once the editor exists; the stage's placement asks it.</summary>
     public Func<int>? PosedActor { get; set; }
 

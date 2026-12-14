@@ -38,8 +38,10 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     private string? stageProblem;
     // The stage radius while its slider is dragged; set when it is let go.
     private float? stageRadius;
-    // The Stage section's duty zone id (0: none typed).
+    // The Stage section's duty zone id (0: none typed), following the stage shown (by its id, last seen), and the duty picker's search.
     private int stageTerritory;
+    private string? stageShownId;
+    private string stageSearch = string.Empty;
     // The id field's value while typed; set on Enter.
     private int weatherId;
     private bool weatherIdTyping;
@@ -79,7 +81,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawWater(session, session.WorldWaterHousing);
         DrawHouse(session, session.WorldWaterHousing);
         DrawVoid(session.WorldVoid);
-        DrawStage(session.Stage, session.WeatherSheet);
+        DrawStage(session);
         DrawStudio(session.StudioSets);
         DrawFestivals(session.Festivals);
         DrawSections(session);
@@ -454,8 +456,10 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     /// generated: <see cref="WorldStage.ShowTerritory"/>). The first draw starts its scans on a worker
     /// thread; a show refused (or a piece that didn't load) shows here.
     /// </summary>
-    private void DrawStage(WorldStage stage, WeatherCatalog weathers)
+    private void DrawStage(PoseSession session)
     {
+        var stage = session.Stage;
+        var weathers = session.WeatherSheet;
         stage.Prepare();
         var on = stage.On;
         Ui.SectionHeader("Stage", on ? "Shown" : "Off");
@@ -464,47 +468,47 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Hint("No stages could be read.");
             return;
         }
-        // A generated stage (shown by its zone id) isn't in the catalog: the shown one comes first.
-        var selected = stage.Scene ?? stage.Catalog.Find(stage.Selected) ?? stage.Catalog.Scenes[0];
-        Ui.Label("Scene");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##world-stage-scene", selected.Name))
-        {
-            closeOnEscape();
-            foreach (var scene in stage.Catalog.Scenes)
-                if (ImGui.Selectable($"{scene.Name}##world-stage-{scene.Id}", scene.Id == selected.Id) && scene.Id != selected.Id)
-                {
-                    stage.Selected = scene.Id;
-                    stageProblem = on ? stage.Show(scene.Id) : null;
-                }
-            ImGui.EndCombo();
-        }
-        if (Ui.Checkbox("Show the stage##world-stage", ref on))
-            if (on)
-                stageProblem = stage.Show(stage.Selected);
+        // The shown stage, else the curated one picked; a generated duty not shown yet has no controls of its own.
+        var selected = stage.Scene ?? stage.Catalog.Find(stage.Selected);
+        // The zone id field follows the stage shown; what was typed stays otherwise.
+        if (stage.Scene is { } shownScene && shownScene.Id != stageShownId)
+            stageTerritory = (int)shownScene.Territory;
+        stageShownId = stage.Scene?.Id;
+        DrawDutyPicker(session, stage, on);
+        // Ticked too while a show waits for its duty's files (the stage tries it each tick); unticking drops it.
+        var ticked = on || stage.PendingShow != null;
+        if (Ui.Checkbox("Show the stage##world-stage", ref ticked))
+            if (ticked)
+                ShowStage(stage, stage.Selected);
             else
             {
                 stage.Hide();
                 stageProblem = null;
             }
-        Ui.Tooltip("Build the scene around the selected actor. This also hides the zone.");
-        // Any duty by its zone id: its curated stage, else one generated from the duty's files (read in the background the first time).
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X * 0.4f);
-        ImGui.InputInt("##world-stage-territory", ref stageTerritory, 0, 0);
-        Ui.Tooltip("A duty's zone id (TerritoryType).");
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Hammer, "Build duty", "Build the duty with this zone id around the selected actor. A duty without a ready-made stage is built from its own files, which takes a moment the first time.", enabled: stageTerritory > 0))
-            stageProblem = stage.ShowTerritory((uint)stageTerritory);
+        Ui.Tooltip("Build the duty around the selected actor. This also hides the zone. A duty without a ready-made stage is built from its own files, which takes a moment the first time.");
+        if (stage.PendingShow != null)
+            Ui.HintWrapped("Reading the duty's files…");
+        // Any duty by its zone id, folded: its curated stage, else one generated from the duty's files.
+        if (ImGui.TreeNode("Advanced###world-stage-advanced"))
+        {
+            ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X * 0.4f);
+            ImGui.InputInt("##world-stage-territory", ref stageTerritory, 0, 0);
+            Ui.Tooltip("A duty's zone id (TerritoryType).");
+            ImGui.SameLine();
+            if (Ui.IconTextButton(FontAwesomeIcon.Hammer, "Build duty", "Build the duty with this zone id around the selected actor.", enabled: stageTerritory > 0))
+                ShowStage(stage, StageIds.Generated((uint)stageTerritory));
+            ImGui.TreePop();
+        }
         if (on && stage.Queued > 0)
             Ui.HintWrapped($"Building: {stage.Made} of {stage.Made + stage.Queued} pieces made.");
-        if (selected.Floor != null)
+        if (selected?.Floor != null)
         {
             var ice = stage.IceFloor;
             if (Ui.Checkbox("Ice floor##world-stage-floor", ref ice))
                 stageProblem = stage.SetIceFloor(ice);
             Ui.Tooltip("The duty's ice floor. Untick for the dark floor.");
         }
-        if (selected.Plates.Length > 0)
+        if (selected?.Plates.Length > 0)
         {
             var ground = stage.Ground;
             if (Ui.Checkbox("Ground##world-stage-ground", ref ground))
@@ -512,10 +516,11 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Tooltip("The duty's terrain under the stage.");
         }
         var lit = stage.DutyLights;
-        if (Ui.Checkbox("Duty lights##world-stage-lights", ref lit))
+        var lightCount = stage.Scene is { Lights.Length: > 0 } shownLights ? $" ({stage.LightIds.Count} of {shownLights.Lights.Length})" : string.Empty;
+        if (Ui.Checkbox($"Duty lights{lightCount}##world-stage-lights", ref lit))
             stageProblem = stage.SetDutyLights(lit);
         Ui.Tooltip($"Add the duty's lights, up to the {WorldStage.MaxLights} nearest the stage. You can edit them in Lights. They aren't saved with the scene.");
-        if (selected.Env != null)
+        if (selected?.Env != null)
             DrawDutySky(stage, weathers);
         // The radius takes effect when the slider is let go: a change while shown builds the stage again.
         var radius = stageRadius ?? stage.Radius;
@@ -530,10 +535,100 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         Ui.Tooltip("How far from the duty's start pieces are built. A smaller radius builds faster.");
         if (Ui.IconTextButton(FontAwesomeIcon.Crosshairs, "Move to the selected actor", "Rebuild the stage around the selected actor.", enabled: on))
             stageProblem = stage.Move();
-        if (selected.Groups.Any(group => group.Timelines is { Length: > 0 }))
+        if (selected != null && selected.Groups.Any(group => group.Timelines is { Length: > 0 }))
             DrawAnimatedStates(stage, selected, on);
-        if ((stageProblem ?? stage.Problem) is { } trouble)
+        if (on && selected?.Layers != null)
+            DrawLayers(stage, selected);
+        if ((stageProblem ?? stage.PendingProblem ?? stage.Problem) is { } trouble)
             Ui.Banner("world-stage-problem", Severity.Warning, trouble);
+    }
+
+    /// <summary>
+    /// The duty picker (<see cref="DutyCatalog"/>): a searchable list, the ready-made stages first, then every duty and cutscene zone by kind,
+    /// each with its tooltip (kind, expansion, zone id and path, the other zones that share it). Picking one selects it, and shows it now while
+    /// a stage is shown. The list is read from the sheets on a worker the first time.
+    /// </summary>
+    private void DrawDutyPicker(PoseSession session, WorldStage stage, bool on)
+    {
+        var duties = session.Duties;
+        IReadOnlyList<DutyEntry> entries = duties.IsCompletedSuccessfully ? duties.Result : [];
+        var curated = stage.Catalog.Scenes.Select(scene => (scene.Id, scene.Name, scene.Territory)).ToList();
+        var label = stage.Scene?.Name ?? stage.Catalog.Find(stage.Selected)?.Name
+            ?? (StageIds.Territory(stage.Selected) is { } zone && entries.FirstOrDefault(entry => entry.Territory == zone) is { } entry ? entry.Label : stage.Selected);
+        Ui.Label("Duty");
+        ImGui.SetNextItemWidth(-1);
+        if (!ImGui.BeginCombo("##world-stage-scene", label, ImGuiComboFlags.HeightLarge))
+            return;
+        closeOnEscape();
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        ImGui.SetNextItemWidth(-1);
+        Ui.SearchBox("##world-stage-search", ref stageSearch, "Search by name, code, kind, expansion or zone id");
+        if (duties.IsFaulted)
+            Ui.HintWrapped($"The duty list couldn't be read: {duties.Exception?.GetBaseException().Message}");
+        else if (!duties.IsCompleted)
+            Ui.HintWrapped("Reading the duty list…");
+        // A heading each kind and expansion (the list is in that order).
+        string? heading = null;
+        foreach (var pick in DutyCatalog.Picks(entries, curated, stageSearch))
+        {
+            var group = pick.Kind is { } kind ? pick.Expansion.Length > 0 ? $"{DutyCatalog.Name(kind)}, {pick.Expansion}" : DutyCatalog.Name(kind) : "Ready-made";
+            if (group != heading)
+            {
+                heading = group;
+                Ui.Muted(group);
+            }
+            if (ImGui.Selectable($"{pick.Label}##world-stage-{pick.Id}", pick.Id == stage.Selected))
+            {
+                stage.Selected = pick.Id;
+                stageTerritory = (int)pick.Territory;
+                // Read in the background now, so the show finds it ready; while a stage is shown (or waits), the pick is shown.
+                if (pick.Kind != null)
+                    stage.ReadAhead(pick.Territory);
+                // Picking the stage shown drops a show still waiting (the request does).
+                if (on || stage.PendingShow != null)
+                    ShowStage(stage, pick.Id);
+                else
+                    stageProblem = null;
+            }
+            Ui.Tooltip(pick.Tooltip);
+        }
+        ImGui.EndCombo();
+    }
+
+    /// <summary>Shows the stage of that id (<see cref="WorldStage.Request"/>); while its duty's files are still read, the stage tries it each tick.</summary>
+    private void ShowStage(WorldStage stage, string id)
+    {
+        var problem = stage.Request(id);
+        stageProblem = problem == WorldStage.Scanning ? null : problem;
+    }
+
+    /// <summary>
+    /// A generated stage's layers, folded: each with its counts and a checkbox, on by default as the builder has them; a change builds the stage
+    /// again with them (kept for the duty), Reset to defaults puts the builder's back.
+    /// </summary>
+    private void DrawLayers(WorldStage stage, StageScene scene)
+    {
+        if (!ImGui.CollapsingHeader("Layers###world-stage-layers"))
+            return;
+        var layers = scene.Layers!;
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset to defaults", "Turn the duty's layers on or off as they first were.",
+                enabled: layers.Any(layer => layer.On != layer.DefaultOn)))
+            stageProblem = stage.ResetLayers(scene.Territory);
+        for (var index = 0; index < layers.Length; index++)
+        {
+            var layer = layers[index];
+            var on = layer.On;
+            var counts = layer.On || layer.Pieces > 0 ? $"{layer.Pieces} made" : $"{layer.Instances} instances";
+            if (layer.Excluded > 0)
+                counts += $", {layer.Excluded} left out";
+            if (layer.Duplicates > 0)
+                counts += $", {layer.Duplicates} repeated";
+            if (Ui.Checkbox($"{layer.Name} ({counts})##world-stage-layer-{index}", ref on))
+                stageProblem = stage.SetLayer(scene.Territory, index, on);
+            Ui.Tooltip($"{layer.File}/{layer.Name}: {layer.Instances} instances{(layer.Festival != 0 ? $", festival {layer.Festival}" : string.Empty)}. "
+                + (layer.DefaultOn ? "On by default." : "Off by default.") + " Left out: markers, collision and battle effects, in any layer.");
+        }
     }
 
     /// <summary>The stage's animated states, folded: each group with timelines, then each named slot with Play and Stop (shown only while the stage is).</summary>

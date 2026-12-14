@@ -287,6 +287,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             editor = new PoseEditor(session, configuration, settings.Save);
             // The stage goes to the selected actor: the picks first, then the posed actor.
             session.PosedActor = () => editor.ActorIndex;
+            // The generated stages' layers chosen per duty zone, kept in the settings (read on each call: a Bridge test's release puts them back).
+            session.Stage.LayerChoices = new StageLayerChoices(() => configuration.StageLayerSets, settings.Save);
             import = new ImportPreview(session, editor, configuration, settings.Save, () => gameGui.GameUiHidden, log);
             framework.Update += import.Tick;
             // After the session's own handler: an actor that went leaves no index-keyed state behind for the next one at its index.

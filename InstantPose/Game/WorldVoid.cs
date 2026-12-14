@@ -93,6 +93,9 @@ internal sealed class WorldVoid(IVoidGame game, Func<bool> gposing, Action<strin
     /// </summary>
     public Action<bool, string>? Leaving { get; set; }
 
+    /// <summary>Runs at the start of every <see cref="Restore"/> (the checkbox, Reset all), on or not, with the reason.</summary>
+    public Action<string>? Restoring { get; set; }
+
     /// <summary>How many instance addresses <see cref="Excluded"/> holds now.</summary>
     public int ExcludedCount => Excluded?.Invoke().Count ?? 0;
 
@@ -208,6 +211,7 @@ internal sealed class WorldVoid(IVoidGame game, Func<bool> gposing, Action<strin
     /// <summary>Shows the zone again as found (the checkbox, Reset all); nothing when off. In another zone it is forgotten unwritten.</summary>
     public VoidExit Restore(string reason)
     {
+        Restoring?.Invoke(reason);
         if (!On)
             return default;
         if (game.Territory != Territory)

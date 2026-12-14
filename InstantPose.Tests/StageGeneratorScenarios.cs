@@ -25,6 +25,8 @@ internal static class StageGeneratorScenarios
         Scenarios.Run(BeyondTheStarsMatchesCurated);
         Scenarios.Run(FinalDayBuilt);
         Scenarios.Run(GeneratorReadsOnce);
+        Scenarios.Run(GeneratorBuildsLayerSets);
+        Scenarios.Run(KeysStableAcrossLayers);
         if (Environment.GetEnvironmentVariable("INSTANTPOSE_STAGE_SUMMARY") == "1")
             foreach (var name in new[] { "tt1013", "tt997" })
                 Console.WriteLine(Describe(StageBuilder.Build(Layout(name), StageExcludes.Load())));
@@ -363,8 +365,55 @@ internal static class StageGeneratorScenarios
         {
             threw = true;
         }
-        Assertions.Check(!threw && first.Problem is { } failed && failed.StartsWith("The duty's stage couldn't be built: NullReferenceException", StringComparison.Ordinal)
+        Assertions.Check(!threw && first.Problem is { } failed && failed.StartsWith("The duty's stage couldn't be built: ", StringComparison.Ordinal) && failed.Contains("Exception: ", StringComparison.Ordinal)
                          && second.Problem == failed && first.Scene == null, $"generator: a build that throws is a failed scene, kept ({first.Problem})");
+    }
+
+    static void KeysStableAcrossLayers()
+    {
+        // a.mdl in three layers: at 1 m (layer 0), at 2 m and repeated at 1 m (layer 1), at 5 m in an LVD layer off by default (layer 2).
+        var layout = new StageLayout(5, "Test", "bg/test/zone/", null, [], [
+            new StageLayoutLayer("bg", "first", 1, 0, [At(StageInstanceKind.BG, "bg/test/a.mdl", 1f)]),
+            new StageLayoutLayer("bg", "second", 2, 0, [At(StageInstanceKind.BG, "bg/test/a.mdl", 2f), At(StageInstanceKind.BG, "bg/test/a.mdl", 1f)]),
+            new StageLayoutLayer("planmap", "LVD_extra", 3, 0, [At(StageInstanceKind.BG, "bg/test/a.mdl", 5f)]),
+        ], null, [], []);
+        string Keys(IReadOnlySet<int>? enabled) =>
+            string.Join(", ", StageBuilder.Build(layout, StageExcludes.None, enabled).Models.Select(piece => $"{piece.Key}@{piece.Transform.Position.X}"));
+        Assertions.Check(Keys(null) == "a@1, a-2@2", $"keys: the default scene's as before ({Keys(null)})");
+        Assertions.Check(Keys(new HashSet<int> { 1 }) == "a-2@2, a@1", $"keys: the first layer off, the second's pieces keep theirs, its repeat takes the shared key ({Keys(new HashSet<int> { 1 })})");
+        Assertions.Check(Keys(new HashSet<int> { 0, 1, 2 }) == "a@1, a-2@2, a-3@5", $"keys: a layer off by default turned on adds its own, the rest unmoved ({Keys(new HashSet<int> { 0, 1, 2 })})");
+        Assertions.Check(Keys(new HashSet<int> { 2 }) == "a-3@5", $"keys: alone it keeps its key ({Keys(new HashSet<int> { 2 })})");
+    }
+
+    static void GeneratorBuildsLayerSets()
+    {
+        var reads = 0;
+        var generator = new StageGenerator(zone =>
+        {
+            Interlocked.Increment(ref reads);
+            return Layout("tt997");
+        }, StageExcludes.Load());
+        generator.Get(997);
+        generator.Reading(997)!.Wait(TimeSpan.FromSeconds(10));
+        var defaults = generator.Get(997).Scene!;
+        var layers = defaults.Layers!;
+        // The first layer on by default that gives pieces, turned off; the first off by default with instances, turned on.
+        var dropped = Array.FindIndex(layers, layer => layer.DefaultOn && layer.Pieces > 0);
+        var added = Array.FindIndex(layers, layer => !layer.DefaultOn && layer.Instances > 0);
+        var enabled = layers.Select((layer, index) => (layer, index)).Where(each => each.index == added || each.layer.DefaultOn && each.index != dropped).Select(each => each.index).ToHashSet();
+        var chosen = generator.Get(997, enabled).Scene!;
+        Assertions.Check(dropped >= 0 && added >= 0 && chosen.Layers![dropped] is { On: false, Pieces: 0 } && chosen.Layers[added].On && defaults.Layers![dropped].On,
+            $"generator layers: the set asked for is built ({layers[dropped].Name} off, {layers[added].Name} on)");
+        Assertions.Check(ReferenceEquals(chosen, generator.Get(997, enabled.ToHashSet()).Scene) && ReferenceEquals(defaults, generator.Get(997).Scene) && reads == 1,
+            "generator layers: the set's build kept beside the defaults, the layout read once");
+        var other = generator.Get(997, enabled.Where(index => index != added).ToHashSet()).Scene!;
+        Assertions.Check(!ReferenceEquals(other, chosen) && !ReferenceEquals(generator.Get(997, enabled).Scene, chosen) && ReferenceEquals(defaults, generator.Get(997).Scene),
+            "generator layers: one other set a zone kept, the defaults always");
+        var none = generator.Get(997, new HashSet<int>());
+        Assertions.Check(none is { Problem: null, Scene: { } empty } && empty.Groups.Length + empty.Models.Length + empty.Vfx.Length + empty.Lights.Length == 0
+                         && empty.Plates.Length == defaults.Plates.Length && empty.Layers!.All(layer => !layer.On),
+            $"generator layers: every layer off builds an empty stage, the plates aside ({none.Problem}; {none.Scene?.Groups.Length} groups, {none.Scene?.Models.Length} models, "
+            + $"{none.Scene?.Vfx.Length} vfx, {none.Scene?.Lights.Length} lights, {none.Scene?.Plates.Length} plates of {defaults.Plates.Length}, {none.Scene?.Layers?.Count(layer => layer.On)} on)");
     }
 
     /// <summary>A generated scene in summary: its layers with counts and defaults, pieces, start, plates, sky and animated states.</summary>

@@ -13,6 +13,8 @@
   <ItemGroup>
     <Compile Include="..\..\InstantPose\Game\StageLayout.cs" Link="Plugin\StageLayout.cs" />
     <Compile Include="..\..\InstantPose\Game\StageReader.cs" Link="Plugin\StageReader.cs" />
+    <Compile Include="..\..\InstantPose\Game\DutyCatalog.cs" Link="Plugin\DutyCatalog.cs" />
+    <Compile Include="..\..\InstantPose\Game\DutyRows.cs" Link="Plugin\DutyRows.cs" />
   </ItemGroup>
 
   <ItemGroup>

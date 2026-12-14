@@ -21,7 +21,9 @@ namespace InstantPose.Testing;
 /// stage_get (read only), stage_on, stage_off, stage_floor, stage_move, stage_sky, stage_timeline and stage_set read, show, remove, switch the
 /// floor of, move, switch the duty sky of, play or stop an animated state of, and set the radius and ground of the stage (<see cref="WorldStage"/>)
 /// as the World editor's Stage section does, short unless compact is false; stage_on with territory shows a duty's stage (its curated file, else
-/// generated). stage_layout (read only) reads a duty's generated stage in summary (<see cref="StageGenerator"/>).
+/// generated). stage_layout (read only) reads a duty's generated stage in summary (<see cref="StageGenerator"/>). stage_layers reads a duty's
+/// generated stage's layers, turns one on or off (layer, by index or name, and on) or puts the defaults back (reset), as the Stage section's
+/// Layers do, kept for the duty in the settings unsaved (release_settings puts them back).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -190,6 +192,66 @@ internal sealed partial class BridgeTools
                     throw new ArgumentException($"stage_layout: {asked} isn't a zone id (a TerritoryType row).");
                 return OnFramework(() => (JsonNode)StageLayoutNode(asked is { } zone ? (uint)zone : session.WorldState.Territory));
             }
+            case "stage_layers":
+            {
+                var stageScans = session.StageGame.Scans;
+                var asked = Int(arguments, "territory");
+                if (asked is < 1)
+                    throw new ArgumentException($"stage_layers: {asked} isn't a zone id (a TerritoryType row).");
+                // The layer by index or by name; with on, turned on or off; reset puts the builder's defaults back. Neither reads only.
+                var layerNode = arguments["layer"] as JsonValue;
+                int? layerIndex = layerNode != null && layerNode.TryGetValue<int>(out var index) ? index : null;
+                var layerName = layerNode != null && layerNode.TryGetValue<string>(out var named) ? named : null;
+                bool? layerOn = arguments["on"] is JsonValue onValue && onValue.TryGetValue<bool>(out var onFlag) ? onFlag : null;
+                var reset = arguments["reset"] is JsonValue resetValue && resetValue.TryGetValue<bool>(out var resetFlag) && resetFlag;
+                if (layerOn != null && layerIndex == null && layerName == null)
+                    throw new ArgumentException("stage_layers: give layer (its index or name) with on.");
+                if (layerOn == null && (layerIndex != null || layerName != null) && !reset)
+                    throw new ArgumentException("stage_layers: give on (true or false) with layer.");
+                return OnFramework(() =>
+                {
+                    var stage = session.Stage;
+                    var zone = asked is { } given ? (uint)given : stage.Scene?.Territory ?? session.WorldState.Territory;
+                    if (stage.Catalog.Scenes.Any(scene => scene.Territory == zone))
+                        throw new ArgumentException($"stage_layers: zone {zone}: {WorldStage.HandMade}");
+                    string message;
+                    if (reset)
+                    {
+                        Refuse(stage.ResetLayers(zone, persist: false));
+                        message = $"Zone {zone}'s layers are back to their defaults.";
+                    }
+                    else if (layerOn is { } wanted)
+                    {
+                        var layers = stage.LayersOf(zone, out var why) ?? throw new ArgumentException(why);
+                        string? unfound = null;
+                        var at = layerIndex ?? WorldStage.FindLayer(layers, layerName!, out unfound);
+                        if (at < 0)
+                            throw new ArgumentException($"stage_layers: {unfound}");
+                        Refuse(stage.SetLayer(zone, at, wanted, persist: false));
+                        message = $"Turned zone {zone}'s layer {at} {(wanted ? "on" : "off")}.";
+                    }
+                    else
+                        message = $"Zone {zone}'s layers.";
+                    var node = StageNode(message, stageScans, false);
+                    var shown = stage.LayersOf(zone, out var problem);
+                    node["layersTerritory"] = zone;
+                    node["layersProblem"] = problem;
+                    node["layersSaved"] = stage.LayerChoices?.Kept(zone) is { } saved ? new JsonArray([.. saved.Select(layer => (JsonNode)layer)]) : null;
+                    node["layers"] = shown == null ? null : new JsonArray([.. shown.Select((layer, at) => (JsonNode)new JsonObject
+                    {
+                        ["index"] = at,
+                        ["file"] = layer.File,
+                        ["name"] = layer.Name,
+                        ["instances"] = layer.Instances,
+                        ["pieces"] = layer.Pieces,
+                        ["excluded"] = layer.Excluded,
+                        ["duplicates"] = layer.Duplicates,
+                        ["defaultOn"] = layer.DefaultOn,
+                        ["on"] = layer.On,
+                    })]);
+                    return (JsonNode)node;
+                });
+            }
             case "restore_check":
                 return OnFramework(() =>
                 {
@@ -284,7 +346,7 @@ internal sealed partial class BridgeTools
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record, env_apply, "
                     + "preset_list, preset_save, preset_apply, preset_rename, preset_delete, void_get, void_on, void_off, stage_get, stage_on, stage_off, "
-                    + "stage_floor, stage_move, stage_sky, stage_timeline, stage_set or stage_layout.");
+                    + "stage_floor, stage_move, stage_sky, stage_timeline, stage_set, stage_layout or stage_layers.");
         }
     }
 
@@ -310,6 +372,8 @@ internal sealed partial class BridgeTools
             ["gposing"] = session.GPose.IsGPosing,
             ["scene"] = stage.Scene?.Id,
             ["selected"] = stage.Selected,
+            ["pending"] = stage.PendingShow,
+            ["pendingProblem"] = stage.PendingProblem,
             ["stages"] = new JsonArray([.. stage.Catalog.Scenes.Select(scene => (JsonNode)new JsonObject { ["id"] = scene.Id, ["name"] = scene.Name, ["territory"] = scene.Territory })]),
             ["catalogProblem"] = stage.Catalog.Problem,
             ["offset"] = stage.On ? new JsonArray(stage.Offset.X, stage.Offset.Y, stage.Offset.Z) : null,
