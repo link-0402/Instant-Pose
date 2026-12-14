@@ -45,6 +45,12 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     /// <summary>The scene loader: no scene is autosaved while it runs.</summary>
     public SceneLoader? SceneLoader { get; set; }
 
+    /// <summary>
+    /// Whether a Bridge test runs (it holds the settings): the timed autosaves then go to <see cref="TestRoot"/> as the Bridge tool's do,
+    /// so a test's poses never prune the user's autosaves.
+    /// </summary>
+    public Func<bool>? Testing { get; set; }
+
     /// <summary>Where the autosaves go.</summary>
     public string Root => root;
 
@@ -134,7 +140,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
                      session.Gestures.Active == null && session.Gestures.Group is not { Yields: false })
             {
                 last = DateTime.UtcNow;
-                Start(false);
+                Start(false, Testing?.Invoke() == true);
             }
         }
         catch (Exception error)

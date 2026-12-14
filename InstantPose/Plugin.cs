@@ -288,7 +288,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // After the session's own handler: an actor that went leaves no index-keyed state behind for the next one at its index.
             session.Tracker.ActorRemoved += editor.ActorRemoved;
             session.Tracker.ActorRemoved += import.ActorRemoved;
-            autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log);
+            autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log) { Testing = () => settings.Held };
             framework.Update += autoSaver.Tick;
             session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
             // After the session's handler, so the tracker has run this tick.
