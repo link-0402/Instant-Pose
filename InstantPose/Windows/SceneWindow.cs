@@ -821,11 +821,10 @@ internal sealed class SceneWindow : ToolWindow
         {
             ActorKind.Yours => "you",
             ActorKind.Ours => "spawned",
-            ActorKind.OursCompanion => "companion",
             _ => null,
         };
         var posed = row.Index == editor.ActorIndex;
-        if (Row(row.Kind == ActorKind.OursCompanion ? FontAwesomeIcon.Paw : FontAwesomeIcon.User, row.Shown, mark,
+        if (Row(FontAwesomeIcon.User, row.Shown, mark,
                 posing.Pick == ScenePick.Actor && session.Picks.Contains(row.Id), posed))
         {
             problem = roster.Click(row, keys.Ctrl, keys.Shift, actorRows);
@@ -895,7 +894,7 @@ internal sealed class SceneWindow : ToolWindow
             opening = RenamePopup;
         }
         if (UiHelpers.MenuItem("Clone", roster.Refusal(row, ActorAction.Clone), "Spawn a copy, with the + menu's options."))
-            problem = roster.Clone(row.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
+            problem = roster.Clone(row.Index, roster.CopyPosition).Problem;
         if (UiHelpers.MenuItem("Move to you", roster.Refusal(row, ActorAction.MoveToYou), "Move it to your character, facing the same way."))
             problem = roster.MoveToYou(row.Index);
         if (UiHelpers.MenuItem("Move to camera", roster.Refusal(row, ActorAction.MoveToCamera) ?? editor.ModelBlocked, "Move it under the camera at its own height."))
@@ -921,7 +920,7 @@ internal sealed class SceneWindow : ToolWindow
 
     /// <summary>
     /// The Actors group's + menu: New actor, Clone selected, From the world, a minion, monster, NPC, mount or ornament from the NPC library
-    /// (<see cref="DrawNpcPicker"/>), From a preset, Presets, and the options a new actor takes.
+    /// (<see cref="DrawNpcPicker"/>), From a preset, Presets, and the option a new actor takes.
     /// </summary>
     private void DrawActorAdd()
     {
@@ -931,7 +930,7 @@ internal sealed class SceneWindow : ToolWindow
         var you = actorRows.FirstOrDefault(row => row.Kind == ActorKind.Yours);
         var cloneRefused = you == null ? "Your character isn't loaded yet." : roster.Refusal(you, ActorAction.Clone);
         if (UiHelpers.MenuItem("New actor", cloneRefused, "Spawn a copy of your character."))
-            problem = roster.Clone(you!.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
+            problem = roster.Clone(you!.Index, roster.CopyPosition).Problem;
         var picked = session.Picks.Count;
         if (UiHelpers.MenuItem($"Clone selected ({picked})", picked > 0 ? null : "Ctrl+click or Shift+click rows to select actors first."))
             problem = roster.ClonePicked().Problem;
@@ -961,10 +960,6 @@ internal sealed class SceneWindow : ToolWindow
         if (UiHelpers.MenuItem("Presets...", null, "Make and edit actor presets."))
             ShowPresets();
         ImGui.Separator();
-        var reserve = roster.ReserveCompanion;
-        if (ImGui.MenuItem("Reserve companion", reserve, true))
-            roster.ReserveCompanion = !reserve;
-        Ui.Tooltip("Lets a spawned actor take its source's companion, or be given one later.");
         var copyPosition = roster.CopyPosition;
         if (ImGui.MenuItem("Spawn at drawn position", copyPosition, true))
             roster.CopyPosition = !copyPosition;
@@ -1336,8 +1331,9 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.PushID(row);
         if (entry.Kind is NpcKind.Minion or NpcKind.Mount or NpcKind.Ornament)
         {
-            if (entry.Icon != 0)
-                ImGui.Image(textures.GetFromGameIcon(new GameIconLookup(entry.Icon)).GetWrapOrEmpty().Handle, size);
+            // A missing icon file would throw from GetFromGameIcon, every frame, inside the popup's scopes.
+            if (entry.Icon != 0 && textures.TryGetFromGameIcon(new GameIconLookup(entry.Icon), out var icon))
+                ImGui.Image(icon.GetWrapOrEmpty().Handle, size);
             else
                 ImGui.Dummy(size);
             ImGui.SameLine();

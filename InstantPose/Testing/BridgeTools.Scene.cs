@@ -401,7 +401,6 @@ internal sealed partial class BridgeTools
                 ["pose"] = actor.Pose?.Bones.Count,
                 ["look"] = actor.Look != null,
                 ["hidden"] = actor.Hidden,
-                ["companion"] = actor.Companion?.ToString(),
                 ["links"] = actor.Links is not { } links ? null : new JsonObject
                 {
                     ["collection"] = links.Collection?.Name,

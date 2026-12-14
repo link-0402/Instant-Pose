@@ -65,7 +65,7 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// <summary>
 /// The live session captured into a <see cref="SceneRecord"/> (p8-map row P8.2, decisions 2, 3, 4 and 9). Taken: your GPose character (object
 /// 201) as You and Instant Pose's settled spawns, in the actor list's order with You first; every other tracked actor (another plugin's, the
-/// game's) is left out and listed, a spawn's minion, mount or ornament goes as its spawn's companion. Each actor is saved under its rename, else
+/// game's) is left out and listed. Each actor is saved under its rename, else
 /// "Actor N" numbered in the scene's order (You is 1), never a game name of any actor tracked (<see cref="SceneNames"/>). The origin is 201's
 /// grounded drawn spot (its model transform's original when it has an edit) and its yaw, and every part is mapped with
 /// <see cref="ScenePlacement.Into"/>. A spawn keeps its collection, design and profile by id and name; a link name holding a game name keeps
@@ -120,8 +120,6 @@ internal static class SceneCapture
         foreach (var actor in input.Actors.OrderBy(actor => actor == you ? 0 : 1))
         {
             var index = actor.Id.ObjectIndex;
-            if (actor.Kind == ActorKind.OursCompanion)
-                continue;
             if (!Takes(actor.Kind) || actor.Kind == ActorKind.Yours && actor != you)
             {
                 left.Add("Skipped an actor that isn't a spawned actor. Scenes keep only your character and spawned actors.");
@@ -145,20 +143,12 @@ internal static class SceneCapture
             var look = reads.Look(index, out var lookProblem);
             if (look == null)
                 left.Add($"{label}: its look wasn't saved ({lookProblem ?? "couldn't read it"}).");
-            CompanionPick? companion = null;
             SceneLinks? links = null;
             if (actor.Kind == ActorKind.Ours && actor.Spawn is { } spawn)
-            {
-                var pets = spawn.Companions.Picks.ToList();
-                if (pets.Count > 0)
-                    companion = pets[0];
-                if (pets.Count > 1)
-                    left.Add($"{label}: only its {pets[0]} was saved. Scenes keep one companion per actor.");
                 links = Links(actor, spawn, label, reads, gameNames, left);
-            }
             var scene = new SceneActor(Guid.NewGuid(), actor == you, name, into.Point(ScenePlacement.Grounded(actor.Model?.Original.Position ?? place.Drawn, place.DrawOffset)),
                 into.Facing(place.Yaw), actor.Model is { } model ? into.Model(model) : null, pose, look is { } drawn ? SceneNames.Look(drawn, name) : null, actor.Hidden,
-                companion, links, pose != null ? actor.Expressions : null);
+                links, pose != null ? actor.Expressions : null);
             if (SceneRecords.ActorProblem(scene) is { } why)
             {
                 left.Add($"Skipped {label}: {why}");

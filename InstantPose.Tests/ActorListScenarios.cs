@@ -294,13 +294,12 @@ internal static class ActorListScenarios
 
     static void RowRules()
     {
-        Assertions.Check(ActorRules.Kind(201, false, false) == ActorKind.Yours && ActorRules.Kind(202, true, false) == ActorKind.Ours &&
-                         ActorRules.Kind(203, false, true) == ActorKind.OursCompanion && ActorRules.Kind(240, false, false) == ActorKind.NotOurs,
-            "rules: you at 201, our spawns, their companions, and everything else not ours");
+        Assertions.Check(ActorRules.Kind(201, false) == ActorKind.Yours && ActorRules.Kind(202, true) == ActorKind.Ours &&
+                         ActorRules.Kind(203, false) == ActorKind.NotOurs && ActorRules.Kind(240, false) == ActorKind.NotOurs,
+            "rules: you at 201, our spawns, and everything else not ours");
         Assertions.Check(ActorRules.Refusal(ActorKind.Ours, ActorAction.Delete) == null, "rules: our spawn can be deleted");
-        Assertions.Check(ActorRules.Refusal(ActorKind.NotOurs, ActorAction.Delete) != null && ActorRules.Refusal(ActorKind.Yours, ActorAction.Delete) != null &&
-                         ActorRules.Refusal(ActorKind.OursCompanion, ActorAction.Delete) is { } companion && companion.Contains("deleted with its actor"),
-            "rules: another tool's actor, your copy and a spawn's companion can't be deleted");
+        Assertions.Check(ActorRules.Refusal(ActorKind.NotOurs, ActorAction.Delete) != null && ActorRules.Refusal(ActorKind.Yours, ActorAction.Delete) != null,
+            "rules: another tool's actor and your copy can't be deleted");
         Assertions.Check(ActorRules.Refusal(ActorKind.Yours, ActorAction.MoveToYou) != null, "rules: your own copy isn't moved to itself");
         var others = new[] { ActorAction.Pick, ActorAction.Rename, ActorAction.Hide, ActorAction.MoveToYou, ActorAction.MoveToCamera, ActorAction.Clone };
         Assertions.Check(others.All(action => ActorRules.Refusal(ActorKind.NotOurs, action) == null && ActorRules.Refusal(ActorKind.Ours, action) == null),

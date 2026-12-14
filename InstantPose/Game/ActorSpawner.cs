@@ -11,13 +11,10 @@ namespace InstantPose.Game;
 /// The game calls behind <see cref="ActorSpawns"/>, lifted from Instant Edit's <c>Services/Actors/ActorSpawner.cs</c>: a client battle
 /// character copied from a tracked GPose actor and then onto itself (so Penumbra gives it its own identity), named, placed with its
 /// defaults and no draw offset, and added to GPose; deleted by <c>RemoveCharacterFromGPose</c> then <c>DeleteObjectByIndex(slot, 0)</c>.
-/// Brio's spawn flags (<c>Game/Actor/ActorSpawnService.cs</c>, GPL-3.0): a reserved companion slot (<c>CreateBattleCharacter</c> param 1,
-/// with the companion, mount and ornament copied) and the source's drawn spot. Also Brio's <c>HeightScaleUpdate</c> guard
-/// (<c>Game/GPose/GPoseService.cs</c>): the game's function is skipped in GPose, where it crashes on a spawn's null effect container
-/// after GPose began in water, and also while a spawn of ours outlives GPose until its delete; spawning is refused without it. Brio's
-/// companion calls (<c>Game/Actor/ActorSpawnService.cs</c> <c>CreateCompanion</c> and <c>publicSetCompanion</c>,
-/// <c>Game/Actor/Extensions/CharacterExtensions.cs</c> <c>HasCompanionSlot</c> and <c>GetCompanionInfo</c>): a minion, mount or ornament set
-/// up in a reserved companion slot, read back, and its object drawn once ready. Ktisis's overworld list (<c>Services/Game/ActorService.cs</c>,
+/// Brio's spawn flag (<c>Game/Actor/ActorSpawnService.cs</c>, GPL-3.0): the source's drawn spot; never a companion slot
+/// (<c>CreateBattleCharacter</c> param 0). Also Brio's <c>HeightScaleUpdate</c> guard (<c>Game/GPose/GPoseService.cs</c>): the game's function
+/// is skipped in GPose, where it crashes on a spawn's null effect container after GPose began in water, and also while a spawn of ours
+/// outlives GPose until its delete; spawning is refused without it. Ktisis's overworld list (<c>Services/Game/ActorService.cs</c>,
 /// <c>GetOverworldActors</c>, and <c>Common/Extensions/GameObjectEx.cs</c>, <c>IsEnabled</c> and <c>IsDrawing</c>, GPL-3.0, rules in
 /// <see cref="WorldSources"/>): the actors from the world a spawn can copy, read from the whole object table, each the source of the same
 /// native spawn rather than Ktisis's own GPose event. Addresses are identity keys only: every call looks the slot up again and
@@ -58,7 +55,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
     public SpawnSource? Source(int objectIndex)
     {
         var character = SourceAt(objectIndex);
-        return character == null ? null : new SpawnSource(tracker.Find(objectIndex)!.Name, HasCompanion(character));
+        return character == null ? null : new SpawnSource(tracker.Find(objectIndex)!.Name);
     }
 
     public string? PlayerName => objects.LocalPlayer?.Name.TextValue;
@@ -96,8 +93,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         string.Equals(objects.LocalPlayer?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase) ||
         tracker.Actors.Any(actor => string.Equals(actor.Name, name, StringComparison.OrdinalIgnoreCase));
 
-    public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition,
-        nint worldAddress = 0)
+    public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool copyPosition, nint worldAddress = 0)
     {
         string? refused = null;
         var source = worldAddress == 0 ? SourceAt(sourceIndex) : WorldAt(sourceIndex, worldAddress, out refused);
@@ -110,7 +106,7 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
             var manager = ClientObjectManager.Instance();
             if (manager == null)
                 return (null, "Couldn't create the actor.");
-            var slot = manager->CreateBattleCharacter(param: (byte)(reserveCompanion ? 1 : 0));
+            var slot = manager->CreateBattleCharacter(param: 0);
             if (slot == NoSlot)
                 return (null, "No free actor slots.");
             var made = manager->GetObjectByIndex((ushort)slot);
@@ -128,11 +124,8 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         try
         {
             var character = (Character*)actor.Address;
-            var flags = CharacterSetupContainer.CopyFlags.WeaponHiding;
-            if (copyCompanion)
-                flags |= CharacterSetupContainer.CopyFlags.Companion | CharacterSetupContainer.CopyFlags.Ornament | CharacterSetupContainer.CopyFlags.Mount;
             // The copy onto itself makes Penumbra record the actor as its own parent, so it gets its own identity.
-            character->CharacterSetup.CopyFromCharacter(source, flags);
+            character->CharacterSetup.CopyFromCharacter(source, CharacterSetupContainer.CopyFlags.WeaponHiding);
             character->CharacterSetup.CopyFromCharacter(character, CharacterSetupContainer.CopyFlags.None);
 
             step = "name";
@@ -159,23 +152,6 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         catch (Exception e)
         {
             log.Warning(e, $"Actor spawn failed: {step}");
-            // A companion copied before the failure goes first, as on every other delete: one at a time, read again after each.
-            if (reserveCompanion)
-            {
-                for (var round = 0; round < 3 && CompanionsOf(actor).Next is { } pick; round++)
-                {
-                    try
-                    {
-                        if (!SetupCompanion(actor, pick.Kind, 0))
-                            break;
-                    }
-                    catch (Exception destroy)
-                    {
-                        log.Warning(destroy, $"Could not destroy the failed spawn's {pick}.");
-                        break;
-                    }
-                }
-            }
             Delete(actor);
             return (null, "Couldn't spawn the actor.");
         }
@@ -208,83 +184,6 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
     {
         var character = Held(actor);
         return character == null ? 0 : (nint)character->GameObject.DrawObject;
-    }
-
-    /// <summary>Brio draws a clone's companion once it is ready (<c>ActorSpawnService.CloneCharacter</c>).</summary>
-    public bool DrawCompanion(SpawnedActor actor)
-    {
-        var character = Held(actor);
-        if (character == null || character->ChildObject == null)
-            return true;
-        var child = &character->ChildObject->GameObject;
-        if (child->DrawObject != null)
-            return true;
-        if (!child->IsReadyToDraw())
-            return false;
-        child->EnableDraw();
-        return true;
-    }
-
-    /// <summary>
-    /// Brio's <c>GetCompanionInfo</c>, with all three read: each kind whose object is out in the companion slot, by its row id. A minion is out
-    /// while its object pointer is set; its id is the container's <c>CompanionId</c>, else its object's <c>BaseId</c> (Brio's) when that is 0.
-    /// </summary>
-    public CompanionsOut CompanionsOf(SpawnedActor actor)
-    {
-        var character = Held(actor);
-        if (character == null || character->ChildObject == null)
-            return default;
-        var companion = character->CompanionData.CompanionObject;
-        var companionId = character->CompanionData.CompanionId;
-        return new CompanionsOut(
-            companion == null ? (ushort)0 : companionId != 0 ? companionId : (ushort)companion->Character.GameObject.BaseId,
-            character->Mount.MountObject != null ? character->Mount.MountId : (ushort)0,
-            character->OrnamentData.OrnamentObject != null ? character->OrnamentData.OrnamentId : (ushort)0);
-    }
-
-    /// <summary>
-    /// Brio's <c>ActorSpawnService.publicSetCompanion</c>: <c>SetupCompanion(id, 0)</c>, <c>CreateAndSetupMount(id, 0, 0, 0, 0, 0, 0)</c> or
-    /// <c>SetupOrnament(id, 0)</c>; id 0 destroys. Only with the companion slot's child object there (Brio's <c>HasCompanionSlot</c>): the
-    /// game's setup doesn't check for one.
-    /// </summary>
-    public bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id)
-    {
-        var character = Held(actor);
-        if (character == null || character->ChildObject == null)
-            return false;
-        switch (kind)
-        {
-            case CompanionKind.Companion:
-                character->CompanionData.SetupCompanion((short)id, 0);
-                return true;
-            case CompanionKind.Mount:
-                character->Mount.CreateAndSetupMount((short)id, 0, 0, 0, 0, 0, 0);
-                return true;
-            case CompanionKind.Ornament:
-                character->OrnamentData.SetupOrnament((short)id, 0);
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    public bool CompanionReadyToDraw(SpawnedActor actor)
-    {
-        var character = Held(actor);
-        return character != null && character->ChildObject != null && character->ChildObject->GameObject.IsReadyToDraw();
-    }
-
-    public bool CompanionDrawn(SpawnedActor actor)
-    {
-        var character = Held(actor);
-        return character != null && character->ChildObject != null && character->ChildObject->GameObject.DrawObject != null;
-    }
-
-    public void EnableCompanionDraw(SpawnedActor actor)
-    {
-        var character = Held(actor);
-        if (character != null && character->ChildObject != null)
-            character->ChildObject->GameObject.EnableDraw();
     }
 
     /// <summary>
@@ -374,11 +273,6 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
         var you = (GameObject*)objects.GetObjectAddress(GPoseIndices.First);
         return you == null ? null : you->Position;
     }
-
-    /// <summary>Brio's <c>HasSpawnedCompanion</c>: a child object that is its companion, mount or ornament.</summary>
-    private static bool HasCompanion(Character* character) =>
-        character->ChildObject != null &&
-        (character->OrnamentData.OrnamentObject != null || character->Mount.MountObject != null || character->CompanionData.CompanionObject != null);
 
     /// <summary>The actor's character, or null when its client slot no longer holds the recorded address.</summary>
     private static Character* Held(SpawnedActor actor)

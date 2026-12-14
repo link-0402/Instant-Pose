@@ -106,7 +106,7 @@ internal static partial class ActorScenarios
     static void McdfApplied()
     {
         var (spawns, game, _, _) = MakeMcdf();
-        spawns.Clone(201, false, true, false);
+        spawns.Clone(201, true, false);
         Settle(spawns);
         order.Clear();
         var load = McdfLoadOf();
@@ -134,7 +134,7 @@ internal static partial class ActorScenarios
         foreach (var exit in new[] { "delete", "gpose end", "step outside gpose", "gone by itself", "unload" })
         {
             var (spawns, game, _, _) = MakeMcdf();
-            spawns.Clone(201, false, true);
+            spawns.Clone(201, true);
             Settle(spawns);
             var load = McdfLoadOf();
             spawns.ApplyMcdf(202, load);
@@ -180,7 +180,7 @@ internal static partial class ActorScenarios
         Assertions.Check(spawns.ApplyMcdf(240, load) is { Applied: false, Problem: not null } && temporaries.Calls.Count == 0 && !Directory.Exists(load.Folder),
             "mcdf refused: another tool's actor, no call, the folder deleted");
         Assertions.Check(spawns.ApplyMcdf(201, McdfLoadOf()) is { Applied: false } && temporaries.Calls.Count == 0, "mcdf refused: your GPose character");
-        spawns.Clone(201, false, true);
+        spawns.Clone(201, true);
         Assertions.Check(spawns.ApplyMcdf(202, McdfLoadOf()) is { Applied: false } && temporaries.Calls.Count == 0, "mcdf refused: a spawn not drawn yet");
         Settle(spawns);
         looks.Calls.Clear();
@@ -205,7 +205,7 @@ internal static partial class ActorScenarios
         foreach (var failing in new[] { "create", "mod", "assign" })
         {
             var (spawns, _, _, _) = MakeMcdf();
-            spawns.Clone(201, false, true);
+            spawns.Clone(201, true);
             Settle(spawns);
             temporaries.CreateFails = failing == "create";
             temporaries.ModFails = failing == "mod";
@@ -227,7 +227,7 @@ internal static partial class ActorScenarios
     static void McdfReplaced()
     {
         var (spawns, _, _, _) = MakeMcdf();
-        spawns.Clone(201, false, true);
+        spawns.Clone(201, true);
         Settle(spawns);
         var first = McdfLoadOf();
         spawns.ApplyMcdf(202, first);
@@ -251,7 +251,7 @@ internal static partial class ActorScenarios
         looks.States[201] = "G201";
         profiles.Active[0] = "P0";
         collections.Parents[201] = 0;
-        spawns.Clone(201, false, true);
+        spawns.Clone(201, true);
         Settle(spawns);
         order.Clear();
         spawns.ApplyMcdf(202, McdfLoadOf(profile: null, manipulations: ""));

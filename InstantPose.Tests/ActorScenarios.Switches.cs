@@ -62,7 +62,7 @@ internal static partial class ActorScenarios
     {
         var (spawns, game, _, _) = MakeSwitched();
         SwitchAll(false);
-        spawns.Clone(201, false, true);
+        spawns.Clone(201, true);
         Settle(spawns);
         Assertions.Check(!order.Any(PluginCall) && game.Calls.Contains("draw 202"), "switched off: the spawn is drawn with no Penumbra, Glamourer or Customize+ call" + Detail(order));
         var notes = spawns.Views[0].Notes;
@@ -78,7 +78,7 @@ internal static partial class ActorScenarios
 
         // Back on, the next spawn copies as before.
         var (again, _, _, _) = MakeSwitched();
-        again.Clone(201, false, true);
+        again.Clone(201, true);
         Settle(again);
         Assertions.Check(order.Contains("glamourer apply 202 G201") && order.Contains("profile apply 202 P0") && order.Any(call => call.StartsWith("assign 202", StringComparison.Ordinal)),
             "switched on: the spawn gets the source's collection, look and profile" + Detail(order));
@@ -88,7 +88,7 @@ internal static partial class ActorScenarios
     static void SwitchedOffBeforeDraw()
     {
         var (spawns, _, _, _) = MakeSwitched();
-        spawns.Clone(201, false, true);
+        spawns.Clone(201, true);
         AllowedNow[LinkPlugin.Glamourer] = false;
         AllowedNow[LinkPlugin.CustomizePlus] = false;
         Settle(spawns);
@@ -110,7 +110,7 @@ internal static partial class ActorScenarios
     {
         var (spawns, _, collections, _) = MakeSwitched();
         profiles.ById = "PX";
-        spawns.Clone(201, false, true);
+        spawns.Clone(201, true);
         Settle(spawns);
         Assertions.Check(spawns.SetDesign(202, DesignLink) == null && spawns.SetProfile(202, ProfileLink) == null && spawns.SetCollection(202, OldLink).Problem == null,
             "panels on: the picks go on");
@@ -133,7 +133,7 @@ internal static partial class ActorScenarios
     static void SwitchedOffMcdf()
     {
         var (spawns, _, _, _) = MakeSwitched();
-        spawns.Clone(201, false, true, false);
+        spawns.Clone(201, true, false);
         Settle(spawns);
         AllowedNow[LinkPlugin.Penumbra] = false;
         order.Clear();
@@ -162,7 +162,7 @@ internal static partial class ActorScenarios
         foreach (var exit in new[] { "delete", "delete all", "step outside gpose", "gone by itself" })
         {
             var (spawns, game, _, _) = MakeSwitched();
-            spawns.Clone(201, false, true);
+            spawns.Clone(201, true);
             Settle(spawns);
             spawns.ApplyMcdf(202, McdfLoadOf());
             Assertions.Check(spawns.Views[0] is { Glamourer: true, CustomizePlus: true, Mcdf: not null } && store.Owned("Pose One") != null, $"undo {exit}: the links are live");

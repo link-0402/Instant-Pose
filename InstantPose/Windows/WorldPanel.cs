@@ -427,8 +427,9 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
 
     private void Icon(PoseSession session, byte id, Vector2 size)
     {
-        if (session.WeatherSheet.Find(id) is { Icon: > 0 } entry)
-            ImGui.Image(textures.GetFromGameIcon(new GameIconLookup(entry.Icon)).GetWrapOrEmpty().Handle, size);
+        // A missing icon file would throw from GetFromGameIcon, every frame.
+        if (session.WeatherSheet.Find(id) is { Icon: > 0 } entry && textures.TryGetFromGameIcon(new GameIconLookup(entry.Icon), out var icon))
+            ImGui.Image(icon.GetWrapOrEmpty().Handle, size);
         else
             ImGui.Dummy(size);
     }

@@ -66,7 +66,7 @@ internal sealed class McdfFileActions(PoseSession session, ActorRoster roster, I
         else if (roster.Refusal(you, ActorAction.Clone) is { } refused)
             problem = refused;
         else
-            (spawned, problem) = session.Spawns.Clone(you.Index, roster.ReserveCompanion, roster.CopyPosition, false);
+            (spawned, problem) = session.Spawns.Clone(you.Index, roster.CopyPosition, false);
         if (spawned == null)
         {
             session.McdfFolders.Drop(load.Folder);

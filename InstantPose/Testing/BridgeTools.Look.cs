@@ -157,7 +157,7 @@ internal sealed partial class BridgeTools
         var index = made.Actor.ObjectIndex;
         if (wait)
         {
-            // The spawn settles first (its companion setup can take up to 1000 frames), then Penumbra's redraw.
+            // The spawn settles first (30 seconds at most), then Penumbra's redraw.
             var started = DateTime.UtcNow;
             while (DateTime.UtcNow - started < TimeSpan.FromSeconds(30) && OnFramework(() => session.Mcdf.Waiting(index)))
                 Thread.Sleep(50);
@@ -296,24 +296,26 @@ internal sealed partial class BridgeTools
         var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
         var parts = CharaParts(arguments);
         var file = CharaFileActions.Load(CharaPath(arguments), out var unreadable) ?? throw new ArgumentException(unreadable);
-        var made = OnFramework(() =>
+        var (made, queued) = OnFramework(() =>
         {
             var charas = window.Charas ?? throw new ArgumentException("The posing core hasn't started.");
+            // Spawned with a problem: the file couldn't be queued, so the spawn stays a copy of you.
             var (spawned, why) = charas.Spawn(file, parts);
-            return spawned ?? throw new ArgumentException(why);
+            return (spawned ?? throw new ArgumentException(why), why);
         });
         var index = made.Actor.ObjectIndex;
         if (wait)
             CharaSpawnWaited(index, frames);
         return OnFramework(() =>
         {
-            var last = session.Charas.Last is { } result && result.Actor.ObjectIndex == index ? result : null;
+            // This spawn's own result only: an earlier actor at the index has another address.
+            var last = session.Charas.Last is { } result && result.Actor == new LookActor(index, made.Actor.Address) ? result : null;
             return (JsonNode)new JsonObject
             {
                 ["spawned"] = session.Spawns.Views.FirstOrDefault(view => view.Actor == made.Actor) is { } view ? SpawnNode(view) : null,
                 ["waiting"] = session.Charas.Waiting(index),
-                ["applied"] = last is { Outcome: not null, Problem: null },
-                ["problem"] = last?.Problem,
+                ["applied"] = queued == null && last is { Outcome: not null, Problem: null },
+                ["problem"] = queued ?? last?.Problem,
                 ["outcome"] = last?.Outcome is { } outcome ? LookOutcomeNode(outcome) : null,
                 ["parts"] = NpcApply.Describe(parts),
                 ["asked"] = NamesNode(CharaApply.Mask(parts, file)),
@@ -323,7 +325,7 @@ internal sealed partial class BridgeTools
     }
 
     /// <summary>
-    /// A spawn's queued file waited for: the spawn settles first (its companion setup can take up to 1000 frames, 30 seconds at most), then up to
+    /// A spawn's queued file waited for: the spawn settles first (30 seconds at most), then up to
     /// <paramref name="frames"/> frames for its redraw and for its colours after.
     /// </summary>
     private void CharaSpawnWaited(int index, int frames)
@@ -460,21 +462,23 @@ internal sealed partial class BridgeTools
         var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
         var kind = String(arguments, "kind") is { } named ? NpcKindOf(named) : throw new ArgumentException("Give kind: battle, event, mount, minion or ornament.");
         var id = Int(arguments, "id") is { } row and >= 0 ? (uint)row : throw new ArgumentException("Give id, the NPC's row id (0 or more).");
-        var (made, entry) = OnFramework(() =>
+        var (made, entry, queued) = OnFramework(() =>
         {
             var charas = window.Charas ?? throw new ArgumentException("The posing core hasn't started.");
             if (session.NpcSheet.Load() == null)
                 throw new ArgumentException("The NPC library isn't read yet; try again.");
             var npc = session.NpcSheet.Find(kind, id) ?? throw new ArgumentException($"The library has no {NpcKindName(kind)} row {id}.");
+            // Spawned with a problem: the look couldn't be queued, so the spawn stays a copy of you.
             var (spawned, why) = charas.SpawnNpc(npc);
-            return (spawned ?? throw new ArgumentException(why), npc);
+            return (spawned ?? throw new ArgumentException(why), npc, why);
         });
         var index = made.Actor.ObjectIndex;
         if (wait)
             CharaSpawnWaited(index, frames);
         return OnFramework(() =>
         {
-            var last = session.Charas.Last is { } result && result.Actor.ObjectIndex == index ? result : null;
+            // This spawn's own result only: an earlier actor at the index has another address.
+            var last = session.Charas.Last is { } result && result.Actor == new LookActor(index, made.Actor.Address) ? result : null;
             var view = session.Spawns.Views.FirstOrDefault(spawn => spawn.Actor == made.Actor);
             return (JsonNode)new JsonObject
             {
@@ -490,8 +494,8 @@ internal sealed partial class BridgeTools
                 },
                 ["spawned"] = view != null ? SpawnNode(view) : null,
                 ["waiting"] = session.Charas.Waiting(index),
-                ["applied"] = last is { Outcome: not null, Problem: null },
-                ["problem"] = last?.Problem,
+                ["applied"] = queued == null && last is { Outcome: not null, Problem: null },
+                ["problem"] = queued ?? last?.Problem,
                 ["outcome"] = last?.Outcome is { } outcome ? LookOutcomeNode(outcome) : null,
                 ["asked"] = NamesNode(CharaApply.Mask(NpcParts.All, NpcApply.File(entry.Look))),
                 ["actor"] = LookGetNode(index),
@@ -501,15 +505,17 @@ internal sealed partial class BridgeTools
 
     private static string NpcKindName(NpcKind kind) => kind.ToString().ToLowerInvariant();
 
-    private static NpcKind NpcKindOf(string name)
+    /// <summary>One kind by name, for npc_apply and npc_spawn; <paramref name="orAll"/> offers "all" too in the error (npc_list, <see cref="NpcKindsOf"/>).</summary>
+    private static NpcKind NpcKindOf(string name, bool orAll = false)
     {
         foreach (var kind in NpcCatalog.Kinds)
             if (NpcKindName(kind) == name.Trim().ToLowerInvariant())
                 return kind;
-        throw new ArgumentException($"kind: unknown '{name}': battle, event, mount, minion, ornament or all.");
+        throw new ArgumentException($"kind: unknown '{name}': battle, event, mount, minion {(orAll ? "or ornament, or all" : "or ornament")}.");
     }
 
-    private static NpcKinds NpcKindsOf(string? name) => name == null || name.Trim().Equals("all", StringComparison.OrdinalIgnoreCase) ? NpcKinds.All : NpcCatalog.Bit(NpcKindOf(name));
+    private static NpcKinds NpcKindsOf(string? name) =>
+        name == null || name.Trim().Equals("all", StringComparison.OrdinalIgnoreCase) ? NpcKinds.All : NpcCatalog.Bit(NpcKindOf(name, orAll: true));
 
     /// <summary>
     /// extended_set and shader_set: the held values given (values: {field: number or [components]}, the group's fields only; shader colours as

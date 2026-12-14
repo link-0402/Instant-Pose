@@ -35,7 +35,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly IGameGui gameGui;
     private readonly ITargetManager targets;
     private readonly IDataManager data;
-    private readonly ISeStringEvaluator strings;
     private readonly ITextureProvider textures;
     private readonly LinkUiHost host;
     private readonly WindowSystem windowSystem = new("InstantPose");
@@ -79,7 +78,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
         IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui,
-        ITargetManager targets, IDataManager data, ISeStringEvaluator strings, IAddonLifecycle addonLifecycle, IChatGui chat)
+        ITargetManager targets, IDataManager data, IAddonLifecycle addonLifecycle, IChatGui chat)
     {
         this.keyState = keyState;
         this.addonLifecycle = addonLifecycle;
@@ -87,7 +86,6 @@ public sealed class Plugin : IAsyncDalamudPlugin
         this.gameGui = gameGui;
         this.targets = targets;
         this.data = data;
-        this.strings = strings;
         this.textures = textures;
         this.pluginInterface = pluginInterface;
         this.commands = commands;
@@ -284,8 +282,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             framework.Update += autoSaver.Tick;
             session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
             // After the session's handler, so the tracker has run this tick.
-            roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => sceneWindow.IsOpen,
-                new CompanionCatalog(data, strings, log), log);
+            roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => sceneWindow.IsOpen, log);
             framework.Update += roster.Tick;
             freeKeys = new FreeCameraKeys(session, editor, configuration, settings.Save, keys);
             framework.Update += freeKeys.Tick;

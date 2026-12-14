@@ -36,7 +36,7 @@ internal static class SceneLoadChoices
 
     public static string Help(SceneParts part) => part switch
     {
-        SceneParts.Actors => "Spawn the scene's actors with their names, companions and hidden state.",
+        SceneParts.Actors => "Spawn the scene's actors with their names and hidden state.",
         SceneParts.Looks => "Apply the spawned actors' saved looks.",
         SceneParts.YourLook => "Apply your character's saved look until you leave GPose.",
         SceneParts.Links => "Apply Penumbra, Glamourer, Customize+ and MCDF settings to the new spawned actors only.",

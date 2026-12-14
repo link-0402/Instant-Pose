@@ -19,10 +19,9 @@ internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorK
 }
 
 /// <summary>
-/// The actor list's actions, shared by the Scene window's Actors group and the Bridge tool: the rows (the player's copy, our spawns with their
-/// companions, every other tracked actor marked not ours), rename (the list's name only, Brio's design), hide and show, Move to you, Move to
-/// camera, clone and delete (ours only), a minion, mount or ornament (ours with a companion slot only, from <see cref="CompanionCatalog"/>),
-/// each on any row the rules allow (<see cref="ActorRules"/>); the actors from the world listed and copied in (<see cref="WorldSources"/>); the partner presets spawned, saved and
+/// The actor list's actions, shared by the Scene window's Actors group and the Bridge tool: the rows (the player's copy, our spawns, every
+/// other tracked actor marked not ours), rename (the list's name only, Brio's design), hide and show, Move to you, Move to camera, clone and
+/// delete (ours only), each on any row the rules allow (<see cref="ActorRules"/>); the actors from the world listed and copied in (<see cref="WorldSources"/>); the partner presets spawned, saved and
 /// deleted (<see cref="PartnerPresetStore"/>, <see cref="ActorSpawns.SpawnPreset"/>); and the GPose target sync, Brio's
 /// <c>Game/Core/TargetService.cs</c> (GPL-3.0) with its two settings (<c>Config/PosingConfiguration.cs</c>), run once a tick
 /// (<see cref="TargetSync"/>); and the setting that hides player names in the lists, the pickers and the GPose target window
@@ -42,9 +41,8 @@ internal sealed class ActorRoster : IDisposable
     private readonly HookStatus tickErrors = new("GPose target sync", "framework tick");
 
     public ActorRoster(PoseSession session, PoseEditor editor, Configuration config, Action save, ITargetManager targets, IObjectTable objects,
-        Func<bool> windowOpen, CompanionCatalog companions, IPluginLog log)
+        Func<bool> windowOpen, IPluginLog log)
     {
-        Companions = companions;
         this.session = session;
         this.editor = editor;
         this.config = config;
@@ -57,12 +55,7 @@ internal sealed class ActorRoster : IDisposable
         session.Tracker.ActorRemoved += OnActorRemoved;
     }
 
-    /// <summary>The minions, mounts and ornaments a spawn with a companion slot can be given.</summary>
-    public CompanionCatalog Companions { get; }
-
-    /// <summary>The New actor button's options, for this session: a companion slot reserved, and the source's drawn spot.</summary>
-    public bool ReserveCompanion { get; set; }
-
+    /// <summary>The New actor button's option, for this session: the source's drawn spot.</summary>
     public bool CopyPosition { get; set; }
 
     /// <summary>Whether picking an actor to pose makes it the GPose target; saved.</summary>
@@ -110,32 +103,26 @@ internal sealed class ActorRoster : IDisposable
     /// <summary>The GPose target now as an identity; address 0 for none.</summary>
     private ActorId TargetNow => targets.GPoseTarget is { } target ? new ActorId(target.ObjectIndex, target.Address) : default;
 
-    /// <summary>The rows in the list's order: you, our spawns each with its companions after it, then every other tracked actor.</summary>
+    /// <summary>The rows in the list's order: you, our spawns, then every other tracked actor.</summary>
     public List<ActorRow> Rows()
     {
         var actors = session.Tracker.Actors;
         var views = session.Spawns.Views;
-        var companions = new HashSet<nint>();
-        foreach (var view in views)
-            companions.UnionWith(session.Actions.Companions(view.Actor.ObjectIndex));
         var rows = new List<ActorRow>(actors.Count);
         var hide = config.HidePlayerNames;
         foreach (var actor in actors)
         {
             var id = new ActorId(actor.ObjectIndex, actor.Address);
             var spawn = views.FirstOrDefault(view => view.Actor.ObjectIndex == actor.ObjectIndex);
-            var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null, companions.Contains(actor.Address));
+            var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null);
             var rename = session.Names.Get(id);
             rows.Add(new ActorRow(id, rename ?? actor.Name, actor.Name, kind, spawn, session.Actions.Visible(actor.ObjectIndex),
                 ShownNames.Of(rename, actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex),
                 rename != null));
         }
-        // A companion goes after the spawn it belongs to; the rest by kind, then index.
-        int Owner(ActorRow row) => row.Kind == ActorKind.OursCompanion
-            ? views.FirstOrDefault(view => session.Actions.Companions(view.Actor.ObjectIndex).Contains(row.Id.Address))?.Actor.ObjectIndex ?? row.Index
-            : row.Index;
-        int Group(ActorRow row) => row.Kind switch { ActorKind.Yours => 0, ActorKind.Ours or ActorKind.OursCompanion => 1, _ => 2 };
-        return [.. rows.OrderBy(Group).ThenBy(Owner).ThenBy(row => row.Kind == ActorKind.OursCompanion).ThenBy(row => row.Index)];
+        // By kind, then index.
+        int Group(ActorRow row) => row.Kind switch { ActorKind.Yours => 0, ActorKind.Ours => 1, _ => 2 };
+        return [.. rows.OrderBy(Group).ThenBy(row => row.Index)];
     }
 
     public ActorRow? Row(int objectIndex) => Rows().FirstOrDefault(row => row.Index == objectIndex);
@@ -143,27 +130,9 @@ internal sealed class ActorRoster : IDisposable
     /// <summary>Why the action can't run on the actor now, or null.</summary>
     public string? Refusal(ActorRow row, ActorAction action)
     {
-        var refused = action == ActorAction.Companion
-            ? ActorRules.CompanionRefusal(row.Kind, row.Spawn?.CompanionSlot == true)
-            : ActorRules.Refusal(row.Kind, action);
-        if (refused != null)
+        if (ActorRules.Refusal(row.Kind, action) is { } refused)
             return refused;
-        return action is ActorAction.Hide or ActorAction.MoveToYou or ActorAction.MoveToCamera or ActorAction.Clone or ActorAction.Companion ? row.NotReady : null;
-    }
-
-    /// <summary>
-    /// Gives our spawn at the index the minion, mount or ornament, or takes away what it has out with <see cref="CompanionKind.None"/> or id 0
-    /// (<see cref="ActorSpawns.SetCompanion"/>); refused for any actor the rules don't allow, and for an id the game's sheets don't list. Why
-    /// not, or null.
-    /// </summary>
-    public string? SetCompanion(int objectIndex, CompanionKind kind, ushort id)
-    {
-        if (Find(objectIndex, ActorAction.Companion, out _) is { } problem)
-            return problem;
-        var pick = new CompanionPick(kind, id);
-        if (kind != CompanionKind.None && id != 0 && Companions.Find(pick) == null)
-            return $"The game has no {pick} with a model.";
-        return session.Spawns.SetCompanion(objectIndex, kind, id);
+        return action is ActorAction.Hide or ActorAction.MoveToYou or ActorAction.MoveToCamera or ActorAction.Clone ? row.NotReady : null;
     }
 
     /// <summary>The list's name for the actor; empty goes back to the game's. The game object keeps its name. Why not, or null.</summary>
@@ -210,11 +179,11 @@ internal sealed class ActorRoster : IDisposable
     }
 
     /// <summary>Clones the actor (any tracked one can be the source). The spawn isn't picked and doesn't become the GPose target.</summary>
-    public (SpawnView? Spawned, string? Problem) Clone(int objectIndex, bool reserveCompanion, bool copyPosition)
+    public (SpawnView? Spawned, string? Problem) Clone(int objectIndex, bool copyPosition)
     {
         if (Find(objectIndex, ActorAction.Clone, out _) is { } problem)
             return (null, problem);
-        return session.Spawns.Clone(objectIndex, reserveCompanion, copyPosition);
+        return session.Spawns.Clone(objectIndex, copyPosition);
     }
 
     /// <summary>
@@ -247,7 +216,7 @@ internal sealed class ActorRoster : IDisposable
 
     /// <summary>Spawns the preset with the New actor's options. The spawn isn't picked and doesn't become the GPose target.</summary>
     public (SpawnView? Spawned, string? Problem) SpawnPreset(Guid id) =>
-        session.Presets.Find(id) is { } preset ? session.Spawns.SpawnPreset(preset, ReserveCompanion, CopyPosition) : (null, "That preset is gone.");
+        session.Presets.Find(id) is { } preset ? session.Spawns.SpawnPreset(preset, CopyPosition) : (null, "That preset is gone.");
 
     /// <summary>
     /// Keeps the preset (a new one or an edit of one by its id), saved with <paramref name="persist"/>, else in the Bridge tool's unsaved copy.
@@ -282,7 +251,7 @@ internal sealed class ActorRoster : IDisposable
         string? first = null;
         foreach (var picked in session.Picks.Picked.ToArray())
         {
-            var (spawned, problem) = Clone(picked.ObjectIndex, ReserveCompanion, CopyPosition);
+            var (spawned, problem) = Clone(picked.ObjectIndex, CopyPosition);
             if (spawned != null)
                 done++;
             first ??= problem;

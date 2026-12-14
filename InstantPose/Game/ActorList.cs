@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace InstantPose.Game;
 
-/// <summary>Whose a tracked GPose actor is, for the actor list: the player's copy, a spawn of ours, a spawn's companion, or another's.</summary>
+/// <summary>Whose a tracked GPose actor is, for the actor list: the player's copy, a spawn of ours, or another's.</summary>
 internal enum ActorKind
 {
     /// <summary>The player's GPose copy (object 201).</summary>
@@ -10,9 +10,6 @@ internal enum ActorKind
 
     /// <summary>An actor Instant Pose spawned.</summary>
     Ours,
-
-    /// <summary>The companion, mount or ornament a spawn of ours has out.</summary>
-    OursCompanion,
 
     /// <summary>Any other tracked actor: Brio's, Ktisis's, the game's GPose copies.</summary>
     NotOurs,
@@ -28,39 +25,21 @@ internal enum ActorAction
     MoveToCamera,
     Clone,
     Delete,
-
-    /// <summary>Set a minion, mount or ornament.</summary>
-    Companion,
 }
 
-/// <summary>
-/// Which row actions an actor allows: only our spawns are deleted, the player's copy isn't moved to itself, and a minion, mount or ornament
-/// is set only on a spawn of ours made with a companion slot (Brio's <c>CompanionCapability.CreateIfEligible</c>, GPL-3.0), as the game's
-/// setup calls check nothing. No game access.
-/// </summary>
+/// <summary>Which row actions an actor allows: only our spawns are deleted, and the player's copy isn't moved to itself. No game access.</summary>
 internal static class ActorRules
 {
-    public const string NotOursCompanion = "Only spawned actors with a reserved companion can have a minion, mount or ornament.";
-    public const string NoCompanionSlot =
-        "This actor has no reserved companion. Spawn one with \"Reserve companion\" on to give it a minion, mount or ornament.";
+    public static ActorKind Kind(int objectIndex, bool ours) =>
+        ours ? ActorKind.Ours : objectIndex == GPoseIndices.First ? ActorKind.Yours : ActorKind.NotOurs;
 
-    public static ActorKind Kind(int objectIndex, bool ours, bool oursCompanion) =>
-        ours ? ActorKind.Ours : oursCompanion ? ActorKind.OursCompanion : objectIndex == GPoseIndices.First ? ActorKind.Yours : ActorKind.NotOurs;
-
-    /// <summary>Why the action isn't offered on an actor of this kind, or null when it is. A companion also needs the slot: <see cref="CompanionRefusal"/>.</summary>
+    /// <summary>Why the action isn't offered on an actor of this kind, or null when it is.</summary>
     public static string? Refusal(ActorKind kind, ActorAction action) => (kind, action) switch
     {
-        (ActorKind.OursCompanion, ActorAction.Delete) => "A companion is deleted with its actor. Delete that actor instead.",
         (not ActorKind.Ours, ActorAction.Delete) => "Only spawned actors can be deleted.",
         (ActorKind.Yours, ActorAction.MoveToYou) => "This is your own character.",
-        (ActorKind.OursCompanion, ActorAction.Companion) => "This is a companion. Set one on its actor instead.",
-        (not ActorKind.Ours, ActorAction.Companion) => NotOursCompanion,
         _ => null,
     };
-
-    /// <summary>Why a minion, mount or ornament can't be set on an actor of this kind, with or without a companion slot, or null when it can.</summary>
-    public static string? CompanionRefusal(ActorKind kind, bool companionSlot) =>
-        Refusal(kind, ActorAction.Companion) ?? (companionSlot ? null : NoCompanionSlot);
 
     /// <summary>
     /// Where Move to camera puts an actor standing at <paramref name="actor"/>: under the camera at <paramref name="eye"/>, at the actor's own
@@ -74,7 +53,6 @@ internal static class ActorRules
     {
         ActorKind.Yours => "You",
         ActorKind.Ours => "Spawned",
-        ActorKind.OursCompanion => "Spawned companion",
         _ => "Other",
     };
 }

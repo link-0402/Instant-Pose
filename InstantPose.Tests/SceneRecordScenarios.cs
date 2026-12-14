@@ -21,6 +21,7 @@ internal static class SceneRecordScenarios
         Scenarios.Run(RoundTrip);
         Scenarios.Run(WholeRefusals);
         Scenarios.Run(PartsLeftOut);
+        Scenarios.Run(OldCompanions);
         Scenarios.Run(WriteRefusals);
         Scenarios.Run(FrameMaths);
         Scenarios.Run(NameRules);
@@ -224,7 +225,6 @@ internal static class SceneRecordScenarios
                 new ModelPose(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.One), new ActorTransform(new Vector3(0.25f, 0, -0.5f), Pitched, new Vector3(1.1f))),
                 Pose(), Look()),
             new SceneActor(Spawn, false, SceneNames.Saved("Pose Partner", "Pose One", 2), new Vector3(1.5f, 0.02f, Third), -2.5f, null, Pose(), Look(), true,
-                new CompanionPick(CompanionKind.Mount, 12),
                 new SceneLinks(new PartnerLink(new Guid("11111111-2222-3333-4444-555555555555"), "MCPTest"), new PartnerLink(new Guid("21111111-2222-3333-4444-555555555555"), "Red dress"),
                     null, "AAEC", new SceneMcdf("char.mcdf", 123456789))),
             new SceneActor(Spawn2, false, "Actor 3", new Vector3(-1, 0, 2), 3.1f, null, null, null),
@@ -281,9 +281,10 @@ internal static class SceneRecordScenarios
         Assertions.Check(you.Model is { } model && Bits(model.Value, scene.Actors[0].Model!.Value.Value) && Bits(model.Original, scene.Actors[0].Model!.Value.Original) &&
                          Bits(spawn.Spot, scene.Actors[1].Spot) && Bits(spawn.Yaw, -2.5f) && spawn.Model == null && spawn.Hidden && !you.Hidden,
             "round trip: spots, yaws and model transforms to the bit, hidden kept");
-        Assertions.Check(spawn.Companion == new CompanionPick(CompanionKind.Mount, 12) && spawn.Links is { } links && links.Collection == scene.Actors[1].Links!.Collection &&
+        Assertions.Check(spawn.Links is { } links && links.Collection == scene.Actors[1].Links!.Collection &&
                          links.Design == scene.Actors[1].Links!.Design && links.Profile == null && links.Glamourer == "AAEC" && links.Mcdf == new SceneMcdf("char.mcdf", 123456789),
-            "round trip: a spawn's companion, links by id and name, Glamourer state and MCDF by name and size");
+            "round trip: a spawn's links by id and name, Glamourer state and MCDF by name and size");
+        Assertions.Check(!Encoding.UTF8.GetString(bytes).Contains("Companion", StringComparison.Ordinal), "round trip: no Companion key is written");
         Assertions.Check(you.Pose is { } pose && pose.Bones.Count == 4 && pose.Bones["j_sebo_a"] == Pose().Bones["j_sebo_a"] && pose.ModelDifference == null &&
                          pose.ModelAbsoluteValues == null && back.Actors[2].Pose == null && back.Actors[2].Look == null,
             "round trip: the pose's bones exactly, no model transform inside it; an actor without pose or look keeps none");
@@ -369,9 +370,6 @@ internal static class SceneRecordScenarios
         LeftOut(Tampered(root => Actor(root, 2)["Spot"] = JsonNode.Parse("[0, 0]")), "a spot that isn't three numbers", NoThird);
         LeftOut(Tampered(root => Actor(root, 2)["Spot"] = JsonNode.Parse("[0, -1e39, 0]")), "a spot that isn't finite", NoThird);
         LeftOut(Tampered(root => Actor(root, 2).Remove("Hidden")), "an actor missing a key", NoThird);
-        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "3", ["Id"] = 1 }), "a companion kind as a number", NoThird);
-        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Pet", ["Id"] = 1 }), "an unknown companion kind", NoThird);
-        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 70000 }), "a companion id past 65535", NoThird);
         LeftOut(Tampered(root => Actor(root, 2)["Model"] = new JsonObject { ["Original"] = SceneRecords.Write(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.One)),
             ["Value"] = SceneRecords.Write(new ActorTransform(Vector3.Zero, Quaternion.Identity, Vector3.Zero)) }), "a model transform scaled to nothing", NoThird);
         LeftOut(Tampered(root => Actor(root, 2)["Pose"] = new JsonObject { ["Bones"] = new JsonObject() }), "a pose without bones", NoThird);
@@ -396,8 +394,6 @@ internal static class SceneRecordScenarios
         LeftOut(Tampered(root => Actor(root, 1)["Links"]!["Mcdf"]!["Size"] = McdfFiles.MaxSourceBytes + 1), "an MCDF over the reader's size", NoSpawn);
         LeftOut(Tampered(root => Actor(root, 0)["Links"] = Actor(root, 1)["Links"]!.DeepClone()), "You with plugin links",
             scene => scene.Actors.Count == 2 && scene.Actors.All(actor => !actor.You));
-        LeftOut(Tampered(root => Actor(root, 0)["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 1 }), "You with a companion",
-            scene => scene.Actors.All(actor => !actor.You));
 
         LeftOut(Tampered(root => root["Props"]![0]!["Prop"]!["Model"] = JsonNode.Parse("[0, 5, 1]")), "a prop of model set 0, and its folder place",
             scene => scene.Props.Count == 0 && scene.Folders[0].Children.SequenceEqual([Spawn, Inner]));
@@ -421,6 +417,41 @@ internal static class SceneRecordScenarios
             "names: a look whose nickname was edited to another name reads back with the actor's saved name");
     }
 
+    /// <summary>
+    /// Older files kept a spawn's minion, mount or ornament as Companion {Kind, Id} (null for none) on every actor: whatever its shape, the
+    /// actor reads and a note says what isn't restored; null says nothing; an actor refused for another reason gets only its skip.
+    /// </summary>
+    static void OldCompanions()
+    {
+        static string[] Notes(Action<JsonObject> change) => [.. SceneRecords.Read(Tampered(change)).LeftOut];
+        const string Gone = "isn't restored: companions are no longer spawned.";
+        Assertions.Check(SceneRecords.Read(Tampered(root =>
+                         {
+                             foreach (var index in new[] { 0, 1, 2 })
+                                 Actor(root, index)["Companion"] = null;
+                         })) is { Scene.Actors.Count: 3, LeftOut.Count: 0, Problem: null },
+            "old companion: null on every actor, as older files wrote it, reads with no note");
+        Assertions.Check(Notes(root => Actor(root, 1)["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 12 }).SequenceEqual([$"Pose Partner's mount {Gone}"]) &&
+                         Notes(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Companion", ["Id"] = 3 }).SequenceEqual([$"Actor 3's minion {Gone}"]) &&
+                         Notes(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Ornament", ["Id"] = 4 }).SequenceEqual([$"Actor 3's ornament {Gone}"]),
+            "old companion: a minion, mount or ornament is named in its actor's note");
+        static bool AllKept(SceneRecord scene) => scene.Actors.Count == 3;
+        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Pet", ["Id"] = 1 }), "an old companion of an unknown kind keeps its actor", AllKept);
+        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = 3, ["Id"] = 70000 }), "an old companion kind as a number, an id past 65535", AllKept);
+        LeftOut(Tampered(root => Actor(root, 2)["Companion"] = 7), "an old companion that isn't an object", AllKept);
+        LeftOut(Tampered(root => Actor(root, 0)["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 1 }), "You with an old companion stays",
+            scene => scene.Actors.Count(actor => actor.You) == 1);
+        Assertions.Check(Notes(root => Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Pet" })[0] == $"Actor 3's companion {Gone}",
+            "old companion: a kind that can't be read is said as a companion");
+        var skipped = Notes(root =>
+        {
+            Actor(root, 2)["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 12 };
+            Actor(root, 2)["Yaw"] = 3.5f;
+        });
+        Assertions.Check(skipped.Any(note => note.StartsWith("Skipped actor 3", StringComparison.Ordinal)) && !skipped.Any(note => note.Contains(Gone, StringComparison.Ordinal)),
+            $"old companion: an actor skipped for another reason gets only its skip ({string.Join(" / ", skipped)})");
+    }
+
     private static void WriteRefused(SceneRecord scene, string what)
     {
         var bytes = SceneRecords.Write(scene, out var problem);
@@ -436,15 +467,12 @@ internal static class SceneRecordScenarios
         WriteRefused(Actors(scene.Actors[0], scene.Actors[1], With(2, actor => actor with { Yaw = float.NaN })), "a yaw that isn't a number");
         WriteRefused(Actors(scene.Actors[0], scene.Actors[1], With(2, actor => actor with { Spot = new Vector3(float.PositiveInfinity) })), "a spot that isn't finite");
         WriteRefused(Actors(With(0, actor => actor with { Links = scene.Actors[1].Links }), scene.Actors[1], scene.Actors[2]), "You with links");
-        WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Companion = new CompanionPick(CompanionKind.None, 3) }), scene.Actors[2]), "a companion of kind none");
         WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Links = actor.Links! with { Mcdf = new SceneMcdf("dir/char.mcdf", 5) } }), scene.Actors[2]),
             "an MCDF name with a folder");
         WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Links = actor.Links! with { Mcdf = new SceneMcdf("char?.mcdf", 5) } }), scene.Actors[2]),
             "an MCDF name a file can't have");
         WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Links = actor.Links! with { Mcdf = new SceneMcdf("char.mcdf", 0) } }), scene.Actors[2]),
             "an MCDF of no bytes");
-        WriteRefused(Actors(scene.Actors[0], With(1, actor => actor with { Companion = new CompanionPick(CompanionKind.Companion, 0) }), scene.Actors[2]),
-            "a companion with no id");
         WriteRefused(Actors(scene.Actors[0], scene.Actors[1], With(2, actor => actor with { Pose = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty) })),
             "a pose without bones");
         WriteRefused(Actors(With(0, actor => actor with { Pose = actor.Pose! with { Bones = actor.Pose.Bones.SetItem("j_nan", new MotionTransform(new Vector3(float.NaN), Quaternion.Identity, Vector3.One)) } }),

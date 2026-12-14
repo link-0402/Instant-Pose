@@ -150,22 +150,6 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
         return null;
     }
 
-    /// <summary>The addresses of the companion, mount and child object the actor has out, for telling a spawn's companion in the list.</summary>
-    public IEnumerable<nint> Companions(int objectIndex)
-    {
-        var character = CharacterAt(objectIndex);
-        if (character == null)
-            return [];
-        var found = new List<nint>(3);
-        if (character->ChildObject != null)
-            found.Add((nint)character->ChildObject);
-        if (character->CompanionData.CompanionObject != null)
-            found.Add((nint)character->CompanionData.CompanionObject);
-        if (character->Mount.MountObject != null)
-            found.Add((nint)character->Mount.MountObject);
-        return found;
-    }
-
     // Whether `character` is still the one `was` hid, on the same draw object.
     private static bool Hid(Character* character, (nint Character, nint Drawn, List<nint> Weapons) was) =>
         (nint)character == was.Character && character->GameObject.DrawObject != null && (nint)character->GameObject.DrawObject == was.Drawn;

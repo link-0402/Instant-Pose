@@ -19,10 +19,10 @@ internal sealed record SceneLinks(PartnerLink? Collection, PartnerLink? Design, 
 /// One actor of a scene: your GPose character (<paramref name="You"/>, object 201) or one of Instant Pose's spawns. Its id (folders and camera
 /// orbits name it), its saved name (<see cref="SceneNames"/>), its grounded spot and yaw and its model transform in the scene's frame, its pose
 /// (the bones alone: the model transform is <paramref name="Model"/>), its look as a <c>.chara</c> whose nickname is the saved name, whether it is
-/// hidden, for a spawn only its companion and plugin links, and its face expression weights (P9.8b; null for all 0, as older files read).
+/// hidden, for a spawn only its plugin links, and its face expression weights (P9.8b; null for all 0, as older files read).
 /// </summary>
 internal sealed record SceneActor(Guid Id, bool You, string Name, Vector3 Spot, float Yaw, ModelPose? Model, PoseFile? Pose, CharaFile? Look, bool Hidden = false,
-    CompanionPick? Companion = null, SceneLinks? Links = null, ExpressionWeights? Expressions = null);
+    SceneLinks? Links = null, ExpressionWeights? Expressions = null);
 
 internal sealed record ScenePropEntry(Guid Id, PropRecord Prop);
 
@@ -72,8 +72,8 @@ internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftO
 /// or a lighting setup centre set on (L5) an id that isn't an actor of the scene, and every folder problem (no
 /// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle).
 /// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
-/// check refuses (a name over <see cref="ActorNames.MaxLength"/>, a number out of range or not finite, an unknown enum name, You with a
-/// companion or links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name, a bone link that can't be used), the
+/// check refuses (a name over <see cref="ActorNames.MaxLength"/>, a number out of range or not finite, an unknown enum name, You with
+/// links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name, a bone link that can't be used), the
 /// environment, the picture, a folder's lighting setup centre that can't be read or isn't a Lights folder's (the folder stays, plain); a camera
 /// orbit, a light's or prop's bone link, a setup centre's actor or a folder child naming a part left out goes with it. No game access:
 /// the offline tests compile this file. Any thread.
@@ -149,10 +149,8 @@ internal static class SceneRecords
             return bones;
         if (actor.Look is { } look && LookProblem(look) is { } drawn)
             return drawn;
-        if (actor.You && (actor.Companion != null || actor.Links != null))
-            return "Your character has a companion or plugin links, which only spawned actors keep.";
-        if (actor.Companion is { } companion && (companion.Kind is not (CompanionKind.Companion or CompanionKind.Mount or CompanionKind.Ornament) || companion.Id == 0))
-            return "Its companion isn't a minion, mount or ornament with an ID.";
+        if (actor.You && actor.Links != null)
+            return "Your character has plugin links, which only spawned actors keep.";
         if (actor.Expressions is { } expressions && ExpressionWeights.Problem(expressions) is { } weights)
             return weights;
         return actor.Links is { } links ? LinksProblem(links) : null;
@@ -404,7 +402,6 @@ internal static class SceneRecords
             ["Yaw"] = actor.Yaw,
             ["Model"] = actor.Model is { } model ? new JsonObject { ["Original"] = Write(model.Original), ["Value"] = Write(model.Value) } : null,
             ["Hidden"] = actor.Hidden,
-            ["Companion"] = actor.Companion is { } companion ? new JsonObject { ["Kind"] = companion.Kind.ToString(), ["Id"] = companion.Id } : null,
             ["Links"] = actor.Links is { } links ? new JsonObject
             {
                 ["Collection"] = Write(links.Collection),
@@ -509,7 +506,7 @@ internal static class SceneRecords
         var origin = new SceneOrigin(CameraRecords.Vector3Of(originNode, "Position"), CameraRecords.Number(originNode, "Yaw"));
         var left = new List<string>();
         var dropped = new HashSet<Guid>();
-        var actors = Parts(root, "Actors", "Actor", ReadActor, left, dropped);
+        var actors = Parts(root, "Actors", "Actor", (item, id) => ReadActor(item, id, left), left, dropped);
         var props = Parts(root, "Props", "Prop", (item, id) => new ScenePropEntry(id, PropRecords.Read(CameraRecords.Required(item, "Prop"), out var why) ?? throw new InvalidDataException(why)),
             left, dropped);
         var lights = Parts(root, "Lights", "Light", ReadLight, left, dropped);
@@ -606,7 +603,11 @@ internal static class SceneRecords
         return parts;
     }
 
-    private static SceneActor ReadActor(JsonObject item, Guid id)
+    /// <summary>
+    /// The actor; an older file's Companion (a minion, mount or ornament the spawn had out, no longer spawned) is dropped with a note in
+    /// <paramref name="left"/> once the actor reads, whatever its shape.
+    /// </summary>
+    private static SceneActor ReadActor(JsonObject item, Guid id, List<string> left)
     {
         var name = CameraRecords.Required(item, "Name").GetValue<string>().Trim();
         var model = Optional(item, "Model") switch
@@ -615,18 +616,7 @@ internal static class SceneRecords
             JsonObject node => new ModelPose(TransformOf(node, "Original"), TransformOf(node, "Value")),
             _ => throw new InvalidDataException("Model isn't an object or null"),
         };
-        var companion = Optional(item, "Companion") switch
-        {
-            null => (CompanionPick?)null,
-            JsonObject node => new CompanionPick(CameraRecords.Required(node, "Kind").GetValue<string>() switch
-            {
-                "Companion" => CompanionKind.Companion,
-                "Mount" => CompanionKind.Mount,
-                "Ornament" => CompanionKind.Ornament,
-                var other => throw new InvalidDataException($"its companion kind '{other}' isn't Companion, Mount or Ornament"),
-            }, (ushort)Whole(node, "Id", 1, ushort.MaxValue)),
-            _ => throw new InvalidDataException("Companion isn't an object or null"),
-        };
+        var companion = OldCompanion(item["Companion"]);
         var links = Optional(item, "Links") switch
         {
             null => null,
@@ -659,9 +649,30 @@ internal static class SceneRecords
             _ => throw new InvalidDataException("Expressions isn't an object or null"),
         };
         var actor = new SceneActor(id, CameraRecords.Required(item, "You").GetValue<bool>(), name, CameraRecords.Vector3Of(item, "Spot"), CameraRecords.Number(item, "Yaw"), model,
-            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), companion, links, expressions);
-        return ActorProblem(actor) is { } problem ? throw new InvalidDataException(problem) : actor;
+            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), links, expressions);
+        if (ActorProblem(actor) is { } problem)
+            throw new InvalidDataException(problem);
+        if (companion != null)
+            left.Add($"{name}'s {companion} isn't restored: companions are no longer spawned.");
+        return actor;
     }
+
+    /// <summary>
+    /// What an older file's Companion was (older scenes kept a spawn's minion, mount or ornament as Kind and Id): "minion", "mount",
+    /// "ornament", or "companion" for a kind that can't be read; null for none. Never refuses: only what it was is said.
+    /// </summary>
+    private static string? OldCompanion(JsonNode? node) => node switch
+    {
+        null => null,
+        JsonObject old => (old["Kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) ? text : null) switch
+        {
+            "Companion" => "minion",
+            "Mount" => "mount",
+            "Ornament" => "ornament",
+            _ => "companion",
+        },
+        _ => "companion",
+    };
 
     /// <summary>
     /// The weights by slider id (an id not given is 0), and the bones holding another weight by slider id and bone name (older files have no

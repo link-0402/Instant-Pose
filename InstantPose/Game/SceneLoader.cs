@@ -10,7 +10,7 @@ internal enum SceneParts
 {
     None = 0,
 
-    /// <summary>The scene's spawns, spawned again, placed, with their companion and hidden state.</summary>
+    /// <summary>The scene's spawns, spawned again, placed, with their names and hidden state.</summary>
     Actors = 1,
 
     /// <summary>The spawns' looks (their <c>.chara</c>).</summary>
@@ -298,8 +298,9 @@ internal static class SceneLoads
 /// <list type="number">
 /// <item>Replacing (Replace only): every spawn of ours (<see cref="ActorSpawns.DeleteAll"/>), prop, light and camera Instant Pose made is
 /// deleted (decision 2), and nothing else: not the default camera, the camera lights or another plugin's actor; then the old spawns are waited for to leave the tracker (<see cref="ReplaceFrames"/>), as the next spawns take their slots.</item>
-/// <item>Spawning: each saved spawn a clone of your GPose character with no plugin look of yours (<c>copyLook</c> off), a companion slot when it
-/// had a companion; once settled (<see cref="SpawnFrames"/>) it is placed at its spot and yaw in the frame, given its companion and its name.</item>
+/// <item>Spawning: each saved spawn a clone of your GPose character with no plugin look of yours (<c>copyLook</c> off); once settled
+/// (<see cref="SpawnFrames"/>) it is placed at its spot and yaw in the frame and given its name. An older file's minion, mount or ornament on
+/// a spawn isn't restored, listed by the reader (<see cref="SceneRead.LeftOut"/>).</item>
 /// <item>Linking: on each settled spawn, its collection (its own "Pose N" assignment), its Glamourer state (which wins over its design: both
 /// were saved, the state holds the design), else its design, its profile (a temporary one), then its MCDF file once read: the file the user
 /// picked for it (P9.4), else found beside the scene file by name and size (else its <c>.chara</c> look is used, listed); then the redraws are waited for, quiet for
@@ -592,10 +593,10 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         }
     }
 
-    /// <summary>A clone of your GPose character for the saved spawn, with no plugin look of yours; a slot for its companion when it had one.</summary>
+    /// <summary>A clone of your GPose character for the saved spawn, with no plugin look of yours.</summary>
     private void Spawn(Entry entry)
     {
-        var (view, why) = spawns.Clone(GPoseIndices.First, entry.Scene.Companion != null, copyPosition: true, copyLook: false);
+        var (view, why) = spawns.Clone(GPoseIndices.First, copyPosition: true, copyLook: false);
         if (view == null)
         {
             entry.Failed = true;
@@ -617,20 +618,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         done.Add($"Spawned {entry.Scene.Name} as {view.Name}.");
     }
 
-    /// <summary>The spawn has settled: placed in the frame, given its companion and its saved name.</summary>
+    /// <summary>The spawn has settled: placed in the frame and given its saved name.</summary>
     private void Settle(Entry entry)
     {
         entry.Settled = true;
         var actor = entry.Live!.Value;
         if (game.Place(actor, frame.Point(entry.Scene.Spot), frame.Facing(entry.Scene.Yaw)) is { } why)
             left.Add($"{entry.Label} wasn't placed: {why}");
-        if (entry.Scene.Companion is { } pick)
-        {
-            if (spawns.SetCompanion(actor.ObjectIndex, pick.Kind, pick.Id) is { } refused)
-                left.Add($"{entry.Label}: couldn't add its {pick}: {refused}");
-            else
-                done.Add($"{entry.Label}: added its {pick}.");
-        }
         if (!SceneLoads.Fallback(entry.Scene.Name))
             game.Rename(actor, entry.Scene.Name);
     }

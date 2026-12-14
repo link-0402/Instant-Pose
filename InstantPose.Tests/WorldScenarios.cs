@@ -39,9 +39,9 @@ internal static class WorldScenarios
             "kinds: any other kind is refused");
         Assertions.Check(WorldSources.Refusal(12, false, WorldKind.EventNpc, true) is { } notCharacter && notCharacter.Contains("Only players, battle NPCs and event NPCs"),
             "kinds: an object that isn't a character is refused, whatever its kind");
-        Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Companion, true) is { } minion && minion.Contains("minion") && minion.Contains("from its row") &&
-                         WorldSources.Refusal(12, true, WorldKind.Mount, true) is { } mount && mount.Contains("mount"),
-            "kinds: minions and mounts are refused, pointing to a spawn's companion slot");
+        Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Companion, true) == "That's a minion, which can't be copied. Use + > Minion... to spawn one." &&
+                         WorldSources.Refusal(12, true, WorldKind.Mount, true) == "That's a mount, which can't be copied. Use + > Mount... to spawn one.",
+            "kinds: minions and mounts are refused, pointing to the + menu's Minion and Mount entries");
         Assertions.Check(WorldSources.Refusal(12, true, WorldKind.Pc, false) == "That actor isn't loaded.", "drawn: an actor not drawn is refused");
         Assertions.Check(WorldSources.Refusal(300, true, WorldKind.Pc, false)!.Contains("GPose actor") &&
                          WorldSources.Refusal(12, true, WorldKind.Mount, false)!.Contains("mount"),

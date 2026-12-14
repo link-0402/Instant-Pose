@@ -366,14 +366,14 @@ internal static class PresetScenarios
         var rig = new Rig();
         rig.PresetNames.Add("partner one");
         rig.Store.Own("Partner One", CollectionId, null);
-        var (clone, _) = rig.Spawns.Clone(201, false, false);
+        var (clone, _) = rig.Spawns.Clone(201, false);
         Assertions.Check(clone?.Name == "Pose One" && rig.Store.Owned("Partner One") != null,
             "names: a clone never takes a name left behind that a preset has, case ignored; it waits for that preset's next spawn");
 
         var both = new Rig();
         both.Store.Own("Partner One", CollectionId, null);
         both.Store.Own("Pose Three", CollectionId, null);
-        var (first, _) = both.Spawns.Clone(201, false, false);
+        var (first, _) = both.Spawns.Clone(201, false);
         Assertions.Check(first?.Name == "Pose Three", "names: a Pose name left behind is taken before a deleted preset's");
     }
 
@@ -388,7 +388,7 @@ internal static class PresetScenarios
         rig.Game.Slots.Remove(2);
         rig.Spawns.Step();
         rig.PresetNames.Remove(preset.Name);
-        var (clone, _) = rig.Spawns.Clone(201, false, false);
+        var (clone, _) = rig.Spawns.Clone(201, false);
         Assertions.Check(clone is { Name: "Partner One", Collection: "X" } && clone.Notes.Any(note => note.Contains("Reused the collection assignment")) &&
                          rig.Store.Owned("Partner One") == (UsersId, OldId),
             "leftover: the next clone takes a deleted preset's name and its assignment over, keeping what the name had before" + rig.Log);
@@ -588,7 +588,7 @@ internal static class PresetScenarios
         rig.SpawnReady(FirstPreset());
         rig.Collections.Assigned[202] = new CollectionInfo(true, CollectionId, "Duo");
         var before = rig.Calls.Count;
-        var (clone, _) = rig.Spawns.Clone(202, false, false);
+        var (clone, _) = rig.Spawns.Clone(202, false);
         rig.Steps(4);
         Assertions.Check(clone is { Name: "Pose One", Collection: "Duo", Preset: null } && rig.Since(before).Contains("profile apply 203 JP"),
             "clone: a clone of a preset spawn takes its collection and the preset's profile, and is a clone, not the preset's" + rig.Log);
@@ -650,9 +650,9 @@ internal static class PresetScenarios
 
         public SpawnSource? Source(int objectIndex) => objectIndex switch
         {
-            201 => new SpawnSource("Player One", false),
-            240 => new SpawnSource("Brio One", false),
-            _ => Slots.ContainsKey((uint)(objectIndex - 200)) ? new SpawnSource("Spawn", false) : null,
+            201 => new SpawnSource("Player One"),
+            240 => new SpawnSource("Brio One"),
+            _ => Slots.ContainsKey((uint)(objectIndex - 200)) ? new SpawnSource("Spawn") : null,
         };
 
         public bool NameTaken(string name) => name is "Player One" or "Brio One";
@@ -660,8 +660,7 @@ internal static class PresetScenarios
         // Actors from the world: ActorScenarios.
         public (WorldActor? Actor, string? Problem) WorldSource(int objectIndex, nint address) => (null, WorldSources.Empty(objectIndex));
 
-        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition,
-            nint worldAddress = 0)
+        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool copyPosition, nint worldAddress = 0)
         {
             calls.Add($"spawn {sourceIndex} {name}");
             if (SpawnProblem != null)
@@ -686,23 +685,6 @@ internal static class PresetScenarios
         public bool IsDrawn(SpawnedActor actor) => Exists(actor) && drawn.Contains(actor.Address);
 
         public nint DrawObjectOf(SpawnedActor actor) => IsDrawn(actor) ? actor.Address + 0x100000 : 0;
-
-        public bool DrawCompanion(SpawnedActor actor) => true;
-
-        // Companions: ActorScenarios.
-        public CompanionsOut CompanionsOf(SpawnedActor actor) => default;
-
-        public bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id)
-        {
-            calls.Add($"companion setup {actor.ObjectIndex} {kind} {id}");
-            return true;
-        }
-
-        public bool CompanionReadyToDraw(SpawnedActor actor) => true;
-
-        public bool CompanionDrawn(SpawnedActor actor) => false;
-
-        public void EnableCompanionDraw(SpawnedActor actor) => calls.Add($"companion draw {actor.ObjectIndex}");
 
         public void ClearDrawOffset(SpawnedActor actor) => calls.Add($"clear offset {actor.ObjectIndex}");
 

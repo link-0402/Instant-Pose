@@ -508,6 +508,8 @@ internal static class CharaScenarios
         public readonly LookHolds Holds;
         public readonly CharaApplies Charas;
         public readonly List<string> Warnings = [];
+        // The notes put on a spawn for its queued apply (ActorSpawns.AddNote), each "index: note".
+        public readonly List<string> Notes = [];
         public bool? Settled = true;
         // What dropping the spawn's Glamourer state answers; the drop is written into the game's calls, so its order shows.
         public string? DropAnswer;
@@ -526,7 +528,7 @@ internal static class CharaScenarios
                 return DropAnswer;
             }, actor => Looked && actor == new LookActor(Spawned, SpawnAddress));
             Holds = new LookHolds(Held);
-            Charas = new CharaApplies(Looks, Holds, _ => Settled, Warnings.Add);
+            Charas = new CharaApplies(Looks, Holds, _ => Settled, Warnings.Add, (actor, note) => Notes.Add($"{actor.ObjectIndex}: {note}"));
         }
 
         /// <summary>One framework tick as the session runs them: the redraws, then the .chara applies.</summary>
@@ -676,6 +678,26 @@ internal static class CharaScenarios
         var drawn = rig.Game.Actors[Spawned].Drawn;
         Check(drawn.Gear.Take(5).SequenceEqual(Other().Gear.Take(5)) && drawn.Gear[5] == AppearanceScenarios.Look().Gear[5] && drawn.Customize[ActorLook.Face] == 1,
             "drawn: the file's gear, its own accessories and face");
+        Check(rig.Notes.Count == 0, "a file spawn whose look went on: no note");
+
+        // The forced redraw sends the colours to a Colours wait: a refusal there, or a wait that runs out, is a note on the spawn too.
+        var refusedColour = new Rig();
+        refusedColour.Game.Add(Spawned, SpawnAddress);
+        refusedColour.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Customize, new() { [HeldField.LipColor] = new Vector4(float.NaN) }), NpcParts.Face);
+        refusedColour.Frame();
+        Check(refusedColour.Charas.Pending.SingleOrDefault()?.Wait == CharaWait.Colours, "a file spawn with colours: they wait for the redraw");
+        refusedColour.Frames();
+        Check(refusedColour.Charas.Pending.Count == 0 && refusedColour.Notes.Count == 1 &&
+              refusedColour.Notes[0].StartsWith($"{Spawned}: The look was applied, but not its colours: ", StringComparison.Ordinal),
+            $"a file spawn whose colours are refused: the spawn's note says so ({string.Join(" / ", refusedColour.Notes)})");
+        var unreadColour = new Rig();
+        unreadColour.Game.Add(Spawned, SpawnAddress);
+        unreadColour.Held.ShaderReadable = false;
+        unreadColour.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Customize, new() { [HeldField.LipColor] = Lips }), NpcParts.Face);
+        unreadColour.Frames(CharaApplies.MaxWaitFrames + 10);
+        Check(unreadColour.Charas.Pending.Count == 0 && unreadColour.Notes.Count == 1 && unreadColour.Notes[0].Contains("colours weren't applied", StringComparison.Ordinal),
+            $"a file spawn whose colours never read: the spawn's note says so ({string.Join(" / ", unreadColour.Notes)})");
+
         var inPlace = new Rig();
         inPlace.Charas.Apply(You, file, NpcParts.Gear);
         Check(inPlace.Looks.Overrides.Find(You)?.Fields == Slots(0, 4) && inPlace.Game.Count("DisableDraw 201") == 0,
@@ -710,8 +732,18 @@ internal static class CharaScenarios
         refused.Game.Files = [];
         refused.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Customize), NpcParts.Face);
         refused.Frame();
-        Check(refused.Charas.Last?.Problem != null && !refused.Game.Calls.Any(call => call.StartsWith("DropLook")),
-            "a refused file: the spawn keeps its copied state");
+        Check(refused.Charas.Last?.Problem is { } why && !refused.Game.Calls.Any(call => call.StartsWith("DropLook")) &&
+              refused.Notes.SequenceEqual([$"{Spawned}: Its .chara file wasn't applied: {why}"]),
+            $"a refused file: the spawn keeps its copied state, and its note says the file wasn't applied ({string.Join(" / ", refused.Notes)})");
+        Check(rig.Notes.Count == 0, "a file that went on leaves no note");
+
+        var npc = new Rig();
+        npc.Game.Add(Spawned, SpawnAddress);
+        npc.Game.Files = [];
+        npc.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Customize), NpcParts.Face, CharaApplies.NpcWhat);
+        npc.Frame();
+        Check(npc.Notes.Count == 1 && npc.Notes[0].StartsWith($"{Spawned}: The NPC's look wasn't applied: ", StringComparison.Ordinal),
+            $"a refused NPC look: its note names the NPC's look, not a .chara file ({string.Join(" / ", npc.Notes)})");
 
         var plain = new Rig { Looked = true };
         plain.Game.Add(Spawned, SpawnAddress);
@@ -782,7 +814,14 @@ internal static class CharaScenarios
         rig.Settled = null;
         rig.Charas.Step();
         Check(rig.Charas.Pending.Count == 0 && rig.Game.Calls.Count == 0, "no longer our spawn: dropped, no call");
-        Check(rig.Charas.Last?.Problem?.Contains("was gone before") == true && rig.Warnings.Count == 1, "said why");
+        Check(rig.Charas.Last?.Problem == "The actor was gone before its .chara file was applied." && rig.Warnings.Count == 1, "said why");
+
+        var npc = new Rig();
+        npc.Game.Add(Spawned, SpawnAddress);
+        npc.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Gear), NpcParts.Gear, CharaApplies.NpcWhat);
+        npc.Settled = null;
+        npc.Charas.Step();
+        Check(npc.Charas.Last?.Problem == "The actor was gone before the NPC's look was applied.", "an NPC spawn gone: said as the NPC's look");
     }
 
     private static void SpawnTimesOut()
@@ -797,6 +836,17 @@ internal static class CharaScenarios
         rig.Charas.Step();
         Check(rig.Charas.Pending.Count == 0 && rig.Charas.Last?.Problem?.Contains("wasn't ready within") == true && rig.Warnings.Count == 1 && rig.Game.Calls.Count == 0,
             "one more: dropped, said why, no call");
+        Check(rig.Notes.SequenceEqual([$"{Spawned}: The actor wasn't ready within {CharaApplies.MaxWaitFrames} frames, so its .chara file wasn't applied."]),
+            $"the spawn's note says its file wasn't applied ({string.Join(" / ", rig.Notes)})");
+
+        var npc = new Rig();
+        npc.Game.Add(Spawned, SpawnAddress);
+        npc.Settled = false;
+        npc.Charas.Queue(new LookActor(Spawned, SpawnAddress), FileOf(LookFields.Gear), NpcParts.Gear, CharaApplies.NpcWhat);
+        for (var frame = 0; frame <= CharaApplies.MaxWaitFrames; frame++)
+            npc.Charas.Step();
+        Check(npc.Notes.SequenceEqual([$"{Spawned}: The actor wasn't ready within {CharaApplies.MaxWaitFrames} frames, so the NPC's look wasn't applied."]),
+            $"an NPC spawn's note names the NPC's look ({string.Join(" / ", npc.Notes)})");
     }
 
     private static void QueueRules()

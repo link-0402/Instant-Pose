@@ -72,7 +72,8 @@ internal sealed class PoseSession : IDisposable
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
                 actor => Spawns.DropLook(actor.ObjectIndex, actor.Address), actor => Spawns.CarriesLook(actor.ObjectIndex, actor.Address));
             Holds = new LookHolds(AppearanceGame, message => log.Warning(message));
-            Charas = new CharaApplies(Appearances, Holds, SpawnSettled, message => log.Warning(message));
+            Charas = new CharaApplies(Appearances, Holds, SpawnSettled, message => log.Warning(message),
+                (actor, note) => Spawns.AddNote(actor.ObjectIndex, actor.Address, note));
             LinkGame = new LinkGame(AppearanceGame, Collections, objects,
                 index => Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == index)?.Name);
             // The route to plugins waits for the look's own changes to be reverted; a spawn's collection redraw waits for a redraw of ours.

@@ -10,7 +10,7 @@ namespace InstantPose.Windows;
 /// <summary>
 /// The posed actor's details in the main window (R1a, moved out of the Posing window): folded sections for its own position, rotation and
 /// scale, its gaze (<see cref="ActorGazes"/>), face expression (<see cref="ExpressionPanel"/>), status effects (<see cref="ActorStatuses"/>)
-/// and, for a spawned actor, its spawn and companion. The place gizmos it shows (<see cref="PosingWindow.Places"/>) live only while the actor is
+/// and, for a spawned actor, its spawn. The place gizmos it shows (<see cref="PosingWindow.Places"/>) live only while the actor is
 /// picked. Owned by the <see cref="PosingWindow"/>, which ends its gestures once a frame (<see cref="EndUntaken"/>). Framework thread only.
 /// </summary>
 internal sealed class ActorPanel
@@ -40,12 +40,6 @@ internal sealed class ActorPanel
     private bool statusVfxOnly = true;
     private (string Search, bool VfxOnly, int Rows)? statusFoundFor;
     private StatusEntry[] statusFound = [];
-
-    // The Spawn section: the last companion change's problem, and the companion picker's search and the entries it finds, found again when it changes.
-    private string? spawnProblem;
-    private string companionSearch = string.Empty;
-    private string? companionFoundFor;
-    private CompanionEntry[] companionFound = [];
 
     public ActorPanel(PosingWindow posing) => this.posing = posing;
 
@@ -470,9 +464,7 @@ internal sealed class ActorPanel
     // ---- Spawn ----
 
     /// <summary>
-    /// The posed actor's spawn, when Instant Pose spawned it: where it came from (a preset, a copy from the world, its collection, its notes),
-    /// and its minion, mount or ornament (Brio's <c>CompanionWidget</c> and <c>CompanionSelector</c>, GPL-3.0): a button saying what it has out,
-    /// opening a picker with a search, None and every minion, mount and ornament by name; disabled, with why, where the rules don't allow it.
+    /// The posed actor's spawn, when Instant Pose spawned it: where it came from (a preset, a copy from the world, its collection, its notes).
     /// </summary>
     private void DrawSpawnSection(PoseEditor editor)
     {
@@ -489,61 +481,6 @@ internal sealed class ActorPanel
             Ui.HintWrapped($"Penumbra collection: {spawn.Collection}");
         foreach (var note in spawn.Notes)
             Ui.HintWrapped(note);
-
-        var refused = roster.Refusal(row, ActorAction.Companion);
-        Ui.Label("Companion", "A minion, mount or ornament. Needs Reserve companion on when the actor is spawned.");
-        var shown = spawn.CompanionPending is { } pending ? $"Setting up {roster.Companions.Describe(pending)}" : roster.Companions.Describe(spawn.Companions);
-        using (Ui.Disabled(refused != null))
-            if (ImGui.Button($"{shown}##companion-open"))
-            {
-                companionSearch = string.Empty;
-                companionFoundFor = null;
-                ImGui.OpenPopup("companion");
-            }
-        if (refused != null)
-            Ui.Tooltip(refused);
-        if (spawnProblem != null)
-            Ui.Banner("spawn-problem", Severity.Warning, spawnProblem);
-        DrawCompanionPicker(roster, row);
         ImGui.Separator();
-    }
-
-    private void DrawCompanionPicker(ActorRoster roster, ActorRow row)
-    {
-        if (!ImGui.BeginPopup("companion"))
-            return;
-        posing.CloseOnEscape();
-        if (ImGui.IsWindowAppearing())
-            ImGui.SetKeyboardFocusHere();
-        var scale = Theme.Current.Metrics.Scale;
-        ImGui.SetNextItemWidth(260 * scale);
-        Ui.SearchBox("##companion-search", ref companionSearch, "Search minions, mounts and ornaments");
-        if (companionFoundFor != companionSearch)
-        {
-            companionFoundFor = companionSearch;
-            var search = companionSearch.Trim();
-            companionFound = [.. roster.Companions.Entries.Where(entry => search.Length == 0 ||
-                entry.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                CompanionCatalog.KindName(entry.Kind).Contains(search, StringComparison.OrdinalIgnoreCase))];
-        }
-        var now = row.Spawn?.Companions ?? default;
-        if (ImGui.BeginChild("##companion-list", new Vector2(260 * scale, 300 * scale)))
-        {
-            if (ImGui.Selectable("None##companion-none", !now.Any))
-            {
-                spawnProblem = roster.SetCompanion(row.Index, CompanionKind.None, 0);
-                ImGui.CloseCurrentPopup();
-            }
-            foreach (var entry in companionFound)
-            {
-                if (ImGui.Selectable($"{entry.Name} ({CompanionCatalog.KindName(entry.Kind)})##{entry.Kind}{entry.Id}", now.Id(entry.Kind) == entry.Id))
-                {
-                    spawnProblem = roster.SetCompanion(row.Index, entry.Kind, entry.Id);
-                    ImGui.CloseCurrentPopup();
-                }
-            }
-        }
-        ImGui.EndChild();
-        ImGui.EndPopup();
     }
 }

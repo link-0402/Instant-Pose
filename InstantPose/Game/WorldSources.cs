@@ -21,7 +21,8 @@ internal readonly record struct WorldActor(int ObjectIndex, nint Address, string
 /// Which actors from the world a spawn copies, after Ktisis's overworld list (<c>Services/Game/ActorService.cs</c>, <c>GetOverworldActors</c>,
 /// and <c>Common/Extensions/GameObjectEx.cs</c>, <c>IsEnabled</c> and <c>IsDrawing</c>, GPL-3.0): an object outside the GPose range, a
 /// character, enabled and drawing (its render flags all clear), here also with a visible draw object. Ktisis copies minions and mounts too;
-/// here they are refused, as a spawn's companion slot gives one the game's own way. Unlike Ktisis's, whose spawn is its own GPose event, the
+/// here they are refused, as the native copy of a minion or mount object isn't supported: the + menu's Minion and Mount entries spawn one
+/// as its own actor from the NPC library instead. Unlike Ktisis's, whose spawn is its own GPose event, the
 /// copy is Instant Pose's native spawn with the actor as its source (<see cref="ActorSpawns.AddWorld"/>). No game access: the offline tests
 /// compile this file.
 /// </summary>
@@ -51,7 +52,9 @@ internal static class WorldSources
         if (!character || kind == WorldKind.Other)
             return "Only players, battle NPCs and event NPCs can be copied.";
         if (kind is WorldKind.Companion or WorldKind.Mount)
-            return $"That's a {(kind == WorldKind.Mount ? "mount" : "minion")}. Give one to a spawned actor from its row instead.";
+            return kind == WorldKind.Mount
+                ? "That's a mount, which can't be copied. Use + > Mount... to spawn one."
+                : "That's a minion, which can't be copied. Use + > Minion... to spawn one.";
         if (!drawn)
             return "That actor isn't loaded.";
         return null;

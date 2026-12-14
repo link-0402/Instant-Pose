@@ -566,9 +566,14 @@ internal enum CharaWait
     Colours,
 }
 
-/// <summary>An apply waiting: the actor (index and address), the file and parts, what it waits for, and the frames it waited.</summary>
-internal sealed class CharaPending(LookActor actor, CharaFile file, NpcParts parts, CharaWait wait)
+/// <summary>
+/// An apply waiting: the actor (index and address), the file and parts, what it waits for, the frames it waited, and what the file is to the
+/// user (<see cref="What"/>: "its .chara file", "the NPC's look"), for the messages.
+/// </summary>
+internal sealed class CharaPending(LookActor actor, CharaFile file, NpcParts parts, CharaWait wait, string what = CharaApplies.FileWhat)
 {
+    public string What { get; } = what;
+
     public LookActor Actor { get; } = actor;
 
     public CharaFile File { get; } = file;
@@ -589,16 +594,25 @@ internal sealed class CharaPending(LookActor actor, CharaFile file, NpcParts par
 /// onto the spawn (<see cref="ActorAppearances"/>, p7-map decision 2's fallback), which Glamourer otherwise drew over the file at the next
 /// redraw (the 2026-12-05 round's failure 2). A queued apply whose actor goes, changes or waits past <see cref="MaxWaitFrames"/> is dropped
 /// with a warning; a refused spawn apply leaves the spawn as it is (a copy of you, its Glamourer state kept), with the reason in
-/// <see cref="Last"/>. No game access: the offline tests compile this file. Framework thread only.
+/// <see cref="Last"/>. A spawn apply that is dropped or refused, and colours that time out or are refused, also go to
+/// <paramref name="spawnNote"/>, so a spawn of ours shows them with its other notes. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="spawnSettled">Whether the actor is our spawn and has settled; null when it is no longer our spawn.</param>
-internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func<LookActor, bool?> spawnSettled, Action<string>? warn = null)
+/// <param name="spawnNote">Puts a note on our spawn (<see cref="ActorSpawns.AddNote"/>); nothing happens when the actor is no longer ours.</param>
+internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func<LookActor, bool?> spawnSettled, Action<string>? warn = null,
+    Action<LookActor, string>? spawnNote = null)
 {
     /// <summary>
-    /// Frames a queued apply waits: past a spawn's longest settle (<see cref="ActorSpawns"/>' draw, redraw and companion stages, its companion
-    /// setup alone up to 1000 frames).
+    /// Frames a queued apply waits: well past a spawn's longest settle (<see cref="ActorSpawns"/>' draw and redraw stages, a few
+    /// <see cref="ActorSpawns.DrawFrames"/> each, then Glamourer's redraw), so only a spawn that never settles gives up.
     /// </summary>
     public const int MaxWaitFrames = 1500;
+
+    /// <summary>What a queued <c>.chara</c> file is to the user, in the messages.</summary>
+    public const string FileWhat = "its .chara file";
+
+    /// <summary>What an NPC's look queued for its spawn is to the user (<see cref="NpcApply.File"/>).</summary>
+    public const string NpcWhat = "the NPC's look";
 
     private readonly List<CharaPending> pending = [];
 
@@ -644,13 +658,16 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
         return Done(actor, outcome, holds.Set(objectIndex, colours) is { } why ? $"The look was applied, but not its colours: {why}" : null);
     }
 
-    /// <summary>Queues the file for our spawn just made, applied once it has settled. Why not, or null.</summary>
-    public string? Queue(LookActor spawn, CharaFile file, NpcParts parts)
+    /// <summary>
+    /// Queues the file for our spawn just made, applied once it has settled; <paramref name="what"/> names it in the messages
+    /// (<see cref="FileWhat"/>, <see cref="NpcWhat"/>). Why not, or null.
+    /// </summary>
+    public string? Queue(LookActor spawn, CharaFile file, NpcParts parts, string what = FileWhat)
     {
         if (ActorAppearances.OutOfRange(spawn.ObjectIndex) is { } outside)
             return outside;
         pending.RemoveAll(entry => entry.Actor.ObjectIndex == spawn.ObjectIndex);
-        pending.Add(new CharaPending(spawn, file, parts, CharaWait.Spawn));
+        pending.Add(new CharaPending(spawn, file, parts, CharaWait.Spawn, what));
         return null;
     }
 
@@ -666,18 +683,26 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
                 var settled = spawnSettled(entry.Actor);
                 if (settled == null)
                 {
-                    Drop(entry, "The actor was gone before its .chara file was applied.");
+                    Drop(entry, $"The actor was gone before {entry.What} was applied.");
                     continue;
                 }
                 if (settled == false || looks.Resolve(index).Actor != entry.Actor || looks.Redrawing(index) != null || looks.Read(index) == null)
                 {
                     if (entry.Frames > MaxWaitFrames)
-                        Drop(entry, $"The actor wasn't ready within {MaxWaitFrames} frames, so its .chara file wasn't applied.");
+                    {
+                        var late = $"The actor wasn't ready within {MaxWaitFrames} frames, so {entry.What} wasn't applied.";
+                        Drop(entry, late);
+                        spawnNote?.Invoke(entry.Actor, late);
+                    }
                     continue;
                 }
                 pending.Remove(entry);
+                // The forced redraw sends any colours to a Colours entry, so a problem here is a refused set: the spawn is left as it was.
                 if (Apply(index, entry.File, entry.Parts, true).Problem is { } why)
+                {
                     warn?.Invoke($"Spawn {index}: {why}");
+                    spawnNote?.Invoke(entry.Actor, $"{char.ToUpperInvariant(entry.What[0])}{entry.What[1..]} wasn't applied: {why}");
+                }
                 continue;
             }
             if (holds.Resolve(index).Actor != entry.Actor)
@@ -691,14 +716,20 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
             if (looks.Redrawing(index) != null || holds.Read(index) is not { } read || (read.Readable & needed) != needed)
             {
                 if (entry.Frames > MaxWaitFrames)
-                    Drop(entry, $"Couldn't read the actor's colours {MaxWaitFrames} frames after its redraw, so the .chara file's colours weren't applied.");
+                {
+                    var unread = $"Couldn't read the actor's colours {MaxWaitFrames} frames after its redraw, so the .chara file's colours weren't applied.";
+                    Drop(entry, unread);
+                    spawnNote?.Invoke(entry.Actor, unread);
+                }
                 continue;
             }
             pending.Remove(entry);
             if (holds.Set(index, colours) is { } refused)
             {
-                Last = new CharaResult(entry.Actor, Last?.Actor == entry.Actor ? Last.Outcome : null, $"The look was applied, but not its colours: {refused}");
-                warn?.Invoke($"Actor {index}: {Last.Problem}");
+                var partly = $"The look was applied, but not its colours: {refused}";
+                Last = new CharaResult(entry.Actor, Last?.Actor == entry.Actor ? Last.Outcome : null, partly);
+                warn?.Invoke($"Actor {index}: {partly}");
+                spawnNote?.Invoke(entry.Actor, partly);
             }
         }
     }

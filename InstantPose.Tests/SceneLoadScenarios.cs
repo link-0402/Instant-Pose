@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Numerics;
 using System.Text;
+using System.Text.Json.Nodes;
 using InstantPose.Game;
 using InstantPose.Posing;
 using InstantPose.Tests.Support;
@@ -166,12 +167,26 @@ internal static class SceneLoadScenarios
         Assertions.Check(saved.Game.Placed.TryGetValue(202, out var at) && Near(at.Spot, back.Point(scene.Actors[1].Spot)) && saved.Loader.Report.Warning == null,
             "where saved: in the saved territory a spawn goes back to its world spot, with no warning");
 
+        // An older file: every actor had a Companion key, a spawn's minion, mount or ornament in it. The spawn still loads, with a note.
+        // Its actors only: this rig's cameras and folders hold parts a file can't (a camera orbiting no actor).
+        var written = SceneRecords.Write(scene with { Cameras = [], Folders = [] }, out var unwritten);
+        Assertions.Check(written != null, $"old companion: the scene writes ({unwritten})");
+        if (written == null)
+            return;
+        var root = JsonNode.Parse(written)!.AsObject();
+        root["Actors"]![0]!.AsObject()["Companion"] = null;
+        root["Actors"]![1]!.AsObject()["Companion"] = new JsonObject { ["Kind"] = "Mount", ["Id"] = 12 };
+        var old = SceneRecords.Read(Encoding.UTF8.GetBytes(root.ToJsonString()));
+        Assertions.Check(unwritten == null && old is { Scene.Actors.Count: 3, Problem: null } && old.LeftOut.Count == 1 &&
+                         old.LeftOut[0] == $"{scene.Actors[1].Name}'s mount isn't restored: companions are no longer spawned.",
+            $"old companion: the file reads whole, one note for the spawn that had a mount ({string.Join(" / ", old.LeftOut)})");
         var mounted = new Rig();
-        mounted.Start(scene with { Actors = [scene.Actors[0], scene.Actors[1] with { Companion = new CompanionPick(CompanionKind.Mount, 12) }] });
+        Assertions.Check(mounted.Loader.Start(old, Folder, SceneLoadOptions.Default) == null, "old companion: the load starts");
         mounted.Run();
-        Assertions.Check(mounted.Calls.Contains("companion setup 202 Mount 12") && Has(mounted.Loader.Report.Done, "Actor 2: added its") &&
-                         mounted.Calls.IndexOf("companion setup 202 Mount 12") > mounted.Calls.IndexOf("place 202"),
-            "companion: a spawn saved with one gets a companion slot and, once placed, its companion" + mounted.Log);
+        Assertions.Check(mounted.Calls.Contains("spawn 201 Pose One") && mounted.Calls.Contains("place 202") &&
+                         Has(mounted.Loader.Report.LeftOut, "mount isn't restored: companions are no longer spawned") &&
+                         mounted.Loader.Report.Stage == SceneLoadStage.Done,
+            "old companion: the spawn is made and placed, the note is in the load's report" + mounted.Log);
     }
 
     static void LinksOnSpawnsOnly()
@@ -952,7 +967,7 @@ internal static class SceneLoadScenarios
         /// <summary>An older spawn of ours (object 202), settled, with no call logged; another plugin's actor at 240.</summary>
         public void SpawnOld()
         {
-            Spawns.Clone(201, false, false);
+            Spawns.Clone(201, false);
             Ticks(30);
             Calls.Clear();
         }
@@ -1001,17 +1016,16 @@ internal static class SceneLoadScenarios
 
         public SpawnSource? Source(int objectIndex) => objectIndex switch
         {
-            201 => new SpawnSource("Player One", false),
-            240 => new SpawnSource("Brio One", false),
-            _ => Slots.ContainsKey((uint)(objectIndex - 200)) ? new SpawnSource("Spawn", false) : null,
+            201 => new SpawnSource("Player One"),
+            240 => new SpawnSource("Brio One"),
+            _ => Slots.ContainsKey((uint)(objectIndex - 200)) ? new SpawnSource("Spawn") : null,
         };
 
         public bool NameTaken(string name) => name is "Player One" or "Brio One";
 
         public (WorldActor? Actor, string? Problem) WorldSource(int objectIndex, nint address) => (null, WorldSources.Empty(objectIndex));
 
-        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition,
-            nint worldAddress = 0)
+        public (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool copyPosition, nint worldAddress = 0)
         {
             calls.Add($"spawn {sourceIndex} {name}");
             var slot = FirstSlot;
@@ -1035,22 +1049,6 @@ internal static class SceneLoadScenarios
         public bool IsDrawn(SpawnedActor actor) => Exists(actor) && drawn.Contains(actor.Address);
 
         public nint DrawObjectOf(SpawnedActor actor) => IsDrawn(actor) ? actor.Address + 0x100000 : 0;
-
-        public bool DrawCompanion(SpawnedActor actor) => true;
-
-        public CompanionsOut CompanionsOf(SpawnedActor actor) => default;
-
-        public bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id)
-        {
-            calls.Add($"companion setup {actor.ObjectIndex} {kind} {id}");
-            return true;
-        }
-
-        public bool CompanionReadyToDraw(SpawnedActor actor) => true;
-
-        public bool CompanionDrawn(SpawnedActor actor) => false;
-
-        public void EnableCompanionDraw(SpawnedActor actor) => calls.Add($"companion draw {actor.ObjectIndex}");
 
         public void ClearDrawOffset(SpawnedActor actor) => calls.Add($"clear offset {actor.ObjectIndex}");
 

@@ -176,7 +176,7 @@ internal static class SceneCaptureScenarios
         Design = new(new Guid("21111111-2222-3333-4444-555555555555"), "Red dress");
 
     private static readonly ActorId YouId = new(201, 0x1000), OneId = new(202, 0x2000), TwoId = new(203, 0x3000), ThreeId = new(204, 0x4000),
-        PetId = new(205, 0x5000), OtherId = new(206, 0x6000), DrawingId = new(207, 0x7000), UndrawnId = new(208, 0x8000);
+        OtherId = new(206, 0x6000), DrawingId = new(207, 0x7000), UndrawnId = new(208, 0x8000);
 
     /// <summary>Counts every read, by object index, and answers as set.</summary>
     private sealed class Reads : ISceneReads
@@ -259,13 +259,12 @@ internal static class SceneCaptureScenarios
         new(OtherId, ActorKind.NotOurs, OtherName, null, Place(TwoAt, 0), null, false),
         new(OneId, ActorKind.Ours, "Pose One", null, Place(SpawnAt, -2), null, false, Spawn(OneId, "Pose One") with
         {
-            CollectionLink = Collection, DesignLink = Design, Mcdf = new McdfOnSpawn(McdfPath, Guid.NewGuid(), "folder"), Companions = new CompanionsOut(0, 12, 0),
+            CollectionLink = Collection, DesignLink = Design, Mcdf = new McdfOnSpawn(McdfPath, Guid.NewGuid(), "folder"),
         }),
         new(YouId, ActorKind.Yours, YourName, null, Place(YouAt, YourYaw), null, false),
         // Renamed to your game name, which no file may hold; its profile copied from its source has no id.
         new(TwoId, ActorKind.Ours, "Pose Two", " wol light ", Place(TwoAt, 1), null, true, Spawn(TwoId, "Pose Two") with { CustomizePlus = true }),
         new(ThreeId, ActorKind.Ours, "Pose Three", "Hero", Place(TwoAt, 0), null, false, Spawn(ThreeId, "Pose Three") with { CollectionLink = Collection, Parented = true }),
-        new(PetId, ActorKind.OursCompanion, "Carbuncle", null, Place(TwoAt, 0), null, false),
         new(DrawingId, ActorKind.Ours, "Pose Five", null, Place(TwoAt, 0), null, false, Spawn(DrawingId, "Pose Five", settled: false)),
         new(UndrawnId, ActorKind.Ours, "Pose Six", null, null, null, false, Spawn(UndrawnId, "Pose Six")),
     ];
@@ -289,9 +288,8 @@ internal static class SceneCaptureScenarios
         Assertions.Check(Has(captured, "Skipped an actor that isn't a spawned actor") && Has(captured, "Skipped an actor that's still loading") &&
                          Has(captured, "Skipped an actor that isn't loaded"),
             $"capture: another plugin's actor, a spawn still drawing and one not drawn are listed with why ({string.Join(" / ", captured.LeftOut)})");
-        Assertions.Check(!captured.LeftOut.Any(item => item.Contains("205", StringComparison.Ordinal)), "capture: a spawn's companion goes with its spawn, not listed as left out");
-        Assertions.Check(captured.Scene!.Actors[0] is { Links: null, Companion: null, Pose: not null, Look: not null } && captured.Scene.Actors[2].Hidden && !captured.Scene.Actors[1].Hidden,
-            "capture: You has no links or companion; pose, look and hidden are kept");
+        Assertions.Check(captured.Scene!.Actors[0] is { Links: null, Pose: not null, Look: not null } && captured.Scene.Actors[2].Hidden && !captured.Scene.Actors[1].Hidden,
+            "capture: You has no links; pose, look and hidden are kept");
         var weights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[ExpressionData.Ids.Length - 1]]);
         var actors = Actors();
         actors[2] = actors[2] with { Expressions = weights };
@@ -305,8 +303,8 @@ internal static class SceneCaptureScenarios
         var scene = Capture(Input(), reads);
         var one = scene.Scene!.Actors[1];
         Assertions.Check(one.Links is { } links && links.Collection == Collection && links.Design == Design && links.Profile == null && links.Glamourer == "AAEC" &&
-                         links.Mcdf == new SceneMcdf("char.mcdf", 4096) && one.Companion == new CompanionPick(CompanionKind.Mount, 12),
-            "links: a spawn's collection and design by id and name, its Glamourer state, its MCDF by file name and size, and its mount");
+                         links.Mcdf == new SceneMcdf("char.mcdf", 4096),
+            "links: a spawn's collection and design by id and name, its Glamourer state, its MCDF by file name and size");
         Assertions.Check(scene.Scene.Actors[2].Links == null && Has(scene, "Customize+ profile was copied from another actor and has no ID"),
             "links: a clone's copied Customize+ profile, with no id, isn't kept and is listed");
         Assertions.Check(scene.Scene.Actors[3].Links == null && Has(scene, "Penumbra links it to another actor"),

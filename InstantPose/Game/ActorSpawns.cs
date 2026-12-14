@@ -3,8 +3,8 @@ namespace InstantPose.Game;
 /// <summary>An actor Instant Pose spawned: its client slot, object index and address. The address is an identity key only, never followed.</summary>
 internal readonly record struct SpawnedActor(uint Slot, ushort ObjectIndex, nint Address);
 
-/// <summary>A tracked GPose actor a spawn copies: its name and whether it has a companion, mount or ornament out.</summary>
-internal sealed record SpawnSource(string Name, bool HasCompanion);
+/// <summary>A tracked GPose actor a spawn copies: its name.</summary>
+internal sealed record SpawnSource(string Name);
 
 /// <summary>An object's Penumbra collection: whether it is the object's own (individual) assignment, and the collection in effect.</summary>
 internal readonly record struct CollectionInfo(bool Individual, Guid Id, string Name);
@@ -19,64 +19,6 @@ internal enum AssignStatus
 
 /// <summary>What Penumbra answered to an assignment, with its error code when it failed.</summary>
 internal readonly record struct AssignOutcome(AssignStatus Status, int Code = 0);
-
-/// <summary>What fills a companion slot (Brio's <c>Game/Types/CompanionTypes.cs</c>, GPL-3.0): a minion, a mount or an ornament.</summary>
-internal enum CompanionKind
-{
-    None,
-    Companion,
-    Mount,
-    Ornament,
-}
-
-/// <summary>A minion, mount or ornament by its row id in its sheet; id 0 is none.</summary>
-internal readonly record struct CompanionPick(CompanionKind Kind, ushort Id)
-{
-    public override string ToString() => Kind switch
-    {
-        CompanionKind.Companion => $"minion {Id}",
-        CompanionKind.Mount => $"mount {Id}",
-        CompanionKind.Ornament => $"ornament {Id}",
-        _ => "none",
-    };
-}
-
-/// <summary>The minion, mount and ornament an actor has out now, each by its row id, 0 for none.</summary>
-internal readonly record struct CompanionsOut(ushort Companion, ushort Mount, ushort Ornament)
-{
-    public bool Any => Companion != 0 || Mount != 0 || Ornament != 0;
-
-    public ushort Id(CompanionKind kind) => kind switch
-    {
-        CompanionKind.Companion => Companion,
-        CompanionKind.Mount => Mount,
-        CompanionKind.Ornament => Ornament,
-        _ => 0,
-    };
-
-    /// <summary>The one a destroy takes next, in Brio's order (<c>GetCompanionInfo</c>): ornament, mount, then minion; null when none is out.</summary>
-    public CompanionPick? Next =>
-        Ornament != 0 ? new CompanionPick(CompanionKind.Ornament, Ornament)
-        : Mount != 0 ? new CompanionPick(CompanionKind.Mount, Mount)
-        : Companion != 0 ? new CompanionPick(CompanionKind.Companion, Companion)
-        : null;
-
-    /// <summary>Each one out, minion first.</summary>
-    public IEnumerable<CompanionPick> Picks
-    {
-        get
-        {
-            if (Companion != 0)
-                yield return new CompanionPick(CompanionKind.Companion, Companion);
-            if (Mount != 0)
-                yield return new CompanionPick(CompanionKind.Mount, Mount);
-            if (Ornament != 0)
-                yield return new CompanionPick(CompanionKind.Ornament, Ornament);
-        }
-    }
-
-    public override string ToString() => Any ? string.Join(", ", Picks) : "none";
-}
 
 internal enum SpawnStage
 {
@@ -116,7 +58,7 @@ internal interface ISpawnGame
     /// Spawns a copy of the tracked actor at <paramref name="sourceIndex"/>, or with <paramref name="worldAddress"/> of the actor from the world
     /// there, checked again against that address and <see cref="WorldSource"/>'s rules at the spawn.
     /// </summary>
-    (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool reserveCompanion, bool copyCompanion, bool copyPosition, nint worldAddress = 0);
+    (SpawnedActor? Actor, string? Problem) Spawn(int sourceIndex, string name, bool copyPosition, nint worldAddress = 0);
 
     /// <summary>Whether the actor's client slot still holds its address.</summary>
     bool Exists(SpawnedActor actor);
@@ -129,27 +71,6 @@ internal interface ISpawnGame
 
     /// <summary>The actor's draw object address, 0 without one: an identity key only, to tell a redraw's new draw object from the old.</summary>
     nint DrawObjectOf(SpawnedActor actor);
-
-    /// <summary>Draws the actor's companion, mount or ornament once it is ready; true when it is drawn or there is none.</summary>
-    bool DrawCompanion(SpawnedActor actor);
-
-    /// <summary>The minion, mount and ornament the actor has out in its companion slot; none when it has no slot or its slot no longer holds it.</summary>
-    CompanionsOut CompanionsOf(SpawnedActor actor);
-
-    /// <summary>
-    /// Sets up a minion, mount or ornament in the actor's companion slot; id 0 destroys the one of that kind. False, with no call made, when
-    /// the actor's slot no longer holds it or it has no companion slot, which the game's setup doesn't check.
-    /// </summary>
-    bool SetupCompanion(SpawnedActor actor, CompanionKind kind, ushort id);
-
-    /// <summary>Whether the object in the actor's companion slot is ready to draw.</summary>
-    bool CompanionReadyToDraw(SpawnedActor actor);
-
-    /// <summary>Whether the object in the actor's companion slot has its draw object already.</summary>
-    bool CompanionDrawn(SpawnedActor actor);
-
-    /// <summary>Draws the object in the actor's companion slot.</summary>
-    void EnableCompanionDraw(SpawnedActor actor);
 
     /// <summary>Zeroes the draw offset Simple Heels copied onto the spawn.</summary>
     void ClearDrawOffset(SpawnedActor actor);
@@ -236,11 +157,9 @@ internal interface ISpawnProfiles
 }
 
 /// <summary>
-/// A spawn as the list shows it. Settled: Ready, its draw offset cleared once it is drawn and its companion drawn or given up. Glamourer and
-/// CustomizePlus: the source's Glamourer state (a preset's design), and its Customize+ profile (the preset's) as a temporary one, are on the
-/// spawn now. Preset: the preset it was spawned from, null for a new actor or clone. CompanionSlot: spawned with one, so a minion, mount or
-/// ornament can be set on it; Companions: what it had out at the last frame step or change; CompanionPending: one set up and waiting to draw.
-/// World: the actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor. Design and Profile: the Appearance
+/// A spawn as the list shows it. Settled: Ready, its draw offset cleared once it is drawn. Glamourer and CustomizePlus: the source's Glamourer
+/// state (a preset's design), and its Customize+ profile (the preset's) as a temporary one, are on the spawn now. Preset: the preset it was
+/// spawned from, null for a new actor or clone. World: the actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor. Design and Profile: the Appearance
 /// tab's last pick on it (<see cref="ActorSpawns.SetDesign"/>, <see cref="ActorSpawns.SetProfile"/>), by name; null for none. Mcdf: the MCDF
 /// file on it now with its temporary collection and folder (<see cref="ActorSpawns.ApplyMcdf"/>); null for none. CollectionLink, DesignLink and
 /// ProfileLink: the collection in effect, the design and the profile by id and name, as a scene keeps them (P8.2): the Appearance tab's pick,
@@ -248,8 +167,7 @@ internal interface ISpawnProfiles
 /// ties the spawn to another object's identity, so no plugin call goes to it.
 /// </summary>
 internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceIndex, SpawnStage Stage, bool Settled, string? Collection, IReadOnlyList<string> Notes,
-    bool Glamourer, bool CustomizePlus, Guid? Preset = null, bool CompanionSlot = false, CompanionsOut Companions = default, CompanionPick? CompanionPending = null,
-    WorldActor? World = null, string? Design = null, string? Profile = null, McdfOnSpawn? Mcdf = null, PartnerLink? CollectionLink = null, PartnerLink? DesignLink = null,
+    bool Glamourer, bool CustomizePlus, Guid? Preset = null, WorldActor? World = null, string? Design = null, string? Profile = null, McdfOnSpawn? Mcdf = null, PartnerLink? CollectionLink = null, PartnerLink? DesignLink = null,
     PartnerLink? ProfileLink = null, bool Parented = false);
 
 /// <summary>
@@ -266,10 +184,8 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// user changed it since) and its delete clears it. A preset spawn (Instant Edit's partner presets, <c>PartnerService.Spawn</c>) is a spawn
 /// of your GPose character named after the preset, given the preset's collection, Glamourer design and Customize+ profile in place of the
 /// source's, through the same steps and the same undo; it is refused, and its actor deleted with no other call, when Penumbra would give it
-/// another object's identity. A spawn made with a companion slot can be given a minion, mount or ornament (Brio's
-/// <c>CompanionCapability</c> and <c>ActorSpawnService.CreateCompanion</c>, GPL-3.0): what it has out is destroyed first, the new one set
-/// up and drawn once the game shows it ready (left out undrawn when it isn't in time, cleaned up when it never shows); every delete path destroys what it has out (id 0)
-/// before the rest of the undo. A spawn from the world (<see cref="AddWorld"/>) copies an actor outside the GPose range the same way; its
+/// another object's identity. No spawn has a companion slot: a minion, mount or ornament spawns as its own actor from the NPC library
+/// (<c>CharaFileActions.SpawnNpc</c>). A spawn from the world (<see cref="AddWorld"/>) copies an actor outside the GPose range the same way; its
 /// source index is read only at the spawn (its collection, its look), never after. An MCDF file on a spawn (P7.9, <see cref="ApplyMcdf"/>)
 /// brings a temporary Penumbra collection and an extraction folder, removed by id and deleted first in every undo. A plugin switched off in
 /// Settings (<see cref="PluginSwitches"/>, P8.7a) gets no new call: no collection, copied look, design, profile or MCDF goes on a spawn, each
@@ -294,12 +210,6 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// nothing that needs one, and Penumbra starts a redraw within a frame or two of the request.
     /// </summary>
     public const int RedrawFrames = 10;
-
-    /// <summary>Frames a spawn's companion, mount or ornament is waited for before it is left undrawn.</summary>
-    public const int CompanionFrames = 60;
-
-    /// <summary>Frames a minion, mount or ornament set up on a spawn is waited for to draw before it is left undrawn, or cleaned up when it never read back (Brio's 1000).</summary>
-    public const int CompanionSetupFrames = 1000;
 
     public const string NotInGPose = "Enter GPose to spawn an actor.";
     public const string DefaultLook = "Penumbra isn't loaded: the actor uses the game's default look.";
@@ -329,12 +239,6 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         public readonly long Born = born;
         public readonly List<string> Notes = [];
         public SpawnStage Stage = SpawnStage.Waiting;
-        public bool CopyCompanion;
-        // Spawned with a companion slot; what it had out at the last look; one set up that waits to draw, and the steps it waited.
-        public bool Reserved;
-        public CompanionsOut Out;
-        public CompanionPick? Wanted;
-        public int CompanionWaited;
         // The preset it was spawned from, as it was at the spawn; null for a new actor or clone.
         public PartnerPreset? Preset;
         // The actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor.
@@ -380,31 +284,29 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     public bool Owns(int objectIndex) => Find(objectIndex) != null;
 
     /// <summary>
-    /// Clones the tracked actor at <paramref name="sourceIndex"/>, with a companion slot when <paramref name="reserveCompanion"/> (its companion,
-    /// mount or ornament copied too when it has one) and at its drawn spot with <paramref name="copyPosition"/>, and gives the clone the source's
-    /// collection; the next frames draw it and, with <paramref name="copyLook"/>, give it the source's Glamourer state and Customize+ profile.
-    /// The spawn, or null with why not.
+    /// Clones the tracked actor at <paramref name="sourceIndex"/>, at its drawn spot with <paramref name="copyPosition"/>, and gives the clone
+    /// the source's collection; the next frames draw it and, with <paramref name="copyLook"/>, give it the source's Glamourer state and
+    /// Customize+ profile. The spawn, or null with why not.
     /// </summary>
-    public (SpawnView? Spawned, string? Problem) Clone(int sourceIndex, bool reserveCompanion, bool copyPosition, bool copyLook = true)
+    public (SpawnView? Spawned, string? Problem) Clone(int sourceIndex, bool copyPosition, bool copyLook = true)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
         if (game.GuardProblem is { } guard)
             return (null, GuardOff(guard));
-        if (game.Source(sourceIndex) is not { } source)
+        if (game.Source(sourceIndex) == null)
             return (null, "That actor isn't loaded in GPose.");
         if (FreeName() is not { } name)
             return (null, NoFreeName);
-        var copyCompanion = reserveCompanion && source.HasCompanion;
-        var (made, problem) = game.Spawn(sourceIndex, name, reserveCompanion, copyCompanion, copyPosition);
+        var (made, problem) = game.Spawn(sourceIndex, name, copyPosition);
         if (made is not { } actor)
             return (null, problem ?? "Couldn't spawn the actor.");
-        return (Start(new Spawn(actor, name, sourceIndex, steps) { CopyCompanion = copyCompanion, Reserved = reserveCompanion }, copyLook), null);
+        return (Start(new Spawn(actor, name, sourceIndex, steps), copyLook), null);
     }
 
     /// <summary>
     /// Copies an actor from the world (another player, a battle NPC or an event NPC: <see cref="WorldSources"/>) into GPose through the same
-    /// native spawn as a clone: our free name, at its drawn spot, given its Penumbra collection, without a companion slot. The object at the
+    /// native spawn as a clone: our free name, at its drawn spot, given its Penumbra collection. The object at the
     /// index is read again now and must still hold <paramref name="address"/> (0 takes whatever it holds now), and is read once more by the
     /// spawn itself. With <paramref name="copyLook"/> unset it takes the source's Glamourer state and Customize+ profile only from a player
     /// (<see cref="WorldSources.CopiesLook"/>). The source is never changed. The spawn, or null with why not.
@@ -422,7 +324,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return (null, refused ?? WorldSources.Empty(objectIndex));
         if (FreeName() is not { } name)
             return (null, NoFreeName);
-        var (made, problem) = game.Spawn(objectIndex, name, false, false, true, source.Address);
+        var (made, problem) = game.Spawn(objectIndex, name, true, source.Address);
         if (made is not { } actor)
             return (null, problem ?? "Couldn't spawn the actor.");
         return (Start(new Spawn(actor, name, objectIndex, steps) { World = source }, copyLook ?? WorldSources.CopiesLook(source.Kind)), null);
@@ -462,7 +364,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// of ours or a tracked actor's, and for a preset spawned already. Made, it is deleted again with no other call when Penumbra would give it
     /// another object's identity (or can't say), since its assignment would land on that object's. The spawn, or null with why not.
     /// </summary>
-    public (SpawnView? Spawned, string? Problem) SpawnPreset(PartnerPreset preset, bool reserveCompanion = false, bool copyPosition = false)
+    public (SpawnView? Spawned, string? Problem) SpawnPreset(PartnerPreset preset, bool copyPosition = false)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
@@ -477,89 +379,22 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         if (spawns.Any(spawn => string.Equals(spawn.Name, name, StringComparison.OrdinalIgnoreCase)) || game.NameTaken(name))
             return (null, PartnerNames.Taken);
         var sourceIndex = GPoseIndices.First;
-        if (game.Source(sourceIndex) is not { } source)
+        if (game.Source(sourceIndex) == null)
             return (null, "Your GPose character isn't loaded yet.");
-        var copyCompanion = reserveCompanion && source.HasCompanion;
-        var (made, problem) = game.Spawn(sourceIndex, name, reserveCompanion, copyCompanion, copyPosition);
+        var (made, problem) = game.Spawn(sourceIndex, name, copyPosition);
         if (made is not { } actor)
             return (null, problem ?? "Couldn't spawn the actor.");
         if (collections.Available && collections.ParentOf(actor.ObjectIndex) is var parent && parent != actor.ObjectIndex && parent != -1)
         {
-            if (reserveCompanion)
-            {
-                try
-                {
-                    DestroyCompanions(actor, name);
-                }
-                catch (Exception e)
-                {
-                    warn?.Invoke($"Spawn {name}: destroying its companion failed: {e.GetType().Name}: {e.Message}");
-                }
-            }
             game.Delete(actor);
             return (null, TreatedAsYou);
         }
 
-        return (Start(new Spawn(actor, name, sourceIndex, steps) { CopyCompanion = copyCompanion, Reserved = reserveCompanion, Preset = preset }, true), null);
+        return (Start(new Spawn(actor, name, sourceIndex, steps) { Preset = preset }, true), null);
     }
 
     /// <summary>The live spawn of the preset, or null.</summary>
     public SpawnView? PresetSpawn(Guid presetId) => spawns.FirstOrDefault(spawn => spawn.Preset?.Id == presetId) is { } spawn ? View(spawn) : null;
-
-    /// <summary>
-    /// Gives our spawn at the index a minion, mount or ornament, or with <see cref="CompanionKind.None"/> or id 0 takes away what it has out
-    /// (Brio's <c>ActorSpawnService.CreateCompanion</c>): only on a spawn of ours made with a companion slot and settled, as the game's setup
-    /// calls aren't guarded otherwise. What it has out is destroyed first, as the slot holds one at a time; then the new one is set up, and the
-    /// frame steps draw it once the game shows it ready (<see cref="CompanionSetupFrames"/>, then it is left undrawn, or cleaned up when it never read back). A setup that throws
-    /// destroys what it left. The same one already out changes nothing. Why not, or null.
-    /// </summary>
-    public string? SetCompanion(int objectIndex, CompanionKind kind, ushort id)
-    {
-        if (!game.InGPose)
-            return "Enter GPose to set a companion, mount or ornament.";
-        if (Find(objectIndex) is not { } spawn)
-            return ActorRules.NotOursCompanion;
-        if (!spawn.Reserved)
-            return ActorRules.NoCompanionSlot;
-        if (spawn is not { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false })
-            return "The actor is still loading.";
-        if (!game.Exists(spawn.Actor))
-            return "The actor is gone.";
-        var wanted = new CompanionPick(id == 0 ? CompanionKind.None : kind, kind == CompanionKind.None ? (ushort)0 : id);
-        spawn.Out = game.CompanionsOf(spawn.Actor);
-        if (wanted.Kind != CompanionKind.None && spawn.Wanted == null && spawn.Out.Id(wanted.Kind) == wanted.Id)
-            return null;
-        // A setup still waiting to draw is replaced too.
-        spawn.Wanted = null;
-        if (DestroyCompanions(spawn.Actor, spawn.Name) is { } stuck)
-        {
-            spawn.Out = game.CompanionsOf(spawn.Actor);
-            return stuck;
-        }
-        if (wanted.Kind == CompanionKind.None)
-        {
-            spawn.Out = game.CompanionsOf(spawn.Actor);
-            return null;
-        }
-        string? problem = null;
-        try
-        {
-            if (!game.SetupCompanion(spawn.Actor, wanted.Kind, wanted.Id))
-                problem = $"Couldn't add {wanted}: the actor has no reserved companion.";
-        }
-        catch (Exception e)
-        {
-            problem = $"Couldn't add {wanted}: {e.Message}";
-            warn?.Invoke($"Spawn {spawn.Name}: {problem}");
-            DestroyCompanions(spawn.Actor, spawn.Name);
-        }
-        spawn.Out = game.CompanionsOf(spawn.Actor);
-        if (problem != null)
-            return problem;
-        spawn.Wanted = wanted;
-        spawn.CompanionWaited = 0;
-        return null;
-    }
 
     /// <summary>
     /// The Appearance tab's collection on our spawn (P7.8): set as the spawn's own is (allowed to create and delete the individual collection,
@@ -790,21 +625,6 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 Note(spawn, $"Couldn't update the actor: {e.Message}");
                 spawn.Stage = SpawnStage.Ready;
                 spawn.Grounded = true;
-                spawn.CopyCompanion = false;
-                if (spawn.Wanted != null)
-                {
-                    // A setup left waiting to draw isn't left behind.
-                    spawn.Wanted = null;
-                    try
-                    {
-                        if (game.Exists(spawn.Actor))
-                            DestroyCompanions(spawn.Actor, spawn.Name);
-                    }
-                    catch (Exception destroy)
-                    {
-                        warn?.Invoke($"Spawn {spawn.Name}: destroying its companion failed: {destroy.GetType().Name}: {destroy.Message}");
-                    }
-                }
             }
         }
     }
@@ -816,38 +636,25 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             Lose(spawn, "its slot no longer holds it");
             return;
         }
-        if (spawn.Reserved)
-            spawn.Out = game.CompanionsOf(spawn.Actor);
-        if (spawn.Stage == SpawnStage.Ready)
+        if (spawn is { Stage: SpawnStage.Ready, Grounded: false })
         {
-            if (!spawn.Grounded)
+            // A body-changing Glamourer state redraws the spawn, which may start a frame or two after the apply: the clear waits for a new
+            // draw object (another address, or one back after none, as the allocator may hand the same address out again), or for
+            // RedrawFrames with the old one still there, as a state that needs no redraw leaves it.
+            spawn.Frames++;
+            var drawObject = game.DrawObjectOf(spawn.Actor);
+            if (drawObject == 0 && spawn.Redraw != null)
+                spawn.Vanished = true;
+            var drawn = drawObject != 0 &&
+                        (spawn.Redraw is not { } old || drawObject != old || spawn.Vanished || spawn.Frames > RedrawFrames);
+            if (drawn || spawn.Frames > DrawFrames)
             {
-                // A body-changing Glamourer state redraws the spawn, which may start a frame or two after the apply: the clear waits for a new
-                // draw object (another address, or one back after none, as the allocator may hand the same address out again), or for
-                // RedrawFrames with the old one still there, as a state that needs no redraw leaves it.
-                spawn.Frames++;
-                var drawObject = game.DrawObjectOf(spawn.Actor);
-                if (drawObject == 0 && spawn.Redraw != null)
-                    spawn.Vanished = true;
-                var drawn = drawObject != 0 &&
-                            (spawn.Redraw is not { } old || drawObject != old || spawn.Vanished || spawn.Frames > RedrawFrames);
-                if (drawn || spawn.Frames > DrawFrames)
-                {
-                    if (!drawn)
-                        Note(spawn, "It loaded too late to clear its height offset.");
-                    spawn.Grounded = true;
-                    spawn.Frames = 0;
-                    game.ClearDrawOffset(spawn.Actor);
-                }
+                if (!drawn)
+                    Note(spawn, "It loaded too late to clear its height offset.");
+                spawn.Grounded = true;
+                spawn.Frames = 0;
+                game.ClearDrawOffset(spawn.Actor);
             }
-            else if (spawn.CopyCompanion && (game.DrawCompanion(spawn.Actor) || ++spawn.Frames > CompanionFrames))
-            {
-                if (spawn.Frames > CompanionFrames)
-                    Note(spawn, "Its companion took too long to appear.");
-                spawn.CopyCompanion = false;
-            }
-            if (spawn.Wanted != null)
-                DrawWanted(spawn);
         }
         if (spawn.Stage == SpawnStage.Waiting && (!spawn.Changed || ++spawn.Waited > CollectionFrames))
         {
@@ -874,73 +681,6 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
                 ApplyLook(spawn);
             }
         }
-    }
-
-    /// <summary>
-    /// The minion, mount or ornament set up on the spawn, drawn once the game shows it out and its object ready to draw (Brio's
-    /// <c>CreateCompanion</c>, which starts looking a frame after the setup, as here: the first step only counts); one drawn already (as
-    /// <c>DrawCompanion</c> counts it) needs no draw. Not drawn in time, it stays out with a note, as Brio leaves it; only a setup that never
-    /// read back is cleaned up, so a failed setup leaves nothing behind.
-    /// </summary>
-    private void DrawWanted(Spawn spawn)
-    {
-        var wanted = spawn.Wanted!.Value;
-        if (++spawn.CompanionWaited < 2)
-            return;
-        var readBack = spawn.Out.Id(wanted.Kind) == wanted.Id;
-        if (readBack && game.CompanionDrawn(spawn.Actor))
-        {
-            spawn.Wanted = null;
-            return;
-        }
-        if (readBack && game.CompanionReadyToDraw(spawn.Actor))
-        {
-            game.EnableCompanionDraw(spawn.Actor);
-            spawn.Wanted = null;
-            return;
-        }
-        if (spawn.CompanionWaited <= CompanionSetupFrames)
-            return;
-        spawn.Wanted = null;
-        if (readBack)
-        {
-            Note(spawn, $"Its {wanted} took too long to appear, so it stays hidden.");
-            return;
-        }
-        Note(spawn, $"Couldn't add its {wanted}.");
-        DestroyCompanions(spawn.Actor, spawn.Name);
-        spawn.Out = game.CompanionsOf(spawn.Actor);
-    }
-
-    /// <summary>The destroys one call makes at most: one per kind.</summary>
-    private const int DestroyRounds = 3;
-
-    /// <summary>
-    /// Destroys (id 0) the minion, mount and ornament the actor has out, one at a time as Brio's <c>DestroyCompanion</c> does for the one its
-    /// <c>GetCompanionInfo</c> finds (ornament, mount, then minion), reading again after each, since the kinds share one slot object and a
-    /// destroy may take more than its own; at most <see cref="DestroyRounds"/> rounds. Only on an actor spawned with a companion slot, and
-    /// nothing is called when nothing is out. What failed, reported too, or null.
-    /// </summary>
-    private string? DestroyCompanions(SpawnedActor actor, string name)
-    {
-        string? problem = null;
-        for (var round = 0; round < DestroyRounds && problem == null && game.CompanionsOf(actor).Next is { } pick; round++)
-        {
-            try
-            {
-                if (!game.SetupCompanion(actor, pick.Kind, 0))
-                    problem = $"Couldn't remove its {pick}.";
-            }
-            catch (Exception e)
-            {
-                problem = $"Couldn't remove its {pick}: {e.Message}";
-            }
-        }
-        if (problem == null && game.CompanionsOf(actor) is { Any: true } left)
-            problem = $"Its {left} is still out after {DestroyRounds} tries.";
-        if (problem != null)
-            warn?.Invoke($"Spawn {name}: {problem}");
-        return problem;
     }
 
     /// <summary>
@@ -1186,8 +926,8 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     }
 
     /// <summary>
-    /// Stops keeping the spawn first, then undoes what it changed in reverse (its minion, mount and ornament destroyed, its temporary profile,
-    /// its Glamourer state, its collection assignment) and deletes it, each step reported when it fails; the guard hears of it last. The assignment is put back only while Penumbra still gives the spawn its
+    /// Stops keeping the spawn first, then undoes what it changed in reverse (its temporary profile, its Glamourer state, its collection
+    /// assignment) and deletes it, each step reported when it fails; the guard hears of it last. The assignment is put back only while Penumbra still gives the spawn its
     /// own identity; otherwise, or when Penumbra refuses, it stays recorded as ours for the next spawn of the name to take over.
     /// </summary>
     private void Undo(Spawn spawn)
@@ -1199,18 +939,6 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             return;
         }
         var index = spawn.Actor.ObjectIndex;
-        // Set up last (a copied one or one set since), so destroyed first.
-        if (spawn.Reserved)
-        {
-            try
-            {
-                DestroyCompanions(spawn.Actor, spawn.Name);
-            }
-            catch (Exception e)
-            {
-                warn?.Invoke($"Spawn {spawn.Name}: destroying its companion failed: {e.GetType().Name}: {e.Message}");
-            }
-        }
         UndoLook(spawn);
         if (spawn.Assigned)
         {
@@ -1294,8 +1022,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// <summary>
     /// A spawn gone by itself: forgotten, with no Penumbra or game call, as its index may hold another actor now. Its temporary profile and
     /// Glamourer state go (by id and by name). Its collection assignment, made by name, stays in Penumbra and recorded as ours, for the next
-    /// spawn of the name to take over and clear. A minion, mount or ornament it had out gets no destroy call either (the setup takes the
-    /// owner, which is gone); the warning names it.
+    /// spawn of the name to take over and clear.
     /// </summary>
     private void Lose(Spawn spawn, string why)
     {
@@ -1305,8 +1032,6 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         var went =$"Spawn {spawn.Name} at object {spawn.Actor.ObjectIndex} went by itself ({why})";
         if (spawn.Assigned)
             went += "; Penumbra keeps its collection assignment until the next spawn of the name";
-        if (spawn.Out.Any)
-            went += $"; it had {spawn.Out} out, which went with it or is left to whatever removed it";
         warn?.Invoke(went + ".");
     }
 
@@ -1380,6 +1105,18 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         warn?.Invoke($"Spawn {spawn.Name}: {text}");
     }
 
+    /// <summary>
+    /// A note from outside on our spawn at the index while it still holds <paramref name="address"/> (a queued look that didn't go on, which
+    /// its caller has warned of already): shown with the spawn's other notes. Whether the spawn was there.
+    /// </summary>
+    public bool AddNote(int objectIndex, nint address, string text)
+    {
+        if (Find(objectIndex) is not { } spawn || spawn.Actor.Address != address)
+            return false;
+        spawn.Notes.Add(text);
+        return true;
+    }
+
     private static string Describe(AssignOutcome outcome) => outcome.Status switch
     {
         AssignStatus.NotLoaded => "Penumbra isn't loaded",
@@ -1402,7 +1139,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
 
     // The design and profile a scene keeps (P8.2): the Appearance tab's pick, else the preset's while its design or temporary profile stands.
     private static SpawnView View(Spawn spawn) =>
-        new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true, CopyCompanion: false }, spawn.Collection?.Name, [.. spawn.Notes],
-            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.Reserved, spawn.Out, spawn.Wanted, spawn.World, spawn.PickedDesign?.Name, spawn.PickedProfile?.Name,
+        new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true }, spawn.Collection?.Name, [.. spawn.Notes],
+            spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.World, spawn.PickedDesign?.Name, spawn.PickedProfile?.Name,
             spawn.Mcdf, spawn.Collection, spawn.PickedDesign ?? spawn.Design, spawn.PickedProfile ?? (spawn.Temporary != null ? spawn.Preset?.Profile : null), spawn.Parented);
 }
