@@ -274,17 +274,27 @@ internal sealed partial class CameraPanel
         Ui.Tooltip("Rotates the view 90° for a tall shot. The keys and mouse follow it.");
     }
 
-    /// <summary>The current camera's undo and redo buttons (Brio's), with their keys from Settings, unbound by default.</summary>
+    /// <summary>
+    /// The current camera's undo and redo buttons (Brio's), with their keys: the pose's while the mouse is over this panel
+    /// (<see cref="Hotkeys.Route"/>), and the camera's own from Settings, unbound by default.
+    /// </summary>
     private void DrawUndo(CameraList list, IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
     {
-        string Key(HotkeyAction action, string unbound) => Hotkeys.Of(hotkeys, action) is { IsBound: true } binding
-            ? $" ({Hotkeys.Describe(binding, key => ((VirtualKey)key).GetFancyName())})"
-            : unbound;
-        if (Ui.IconButton("camera-undo", FontAwesomeIcon.Undo,
-                $"Undo camera change{Key(HotkeyAction.CameraUndo, ". Ctrl+Z undoes the pose; set a camera key in Settings.")}", list.CanUndo))
+        string Name(HotkeyAction action) => Hotkeys.Describe(Hotkeys.Of(hotkeys, action), key => ((VirtualKey)key).GetFancyName());
+        string Keys(HotkeyAction own, params HotkeyAction[] pose)
+        {
+            var parts = new List<string>();
+            if (pose.Where(action => Hotkeys.Of(hotkeys, action).IsBound).Select(Name).ToList() is { Count: > 0 } bound)
+                parts.Add($"{string.Join(" or ", bound)} with the mouse over this panel");
+            if (Hotkeys.Of(hotkeys, own).IsBound)
+                parts.Add(Name(own));
+            return parts.Count > 0 ? $" ({string.Join(", or ", parts)})" : ". Set a key in Settings.";
+        }
+        if (Ui.IconButton("camera-undo", FontAwesomeIcon.Undo, $"Undo camera change{Keys(HotkeyAction.CameraUndo, HotkeyAction.Undo)}", list.CanUndo))
             problem = list.Undo();
         ImGui.SameLine();
-        if (Ui.IconButton("camera-redo", FontAwesomeIcon.Redo, $"Redo camera change{Key(HotkeyAction.CameraRedo, ". Set a key in Settings.")}", list.CanRedo))
+        if (Ui.IconButton("camera-redo", FontAwesomeIcon.Redo,
+                $"Redo camera change{Keys(HotkeyAction.CameraRedo, HotkeyAction.Redo, HotkeyAction.RedoAlternate)}", list.CanRedo))
             problem = list.Redo();
     }
 

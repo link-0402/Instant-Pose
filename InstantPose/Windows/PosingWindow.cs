@@ -66,6 +66,10 @@ internal sealed class PosingWindow : ToolWindow
     // The ImGui frames this window and the main window last drew on, for the end of the frame (FrameEnd).
     private int drawnFrame = -1;
     private int mainDrawnFrame = -1;
+    // The ImGui frames the main window last had the keyboard and the mouse was last over its camera section, for the undo keys (HandleKeys):
+    // the windows draw in no fixed order, so this frame's or the last one's count.
+    private int mainFocusedFrame = -2;
+    private int cameraHoveredFrame = -2;
     // The ImGui frame a hotkey on Escape last ran its action, so no window closes on the same press (EscapeRanThisFrame).
     private int escapeRanFrame = -1;
     // A popup was open when this frame began (FrameStart).
@@ -404,11 +408,17 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The main window drew this frame: the end of the frame runs (<see cref="FrameEnd"/>).</summary>
     internal void MainDrawn() => mainDrawnFrame = ImGui.GetFrameCount();
 
+    /// <summary>The main window has the keyboard this frame: the undo keys listen (<see cref="Hotkeys.Runs"/>).</summary>
+    internal void MainFocused() => mainFocusedFrame = ImGui.GetFrameCount();
+
+    /// <summary>The mouse is over the camera's section this frame: the pose's undo keys undo the camera (<see cref="Hotkeys.Route"/>).</summary>
+    internal void CameraHovered() => cameraHoveredFrame = ImGui.GetFrameCount();
+
     /// <summary>
     /// Once a frame after every window drew, on frames the main window drew: a field let go with none taken since (a Tab takes the next box,
     /// this frame or the next) ends its gesture, whichever window drew it, and the actor's sections end theirs (<see cref="ActorPanel.EndUntaken"/>).
-    /// While this window didn't draw (it is closed), the hotkeys run here, with the game in front only, so only while an actor is picked
-    /// (<see cref="Hotkeys.BonesListening"/>).
+    /// While this window didn't draw (it is closed), the hotkeys run here: the undo keys with the main window or the game in front, the
+    /// others with the game in front only while an actor is picked (<see cref="Hotkeys.Runs"/>).
     /// </summary>
     public void FrameEnd()
     {
@@ -472,7 +482,7 @@ internal sealed class PosingWindow : ToolWindow
     private void DrawPose(PoseEditor editor)
     {
         editor.Refresh();
-        // With this window in front the hotkeys run whatever is picked; with the game in front only while an actor is (HotkeysListen).
+        // With this window in front the hotkeys run whatever is picked; with the game in front the bone keys only while an actor is (Hotkeys.Runs).
         HandleKeys(editor, ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows));
         if (!editor.Session.GPose.IsGPosing)
         {
@@ -1563,24 +1573,40 @@ internal sealed class PosingWindow : ToolWindow
     // ---- Keys ----
 
     /// <summary>
-    /// The hotkeys (<see cref="Hotkeys"/>, Brio's action table polled as its <c>InputManagerService</c> does), by <see cref="Hotkeys.BonesListening"/>:
-    /// with this window in front whatever is picked, or with the game in front in GPose while an actor is picked; never while a field takes
+    /// The hotkeys (<see cref="Hotkeys"/>, Brio's action table polled as its <c>InputManagerService</c> does), by <see cref="Hotkeys.Runs"/>:
+    /// the undo keys with this window or the main window in front, or with the game in front in GPose, whatever is picked; the others with
+    /// this window in front whatever is picked, or with the game in front in GPose while an actor is picked; never while a field takes
     /// text, nor on a frame a popup was open at its start or is open now (<see cref="EscapeRule.PopupBlocks"/>): each bound key is asked about once a frame, and only when a binding on it matches the modifiers held, so a plain Z or Y stays
     /// the game's (as Instant Edit's Bones panel). With the game in front, a flying free camera's keys stay the camera's
-    /// (<see cref="Hotkeys.YieldsToCamera"/>). The action runs through <see cref="PoseEditor.Run"/>. <paramref name="focused"/>: this window has
-    /// the keyboard (false from <see cref="FrameEnd"/>, where only the game's keyboard counts).
+    /// (<see cref="Hotkeys.YieldsToCamera"/>). The action runs through <see cref="PoseEditor.Run"/>, the pose's undo keys on the camera while
+    /// the mouse is over its section (<see cref="Hotkeys.Route"/>). <paramref name="focused"/>: this window has the keyboard (false from
+    /// <see cref="FrameEnd"/>, where only the main window's and the game's keyboard count).
     /// </summary>
     private void HandleKeys(PoseEditor editor, bool focused)
     {
+        var table = editor.HotkeyTable;
         // Clear selection's key, asked about while bones were selected, is the game's again once none is.
-        if (Hotkeys.Unasked(editor.HotkeyTable, editor.Selection.Count > 0) is { } unasked)
+        if (Hotkeys.Unasked(table, editor.Selection.Count > 0) is { } unasked)
             keys.Unask(unasked);
-        if (!HotkeysListen(editor, focused))
+        var frame = ImGui.GetFrameCount();
+        var mainFocused = frame - mainFocusedFrame <= 1;
+        var cameraHovered = Pick == ScenePick.Camera && frame - cameraHoveredFrame <= 1;
+        var io = ImGui.GetIO();
+        var (gposing, gameInFront, gameTyping) = (editor.Session.GPose.IsGPosing, FreeCameraKeys.GameInFront(), ShortcutKeys.GameTyping());
+        bool Runs(HotkeyAction action) => Hotkeys.Runs(action, focused, mainFocused, Pick == ScenePick.Actor, io.WantTextInput, gposing, gameInFront,
+            io.WantCaptureKeyboard, gameTyping);
+        // The undo keys listen whenever the bone keys do, and more (Hotkeys.Runs).
+        if (!Runs(HotkeyAction.Undo))
             return;
+        // Only the undo keys listen: the bone keys asked about before are the game's until they listen again, else Claim would take them.
+        if (!Runs(HotkeyAction.ClearSelection))
+            foreach (var action in Hotkeys.Pressing)
+                if (!Hotkeys.IsUndoKey(action) && Hotkeys.Of(table, action) is { IsBound: true } binding &&
+                    Hotkeys.Match(table, binding.Key, binding.Ctrl, binding.Shift, binding.Alt) == action)
+                    keys.Unask(binding);
         keys.Claim();
         if (ImGui.IsAnyItemActive() || PopupBlocks())
             return;
-        var table = editor.HotkeyTable;
         var flying = FreeKeys?.Flying == true;
         var leftOnEscape = FreeKeys?.EscapeHeld == true;
         foreach (var key in Hotkeys.Keys(table))
@@ -1588,10 +1614,11 @@ internal sealed class PosingWindow : ToolWindow
             if (Hotkeys.YieldsToCamera(table, key, focused, flying, leftOnEscape))
                 continue;
             // Clear selection with nothing selected isn't asked about: asked, its key would be taken, and an Escape couldn't close the window.
+            // Nor is an action that doesn't run now (Hotkeys.Runs): asking takes its key from the game.
             if (Hotkeys.Match(table, key, keys.Ctrl, keys.Shift, keys.Alt) is { } action && (action != HotkeyAction.ClearSelection || editor.Selection.Count > 0) &&
-                keys.Pressed(editor.HotkeyOf(action)))
+                Runs(action) && keys.Pressed(editor.HotkeyOf(action)))
             {
-                editor.Run(action);
+                editor.Run(Hotkeys.Route(action, cameraHovered));
                 if (key == Hotkeys.Escape)
                     escapeRanFrame = ImGui.GetFrameCount();
             }
@@ -1599,7 +1626,7 @@ internal sealed class PosingWindow : ToolWindow
     }
 
     /// <summary>
-    /// Whether the hotkeys run now (<see cref="Hotkeys.BonesListening"/>): through this window's focus (<paramref name="focused"/>) whatever
+    /// Whether the bone keys run now (<see cref="Hotkeys.BonesListening"/>; Escape's rule, <see cref="EscapeRunsHotkey"/>): through this window's focus (<paramref name="focused"/>) whatever
     /// is picked, or through the game's keyboard while an actor is picked.
     /// </summary>
     private bool HotkeysListen(PoseEditor editor, bool focused)

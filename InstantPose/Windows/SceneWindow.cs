@@ -127,10 +127,13 @@ internal sealed class SceneWindow : ToolWindow
         }
         Bind(posed, actors, tree);
         posing.MainDrawn();
+        // With this window in front the undo keys run (Hotkeys.Runs).
+        if (ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows))
+            posing.MainFocused();
         // The editor follows the session every frame the plugin is on: the posed actor moves on when its own goes, GPose's end clears the locks.
         editor.Refresh();
         // Escape closes the open popup with the window in front, and with an actor picked runs the action bound to it when that fires with the
-        // game in front (the list's focus doesn't count for the hotkeys): it mustn't close the window as well, nor reach the game.
+        // game in front (the list's focus counts only for the undo keys): it mustn't close the window as well, nor reach the game.
         RespectCloseHotkey = escape.Respect(EscapeGuard.PopupFocused() || posing.EscapeRunsHotkey(editor, false));
         posing.ShareKeyboard();
         // While Brio or Ktisis is loaded (p8-map decision 10): they pose the same bones and camera; nothing switches either off.
@@ -325,6 +328,9 @@ internal sealed class SceneWindow : ToolWindow
                     lightFolders.Draw(session, roster);
                     break;
             }
+            // The pose's undo keys undo the camera while the mouse is over its section (Hotkeys.Route).
+            if (posing.Pick == ScenePick.Camera && ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
+                posing.CameraHovered();
         }
         ImGui.EndChild();
     }

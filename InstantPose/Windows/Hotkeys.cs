@@ -53,10 +53,13 @@ public enum HotkeyAction
     FreeFaster,
     FreeSlower,
 
-    /// <summary>The current camera's own undo, apart from the pose's (row 110): unbound by default, so Ctrl+Z stays the pose's.</summary>
+    /// <summary>
+    /// The current camera's own undo, apart from the pose's (row 110): unbound by default. The pose's undo key runs it too while the mouse is
+    /// over the camera's section (<see cref="Hotkeys.Route"/>).
+    /// </summary>
     CameraUndo,
 
-    /// <summary>The current camera's own redo: unbound by default.</summary>
+    /// <summary>The current camera's own redo: unbound by default; the pose's redo keys run it over the camera's section.</summary>
     CameraRedo,
 
     /// <summary>Plays the loaded .xcp cutscene, or stops it while it plays (row 112): unbound by default.</summary>
@@ -91,7 +94,8 @@ public sealed record HotkeyBinding(int Key, bool Ctrl = false, bool Shift = fals
 /// are down (<see cref="FlightInput"/>), and never polled or matched as the pressed ones are. The cutscene's keys are apart too: pressed, but
 /// read on the framework tick with the game or the posing window in front (<c>CutsceneKeys</c>), so they work with the windows hidden,
 /// and never by the window's own key handling. The pressed ones run while the posing window is open and has the keyboard, or the game
-/// has it in GPose (<see cref="Listening"/>). Pure; the offline tests compile this file.
+/// has it in GPose (<see cref="Listening"/>); undo and redo also with the main window in front, the others only while an actor is picked
+/// unless the posing window has the keyboard (<see cref="Runs"/>). Pure; the offline tests compile this file.
 /// </summary>
 internal static class Hotkeys
 {
@@ -136,7 +140,8 @@ internal static class Hotkeys
     /// The defaults: undo and redo as before, Ctrl+M for the mirror mode (Brio's toggle-link key, here with Ctrl so a plain M stays the
     /// game's), Ctrl+O for the overlay (Brio's), Escape to clear the selection (Brio's <c>Posing_Esc</c>), and ] and [ for the next and the
     /// camera before (Ktisis's <c>CameraNextAction</c> and <c>CameraPreviousAction</c>; Brio has no camera cycle key). The camera's own undo and redo are unbound:
-    /// Brio's camera editor reuses its pose undo key, which here stays the pose's (Ctrl+Z, first in the order, wins a shared key). The gizmo and the other
+    /// Brio's camera editor reuses its pose undo key, and here the pose's keys undo and redo the camera while the mouse is over its section
+    /// (<see cref="Route"/>; Ctrl+Z, first in the order, would win a shared key). The gizmo and the other
     /// toggles are unbound, as Brio leaves its tool keys: plain letters are the game's movement and camera keys. The free camera flies on
     /// W A S D, E and Space up, Q down (Instant Edit's; Brio has Q up and E down), Shift faster (Instant Edit's) and Ctrl slower (Brio's Alt is
     /// left to the game's own shortcuts). The cutscene stops on Shift+B (Brio's <c>Interface_StopCutscene</c>); its play key is unbound, as
@@ -309,6 +314,32 @@ internal static class Hotkeys
     /// </summary>
     public static bool BonesListening(bool windowFocused, bool actorPicked, bool wantText, bool gposing, bool gameInFront, bool wantKeyboard, bool gameTyping) =>
         (windowFocused || actorPicked) && Listening(windowFocused, wantText, gposing, gameInFront, wantKeyboard, gameTyping);
+
+    /// <summary>Whether the action is one of the undo keys: the pose's undo and redo, and the camera's own.</summary>
+    public static bool IsUndoKey(HotkeyAction action) =>
+        action is HotkeyAction.Undo or HotkeyAction.Redo or HotkeyAction.RedoAlternate or HotkeyAction.CameraUndo or HotkeyAction.CameraRedo;
+
+    /// <summary>
+    /// The action a pressed key runs: with the mouse over the camera's section (<paramref name="cameraHovered"/>), the pose's undo undoes the
+    /// camera and its redo keys redo it; anything else runs as bound.
+    /// </summary>
+    public static HotkeyAction Route(HotkeyAction action, bool cameraHovered) => !cameraHovered ? action : action switch
+    {
+        HotkeyAction.Undo => HotkeyAction.CameraUndo,
+        HotkeyAction.Redo or HotkeyAction.RedoAlternate => HotkeyAction.CameraRedo,
+        _ => action,
+    };
+
+    /// <summary>
+    /// Whether a pressed action runs now: the undo keys (<see cref="IsUndoKey"/>) by <see cref="Listening"/> with the Posing window or the
+    /// main window in front (<paramref name="posingFocused"/>, <paramref name="mainFocused"/>), whatever is picked; the others by
+    /// <see cref="BonesListening"/>, where only the Posing window's focus counts.
+    /// </summary>
+    public static bool Runs(HotkeyAction action, bool posingFocused, bool mainFocused, bool actorPicked, bool wantText, bool gposing, bool gameInFront,
+        bool wantKeyboard, bool gameTyping) =>
+        IsUndoKey(action)
+            ? Listening(posingFocused || mainFocused, wantText, gposing, gameInFront, wantKeyboard, gameTyping)
+            : BonesListening(posingFocused, actorPicked, wantText, gposing, gameInFront, wantKeyboard, gameTyping);
 
     /// <summary>
     /// Whether a pressed action on <paramref name="key"/> stands aside for the free camera: only with the game in front (not

@@ -83,6 +83,22 @@ internal static class ExtrasScenarios
         Assertions.Check(!Hotkeys.BonesListening(true, false, true, true, true, false, false), "the Posing window in front with a field taking text: they don't");
         Assertions.Check(!Hotkeys.BonesListening(false, true, false, true, true, true, false), "the game in front, an actor picked, another window wanting the keyboard: they don't");
 
+        // Route(action, cameraHovered): over the camera's section the pose's undo keys run the camera's own; elsewhere everything runs as bound.
+        Assertions.Check(Hotkeys.Route(HotkeyAction.Undo, true) == HotkeyAction.CameraUndo && Hotkeys.Route(HotkeyAction.Redo, true) == HotkeyAction.CameraRedo &&
+                         Hotkeys.Route(HotkeyAction.RedoAlternate, true) == HotkeyAction.CameraRedo, "over the camera, undo and both redo keys act on the camera");
+        Assertions.Check(Hotkeys.Route(HotkeyAction.Undo, false) == HotkeyAction.Undo && Hotkeys.Route(HotkeyAction.RedoAlternate, false) == HotkeyAction.RedoAlternate,
+            "elsewhere, undo and redo stay the pose's");
+        Assertions.Check(Hotkeys.Route(HotkeyAction.CycleMirrorMode, true) == HotkeyAction.CycleMirrorMode && Hotkeys.Route(HotkeyAction.CameraUndo, true) == HotkeyAction.CameraUndo,
+            "other keys, and the camera's own, run as bound over the camera");
+
+        // Runs(action, posingFocused, mainFocused, actorPicked, wantText, gposing, gameInFront, wantKeyboard, gameTyping)
+        Assertions.Check(Hotkeys.Runs(HotkeyAction.Undo, false, true, false, false, true, false, true, false), "the main window in front, the camera picked: undo runs");
+        Assertions.Check(Hotkeys.Runs(HotkeyAction.Undo, false, false, false, false, true, true, false, false), "the game in front, the camera picked: undo runs");
+        Assertions.Check(!Hotkeys.Runs(HotkeyAction.Undo, false, true, false, true, true, false, true, false), "a field taking text: undo doesn't run");
+        Assertions.Check(!Hotkeys.Runs(HotkeyAction.CycleMirrorMode, false, true, false, false, true, false, true, false),
+            "the main window in front, the camera picked: a bone key doesn't run");
+        Assertions.Check(Hotkeys.Runs(HotkeyAction.CycleMirrorMode, false, false, true, false, true, true, false, false), "the game in front, an actor picked: a bone key runs");
+
         var table = new Dictionary<HotkeyAction, HotkeyBinding>(Hotkeys.Defaults) { [HotkeyAction.SelectParent] = new(Hotkeys.E) };
         Assertions.Check(Hotkeys.YieldsToCamera(table, Hotkeys.E, false, true, false), "with the game in front, a flying camera keeps its E");
         Assertions.Check(!Hotkeys.YieldsToCamera(table, Hotkeys.E, true, true, false), "with the window in front, the action on E runs too");
