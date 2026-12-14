@@ -116,6 +116,7 @@
     <Compile Include="..\InstantPose\Posing\PoseChange.cs" Link="Plugin\PoseChange.cs" />
     <Compile Include="..\InstantPose\Posing\BoneTree.cs" Link="Plugin\BoneTree.cs" />
     <Compile Include="..\InstantPose\Posing\HairChains.cs" Link="Plugin\HairChains.cs" />
+    <Compile Include="..\InstantPose\Posing\HairScalp.cs" Link="Plugin\HairScalp.cs" />
     <Compile Include="..\InstantPose\Camera\BallTurns.cs" Link="Plugin\BallTurns.cs" />
     <Compile Include="..\InstantPose\Windows\BoneOverlayModes.cs" Link="Plugin\BoneOverlayModes.cs" />
     <Compile Include="..\InstantPose\Windows\LightShapes.cs" Link="Plugin\LightShapes.cs" />

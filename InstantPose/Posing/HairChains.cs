@@ -55,21 +55,6 @@ internal static class HairChains
         return chains;
     }
 
-    /// <summary>
-    /// The chains from <see cref="Build"/> as columns: each chain that starts the hair with the chains branching from it right after it (as
-    /// built), these groups ordered by <paramref name="key"/> of their first bone (left to right on the screen), unknown keys last.
-    /// </summary>
-    public static List<HairChain> Ordered(IReadOnlyList<HairChain> chains, Func<Bone, float?> key)
-    {
-        var groups = new List<List<HairChain>>();
-        foreach (var chain in chains)
-            if (chain.From == null || groups.Count == 0)
-                groups.Add([chain]);
-            else
-                groups[^1].Add(chain);
-        return [.. groups.OrderBy(group => key(group[0].Bones[0]) ?? float.MaxValue).SelectMany(group => group)];
-    }
-
     private static void Walk(Bone start, Bone? from, HashSet<Bone> hair, Dictionary<Bone, int> below, List<HairChain> chains, Func<Bone, bool>? shows)
     {
         var bones = new List<Bone>();

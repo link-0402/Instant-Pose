@@ -16,6 +16,10 @@ internal static class ExtrasScenarios
         Scenarios.Run(RetiredGizmoKeysLeaveTheList);
         Scenarios.Run(PlaceInAFrame);
         Scenarios.Run(HairChainsFollowTheHair);
+        Scenarios.Run(HairScalpQuadrants);
+        Scenarios.Run(HairScalpSeparatesCrowds);
+        Scenarios.Run(HairScalpBranchesAndUnknowns);
+        Scenarios.Run(HairScalpFrameFollowsTheHead);
         Scenarios.Run(DotOffsetMovesDotAndGizmo);
         Scenarios.Run(DotOffsetDragSubtracts);
         Scenarios.Run(ModelTransformKeepsFirstOriginal);
@@ -391,9 +395,6 @@ internal static class ExtrasScenarios
         var hidden = HairChains.Build(skeleton, bone => bone.Name != "strand_1");
         Assertions.Check(hidden.Any(chain => Names(chain) == "j_kami_a>strand_2" || Names(chain) == "j_kami_a>strand_2b") &&
                          hidden.Any(chain => chain.From?.Name == "j_kami_a" && chain.Bones.Count == 1), "a left-out bone is skipped, its fork hangs from the last shown");
-        var ordered = HairChains.Ordered(chains, bone => bone.Name == "bun" ? -1f : bone.Name == "j_kami_f_l" ? 1f : null);
-        Assertions.Check(Names(ordered[0]) == "bun" && Names(ordered[1]) == "j_kami_f_l", "ordered left to right, unknown last");
-        Assertions.Check(ordered[2].Bones[0].Name == "j_kami_a" && ordered[3].From?.Name == "strand_1", "a branch keeps its place right of its chain, whatever its key");
 
         // A modded hair skeleton: Penumbra's handle names the mod's file on disk, so a human's partial 2 is hair by its slot.
         var humanBody = PartialSkeleton.Build(0, new PartialIdentity(1, 0x100, 4), "chara/human/c1401/skeleton/base/b0001/skl_c1401b0001.sklb",
@@ -408,6 +409,139 @@ internal static class ExtrasScenarios
         var notHuman = PartialSkeleton.Build(2, new PartialIdentity(3, 0x300, 3), "|1_2_3|G:/Penumbra/Some Hair/files/skl_custom.sklb",
             ["j_kao", "tail_1", "tail_2"], [-1, 0, 1], 3, 0);
         Assertions.Check(!HairChains.HairPartial(notHuman), "a monster's partial 2 isn't hair by its slot");
+    }
+
+    private const float ScalpSep = 15.6f;
+    private const float ScalpStep = 20f;
+    private const float ScalpHead = 30f;
+
+    /// <summary><paramref name="count"/> bones of a throwaway skeleton, to make hair chains of.</summary>
+    private static Bone[] ScalpBones(int count)
+    {
+        var names = Enumerable.Range(0, count).Select(i => $"strand_{i}").ToArray();
+        var parents = Enumerable.Range(0, count).Select(i => (short)(i - 1)).ToArray();
+        return PartialSkeleton.Build(0, new PartialIdentity(1, 0x100, count), "hair.sklb", names, parents, -1, -1).Bones;
+    }
+
+    /// <summary>Whether any two dots of different chains are at least the separation apart, and each chain's dots a step apart.</summary>
+    private static bool ScalpSpaced(List<HairChain> chains, HairScalpLayout layout)
+    {
+        for (var a = 0; a < chains.Count; a++)
+        {
+            for (var i = 1; i < chains[a].Bones.Count; i++)
+                if (MathF.Abs(Vector2.Distance(layout.At[chains[a].Bones[i]], layout.At[chains[a].Bones[i - 1]]) - ScalpStep) > .01f)
+                    return false;
+            for (var b = a + 1; b < chains.Count; b++)
+                foreach (var one in chains[a].Bones)
+                    foreach (var other in chains[b].Bones)
+                        if (Vector2.Distance(layout.At[one], layout.At[other]) < ScalpSep * .99f)
+                            return false;
+        }
+        return true;
+    }
+
+    static void HairScalpQuadrants()
+    {
+        var bones = ScalpBones(8);
+        List<HairChain> chains = [new(null, [bones[0], bones[1]]), new(null, [bones[2], bones[3]]), new(null, [bones[4], bones[5]]), new(null, [bones[6], bones[7]])];
+        var layout = HairScalp.Place(chains, [0f, -MathF.PI / 2, MathF.PI / 2, MathF.PI], ScalpSep, ScalpStep, ScalpHead);
+        bool Near(Vector2 at, float x, float y) => Vector2.Distance(at, new Vector2(x, y)) < .01f;
+        var r = layout.HeadRadius;
+        Assertions.Check(r == ScalpHead, "four spokes fit the smallest head");
+        Assertions.Check(Near(layout.At[bones[0]], 0, -r) && Near(layout.At[bones[1]], 0, -r - ScalpStep), "a front chain runs up from the circle");
+        Assertions.Check(Near(layout.At[bones[2]], -r, 0) && Near(layout.At[bones[3]], -r - ScalpStep, 0), "a chain on the actor's left runs left");
+        Assertions.Check(Near(layout.At[bones[4]], r, 0) && Near(layout.At[bones[5]], r + ScalpStep, 0), "a chain on the actor's right runs right");
+        Assertions.Check(Near(layout.At[bones[6]], 0, r) && Near(layout.At[bones[7]], 0, r + ScalpStep), "a back chain runs down");
+        Assertions.Check(MathF.Abs(layout.Reach - (r + ScalpStep)) < .01f, "the reach is the farthest dot's radius");
+
+        var single = HairScalp.Place([new(null, [bones[0]])], [2f], ScalpSep, ScalpStep, ScalpHead);
+        Assertions.Check(single.HeadRadius == ScalpHead && Near(single.At[bones[0]], MathF.Sin(2) * ScalpHead, -MathF.Cos(2) * ScalpHead), "one chain sits where it hangs");
+    }
+
+    static void HairScalpSeparatesCrowds()
+    {
+        var bones = ScalpBones(6);
+        List<HairChain> chains = [new(null, [bones[0], bones[1]]), new(null, [bones[2], bones[3]]), new(null, [bones[4], bones[5]])];
+        var layout = HairScalp.Place(chains, [1f, 1f, 1f], ScalpSep, ScalpStep, ScalpHead);
+        Assertions.Check(ScalpSpaced(chains, layout), "chains hanging at one angle are pushed apart");
+        var angles = chains.Select(chain => MathF.Atan2(layout.At[chain.Bones[0]].X, -layout.At[chain.Bones[0]].Y)).ToArray();
+        Assertions.Check(MathF.Abs(angles[1] - 1f) < .001f && angles[0] < 1f && angles[2] > 1f, "the crowd stays centred where it hung, in build order");
+
+        // Forty chains crowded in front, one of them a branch: the head grows and every dot keeps its distance.
+        var many = ScalpBones(120);
+        var crowd = new List<HairChain>();
+        for (var i = 0; i < 39; i++)
+            crowd.Add(new HairChain(null, [many[i * 3], many[i * 3 + 1], many[i * 3 + 2]]));
+        crowd.Add(new HairChain(many[1], [many[117], many[118]]));
+        var wanted = Enumerable.Range(0, 40).Select(i => (float?)((i * 37 % 40) / 40f - .5f)).ToList();
+        var big = HairScalp.Place(crowd, wanted, ScalpSep, ScalpStep, ScalpHead);
+        Assertions.Check(big.HeadRadius > ScalpHead, "forty spokes grow the head");
+        Assertions.Check(ScalpSpaced(crowd, big), "forty crowded spokes keep their dots apart");
+        var same = HairScalp.Place(crowd, [.. Enumerable.Repeat((float?)0f, 40)], ScalpSep, ScalpStep, ScalpHead);
+        Assertions.Check(ScalpSpaced(crowd, same), "forty spokes at one angle keep their dots apart");
+        var across = HairScalp.Place(crowd, [.. Enumerable.Range(0, 40).Select(i => (float?)(i % 2 == 0 ? 3.1f : -3.1f))], ScalpSep, ScalpStep, ScalpHead);
+        Assertions.Check(ScalpSpaced(crowd, across), "a crowd straddling the back keeps its dots apart");
+        // Crowds pushed into each other across the cut: no room left at the cut, so the spokes spread evenly in their order.
+        var full = HairScalp.Place(crowd, [.. Enumerable.Range(0, 40).Select(i => (float?)(i < 19 ? 0f : i < 21 ? 1.99f : -2.3f))], ScalpSep, ScalpStep, ScalpHead);
+        var turned = MathF.Acos(Math.Clamp(Vector2.Dot(Vector2.Normalize(full.At[crowd[0].Bones[0]]), Vector2.Normalize(full.At[crowd[1].Bones[0]])), -1f, 1f));
+        Assertions.Check(ScalpSpaced(crowd, full) && MathF.Abs(turned - 2 * MathF.PI / 40) < .001f, "crowds that can't share the circle spread evenly");
+
+        var again = HairScalp.Place(crowd, wanted, ScalpSep, ScalpStep, ScalpHead);
+        Assertions.Check(again.HeadRadius == big.HeadRadius && crowd.SelectMany(chain => chain.Bones).All(bone => again.At[bone] == big.At[bone]),
+            "the same hair lays out the same");
+    }
+
+    static void HairScalpFrameFollowsTheHead()
+    {
+        // A head at the origin facing +Z, its left on +X (eyes, nose and left arm there), and hair at its front, left, right and back.
+        var kao = new Vector3(0, 1.5f, 0);
+        var eyeL = new Vector3(.03f, 1.55f, .08f);
+        var eyeR = new Vector3(-.03f, 1.55f, .08f);
+        var nose = new Vector3(0, 1.52f, .1f);
+        var arm = new Vector3(.2f, 1.3f, 0);
+        Vector3[] hair = [new(0, 1.6f, .1f), new(.1f, 1.6f, 0), new(-.1f, 1.6f, 0), new(0, 1.6f, -.1f)];
+        float[] Angles(HairFrame frame, Vector3 centre, Vector3[] points) => [.. points.Select(point => HairScalp.Angle(point - centre, frame))];
+        bool Same(float[] angles, float[] expected) => angles.Zip(expected).All(pair => MathF.Abs(MathF.IEEERemainder(pair.First - pair.Second, 2 * MathF.PI)) < 1e-4f);
+        float[] quadrants = [0, -MathF.PI / 2, MathF.PI / 2, MathF.PI];
+        Assertions.Check(Same(Angles(HairScalp.Frame(kao, eyeL, eyeR, nose, arm), kao, hair), quadrants), "a head facing +Z: front up, left left, right right, back down");
+
+        foreach (var degrees in new[] { 45f, 135f, -100f })
+        {
+            var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, degrees * MathF.PI / 180);
+            Vector3 Turned(Vector3 point) => Vector3.Transform(point, turn);
+            var frame = HairScalp.Frame(Turned(kao), Turned(eyeL), Turned(eyeR), Turned(nose), arm);
+            Assertions.Check(Same(Angles(frame, Turned(kao), [.. hair.Select(Turned)]), quadrants), $"a head turned {degrees} degrees keeps its hair where it was, unmirrored");
+        }
+
+        var body = HairScalp.Frame(kao, null, null, nose, arm);
+        Assertions.Check(body == new HairFrame(Vector2.UnitX, Vector2.UnitY) && Same(Angles(body, kao, hair), quadrants), "without eyes, the body's frame: left toward the left arm, front +Z");
+        var otherSide = HairScalp.Frame(kao, null, null, nose, -arm);
+        Assertions.Check(otherSide == new HairFrame(-Vector2.UnitX, Vector2.UnitY), "a left arm on -X puts the left there, the front still +Z");
+        var rolled = HairScalp.Frame(kao, new Vector3(0, 1.58f, .08f), new Vector3(0, 1.52f, .08f), nose, arm);
+        Assertions.Check(rolled == body, "eyes one above the other (a rolled head) fall back to the body's frame");
+        var noFront = HairScalp.Frame(kao, eyeL, eyeR, new Vector3(.05f, 1.5f, 0), arm);
+        Assertions.Check(noFront == body, "a nose level with the eyes' line can't tell the front: the body's frame");
+        Assertions.Check(HairScalp.Angle(new Vector3(0, -.2f, 0), body) == MathF.PI, "hair straight below the head goes at the back");
+    }
+
+    static void HairScalpBranchesAndUnknowns()
+    {
+        var bones = ScalpBones(7);
+        var root = new HairChain(null, [bones[0], bones[1], bones[2]]);
+        var branch = new HairChain(bones[1], [bones[3], bones[4]]);
+        var orphan = new HairChain(bones[6], [bones[5]]);
+        var layout = HairScalp.Place([root, branch, orphan], [0f, .3f, 2f], ScalpSep, ScalpStep, ScalpHead);
+        var fork = layout.At[bones[1]].Length();
+        Assertions.Check(MathF.Abs(layout.At[bones[3]].Length() - (fork + ScalpStep)) < .01f && MathF.Abs(layout.At[bones[4]].Length() - (fork + 2 * ScalpStep)) < .01f,
+            "a branch starts one step beyond the dot it forks from");
+        Assertions.Check(MathF.Abs(layout.At[bones[5]].Length() - layout.HeadRadius) < .01f, "a branch whose fork isn't shown starts on the circle");
+
+        var unknown = HairScalp.Place([root, branch, orphan], [null, .3f, 2f], ScalpSep, ScalpStep, ScalpHead);
+        float Angle(Bone bone) => MathF.Atan2(unknown.At[bone].X, -unknown.At[bone].Y);
+        Assertions.Check(MathF.Abs(Angle(bones[0])) < .001f && MathF.Abs(Angle(bones[3]) - 2 * MathF.PI / 3) < .001f && MathF.Abs(Angle(bones[5]) + 2 * MathF.PI / 3) < .001f,
+            "unknown angles spread every chain evenly from the front, in order");
+        var none = HairScalp.Place([root, branch, orphan], [null, null, null], ScalpSep, ScalpStep, ScalpHead);
+        Assertions.Check(none.At.Keys.All(bone => none.At[bone] == unknown.At[bone]), "no angles at all spread the same way");
     }
 
     static void PhysicsBonesLeftOut()

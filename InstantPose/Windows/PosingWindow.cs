@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
@@ -101,9 +102,9 @@ internal sealed class PosingWindow : ToolWindow
     private readonly List<MapSpot> mapSpots = [];
     private readonly List<string> mapSections = [];
     private Bone? mapMenuBone;
-    // The Hair page's column order, by each chain's first bone, and the skeleton it was taken on.
-    private readonly Dictionary<Bone, float?> hairOrder = [];
-    private Skeleton? hairOrderModel;
+    // The Hair page's spoke angles, by each chain's first bone, kept per skeleton; and the skeleton and overflow the page was last centred for.
+    private readonly ConditionalWeakTable<Skeleton, Dictionary<Bone, float?>> hairAngles = new();
+    private (Skeleton? Model, bool X, bool Y) hairCentred;
 
     // The hand menu's choices: the hand (left, right, both), the shape, and Curl and Spread in percent.
     private int handSide = 2;
@@ -1056,11 +1057,11 @@ internal sealed class PosingWindow : ToolWindow
     }
 
     /// <summary>
-    /// The map's Hair page: the hair's bones (<see cref="HairChains"/>: any skeleton's, custom bones included) as chains of dots, one column
-    /// each from the top down. The columns run across the head as the strands hung when the page first showed them, in a mirror as the body
-    /// map shows the body (the actor's left on the left); a branch sits right of its chain and starts a row under the bone it forks from, with
-    /// a line from it. Lines are lit below the primary bone. The
-    /// dots look and answer as on the map; the page scrolls when the hair has more chains or bones than fit.
+    /// The map's Hair page: the hair's bones (<see cref="HairChains"/>: any skeleton's, custom bones included) seen from above (<see
+    /// cref="HairScalp"/>). A dashed head circle has the front up and the actor's left on the left, as the body map shows the body; each chain
+    /// is a spoke of dots running out from the circle at the angle its strand hung around the head when the page first showed it, and a branch
+    /// leaves the dot it forks from on a spoke of its own, with a line from it. Lines are lit below the primary bone. The dots look and answer
+    /// as on the map; the page scrolls when the hair has more chains or bones than fit.
     /// </summary>
     private void DrawHair(PoseEditor editor, ActorPose actor)
     {
@@ -1078,34 +1079,17 @@ internal sealed class PosingWindow : ToolWindow
         }
         mapSections.Add("hair");
 
-        // Rows first, in build order (a chain before the chains forking from it); then the columns by where each chain starts across the head.
-        var tops = new Dictionary<HairChain, int>(ReferenceEqualityComparer.Instance);
-        var rowOf = new Dictionary<Bone, int>();
-        var rows = 0;
-        foreach (var chain in chains)
+        // Where each chain hangs around the head is taken once per hair (again when a chain is new), so posing a strand never moves the
+        // spokes under the mouse. Each skeleton keeps its own, so going back to an actor finds its hair as it was; a pose not read yet is
+        // tried again on the next frame.
+        var angles = hairAngles.GetOrCreateValue(model);
+        if (chains.Any(chain => !angles.ContainsKey(chain.Bones[0])))
         {
-            var top = chain.From != null && rowOf.TryGetValue(chain.From, out var above) ? above + 1 : 0;
-            tops[chain] = top;
-            for (var i = 0; i < chain.Bones.Count; i++)
-                rowOf[chain.Bones[i]] = top + i;
-            rows = Math.Max(rows, top + chain.Bones.Count);
+            angles.Clear();
+            if (editor.Live() is { } live && TakeHairAngles(model, live, chains) is { } taken)
+                foreach (var (bone, angle) in taken)
+                    angles[bone] = angle;
         }
-        // Where each chain starts across the head is taken once per hair (again when a chain is new), so posing a strand never moves the
-        // columns under the mouse. The actor's left side is where its left upper arm is; on the left of the page, as in a mirror.
-        if (hairOrderModel != model || chains.Any(chain => !hairOrder.ContainsKey(chain.Bones[0])))
-        {
-            hairOrder.Clear();
-            hairOrderModel = null;
-            if (editor.Live() is { } live)
-            {
-                float? Across(Bone bone) => live.TryGet(bone, out var transform) ? transform.Position.X : null;
-                var leftward = model.FirstVisible("j_ude_a_l") is { } arm && Across(arm) is < 0f ? 1 : -1;
-                foreach (var chain in chains)
-                    hairOrder[chain.Bones[0]] = Across(chain.Bones[0]) * leftward;
-                hairOrderModel = model;
-            }
-        }
-        var columns = HairChains.Ordered(chains, bone => hairOrder.GetValueOrDefault(bone));
 
         if (!ImGui.BeginChild("hair-chains", Vector2.Zero, false, ImGuiWindowFlags.HorizontalScrollbar))
         {
@@ -1114,32 +1098,60 @@ internal sealed class PosingWindow : ToolWindow
         }
         var available = Vector2.Max(ImGui.GetContentRegionAvail(), Vector2.One);
         var pad = 10 * scale;
-        var pitch = new Vector2(
-            Math.Clamp((available.X - pad * 2) / columns.Count, 20 * scale, 44 * scale),
-            Math.Clamp((available.Y - pad * 2) / rows, 20 * scale, 40 * scale));
-        var radius = MathF.Min(6 * scale, MathF.Min(pitch.X, pitch.Y) * .3f);
+        var labelHeight = ImGui.GetTextLineHeight();
+        var radius = 6 * scale;
+        var minSep = 2.6f * radius;
+        var minHead = 30 * scale;
+        // The step between a spoke's dots fits the deepest dot in the page's shorter side when it can, between a tight and a loose spacing.
+        var head = HairScalp.HeadRadius(chains.Count, minSep, minHead);
+        var deepest = HairScalp.Steps(chains).Values.Max();
+        var room = MathF.Min(available.X, available.Y) / 2 - pad - labelHeight - head;
+        var step = deepest > 0 ? Math.Clamp(room / deepest, 18 * scale, 30 * scale) : 30 * scale;
+        var layout = HairScalp.Place(chains, [.. chains.Select(chain => angles.GetValueOrDefault(chain.Bones[0]))], minSep, step, minHead);
         var origin = ImGui.GetCursorScreenPos();
-        ImGui.InvisibleButton("##hair-map", Vector2.Max(available, new Vector2(columns.Count, rows) * pitch + new Vector2(pad * 2)),
-            ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
+        var size = Vector2.Max(available, new Vector2(2 * (layout.Reach + pad + labelHeight)));
+        ImGui.InvisibleButton("##hair-map", size, ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight);
         var hovered = ImGui.IsItemHovered();
         var clicked = ImGui.IsItemClicked(ImGuiMouseButton.Left);
         var rightClicked = ImGui.IsItemClicked(ImGuiMouseButton.Right);
         var drawList = ImGui.GetWindowDrawList();
+        var centre = origin + size / 2;
+        // A page larger than the pane opens scrolled to the head, once per skeleton and overflow, so the user's own scrolling stays.
+        var overflow = (model, size.X > available.X, size.Y > available.Y);
+        if (overflow != hairCentred)
+        {
+            hairCentred = overflow;
+            if (overflow.Item2)
+                ImGui.SetScrollX((size.X - available.X) / 2);
+            if (overflow.Item3)
+                ImGui.SetScrollY((size.Y - available.Y) / 2);
+        }
 
         var at = new Dictionary<Bone, Vector2>();
-        for (var column = 0; column < columns.Count; column++)
-        {
-            var chain = columns[column];
-            for (var i = 0; i < chain.Bones.Count; i++)
+        foreach (var chain in chains)
+            foreach (var bone in chain.Bones)
             {
-                var spot = origin + new Vector2(pad + pitch.X * (column + .5f), pad + pitch.Y * (tops[chain] + i + .5f));
-                at[chain.Bones[i]] = spot;
-                mapSpots.Add(new MapSpot(chain.Bones[i], "hair", spot, false));
+                var spot = centre + layout.At[bone];
+                at[bone] = spot;
+                mapSpots.Add(new MapSpot(bone, "hair", spot, false));
             }
-        }
         var hover = hovered ? MapHit(mapSpots, ImGui.GetMousePos(), MapReach) : -1;
 
-        // Lines first: down each chain, and from a fork's bone to its branch's first dot.
+        // The head first: a dashed circle, the front named above the spokes and the back below.
+        var headColour = ImGui.GetColorU32(p.Muted with { W = .6f });
+        var dashes = Math.Max(16, (int)(layout.HeadRadius * MathF.PI / (4 * scale)));
+        for (var i = 0; i < dashes; i++)
+        {
+            var from = i * 2 * MathF.PI / dashes;
+            var to = (i + .5f) * 2 * MathF.PI / dashes;
+            drawList.AddLine(centre + new Vector2(MathF.Sin(from), -MathF.Cos(from)) * layout.HeadRadius,
+                centre + new Vector2(MathF.Sin(to), -MathF.Cos(to)) * layout.HeadRadius, headColour, scale);
+        }
+        var labelColour = ImGui.GetColorU32(p.Disabled);
+        drawList.AddText(new Vector2(centre.X - ImGui.CalcTextSize("front").X / 2, centre.Y - layout.Reach - pad - labelHeight), labelColour, "front");
+        drawList.AddText(new Vector2(centre.X - ImGui.CalcTextSize("back").X / 2, centre.Y + layout.Reach + pad), labelColour, "back");
+
+        // Lines next: out along each spoke, and from a fork's bone to its branch's first dot.
         var primary = editor.PrimaryBone;
         var lineColour = ImGui.GetColorU32(p.Muted with { W = .5f });
         var litColour = ImGui.GetColorU32(p.Accent with { W = .85f });
@@ -1149,11 +1161,11 @@ internal sealed class PosingWindow : ToolWindow
             var along = to - from;
             if (along.LengthSquared() <= radius * radius * 4)
                 return;
-            var step = Vector2.Normalize(along) * radius;
+            var inset = Vector2.Normalize(along) * radius;
             var lit = BoneTree.IsBelow(bone, primary);
-            drawList.AddLine(from + step, to - step, lit ? litColour : lineColour, (lit ? 2 : 1) * scale);
+            drawList.AddLine(from + inset, to - inset, lit ? litColour : lineColour, (lit ? 2 : 1) * scale);
         }
-        foreach (var chain in columns)
+        foreach (var chain in chains)
         {
             if (chain.From != null && at.TryGetValue(chain.From, out var fork))
                 Join(fork, chain.Bones[0]);
@@ -1164,6 +1176,40 @@ internal sealed class PosingWindow : ToolWindow
             MapDot(editor, drawList, mapSpots[i], radius, i == hover);
         MapAnswer(editor, hover, clicked, rightClicked);
         ImGui.EndChild();
+    }
+
+    /// <summary>
+    /// Each chain's angle around the head seen from above, by its first bone, from the live pose in model space: the way from the head
+    /// (<c>j_kao</c>, else the middle of the chains' first bones) to the middle of the chain's bones, in the head's own frame
+    /// (<see cref="HairScalp.Frame"/>: the eyes and nose, else the body's), 0 at the front and positive toward the actor's right. A chain
+    /// straight above or below the head, or one not read, goes at the back. Null when no chain's bones could be read.
+    /// </summary>
+    private static Dictionary<Bone, float?>? TakeHairAngles(Skeleton model, LiveSlot live, List<HairChain> chains)
+    {
+        Vector3? At(Bone? bone) => bone != null && live.TryGet(bone, out var transform) ? transform.Position : null;
+        Vector3? Named(string name) => At(model.FirstVisible(name));
+        static Vector3? Middle(IEnumerable<Vector3?> points)
+        {
+            var read = points.Where(point => point != null).Select(point => point!.Value).ToList();
+            return read.Count > 0 ? read.Aggregate(Vector3.Zero, (sum, point) => sum + point) / read.Count : null;
+        }
+        var kao = Named("j_kao");
+        var frame = HairScalp.Frame(kao, Named("j_f_eye_l"), Named("j_f_eye_r"), Named("j_f_hana") ?? Named("j_f_uhana"), Named("j_ude_a_l"));
+        var centre = kao ?? Middle(chains.Select(chain => At(chain.Bones[0])));
+        var angles = new Dictionary<Bone, float?>();
+        var anyRead = false;
+        foreach (var chain in chains)
+        {
+            var angle = MathF.PI;
+            if (Middle(chain.Bones.Select(At)) is { } middle)
+            {
+                anyRead = true;
+                if (centre is { } c)
+                    angle = HairScalp.Angle(middle - c, frame);
+            }
+            angles[chain.Bones[0]] = angle;
+        }
+        return anyRead ? angles : null;
     }
 
     // ---- Bone list ----
