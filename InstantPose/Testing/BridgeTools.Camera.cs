@@ -21,6 +21,8 @@ namespace InstantPose.Testing;
 /// P9.9 adds ortho, the orthographic view (row 104) on, off or at a height, and the render camera's isOrtho and orthoHeight in the values.
 /// The camera aids add guides_get and guides_set (the composition guides' settings, changed under the settings hold) and lens (a focal length,
 /// with keep framing, through <see cref="CameraLens.Apply"/>).
+/// A game camera's flight adds camera ops fly (<see cref="CameraList.Fly"/>) and return (<see cref="CameraList.Leave"/>), whose reply waits for
+/// the camera to settle back and carries its placement's last numbers (frames, the look's yaw and pitch errors, how far the offset moved, done).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -94,10 +96,19 @@ internal sealed partial class BridgeTools
             }
             case "camera":
             {
-                var op = String(arguments, "op") ?? throw new ArgumentException("Give the op: create, create_free, clone, select, delete, rename, lock or cycle.");
-                var message = OnFramework(() => CameraListOp(op, arguments));
+                var op = String(arguments, "op") ?? throw new ArgumentException("Give the op: create, create_free, clone, select, delete, rename, lock, cycle, fly or return.");
+                var (message, placing) = OnFramework(() => (CameraListOp(op, arguments), session.CameraControl.Placement));
                 framework.DelayTicks(2).GetAwaiter().GetResult();
-                return OnFramework(() => CameraNode(scans, message));
+                // A flown game camera settles back over a few updates (a return, or a switch to one left in flight): the reply waits for it.
+                for (var wait = 0; placing != null && wait < CameraPlacement.MaxTicks && OnFramework(() => session.CameraControl.Placement == placing); wait++)
+                    framework.DelayTicks(1).GetAwaiter().GetResult();
+                return OnFramework(() =>
+                {
+                    var node = CameraNode(scans, message);
+                    if (placing != null)
+                        node["settled"] = PlacementNode(placing);
+                    return (JsonNode)node;
+                });
             }
             case "fly":
                 return FlyAction(arguments, scans);
@@ -274,13 +285,17 @@ internal sealed partial class BridgeTools
                 "previous" => -1,
                 var other => throw new ArgumentException($"direction: next or previous, not '{other}'."),
             }),
-            _ => throw new ArgumentException($"Unknown op '{op}': create, create_free, clone, select, delete, rename, lock or cycle."),
+            "fly" => list.Fly(freeKeys.Speed, freeKeys.Moves),
+            "return" => list.Flying ? list.Leave() : "No game camera is flying: camera op fly first.",
+            _ => throw new ArgumentException($"Unknown op '{op}': create, create_free, clone, select, delete, rename, lock, cycle, fly or return."),
         };
         if (why != null)
             throw new ArgumentException(why);
         return op switch
         {
             "create" or "create_free" or "clone" or "select" or "cycle" => $"Camera {op}: {list.Current.Name} (id {list.Current.Id}) is current.",
+            "fly" => $"Camera {list.Current.Name} (id {list.Current.Id}) flies.",
+            "return" => $"Camera {list.Current.Name} (id {list.Current.Id}) is returning as a game camera.",
             "delete" => $"Deleted camera {camera.Id}; {list.Current.Name} is current.",
             "rename" => $"Camera {camera.Id} is {camera.Name}.",
             _ => $"Camera {camera.Id} is {(camera.Locked ? "locked" : "unlocked")}.",
@@ -548,7 +563,7 @@ internal sealed partial class BridgeTools
         var start = OnFramework(() =>
         {
             if (session.CameraControl.Flight is not { } flight)
-                throw new ArgumentException("No free camera flies: camera op create_free or select one first.");
+                throw new ArgumentException("No camera flies: camera op create_free or fly, or select a free camera, first.");
             if (!freeKeys.Flying)
                 throw new ArgumentException("The free camera can't move now (outside GPose, the update hook off, or the camera not settable).");
             freeKeys.TakeFinished();
@@ -598,7 +613,7 @@ internal sealed partial class BridgeTools
         var before = OnFramework(() =>
         {
             if (session.CameraControl.Flight is not { } flight)
-                throw new ArgumentException("No free camera flies: camera op create_free or select one first.");
+                throw new ArgumentException("No camera flies: camera op create_free or fly, or select a free camera, first.");
             flight.Nudge(yaw, pitch);
             return (flight.Pose, Game: session.CameraControl.Live);
         });
@@ -844,6 +859,23 @@ internal sealed partial class BridgeTools
 
     private static JsonArray QuaternionNode(Quaternion value) => new(Round(value.X), Round(value.Y), Round(value.Z), Round(value.W));
 
+    /// <summary>
+    /// A flown game camera's placement: the pose it settles at, the updates measured, the look's yaw and pitch errors at the last one (radians),
+    /// how far the offset moved then (metres), the offset, whether a turn was held at the pitch limits, and whether it is done or gave up.
+    /// </summary>
+    private static JsonObject PlacementNode(CameraPlacement placement) => new()
+    {
+        ["target"] = PoseNode(placement.Target),
+        ["frames"] = placement.Frames,
+        ["yawError"] = Round(placement.YawError),
+        ["pitchError"] = Round(placement.PitchError),
+        ["moved"] = Round(placement.Moved),
+        ["offset"] = Vector(placement.Offset),
+        ["blocked"] = placement.Blocked,
+        ["done"] = placement.Done,
+        ["gaveUp"] = placement.GaveUp,
+    };
+
     private static JsonObject PoseNode(FreePose pose) => new()
     {
         ["position"] = Vector(pose.Position),
@@ -936,6 +968,8 @@ internal sealed partial class BridgeTools
                 ["roll"] = snapshot is { } rolled ? Finite(CameraMaths.UserRoll(rolled.Values.Roll, setup.Portrait)) : null,
                 ["zoomRange"] = snapshot is { } ranged ? Pair(new Vector2(CameraMaths.ZoomRange(ranged.Values.FoV).Min, CameraMaths.ZoomRange(ranged.Values.FoV).Max)) : null,
                 ["changed"] = new JsonArray([.. CameraProperties.Where(pair => control.Changed(pair.Value)).Select(pair => (JsonNode)pair.Key)]),
+                // A flown game camera settling back, null otherwise.
+                ["placement"] = control.Placement is { } placement ? PlacementNode(placement) : null,
                 // What the hooks' detours follow, and whether each hook is on.
                 ["plan"] = new JsonObject
                 {
@@ -983,6 +1017,8 @@ internal sealed partial class BridgeTools
             ["list"] = new JsonObject
             {
                 ["current"] = list.Current.Id,
+                // The current camera is a game camera flying (camera op fly), not yet returned.
+                ["flying"] = list.Flying,
                 ["editRefusal"] = list.EditRefusal,
                 // The current camera's own undo history (P5.5).
                 ["undo"] = list.History.UndoCount(list.Current.Id),
@@ -1085,6 +1121,9 @@ internal sealed partial class BridgeTools
             ["kind"] = camera.Kind.ToString(),
             ["current"] = camera == list.Current,
             ["locked"] = camera.Locked,
+            // A flown game camera: where it took off from, and where it settles back to (null while it still flies).
+            ["flownFrom"] = camera.FlownFrom is { } from ? PoseNode(from) : null,
+            ["placeAt"] = camera.PlaceAt is { } back ? PoseNode(back.Pose) : null,
             ["free"] = camera.Kind == CameraKind.Free ? FreeStateNode(list.SavedFree(camera)) : null,
             ["setup"] = saved is { Setup: var setup } ? new JsonObject
             {

@@ -42,16 +42,18 @@ internal readonly record struct CameraView(Vector2 Angle, Vector2 Pan, float Dis
 /// <summary>
 /// What the camera hooks' detours do, handed over whole so a detour reads one consistent plan: the camera they may change (the baseline's;
 /// 0 for none), where to put it, the pitch limits to hold before the game's update, collision off, the actor to orbit, the free camera
-/// flying it, the cutscene whose view the scene view hook writes, the bones the camera aims at or follows, and the orthographic height the
-/// update hook holds (null for the game's perspective). Each hook is on only while its plan needs it.
+/// flying it, the cutscene whose view the scene view hook writes, the bones the camera aims at or follows, the orthographic height the
+/// update hook holds (null for the game's perspective), and a flown game camera settling back (its offset taking the setup's place meanwhile).
+/// Each hook is on only while its plan needs it.
 /// </summary>
 internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision, ActorId? Orbit = null, FreeFlight? Flight = null,
-    CutsceneView? Cutscene = null, CameraTracking? Tracking = null, float? Ortho = null)
+    CutsceneView? Cutscene = null, CameraTracking? Tracking = null, float? Ortho = null, CameraPlacement? Placement = null)
 {
     public static readonly CameraPlan None = new(0, Vector3.Zero, null, null, false);
 
-    /// <summary>The update hook: an offset, a fixed position, widened pitch limits, a free camera, tracked bones or the orthographic view.</summary>
-    public bool NeedsUpdate => Camera != 0 && (Offset != Vector3.Zero || Fixed != null || Pitch != null || Flight != null || Tracking != null || Ortho != null);
+    /// <summary>The update hook: an offset, a fixed position, widened pitch limits, a free camera, tracked bones, the orthographic view or a placement.</summary>
+    public bool NeedsUpdate => Camera != 0 && (Offset != Vector3.Zero || Fixed != null || Pitch != null || Flight != null || Tracking != null || Ortho != null ||
+                                               Placement != null);
 
     /// <summary>The collision hook: collision off.</summary>
     public bool NeedsCollision => Camera != 0 && NoCollision;
@@ -209,7 +211,9 @@ internal static class CameraMaths
 /// offset, roll, portrait and the free camera's own values apply; the rest are refused. A cutscene (<see cref="CutscenePlayer"/>) plays over
 /// the camera through <see cref="StartCutscene"/>, <see cref="CutsceneFrame"/> and <see cref="EndCutscene"/>; meanwhile everything else is
 /// refused (<see cref="Problem"/>), so no camera, preset or step takes the cutscene's FoV as its own. Every change hands the hooks a new
-/// <see cref="CameraPlan"/>, so each is on only while needed. No game access: the offline tests compile this file. Framework thread only.
+/// <see cref="CameraPlan"/>, so each is on only while needed. A flown game camera's return loads it (<see cref="Load"/>) and settles it at the
+/// pose it flew to (<see cref="StartPlacement"/>, a <see cref="CameraPlacement"/> in the plan, its tracking held off meanwhile), and
+/// <see cref="SettlePlacement"/> folds the result into the offset. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="bones">The tracked bones, sampled once when a tracking is made, so the camera's first update has a point; none in tests that don't track.</param>
 internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, ICameraSwitches switches, ICameraBones? bones = null)
@@ -222,6 +226,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     public const string NotFlying = "Only free cameras have this.";
     public const string CutscenePlaying = "A cutscene is playing. Stop it first.";
     public const string CutsceneForFree = "Exit the free camera before playing a cutscene.";
+    public const string CutsceneSettling = "Wait for the camera to settle.";
 
     private CutsceneView? cutscene;
     // The camera's FoV offset before the cutscene first wrote one, and whether a camera feature had touched it then; null until that write.
@@ -233,6 +238,9 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     /// <summary>The free camera flying the game camera now, or null.</summary>
     public FreeFlight? Flight { get; private set; }
+
+    /// <summary>The flown game camera settling back at its pose now, or null.</summary>
+    public CameraPlacement? Placement { get; private set; }
 
     /// <summary>The cutscene playing on the camera now, or null.</summary>
     public CutsceneView? Cutscene => cutscene;
@@ -591,6 +599,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
             return why;
         Setup = default;
         Flight = null;
+        Placement = null;
         Sync();
         baseline.PutBack(CameraFields.All);
         ClampDistance();
@@ -647,6 +656,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         }, fields);
         Setup = setup;
         Flight = null;
+        Placement = null;
         Sync(true, trackRest);
         return null;
     }
@@ -681,8 +691,42 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
             CameraFields.Zoom | CameraFields.Distance | CameraFields.InterpDistance);
         Setup = new CameraSetup { Portrait = setup.Portrait };
         Flight = flight;
+        Placement = null;
         Sync();
         return null;
+    }
+
+    /// <summary>
+    /// Starts settling the game camera just loaded (<see cref="Load"/>) at <paramref name="pose"/>, a flown game camera's return: a
+    /// <see cref="CameraPlacement"/> in the plan, whose offset the update hook uses in place of the setup's, with the tracking held off until
+    /// <see cref="SettlePlacement"/> (Aim's look is left to it, so only the position is placed). The distance the game eases toward is written
+    /// as the distance first, so the zoom doesn't ease from the put-back's under the placement. Refused while a free camera flies.
+    /// </summary>
+    public string? StartPlacement(FreePose pose)
+    {
+        if (Flight != null)
+            return NotForFree;
+        if (!FreeCameraMotion.Finite(pose))
+            return NotFinite;
+        if (Write(CameraFields.InterpDistance, now => now with { InterpDistance = now.Distance }) is { } why)
+            return why;
+        Placement = new CameraPlacement(baseline.Address, pose, Setup.Offset, Setup.Track?.Mode == CameraTrackMode.Aim);
+        Sync();
+        return null;
+    }
+
+    /// <summary>
+    /// A placement that is done folded into the setup: its offset the setup's, the placement dropped and the tracking made anew (Follow takes a
+    /// new rest). False while none is done.
+    /// </summary>
+    public bool SettlePlacement()
+    {
+        if (Placement is not { Done: true } done)
+            return false;
+        Placement = null;
+        Setup = Setup with { Offset = done.Offset };
+        Sync(true);
+        return true;
     }
 
     /// <summary>The free camera's pose (position, yaw and pitch), the pitch held short of straight up or down.</summary>
@@ -707,8 +751,8 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
 
     /// <summary>
     /// A cutscene starts playing over the camera: <paramref name="view"/> handed to the scene view hook through the plan. Refused while one
-    /// plays, while a free camera flies, while the hooks can't play one (<see cref="ICameraSwitches.CutsceneProblem"/>) and while the camera
-    /// can't be written. Nothing is written yet.
+    /// plays, while a free camera flies, while a flown game camera settles back (<see cref="Placement"/>), while the hooks can't play one
+    /// (<see cref="ICameraSwitches.CutsceneProblem"/>) and while the camera can't be written. Nothing is written yet.
     /// </summary>
     public string? StartCutscene(CutsceneView view)
     {
@@ -718,6 +762,8 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
             return why;
         if (Flight != null)
             return CutsceneForFree;
+        if (Placement != null)
+            return CutsceneSettling;
         if (switches.CutsceneProblem is { } blocked)
             return blocked;
         if (game.Read(game.ActiveCamera) is null)
@@ -801,6 +847,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         zoomBefore = null;
         Setup = default;
         Flight = null;
+        Placement = null;
         Sync();
         if (Problem != null || baseline.Values is not { } found || game.Read(game.ActiveCamera) is not { } now)
             return;
@@ -851,15 +898,15 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     /// <summary>
     /// The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision, the
     /// orbit, the free camera, the cutscene, the orthographic height, the tracking (Aim or Follow on a game camera; the same one kept while nothing about it changed, and
-    /// made anew with <paramref name="rest"/> for a camera switch, <paramref name="fresh"/>; a new one sampled at once). A free camera the plan no
-    /// longer has lands once the hooks have let it go.
+    /// made anew with <paramref name="rest"/> for a camera switch, <paramref name="fresh"/>; a new one sampled at once; none while a placement
+    /// settles) and the placement. A free camera the plan no longer has lands once the hooks have let it go.
     /// </summary>
     private void Sync(bool fresh = false, Vector3? rest = null)
     {
         var landed = Plan.Flight;
         var camera = baseline.Taken ? baseline.Address : 0;
         // A free camera's setup holds no tracking (Fly drops it, SetTracking refuses it).
-        var track = camera != 0 && Setup.Track is { Mode: not CameraTrackMode.None } wanted ? wanted : null;
+        var track = camera != 0 && Placement == null && Setup.Track is { Mode: not CameraTrackMode.None } wanted ? wanted : null;
         if (track == null)
             tracking = null;
         else if (fresh || tracking == null || tracking.Camera != camera || tracking.Track != track)
@@ -869,7 +916,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
                 tracking.Sample(bones);
         }
         Plan = new CameraPlan(camera, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
-            Setup.Orbit, Flight, cutscene, tracking, camera != 0 && Setup.Ortho ? Setup.OrthoHeight : null);
+            Setup.Orbit, Flight, cutscene, tracking, camera != 0 && Setup.Ortho ? Setup.OrthoHeight : null, Placement);
         switches.Apply(Plan);
         if (landed != null && landed != Flight)
             landed.Land(game);

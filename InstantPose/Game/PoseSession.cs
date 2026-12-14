@@ -444,6 +444,8 @@ internal sealed class PoseSession : IDisposable
             {
                 CameraBaseline.Take();
                 CameraHooks.Prepare();
+                // A flown game camera that has settled back is folded into its offset, before this frame's camera update.
+                Cameras.Tick();
                 // The actor the camera orbits, for Follow's sample after this frame's bone writes: asked only while a camera (the current one
                 // or a saved one, so a switch back finds it) follows bones.
                 var follows = CameraControl.Setup.Track?.Mode == CameraTrackMode.Follow ||

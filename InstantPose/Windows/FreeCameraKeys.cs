@@ -15,7 +15,8 @@ namespace InstantPose.Windows;
 /// game's through <see cref="ShortcutKeys.TakeFromGame"/>, so nothing bound to them fires; Shift, Ctrl and Alt stay the game's. It moves
 /// <see cref="FreeFlight.Step"/> by the frame's seconds (at most a tenth). The wheel over the game (Dalamud gives ImGui the wheel only over its
 /// windows) sets the speed, one notch a frame at most, while the zoom hold keeps the game's zoom from following. Escape, with the game in
-/// front, leaves the free camera (<see cref="CameraList.Leave"/>) and stays away from the game until let go, so GPose doesn't end too. The
+/// front, leaves the free camera, or puts a flying game camera back as a game camera (<see cref="CameraList.Leave"/>), and stays away from the
+/// game until let go, so GPose doesn't end too. The
 /// mouse needs nothing here: the game turns its own camera and the free camera follows it. The Bridge's fly runs the same step with a set
 /// input for a set time. The free camera settings are here too, saved.
 /// </summary>

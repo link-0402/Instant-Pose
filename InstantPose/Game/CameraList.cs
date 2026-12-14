@@ -39,7 +39,19 @@ internal sealed class VirtualCamera(int id, CameraKind kind, string name)
 
     /// <summary>A free camera's pose, speed, Move2D and movement switch; unused for the other kinds.</summary>
     public FreeState Free { get; set; }
+
+    /// <summary>
+    /// A game camera flown (<see cref="CameraList.Fly"/>): the view's pose when it took off, while it flies, settles back or waits to; null
+    /// otherwise. Meanwhile its <see cref="Setup"/>, <see cref="View"/> and <see cref="TrackRest"/> hold its values from before it flew.
+    /// </summary>
+    public FreePose? FlownFrom { get; set; }
+
+    /// <summary>Where a flown game camera goes back to, once it returned or was left while flying, until it has settled there; null otherwise.</summary>
+    public CameraReturn? PlaceAt { get; set; }
 }
+
+/// <summary>Where a flown game camera goes back to as a game camera: the flight's pose, FoV offset, roll and portrait.</summary>
+internal readonly record struct CameraReturn(FreePose Pose, float Zoom, float Roll, bool Portrait);
 
 /// <summary>
 /// The camera list (rows 98 and 99), Brio's model (<c>Game/Camera/VirtualCameraManager.cs</c>, <c>VirtualCamera.cs</c>, GPL-3.0): one game
@@ -56,7 +68,10 @@ internal sealed class VirtualCamera(int id, CameraKind kind, string name)
 /// then, takes its values again after each change, and is one step once <see cref="Commit"/> ends it (the camera editor once no widget is held, the
 /// Bridge after each call, a switch or an undo before theirs). <see cref="Undo"/> and <see cref="Redo"/> set only the fields the step changed,
 /// through the control's setters, so the game's own turns and a free camera's flight since stay; a camera switch, create, delete, rename, lock,
-/// a preset load and the free camera's flight are not steps. No game access: the offline tests compile this file. Framework thread only.
+/// a preset load and the free camera's flight are not steps. A game camera can also fly for a while (<see cref="Fly"/>, the hybrid's flight
+/// without a free camera of its own) and come back as a game camera where it flew to (<see cref="Leave"/>): its offset then puts it there, so
+/// it orbits as before round a centre moved with it, settled over a few updates (<see cref="CameraPlacement"/>, folded in by <see cref="Tick"/>),
+/// and the whole flight is one undo step. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class CameraList
 {
@@ -65,8 +80,13 @@ internal sealed class CameraList
     public const string DefaultHint = "The default camera is the game's. Changing it makes a new camera from the view.";
     public const string LockedRefused = "The camera is locked. Unlock it to make changes.";
     public const string NoCamera = "That camera doesn't exist.";
-    public const string FlyingRefused = "Exit the free camera to add a camera from the view, or add a free camera instead.";
+    public const string FlyingRefused = "Leave the free camera or return the flying one to add a camera from the view, or add a free camera instead.";
     public const string NoAnchor = "This preset is placed relative to the GPose target or your character, and neither is present.";
+    public const string ReturnFirst = "Return the camera to normal first.";
+    public const string SettlingRefused = "The camera is settling into place.";
+    public const string AlreadyFlying = "The camera is flying already.";
+    public const string TooSteep = "The camera can't pitch that steeply, so it looks as far up or down as it can.";
+    public const string NotSettled = "The camera couldn't settle where it flew to, so it stays where it got to.";
 
     private readonly CameraControl control;
     private readonly List<VirtualCamera> cameras = [];
@@ -89,32 +109,41 @@ internal sealed class CameraList
     /// <summary>The cameras' undo steps, per camera.</summary>
     public CameraHistory History { get; }
 
-    /// <summary>Whether the current camera has a step to undo now (a gesture still open that changed something counts).</summary>
-    public bool CanUndo => EditRefusal == null && (History.UndoCount(Current.Id) > 0 ||
-                                                   open is { } gesture && gesture.Camera == Current.Id && !CameraSaved.Same(Current.Kind, gesture.Before, gesture.After));
+    /// <summary>Whether the current camera has a step to undo now (a gesture still open that changed something counts); none while it is flown.</summary>
+    public bool CanUndo => EditRefusal == null && Current.FlownFrom == null &&
+                           (History.UndoCount(Current.Id) > 0 ||
+                            open is { } gesture && gesture.Camera == Current.Id && !CameraSaved.Same(Current.Kind, gesture.Before, gesture.After));
 
-    /// <summary>Whether the current camera has a step to redo now.</summary>
-    public bool CanRedo => EditRefusal == null && History.RedoCount(Current.Id) > 0;
+    /// <summary>Whether the current camera has a step to redo now; none while it is flown.</summary>
+    public bool CanRedo => EditRefusal == null && Current.FlownFrom == null && History.RedoCount(Current.Id) > 0;
+
+    /// <summary>Whether the current camera is a game camera flying (<see cref="Fly"/>), not yet returned.</summary>
+    public bool Flying => Current.FlownFrom != null && Current.PlaceAt == null && control.Flight != null;
 
     /// <summary>The cameras, the default first, then in the order made.</summary>
     public IReadOnlyList<VirtualCamera> Cameras => cameras;
 
     public VirtualCamera Current { get; private set; }
 
-    /// <summary>The last orbit target that went, with the cameras it was taken from; null until one goes, and after a switch or <see cref="Clear"/>.</summary>
+    /// <summary>
+    /// The last orbit target that went, with the cameras it was taken from, or why a flown camera settled short of its pose; null until then,
+    /// and after a switch or <see cref="Clear"/>.
+    /// </summary>
     public string? Note { get; private set; }
 
-    /// <summary>Why the current camera can't be edited now (locked), or null.</summary>
-    public string? EditRefusal => Current.Locked ? LockedRefused : null;
+    /// <summary>Why the current camera can't be edited now (locked, or settling back after a flight), or null.</summary>
+    public string? EditRefusal => Current.Locked ? LockedRefused : Current.PlaceAt != null ? SettlingRefused : null;
 
     public VirtualCamera? Find(int id) => cameras.FirstOrDefault(camera => camera.Id == id);
 
     /// <summary>
     /// The saved values of <paramref name="camera"/>: for the current one, unless locked, the game camera's now (its setup and view), as a
-    /// switch would save them. Null when the current one's can't be read.
+    /// switch would save them. A flown game camera's are its values from before it flew, until it has settled back: what a clone, a preset or a
+    /// scene takes of it meanwhile, even when it was left in flight and waits to go back. Null when the current one's can't be read.
     /// </summary>
     public (CameraSetup Setup, CameraView View)? Saved(VirtualCamera camera) =>
-        camera != Current || camera.Locked ? (camera.Setup, camera.View) : control.View is { } view ? (control.Setup, view) : null;
+        camera != Current || camera.Locked || camera.FlownFrom != null ? (camera.Setup, camera.View)
+        : control.View is { } view ? (control.Setup, view) : null;
 
     /// <summary>A free camera's saved pose, speed and switches: for the current one, unless locked, the flight's now.</summary>
     public FreeState SavedFree(VirtualCamera camera) =>
@@ -170,7 +199,7 @@ internal sealed class CameraList
     /// The current camera's record (<see cref="CameraRecords.From"/>) named <paramref name="name"/>: its values as shown (a locked camera's saved
     /// ones; the default camera's view as a game camera with nothing set), the orbit target and the tracked bones' actor as <paramref name="link"/>
     /// names them (tracking whose actor it can't name is left out), positions relative to <paramref name="spot"/> by <paramref name="anchor"/>.
-    /// Null when the camera can't be read.
+    /// A flown game camera's values from before it flew, until it has settled back (<see cref="Saved"/>). Null when the camera can't be read.
     /// </summary>
     public CameraRecord? RecordCurrent(string name, Func<ActorId, CameraOrbitLink?> link, CameraAnchor anchor, Vector3 spot) =>
         Snap(Current) is { } now
@@ -197,10 +226,13 @@ internal sealed class CameraList
 
     /// <summary>
     /// The change through the control, in the gesture open on the current camera (one opened from its values now when none is): the camera read
-    /// just before and after it, and only what it moved folded into the gesture (<see cref="CameraSaved.Fold"/>).
+    /// just before and after it, and only what it moved folded into the gesture (<see cref="CameraSaved.Fold"/>). A flown game camera's edits
+    /// in flight are no step: its return makes the whole flight one.
     /// </summary>
     private string? Change(Func<CameraControl, string?> change)
     {
+        if (Current.FlownFrom != null)
+            return change(control);
         if (open is { } other && other.Camera != Current.Id)
             Commit();
         var before = Snap(Current);
@@ -222,6 +254,8 @@ internal sealed class CameraList
     {
         if (EditRefusal is { } refused)
             return refused;
+        if (Current.FlownFrom != null)
+            return ReturnFirst;
         Commit();
         if (Current.Kind != CameraKind.Default && control.Problem is { } why)
             return why;
@@ -297,13 +331,124 @@ internal sealed class CameraList
             new FreeState(pose, FreeCameraMotion.ClampSpeed(speed), false, moves), null);
     }
 
-    /// <summary>A copy of a camera's saved values (the current one's as shown, unless it is locked), unlocked, made current.</summary>
+    /// <summary>
+    /// Flies the current game camera for a while (the Fly button), as a free camera flies (<see cref="CameraControl.Fly"/>): from the view now,
+    /// at its eye looking where it looks (<see cref="CameraControl.ViewPose"/>), with its FoV offset, roll and portrait, at
+    /// <paramref name="speed"/> metres a second, the keys moving it when <paramref name="moves"/>. It stays a game camera, and keeps its values
+    /// from before (its setup with the offset, fixed position, limits, orbit, tracking and ortho, its view and Follow's offset), which
+    /// <see cref="Saved"/> gives meanwhile. In flight the FoV offset, roll, portrait and the flight's own values take edits, as a free camera's do,
+    /// and none is an undo step; <see cref="Leave"/> puts it back as a game camera where it flew to. On the default camera it flies a new camera
+    /// made from the view (<see cref="Create"/>), taken back when the flight is refused. Refused on a locked camera, one settling back, while a
+    /// camera flies and while the camera can't be set. Why not, or null.
+    /// </summary>
+    public string? Fly(float speed, bool moves)
+    {
+        if (EditRefusal is { } refused)
+            return refused;
+        if (control.Problem is { } why)
+            return why;
+        if (control.Flight != null)
+            return AlreadyFlying;
+        var made = Current.Kind == CameraKind.Default;
+        if (made && Create() is { } notMade)
+            return notMade;
+        Commit();
+        var camera = Current;
+        var setup = control.Setup;
+        var rest = control.TrackRest;
+        string? Dropped(string problem)
+        {
+            // The new camera holds the default's view and nothing set: dropping it leaves the game camera as it is (as Edit does).
+            if (made)
+            {
+                cameras.Remove(camera);
+                Current = cameras[0];
+            }
+            return problem;
+        }
+        if (control.View is not { } view || control.ViewPose is not { } pose)
+            return Dropped(CameraControl.Unreadable);
+        if (control.Fly(new CameraSetup { Portrait = setup.Portrait }, view, new FreeState(pose, FreeCameraMotion.ClampSpeed(speed), false, moves)) is { } notFlown)
+            return Dropped(notFlown);
+        camera.Setup = setup;
+        camera.View = view;
+        camera.TrackRest = rest;
+        camera.FlownFrom = pose;
+        return null;
+    }
+
+    /// <summary>The flying game camera back as a game camera where it flew to: the flight's pose, FoV offset, roll and portrait, placed (<see cref="Place"/>).</summary>
+    private string? Return() => control.Flight is { } flight && control.View is { } view
+        ? Place(Current, new CameraReturn(flight.Pose, view.Zoom, flight.Roll, flight.Portrait))
+        : control.Problem ?? CameraControl.Unreadable;
+
+    /// <summary>
+    /// A flown game camera written as a game camera again (<see cref="CameraControl.Load"/>): its values from before it flew, with the FoV offset,
+    /// roll and portrait of <paramref name="at"/>, and its angles turned from where it took off as far as the flight turned, a first guess (the
+    /// game's pitch differs from <c>DirV</c> by a gap that varies). Its pitch limits are lifted when that guess is past them. Then the control's
+    /// placement settles it at the pose over the next updates (<see cref="CameraControl.StartPlacement"/>), lifting the limits too when a turn
+    /// needs it and holding at the lifted ones past them (with a note), and <see cref="Tick"/> folds it into the offset. Follow takes a new
+    /// offset. Why not, or null.
+    /// </summary>
+    private string? Place(VirtualCamera camera, CameraReturn at)
+    {
+        var from = camera.FlownFrom ?? at.Pose;
+        var angle = camera.View.Angle + new Vector2(CameraMaths.Wrap(at.Pose.Yaw - from.Yaw), at.Pose.Pitch - from.Pitch);
+        if (control.Load(camera.Setup with { Portrait = at.Portrait }, camera.View with { Angle = angle, Zoom = at.Zoom, Roll = at.Roll }) is { } why)
+            return why;
+        if (!control.Setup.DelimitPitch && control.Live is { } now && CameraMaths.Clamp(angle.Y, now.DirVMin, now.DirVMax) != angle.Y &&
+            control.SetDelimitPitch(true) == null)
+            control.SetAngle(angle);
+        if (control.StartPlacement(at.Pose) is { } refused)
+            return refused;
+        camera.PlaceAt = at;
+        return null;
+    }
+
+    /// <summary>
+    /// Each framework tick in GPose, before the game's update: a placement settling a flown game camera back (<see cref="Place"/>) that held a
+    /// turn at pitch limits that aren't lifted lifts them and goes on; one that is done is folded into the camera's offset
+    /// (<see cref="CameraControl.SettlePlacement"/>), with a note when it couldn't pitch that far, and the flight becomes one undo step, from the
+    /// camera's values before it flew to its values now. Nothing while the camera can't be set (another camera active): it waits, the ticks
+    /// toward giving up not counted, and folds once the camera can be set again.
+    /// </summary>
+    public void Tick()
+    {
+        if (control.Placement is not { } placement || Current.PlaceAt == null || control.Problem != null)
+            return;
+        placement.Waited();
+        if (!placement.Done)
+        {
+            if (placement.Blocked && !control.Setup.DelimitPitch)
+                control.SetDelimitPitch(true);
+            return;
+        }
+        var before = Snap(Current);
+        if (!control.SettlePlacement())
+            return;
+        if (placement.GaveUp)
+            Note = NotSettled;
+        else if (placement.Blocked)
+            Note = TooSteep;
+        Current.FlownFrom = null;
+        Current.PlaceAt = null;
+        Commit();
+        if (before is { } from && Snap(Current) is { } to && !CameraSaved.Same(Current.Kind, from, to))
+            History.Push(Current.Id, new CameraStep(from, to));
+    }
+
+    /// <summary>
+    /// A copy of a camera's saved values (the current one's as shown, unless it is locked), unlocked, made current. Refused on a flown game
+    /// camera until it has settled back.
+    /// </summary>
     public string? Clone(int id)
     {
         if (Find(id) is not { } source)
             return NoCamera;
         if (source.Kind == CameraKind.Default)
             return "The default camera can't be duplicated. Add a camera to copy the view.";
+        if (source.FlownFrom != null)
+            return ReturnFirst;
         if (control.Problem is { } why)
             return why;
         if (Saved(source) is not { } saved)
@@ -315,7 +460,8 @@ internal sealed class CameraList
     /// <summary>
     /// Makes a camera current: the camera left saved from the game camera (unless locked; the default saves nothing; a free camera its flight
     /// too; Follow's offset with it), then the next one written (with its own Follow offset) or flown, or everything put back for the default.
-    /// Nothing changes when the switch is refused. A gesture open ends first.
+    /// A flown game camera left saves nothing: it keeps its values from before it flew and where it flew to, and settles there when it is current
+    /// again (<see cref="Place"/>). Nothing changes when the switch is refused. A gesture open ends first.
     /// </summary>
     public string? Select(int id)
     {
@@ -326,7 +472,14 @@ internal sealed class CameraList
             return null;
         if (control.Problem is { } why)
             return why;
-        if (Current.Kind != CameraKind.Default && !Current.Locked)
+        CameraReturn? leaving = null;
+        if (Flying)
+        {
+            if (control.Flight is not { } flown || control.View is not { } view)
+                return CameraControl.Unreadable;
+            leaving = new CameraReturn(flown.Pose, view.Zoom, flown.Roll, flown.Portrait);
+        }
+        else if (Current.Kind != CameraKind.Default && !Current.Locked && Current.FlownFrom == null)
         {
             if (control.View is not { } view)
                 return CameraControl.Unreadable;
@@ -340,10 +493,13 @@ internal sealed class CameraList
         {
             CameraKind.Default => control.ToDefault(),
             CameraKind.Free => control.Fly(target.Setup, target.View, target.Free, target.Locked),
+            _ when target.PlaceAt is { } at => Place(target, at),
             _ => control.Load(target.Setup, target.View, target.TrackRest),
         };
         if (refused != null)
             return refused;
+        if (leaving != null)
+            Current.PlaceAt = leaving;
         if (Current.Kind != CameraKind.Free)
             ground = Current.Id;
         Current = target;
@@ -352,8 +508,13 @@ internal sealed class CameraList
         return null;
     }
 
-    /// <summary>Leaves the free camera for the last current camera that wasn't free (the default when it went). Nothing on another camera.</summary>
-    public string? Leave() => Current.Kind != CameraKind.Free ? null : Select(Find(ground) is { Kind: not CameraKind.Free } back ? back.Id : 0);
+    /// <summary>
+    /// Leaves the free camera for the last current camera that wasn't free (the default when it went); a flying game camera returns as a game
+    /// camera where it flew to (<see cref="Place"/>). Nothing on another camera.
+    /// </summary>
+    public string? Leave() => Current.Kind == CameraKind.Free ? Select(Find(ground) is { Kind: not CameraKind.Free } back ? back.Id : 0)
+        : Flying ? Return()
+        : null;
 
     /// <summary>The next camera (<paramref name="step"/> 1) or the one before (-1), round the list's ends.</summary>
     public string? Cycle(int step)
@@ -409,7 +570,10 @@ internal sealed class CameraList
         return null;
     }
 
-    /// <summary>Locks or unlocks a camera. Locking the current one saves the view shown, which it then keeps.</summary>
+    /// <summary>
+    /// Locks or unlocks a camera. Locking the current one saves the view shown, which it then keeps. Refused on a flown game camera until it has
+    /// settled back.
+    /// </summary>
     public string? SetLocked(int id, bool locked)
     {
         if (Find(id) is not { } camera)
@@ -418,6 +582,8 @@ internal sealed class CameraList
             return "The default camera can't be locked.";
         if (locked == camera.Locked)
             return null;
+        if (camera.FlownFrom != null)
+            return ReturnFirst;
         if (locked && camera == Current)
         {
             if (control.Problem is { } why)
@@ -450,7 +616,8 @@ internal sealed class CameraList
         var changed = 0;
         foreach (var camera in cameras)
         {
-            var setup = camera == Current ? control.Setup : camera.Setup;
+            // A flown game camera's orbit and tracking are in its values from before it flew.
+            var setup = camera == Current && camera.FlownFrom == null ? control.Setup : camera.Setup;
             var orbits = Matches(setup.Orbit);
             var tracks = Matches(setup.Track?.Actor);
             if (camera == Current && orbits)

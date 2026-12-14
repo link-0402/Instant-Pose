@@ -27,7 +27,8 @@ namespace InstantPose.Windows;
 /// presets (Brio's camera presets, <c>Services/PresetSystem.cs</c> and <c>UI/Controls/Stateless/FileUIHelpers.cs</c>, here a list in a folded
 /// header) save the current camera by name and load one as a new camera (<see cref="CameraPresetActions"/>). A free camera (Brio's free camera editor,
 /// <c>CameraEditor.cs</c> lines 26 to 229: position, speed, Move2D, movement, FoV, roll, portrait) shows that it flies, its keys behind a help
-/// mark, and its own rows in place of the game camera's. The cutscene header (<see cref="DrawCutscene"/>) plays an .xcp over the camera. The
+/// mark, and its own rows in place of the game camera's; so does a game camera flown with Fly (<see cref="CameraList.Fly"/>) until Return
+/// puts it back as a game camera where it was left. The cutscene header (<see cref="DrawCutscene"/>) plays an .xcp over the camera. The
 /// presets and the cutscene draw whatever the camera above shows (blocked, free or not) and aren't disabled by a locked camera. The lens rows,
 /// the only FoV control, are CameraPanel.Lens.cs and the composition guides' header comes before the presets (CameraPanel.Guides.cs).
 /// </summary>
@@ -80,7 +81,7 @@ internal sealed partial class CameraPanel
         else if (control.Flight is { } flight)
             DrawFree(session, list, control, flight, live, freeKeys, hotkeys);
         else
-            DrawView(session, list, control, live, hotkeys, editor);
+            DrawView(session, list, control, live, freeKeys, hotkeys, editor);
 
         // Escape closes the preset popups, its key kept from the game (the same keys the posing window's popups use).
         Action closeOnEscape = () => freeKeys?.CloseOnEscape();
@@ -94,10 +95,11 @@ internal sealed partial class CameraPanel
     }
 
     /// <summary>
-    /// A game camera's rows: undo, redo and Reset all, then the view, the position and orbit target, the limits and the tracked bones, all
+    /// A game camera's rows: undo, redo, Reset all and Fly (the camera flies with the free camera's keys, at the free camera settings' speed, and
+    /// comes back as a game camera where it was left), then the view, the position and orbit target, the limits and the tracked bones, all
     /// disabled while the camera refuses edits.
     /// </summary>
-    private void DrawView(PoseSession session, CameraList list, CameraControl control, CameraValues live,
+    private void DrawView(PoseSession session, CameraList list, CameraControl control, CameraValues live, FreeCameraKeys? freeKeys,
         IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, PoseEditor? editor)
     {
         var setup = control.Setup;
@@ -111,6 +113,10 @@ internal sealed partial class CameraPanel
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset all"));
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the camera to how GPose started, with every option off."))
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Plane, "Fly"));
+        if (Ui.IconTextButton(FontAwesomeIcon.Plane, "Fly",
+                "Fly this camera with the keys, then press Escape or Return to put it back as a normal camera where you left it."))
+            problem = list.Fly(freeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, freeKeys?.Moves ?? true);
         Ui.HelpTip("Camera changes have their own undo, separate from the pose's. They reset when you leave GPose.");
 
         Ui.SectionHeader("View");
@@ -198,7 +204,8 @@ internal sealed partial class CameraPanel
 
     /// <summary>
     /// A free camera's rows: a status row (flying, its keys behind a help mark, Leave, undo, redo, Reset all), then its flight (position, look,
-    /// speed, Move 2D, keys move) and its view (FoV offset, roll, portrait); Reset all puts those three back.
+    /// speed, Move 2D, keys move) and its view (FoV offset, roll, portrait); Reset all puts those three back. A flying game camera
+    /// (<see cref="CameraList.Fly"/>) shows the same rows, with Return in place of Leave.
     /// </summary>
     private void DrawFree(PoseSession session, CameraList list, CameraControl control, FreeFlight flight, CameraValues live, FreeCameraKeys? freeKeys,
         IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
@@ -206,6 +213,8 @@ internal sealed partial class CameraPanel
         var refusal = list.EditRefusal;
         if (refusal != null)
             Ui.HintWrapped(refusal);
+        var flown = list.Flying;
+        var leaveLabel = flown ? "Return" : "Leave";
         string Key(HotkeyAction action) => Hotkeys.Describe(Hotkeys.Of(hotkeys, action), key => ((VirtualKey)key).GetFancyName());
         if (session.CameraHooks.FlightProblem is { } blocked)
             Ui.Banner("camera-free-hook", Severity.Warning, blocked);
@@ -222,10 +231,12 @@ internal sealed partial class CameraPanel
                       "Mouse wheel over the game: speed\n"
                     : "The keys don't move it.\n") +
                 (flight.Locked ? "The camera is locked and can't rotate.\n" : "Drag over the game to rotate it.\n") +
-                "Escape with the game in front leaves the free camera.");
-            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.SignOutAlt, "Leave"));
+                (flown ? "Escape with the game in front puts it back as a normal camera." : "Escape with the game in front leaves the free camera."));
+            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.SignOutAlt, leaveLabel));
         }
-        if (Ui.IconTextButton(FontAwesomeIcon.SignOutAlt, "Leave", "Return to the previous camera. Escape with the game in front does the same."))
+        if (Ui.IconTextButton(FontAwesomeIcon.SignOutAlt, leaveLabel, flown
+                ? "Put the camera back as a normal camera here. Escape does the same."
+                : "Return to the previous camera. Escape with the game in front does the same."))
             problem = list.Leave();
         // Undo and redo stay together.
         UiHelpers.SameLineIfFits(ImGui.GetFrameHeight() * 2 + ImGui.GetStyle().ItemSpacing.X);

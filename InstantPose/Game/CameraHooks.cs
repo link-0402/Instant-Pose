@@ -28,7 +28,9 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// the pose writer (<see cref="CameraTracking.Sample"/>): no bone or skeleton is read inside the update (Ktisis hooks the look-position
 /// function for this instead, on for every camera; row 106, the user's ruling of 2026-12-05). A tracked actor found gone is handed to the tick
 /// once (<see cref="TakeLostTrack"/>). With an orthographic height in the plan, <see cref="CameraOrtho.After"/> holds the render camera's
-/// ortho switch and height after the game's update (row 104, no hook of its own).</item>
+/// ortho switch and height after the game's update (row 104, no hook of its own). With a placement in the plan (a flown game camera
+/// settling back), <see cref="CameraPlacement.After"/> takes the offset's place after the game's update: it measures the game's view, moves
+/// the camera to the pose it flew to and turns the angles for the next update.</item>
 /// <item>The scene view calculation and the camera collision, by Ktisis's signatures (<c>Editor/Camera/CameraModule.cs</c>, GPL-3.0), the
 /// functions Brio hooks too (<c>Game/Camera/CameraService.cs</c>, GPL-3.0). A signature that reaches more than one function makes no hook.
 /// With collision off, the collision detour holds the plan's camera at the distance the game wants plus 0.001 and skips the game's check
@@ -317,7 +319,10 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
                 Interlocked.Increment(ref activeUpdates);
             else
                 Interlocked.Increment(ref otherUpdates);
-            if (ours && current.Moves)
+            // A flown game camera settling back: its placement measures the game's view and moves the camera by its own offset instead.
+            if (ours && current.Placement is { } placement)
+                placement.After(game, (nint)camera, current.Fixed);
+            else if (ours && current.Moves)
             {
                 ref var scene = ref camera->SceneCamera;
                 var (position, lookAt) = CameraMaths.Place(scene.Object.Position, scene.LookAtVector, current.Offset, current.Fixed);

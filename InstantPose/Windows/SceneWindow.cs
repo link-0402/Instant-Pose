@@ -355,7 +355,7 @@ internal sealed class SceneWindow : ToolWindow
             ScenePick.Light => (FontAwesomeIcon.Lightbulb, "Light"),
             ScenePick.WorldLights => (FontAwesomeIcon.Globe, "Lights"),
             ScenePick.LightFolder => (FontAwesomeIcon.FolderOpen, "Lights folder"),
-            ScenePick.Camera => (session.Cameras.Current.Kind == CameraKind.Free ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, "Camera"),
+            ScenePick.Camera => (session.Cameras.Current.Kind == CameraKind.Free || session.Cameras.Flying ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, "Camera"),
             _ => (FontAwesomeIcon.Globe, "World"),
         };
         var name = PickedName() ?? kind;
@@ -456,7 +456,7 @@ internal sealed class SceneWindow : ToolWindow
         if (ImGui.BeginPopup("add"))
         {
             posing.CloseOnEscape();
-            var flying = list.Current.Kind == CameraKind.Free;
+            var flying = session.CameraControl.Flight != null;
             if (UiHelpers.MenuItem("New camera", flying ? CameraList.FlyingRefused : null, "Add a camera at the current view and switch to it."))
                 Made(list.Create());
             if (UiHelpers.MenuItem("Free camera", null, "Add a flying camera at the current view."))
@@ -745,7 +745,9 @@ internal sealed class SceneWindow : ToolWindow
             CameraKind.Free => camera.Locked ? "free, locked" : "free",
             _ => camera.Locked ? "locked" : null,
         };
-        if (Row(camera.Kind == CameraKind.Free ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, camera.Name, mark, posing.Pick == ScenePick.Camera && current, current))
+        // A game camera flying (Fly) shows the plane too.
+        var flies = camera.Kind == CameraKind.Free || current && list.Flying;
+        if (Row(flies ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, camera.Name, mark, posing.Pick == ScenePick.Camera && current, current))
         {
             problem = list.Select(camera.Id);
             Show(ScenePick.Camera);
