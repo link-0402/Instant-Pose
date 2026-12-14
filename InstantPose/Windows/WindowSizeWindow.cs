@@ -10,7 +10,8 @@ namespace InstantPose.Windows;
 
 /// <summary>
 /// The Window size window, WindowResize+'s window (UI/GPoseResizerWindow.cs) in Instant Pose's style: the target size and presets, the toggle
-/// and its hotkey, keeping windows in reach, the frame limit, and the ReShade add-on's preview, depth and setup. It keeps itself on the visible
+/// and its hotkey, keeping windows in reach, the frame limit while larger, the general frame rate cap, and the ReShade add-on's preview, depth
+/// and setup. It keeps itself on the visible
 /// part of the monitor while the game window is larger, unless window placement is being managed.
 /// </summary>
 internal sealed class WindowSizeWindow : ToolWindow
@@ -50,6 +51,8 @@ internal sealed class WindowSizeWindow : ToolWindow
     private Vector2 lastViewportOrigin;
     private Vector2 lastViewportSize;
     private uint windowId;
+    // The general cap as typed, applied once the field is left.
+    private int? fpsDraft;
 
     public WindowSizeWindow(WindowSizer sizer, ReShadeAddonPanel addon, Action save)
         : base("Window size###instantpose-window-size", ImGuiWindowFlags.NoResize | ImGuiWindowFlags.AlwaysAutoResize)
@@ -110,6 +113,11 @@ internal sealed class WindowSizeWindow : ToolWindow
             Ui.Banner("window-size-error", Severity.Error, error);
         else if (sizer.Running)
             DrawSize(width);
+
+        // Paced even while the rest isn't running.
+        ImGui.Spacing();
+        Ui.SectionHeader("Frame rate");
+        DrawFrameRate(width);
 
         ImGui.Spacing();
         Ui.SectionHeader("ReShade add-on");
@@ -189,7 +197,8 @@ internal sealed class WindowSizeWindow : ToolWindow
             Config.LimitFpsWhileScaled = limitFps;
             save();
         }
-        Ui.Tooltip("Lowers the load of rendering a large frame. Held from before a resize until the original size is confirmed.");
+        Ui.Tooltip("Lowers the load of rendering a large frame. Held from before a resize until the original size is confirmed. " +
+                   "With Frame rate's Limit FPS on too, the lower cap applies.");
         if (limitFps)
         {
             int fps = Config.ScaledFpsLimit;
@@ -202,6 +211,41 @@ internal sealed class WindowSizeWindow : ToolWindow
             int active = sizer.ActiveFpsLimit;
             Ui.Hint(active > 0 ? $"Active: at most {active} FPS" : "Not active at the original size");
         }
+    }
+
+    /// <summary>The general frame rate cap, at any size and in or out of GPose (also <c>/ipose fps</c>).</summary>
+    private void DrawFrameRate(float width)
+    {
+        bool limitFps = Config.LimitFps;
+        if (Ui.Checkbox("Limit FPS##fps", ref limitFps))
+        {
+            Config.LimitFps = limitFps;
+            save();
+        }
+        Ui.Tooltip("Caps the game's frame rate everywhere, changeable on the fly with /ipose fps <number>, /ipose fps on or off (macros too). " +
+                   "With Limit FPS while larger on too, the lower cap applies. The game's own Frame Rate Threshold (System Configuration) " +
+                   "still caps on top of this.");
+        if (!limitFps)
+            return;
+        const string label = "FPS (5 to 360)##fps-limit";
+        int fps = fpsDraft ?? Config.FpsLimit;
+        ImGui.SetNextItemWidth(width);
+        bool changed = ImGui.InputInt(label, ref fps, 1, 10);
+        // InputInt groups its text field (the label's ID) with its step buttons, and the last item is the part that is active: typed digits stay
+        // a draft until Enter or leaving the field (so typing 60 never applies 6), the buttons apply at once.
+        if (ImGui.IsItemActive() && ImGuiP.GetItemID() == ImGui.GetID(label))
+        {
+            if (changed)
+                fpsDraft = fps;
+        }
+        else if (changed || fpsDraft != null)
+        {
+            fpsDraft = null;
+            Config.FpsLimit = FrameRateLimit.Normalize(fps);
+            save();
+        }
+        int paced = sizer.PacedFps;
+        Ui.Hint(paced <= 0 ? "Not active" : paced < Config.FpsLimit ? $"Active: at most {paced} FPS (the cap while larger is lower)" : $"Active: at most {paced} FPS");
     }
 
     /// <summary>The add-on's preview and depth settings (they apply once it is loaded) and its connection line.</summary>

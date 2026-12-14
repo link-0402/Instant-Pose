@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Game.Text;
@@ -11,6 +12,7 @@ namespace InstantPose.Resize;
 /// larger than the monitor for big screenshots, optionally keeping game and plugin windows in reach, limiting the frame rate while larger and
 /// driving the ReShade add-on's fitted preview and depth pinning. It runs in and out of GPose, with its own hotkeys, so the toggle works with
 /// every window closed. While WindowResize+ itself is loaded it doesn't start: two plugins would resize the one window and share the add-on.
+/// The general frame rate cap (<see cref="FrameRateLimit"/>) is paced here too, and runs even then.
 /// Unloading puts the original size back over the following frames, which is why the plugin unloads asynchronously (<see cref="DisposeAsync"/>).
 /// </summary>
 internal sealed class WindowSizer : IAsyncDisposable
@@ -31,7 +33,8 @@ internal sealed class WindowSizer : IAsyncDisposable
 
     private readonly object sessionGate = new();
     private readonly ScalingFrameLimit frameLimit = new();
-    private readonly FramePacer framePacer = new();
+    private readonly WaitableTimer pacerTimer = new();
+    private readonly FramePacer framePacer;
     private readonly ReShadeLink link = new();
     private readonly ReShadeState linkState = new();
     private readonly DepthTarget depthTarget = new();
@@ -67,6 +70,7 @@ internal sealed class WindowSizer : IAsyncDisposable
         this.log = log;
         this.config = config;
         this.save = save;
+        framePacer = new FramePacer(Stopwatch.GetTimestamp, Stopwatch.Frequency, pacerTimer.Sleep, () => Thread.SpinWait(20));
         SizeHelper = new WindowSizeHelper(new WindowSearchHelper());
         OriginalSize = SizeHelper.GetWindowSize();
         Normalize();
@@ -93,6 +97,9 @@ internal sealed class WindowSizer : IAsyncDisposable
 
     public bool PlacementManaged => started && imguiConstraints.OwnsPlacement;
     public int ActiveFpsLimit => frameLimit.ActiveLimit;
+
+    /// <summary>The cap the last tick was paced to (the lower of the general cap and the cap while larger), 0 when none.</summary>
+    public int PacedFps { get; private set; }
 
     /// <summary>The ReShade add-on's link, for the setup's loaded check.</summary>
     public LinkState LinkState => link.State;
@@ -149,12 +156,15 @@ internal sealed class WindowSizer : IAsyncDisposable
         if (!started)
         {
             // Checked about twice a second: WindowResize+ may be unloaded while Instant Pose runs.
-            if (disposing || StartError != null || retiredCheck-- > 0)
-                return;
-            retiredCheck = 30;
-            RetiredPluginLoaded = RetiredLoaded();
-            if (!RetiredPluginLoaded)
-                Start();
+            if (!disposing && StartError == null && retiredCheck-- <= 0)
+            {
+                retiredCheck = 30;
+                RetiredPluginLoaded = RetiredLoaded();
+                if (!RetiredPluginLoaded)
+                    Start();
+            }
+            // The general cap works without the rest of the feature.
+            Pace(frameworkService, 0);
             return;
         }
         int fps;
@@ -236,7 +246,18 @@ internal sealed class WindowSizer : IAsyncDisposable
         // Dalamud dispatches Update before the game's native framework tick.
         // Pace here after arming any resize, before the game consumes it. Never
         // hold the session lock while waiting: Draw must remain free to run.
-        framePacer.Pace(fps);
+        Pace(frameworkService, fps);
+    }
+
+    /// <summary>
+    /// Paces the tick to the lower of the general cap and the cap while larger (<paramref name="scaledFps"/>, which holds until the original size
+    /// is back). The general cap stops as unloading begins, so it never slows putting the window back under the unload's timeouts.
+    /// </summary>
+    private void Pace(IFramework frameworkService, int scaledFps)
+    {
+        bool stopping = disposing || cleanupComplete || frameworkService.IsFrameworkUnloading;
+        PacedFps = FrameRateLimit.Effective(stopping ? 0 : FrameRateLimit.Active(config.LimitFps, config.FpsLimit), scaledFps);
+        framePacer.Pace(PacedFps);
     }
 
     /// <summary>The ReShade add-on's status line, with the hide note while the preview is hidden.</summary>
@@ -294,6 +315,8 @@ internal sealed class WindowSizer : IAsyncDisposable
             return;
         cleanupComplete = true;
         frameLimit.Stop();
+        // Pace no longer waits from here (it falls back to Thread.Sleep if it did).
+        pacerTimer.Dispose();
         link.Dispose();
         framework.Update -= OnFrameworkUpdate;
         if (started)
@@ -369,6 +392,12 @@ internal sealed class WindowSizer : IAsyncDisposable
         if (fps != config.ScaledFpsLimit)
         {
             config.ScaledFpsLimit = fps;
+            changed = true;
+        }
+        int generalFps = FrameRateLimit.Normalize(config.FpsLimit);
+        if (generalFps != config.FpsLimit)
+        {
+            config.FpsLimit = generalFps;
             changed = true;
         }
         if (changed)

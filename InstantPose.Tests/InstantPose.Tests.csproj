@@ -182,6 +182,7 @@
     <Compile Include="..\InstantPose\Resize\ResizeSessionCoordinator.cs" Link="Plugin\Resize\ResizeSessionCoordinator.cs" />
     <Compile Include="..\InstantPose\Resize\ScalingFrameLimit.cs" Link="Plugin\Resize\ScalingFrameLimit.cs" />
     <Compile Include="..\InstantPose\Resize\FramePacer.cs" Link="Plugin\Resize\FramePacer.cs" />
+    <Compile Include="..\InstantPose\Resize\FrameRateLimit.cs" Link="Plugin\Resize\FrameRateLimit.cs" />
     <Compile Include="..\InstantPose\Resize\TemporaryWindowPlacement.cs" Link="Plugin\Resize\TemporaryWindowPlacement.cs" />
     <Compile Include="..\InstantPose\Resize\ImGuiPlacementPolicy.cs" Link="Plugin\Resize\ImGuiPlacementPolicy.cs" />
     <Compile Include="..\InstantPose\Resize\NativeAddonIdentity.cs" Link="Plugin\Resize\NativeAddonIdentity.cs" />

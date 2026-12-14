@@ -1,6 +1,4 @@
 using System;
-using System.Diagnostics;
-using System.Threading;
 
 namespace InstantPose.Resize;
 
@@ -10,38 +8,59 @@ namespace InstantPose.Resize;
 internal sealed class FramePacer
 {
     private readonly Func<long> _timestamp;
-    private readonly Action<int> _sleep;
+    private readonly Action<long> _sleep;
+    private readonly Action _tail;
     private readonly long _frequency;
+    private readonly long _margin;
     private long? _previous;
 
-    public FramePacer() : this(Stopwatch.GetTimestamp, Stopwatch.Frequency, Thread.Sleep) { }
-
-    internal FramePacer(Func<long> timestamp, long frequency, Action<int> sleep)
+    /// <param name="timestamp">The monotonic clock, in ticks of <paramref name="frequency"/> per second.</param>
+    /// <param name="sleep">The coarse wait, about the given number of ticks; it may wake early or late.</param>
+    /// <param name="tail">One short step of the fine wait before the deadline (a spin), rechecked on the clock after each.</param>
+    internal FramePacer(Func<long> timestamp, long frequency, Action<long> sleep, Action tail)
     {
         if (frequency <= 0) throw new ArgumentOutOfRangeException(nameof(frequency));
         _timestamp = timestamp;
         _frequency = frequency;
         _sleep = sleep;
+        _tail = tail;
+        // The coarse wait stops 1.5 ms short of the deadline; the fine wait does the rest.
+        _margin = frequency * 3 / 2000;
     }
 
+    /// <summary>Waits until the frame is due at <paramref name="fps"/>, already validated by the caller; 0 or less doesn't wait.</summary>
     public void Pace(int fps)
     {
         long now = _timestamp();
-        if (fps > 0 && _previous is { } previous)
+        if (fps <= 0 || _previous is not { } previous)
         {
-            long interval = (long)Math.Ceiling(_frequency / (double)ScalingFrameLimit.Normalize(fps));
-            long remaining;
-            while ((remaining = interval - (now - previous)) > 0)
-            {
-                // Sleep instead of spinning. Round up and recheck the monotonic
-                // clock; the scheduler may overshoot, so this is an upper cap.
-                int milliseconds = (int)Math.Ceiling(remaining * 1000.0 / _frequency);
-                _sleep(Math.Clamp(milliseconds, 1, 1000 / ScalingFrameLimit.MinFps));
-                now = _timestamp();
-            }
+            _previous = now;
+            return;
         }
-        // Anchor to the actual wake time. Long renders/reloads never accumulate
-        // a debt that would cause a burst of catch-up frames or extra sleeping.
-        _previous = now;
+        long interval = (_frequency + fps - 1) / fps;
+        long deadline = previous + interval;
+        if (now >= deadline)
+        {
+            // Already late (a slow frame, a long reload): anchor to now, so no
+            // debt accumulates and no burst of catch-up frames follows.
+            _previous = now;
+            return;
+        }
+        long remaining;
+        while ((remaining = deadline - now) > _margin)
+        {
+            // Recheck the monotonic clock after every wake: it may come early.
+            _sleep(remaining - _margin);
+            now = _timestamp();
+        }
+        while (now < deadline)
+        {
+            _tail();
+            now = _timestamp();
+        }
+        // The next frame is due an interval after this deadline, so a late wake
+        // shortens only the next wait and the average rate stays on the cap. A
+        // wake a whole interval late anchors to now instead, like a late frame.
+        _previous = now - deadline >= interval ? now : deadline;
     }
 }

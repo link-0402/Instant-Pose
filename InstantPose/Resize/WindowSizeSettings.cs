@@ -35,4 +35,10 @@ public sealed class WindowSizeSettings
 
     public bool LimitFpsWhileScaled { get; set; }
     public int ScaledFpsLimit { get; set; } = 30;
+
+    /// <summary>Whether the general frame rate cap is on, everywhere and at any size (<c>/ipose fps</c>); off by default.</summary>
+    public bool LimitFps { get; set; }
+
+    /// <summary>The general cap, 5 to 360 FPS (<see cref="FrameRateLimit"/>); with the cap while larger on too, the lower one applies.</summary>
+    public int FpsLimit { get; set; } = FrameRateLimit.DefaultFps;
 }

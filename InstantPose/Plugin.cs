@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Dalamud.Game.Command;
 using Dalamud.Interface;
@@ -146,7 +147,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose size Window size, /ipose setup the first-time setup.",
+            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose size Window size, /ipose setup the first-time setup. " +
+                          "/ipose fps shows the FPS limit, /ipose fps <5 to 360> sets and turns it on, /ipose fps on or off (or 0) switches it.",
         });
         // The window size feature (from WindowResize+) and its ReShade add-on, set up by the first-time setup and the Window size window.
         ImportWindowResizeSettings();
@@ -552,7 +554,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     /// <summary>
     /// <c>/ipose</c> toggles the main window, <c>/ipose anim</c> the Animation window, <c>/ipose size</c> the Window size window, <c>/ipose setup</c>
-    /// opens the setup.
+    /// opens the setup, <c>/ipose fps [n|on|off]</c> shows or sets the general FPS limit (<see cref="FpsCommand"/>).
     /// </summary>
     private void OnCommand(string command, string args)
     {
@@ -572,6 +574,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "setup":
                 setupWindow.IsOpen = true;
                 break;
+            case "fps":
+                chat.Print($"[Instant Pose] {FpsCommand(words.ElementAtOrDefault(1))}");
+                break;
             case "anim":
                 // Drawn only with the main window: open but hidden behind a closed main window, it shows by opening that; opened, it opens that too.
                 if (animationWindow.IsOpen && !sceneWindow.IsOpen)
@@ -584,8 +589,41 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 }
                 break;
             default:
-                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose size or /ipose setup.");
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose size, /ipose setup or /ipose fps.");
                 break;
         }
+    }
+
+    /// <summary>
+    /// <c>/ipose fps</c>: no argument reports the general FPS limit, a number sets it (5 to 360) and turns it on (0 or less turns it off), <c>on</c>
+    /// and <c>off</c> switch it. Returns the chat line. The window size feature paces it, so without that feature the setting is kept but has no effect.
+    /// </summary>
+    private string FpsCommand(string? argument)
+    {
+        var config = configuration.WindowSize;
+        switch (argument?.ToLowerInvariant())
+        {
+            case null:
+                break;
+            case "on":
+                config.LimitFps = true;
+                settings.Save();
+                break;
+            case "off":
+                config.LimitFps = false;
+                settings.Save();
+                break;
+            default:
+                if (!int.TryParse(argument, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps))
+                    return $"Unknown FPS setting: {argument}. Use /ipose fps, /ipose fps <5 to 360>, /ipose fps on or /ipose fps off (or 0).";
+                // 0 or less is off, as on the pacer; the cap kept stays as it was.
+                if (fps > 0)
+                    config.FpsLimit = FrameRateLimit.Normalize(fps);
+                config.LimitFps = fps > 0;
+                settings.Save();
+                break;
+        }
+        string state = config.LimitFps ? $"FPS limit on: at most {config.FpsLimit} FPS." : $"FPS limit off ({config.FpsLimit} FPS when on).";
+        return windowSizer is { Disposing: false } ? state : state + " The window size feature isn't running, so it doesn't apply.";
     }
 }
