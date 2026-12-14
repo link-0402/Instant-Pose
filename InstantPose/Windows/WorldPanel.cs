@@ -363,8 +363,9 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderInt("##world-day", ref day, 1, EorzeaClock.DaysPerMonth, $"Day %d of {EorzeaClock.DaysPerMonth}", ImGuiSliderFlags.AlwaysClamp))
             problem = locks.SetDay(day);
-        // The lock writes the override once per change: one the game changed since shows here (p6-map open check 2).
-        if (locks.HeldTime is { } held && clock.Override != new WorldTime(held, true))
+        // The lock writes the override once per change: one the game changed since shows here (p6-map open check 2). Read again, not from
+        // `clock`: a slider change above wrote the override after `clock` was read, which flashed this banner on every changed frame.
+        if (locks.HeldTime is { } held && session.WorldState.ReadTime() is { } now && now != new WorldTime(held, true))
             Ui.Banner("world-time-changed", Severity.Warning, "The game changed the time since you locked it, so it may run again.");
     }
 
