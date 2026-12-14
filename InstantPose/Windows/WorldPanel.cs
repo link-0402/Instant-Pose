@@ -26,11 +26,11 @@ namespace InstantPose.Windows;
 /// window's header. Under Reset all, Copy and Paste, the environment presets folded (<see cref="EnvironmentPresetStore"/>): saved by name,
 /// built-in ones first, applied so they replace the environment.
 /// </summary>
-internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape)
+internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Action closeOnEscape) : IDisposable
 {
     private const string ReleasedHere = "released in the World editor";
 
-    private readonly EnvTexturePicker picker = new(textures, closeOnEscape);
+    private readonly EnvTexturePicker picker = new(textures, data, closeOnEscape);
     private string? problem;
     // The id field's value while typed; set on Enter.
     private int weatherId;
@@ -524,4 +524,7 @@ internal sealed class WorldPanel(ITextureProvider textures, Action closeOnEscape
     /// <summary>A release's problem: one part that couldn't be written back, else none.</summary>
     private static string? Released(WorldRestore result) =>
         result.Dropped != WorldParts.None ? $"Couldn't restore {EnvFields.Titles(result.Dropped)}." : null;
+
+    /// <summary>The texture picker's sky pictures let go.</summary>
+    public void Dispose() => picker.Dispose();
 }

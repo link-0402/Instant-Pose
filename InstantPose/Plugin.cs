@@ -102,7 +102,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         keys = new ShortcutKeys(keyState, framework);
         // The host comes first: a ToolWindow throws without one.
         host = new LinkUiHost(pluginInterface, log, new LinkUiOptions(Accent, FontAwesomeIcon.Child));
-        posingWindow = new PosingWindow(keys, textures, configuration, settings.Save) { SettingsHeld = () => settings.Held };
+        posingWindow = new PosingWindow(keys, textures, data, configuration, settings.Save) { SettingsHeld = () => settings.Held };
         // The main window (R1a), made now so it shows Loading… and the start error; the posing core's parts reach it once it has started.
         // Registered (so drawn) before the Posing window: its Escape guard is worked out before the Posing window runs the hotkeys.
         sceneWindow = new SceneWindow(posingWindow, configuration, settings.Save, keys, textures);
@@ -257,6 +257,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.OpenConfigUi -= toggleSettings;
         host.Draw -= DrawWindows;
         windowSystem.RemoveAllWindows();
+        // Once nothing draws: the World editor's sky pictures.
+        posingWindow.World.Dispose();
         host.Dispose();
     }
 

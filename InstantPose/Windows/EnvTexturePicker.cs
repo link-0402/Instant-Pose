@@ -1,8 +1,11 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Textures;
+using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin.Services;
 using InstantPose.Game;
 using LinkUi;
+using Lumina.Data.Files;
 
 namespace InstantPose.Windows;
 
@@ -12,8 +15,11 @@ namespace InstantPose.Windows;
 /// and the staggered loads, here a budget of five more each frame (<see cref="EnvTextures.Revealed"/>) rather than a task, over only the ids
 /// whose texture exists (<see cref="EnvTextures.Existing"/>, up to Brio's highest id per kind, <c>UI/Controls/Selectors/TextureSelector.cs</c>),
 /// since the game's texture lookup never says a file is missing. One popup is open at a time, so one picker serves every texture field.
+/// A sky shows its whole day, time left to right (<see cref="EnvTextures.SkyDay"/>), read from the game's data and made into a texture once
+/// per id, kept until the picker is disposed: the game's preview of a sky texture shows only its first slice, about midnight. Clouds, cloud
+/// sides, dust, and a sky whose file isn't an A8R8G8B8 texture that fits, show the game's preview.
 /// </summary>
-internal sealed class EnvTexturePicker(ITextureProvider textures, Action closeOnEscape)
+internal sealed class EnvTexturePicker(ITextureProvider textures, IDataManager data, Action closeOnEscape) : IDisposable
 {
     private const int Columns = 6;
     private const int Rows = 4;
@@ -21,6 +27,8 @@ internal sealed class EnvTexturePicker(ITextureProvider textures, Action closeOn
 
     private uint[] ids = [];
     private int frame;
+    // The skies' whole-day pictures by id; null for a sky whose file couldn't be read that way, so it isn't read again.
+    private readonly Dictionary<uint, IDalamudTextureWrap?> skies = [];
 
     /// <summary>The field's texture and id; the id picked or typed (Enter), or null. <paramref name="exists"/> tells which game files exist.</summary>
     public uint? Draw(string id, EnvTexture kind, uint value, bool enabled, Func<string, bool> exists)
@@ -78,6 +86,43 @@ internal sealed class EnvTexturePicker(ITextureProvider textures, Action closeOn
         return picked;
     }
 
-    private bool Image(EnvTexture kind, uint id, Vector2 size) =>
-        ImGui.ImageButton(textures.GetFromGame(EnvTextures.Path(kind, id)).GetWrapOrEmpty().Handle, size);
+    private bool Image(EnvTexture kind, uint id, Vector2 size)
+    {
+        var wrap = kind == EnvTexture.Sky ? Sky(id) : null;
+        return ImGui.ImageButton((wrap ?? textures.GetFromGame(EnvTextures.Path(kind, id)).GetWrapOrEmpty()).Handle, size);
+    }
+
+    /// <summary>
+    /// The sky's whole-day picture, made the first time it is drawn: mip 0 of its file (Lumina's <see cref="TexFile"/>, from the header's first
+    /// surface offset). Null when the file is missing, isn't A8R8G8B8, or is too short.
+    /// </summary>
+    private unsafe IDalamudTextureWrap? Sky(uint id)
+    {
+        if (skies.TryGetValue(id, out var wrap))
+            return wrap;
+        try
+        {
+            // Lumina's B8G8R8A8 is the game's A8R8G8B8 (one value, 0x1450; the A8R8G8B8 name is obsolete).
+            if (data.GetFile<TexFile>(EnvTextures.Path(EnvTexture.Sky, id)) is { Header.Format: TexFile.TextureFormat.B8G8R8A8 } file)
+            {
+                var header = file.Header;
+                var start = header.OffsetToSurface[0];
+                if (start <= file.Data.Length && EnvTextures.SkyDay(file.Data.AsSpan((int)start), header.Width, header.Height, header.Depth) is { } image)
+                    wrap = textures.CreateFromRaw(RawImageSpecification.Rgba32(header.Depth, header.Height), image, "InstantPose.SkyPicker");
+            }
+        }
+        catch (Exception)
+        {
+            wrap = null;
+        }
+        skies[id] = wrap;
+        return wrap;
+    }
+
+    public void Dispose()
+    {
+        foreach (var wrap in skies.Values)
+            wrap?.Dispose();
+        skies.Clear();
+    }
 }

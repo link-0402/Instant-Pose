@@ -7,8 +7,8 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// The environment editors (P6.3) on a fake game whose frame copies the game's fresh values into its state and runs the state copy detour's
-/// work: the texture paths by id (the snow case, Brio's signed dust id, three digits at least) and the picker's existing ids and staggered
-/// reveal; the field table, each field writing only its own bytes, inside its own section; a switch that takes the section's values as found
+/// work: the texture paths by id (the snow case, Brio's signed dust id, three digits at least), the picker's existing ids and staggered
+/// reveal, and a sky's whole-day picture (channels, slices across, rows down, the middle column, one slice, too few bytes); the field table, each field writing only its own bytes, inside its own section; a switch that takes the section's values as found
 /// and gets them written over the game's copy every frame; a set while on that never reads the game or touches again; a set while off
 /// refused; the release of one section out of the plan before its values go back, the others staying on; the zone change and logout that
 /// drop the sections unwritten; GPose's end and Release all world that write them back; and the refusals.
@@ -19,6 +19,7 @@ internal static class WorldSectionScenarios
     {
         Scenarios.Run(TexturePaths);
         Scenarios.Run(TexturePicker);
+        Scenarios.Run(SkyDayPicture);
         Scenarios.Run(FieldTable);
         Scenarios.Run(FieldsWriteOwnBytes);
         Scenarios.Run(FieldRefusals);
@@ -211,6 +212,38 @@ internal static class WorldSectionScenarios
         Assertions.Check(EnvTextures.Revealed(23, 0) == 5 && EnvTextures.Revealed(23, 1) == 10 && EnvTextures.Revealed(23, 3) == 20 && EnvTextures.Revealed(23, 4) == 23
             && EnvTextures.Revealed(23, 100) == 23, "picker: five more each frame, never more than there are");
         Assertions.Check(EnvTextures.Revealed(0, 0) == 0 && EnvTextures.Revealed(3, 0) == 3 && EnvTextures.Revealed(23, -2) == 5, "picker: none, a few, and a frame before the first");
+    }
+
+    static void SkyDayPicture()
+    {
+        // 4 wide, 3 high, 5 slices, B G R A per texel: each byte tells its slice, row and column apart, alpha never 255.
+        const int width = 4, height = 3, depth = 5;
+        var bgra = new byte[width * height * depth * 4];
+        for (var slice = 0; slice < depth; slice++)
+        for (var row = 0; row < height; row++)
+        for (var column = 0; column < width; column++)
+        {
+            var at = ((slice * height + row) * width + column) * 4;
+            bgra[at] = (byte)(10 + slice);
+            bgra[at + 1] = (byte)(100 + row);
+            bgra[at + 2] = (byte)(200 + column);
+            bgra[at + 3] = 7;
+        }
+        var image = EnvTextures.SkyDay(bgra, width, height, depth);
+        Assertions.Check(image?.Length == depth * height * 4, "sky day: slices wide, rows high, four bytes a pixel");
+        var ok = true;
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < depth; x++)
+        {
+            var at = (y * depth + x) * 4;
+            ok &= image![at] == 200 + width / 2 && image[at + 1] == 100 + y && image[at + 2] == 10 + x && image[at + 3] == 255;
+        }
+        Assertions.Check(ok, "sky day: pixel (x, y) is slice x, row y, the middle column; B G R A turned to R G B with alpha 255");
+        var one = EnvTextures.SkyDay(bgra.AsSpan(0, width * height * 4), width, height, 1);
+        Assertions.Check(one is { Length: height * 4 } && one[4] == 200 + width / 2 && one[5] == 101 && one[6] == 10 && one[7] == 255,
+            "sky day: one slice is one column");
+        Assertions.Check(EnvTextures.SkyDay(bgra.AsSpan(1), width, height, depth) == null && EnvTextures.SkyDay(bgra, width, height, 0) == null
+            && EnvTextures.SkyDay(bgra, 0, height, depth) == null && EnvTextures.SkyDay([], 1, 1, 1) == null, "sky day: too few bytes or no size refused");
     }
 
     static void FieldTable()

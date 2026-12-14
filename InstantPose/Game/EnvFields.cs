@@ -247,8 +247,8 @@ internal static class EnvFields
 /// The game textures the sky, cloud and dust fields pick by id (p6-map row 135): the paths Brio's <c>UI/Controls/Selectors/TextureSelector.cs</c>
 /// and Ktisis's <c>Interface/Components/Environment/Editors/SkyEditor.cs</c> and <c>ParticlesEditor.cs</c> (GPL-3.0) agree on, with Ktisis's
 /// snow for dust id 1 and Brio's dust id taken as signed (Ktisis's <c>Math.Max(0, id - 2)</c> on a uint wraps at 0); the highest id the
-/// picker lists per kind (Brio's); and the picker's staggered reveal, Ktisis's (<c>SetTextureSelect.cs</c>, five at a time) as a budget per
-/// frame. No game access: the offline tests compile this file.
+/// picker lists per kind (Brio's); the picker's staggered reveal, Ktisis's (<c>SetTextureSelect.cs</c>, five at a time) as a budget per
+/// frame; and the sky's whole-day picture (<see cref="SkyDay"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal static class EnvTextures
 {
@@ -301,4 +301,31 @@ internal static class EnvTextures
 
     /// <summary>How many of <paramref name="count"/> textures the picker shows on its <paramref name="frame"/>th frame open (0 the first): five more each frame.</summary>
     public static int Revealed(int count, int frame) => Math.Clamp((Math.Max(0, frame) + 1) * PerFrame, 0, Math.Max(0, count));
+
+    /// <summary>
+    /// A sky texture's whole day as one RGBA32 picture, <paramref name="depth"/> wide and <paramref name="height"/> high: pixel (x, y) is the
+    /// middle column's texel at row y of slice x, alpha 255. Sky textures, measured from the game's files 2026-12-14, are A8R8G8B8 lookups 8 wide
+    /// by 32 high by up to 32 slices: the columns nearly the same, the rows the sky's gradient from the top, the slices the time of day from
+    /// about midnight, so the texture's own preview (slice 0) looks dark. <paramref name="bgra"/> is mip 0, slices one after another, in the
+    /// format's byte order (B, G, R, A). Null when a size isn't positive or the bytes are too few.
+    /// </summary>
+    public static byte[]? SkyDay(ReadOnlySpan<byte> bgra, int width, int height, int depth)
+    {
+        if (width <= 0 || height <= 0 || depth <= 0 || bgra.Length < (long)width * height * depth * 4)
+            return null;
+        var image = new byte[depth * height * 4];
+        for (var slice = 0; slice < depth; slice++)
+        {
+            for (var row = 0; row < height; row++)
+            {
+                var from = ((slice * height + row) * width + width / 2) * 4;
+                var to = (row * depth + slice) * 4;
+                image[to] = bgra[from + 2];
+                image[to + 1] = bgra[from + 1];
+                image[to + 2] = bgra[from];
+                image[to + 3] = 255;
+            }
+        }
+        return image;
+    }
 }

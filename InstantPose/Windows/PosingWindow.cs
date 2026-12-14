@@ -141,7 +141,7 @@ internal sealed class PosingWindow : ToolWindow
     private string selectionText = string.Empty;
     private int selectionShown = -1;
 
-    public PosingWindow(ShortcutKeys keys, ITextureProvider textures, Configuration config, Action save)
+    public PosingWindow(ShortcutKeys keys, ITextureProvider textures, IDataManager data, Configuration config, Action save)
         : base("Posing###instantpose-main", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         this.keys = keys;
@@ -150,7 +150,7 @@ internal sealed class PosingWindow : ToolWindow
         this.save = save;
         escape = new EscapeGuard(keys, () => EscapeRanThisFrame);
         ActorPresets = new PresetPanel(CloseOnEscape);
-        World = new WorldPanel(textures, CloseOnEscape);
+        World = new WorldPanel(textures, data, CloseOnEscape);
         lights = new LightPanel(textures, CloseOnEscape, keys);
         ActorPanel = new ActorPanel(this);
         Size = new Vector2(640, 660);
