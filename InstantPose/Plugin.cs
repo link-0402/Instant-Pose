@@ -107,7 +107,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         posingWindow = new PosingWindow(keys, textures, configuration, settings.Save) { SettingsHeld = () => settings.Held };
         // The main window (R1a), made now so it shows Loading… and the start error; the posing core's parts reach it once it has started.
         // Registered (so drawn) before the Posing window: its Escape guard is worked out before the Posing window runs the hotkeys.
-        sceneWindow = new SceneWindow(posingWindow, configuration, settings.Save, keys);
+        sceneWindow = new SceneWindow(posingWindow, configuration, settings.Save, keys, textures);
         windowSystem.AddWindow(sceneWindow);
         windowSystem.AddWindow(posingWindow);
         posingWindow.MainWindow = sceneWindow;

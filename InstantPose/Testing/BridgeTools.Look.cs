@@ -11,7 +11,7 @@ namespace InstantPose.Testing;
 /// waiting for its redraw; the Appearance tab's quick gear states (quick, P7.4); the look read once a frame (probe, read only); the exit path
 /// run with the reads before and after (restore_check); the redraw override table with its hooks (override, read only; P7.2); and the held
 /// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5); and the NPC
-/// library (npc_list read only, npc_apply; P7.6); and .chara files (chara_read read only, chara_apply, chara_export under the temp folder only,
+/// library (npc_list read only, npc_apply, npc_spawn; P7.6); and .chara files (chara_read read only, chara_apply, chara_export under the temp folder only,
 /// chara_spawn; P7.7); and the plugin panels and route (links_get read only, links_set, links_revert, route_set; P7.8); and MCDF files
 /// (mcdf_read read only, mcdf_apply on our spawns only, mcdf_spawn; P7.9). Every write is refused for an object index below 201.
 /// </summary>
@@ -62,6 +62,8 @@ internal sealed partial class BridgeTools
                 return OnFramework(() => NpcList(arguments));
             case "npc_apply":
                 return NpcApplyTool(arguments);
+            case "npc_spawn":
+                return NpcSpawnTool(arguments);
             case "chara_read":
             {
                 var file = CharaFileActions.Load(CharaPath(arguments), out var problem);
@@ -90,7 +92,7 @@ internal sealed partial class BridgeTools
                 return McdfSpawnTool(arguments);
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, set, revert, quick, probe, restore_check, override, extended_get, extended_set, "
-                    + "extended_release, shader_get, shader_set, shader_release, npc_list, npc_apply, chara_read, chara_apply, chara_export, chara_spawn, "
+                    + "extended_release, shader_get, shader_set, shader_release, npc_list, npc_apply, npc_spawn, chara_read, chara_apply, chara_export, chara_spawn, "
                     + "links_get, links_set, links_revert, route_set, mcdf_read, mcdf_apply or mcdf_spawn.");
         }
     }
@@ -302,19 +304,7 @@ internal sealed partial class BridgeTools
         });
         var index = made.Actor.ObjectIndex;
         if (wait)
-        {
-            // The spawn settles first (its companion setup can take up to 1000 frames), then its redraw and colours.
-            var started = DateTime.UtcNow;
-            while (DateTime.UtcNow - started < TimeSpan.FromSeconds(30) &&OnFramework(() => session.Charas.Pending.Any(entry => entry.Actor.ObjectIndex == index && entry.Wait == CharaWait.Spawn)))
-                Thread.Sleep(50);
-            var waited = 0;
-            while (waited < frames && OnFramework(() => session.Appearances.Redrawing(index) != null))
-            {
-                framework.DelayTicks(1).GetAwaiter().GetResult();
-                waited++;
-            }
-            CharaWaited(index, frames);
-        }
+            CharaSpawnWaited(index, frames);
         return OnFramework(() =>
         {
             var last = session.Charas.Last is { } result && result.Actor.ObjectIndex == index ? result : null;
@@ -330,6 +320,24 @@ internal sealed partial class BridgeTools
                 ["actor"] = LookGetNode(index),
             };
         });
+    }
+
+    /// <summary>
+    /// A spawn's queued file waited for: the spawn settles first (its companion setup can take up to 1000 frames, 30 seconds at most), then up to
+    /// <paramref name="frames"/> frames for its redraw and for its colours after.
+    /// </summary>
+    private void CharaSpawnWaited(int index, int frames)
+    {
+        var started = DateTime.UtcNow;
+        while (DateTime.UtcNow - started < TimeSpan.FromSeconds(30) && OnFramework(() => session.Charas.Pending.Any(entry => entry.Actor.ObjectIndex == index && entry.Wait == CharaWait.Spawn)))
+            Thread.Sleep(50);
+        var waited = 0;
+        while (waited < frames && OnFramework(() => session.Appearances.Redrawing(index) != null))
+        {
+            framework.DelayTicks(1).GetAwaiter().GetResult();
+            waited++;
+        }
+        CharaWaited(index, frames);
     }
 
     /// <summary>Up to <paramref name="frames"/> frames waited while a .chara apply waits for the actor (its colours after a redraw), then two for the held write.</summary>
@@ -438,6 +446,57 @@ internal sealed partial class BridgeTools
         node["parts"] = NpcApply.Describe(parts);
         node["asked"] = NamesNode(asked);
         return node;
+    }
+
+    /// <summary>
+    /// npc_spawn: the NPC row (kind and id, as npc_apply) spawned as its own actor as the Actors + menu's Minion, Monster, NPC, Mount and
+    /// Ornament pickers do (<see cref="CharaFileActions.SpawnNpc"/>), its look applied once it has settled; waits for that (unless wait is false)
+    /// and the redraw, up to frames frames. Replies with index, name (the list's), gameName, npc, spawned, waiting, applied, problem (the look
+    /// didn't go on: the spawn stays a copy of you), outcome, asked and actor (as get).
+    /// </summary>
+    private JsonNode NpcSpawnTool(JsonObject arguments)
+    {
+        var frames = Math.Clamp(Int(arguments, "frames") ?? 150, 1, 600);
+        var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;
+        var kind = String(arguments, "kind") is { } named ? NpcKindOf(named) : throw new ArgumentException("Give kind: battle, event, mount, minion or ornament.");
+        var id = Int(arguments, "id") is { } row and >= 0 ? (uint)row : throw new ArgumentException("Give id, the NPC's row id (0 or more).");
+        var (made, entry) = OnFramework(() =>
+        {
+            var charas = window.Charas ?? throw new ArgumentException("The posing core hasn't started.");
+            if (session.NpcSheet.Load() == null)
+                throw new ArgumentException("The NPC library isn't read yet; try again.");
+            var npc = session.NpcSheet.Find(kind, id) ?? throw new ArgumentException($"The library has no {NpcKindName(kind)} row {id}.");
+            var (spawned, why) = charas.SpawnNpc(npc);
+            return (spawned ?? throw new ArgumentException(why), npc);
+        });
+        var index = made.Actor.ObjectIndex;
+        if (wait)
+            CharaSpawnWaited(index, frames);
+        return OnFramework(() =>
+        {
+            var last = session.Charas.Last is { } result && result.Actor.ObjectIndex == index ? result : null;
+            var view = session.Spawns.Views.FirstOrDefault(spawn => spawn.Actor == made.Actor);
+            return (JsonNode)new JsonObject
+            {
+                ["index"] = index,
+                ["name"] = session.Names.Get(new ActorId(index, made.Actor.Address)) ?? made.Name,
+                ["gameName"] = made.Name,
+                ["npc"] = new JsonObject
+                {
+                    ["kind"] = NpcKindName(entry.Kind),
+                    ["id"] = entry.Id,
+                    ["name"] = entry.Label,
+                    ["modelId"] = entry.Look.ModelId,
+                },
+                ["spawned"] = view != null ? SpawnNode(view) : null,
+                ["waiting"] = session.Charas.Waiting(index),
+                ["applied"] = last is { Outcome: not null, Problem: null },
+                ["problem"] = last?.Problem,
+                ["outcome"] = last?.Outcome is { } outcome ? LookOutcomeNode(outcome) : null,
+                ["asked"] = NamesNode(CharaApply.Mask(NpcParts.All, NpcApply.File(entry.Look))),
+                ["actor"] = LookGetNode(index),
+            };
+        });
     }
 
     private static string NpcKindName(NpcKind kind) => kind.ToString().ToLowerInvariant();

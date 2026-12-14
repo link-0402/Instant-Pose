@@ -8,7 +8,8 @@ namespace InstantPose.Windows;
 /// The <c>.chara</c> file actions (p7-map row P7.7), shared by the Appearance tab's File section and the Bridge tool: a file read
 /// (<see cref="CharaFiles.Read"/>), applied to a GPose actor or to a new spawn (<see cref="CharaApplies"/>), and a GPose actor's drawn look saved
 /// as one, after Brio's <c>ActorAppearanceCapability</c> import and export and Ktisis's <c>EntityCharaConverter</c> (GPL-3.0). What an import
-/// takes is remembered (Ktisis's <c>ImportCharaModes</c>), all by default, and so is the folder. Framework thread only.
+/// takes is remembered (Ktisis's <c>ImportCharaModes</c>), all by default, and so is the folder. An NPC from the library spawns as its own
+/// actor through the same spawn queue, its look made a file (<see cref="SpawnNpc"/>). Framework thread only.
 /// </summary>
 internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, Configuration config, Action save)
 {
@@ -75,6 +76,33 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
         if (session.Charas.Queue(new LookActor(spawned.Actor.ObjectIndex, spawned.Actor.Address), file, parts) is { } why)
             return (spawned, why);
         return (spawned, null);
+    }
+
+    /// <summary>
+    /// Spawns the NPC as its own actor: a clone of your GPose character at the New actor's position option, without a companion slot and
+    /// without your Glamourer state and Customize+ profile (as a scene load clones), named in the list after the NPC
+    /// (<see cref="NpcCatalog.SpawnName"/>), and given every part of the NPC's look once it has settled, queued as a file
+    /// (<see cref="NpcApply.File"/>) as a spawn from a file is. The spawn, or null with why.
+    /// </summary>
+    public (SpawnView? Spawned, string? Problem) SpawnNpc(NpcEntry npc)
+    {
+        if (!session.GPose.IsGPosing)
+            return (null, ActorSpawns.NotInGPose);
+        var rows = roster.Rows();
+        if (rows.FirstOrDefault(row => row.Kind == ActorKind.Yours) is not { } you)
+            return (null, "Your character isn't loaded yet.");
+        if (roster.Refusal(you, ActorAction.Clone) is { } refused)
+            return (null, refused);
+        // Spawns the tracker hasn't seen yet aren't rows, but may have a list name already.
+        var taken = rows.Select(row => row.Name)
+            .Concat(session.Spawns.Views.Select(view => session.Names.Get(new ActorId(view.Actor.ObjectIndex, view.Actor.Address)) ?? view.Name)).ToList();
+        var (spawned, problem) = session.Spawns.Clone(you.Index, false, roster.CopyPosition, false);
+        if (spawned == null)
+            return (null, problem);
+        var actor = spawned.Actor;
+        if (NpcCatalog.SpawnName(npc.Label, taken) is { } name)
+            session.Names.Set(new ActorId(actor.ObjectIndex, actor.Address), name);
+        return (spawned, session.Charas.Queue(new LookActor(actor.ObjectIndex, actor.Address), NpcApply.File(npc.Look), NpcParts.All));
     }
 
     /// <summary>

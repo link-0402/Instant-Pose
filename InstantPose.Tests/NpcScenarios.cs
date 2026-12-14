@@ -35,6 +35,8 @@ internal static class NpcScenarios
         Scenarios.Run(HumanBattleModel);
         Scenarios.Run(ApplyRefused);
         Scenarios.Run(RevertAfterApply);
+        Scenarios.Run(SpawnFileMatchesApply);
+        Scenarios.Run(SpawnNames);
     }
 
     private const int You = 201;
@@ -461,5 +463,62 @@ internal static class NpcScenarios
         Check(problem == null && outcome!.Redrawing && looks.Overrides.Count == 0, "Revert: a redraw, the override dropped first");
         Finish(looks);
         Check(game.Actors[You].Drawn.Diff(first) == LookFields.None, "Revert: the actor as first read");
+    }
+
+    /// <summary>
+    /// A spawn of an NPC queues its look as a file (the Actors + menu's NPC pickers, npc_spawn): with any parts, the file asks for what the
+    /// NPC apply asks and gives the same look, for a human NPC, a monster, and NPCs without gear or weapons; it carries the model id, never the
+    /// glasses, transparency or a colour, and doesn't share the NPC's arrays.
+    /// </summary>
+    private static void SpawnFileMatchesApply()
+    {
+        var now = AppearanceScenarios.Look() with { Glasses = [3, 4], Alpha = 0.5f, ModelId = 0 };
+        var looks = new (string Name, NpcLook Look)[]
+        {
+            ("a human NPC", Full),
+            ("a battle NPC with a model id", new NpcLook(3, Midlander(face: 7), Gear(700, 2), [new LookWeapon(3001, 1, 1, 0, 0), default])),
+            ("a monster", new NpcLook(900, null, null, null)),
+            ("no gear", Full with { Gear = null }),
+            ("no weapons", Full with { Weapons = null }),
+        };
+        foreach (var (name, look) in looks)
+        {
+            var file = NpcApply.File(look);
+            Check(file.Look.ModelId == look.ModelId && (file.Present & LookFields.ModelId) != 0, $"{name}: the model id");
+            Check((file.Present & (LookFields.Glasses | LookFields.Alpha)) == LookFields.None && file.Held.Count == 0 && file.Nickname == null,
+                $"{name}: no glasses, transparency, colour or nickname");
+            Check(file.Look.Problem == null, $"{name}: a whole look");
+            foreach (var parts in new[] { NpcParts.All, NpcParts.Customize, NpcParts.Equipment, NpcParts.Hair, NpcParts.Face, NpcParts.Body, NpcParts.Gear, NpcParts.Accessories, NpcParts.Weapons })
+            {
+                Check(CharaApply.Mask(parts, file) == NpcApply.Mask(parts, look), $"{name}, {NpcApply.Describe(parts)}: the file asks for what the NPC apply asks");
+                var (fromFile, _) = CharaApply.Target(now, file, parts);
+                var (fromNpc, _) = NpcApply.Target(now, look, parts);
+                Check(fromFile.Diff(fromNpc) == LookFields.None && fromFile.Glasses.SequenceEqual(now.Glasses) && fromFile.Alpha == now.Alpha,
+                    $"{name}, {NpcApply.Describe(parts)}: the same look, glasses and transparency kept");
+            }
+        }
+        var bytes = Midlander();
+        var npc = new NpcLook(0, bytes, Gear(500), [default, default]);
+        var made = NpcApply.File(npc);
+        made.Look.Customize[0] = 99;
+        made.Look.Gear[0] = default;
+        Check(bytes[0] == 1 && npc.Gear![0] == Gear(500)[0], "the file's arrays are its own");
+    }
+
+    private static void SpawnNames()
+    {
+        Check(NpcCatalog.SpawnName("Ifrit", []) == "Ifrit", "a free label as it is");
+        Check(NpcCatalog.SpawnName(" Ifrit ", ["Pose One", "You"]) == "Ifrit", "trimmed; other names don't matter");
+        Check(NpcCatalog.SpawnName("Ifrit", ["ifrit"]) == "Ifrit 2", "taken, case ignored: numbered from 2");
+        Check(NpcCatalog.SpawnName("Ifrit", ["Ifrit", "Ifrit 2", "IFRIT 3"]) == "Ifrit 4", "the first number free");
+        Check(NpcCatalog.SpawnName("Ifrit", ["Ifrit 2"]) == "Ifrit", "a numbered name alone doesn't take the label");
+        Check(NpcCatalog.SpawnName("  ", ["Pose One"]) == null && NpcCatalog.SpawnName("", []) == null, "a blank label: no list name, the spawn keeps its own");
+        var label = new string('a', ActorNames.MaxLength + 5);
+        var first = NpcCatalog.SpawnName(label, [])!;
+        Check(first.Length == ActorNames.MaxLength, "a long label cut to the list's most characters");
+        var second = NpcCatalog.SpawnName(label, [first])!;
+        Check(second.Length == ActorNames.MaxLength && second.EndsWith(" 2", StringComparison.Ordinal), "cut further for its number, the number kept");
+        var unnamed = NpcCatalog.Battle(new BattleNpcRow(77, 5, null, null))!;
+        Check(NpcCatalog.SpawnName(unnamed.Label, []) == "B:0000077", "an unnamed NPC: its row label");
     }
 }

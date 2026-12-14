@@ -2,7 +2,9 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.ImGuiFileDialog;
+using Dalamud.Interface.Textures;
 using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
 using InstantPose.Game;
 using LinkUi;
 
@@ -31,12 +33,22 @@ internal sealed class SceneWindow : ToolWindow
     private const string ConfirmPopup = "scene-confirm";
     private const string FolderDeletePopup = "scene-delete-folder";
     private const string WorldPopup = "scene-world-actors";
+    private const string NpcPopup = "scene-npc-actors";
     private const string SetupsPopup = "scene-light-setups";
     private const string ReferencesPopup = "reference-images";
     private const string SceneMenu = "scene-menu";
     // The list's and the details' least heights, in pixels at 100 %.
     private const float MinList = 80;
     private const float MinDetails = 180;
+
+    // The + menu's NPC entries and the NPC picker's kind switch, in this order: Monster is the battle NPCs, NPC the event NPCs.
+    private static readonly NpcKind[] NpcMenuKinds = [NpcKind.Minion, NpcKind.Battle, NpcKind.Event, NpcKind.Mount, NpcKind.Ornament];
+    private static readonly string[] NpcMenuNames = ["Minion", "Monster", "NPC", "Mount", "Ornament"];
+    private static readonly string[] NpcMenuTips =
+    [
+        "Spawn a minion as its own actor.", "Spawn a monster as its own actor.", "Spawn an NPC as its own actor.", "Spawn a mount as its own actor.",
+        "Spawn an ornament as its own actor.",
+    ];
 
     /// <summary>What the rename popup renames: the hint, the most characters, the rename, and for an actor the button back to the game's name.</summary>
     private sealed record Renaming(string Hint, int MaxLength, Func<string, string?> Apply, Func<string?>? Clear = null, string? ClearTip = null);
@@ -45,6 +57,7 @@ internal sealed class SceneWindow : ToolWindow
     private readonly Configuration config;
     private readonly Action save;
     private readonly ShortcutKeys keys;
+    private readonly ITextureProvider textures;
     private readonly FileDialogManager dialogs = new();
     private readonly EscapeGuard escape;
 
@@ -77,19 +90,25 @@ internal sealed class SceneWindow : ToolWindow
     private (string Question, string Action, Func<string?> Run)? confirming;
     private Guid? folderDeleting;
     private string worldSearch = string.Empty;
+    // The NPC picker's kind (an index into NpcMenuKinds), its search, and the entries found for them.
+    private int npcKind;
+    private string npcSearch = string.Empty;
+    private (string Search, int Kind, int Count)? npcFoundFor;
+    private NpcEntry[] npcFound = [];
     private bool openCatalog;
     // The header's reference images button was clicked: its popup opens in the content's scope.
     private bool openReferences;
     // The splitter moved the list's height during the drag under way: saved when it is let go.
     private bool splitMoved;
 
-    public SceneWindow(PosingWindow posing, Configuration config, Action save, ShortcutKeys keys)
+    public SceneWindow(PosingWindow posing, Configuration config, Action save, ShortcutKeys keys, ITextureProvider textures)
         : base("Instant Pose###instantpose-scene", ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse)
     {
         this.posing = posing;
         this.config = config;
         this.save = save;
         this.keys = keys;
+        this.textures = textures;
         escape = new EscapeGuard(keys, () => posing.EscapeRanThisFrame);
         Size = new Vector2(340, 720);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -277,6 +296,7 @@ internal sealed class SceneWindow : ToolWindow
         DrawConfirm();
         DrawFolderDelete(tree);
         DrawWorldPicker();
+        DrawNpcPicker();
         DrawSetups();
     }
 
@@ -899,14 +919,18 @@ internal sealed class SceneWindow : ToolWindow
             Confirm($"Delete {row.Shown}?", "Delete", () => Still(id, () => roster.Delete(id.ObjectIndex)));
     }
 
-    /// <summary>The Actors group's + menu: New actor, Clone selected, From the world, From a preset, Presets, and the options a new actor takes.</summary>
+    /// <summary>
+    /// The Actors group's + menu: New actor, Clone selected, From the world, a minion, monster, NPC, mount or ornament from the NPC library
+    /// (<see cref="DrawNpcPicker"/>), From a preset, Presets, and the options a new actor takes.
+    /// </summary>
     private void DrawActorAdd()
     {
         if (!ImGui.BeginPopup("add"))
             return;
         posing.CloseOnEscape();
         var you = actorRows.FirstOrDefault(row => row.Kind == ActorKind.Yours);
-        if (UiHelpers.MenuItem("New actor", you == null ? "Your character isn't loaded yet." : roster.Refusal(you, ActorAction.Clone), "Spawn a copy of your character."))
+        var cloneRefused = you == null ? "Your character isn't loaded yet." : roster.Refusal(you, ActorAction.Clone);
+        if (UiHelpers.MenuItem("New actor", cloneRefused, "Spawn a copy of your character."))
             problem = roster.Clone(you!.Index, roster.ReserveCompanion, roster.CopyPosition).Problem;
         var picked = session.Picks.Count;
         if (UiHelpers.MenuItem($"Clone selected ({picked})", picked > 0 ? null : "Ctrl+click or Shift+click rows to select actors first."))
@@ -915,6 +939,14 @@ internal sealed class SceneWindow : ToolWindow
         {
             worldSearch = string.Empty;
             opening = WorldPopup;
+        }
+        for (var kind = 0; kind < NpcMenuKinds.Length; kind++)
+        {
+            if (!UiHelpers.MenuItem($"{NpcMenuNames[kind]}...", cloneRefused, NpcMenuTips[kind]))
+                continue;
+            npcKind = kind;
+            npcSearch = string.Empty;
+            opening = NpcPopup;
         }
         if (ImGui.BeginMenu("From a preset"))
         {
@@ -1236,6 +1268,94 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.EndChild();
         ImGui.EndPopup();
     }
+
+    /// <summary>
+    /// The NPC picker the + menu's Minion, Monster, NPC, Mount and Ornament entries open on their kind, after the old Appearance tab's NPC
+    /// library: a switch to another kind, a search by name, row id or model id, and the library's entries of the kind (<see cref="NpcSheets"/>)
+    /// under a list clipper, with their game icons; a hint while the sheets are read, and a warning when part of them couldn't be. A click spawns
+    /// the NPC as its own actor (<see cref="CharaFileActions.SpawnNpc"/>), as the From the world picker spawns.
+    /// </summary>
+    private void DrawNpcPicker()
+    {
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.SetNextWindowSizeConstraints(new Vector2(320 * scale, 0), new Vector2(420 * scale, 600 * scale));
+        if (!ImGui.BeginPopup(NpcPopup))
+            return;
+        posing.CloseOnEscape();
+        var sheets = session.NpcSheet;
+        if (sheets.Load() is not { } all)
+        {
+            Ui.Hint("Reading the game's NPC lists…");
+            ImGui.EndPopup();
+            return;
+        }
+        if (sheets.Problem is { } broken)
+            Ui.Banner("scene-npc-sheets", Severity.Warning, $"Part of the NPC data couldn't be read: {broken}");
+        Ui.TabStrip("npc-kind", NpcMenuNames, ref npcKind);
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        Ui.SearchBox("##npc-search", ref npcSearch, "Search by name, row id or model id");
+        if (npcFoundFor != (npcSearch, npcKind, all.Count))
+        {
+            npcFoundFor = (npcSearch, npcKind, all.Count);
+            npcFound = [.. NpcCatalog.Search(all, npcSearch, NpcCatalog.Bit(NpcMenuKinds[npcKind]))];
+        }
+        NpcEntry? clicked = null;
+        var size = new Vector2(ImGui.GetTextLineHeight());
+        if (ImGui.BeginChild("##npc-list", new Vector2(320 * scale, 300 * scale)))
+        {
+            if (npcFound.Length == 0)
+                Ui.Hint(npcSearch.Trim().Length == 0 ? "The game lists none of these." : "Nothing matches the search.");
+            var clipper = ImGui.ImGuiListClipper();
+            try
+            {
+                clipper.Begin(npcFound.Length, -1);
+                while (clipper.Step())
+                    for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                        if (NpcRow(npcFound[i], i, size))
+                            clicked = npcFound[i];
+                clipper.End();
+            }
+            finally
+            {
+                clipper.Destroy();
+            }
+        }
+        ImGui.EndChild();
+        if (clicked != null)
+        {
+            problem = posing.Charas?.SpawnNpc(clicked).Problem;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndPopup();
+    }
+
+    /// <summary>One NPC's row: its game icon for a minion, mount or ornament, its label, and its kind, row, model and parts in the tooltip. True when clicked.</summary>
+    private bool NpcRow(NpcEntry entry, int row, Vector2 size)
+    {
+        ImGui.PushID(row);
+        if (entry.Kind is NpcKind.Minion or NpcKind.Mount or NpcKind.Ornament)
+        {
+            if (entry.Icon != 0)
+                ImGui.Image(textures.GetFromGameIcon(new GameIconLookup(entry.Icon)).GetWrapOrEmpty().Handle, size);
+            else
+                ImGui.Dummy(size);
+            ImGui.SameLine();
+        }
+        var clicked = ImGui.Selectable($"{entry.Label}##npc");
+        Ui.Tooltip($"{NpcCatalog.KindName(entry.Kind)} {entry.Id}, model {entry.Look.ModelId}. Has: {NpcHas(entry.Look)}. Click to spawn it.");
+        ImGui.PopID();
+        return clicked;
+    }
+
+    /// <summary>The parts an NPC's look has, for the tooltips.</summary>
+    private static string NpcHas(NpcLook look) => string.Join(", ", new[]
+    {
+        "model",
+        look.Customize != null ? "customize" : null,
+        look.Gear != null ? "gear" : null,
+        look.Weapons != null ? "weapons" : null,
+    }.OfType<string>());
 
     /// <summary>
     /// The Lights + menu's Lighting setup... list: the built-in setups, then yours with Rename and Delete (asked first), each with its

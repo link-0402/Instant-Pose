@@ -49,6 +49,8 @@ internal static class CharaScenarios
         Scenarios.Run(SpawnGone);
         Scenarios.Run(SpawnTimesOut);
         Scenarios.Run(QueueRules);
+        Scenarios.Run(SpawnFromNpc);
+        Scenarios.Run(ModelIdRoundTrip);
     }
 
     private const int You = 201, Spawned = 240;
@@ -810,5 +812,56 @@ internal static class CharaScenarios
         rig.Charas.ActorGone(Spawned);
         Check(rig.Charas.Pending.Count == 1 && !rig.Charas.Waiting(Spawned) && rig.Charas.Waiting(Spawned + 1), "an actor going forgets only its own");
         Check(rig.Charas.Clear() == 1 && rig.Charas.Pending.Count == 0, "an exit forgets the rest");
+    }
+
+    /// <summary>
+    /// An NPC spawned as its own actor (the Actors + menu's NPC pickers, npc_spawn): its look queued as a file of every part
+    /// (<see cref="NpcApply.File"/>) goes on once the spawn has settled, by the forced redraw a file spawn takes. A monster gives its model id
+    /// alone, held in the override table for a later redraw, the spawn's own customize kept; a human NPC its customize, gear and weapons.
+    /// </summary>
+    private static void SpawnFromNpc()
+    {
+        var rig = new Rig();
+        rig.Game.Add(Spawned, SpawnAddress);
+        var before = rig.Game.Actors[Spawned].Drawn;
+        rig.Settled = false;
+        Check(rig.Charas.Queue(new LookActor(Spawned, SpawnAddress), NpcApply.File(new NpcLook(900, null, null, null)), NpcParts.All) == null, "a monster queued for the spawn");
+        rig.Frames(3);
+        Check(rig.Game.Calls.Count == 0, "not settled: no call");
+        rig.Settled = true;
+        rig.Frame();
+        Check(rig.Charas.Last is { Problem: null, Outcome: { Redrawing: true, Changed: LookFields.ModelId } }, "settled: the model id alone, by a redraw");
+        Check(rig.Looks.Overrides.Find(Spawned) is { Fields: LookFields.ModelId } entry && entry.Values.ModelId == 900, "the override replays model 900");
+        rig.Frames();
+        Check(rig.Game.Actors[Spawned].Drawn.ModelId == 900 && rig.Game.Actors[Spawned].Drawn.Customize.SequenceEqual(before.Customize) && rig.Warnings.Count == 0,
+            "drawn as the monster, the spawn's customize kept, nothing to warn of");
+
+        var human = new Rig();
+        human.Game.Add(Spawned, SpawnAddress);
+        var other = Other();
+        human.Charas.Queue(new LookActor(Spawned, SpawnAddress), NpcApply.File(new NpcLook(0, other.Customize, other.Gear, other.Weapons)), NpcParts.All);
+        human.Frames();
+        var drawn = human.Game.Actors[Spawned].Drawn;
+        Check(human.Charas.Last is { Problem: null, Outcome: not null } && drawn.Customize.SequenceEqual(other.Customize) && drawn.Gear.SequenceEqual(other.Gear)
+              && drawn.Weapons.SequenceEqual(other.Weapons), "a human NPC: its customize, gear and weapons");
+        Check(drawn.Glasses.SequenceEqual(before.Glasses) && drawn.Alpha == before.Alpha, "the spawn's glasses and transparency kept");
+    }
+
+    /// <summary>
+    /// A model-id spawn kept in a scene: its drawn look exported (a non-human draws DrawData, the model id with the customize it was cloned
+    /// with) reads back with the model id, which a scene load's apply of every part asks for and puts on a fresh clone.
+    /// </summary>
+    private static void ModelIdRoundTrip()
+    {
+        var drawn = AppearanceScenarios.Look() with { ModelId = 900 };
+        var text = CharaFiles.Write(CharaFiles.From(drawn, new Dictionary<HeldField, Vector4>(), "Ifrit"));
+        var read = CharaFiles.Read(Encoding.UTF8.GetBytes(text), out var problem);
+        Check(problem == null && read is { Nickname: "Ifrit" } && read.Look.ModelId == 900 && (CharaApply.Mask(NpcParts.All, read) & LookFields.ModelId) != 0,
+            "the file keeps model 900, and an apply of every part asks for it");
+        var rig = new Rig();
+        rig.Game.Add(Spawned, SpawnAddress);
+        var (outcome, why) = rig.Charas.Apply(Spawned, read!, NpcParts.All, true);
+        rig.Frames();
+        Check(why == null && outcome is { Redrawing: true } && rig.Game.Actors[Spawned].Drawn.ModelId == 900, "a scene load's apply on a fresh clone draws model 900");
     }
 }

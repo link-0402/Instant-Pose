@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace InstantPose.Game;
 
 /// <summary>The kinds of the NPC library: battle NPCs (BNpcBase), event NPCs (ENpcBase), and Brio's mounts, minions and ornaments.</summary>
@@ -223,6 +225,26 @@ internal static class NpcCatalog
         return entries.Where(entry => (kinds & Bit(entry.Kind)) != 0 &&
                                       (search.Length == 0 || $"{entry.Label} {entry.Id} {entry.Look.ModelId}".Contains(search, StringComparison.InvariantCultureIgnoreCase)));
     }
+
+    /// <summary>
+    /// The list name for a spawn of an NPC: its label, else the label with " 2", " 3" and on, the first that no name in <paramref name="taken"/>
+    /// has (case ignored), cut to <see cref="ActorNames.MaxLength"/> with the number kept; null for a blank label, which leaves the spawn its own
+    /// name. The game object keeps its own name, which Penumbra, Glamourer and Customize+ know it by.
+    /// </summary>
+    public static string? SpawnName(string label, IEnumerable<string> taken)
+    {
+        var name = label.Trim();
+        if (name.Length == 0)
+            return null;
+        var used = taken.Select(other => other.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (var number = 1; ; number++)
+        {
+            var suffix = number == 1 ? string.Empty : $" {number}";
+            var head = name.Length + suffix.Length > ActorNames.MaxLength ? name[..(ActorNames.MaxLength - suffix.Length)].TrimEnd() : name;
+            if (!used.Contains(head + suffix))
+                return head + suffix;
+        }
+    }
 }
 
 /// <summary>
@@ -325,5 +347,31 @@ internal static class NpcApply
             ModelId = look.ModelId,
         };
         return (now.Merge(from, asked), asked);
+    }
+
+    /// <summary>
+    /// The NPC's look as a <c>.chara</c> file, for a spawn's queued apply (<see cref="CharaApplies.Queue"/>): the model id, and the customize
+    /// bytes, gear and weapons where the NPC has them; never the glasses, the transparency or a shader colour. Applied with any parts, it asks
+    /// the setter for what <see cref="Mask"/> asks and gives what <see cref="Target"/> gives.
+    /// </summary>
+    public static CharaFile File(NpcLook look)
+    {
+        var present = LookFields.ModelId;
+        if (look.Customize != null)
+            present |= LookFields.Customize;
+        if (look.Gear != null)
+            present |= LookFields.Gear;
+        if (look.Weapons != null)
+            present |= LookFields.Weapons;
+        var file = new ActorLook
+        {
+            Customize = look.Customize is { } bytes ? (byte[])bytes.Clone() : new byte[ActorLook.CustomizeSize],
+            Gear = look.Gear is { } gear ? (LookGear[])gear.Clone() : new LookGear[ActorLook.GearSlots],
+            Weapons = look.Weapons is { } weapons ? (LookWeapon[])weapons.Clone() : new LookWeapon[ActorLook.WeaponSlots],
+            Glasses = new ushort[ActorLook.GlassesSlots],
+            ModelId = look.ModelId,
+            Alpha = 1,
+        };
+        return new CharaFile(file, present, new Dictionary<HeldField, Vector4>());
     }
 }
