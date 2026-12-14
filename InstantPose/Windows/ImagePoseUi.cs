@@ -64,7 +64,7 @@ internal sealed class ImagePoseConsentWindow : ToolWindow
             return;
         }
         var status = service.Models.Status;
-        if (forPicture && status.State == ModelState.Ready && service.Accepted && !service.Checking)
+        if (forPicture && status.State == ModelState.Ready && service.Accepted && !service.Checking && !service.Deleting)
         {
             closedReady = true;
             IsOpen = false;
