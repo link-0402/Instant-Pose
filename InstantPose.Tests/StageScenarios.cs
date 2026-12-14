@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using InstantPose.Game;
 using InstantPose.Tests.Support;
 
@@ -10,7 +11,14 @@ namespace InstantPose.Tests;
 /// refuses a chara/ model, a path of the wrong kind and a floor group it lacks; showing turns the void on, which passes the stage's instances by
 /// (also children that arrive late or were hidden before they were owned); models are placed and the floor played once loaded; removed on its
 /// checkbox, GPose end, the void's off, a zone change (groups forgotten unwritten) and moved by making it again; a failed scan, scans still
-/// running, no GPose and no target refuse it before anything is made.
+/// running, no GPose and no target refuse it before anything is made. The duty sky (<see cref="StageSky"/>): its file and weather read and
+/// checked; shown with the stage and switched, its weather changed; on every removal the active flag and the plan's sky cleared before its file
+/// is released, and nothing written after; kept on a move; a failed scan, a file that never loads, a weather the file lacks and a throw in the
+/// detour fail the sky alone; written into the state before the plan's sections, so the baseline keeps the duty's values under the overrides.
+/// At scale (step 2): the format's plates, timelines, point lights and optional minute read and checked; the queue drained nearest-first at
+/// <see cref="WorldStage.SpawnsPerTick"/> a tick, only within the radius, and dropped on every removal half-way; plates and the Ground switch;
+/// no minute leaves the time alone; animated states played only when asked and once loaded; at most 16 lights, the nearest, marked so saves
+/// leave them out; a lenient check drops and counts bad pieces; the walk stops once everything has loaded and starts again when it must.
 /// </summary>
 internal static class StageScenarios
 {
@@ -37,6 +45,76 @@ internal static class StageScenarios
         Scenarios.Run(MoveOutsideGPoseRefused);
         Scenarios.Run(GroupsInNoLayoutMap);
         Scenarios.Run(VoidHandedBack);
+        Scenarios.Run(SkyParsed);
+        Scenarios.Run(SkyShownWithStage);
+        Scenarios.Run(SkySwitch);
+        Scenarios.Run(SkyGoesOnEveryRemoval);
+        Scenarios.Run(SkyKeptOnMove);
+        Scenarios.Run(SkyScanFailure);
+        Scenarios.Run(SkyWaitsAndGivesUp);
+        Scenarios.Run(SkyBeforeSections);
+        Scenarios.Run(SkyFaultInDetour);
+        Scenarios.Run(NewFormatParsed);
+        Scenarios.Run(QueueNearestFirstWithBudget);
+        Scenarios.Run(RadiusFilters);
+        Scenarios.Run(RemovedWhileQueued);
+        Scenarios.Run(PlatesAndGround);
+        Scenarios.Run(NoMinuteLeavesTime);
+        Scenarios.Run(TimelinesPlayAfterLoad);
+        Scenarios.Run(LightCapAndShape);
+        Scenarios.Run(StageLightsLeftOutOfSaves);
+        Scenarios.Run(DroppedPieces);
+        Scenarios.Run(WalkStops);
+        Scenarios.Run(WorldReadOncePerTick);
+        Scenarios.Run(PlateSquares);
+        Scenarios.Run(ShowTerritory);
+        Scenarios.Run(VerticalBand);
+        Scenarios.Run(BurstsNeverPlay);
+        Scenarios.Run(SkyLikelyWeather);
+        Scenarios.Run(WorldCapReported);
+    }
+
+    static void SkyLikelyWeather()
+    {
+        // The file has sections for 160 and 2, in that order.
+        Fixture Shown(StageEnv env, bool loadsAtOnce = true)
+        {
+            var f = new Fixture(Synthetic(models: [Model("m", 1f)]) with { Env = env });
+            f.Env.LoadsAtOnce = loadsAtOnce;
+            f.Stage.Show("big");
+            return f;
+        }
+        Assertions.Check(Shown(new StageEnv(U5e1Env, 5, [5, 2, 160])).Sky is { State: StageSkyState.Shown, Weather: 2 }, "sky likely: the zone's most likely weather the file has");
+        Assertions.Check(Shown(new StageEnv(U5e1Env, 5, [5])).Sky is { State: StageSkyState.Shown, Weather: 160 }, "sky likely: none the file has, the file's first");
+        Assertions.Check(Shown(new StageEnv(U5e1Env, 0, [])).Sky is { State: StageSkyState.Shown, Weather: 160 }, "sky likely: no WeatherRate row, the file's first");
+        Assertions.Check(Shown(new StageEnv(U5e1Env, 2)).Sky is { State: StageSkyState.Shown, Weather: 2 }, "sky likely: a curated file's weather as it says");
+        var g = Shown(new StageEnv(U5e1Env, 160, [160]), loadsAtOnce: false);
+        g.Stage.SetSkyWeather(2);
+        g.Env.FinishLoads();
+        g.Frame();
+        Assertions.Check(g.Sky is { State: StageSkyState.Shown, Weather: 2 }, "sky likely: a weather asked for while the file loads wins");
+        var refused = false;
+        try
+        {
+            StageCatalog.Checked(Synthetic() with { Env = new StageEnv(U5e1Env, 0) }, lenient: true);
+        }
+        catch (InvalidDataException)
+        {
+            refused = true;
+        }
+        Assertions.Check(refused, "sky likely: weather 0 without the zone's list is refused");
+    }
+
+    static void WorldCapReported()
+    {
+        var f = new Fixture(Synthetic(models: [Model("m", 1f)]));
+        f.Stage.Show("big");
+        f.Game.WorldCapped = true;
+        f.Frame();
+        f.Frame();
+        Assertions.Check(f.Stage.Problem?.Contains(WorldStage.WorldCapped, StringComparison.Ordinal) == true && f.Stage.Failures == 1, $"world cap: reported once ({f.Stage.Problem})");
+        f.Stage.Hide();
+        Assertions.Check(f.Game.Models.Count == 0, "world cap: its pieces still destroyed on teardown");
     }
 
     private const uint Zone = 979;
@@ -79,7 +157,9 @@ internal static class StageScenarios
         public readonly List<nint> Children = [];
         // Its Layout field still the global layout (a root group made natively is in no layout map, only its children are).
         public bool InGlobalLayout = true;
+        // Its file and timelines loaded; its file alone (null: as Loaded), as a group without timelines would be.
         public bool Loaded;
+        public bool? FileLoaded;
     }
 
     /// <summary>The stage's game: groups with children (in the layout too), models with a load state, VFX; every call in the shared log.</summary>
@@ -120,6 +200,11 @@ internal static class StageScenarios
 
         public bool GroupLoaded(nint group) => Groups[group].Loaded;
 
+        public bool GroupFileLoaded(nint group) => Groups[group].FileLoaded ?? Groups[group].Loaded;
+
+        /// <summary>How many group walks ran (<see cref="AddInstances"/> calls).</summary>
+        public int Walks;
+
         public bool PlayTimeline(nint group, uint slot)
         {
             log.Add($"play {Key(Groups[group].Path)} {slot}");
@@ -130,6 +215,7 @@ internal static class StageScenarios
 
         public void AddInstances(nint group, ISet<nint> into)
         {
+            Walks++;
             foreach (var child in Groups[group].Children)
                 into.Add(child);
         }
@@ -150,7 +236,27 @@ internal static class StageScenarios
             return address;
         }
 
-        public bool ModelAlive(nint model) => Models.ContainsKey(model);
+        /// <summary>How many times the world was read: once at the first model or VFX check after each <see cref="RereadWorld"/>, as the game's.</summary>
+        public int WorldReads;
+        private bool worldRead;
+
+        public void RereadWorld() => worldRead = false;
+
+        /// <summary>As the game's when its read stops at the cap (the alive checks here don't use the world, so nothing else changes).</summary>
+        public bool WorldCapped { get; set; }
+
+        private void ReadWorld()
+        {
+            if (!worldRead)
+                WorldReads++;
+            worldRead = true;
+        }
+
+        public bool ModelAlive(nint model)
+        {
+            ReadWorld();
+            return Models.ContainsKey(model);
+        }
 
         public int ModelLoadState(nint model) => Models[model].LoadState;
 
@@ -174,7 +280,11 @@ internal static class StageScenarios
             return address;
         }
 
-        public bool VfxAlive(nint vfx) => Vfx.ContainsKey(vfx);
+        public bool VfxAlive(nint vfx)
+        {
+            ReadWorld();
+            return Vfx.ContainsKey(vfx);
+        }
 
         public void DestroyVfx(nint vfx)
         {
@@ -242,20 +352,109 @@ internal static class StageScenarios
         }
     }
 
+    /// <summary>
+    /// The duty sky's game: a file that loads at once (or once told), with sections for <see cref="Ids"/> (160 gives sky 345, any other 26);
+    /// loads and releases in the sky's own log, each release with the plan's sky and the active flag as they are then. A section written after
+    /// its file was released is flagged, never written.
+    /// </summary>
+    private sealed class FakeEnv(List<string> log) : IStageEnv
+    {
+        public readonly HashSet<nint> Held = [];
+        public readonly Dictionary<nint, bool> LoadDone = [];
+        public readonly Dictionary<nint, uint> Skies = [];
+        public byte[] Ids = [160, 2];
+        public bool LoadsAtOnce = true;
+        public bool Throw;
+        public bool AppliedAfterRelease;
+        public int Loads, Releases, Prepared;
+        public Func<string>? AtRelease;
+        private nint next = 0x90000;
+
+        public bool Ready { get; set; } = true;
+        public string? Problem { get; set; }
+
+        public void Prepare() => Prepared++;
+
+        public nint Load(string path)
+        {
+            Loads++;
+            log.Add($"env load {path}");
+            var handle = next += 0x10000;
+            Held.Add(handle);
+            LoadDone[handle] = LoadsAtOnce;
+            return handle;
+        }
+
+        public void FinishLoads()
+        {
+            foreach (var handle in Held)
+                LoadDone[handle] = true;
+        }
+
+        public bool Loaded(nint handle) => Held.Contains(handle) && LoadDone[handle];
+
+        public byte[] Weathers(nint handle) => Loaded(handle) ? Ids : [];
+
+        public nint Section(nint handle, byte weather)
+        {
+            if (!Loaded(handle) || System.Array.IndexOf(Ids, weather) is not (>= 0 and var index))
+                return 0;
+            var section = handle + 0x100 + index * 0x3C8;
+            Skies[section] = weather == 160 ? 345u : 26u;
+            return section;
+        }
+
+        public unsafe void Apply(nint section, nint dest)
+        {
+            if (!Held.Any(handle => section > handle && section < handle + 0x10000))
+            {
+                AppliedAfterRelease = true;
+                return;
+            }
+            if (Throw)
+                throw new InvalidOperationException("the section's timeline is gone");
+            var state = (EnvLayout*)dest;
+            state->SkyId = Skies[section];
+            state->Lighting.SunLightColor = new Vector3(0.5f);
+        }
+
+        public void Release(nint handle)
+        {
+            Releases++;
+            log.Add($"env release {AtRelease?.Invoke()}");
+            Held.Remove(handle);
+        }
+    }
+
     private sealed class Fixture
     {
         public readonly List<string> Log = [];
         public readonly List<string> Warnings = [];
+        // The sky's loads and releases and the plan's sky switches, apart from the stage's log.
+        public readonly List<string> SkyLog = [];
         public readonly FakeVoidGame Layout;
         public readonly FakeStageGame Game;
         public readonly FakeLights Lights;
         public readonly FakeTime Time;
+        public readonly FakeEnv Env;
+        public readonly StageSky Sky;
         public readonly WorldVoid Void;
         public readonly WorldStage Stage;
+        // The world plan the hooks would follow, the baseline the state copy detour feeds, and the environment state it writes into.
+        public WorldPlan Plan = WorldPlan.None;
+        public readonly WorldBaseline Baseline = new(new EnvironmentRecordScenarios.FakeGame([]), () => { }, () => true);
+        public readonly nint State = NewState();
         public bool GPosing = true;
         public Vector3? Target = Actor;
 
-        public Fixture()
+        /// <summary>Over the embedded stages, or <paramref name="scenes"/> instead.</summary>
+        public Fixture(params StageScene[] scenes)
+            : this(null, scenes)
+        {
+        }
+
+        /// <summary>With the generated scenes by zone (<see cref="WorldStage.ShowTerritory"/>).</summary>
+        public Fixture(Func<uint, StageBuild>? generated, StageScene[] scenes)
         {
             Layout = new FakeVoidGame(Log);
             Layout.Instances[ZoneHouse] = (1, true);
@@ -263,11 +462,28 @@ internal static class StageScenarios
             Game = new FakeStageGame(Log, Layout);
             Lights = new FakeLights(Log);
             Time = new FakeTime(Log);
+            Env = new FakeEnv(SkyLog);
+            Sky = new StageSky(Env, () => Plan, next =>
+            {
+                SkyLog.Add($"plan sky {next.DutySky}");
+                Plan = next;
+            }, Warnings.Add);
+            Env.AtRelease = () => $"plan {Plan.DutySky} active {Sky.Active}";
             Void = new WorldVoid(Layout, () => GPosing, Warnings.Add);
-            Stage = new WorldStage(Game, StageCatalog.Load(), Void, Lights, Time, () => Layout.Territory, () => GPosing, () => Target, Warnings.Add);
+            Stage = new WorldStage(Game, Sky, scenes.Length == 0 ? StageCatalog.Load() : new StageCatalog(scenes), Void, Lights, Time, () => Layout.Territory,
+                () => GPosing, () => Target, Warnings.Add, generated);
         }
 
         public StageScene Scene => Stage.Catalog.Find("u5e1")!;
+
+        /// <summary>The environment state as the state copy detour leaves it.</summary>
+        public unsafe ref EnvLayout EnvState => ref *(EnvLayout*)State;
+
+        /// <summary>One state copy into <paramref name="dest"/> (default the environment state), as the detour runs it with <paramref name="plan"/> (default the plan now).</summary>
+        public (bool Sky, WorldParts Written) Copy(WorldPlan? plan = null, nint? dest = null) =>
+            EnvSections.Frame(dest ?? State, State, plan ?? Plan, ref EnvState, Baseline, Sky);
+
+        private static unsafe nint NewState() => (nint)NativeMemory.AllocZeroed(0x2F8);
 
         public bool Active(nint address) => Layout.Instances[address].Active;
 
@@ -381,7 +597,9 @@ internal static class StageScenarios
 
     static void VoidPassesStageBy()
     {
+        // The groups still load, so the stage keeps walking them (WalkStops: once all have loaded and nothing new comes, it stops).
         var f = new Fixture();
+        f.Game.GroupsLoaded = false;
         f.Stage.Show("u5e1");
         var children = f.Game.Groups.Values.SelectMany(group => group.Children).ToList();
         Assertions.Check(children.Count == 8 && f.Stage.Owned.Count == 8 && f.Void.ExcludedCount == 8, "void: the groups' children are owned and excluded");
@@ -390,6 +608,7 @@ internal static class StageScenarios
         Assertions.Check(children.All(f.Active), $"void: the stage's instances stay on ({string.Join(", ", f.Log.Where(line => line.StartsWith("void", StringComparison.Ordinal)))})");
 
         // A child arriving as its group loads: owned by the stage's tick before the void's sweep.
+        Assertions.Check(f.Stage.Walking, "void: the groups still load, so they are still walked");
         var late = f.Game.AddChild(f.Game.Groups.Keys.First());
         f.Frame();
         Assertions.Check(f.Active(late) && f.Void.Found(late) == null, "void: a child arriving later isn't hidden");
@@ -565,9 +784,30 @@ internal static class StageScenarios
         f.Stage.Show("u5e1");
         for (var tick = 0; tick < 4; tick++)
             f.Frame(WorldStage.LoadSeconds / 3);
-        Assertions.Check(f.Stage.Problem is { } problem && problem.Contains("didn't load", StringComparison.Ordinal) && !f.Stage.FloorPending && f.Stage.Models[0].Placed,
-            $"a model and floor that never load: given up on with a problem ({f.Stage.Problem})");
+        Assertions.Check(f.Stage.Problem is { } problem && problem.Contains("didn't load", StringComparison.Ordinal) && !f.Stage.FloorPending
+                         && f.Stage.Models[0] is { Placed: false, Late: true }, $"a model and floor that never load: reported with a problem ({f.Stage.Problem})");
         Assertions.Check(f.Stage.On, "still shown with what did load");
+        var failures = f.Stage.Failures;
+        f.Frame(WorldStage.LoadSeconds);
+        Assertions.Check(f.Stage.Failures == failures, "late: each reported once");
+
+        // Loading after its time, the model still gets its placement write; the group's loading walks the groups again.
+        f.Game.SetLoadState(WorldStage.ModelLoaded);
+        f.Log.Clear();
+        f.Frame();
+        Assertions.Check(f.Log.Any(line => line.StartsWith("place model", StringComparison.Ordinal)) && f.Stage.Models[0].Placed, "late: a model loading after its 15 s is placed then");
+        var g = new Fixture(Synthetic(groups: [Group("slow", 1f)]));
+        g.Game.GroupsLoaded = false;
+        g.Stage.Show("big");
+        g.Frame(WorldStage.LoadSeconds);
+        g.Frame(WorldStage.WalkSettleSeconds);
+        g.Frame(WorldStage.WalkSettleSeconds);
+        Assertions.Check(!g.Stage.Walking && g.Stage.Problem?.Contains("The group slow didn't load.", StringComparison.Ordinal) == true,
+            $"late: a group not loaded after 15 s is reported, the walk settles ({g.Stage.Problem})");
+        g.Game.Group("slow").Loaded = true;
+        var walks = g.Game.Walks;
+        g.Frame();
+        Assertions.Check(g.Stage.Walking && g.Game.Walks > walks, "late: its loading later walks the groups again");
     }
 
     static void TargetOrder()
@@ -729,6 +969,10 @@ internal static class StageScenarios
         f.GPosing = false;
         f.Log.Clear();
         Assertions.Check(f.Stage.Move() == WorldStage.NotGPosing && f.Game.Groups.Count == 4 && f.Log.Count == 0, "move outside GPose: refused, nothing touched");
+        // The radius, the ground and the animated states the same: nothing is made or played for a stage on its way out.
+        Assertions.Check(f.Stage.SetRadius(1000f) == WorldStage.NotGPosing && f.Stage.Radius == WorldStage.DefaultRadius
+                         && f.Stage.SetGround(false) == WorldStage.NotGPosing && f.Stage.Ground && f.Stage.PlayTimeline("gmc01", 0) == WorldStage.NotGPosing
+                         && f.Log.Count == 0, "radius, ground and timelines outside GPose: refused, nothing touched");
     }
 
     static void GroupsInNoLayoutMap()
@@ -783,5 +1027,787 @@ internal static class StageScenarios
         i.Stage.Show("u5e1");
         i.Stage.Hide();
         Assertions.Check(i.Void.On, "void: turned on by hand after the void's own off, left on");
+    }
+
+    private const string U5e1Env = "bgcommon/env/global/ex4_genv/genv_uvs_u5/genv_u5_evt/genv_u5e1.envb";
+
+    static void SkyParsed()
+    {
+        var scene = StageCatalog.Load().Find("u5e1");
+        Assertions.Check(scene?.Env is { Path: U5e1Env, Weather: 160 }, "sky data: u5e1's envb and weather 160");
+        const string Head = """{ "version": 1, "id": "x", "name": "X", "territory": 1, "start": [0, 0, 0], "minute": 0 """;
+        void Refused(string env, string what)
+        {
+            try
+            {
+                StageCatalog.Parse(Head + $", \"env\": {env} }}");
+                Assertions.Fail($"sky parse: {what} is refused");
+            }
+            catch (InvalidDataException)
+            {
+                Assertions.Check(true, $"sky parse: {what} is refused");
+            }
+        }
+        Refused("""{ "path": "bgcommon/env/x.sgb", "weather": 1 }""", "a path that isn't an .envb");
+        Refused("""{ "path": "chara/x.envb", "weather": 1 }""", "a path outside bg/ and bgcommon/");
+        Refused("""{ "path": "bg/../chara/x.envb", "weather": 1 }""", "a path that climbs out");
+        Refused("""{ "path": "bg/x.envb", "weather": 0 }""", "weather 0");
+        Refused("""{ "path": "bg/x.envb", "weather": 256 }""", "weather 256");
+        Refused("""{ "path": "bg/x.envb", "weather": 1.5 }""", "a weather that isn't whole");
+        Refused("""{ "path": "bg/x.envb" }""", "no weather");
+        Refused("""{ "weather": 1 }""", "no path");
+        Refused("\"bg/x.envb\"", "an env that isn't an object");
+        var fine = StageCatalog.Parse(Head + """, "env": { "path": "bg/ffxiv/x.envb", "weather": 255 } }""");
+        Assertions.Check(fine.Env is { Path: "bg/ffxiv/x.envb", Weather: 255 }, "sky parse: a bg/ envb with weather 255 is fine");
+        Assertions.Check(StageCatalog.Parse(Head + "}").Env == null, "sky parse: a stage without env has no sky");
+        Assertions.Check((WorldPlan.None with { DutySky = true }) is { NeedsCopy: true, NeedsUpdate: false, NeedsWater: false }, "plan: the duty sky needs the copy only");
+    }
+
+    static void SkyShownWithStage()
+    {
+        var f = new Fixture();
+        Assertions.Check(f.Stage.Show("u5e1") == null && f.Stage.DutySky, "sky: the stage shown, the switch on by default");
+        Assertions.Check(f.Sky is { State: StageSkyState.Shown, Active: true, Weather: 160 } && f.Env.Loads == 1 && f.SkyLog[0] == $"env load {U5e1Env}"
+                         && f.Sky.Weathers.SequenceEqual(new byte[] { 160, 2 }), "sky: the file loaded once, weather 160's section found, the file's weathers read");
+        Assertions.Check(f.Plan.DutySky && f.Plan.NeedsCopy, "sky: the plan holds it, so the state copy hook goes on");
+        Assertions.Check(f.Copy() == (true, WorldParts.None) && f.EnvState.SkyId == 345 && f.Sky.FramesApplied == 1, "sky: a frame writes the duty's sky 345");
+        f.Frame();
+        Assertions.Check(f.Env.Loads == 1 && f.Sky.State == StageSkyState.Shown, "sky: the tick loads nothing more");
+        Assertions.Check(f.Stage.SetSkyWeather(2) == null && f.Sky.Weather == 2 && f.Copy().Sky && f.EnvState.SkyId == 26, "sky weather: another of the file's weathers");
+        Assertions.Check(f.Stage.SetSkyWeather(7) is { } refused && refused.Contains('7') && f.Sky.Weather == 2 && f.Copy().Sky && f.EnvState.SkyId == 26,
+            "sky weather: one the file lacks is refused, the shown one stays");
+        Assertions.Check(f.Env.Loads == 1 && f.Env.Releases == 0, "sky weather: the file is kept");
+    }
+
+    static void SkySwitch()
+    {
+        var f = new Fixture();
+        f.Stage.Show("u5e1");
+        var held = f.Plan;
+        Assertions.Check(f.Stage.SetDutySky(false) == null && !f.Stage.DutySky && f.Stage.On, "sky off: done, the stage stays");
+        Assertions.Check(f.SkyLog.Contains("env release plan False active False") && f.Env.Releases == 1 && !f.Plan.DutySky && f.Sky.State == StageSkyState.Off,
+            $"sky off: the flag and the plan's sky cleared before the release ({string.Join("; ", f.SkyLog)})");
+        Assertions.Check(f.Copy(held) == (false, WorldParts.None) && !f.Env.AppliedAfterRelease && f.Sky.FramesApplied == 0,
+            "sky off: a frame with the plan as it was writes nothing");
+        Assertions.Check(f.Stage.SetDutySky(true) == null && f.Env.Loads == 2 && f.Sky is { State: StageSkyState.Shown, Weather: 160 } && f.Plan.DutySky,
+            "sky on again: loaded again at the default weather");
+
+        // Off before the show: nothing loaded until it is switched on.
+        var g = new Fixture();
+        g.Stage.SetDutySky(false);
+        g.Stage.Show("u5e1");
+        Assertions.Check(g.Env.Loads == 0 && g.Sky.State == StageSkyState.Off && !g.Plan.DutySky, "sky off before the show: nothing loaded");
+        Assertions.Check(g.Stage.SetDutySky(true) == null && g.Env.Loads == 1 && g.Sky.Active, "sky on while shown: loaded now");
+        Assertions.Check(new Fixture().Stage.SetSkyWeather(2) != null, "sky weather: refused with no stage shown");
+    }
+
+    static void SkyGoesOnEveryRemoval()
+    {
+        void Removed(string what, Action<Fixture> remove)
+        {
+            var f = new Fixture();
+            f.Stage.Show("u5e1");
+            var held = f.Plan;
+            remove(f);
+            Assertions.Check(!f.Stage.On && f.Env.Releases == 1 && f.Env.Held.Count == 0 && f.Sky is { State: StageSkyState.Off, Active: false } && !f.Plan.DutySky,
+                $"{what}: the sky's file released once, the plan's sky off");
+            Assertions.Check(f.SkyLog.Count(line => line.StartsWith("env release", StringComparison.Ordinal)) == 1
+                             && f.SkyLog.Contains("env release plan False active False"), $"{what}: the flag and the plan's sky cleared first ({string.Join("; ", f.SkyLog)})");
+            Assertions.Check(f.Copy(held) == (false, WorldParts.None) && !f.Env.AppliedAfterRelease, $"{what}: nothing written after the release");
+        }
+        Removed("checkbox", f => f.Stage.Hide());
+        Removed("void off", f => f.Void.Restore("checkbox"));
+        Removed("GPose end (the tick)", f =>
+        {
+            f.GPosing = false;
+            f.Frame(0.01);
+        });
+        Removed("GPose end (the exit)", f => f.Stage.Exit(WorldExit.GPoseEnded, "GPose ended"));
+        // A zone change and logout: the file's reference is ours, not the layout's, so it is released all the same.
+        Removed("zone change (the tick)", f =>
+        {
+            f.Layout.Territory = 132;
+            f.Frame(0.01);
+        });
+        Removed("zone change (the exit)", f =>
+        {
+            f.Layout.Territory = 132;
+            f.Stage.Exit(WorldExit.ZoneChanged, "zone");
+        });
+        Removed("logout", f => f.Void.Exit(WorldExit.Logout, "logout"));
+        Removed("unload", f => f.Stage.Exit(WorldExit.Unload, "unload"));
+        // Reset all: the baseline lets the hooks go (the plan none) before the void's off removes the stage.
+        Removed("Reset all", f =>
+        {
+            f.Plan = WorldPlan.None;
+            f.Void.Restore("Reset all");
+        });
+    }
+
+    static void SkyKeptOnMove()
+    {
+        var f = new Fixture();
+        f.Stage.Show("u5e1");
+        var section = f.Sky.Section;
+        f.Target = Actor + new Vector3(3f, 0f, 1f);
+        Assertions.Check(f.Stage.Move() == null && f.Env.Loads == 1 && f.Env.Releases == 0 && f.Sky is { State: StageSkyState.Shown, Active: true }
+                         && f.Sky.Section == section && f.Plan.DutySky, "move: the sky kept, not loaded again");
+    }
+
+    static void SkyScanFailure()
+    {
+        var f = new Fixture();
+        f.Env.Ready = false;
+        f.Env.Problem = "A duty sky function wasn't found once: Environment section lookup.";
+        Assertions.Check(f.Stage.Refusal == null && f.Stage.Show("u5e1") == null && f.Stage.On && f.Game.Groups.Count == 4 && f.Lights.Lights.Count == 2,
+            "a failed sky scan: the stage still shows");
+        Assertions.Check(f.Sky.State == StageSkyState.Failed && f.Sky.Problem is { } why && why.Contains(StageSky.Unavailable, StringComparison.Ordinal)
+                         && why.Contains("section lookup", StringComparison.Ordinal) && f.Env.Loads == 0 && !f.Plan.DutySky,
+            $"a failed sky scan: the sky alone fails, with the reason ({f.Sky.Problem})");
+        f.Frame();
+        Assertions.Check(f.Env.Loads == 0 && f.Sky.State == StageSkyState.Failed, "a failed sky scan: no later tick loads it");
+        f.Stage.Hide();
+        Assertions.Check(f.Sky is { State: StageSkyState.Off, Problem: null } && f.Env.Releases == 0, "a failed sky scan: the removal clears it");
+    }
+
+    static void SkyWaitsAndGivesUp()
+    {
+        // The scans still run: the sky waits, then loads on the tick once they are done.
+        var f = new Fixture();
+        f.Env.Ready = false;
+        f.Stage.Prepare();
+        f.Stage.Show("u5e1");
+        Assertions.Check(f.Env.Prepared > 0 && f.Sky.State == StageSkyState.Waiting && f.Env.Loads == 0 && !f.Plan.DutySky, "sky scans running: it waits");
+        f.Env.Ready = true;
+        f.Frame(0.1);
+        Assertions.Check(f.Sky.State == StageSkyState.Shown && f.Env.Loads == 1 && f.Plan.DutySky, "sky scans done: loaded and shown on the tick");
+
+        // A file still loading: shown once loaded, at the weather picked meanwhile.
+        var g = new Fixture();
+        g.Env.LoadsAtOnce = false;
+        g.Stage.Show("u5e1");
+        Assertions.Check(g.Sky.State == StageSkyState.Loading && !g.Sky.Active && !g.Copy().Sky, "sky loading: nothing written yet");
+        Assertions.Check(g.Stage.SetSkyWeather(2) == null, "sky loading: a weather picked meanwhile");
+        g.Frame(WorldStage.LoadSeconds / 3);
+        g.Env.FinishLoads();
+        g.Frame(0.1);
+        Assertions.Check(g.Sky is { State: StageSkyState.Shown, Weather: 2 } && g.Copy().Sky && g.EnvState.SkyId == 26, "sky loading: shown once loaded, at that weather");
+
+        // A file that never loads: given up on, released, the stage stays.
+        var h = new Fixture();
+        h.Env.LoadsAtOnce = false;
+        h.Stage.Show("u5e1");
+        for (var tick = 0; tick < 4; tick++)
+            h.Frame(WorldStage.LoadSeconds / 3);
+        Assertions.Check(h.Sky.State == StageSkyState.Failed && h.Sky.Problem is { } why && why.Contains("didn't load", StringComparison.Ordinal)
+                         && h.Env.Releases == 1 && h.Stage.On, $"sky never loads: given up on and released, the stage stays ({h.Sky.Problem})");
+
+        // A file without the default weather: failed and released.
+        var i = new Fixture();
+        i.Env.Ids = [2];
+        i.Stage.Show("u5e1");
+        Assertions.Check(i.Sky.State == StageSkyState.Failed && i.Sky.Problem!.Contains("160", StringComparison.Ordinal) && i.Env.Releases == 1 && !i.Plan.DutySky,
+            "sky without its weather: failed and released");
+    }
+
+    static void SkyBeforeSections()
+    {
+        var f = new Fixture();
+        f.Stage.Show("u5e1");
+        // The sky section overridden by the user (sky 7), the lighting left to the duty.
+        Assertions.Check(f.Baseline.Touch(WorldParts.Sky), "order: the sky section touched");
+        var values = default(EnvLayout);
+        values.SkyId = 7;
+        f.Plan = f.Plan with { Sections = WorldParts.Sky, Values = values };
+        Assertions.Check(f.Copy() == (true, WorldParts.Sky), "order: the duty sky, then the plan's sky section");
+        Assertions.Check(f.EnvState.SkyId == 7 && f.EnvState.Lighting.SunLightColor == new Vector3(0.5f), "order: the user's sky on top, the duty's sun under it");
+        Assertions.Check(f.Baseline.Sections.SkyId == 345, "order: the baseline keeps the duty's sky, what a release writes back");
+
+        // Another destination, or the plan without the sky: the duty's sky isn't written.
+        f.EnvState.SkyId = 1;
+        Assertions.Check(f.Copy(dest: f.State + 0x1000) == (false, WorldParts.None) && f.EnvState.SkyId == 1, "order: a copy elsewhere is left alone");
+        Assertions.Check(f.Copy(f.Plan with { DutySky = false, Sections = WorldParts.None }) == (false, WorldParts.None) && f.EnvState.SkyId == 1,
+            "order: a plan without the duty sky writes none");
+    }
+
+    static void SkyFaultInDetour()
+    {
+        var f = new Fixture();
+        f.Stage.Show("u5e1");
+        f.Env.Throw = true;
+        var values = default(EnvLayout);
+        values.SkyId = 7;
+        f.Baseline.Touch(WorldParts.Sky);
+        f.Plan = f.Plan with { Sections = WorldParts.Sky, Values = values };
+        Assertions.Check(f.Copy() == (false, WorldParts.Sky) && f.EnvState.SkyId == 7, "a throw: the sky not written, the sections still are");
+        Assertions.Check(!f.Sky.Active && f.Plan.DutySky && f.Env.Releases == 0, "a throw: the sky inactive at once, the hooks left to the tick");
+        f.Env.Throw = false;
+        Assertions.Check(!f.Copy().Sky, "a throw: no later frame writes it");
+        f.Frame(0.01);
+        Assertions.Check(f.Sky.State == StageSkyState.Failed && f.Sky.Problem is { } why && why.Contains("turned off", StringComparison.Ordinal)
+                         && f.Env.Releases == 1 && !f.Plan.DutySky && f.Stage.On, $"a throw: the tick fails the sky alone and releases it ({f.Sky.Problem})");
+    }
+
+    // Synthetic stages around the origin: pieces placed along X (and Z) at the distances the queue and the radius go by.
+    private static StagePiece Model(string key, float x, float z = 0f) =>
+        new(key, $"bg/test/{key}.mdl", new StageTransform(new Vector3(x, 0f, z), Quaternion.Identity, Vector3.One));
+
+    private static StagePiece Group(string key, float x, params StageTimeline[] timelines) =>
+        new(key, $"bg/test/{key}.sgb", new StageTransform(new Vector3(x, 0f, 0f), Quaternion.Identity, Vector3.One), timelines.Length == 0 ? null : timelines);
+
+    private static StagePiece Plate(string key, float x, float z) =>
+        new(key, $"bg/test/bgplate/{key}.mdl", new StageTransform(new Vector3(x, 3f, z), Quaternion.Identity, Vector3.One));
+
+    private static StageScene Synthetic(string id = "big", StagePiece[]? groups = null, StagePiece[]? models = null, StagePiece[]? plates = null,
+        StageLight[]? lights = null, int? minute = null, StageFloor? floor = null) =>
+        new(id, "Synthetic", Zone, Vector3.Zero, minute, groups ?? [], models ?? [], [], plates ?? [], floor, lights ?? []);
+
+    private static List<string> Made(Fixture f, string kind) =>
+        [.. f.Log.Where(line => line.StartsWith($"create {kind} ", StringComparison.Ordinal)).Select(line => line[$"create {kind} ".Length..])];
+
+    private static int Creates(Fixture f) => f.Log.Count(line => line.StartsWith("create", StringComparison.Ordinal));
+
+    static void NewFormatParsed()
+    {
+        const string Head = """{ "version": 1, "id": "x", "name": "X", "territory": 1, "start": [0, 0, 0] """;
+        const string Place = """ "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] """;
+        StageScene Parsed(string body) => StageCatalog.Parse(Head + body + "}");
+        void Refused(string body, string what)
+        {
+            try
+            {
+                Parsed(body);
+                Assertions.Fail($"format: {what} is refused");
+            }
+            catch (InvalidDataException)
+            {
+                Assertions.Check(true, $"format: {what} is refused");
+            }
+        }
+        Assertions.Check(Parsed("").Minute == null && Parsed(""", "minute": 720""").Minute == 720, "format: the minute may be left out");
+        Refused(""", "minute": 1440""", "minute 1440");
+        Refused(""", "minute": null""", "a minute that isn't a number");
+
+        var plates = Parsed($$""", "plates": [{ "path": "bg/ex4/x/bgplate/0001.mdl", "position": [32, -5, 96] }, { "key": "p", "path": "bgcommon/x/0002.mdl", "position": [0, 0, 0] }]""").Plates;
+        Assertions.Check(plates.Length == 2 && plates[0] is { Key: "plate0", Path: "bg/ex4/x/bgplate/0001.mdl" } && plates[1].Key == "p"
+                         && Near(plates[0].Transform.Position, new Vector3(32f, -5f, 96f)) && plates[0].Transform.Rotation == Quaternion.Identity && plates[0].Transform.Scale == Vector3.One,
+            "format: plates are a path and a position, unturned at scale 1, keyed by their place without a key");
+        Refused(""", "plates": [{ "path": "bg/x/0001.tex", "position": [0, 0, 0] }]""", "a plate that isn't an .mdl");
+        Refused(""", "plates": [{ "path": "chara/x/0001.mdl", "position": [0, 0, 0] }]""", "a plate outside bg/");
+        Refused($$""", "models": [{ "key": "plate0", "path": "bg/x.mdl", {{Place}} }], "plates": [{ "path": "bg/p.mdl", "position": [0, 0, 0] }]""", "a plate key used twice");
+
+        var timed = Parsed($$""", "groups": [{ "key": "g", "path": "bg/x.sgb", {{Place}}, "timelines": [{ "slot": 0, "name": "idle" }, { "slot": 15, "name": "open" }] }, { "key": "h", "path": "bg/y.sgb", {{Place}} }]""");
+        Assertions.Check(timed.Groups[0].Timelines is [{ Slot: 0, Name: "idle" }, { Slot: 15, Name: "open" }] && timed.Groups[1].Timelines == null,
+            "format: a group's timelines are its named slots; a group without has none");
+        Refused($$""", "groups": [{ "key": "g", "path": "bg/x.sgb", {{Place}}, "timelines": [{ "slot": 16, "name": "x" }] }]""", "a timeline slot past 15");
+        Refused($$""", "groups": [{ "key": "g", "path": "bg/x.sgb", {{Place}}, "timelines": [{ "slot": 1, "name": "a" }, { "slot": 1, "name": "b" }] }]""", "a timeline slot listed twice");
+        Refused($$""", "groups": [{ "key": "g", "path": "bg/x.sgb", {{Place}}, "timelines": [{ "slot": 1 }] }]""", "a timeline without a name");
+
+        const string LightHead = """ "label": "L", "falloff": "linear", "falloffFactor": 1, "color": [1, 1, 1], "intensity": 1, "range": 10, "position": [0, 5, 0] """;
+        var point = Parsed($$""", "lights": [{ {{LightHead}}, "shape": "point" }]""").Lights[0];
+        Assertions.Check(point.Shape == (uint)LightShapeId.PointLight && point.Rotation == Quaternion.Identity && point.Values(Vector3.Zero) is { LightShape: 2 } values
+                         && values.Problem(LightFields.All) == null, "format: a point light needs no cone or turn, and writes");
+        Refused($$""", "lights": [{ {{LightHead}}, "shape": "flat" }]""", "a light shape other than spot or point");
+        Refused($$""", "lights": [{ {{LightHead}} }]""", "a spot light without its cone");
+        var spot = Parsed($$""", "lights": [{ {{LightHead}}, "spotAngle": 30, "angularFalloff": 5, "rotation": [0, 0, 0, 1] }]""").Lights[0];
+        Assertions.Check(spot.Shape == (uint)LightShapeId.SpotLight && spot.Values(Vector3.Zero).LightShape == 3, "format: a light is a spot by default");
+    }
+
+    static void QueueNearestFirstWithBudget()
+    {
+        // 80 models 1 m apart, listed shuffled: the show makes the 32 nearest the start, each tick 32 more, nearest first.
+        var models = Enumerable.Range(0, 80).Select(i => (i * 37) % 80).Select(d => Model($"m{d:D2}", d + 1f)).ToArray();
+        var f = new Fixture(Synthetic(models: models));
+        Assertions.Check(f.Stage.Show("big") == null, "queue: shown");
+        string[] Nearest(int count) => [.. Enumerable.Range(0, count).Select(d => $"m{d:D2}")];
+        Assertions.Check(Made(f, "model").SequenceEqual(Nearest(WorldStage.SpawnsPerTick)) && f.Stage is { Made: 32, Queued: 48 },
+            $"queue: the show makes the 32 nearest, nearest first ({f.Stage.Made} made, {f.Stage.Queued} queued)");
+        f.Frame(0.01);
+        Assertions.Check(Made(f, "model").SequenceEqual(Nearest(64)) && f.Stage is { Made: 64, Queued: 16 }, "queue: a tick makes 32 more, the next nearest");
+        f.Frame(0.01);
+        Assertions.Check(Made(f, "model").SequenceEqual(Nearest(80)) && f.Stage is { Made: 80, Queued: 0 } && f.Stage.Models.Count == 80, "queue: the last 16 on the next tick");
+        f.Frame(0.01);
+        Assertions.Check(Creates(f) == 80, "queue: nothing more once drained");
+
+        // Kinds mixed: distance first, so a model at 1 m comes before a group at 5 m; at the same distance groups before models.
+        var g = new Fixture(Synthetic(groups: [Group("far", 5f), Group("tie", 1f)], models: [Model("near", 1f)]));
+        g.Stage.Show("big");
+        var order = g.Log.Where(line => line.StartsWith("create", StringComparison.Ordinal)).ToList();
+        Assertions.Check(order.SequenceEqual(["create group tie", "create model near", "create group far"]), $"queue: nearest first across kinds ({string.Join("; ", order)})");
+
+        // The curated u5e1 is small: whole at the show, in the order it always had.
+        var u = new Fixture();
+        u.Stage.Show("u5e1");
+        Assertions.Check(u.Stage is { Queued: 0, Made: 6 } && u.Log.Where(line => line.StartsWith("create", StringComparison.Ordinal)).SequenceEqual(
+            ["create group sgbg_u5e1_a1_lsa02", "create group sgbg_u5e1_a2_lsa03", "create group sgbg_u5e1_a3_sta00", "create group sgbg_u5e1_a0_gmc01",
+             "create model u5e1_a2_flor1", "create vfx b2461ginga_f1"]), "queue: u5e1 is whole at the show, groups, the model, then the VFX");
+    }
+
+    static void RadiusFilters()
+    {
+        var scene = Synthetic(models: [Model("a", 100f), Model("b", 299f), Model("c", 301f), Model("d", 1000f), Model("e", 0f, 250f), Model("f", 212f, 212f)]);
+        var f = new Fixture(scene);
+        f.Stage.Show("big");
+        Assertions.Check(f.Stage.Radius == WorldStage.DefaultRadius && Made(f, "model").Order().SequenceEqual(["a", "b", "e", "f"]),
+            $"radius: by default only the pieces within 300 m (in XZ) of the start ({string.Join(", ", Made(f, "model"))})");
+        f.Log.Clear();
+        Assertions.Check(f.Stage.SetRadius(2000f) == null && f.Stage.Radius == 2000f, "radius: widened");
+        Assertions.Check(f.Log.Count(line => line.StartsWith("destroy model", StringComparison.Ordinal)) == 4 && Made(f, "model").Count == 6 && f.Game.Models.Count == 6,
+            "radius: a change while shown makes the stage again, all six now");
+        Assertions.Check(f.Stage.SetRadius(10f) == null && f.Stage.Radius == WorldStage.MinRadius && f.Game.Models.Count == 0, "radius: held to 50 m, nothing that near");
+        Assertions.Check(f.Stage.SetRadius(5000f) == null && f.Stage.Radius == WorldStage.MaxRadius, "radius: held to 2000 m");
+        Assertions.Check(f.Stage.SetRadius(float.NaN) != null && f.Stage.Radius == WorldStage.MaxRadius, "radius: not a number refused");
+        f.Log.Clear();
+        Assertions.Check(f.Stage.SetRadius(2000f) == null && f.Log.Count == 0, "radius: the same radius makes nothing again");
+
+        // Set before the show: the show uses it.
+        var g = new Fixture(scene);
+        g.Stage.SetRadius(150f);
+        g.Stage.Show("big");
+        Assertions.Check(Made(g, "model").SequenceEqual(["a"]), "radius: set before the show, used by it");
+
+        // u5e1's lights stay through a radius change, moved by nothing and not made again.
+        var u = new Fixture();
+        u.Stage.Show("u5e1");
+        u.Log.Clear();
+        u.Stage.SetRadius(1000f);
+        Assertions.Check(u.Lights.Lights.Count == 2 && !u.Log.Any(line => line.StartsWith("light", StringComparison.Ordinal)) && u.Game.Groups.Count == 4
+                         && u.Stage.FloorPlayed == (0u, true) && u.Sky.State == StageSkyState.Shown && u.Env.Loads == 1, "radius: the lights and the sky kept, the floor played again");
+
+        // A floor whose group the radius leaves out: said so, not waited for.
+        var h = new Fixture(Synthetic(groups: [Group("far", 500f)], floor: new StageFloor("far", 0, 2, [0, 2])));
+        h.Stage.Show("big");
+        Assertions.Check(!h.Stage.FloorPending && h.Stage.Problem is { } why && why.Contains("outside the stage's radius", StringComparison.Ordinal),
+            $"radius: a floor outside it is given up with why ({h.Stage.Problem})");
+    }
+
+    static void RemovedWhileQueued()
+    {
+        // 50 groups and 50 models: the show makes 32 (16 of each, groups first at each distance), 68 wait.
+        var scene = Synthetic(groups: [.. Enumerable.Range(1, 50).Select(d => Group($"g{d:D2}", d))],
+            models: [.. Enumerable.Range(1, 50).Select(d => Model($"m{d:D2}", d))]);
+        void Removed(string what, Action<Fixture> remove, bool groupsForgotten = false)
+        {
+            var f = new Fixture(scene, scene with { Id = "other" });
+            f.Stage.Show("big");
+            Assertions.Check(f.Stage is { Made: 32, Queued: 68 } && f.Game.Groups.Count == 16 && f.Game.Models.Count == 16, $"{what}: half-drained before");
+            remove(f);
+            Assertions.Check(f.Stage.Queued == (f.Stage.On ? 68 : 0) && f.Stage.Made == (f.Stage.On ? 32 : 0) && f.Game.Models.Count == (f.Stage.On ? 16 : 0)
+                             && f.Game.Groups.Count == (groupsForgotten || f.Stage.On ? 16 : 0),
+                $"{what}: what was made destroyed{(groupsForgotten ? " (the groups forgotten)" : string.Empty)}, the queue dropped ({f.Stage.Queued} queued, {f.Game.Models.Count} models, {f.Game.Groups.Count} groups)");
+            var creates = Creates(f);
+            f.Frame(0.01);
+            f.Frame(0.01);
+            Assertions.Check(f.Stage.On ? Creates(f) > creates : Creates(f) == creates, $"{what}: {(f.Stage.On ? "only the new stage's queue drains" : "nothing made after")}");
+        }
+        Removed("checkbox", f => f.Stage.Hide());
+        Removed("void off", f => f.Void.Restore("checkbox"));
+        Removed("GPose end (the tick)", f =>
+        {
+            f.GPosing = false;
+            f.Frame(0.01);
+        });
+        Removed("GPose end (the exit)", f => f.Stage.Exit(WorldExit.GPoseEnded, "GPose ended"));
+        Removed("zone change (the tick)", f =>
+        {
+            f.Layout.Territory = 132;
+            f.Frame(0.01);
+        }, groupsForgotten: true);
+        Removed("zone change (the exit)", f =>
+        {
+            f.Layout.Territory = 132;
+            f.Stage.Exit(WorldExit.ZoneChanged, "zone");
+        }, groupsForgotten: true);
+        Removed("logout", f => f.Void.Exit(WorldExit.Logout, "logout"));
+        Removed("unload", f => f.Stage.Exit(WorldExit.Unload, "unload"));
+        Removed("Reset all", f => f.Void.Restore("Reset all"));
+        // Another stage picked: the first's queue dropped with it, the second's own 32 made.
+        Removed("another stage", f => f.Stage.Show("other"));
+
+        // Move half-way: what was made destroyed, the queue made again from the nearest at the new place.
+        var g = new Fixture(scene);
+        g.Stage.Show("big");
+        g.Frame(0.01);
+        g.Target = Actor + new Vector3(5f, 0f, 0f);
+        g.Log.Clear();
+        Assertions.Check(g.Stage.Move() == null && g.Log.Count(line => line.StartsWith("destroy", StringComparison.Ordinal)) == 64
+                         && g.Stage is { Made: 32, Queued: 68 } && Made(g, "group")[0] == "g01", "move: the 64 made destroyed, queued again nearest first");
+        Assertions.Check(Near(g.Game.Group("g01").Transform.Position, new Vector3(1f, 0f, 0f) + g.Stage.Offset), "move: made at the new place");
+    }
+
+    static void PlatesAndGround()
+    {
+        var scene = Synthetic(models: [Model("m", 1f)], plates: [Plate("p0", 16f, 16f), Plate("p1", 48f, 16f), Plate("p2", 400f, 16f)]);
+        var f = new Fixture(scene);
+        f.Stage.Show("big");
+        Assertions.Check(Made(f, "model").SequenceEqual(["m", "p0", "p1"]) && f.Stage.Plates.Count == 2 && f.Stage.Ground, "plates: spawned like models, within the radius, Ground on by default");
+        var plate = f.Game.Models.Values.Single(model => model.Path.EndsWith("p0.mdl", StringComparison.Ordinal));
+        Assertions.Check(Near(plate.Transform.Position, new Vector3(16f, 3f, 16f) + f.Stage.Offset) && plate.Transform.Rotation == Quaternion.Identity && plate.Transform.Scale == Vector3.One,
+            "plates: at their native place plus the offset, unturned, scale 1 (no lift)");
+        f.Game.SetLoadState(WorldStage.ModelLoaded);
+        f.Frame(0.01);
+        Assertions.Check(f.Log.Contains("place model p0") && f.Stage.Plates.All(spawn => spawn.Placed), "plates: placed once loaded");
+        f.Log.Clear();
+        Assertions.Check(f.Stage.SetGround(false) == null && !f.Stage.Ground && f.Stage.Plates.Count == 0 && f.Game.Models.Count == 1
+                         && f.Log.SequenceEqual(["destroy model p0", "destroy model p1"]), "Ground off: the plates destroyed, the model kept");
+        Assertions.Check(f.Stage.SetGround(true) == null && f.Stage.Queued == 2, "Ground on: the plates queued again");
+        f.Frame(0.01);
+        Assertions.Check(f.Stage.Plates.Count == 2 && f.Game.Models.Count == 3, "Ground on: made on the tick");
+        f.Target = Actor + Vector3.UnitX;
+        f.Stage.Move();
+        Assertions.Check(f.Stage.Plates.Count == 2 && Near(f.Game.Models.Values.Single(model => model.Path.EndsWith("p0.mdl", StringComparison.Ordinal)).Transform.Position,
+            new Vector3(16f, 3f, 16f) + f.Stage.Offset), "move: the plates made again at the new place");
+        f.Stage.Hide();
+        Assertions.Check(f.Game.Models.Count == 0, "hide: the plates destroyed too");
+
+        // Ground off while plates still wait: the queued ones dropped, the made ones destroyed.
+        var many = Synthetic(plates: [.. Enumerable.Range(0, 40).Select(i => Plate($"q{i:D2}", i, 0f))]);
+        var g = new Fixture(many);
+        g.Stage.Show("big");
+        Assertions.Check(g.Stage is { Queued: 8 } && g.Stage.Plates.Count == 32, "Ground: 32 plates made, 8 queued");
+        g.Stage.SetGround(false);
+        g.Frame(0.01);
+        Assertions.Check(g.Stage.Queued == 0 && g.Stage.Plates.Count == 0 && g.Game.Models.Count == 0 && Creates(g) == 32, "Ground off half-way: nothing left, nothing more made");
+
+        // Off before the show: no plates; a stage without plates has no Ground to switch on.
+        var h = new Fixture(scene);
+        h.Stage.SetGround(false);
+        h.Stage.Show("big");
+        Assertions.Check(Made(h, "model").SequenceEqual(["m"]), "Ground off before the show: no plates");
+        var u = new Fixture();
+        u.Stage.Show("u5e1");
+        Assertions.Check(u.Stage.SetGround(true) != null && u.Stage.SetGround(false) == null && u.Stage.Plates.Count == 0, "Ground: u5e1 has none to switch on");
+    }
+
+    static void NoMinuteLeavesTime()
+    {
+        // Unlocked before: the show locks nothing, the hide releases nothing.
+        var f = new Fixture(Synthetic(models: [Model("m", 1f)]));
+        f.Stage.Show("big");
+        f.Stage.Hide();
+        Assertions.Check(!f.Log.Any(line => line.StartsWith("time", StringComparison.Ordinal)) && f.Time.Held == null, "no minute: the time untouched, nothing put back");
+
+        // Locked before: left at that time through the show and the hide.
+        var g = new Fixture(Synthetic(models: [Model("m", 1f)]));
+        g.Time.Held = 777;
+        g.Stage.Show("big");
+        g.Void.Restore("checkbox");
+        Assertions.Check(g.Time.Held == 777 && !g.Log.Any(line => line.StartsWith("time", StringComparison.Ordinal)), "no minute: a lock held before stays as it was");
+
+        // With a minute (u5e1's 0) it is still set and put back.
+        var u = new Fixture();
+        u.Stage.Show("u5e1");
+        u.Stage.Hide();
+        Assertions.Check(u.Log.Contains("time minute 0") && u.Log.Contains("time release"), "minute: still set and put back");
+    }
+
+    static void TimelinesPlayAfterLoad()
+    {
+        var scene = Synthetic(groups: [Group("g", 1f, new StageTimeline(0, "idle"), new StageTimeline(3, "open")), Group("h", 2f)]);
+        var f = new Fixture(scene);
+        Assertions.Check(f.Stage.PlayTimeline("g", 3) == WorldStage.NotShown, "timeline: refused with no stage shown");
+        f.Game.GroupsLoaded = false;
+        f.Stage.Show("big");
+        f.Frame(0.1);
+        Assertions.Check(!f.Log.Any(line => line.StartsWith("play", StringComparison.Ordinal)), "timeline: nothing plays by itself");
+        Assertions.Check(f.Stage.PlayTimeline("G", 3) == null && f.Stage.PendingPlays.SequenceEqual([("g", 3u)]) && !f.Log.Any(line => line.StartsWith("play", StringComparison.Ordinal)),
+            "timeline: asked for before its group has loaded, it waits");
+        f.Frame(0.1);
+        Assertions.Check(!f.Log.Contains("play g 3"), "timeline: still waits while loading");
+        f.Game.Group("g").Loaded = true;
+        f.Frame(0.1);
+        Assertions.Check(f.Log.Count(line => line == "play g 3") == 1 && f.Stage.LastPlayed["g"] == (3u, true) && f.Stage.Playing.Contains(("g", 3u)) && !f.Stage.PendingPlays.Any(),
+            "timeline: played once loaded, the last played kept");
+        f.Frame(0.1);
+        Assertions.Check(f.Log.Count(line => line == "play g 3") == 1, "timeline: played once");
+        Assertions.Check(f.Stage.PlayTimeline("g", 5) != null && f.Stage.PlayTimeline("h", 0) != null && f.Stage.PlayTimeline("nope", 0) != null,
+            "timeline: a slot the group doesn't list, a group without timelines and an unknown group are refused");
+        Assertions.Check(f.Stage.StopTimeline("g", 3) == null && f.Log.Contains("stop g 3") && f.Stage.Playing.Count == 0, "timeline: stopped");
+        Assertions.Check(f.Stage.PlayTimeline("g", 0) == null && f.Log.Contains("play g 0"), "timeline: a loaded group plays at once");
+
+        // A move plays it again once the new group has loaded; the removal stops it before the group goes.
+        f.Target = Actor + Vector3.UnitZ;
+        f.Log.Clear();
+        f.Stage.Move();
+        Assertions.Check(f.Log.IndexOf("stop g 0") is >= 0 and var stopped && stopped < f.Log.IndexOf("destroy group g") && f.Stage.PendingPlays.SequenceEqual([("g", 0u)]),
+            "move: stopped before the group goes, waiting to play again");
+        f.Game.Group("g").Loaded = true;
+        f.Frame(0.1);
+        Assertions.Check(f.Log.Contains("play g 0") && f.Stage.Playing.Contains(("g", 0u)), "move: played again once the new group has loaded");
+        f.Log.Clear();
+        f.Stage.Hide();
+        Assertions.Check(f.Log.IndexOf("stop g 0") is >= 0 and var halted && halted < f.Log.IndexOf("destroy group g"), "hide: stopped before the group is destroyed");
+
+        // A group that never loads: given up LoadSeconds after it was made, with why.
+        var g = new Fixture(scene);
+        g.Game.GroupsLoaded = false;
+        g.Stage.Show("big");
+        g.Stage.PlayTimeline("g", 0);
+        for (var tick = 0; tick < 4; tick++)
+            g.Frame(WorldStage.LoadSeconds / 3);
+        Assertions.Check(!g.Stage.PendingPlays.Any() && g.Stage.Problem is { } why && why.Contains("didn't load", StringComparison.Ordinal), $"timeline: a group that never loads given up ({g.Stage.Problem})");
+
+        // A group still queued: waited for without a timer, played once made and loaded.
+        var queued = Synthetic(groups: [Group("late", 95f, new StageTimeline(1, "on"))], models: [.. Enumerable.Range(1, 90).Select(d => Model($"m{d:D2}", d))]);
+        var h = new Fixture(queued);
+        h.Game.GroupsLoaded = false;
+        h.Stage.Show("big");
+        Assertions.Check(h.Stage.PlayTimeline("late", 1) == null && h.Stage.Groups.Count == 0, "timeline: its group still queued");
+        h.Frame(WorldStage.LoadSeconds);
+        h.Frame(WorldStage.LoadSeconds);
+        Assertions.Check(h.Stage.Groups.Count == 1 && h.Stage.PendingPlays.SequenceEqual([("late", 1u)])
+                         && h.Stage.Problem?.Contains("late", StringComparison.Ordinal) != true, "timeline: the queue's wait doesn't count against it");
+        h.Game.Group("late").Loaded = true;
+        h.Frame(0.1);
+        Assertions.Check(h.Log.Contains("play late 1"), "timeline: played once its group was made and loaded");
+    }
+
+    static void LightCapAndShape()
+    {
+        // 20 lights 10 m apart, listed shuffled, every other a point light: the 16 nearest the start are made.
+        var lights = Enumerable.Range(0, 20).Select(i => (i * 7) % 20).Select(d => new StageLight($"L{d:D2}", 0, 1f, Vector3.One, 1f, 45f, 0.5f, false, 10f,
+            new Vector3(d * 10f, 50f, 0f), Quaternion.Identity, d % 2 == 0 ? (uint)LightShapeId.PointLight : (uint)LightShapeId.SpotLight)).ToArray();
+        var f = new Fixture(Synthetic(lights: lights));
+        f.Stage.Show("big");
+        var labels = f.Lights.Lights.Values.Select(light => light.Label).Order().ToList();
+        Assertions.Check(labels.Count == WorldStage.MaxLights && labels.SequenceEqual(Enumerable.Range(0, 16).Select(d => $"L{d:D2}")), $"lights: the 16 nearest the start ({string.Join(", ", labels)})");
+        Assertions.Check(f.Lights.Lights.Values.Single(light => light.Label == "L00").Values.LightShape == (uint)LightShapeId.PointLight
+                         && f.Lights.Lights.Values.Single(light => light.Label == "L01").Values.LightShape == (uint)LightShapeId.SpotLight, "lights: point and spot made as such");
+        Assertions.Check(f.Stage.SetDutyLights(false) == null && f.Stage.SetDutyLights(true) == null && f.Lights.Lights.Count == 16, "lights: switched on again, still 16");
+    }
+
+    static void StageLightsLeftOutOfSaves()
+    {
+        // The real light list: a stage's light is marked, so the scene save, autosave, lighting setups and light presets leave it out (Unsaved).
+        var list = new LightList(new LightScenarios.FakeGame());
+        var (id, problem) = new StageLightList(list).Add(LightDefaults.For((uint)LightShapeId.SpotLight)!.Value, "Stage overhead light");
+        Assertions.Check(problem == null && id is { } made && list.Find(made) is { Stage: true, Studio: false, Unsaved: true, Label: "Stage overhead light" },
+            "saves: a stage light is the stage's, left out");
+        var (mine, _) = list.Load(LightDefaults.For((uint)LightShapeId.PointLight)!.Value, true, "Mine");
+        var (studio, _) = list.Load(LightDefaults.For((uint)LightShapeId.SpotLight)!.Value, true, "Softbox", studio: true);
+        Assertions.Check(mine is { Unsaved: false, Stage: false } && studio is { Unsaved: true, Stage: false }, "saves: the user's light is saved, a studio set's isn't, as before");
+        Assertions.Check(list.Views.Where(view => !view.Unsaved).Select(view => view.Label).SequenceEqual(["Mine"]), "saves: the scene's capture filter keeps only the user's");
+
+        // A lighting setup saved from a folder holding the stage's light and the user's: only the user's is saved.
+        var tree = new SceneTree();
+        var setups = new LightSetupGroups(list, tree);
+        var folder = tree.Create("Lamps", SceneGroup.Lights).Folder!.Value;
+        setups.SetCentre(folder, Vector3.Zero, 0, null);
+        tree.Move(SceneNode.Of(SceneItem.Light(id!.Value)), folder);
+        Assertions.Check(setups.Capture(folder, "x", "").Problem == LightSetupGroups.NoLights, "saves: a lighting setup of the stage's light alone has no lights");
+        tree.Move(SceneNode.Of(SceneItem.Light(mine!.Id)), folder);
+        Assertions.Check(setups.Capture(folder, "x", "").Setup is { Lights: [{ Name: "Mine" }] }, "saves: with the user's light too, only that one is saved");
+    }
+
+    static void DroppedPieces()
+    {
+        const string Place = """ "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] """;
+        var json = $$"""
+            { "version": 1, "id": "gen", "name": "Generated", "territory": 1, "start": [0, 0, 0],
+              "groups": [{ "key": "g", "path": "bg/x.sgb", {{Place}} }, { "key": "bad", "path": "chara/x.sgb", {{Place}} }],
+              "models": [{ "key": "m", "path": "bg/x.mdl", {{Place}} }, { "key": "m2", "path": "bg/x.sgb", {{Place}} }],
+              "vfx": [{ "key": "v", "path": "vfx/x.avfx", {{Place}}, "fade": [0, 0, 1, 2] }],
+              "plates": [{ "path": "bg/p/0000.mdl", "position": [0, 0, 0] }, { "path": "bg/p/0001.tex", "position": [0, 0, 0] }],
+              "floor": { "group": "bad", "on": 0, "off": 2, "allowed": [0, 2] } }
+            """;
+        try
+        {
+            StageCatalog.Parse(json);
+            Assertions.Fail("dropped: a curated file with a bad path is refused whole");
+        }
+        catch (InvalidDataException)
+        {
+            Assertions.Check(true, "dropped: a curated file with a bad path is refused whole");
+        }
+        var scene = StageCatalog.Parse(json, lenient: true);
+        Assertions.Check(scene.Dropped == 4 && scene.Groups.Select(piece => piece.Key).SequenceEqual(["g"]) && scene.Models.Select(piece => piece.Key).SequenceEqual(["m"])
+                         && scene.Vfx.Length == 0 && scene.Plates.Select(piece => piece.Key).SequenceEqual(["plate0"]) && scene.Floor == null,
+            $"dropped: a generated scene keeps the good pieces and counts the four bad ({scene.Dropped}), its floor going with its group");
+
+        // The builder's entry point on a scene made in memory: the same check, the count added.
+        var built = new StageScene("b", "Built", 1, Vector3.Zero, null, [Group("ok", 1f), new StagePiece("up", "bg/../chara/x.sgb", default)],
+            [Model("chara", 1f) with { Path = "chara/monster/m0001.mdl" }], [], [], null, [], Dropped: 1);
+        var kept = StageCatalog.Checked(built, lenient: true);
+        Assertions.Check(kept.Dropped == 3 && kept.Groups.Length == 1 && kept.Models.Length == 0, "dropped: the builder's scene checked the same way, the count added to");
+        void Refused(StageScene bad, string what)
+        {
+            try
+            {
+                StageCatalog.Checked(bad, lenient: true);
+                Assertions.Fail($"dropped: {what} still refused when lenient");
+            }
+            catch (InvalidDataException)
+            {
+                Assertions.Check(true, $"dropped: {what} still refused when lenient");
+            }
+        }
+        Refused(built with { Groups = [Group("ok", 1f), Group("ok", 2f)] }, "a key used twice");
+        Refused(built with { Groups = [Group("ok", 1f, new StageTimeline(20, "x"))] }, "a timeline slot past 15");
+        Refused(built with { Floor = new StageFloor("missing", 0, 2, [0, 2]) }, "a floor group it never had");
+        Refused(built with { Lights = [new StageLight("flat", 0, 1f, Vector3.One, 1f, 45f, 0.5f, false, 10f, Vector3.Zero, Quaternion.Identity, (uint)LightShapeId.FlatLight)] },
+            "a light that is neither a spot nor a point light");
+        Refused(built with { Env = new StageEnv("chara/x.envb", 1) }, "a sky file outside bg/");
+        var odd = StageCatalog.Checked(built with { Models = [Model("nan", float.NaN), Model("still", 0f) with { Transform = default }, Model("fine", 1f)] }, lenient: true);
+        Assertions.Check(odd.Models.Select(piece => piece.Key).SequenceEqual(["fine"]) && odd.Dropped == 4,
+            "dropped: a piece whose transform isn't finite or whose rotation is zero is dropped too");
+
+        // Shown like any other, the count kept for stage_get.
+        var f = new Fixture(scene);
+        Assertions.Check(f.Stage.Show("gen") == null && f.Stage.Scene!.Dropped == 4 && f.Game.Groups.Count == 1, "dropped: the generated scene shows, its drops reported");
+    }
+
+    static void WalkStops()
+    {
+        var f = new Fixture();
+        f.Game.GroupsLoaded = false;
+        f.Stage.Show("u5e1");
+        var walks = f.Game.Walks;
+        f.Frame();
+        f.Frame();
+        Assertions.Check(f.Stage.Walking && f.Game.Walks > walks, "walk: while the groups load, they are walked each tick");
+        foreach (var group in f.Game.Groups.Values)
+            group.Loaded = true;
+        var frames = 0;
+        while (f.Stage.Walking && frames++ < 20)
+            f.Frame();
+        Assertions.Check(!f.Stage.Walking && frames <= 5, $"walk: stops once every group has loaded and nothing new came for a while ({frames} frames)");
+        walks = f.Game.Walks;
+        f.Frame();
+        f.Frame();
+        Assertions.Check(f.Game.Walks == walks, "walk: no more walks once stopped");
+        Assertions.Check(f.Stage.Owned.Count == 8 && f.Void.ExcludedCount == 8 && f.Game.Groups.Values.SelectMany(group => group.Children).All(f.Active),
+            "walk: the instances walked stay owned, the void still passes them by");
+
+        // A timeline played walks again (it may bring instances); then it stops again.
+        f.Stage.SetIceFloor(false);
+        Assertions.Check(f.Stage.Walking, "walk: a timeline played starts it again");
+        frames = 0;
+        while (f.Stage.Walking && frames++ < 20)
+            f.Frame();
+        Assertions.Check(!f.Stage.Walking, "walk: and it stops again");
+
+        // A move walks the new groups.
+        f.Target = Actor + Vector3.UnitX;
+        f.Stage.Move();
+        Assertions.Check(f.Stage.Walking && f.Stage.Owned.Count == 8, "walk: a move walks the new groups");
+
+        // A group without timelines counts as loaded once its file has; one that never loads stops counting after LoadSeconds.
+        var g = new Fixture(Synthetic(groups: [Group("plain", 1f)]));
+        g.Game.GroupsLoaded = false;
+        g.Stage.Show("big");
+        g.Game.Group("plain").FileLoaded = true;
+        frames = 0;
+        while (g.Stage.Walking && frames++ < 20)
+            g.Frame();
+        Assertions.Check(!g.Stage.Walking, "walk: a group without timelines settles once its file has loaded");
+        var h = new Fixture(Synthetic(groups: [Group("never", 1f)]));
+        h.Game.GroupsLoaded = false;
+        h.Stage.Show("big");
+        h.Frame(WorldStage.LoadSeconds / 2);
+        Assertions.Check(h.Stage.Walking, "walk: a group still loading keeps it going");
+        h.Frame(WorldStage.LoadSeconds / 2);
+        h.Frame(WorldStage.WalkSettleSeconds);
+        Assertions.Check(!h.Stage.Walking, "walk: a group that never loads stops counting after LoadSeconds");
+    }
+
+    static void WorldReadOncePerTick()
+    {
+        // 100 models still loading and 40 VFX: each tick checks every unplaced model against one read of the world, and so does a teardown.
+        var vfx = Enumerable.Range(0, 40).Select(i => new StageVfx($"v{i:D2}", $"bg/test/v{i:D2}.avfx", new StageTransform(new Vector3(i % 10, 0f, 0f), Quaternion.Identity, Vector3.One), [])).ToArray();
+        var scene = Synthetic(models: [.. Enumerable.Range(0, 100).Select(i => Model($"m{i:D3}", i % 10))]) with { Vfx = vfx };
+        var f = new Fixture(scene);
+        f.Stage.Show("big");
+        for (var tick = 0; tick < 5; tick++)
+            f.Frame(0.01);
+        Assertions.Check(f.Stage is { Queued: 0, Models.Count: 100, Vfx.Count: 40 } && f.Stage.Models.All(spawn => !spawn.Placed), "world: every piece made, the models still loading");
+        var reads = f.Game.WorldReads;
+        f.Frame(0.01);
+        Assertions.Check(f.Game.WorldReads == reads + 1, $"world: one read a tick for 100 unplaced models ({f.Game.WorldReads - reads})");
+        reads = f.Game.WorldReads;
+        f.Target = Actor + Vector3.UnitX;
+        f.Stage.Move();
+        Assertions.Check(f.Game.WorldReads == reads + 1, $"world: one read for a move's teardown ({f.Game.WorldReads - reads})");
+        for (var tick = 0; tick < 5; tick++)
+            f.Frame(0.01);
+        reads = f.Game.WorldReads;
+        f.Stage.Hide();
+        Assertions.Check(f.Game.WorldReads == reads + 1 && f.Game.Models.Count == 0 && f.Game.Vfx.Count == 0, $"world: one read for the whole teardown of 140 pieces ({f.Game.WorldReads - reads})");
+    }
+
+    static void PlateSquares()
+    {
+        // Start at the origin, plates 128 m wide: one centred 340 m away reaches to 276 m, inside the 300 m radius; one at 400 m (336 m) doesn't.
+        var scene = Synthetic(models: [Model("m", 5f)], plates: [Plate("near", 340f, 0f), Plate("far", 400f, 0f), Plate("under", 60f, 60f)]) with { PlateSize = 128f };
+        Assertions.Check(Math.Abs(WorldStage.PlateDistance(scene, new Vector3(340f, 3f, 0f)) - 276f) < 1e-3f && WorldStage.PlateDistance(scene, new Vector3(60f, 3f, 60f)) == 0f,
+            "plates: the distance to the nearest point of the square, 0 for the plate under the start");
+        var f = new Fixture(scene);
+        f.Stage.Show("big");
+        Assertions.Check(Made(f, "model").SequenceEqual(["under", "m", "near"]), $"plates: within the radius by their square, the one under the start first ({string.Join(", ", Made(f, "model"))})");
+
+        // Without a width the plate's position alone counts, as before.
+        var g = new Fixture(scene with { PlateSize = 0f });
+        g.Stage.Show("big");
+        Assertions.Check(Made(g, "model").SequenceEqual(["m", "under"]), $"plates: no width, by their position ({string.Join(", ", Made(g, "model"))})");
+        Assertions.Check(StageCatalog.Parse("""{ "version": 1, "id": "p", "name": "P", "territory": 1, "start": [0, 0, 0], "plateSize": 128 }""").PlateSize == 128f,
+            "plates: a file's plateSize is read");
+    }
+
+    static void ShowTerritory()
+    {
+        var made = Synthetic("tt997", models: [Model("m", 1f)]) with { Territory = 997, Name = "The Final Day" };
+        StageBuild state = default;
+        var asked = new List<uint>();
+        StageBuild Generate(uint zone)
+        {
+            asked.Add(zone);
+            return zone == 997 ? state : new StageBuild(null, "There is no zone.");
+        }
+        var f = new Fixture(Generate, []);
+        Assertions.Check(f.Stage.ShowTerritory(1013) == null && f.Stage.Scene?.Id == "u5e1" && asked.Count == 0, "territory: the curated file for the zone wins, nothing generated");
+        f.Stage.Hide();
+        f.GPosing = false;
+        Assertions.Check(f.Stage.ShowTerritory(997) == WorldStage.NotGPosing && asked.SequenceEqual([997u]), "territory: refused outside GPose, the read asked for all the same");
+        f.GPosing = true;
+        Assertions.Check(f.Stage.ShowTerritory(997) == WorldStage.Scanning && !f.Stage.On, "territory: still getting ready while the layout is read");
+        state = new StageBuild(null, "The duty's layout couldn't be read: no level file.");
+        Assertions.Check(f.Stage.ShowTerritory(997) == state.Problem && !f.Stage.On, "territory: a failed read says why");
+        state = new StageBuild(made, null);
+        f.Log.Clear();
+        Assertions.Check(f.Stage.ShowTerritory(997) == null && f.Stage is { Scene.Id: "tt997", Selected: "tt997" } && Made(f, "model").SequenceEqual(["m"]),
+            "territory: the generated scene is shown once ready");
+        Assertions.Check(f.Stage.Show("tt997") == null && f.Stage.Show("TT997") == null && Creates(f) == 1, "territory: its id shows the same scene, not again");
+        f.Stage.Hide();
+        Assertions.Check(f.Stage.Show(f.Stage.Selected) == null && f.Stage.Scene?.Id == "tt997", "territory: the picker's id shows it again");
+        Assertions.Check(f.Stage.ShowTerritory(5) == "There is no zone." && f.Stage.Scene?.Id == "tt997", "territory: another zone that fails leaves the stage shown");
+        Assertions.Check(new Fixture().Stage.ShowTerritory(997) != null, "territory: without a generator, refused");
+    }
+
+    static void VerticalBand()
+    {
+        // A cutscene set 500 m under the start (The Final Day's) with 16 lights of its own, nearer in XZ than the arena's one light 40 m up.
+        static StagePiece At(StagePiece piece, float y) => piece with { Transform = piece.Transform with { Position = piece.Transform.Position with { Y = y } } };
+        var below = Enumerable.Range(0, 16).Select(i => new StageLight($"cut{i:D2}", 0, 1f, Vector3.One, 1f, 45f, 0.5f, false, 10f, new Vector3(i, -500f, 0f), Quaternion.Identity)).ToArray();
+        // u5e1's overhead spot hangs 191 m up: lights have the wider band, 300 m.
+        var arena = new StageLight("arena", 0, 1f, Vector3.One, 1f, 45f, 0.5f, false, 10f, new Vector3(30f, 191f, 0f), Quaternion.Identity);
+        var deep = new StageLight("deep", 0, 1f, Vector3.One, 1f, 45f, 0.5f, false, 10f, new Vector3(0f, -301f, 0f), Quaternion.Identity);
+        var vfx = new StageVfx("deep", "bg/test/deep.avfx", new StageTransform(new Vector3(1f, -151f, 0f), Quaternion.Identity, Vector3.One), []);
+        var scene = Synthetic(groups: [At(Group("sunk", 1f), -500f)], models: [Model("floor", 2f), At(Model("edge", 3f), 150f), At(Model("cut", 1f), -500f)],
+            plates: [Plate("under", 0f, 0f)], lights: [.. below, deep, arena]) with { Vfx = [vfx], PlateSize = 128f };
+        var f = new Fixture(scene);
+        f.Stage.Show("big");
+        Assertions.Check(Made(f, "model").SequenceEqual(["under", "floor", "edge"]) && Made(f, "group").Count == 0 && Made(f, "vfx").Count == 0,
+            $"band: only pieces within 150 m of the start in Y, the plates aside ({string.Join(", ", Made(f, "model"))})");
+        Assertions.Check(f.Lights.Lights.Values.Select(light => light.Label).SequenceEqual(["arena"]), "band: the lights within 300 m, capped after it, so the arena's comes");
+    }
+
+    static void BurstsNeverPlay()
+    {
+        var f = new Fixture(Synthetic(groups: [Group("g", 1f, new StageTimeline(0, "floor_on"), new StageTimeline(1, "floor_on_a"), new StageTimeline(3, "gmc07_off_a01"))]));
+        f.Stage.Show("big");
+        Assertions.Check(f.Stage.PlayTimeline("g", 1) is { } why && why.Contains("battle effect", StringComparison.Ordinal) && f.Stage.PlayTimeline("g", 3) != null
+                         && f.Stage.PendingPlays.Count == 0, "bursts: a listed _a or _a01 slot is refused");
+        Assertions.Check(f.Stage.PlayTimeline("g", 0) == null, "bursts: the plain state plays");
+        Assertions.Check(StageTimeline.Burst("gmc05_relog_a") && StageTimeline.Burst("Floor_Off_A") && !StageTimeline.Burst("frame_on") && !StageTimeline.Burst("hk_ring_a_on"),
+            "bursts: by the name's end");
     }
 }

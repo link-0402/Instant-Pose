@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Saves duty layouts as the plugin reads them (InstantPose/Game/StageReader.cs, compiled in) from a game folder, for the offline tests'
+       fixtures (InstantPose.Tests/Data/Stages). Lumina is Dalamud's own, from the XIVLauncher dev hooks folder. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>InstantPose.Tools</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\InstantPose\Game\StageLayout.cs" Link="Plugin\StageLayout.cs" />
+    <Compile Include="..\..\InstantPose\Game\StageReader.cs" Link="Plugin\StageReader.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Lumina"><HintPath>$(AppData)\XIVLauncher\addon\Hooks\dev\Lumina.dll</HintPath></Reference>
+    <Reference Include="Lumina.Excel"><HintPath>$(AppData)\XIVLauncher\addon\Hooks\dev\Lumina.Excel.dll</HintPath></Reference>
+  </ItemGroup>
+
+</Project>

@@ -197,13 +197,26 @@ internal static class EnvSections
         Copy(ref state, plan.Values, mask);
         return mask;
     }
+
+    /// <summary>
+    /// The state copy detour's whole work after the game's copy into <paramref name="dest"/>, on the framework thread: first, while the plan
+    /// holds the duty sky and the copy is into <paramref name="expected"/>, the stage's sky section evaluated and its state written over the
+    /// game's (<see cref="StageSky.Apply"/>), then <see cref="After"/>, so the baseline holds the duty's sky and the plan's sections go on top.
+    /// Whether the sky was written, and the sections written.
+    /// </summary>
+    public static (bool Sky, WorldParts Written) Frame(nint dest, nint expected, WorldPlan plan, ref EnvLayout state, WorldBaseline baseline, StageSky? sky)
+    {
+        var applied = plan.DutySky && sky != null && Ours(dest, expected) && sky.Apply(dest);
+        return (applied, After(dest, expected, plan, ref state, baseline));
+    }
 }
 
 /// <summary>
 /// What the world hooks' detours follow, swapped whole (<c>WorldHooks.Apply</c>): the sections overridden with their values, the weather held,
 /// the water frozen, the Bridge's probe, which turns the state copy, update and water hooks on with nothing changed (p6-map open check 1), and
-/// the time held (<see cref="WorldLocks"/>, P6.2), the sections and their values (<see cref="WorldSectionEdits"/>, P6.3) and the water frozen
-/// (<see cref="WorldWaterHousing"/>, P6.4a). The house's brightness and SSAO need no hook, so they aren't in the plan.
+/// the time held (<see cref="WorldLocks"/>, P6.2), the sections and their values (<see cref="WorldSectionEdits"/>, P6.3), the water frozen
+/// (<see cref="WorldWaterHousing"/>, P6.4a) and the stage's duty sky (<see cref="StageSky"/>). The house's brightness and SSAO need no hook, so
+/// they aren't in the plan.
 /// </summary>
 internal sealed record WorldPlan(WorldParts Sections, EnvLayout Values, byte? Weather, bool WaterFrozen, bool Probe)
 {
@@ -212,8 +225,11 @@ internal sealed record WorldPlan(WorldParts Sections, EnvLayout Values, byte? We
     /// <summary>The Eorzea time the time lock holds (the override it wrote with its flag), or null.</summary>
     public long? Time { get; init; }
 
-    /// <summary>The state copy hook: while a section is overridden.</summary>
-    public bool NeedsCopy => (Sections & WorldParts.Sections) != WorldParts.None || Probe;
+    /// <summary>Whether the stage's duty sky is written into the state each frame (<see cref="StageSky"/>); taken out before its file is released.</summary>
+    public bool DutySky { get; init; }
+
+    /// <summary>The state copy hook: while a section is overridden or the duty sky is shown.</summary>
+    public bool NeedsCopy => (Sections & WorldParts.Sections) != WorldParts.None || DutySky || Probe;
 
     /// <summary>The environment update hook: while the weather is held.</summary>
     public bool NeedsUpdate => Weather != null || Probe;

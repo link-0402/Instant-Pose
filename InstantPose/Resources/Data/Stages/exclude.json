@@ -1,0 +1,22 @@
+// What generated stages never spawn (Game/StageBuilder.cs, StageExcludes): a game path substring ("pattern") or regular expression
+// ("regex"), case ignored, each with why.
+// The user's rule: arena edge markers and battle gimmicks never spawn, in any duty. Not a stage: embedded apart from the stage files.
+{
+  "version": 1,
+  "global": [
+    { "pattern": "bgcommon/world/btl/", "why": "Shared battle effects, such as The Final Day's sgvf_w_btl_b1879 (hk_ring_on, _enter, _exit) at its gimmick spots: battle gimmicks." },
+    { "pattern": "bgcommon/world/lvd/", "why": "Shared level-design markers, such as The Final Day's sgvf_w_lvd_b0095 and b2514 in its LVD layers: zone and arena boundary effects." },
+    { "pattern": "bgcommon/world/evt/", "why": "Shared event markers, such as the exit marker sgvf_w_evt_0150 of Beyond the Stars and The Final Day: not scenery." },
+    { "pattern": "bgcommon/world/common/vfx_for_event/", "why": "Event marker effects, such as Beyond the Stars' exit marker b0150_eext_y: not scenery." },
+    { "pattern": "/collision/", "why": "Collision meshes in a collision folder: never wanted visible." },
+    { "regex": "_col\\d*\\.mdl$", "why": "Collision meshes by name, such as The Final Day's bgparts/u5fb_a0_col01.mdl and col02.mdl: never wanted visible." }
+  ],
+  "zones": [
+    {
+      "bg": "bg/ex4/04_uvs_u5/evt/u5e1/",
+      "patterns": [
+        { "pattern": "sgvf_u5f1_b2460", "why": "Beyond the Stars' arena frame line (frame_on): an arena edge marker." }
+      ]
+    }
+  ]
+}

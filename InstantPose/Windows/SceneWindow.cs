@@ -1021,7 +1021,7 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.PushID($"light-{light.Id}");
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        if (Row(FontAwesomeIcon.Lightbulb, light.Label, light.Imported ? "world copy" : light.Studio ? "studio set" : null, posing.Pick == ScenePick.Light && posing.Lights.Picked == pick))
+        if (Row(FontAwesomeIcon.Lightbulb, light.Label, light.Imported ? "world copy" : light.Studio ? "studio set" : light.Stage ? "stage" : null, posing.Pick == ScenePick.Light && posing.Lights.Picked == pick))
         {
             posing.Lights.Picked = pick;
             Show(ScenePick.Light);

@@ -62,6 +62,9 @@
     <Compile Include="..\InstantPose\Game\StudioSets.cs" Link="Plugin\StudioSets.cs" />
     <Compile Include="..\InstantPose\Game\StageCatalog.cs" Link="Plugin\StageCatalog.cs" />
     <Compile Include="..\InstantPose\Game\WorldStage.cs" Link="Plugin\WorldStage.cs" />
+    <Compile Include="..\InstantPose\Game\StageSky.cs" Link="Plugin\StageSky.cs" />
+    <Compile Include="..\InstantPose\Game\StageLayout.cs" Link="Plugin\StageLayout.cs" />
+    <Compile Include="..\InstantPose\Game\StageBuilder.cs" Link="Plugin\StageBuilder.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentRecord.cs" Link="Plugin\EnvironmentRecord.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentPresets.cs" Link="Plugin\EnvironmentPresets.cs" />
     <Compile Include="..\InstantPose\Game\WorldFestivalEdits.cs" Link="Plugin\WorldFestivalEdits.cs" />
@@ -216,7 +219,10 @@
     <EmbeddedResource Include="..\InstantPose\Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\LightSetups.json" LogicalName="InstantPose.Data.LightSetups.json" />
-    <EmbeddedResource Include="..\InstantPose\Resources\Data\Stages\*.json" LogicalName="InstantPose.Data.Stages.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\Stages\*.json" Exclude="..\InstantPose\Resources\Data\Stages\exclude.json" LogicalName="InstantPose.Data.Stages.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\Stages\exclude.json" LogicalName="InstantPose.Data.StageExcludes.json" />
+    <!-- Duty layouts the stage reader read from the game (tools/stage-layout), for the generator's scenarios (StageGeneratorScenarios). -->
+    <EmbeddedResource Include="Data\Stages\*.json" LogicalName="InstantPose.Tests.StageLayout.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

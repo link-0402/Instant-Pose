@@ -82,8 +82,11 @@ internal static class LightScenarios
     private static readonly LightValues Edit = new(1, 3, new Vector3(9, 9, 9), 7f, 0.5f, 5f, 2, new Vector2(3, 4), 2f, 60f, 4f, 99f, 10f,
         new Vector3(-1, -2, -3), Quaternion.CreateFromYawPitchRoll(1, 0, 0));
 
-    /// <summary>A game holding lights by address, ours and GPose's camera lights in three slots; every call in order, and any touch of an address that isn't a light.</summary>
-    private sealed class FakeGame : ILightGame
+    /// <summary>
+    /// A game holding lights by address, ours and GPose's camera lights in three slots; every call in order, and any touch of an address that
+    /// isn't a light. The stage's tests use it too.
+    /// </summary>
+    internal sealed class FakeGame : ILightGame
     {
         public readonly Dictionary<nint, LightValues> Live = [];
         public readonly HashSet<nint> Ours = [];

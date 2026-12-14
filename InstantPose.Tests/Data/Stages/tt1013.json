@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "territory": 1013,
+  "name": "Endwalker",
+  "bg": "bg/ex4/04_uvs_u5/evt/u5e1/",
+  "envb": "bgcommon/env/global/ex4_genv/genv_uvs_u5/genv_u5_evt/genv_u5e1.envb",
+  "weathers": [{"id":160,"rate":100}],
+  "layers": [
+    { "file": "bg", "name": "battle_floor", "id": 264828, "festival": 0, "instances": [
+      {"kind":"SG","id":9054934,"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_lsa02.sgb","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1]},
+      {"kind":"BG","id":9054935,"path":"bg/ex4/04_uvs_u5/evt/u5e1/bgparts/u5e1_a2_flor1.mdl","pos":[100,0.19,100],"rot":[0,0,0,1],"scale":[1,1,1]},
+      {"kind":"SG","id":9054929,"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a2_lsa03.sgb","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1]},
+      {"kind":"SG","id":9059015,"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a3_sta00.sgb","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1]}
+    ] },
+    { "file": "bg", "name": "battle_gim", "id": 260446, "festival": 0, "instances": [
+      {"kind":"SG","id":8933476,"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a0_gmc01.sgb","pos":[100,-2,100],"rot":[0,0,0,1],"scale":[1,1,1]}
+    ] },
+    { "file": "bg", "name": "battle_light", "id": 264835, "festival": 0, "instances": [
+      {"kind":"Light","id":9051520,"path":"","pos":[100,191.3802,59.32044],"rot":[0.64279,0,0,0.76604],"scale":[1,1,1],"light":{"type":"Spot","rgb":[227,225,255],"intensity":15,"attenuation":1,"rangeRate":1,"cone":50,"coneCoefficient":20,"specular":true}},
+      {"kind":"Light","id":9055470,"path":"","pos":[254.4274,7.6759,96.20413],"rot":[0.73659,0.014,-0.67335,0.06198],"scale":[1,1,1],"light":{"type":"Spot","rgb":[255,130,141],"intensity":80,"attenuation":2,"rangeRate":3,"cone":40,"coneCoefficient":20,"specular":false}}
+    ] },
+    { "file": "bg", "name": "env_location", "id": 260449, "festival": 0, "instances": [
+      {"kind":"Other","id":8766457,"path":"","pos":[100,-50.5,100],"rot":[0,0,0,1],"scale":[1,1,1],"type":"EnvLocation"},
+      {"kind":"Light","id":9055476,"path":"","pos":[100,-49,100],"rot":[0,0,0,1],"scale":[1,1,1],"light":{"type":"Point","rgb":[255,255,255],"intensity":1.5,"attenuation":2,"rangeRate":1,"cone":45,"coneCoefficient":0.5,"specular":true}}
+    ] },
+    { "file": "bg", "name": "event_floor", "id": 264816, "festival": 0, "instances": [
+      {"kind":"SG","id":9059265,"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_flor1.sgb","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1]},
+      {"kind":"SG","id":9059270,"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a3_sta00.sgb","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1]}
+    ] },
+    { "file": "bg", "name": "event_light", "id": 260448, "festival": 0, "instances": [
+      {"kind":"Light","id":9055625,"path":"","pos":[254.4274,7.67589,96.20412],"rot":[0.73659,0.014,-0.67335,0.06198],"scale":[1,1,1],"light":{"type":"Spot","rgb":[255,130,141],"intensity":80,"attenuation":2,"rangeRate":3,"cone":40,"coneCoefficient":20,"specular":false}},
+      {"kind":"Light","id":9055624,"path":"","pos":[99.99997,191.3802,59.32043],"rot":[0.64279,0,0,0.76604],"scale":[1,1,1],"light":{"type":"Spot","rgb":[227,225,255],"intensity":5,"attenuation":1,"rangeRate":1,"cone":50,"coneCoefficient":20,"specular":true}}
+    ] },
+    { "file": "bg", "name": "Position_Marker", "id": 260447, "festival": 0, "instances": [] },
+    { "file": "vfx", "name": "VFX_001", "id": 263834, "festival": 0, "instances": [
+      {"kind":"SG","id":8996304,"path":"bg/ex4/04_uvs_u5/shared/for_vfx/sgvf_u5f1_b2460.sgb","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1]},
+      {"kind":"VFX","id":9028689,"path":"bg/ex4/04_uvs_u5/common/vfx/eff/b2461ginga_f1.avfx","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1],"fade":[0,0,550,600]},
+      {"kind":"VFX","id":9056343,"path":"bg/ex4/04_uvs_u5/common/vfx/eff/b2461ginga_f1.avfx","pos":[100,0,100],"rot":[0,0,0,1],"scale":[1,1,1],"fade":[0,0,550,600]}
+    ] },
+    { "file": "planmap", "name": "LVD_EC031_BNPC", "id": 262220, "festival": 0, "instances": [] },
+    { "file": "planmap", "name": "LVD_EC031_GIMMICK", "id": 262221, "festival": 0, "instances": [] },
+    { "file": "planmap", "name": "LVD_zone_01", "id": 261769, "festival": 0, "instances": [] },
+    { "file": "planevent", "name": "QST_AktKmg115", "id": 263475, "festival": 0, "instances": [
+      {"kind":"Other","id":8961301,"path":"","pos":[100,-0,90],"rot":[0,0,0,1],"scale":[1,1,1],"type":"EventNPC"},
+      {"kind":"PopRange","id":8961304,"path":"","pos":[100,0,108],"rot":[0,0.99993,0,0.01147],"scale":[1,1,1],"pop":"PC"},
+      {"kind":"EObj","id":8961312,"path":"bgcommon/world/evt/shared/for_vfx/sgvf_w_evt_0150.sgb","pos":[100,1.29016,119],"rot":[0,0,0,1],"scale":[1,1,1]}
+    ] },
+    { "file": "planevent", "name": "QST_AktKmg115_02", "id": 275345, "festival": 0, "instances": [
+      {"kind":"Other","id":9961485,"path":"","pos":[100,0,90],"rot":[0,0,0,1],"scale":[1,1,1],"type":"EventNPC"}
+    ] }
+  ],
+  "terrain": { "path": "bg/ex4/04_uvs_u5/evt/u5e1/bgplate/terrain.tera", "plateSize": 128, "plates": [
+    {"index":0,"path":"bg/ex4/04_uvs_u5/evt/u5e1/bgplate/0000.mdl","x":-64,"z":-64},
+    {"index":1,"path":"bg/ex4/04_uvs_u5/evt/u5e1/bgplate/0001.mdl","x":64,"z":-64},
+    {"index":2,"path":"bg/ex4/04_uvs_u5/evt/u5e1/bgplate/0002.mdl","x":-64,"z":64},
+    {"index":3,"path":"bg/ex4/04_uvs_u5/evt/u5e1/bgplate/0003.mdl","x":64,"z":64}
+  ] },
+  "groups": [
+    {"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a0_gmc01.sgb","timelines":[{"slot":0,"name":"floor_on"},{"slot":1,"name":"floor_on_a"},{"slot":2,"name":"floor_off"},{"slot":3,"name":"floor_off_a"}],"nested":["bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_lsa01.sgb"]},
+    {"path":"bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_flor1.sgb","timelines":[{"slot":0,"name":"on_event_floor1"},{"slot":1,"name":"off_event_floor1"}],"nested":["bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_lsa02.sgb","bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a2_lsa03.sgb","bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_lsa01.sgb"]},
+    {"path":"bg/ex4/04_uvs_u5/shared/for_vfx/sgvf_u5f1_b2460.sgb","timelines":[{"slot":0,"name":"frame_off"},{"slot":1,"name":"frame_off_a"},{"slot":2,"name":"frame_on"}]}
+  ],
+  "problems": []
+}

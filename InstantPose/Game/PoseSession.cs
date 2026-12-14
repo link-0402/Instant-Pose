@@ -135,8 +135,14 @@ internal sealed class PoseSession : IDisposable
             WorldLocks = new WorldLocks(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing, id => WeatherSheet.Find(id) != null);
             // The stage sits on the void: it registers what the void passes by and what goes before the void's off.
             StageGame = new StageGame(hooks, objects);
-            Stage = new WorldStage(StageGame, LoadStages(log), WorldVoid, new StageLightList(Lights), new StageTimeLocks(WorldLocks),
-                () => WorldState.Territory, () => GPose.IsGPosing, StageTarget, message => log.Warning(message));
+            // The duty sky is written by the state copy detour, through the world plan the locks and sections share.
+            StageEnvGame = new StageEnvGame(hooks, () => WorldHooks.CopyHook.State == HookState.Unavailable ? WorldHooks.CopyHook.Reason ?? "not found" : null);
+            var sky = new StageSky(StageEnvGame, () => WorldHooks.Plan, WorldHooks.Apply, message => log.Warning(message));
+            WorldHooks.Sky = sky;
+            // A duty without a curated stage is generated from its layout, read from the game's files on a worker the first time it is asked for.
+            StageGenerator = LoadStageExcludes(log) is { } excludes ? new StageGenerator(territory => StageReader.Read(data.GameData, territory), excludes) : null;
+            Stage = new WorldStage(StageGame, sky, LoadStages(log), WorldVoid, new StageLightList(Lights), new StageTimeLocks(WorldLocks),
+                () => WorldState.Territory, () => GPose.IsGPosing, StageTarget, message => log.Warning(message), StageGenerator == null ? null : StageGenerator.Get);
             WorldSections = new WorldSectionEdits(WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing);
             // The SSAO function is found by the hooks' scan, after the state the baseline reads was made.
             WorldState.SsaoFunction = WorldHooks.SsaoAddress;
@@ -390,8 +396,14 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The shared group, model and VFX calls behind the stage, and its signature scans for the report. Framework thread only.</summary>
     public StageGame StageGame { get; } = null!;
 
+    /// <summary>The environment file calls behind the stage's duty sky, and its signature scans for the report. Framework thread only.</summary>
+    public StageEnvGame StageEnvGame { get; } = null!;
+
     /// <summary>A duty scene rebuilt around the selected actor on top of the void, removed with it. Framework thread only.</summary>
     public WorldStage Stage { get; } = null!;
+
+    /// <summary>The duties' generated stages (<see cref="StageGenerator"/>); null when the exclusions couldn't be read.</summary>
+    public StageGenerator? StageGenerator { get; }
 
     /// <summary>The posing window's posed actor's object index (-1 for none), set by the plugin once the editor exists; the stage's placement asks it.</summary>
     public Func<int>? PosedActor { get; set; }
@@ -604,6 +616,21 @@ internal sealed class PoseSession : IDisposable
         {
             log.Warning(error, "The stages couldn't be read: no stage is offered.");
             return new StageCatalog([]);
+        }
+    }
+
+    /// <summary>The generated stages' exclusions; null when they can't be read, and then no stage is generated (an arena marker must never spawn).</summary>
+    private static StageExcludes? LoadStageExcludes(IPluginLog log)
+    {
+        try
+        {
+            return StageExcludes.Load();
+        }
+        catch (Exception error)
+        {
+            // Any failure: the plugin still starts, only without generated stages.
+            log.Warning($"The generated stages' exclusions couldn't be read, so no duty's stage is generated: {error.GetType().Name}: {error.Message}");
+            return null;
         }
     }
 

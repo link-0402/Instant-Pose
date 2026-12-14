@@ -26,7 +26,7 @@ namespace InstantPose.Game;
 /// An address is touched only while this game made it and hasn't destroyed it, its first word (read through <c>ReadProcessMemory</c>) is still
 /// the virtual table it had at the create and, for a group, its <c>Layout</c> is still <c>LayoutWorld.GlobalLayout</c> (a root group made
 /// here is in no layout map, only its children are); for a model or a
-/// VFX, the world's child ring still holds it, and a model still holds the resource handle it had (the spike's <c>BgOk</c>). The six functions are found by
+/// VFX, the world's child ring still holds it (read into a set once per <see cref="RereadWorld"/>, not once per check), and a model still holds the resource handle it had (the spike's <c>BgOk</c>). The six functions are found by
 /// signature, scanned once on a worker thread (<see cref="Prepare"/>, or the Bridge's first stage call), each used only when it matches exactly
 /// once, never hooked. Framework thread only, but for the scans.
 /// </summary>
@@ -66,6 +66,10 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
     private readonly Dictionary<nint, nint> scene = [];
     // Each model's resource handle at the create.
     private readonly Dictionary<nint, nint> modelHandles = [];
+    // The world's child ring as last read (null: read again at the next check).
+    private HashSet<nint>? worldChildren;
+    // Whether that read stopped at MaxWorldChildren before the ring closed.
+    private bool worldCapped;
 
     /// <summary>The six scans with the offline offsets they should reach; the first call scans (on whatever thread asks) or waits for the running ones.</summary>
     public IReadOnlyList<WorldScan> Scans =>
@@ -171,6 +175,33 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
         return shared->IsPrimaryLoaded() && shared->TimeLineContainer.Instances.LongCount > 0;
     }
 
+    /// <summary>The group's file loaded, and each nested group's in it (as deep as <see cref="AddInstances"/> walks), so its children are all there.</summary>
+    public bool GroupFileLoaded(nint group)
+    {
+        var count = 0;
+        return GroupAlive(group) && FileLoaded((SharedGroupLayoutInstance*)group, 0, ref count);
+    }
+
+    private static bool FileLoaded(SharedGroupLayoutInstance* group, int depth, ref int count)
+    {
+        if (!group->IsPrimaryLoaded())
+            return false;
+        if (depth + 1 >= MaxDepth)
+            return true;
+        foreach (var child in group->Instances.Instances)
+        {
+            if (count++ >= MaxInstances)
+                return true;
+            var node = child.Value;
+            if (node == null || node->Instance == null)
+                continue;
+            var instance = node->Instance;
+            if (instance->Id.Type == InstanceType.SharedGroup && !FileLoaded((SharedGroupLayoutInstance*)instance, depth + 1, ref count))
+                return false;
+        }
+        return true;
+    }
+
     public bool PlayTimeline(nint group, uint slot) =>
         GroupAlive(group) && ((delegate* unmanaged<nint, uint, uint, byte>)Function(playScan))(group, slot, 0) != 0;
 
@@ -182,15 +213,17 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
 
     public void AddInstances(nint group, ISet<nint> into)
     {
+        var count = 0;
         if (GroupAlive(group))
-            AddInstances((SharedGroupLayoutInstance*)group, into, 0);
+            AddInstances((SharedGroupLayoutInstance*)group, into, 0, ref count);
     }
 
-    private static void AddInstances(SharedGroupLayoutInstance* group, ISet<nint> into, int depth)
+    /// <summary>The group's instances into the set, nested groups' too; the guard counts this group's, so a large stage's later groups still get theirs.</summary>
+    private static void AddInstances(SharedGroupLayoutInstance* group, ISet<nint> into, int depth, ref int count)
     {
         foreach (var child in group->Instances.Instances)
         {
-            if (into.Count >= MaxInstances)
+            if (count >= MaxInstances)
                 return;
             var node = child.Value;
             if (node == null || node->Instance == null)
@@ -198,8 +231,9 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
             var instance = node->Instance;
             if (!into.Add((nint)instance))
                 continue;
+            count++;
             if (instance->Id.Type == InstanceType.SharedGroup && depth + 1 < MaxDepth)
-                AddInstances((SharedGroupLayoutInstance*)instance, into, depth + 1);
+                AddInstances((SharedGroupLayoutInstance*)instance, into, depth + 1, ref count);
         }
     }
 
@@ -220,6 +254,7 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
         if (model == null)
             return 0;
         scene[(nint)model] = *(nint*)model;
+        worldChildren?.Add((nint)model);
         modelHandles[(nint)model] = (nint)model->ModelResourceHandle;
         Write((DrawObject*)model, transform);
         return (nint)model;
@@ -266,6 +301,7 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
         if (vfx == 0)
             return 0;
         scene[vfx] = *(nint*)vfx;
+        worldChildren?.Add(vfx);
         var drawObject = (DrawObject*)vfx;
         Write(drawObject, transform);
         if (fade.Length == 4)
@@ -286,35 +322,63 @@ internal sealed unsafe class StageGame(HookFactory hooks, IObjectTable objects) 
 
     public void DestroyVfx(nint vfx) => Free(vfx);
 
-    /// <summary>Whether this game made the scene object, the world's child ring still holds it and its virtual table is the one it had.</summary>
-    private bool Alive(nint address) => scene.TryGetValue(address, out var table) && InWorld(address) && LightGame.FirstWord(address) == table;
+    public void RereadWorld() => worldChildren = null;
+
+    public bool WorldCapped
+    {
+        get
+        {
+            worldChildren ??= ReadWorld();
+            return worldCapped;
+        }
+    }
+
+    /// <summary>
+    /// Whether this game made the scene object, the world's child ring still holds it (or the ring was read only up to its cap, so it may lie
+    /// past it: unknown, not gone) and its virtual table is the one it had.
+    /// </summary>
+    private bool Alive(nint address) => scene.TryGetValue(address, out var table) && (InWorld(address) || worldCapped) && LightGame.FirstWord(address) == table;
 
     private void Free(nint address)
     {
         if (!Alive(address))
             return;
         scene.Remove(address);
+        worldChildren?.Remove(address);
         var drawObject = (DrawObject*)address;
         drawObject->CleanupRender();
         drawObject->Dtor(1);
     }
 
-    private static bool InWorld(nint address)
+    /// <summary>
+    /// Whether the world's child ring holds the address, as read once since the last <see cref="RereadWorld"/> (what this game made since is
+    /// added, what it freed taken out); the virtual table check after it still guards an object freed by the game meanwhile.
+    /// </summary>
+    private bool InWorld(nint address) => (worldChildren ??= ReadWorld()).Contains(address);
+
+    /// <summary>The world's child ring into a set, up to <see cref="MaxWorldChildren"/>; <see cref="worldCapped"/> says whether it stopped there.</summary>
+    private HashSet<nint> ReadWorld()
     {
+        var children = new HashSet<nint>();
+        worldCapped = false;
         var world = World.Instance();
         if (world == null)
-            return false;
+            return children;
         var first = world->ChildObject;
         var cursor = first;
-        for (var count = 0; cursor != null && count < MaxWorldChildren; count++)
+        while (cursor != null)
         {
-            if ((nint)cursor == address)
-                return true;
+            if (children.Count >= MaxWorldChildren)
+            {
+                worldCapped = true;
+                break;
+            }
+            children.Add((nint)cursor);
             cursor = cursor->NextSiblingObject;
             if (cursor == first)
                 break;
         }
-        return false;
+        return children;
     }
 
     private static void Write(DrawObject* drawObject, StageTransform transform)

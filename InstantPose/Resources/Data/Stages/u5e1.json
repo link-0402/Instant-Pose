@@ -11,10 +11,12 @@
     "vfx: one of the two identical VFX_001 starfields b2461ginga_f1, with the layout's fade (near end, near start, far start, far end at +0x280, +0x284, +0x288, +0x290).",
     "floor: gmc01's timeline slots, 0 floor_on (the ice floor) and 2 floor_off (the dark floor); allowed lists the only slots that may play (1 floor_on_a and 3 floor_off_a fire the battle burst).",
     "lights: battle_light's two spots as render values (colour (byte/255 x intensity)^2), the overhead one linear, the side one quadratic.",
+    "env: the duty's environment file (from the zone's lvb) and its one weather, 160 Ultimatum (TerritoryType 1013's WeatherRate 143, 100% of the time); its section gives sky 345, the sun at 0.5 x (229, 247, 255) and colour filter 0.03 (Bridge spike 4, 2026-12-14).",
     "Left out: the arena frame line sgvf_u5f1_b2460 (a combat-arena edge marker) and every battle gimmick; the exit marker sgvf_w_evt_0150 (viaEObj 2012385) with its target markers; the dummy terrain plates (bgplate/terrain.tera, at -64..64, not under the arena); the event_floor and event_light layers, which repeat the battle ones (event_floor's flor1 group included); the second starfield; env_location's point light. b2343ice01_c1 is a child of gmc01, so it comes with that group and isn't spawned on its own."
   ],
   "start": [100, 0, 108],
   "minute": 0,
+  "env": { "path": "bgcommon/env/global/ex4_genv/genv_uvs_u5/genv_u5_evt/genv_u5e1.envb", "weather": 160 },
   "groups": [
     { "key": "lsa02", "path": "bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a1_lsa02.sgb", "position": [100, -0.02, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
     { "key": "lsa03", "path": "bg/ex4/04_uvs_u5/shared/for_bg/sgbg_u5e1_a2_lsa03.sgb", "position": [100, 0, 100], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },

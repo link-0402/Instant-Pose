@@ -18,8 +18,9 @@ internal sealed record WorldScan(string Name, string Source, nint[] Expected, Si
 /// <item>The environment state copy, by Ktisis's call signature (<c>Scene/Modules/EnvModule.cs</c>, GPL-3.0; Brio's prologue reaches the same
 /// function). It has two callers (p6-map section 7, fact 1), and neither plugin's detour checks where it copies to, so both override both
 /// copies. Here, after the game's copy, only a copy into <c>&amp;EnvManager.Instance()-&gt;EnvState</c> on the framework thread is ours
-/// (<see cref="EnvSections.After"/>): the game's fresh values of the overridden sections go to the baseline, then the plan's are written.
-/// Calls into any other destination are counted with the last one seen, for open check 1.</item>
+/// (<see cref="EnvSections.Frame"/>): the stage's duty sky is written first while the plan holds it, then the game's fresh values of the
+/// overridden sections go to the baseline and the plan's are written. Calls into any other destination are counted with the last one seen, for
+/// open check 1.</item>
 /// <item>The environment manager update, by Ktisis's signature: before the game's update, the held weather goes into <c>ActiveWeather</c>
 /// (Ktisis's <c>EnvUpdateDetour</c>, here only for <c>EnvManager.Instance()</c> on the framework thread and without its time write), or, on
 /// the individual weather route (<see cref="WorldLocks.Route"/>), to the weather manager as its individual weather.</item>
@@ -141,6 +142,9 @@ internal sealed unsafe class WorldHooks : IDisposable
     /// <summary>The plan the detours follow now.</summary>
     public WorldPlan Plan => plan;
 
+    /// <summary>The stage's duty sky, written by the state copy detour while the plan holds it (<see cref="WorldPlan.DutySky"/>); set once at start.</summary>
+    public StageSky? Sky { get; set; }
+
     public bool CopyOn => copyHook?.IsEnabled == true;
 
     public bool UpdateOn => updateHook?.IsEnabled == true;
@@ -222,7 +226,8 @@ internal sealed unsafe class WorldHooks : IDisposable
                     Interlocked.Increment(ref copyOther);
                     lastOther = dest;
                 }
-                if (EnvSections.After(dest, expected, current, ref *(EnvLayout*)dest, baseline) != WorldParts.None)
+                // The stage's duty sky first, then the plan's sections on top of it.
+                if (EnvSections.Frame(dest, expected, current, ref *(EnvLayout*)dest, baseline, Sky).Written != WorldParts.None)
                     Interlocked.Increment(ref copyWrites);
             }
         }

@@ -18,8 +18,10 @@ namespace InstantPose.Testing;
 /// preset_save, preset_apply, preset_rename and preset_delete work on the environment presets (<see cref="EnvironmentPresetStore"/>) through
 /// <see cref="EnvironmentPresetActions"/> as the World editor does; changes go only to the store's unsaved copy, which release_settings drops.
 /// void_get (read only), void_on and void_off read and switch the void (<see cref="WorldVoid"/>) as the World editor's checkbox does.
-/// stage_get (read only), stage_on, stage_off, stage_floor and stage_move read, show, remove, switch the floor of and move the stage
-/// (<see cref="WorldStage"/>) as the World editor's Stage section does.
+/// stage_get (read only), stage_on, stage_off, stage_floor, stage_move, stage_sky, stage_timeline and stage_set read, show, remove, switch the
+/// floor of, move, switch the duty sky of, play or stop an animated state of, and set the radius and ground of the stage (<see cref="WorldStage"/>)
+/// as the World editor's Stage section does, short unless compact is false; stage_on with territory shows a duty's stage (its curated file, else
+/// generated). stage_layout (read only) reads a duty's generated stage in summary (<see cref="StageGenerator"/>).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -97,13 +99,37 @@ internal sealed partial class BridgeTools
             case "stage_off":
             case "stage_floor":
             case "stage_move":
+            case "stage_sky":
+            case "stage_timeline":
+            case "stage_set":
             {
-                // The six scans run (or are waited for) here the first time, off the framework thread.
+                // The six scans and the sky's two run (or are waited for) here the first time, off the framework thread.
                 var stageScans = session.StageGame.Scans;
+                var skyScans = session.StageEnvGame.Scans;
                 var stageId = String(arguments, "stage");
+                var territory = Int(arguments, "territory");
+                if (territory is < 1)
+                    throw new ArgumentException($"stage_on: {territory} isn't a zone id (a TerritoryType row).");
+                // Short by default (a generated stage holds thousands of pieces): compact false adds every piece.
+                var full = arguments["compact"] is JsonValue compactValue && compactValue.TryGetValue<bool>(out var compactFlag) && !compactFlag;
                 bool? ice = arguments["ice"] is JsonValue iceValue && iceValue.TryGetValue<bool>(out var iceFlag) ? iceFlag : null;
                 if (action == "stage_floor" && ice == null)
                     throw new ArgumentException("stage_floor: give ice, true for the ice floor or false for the dark floor.");
+                bool? skyOn = arguments["on"] is JsonValue onValue && onValue.TryGetValue<bool>(out var onFlag) ? onFlag : null;
+                var skyWeather = Int(arguments, "weather");
+                if (action == "stage_sky" && skyOn == null && skyWeather == null)
+                    throw new ArgumentException("stage_sky: give on (true or false) and/or weather (a weather id the duty's file has, 1-255).");
+                if (skyWeather is < 1 or > byte.MaxValue)
+                    throw new ArgumentException($"stage_sky: {skyWeather} isn't a weather id (1 to 255).");
+                var timelineGroup = String(arguments, "group");
+                var timelineSlot = Int(arguments, "slot");
+                bool? play = arguments["play"] is JsonValue playValue && playValue.TryGetValue<bool>(out var playFlag) ? playFlag : null;
+                if (action == "stage_timeline" && (timelineGroup == null || timelineSlot is not (>= 0 and < 16) || play == null))
+                    throw new ArgumentException("stage_timeline: give group (a group's key), slot (0-15, one its timelines name) and play (true to play, false to stop).");
+                float? radius = arguments["radius"] is JsonValue radiusValue && radiusValue.TryGetValue<double>(out var metres) ? (float)metres : null;
+                bool? ground = arguments["ground"] is JsonValue groundValue && groundValue.TryGetValue<bool>(out var groundFlag) ? groundFlag : null;
+                if (action == "stage_set" && radius == null && ground == null)
+                    throw new ArgumentException($"stage_set: give radius (metres, {WorldStage.MinRadius}-{WorldStage.MaxRadius}) and/or ground (true or false).");
                 return OnFramework(() =>
                 {
                     var stage = session.Stage;
@@ -111,8 +137,8 @@ internal sealed partial class BridgeTools
                     switch (action)
                     {
                         case "stage_on":
-                            Refuse(stage.Show(stageId ?? stage.Selected));
-                            message = $"Showing {stage.Scene?.Name} at offset {stage.Offset}.";
+                            Refuse(territory is { } zone ? stage.ShowTerritory((uint)zone) : stage.Show(stageId ?? stage.Selected));
+                            message = $"Showing {stage.Scene?.Name} ({stage.Scene?.Id}) at offset {stage.Offset}.";
                             break;
                         case "stage_off":
                             var was = stage.On;
@@ -128,12 +154,41 @@ internal sealed partial class BridgeTools
                             Refuse(stage.On ? stage.Move() : "No stage is shown.");
                             message = $"Moved the stage to offset {stage.Offset}.";
                             break;
+                        case "stage_sky":
+                            if (skyOn is { } wanted)
+                                Refuse(stage.SetDutySky(wanted));
+                            if (skyWeather is { } weather)
+                                Refuse(stage.SetSkyWeather((byte)weather));
+                            message = $"The duty sky is {stage.Sky.State}{(stage.Sky.State == StageSkyState.Off ? string.Empty : $", weather {stage.Sky.Weather}")}.";
+                            break;
+                        case "stage_timeline":
+                            var slot = (uint)timelineSlot!.Value;
+                            Refuse(play!.Value ? stage.PlayTimeline(timelineGroup!, slot) : stage.StopTimeline(timelineGroup!, slot));
+                            message = !play.Value ? $"Stopped {timelineGroup}'s slot {slot}."
+                                : stage.PendingPlays.Contains((timelineGroup!, slot)) ? $"{timelineGroup}'s slot {slot} waits for its group." : $"Played {timelineGroup}'s slot {slot}.";
+                            break;
+                        case "stage_set":
+                            if (radius is { } metresWanted)
+                                Refuse(stage.SetRadius(metresWanted));
+                            if (ground is { } groundWanted)
+                                Refuse(stage.SetGround(groundWanted));
+                            message = $"Radius {stage.Radius} m, ground {(stage.Ground ? "on" : "off")}.";
+                            break;
                         default:
                             message = stage.On ? $"{stage.Scene!.Name} is shown." : "No stage is shown.";
                             break;
                     }
-                    return (JsonNode)StageNode(message, stageScans);
+                    var node = StageNode(message, stageScans, full);
+                    node["sky"] = StageSkyNode(skyScans);
+                    return (JsonNode)node;
                 });
+            }
+            case "stage_layout":
+            {
+                var asked = Int(arguments, "territory");
+                if (asked is < 1)
+                    throw new ArgumentException($"stage_layout: {asked} isn't a zone id (a TerritoryType row).");
+                return OnFramework(() => (JsonNode)StageLayoutNode(asked is { } zone ? (uint)zone : session.WorldState.Territory));
             }
             case "restore_check":
                 return OnFramework(() =>
@@ -229,21 +284,26 @@ internal sealed partial class BridgeTools
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record, env_apply, "
                     + "preset_list, preset_save, preset_apply, preset_rename, preset_delete, void_get, void_on, void_off, stage_get, stage_on, stage_off, "
-                    + "stage_floor or stage_move.");
+                    + "stage_floor, stage_move, stage_sky, stage_timeline, stage_set or stage_layout.");
         }
     }
 
     /// <summary>
     /// The stage: on, the scene, the picker's id and the stages offered, the offset, the floor (ice, pending, the slot played and what the game
-    /// returned), the duty lights and their ids, the problem; each group (address, alive, loaded, its instances), model (address, alive, load
-    /// state, placed) and VFX (address, alive); the instances owned and how many the void passes by; ready, the game's problem and the six scans.
+    /// returned), the duty lights and their ids, the problem and how many pieces failed, the minute, radius, ground, pieces made and queued,
+    /// pieces dropped by a lenient check, whether the groups are still walked, each group's animated states (slots, last played, playing,
+    /// waiting); each group (address, alive, loaded, its instances), model and plate (address, alive, load state, placed) and VFX (address,
+    /// alive); the instances owned and how many the void passes by; ready, the game's problem and the six scans. Short (the default), the
+    /// pieces and the animated states are counts and summaries (pieces: made, alive, loaded or placed); <paramref name="full"/> lists each.
     /// Framework thread.
     /// </summary>
-    private JsonObject StageNode(string message, IReadOnlyList<WorldScan> scans)
+    private JsonObject StageNode(string message, IReadOnlyList<WorldScan> scans, bool full)
     {
         var stage = session.Stage;
         var game = session.StageGame;
-        return new JsonObject
+        // The world is read once for every check below.
+        game.RereadWorld();
+        var node = new JsonObject
         {
             ["message"] = message,
             ["on"] = stage.On,
@@ -262,6 +322,70 @@ internal sealed partial class BridgeTools
             ["dutyLights"] = stage.DutyLights,
             ["lightIds"] = new JsonArray([.. stage.LightIds.Select(id => (JsonNode)id)]),
             ["problem"] = stage.Problem,
+            ["failures"] = stage.Failures,
+            ["minute"] = stage.Scene?.Minute,
+            ["radius"] = stage.Radius,
+            ["ground"] = stage.Ground,
+            ["made"] = stage.Made,
+            ["queued"] = stage.Queued,
+            ["dropped"] = stage.Scene?.Dropped,
+            ["generated"] = stage.Scene?.Layers != null,
+            ["walking"] = stage.Walking,
+            // The world's read stopped at its cap: a piece not found in it counts as still there.
+            ["worldCapped"] = game.WorldCapped,
+            ["owned"] = stage.Owned.Count,
+            ["voidOn"] = session.WorldVoid.On,
+            ["voidExcluded"] = session.WorldVoid.ExcludedCount,
+            ["ready"] = game.Ready,
+            ["gameProblem"] = game.Problem,
+        };
+        if (!full)
+        {
+            JsonObject Models(IReadOnlyList<StageSpawn> spawns) => new()
+            {
+                ["made"] = spawns.Count,
+                ["alive"] = spawns.Count(spawn => spawn.Address != 0 && game.ModelAlive(spawn.Address)),
+                ["loaded"] = spawns.Count(spawn => spawn.Address != 0 && game.ModelLoadState(spawn.Address) == WorldStage.ModelLoaded),
+                ["placed"] = spawns.Count(spawn => spawn.Placed),
+            };
+            var timed = stage.Scene?.Groups.Where(group => group.Timelines is { Length: > 0 }).ToList() ?? [];
+            node["timelines"] = new JsonObject
+            {
+                ["groups"] = timed.Count,
+                ["slots"] = timed.Sum(group => group.Timelines!.Length),
+                ["playing"] = stage.Playing.Count,
+                ["pending"] = stage.PendingPlays.Count,
+            };
+            node["groups"] = new JsonObject
+            {
+                ["made"] = stage.Groups.Count,
+                ["alive"] = stage.Groups.Count(group => group.Address != 0 && game.GroupAlive(group.Address)),
+                ["fileLoaded"] = stage.Groups.Count(group => group.Address != 0 && game.GroupFileLoaded(group.Address)),
+            };
+            node["models"] = Models(stage.Models);
+            node["plates"] = Models(stage.Plates);
+            node["vfx"] = new JsonObject
+            {
+                ["made"] = stage.Vfx.Count,
+                ["alive"] = stage.Vfx.Count(vfx => vfx.Address != 0 && game.VfxAlive(vfx.Address)),
+            };
+            node["scans"] = new JsonObject
+            {
+                ["count"] = scans.Count,
+                ["asExpected"] = scans.Count(scan => scan.Scan.Problem == null && scan.Scan.Targets.Order().SequenceEqual(scan.Expected.Order())),
+            };
+            return node;
+        }
+        var lists = new JsonObject
+        {
+            ["timelines"] = stage.Scene is { } shown ? new JsonArray([.. shown.Groups.Where(group => group.Timelines is { Length: > 0 }).Select(group => (JsonNode)new JsonObject
+            {
+                ["group"] = group.Key,
+                ["slots"] = new JsonArray([.. group.Timelines!.Select(timeline => (JsonNode)new JsonObject { ["slot"] = timeline.Slot, ["name"] = timeline.Name })]),
+                ["lastPlayed"] = stage.LastPlayed.TryGetValue(group.Key, out var last) ? new JsonObject { ["slot"] = last.Slot, ["returned"] = last.Returned } : null,
+                ["playing"] = new JsonArray([.. stage.Playing.Where(each => each.Group == group.Key).Select(each => (JsonNode)each.Slot)]),
+                ["pending"] = new JsonArray([.. stage.PendingPlays.Where(each => each.Group == group.Key).Select(each => (JsonNode)each.Slot)]),
+            })]) : null,
             ["groups"] = new JsonArray([.. stage.Groups.Select(group =>
             {
                 var alive = group.Address != 0 && game.GroupAlive(group.Address);
@@ -275,6 +399,7 @@ internal sealed partial class BridgeTools
                     ["inGlobalLayout"] = group.Address != 0 && game.GroupInGlobalLayout(group.Address),
                     ["alive"] = alive,
                     ["loaded"] = alive && game.GroupLoaded(group.Address),
+                    ["fileLoaded"] = alive && game.GroupFileLoaded(group.Address),
                     ["instances"] = instances.Count,
                 };
             })]),
@@ -286,15 +411,142 @@ internal sealed partial class BridgeTools
                 ["loadState"] = model.Address != 0 ? game.ModelLoadState(model.Address) : null,
                 ["placed"] = model.Placed,
             })]),
+            ["plates"] = new JsonArray([.. stage.Plates.Select(plate => (JsonNode)new JsonObject
+            {
+                ["key"] = plate.Key,
+                ["address"] = Hex(plate.Address),
+                ["alive"] = plate.Address != 0 && game.ModelAlive(plate.Address),
+                ["loadState"] = plate.Address != 0 ? game.ModelLoadState(plate.Address) : null,
+                ["placed"] = plate.Placed,
+            })]),
             ["vfx"] = new JsonArray([.. stage.Vfx.Select(vfx => (JsonNode)new JsonObject
             {
                 ["key"] = vfx.Key,
                 ["address"] = Hex(vfx.Address),
                 ["alive"] = vfx.Address != 0 && game.VfxAlive(vfx.Address),
             })]),
-            ["owned"] = stage.Owned.Count,
-            ["voidOn"] = session.WorldVoid.On,
-            ["voidExcluded"] = session.WorldVoid.ExcludedCount,
+            ["scans"] = new JsonArray([.. scans.Select(scan => (JsonNode)new JsonObject
+            {
+                ["name"] = scan.Name,
+                ["source"] = scan.Source,
+                ["signature"] = scan.Scan.Signature,
+                ["matches"] = scan.Scan.Matches,
+                ["targets"] = new JsonArray([.. scan.Scan.Targets.Select(target => (JsonNode?)Hex(target))]),
+                ["offset"] = scan.Scan.Offset is { } offset ? Hex(offset) : null,
+                ["expected"] = new JsonArray([.. scan.Expected.Select(target => (JsonNode?)Hex(target))]),
+                ["asExpected"] = scan.Scan.Problem == null && scan.Scan.Targets.Order().SequenceEqual(scan.Expected.Order()),
+                ["problem"] = scan.Scan.Problem,
+            })]),
+        };
+        foreach (var (name, value) in lists.ToList())
+        {
+            lists.Remove(name);
+            node[name] = value;
+        }
+        return node;
+    }
+
+    /// <summary>
+    /// A duty's generated stage (<see cref="StageGenerator"/>), short: ready (false while its layout is still read, which the first ask starts),
+    /// problem, the curated stage that wins for the zone, the name, folder and start, the layers (file, name, festival, instances, pieces,
+    /// excluded, duplicates, on by default, on), the piece counts, plates and their width, the sky (with the weathers most likely first), the
+    /// animated states' count, what was dropped, the groups whose nested group files an exclude pattern holds (nestedExcluded) and the layout's
+    /// read problems. Framework thread.
+    /// </summary>
+    private JsonObject StageLayoutNode(uint territory)
+    {
+        var curated = session.Stage.Catalog.Scenes.FirstOrDefault(scene => scene.Territory == territory)?.Id;
+        if (session.StageGenerator is not { } generator)
+            return new JsonObject { ["territory"] = territory, ["ready"] = false, ["curated"] = curated, ["problem"] = "No duty's stage can be generated: the exclusions couldn't be read." };
+        var build = generator.Get(territory);
+        var layout = generator.Layout(territory);
+        var node = new JsonObject
+        {
+            ["territory"] = territory,
+            ["id"] = StageIds.Generated(territory),
+            ["ready"] = build.Scene != null,
+            ["problem"] = build.Problem ?? (build.Scene == null ? WorldStage.Scanning : null),
+            ["curated"] = curated,
+        };
+        if (build.Scene is not { } scene)
+            return node;
+        node["name"] = scene.Name;
+        node["bg"] = layout?.Bg;
+        node["start"] = new JsonArray(scene.Start.X, scene.Start.Y, scene.Start.Z);
+        node["layers"] = new JsonArray([.. (scene.Layers ?? []).Select((layer, index) => (JsonNode)new JsonObject
+        {
+            ["index"] = index,
+            ["file"] = layer.File,
+            ["name"] = layer.Name,
+            ["festival"] = layer.Festival,
+            ["instances"] = layer.Instances,
+            ["pieces"] = layer.Pieces,
+            ["excluded"] = layer.Excluded,
+            ["duplicates"] = layer.Duplicates,
+            ["defaultOn"] = layer.DefaultOn,
+            ["on"] = layer.On,
+        })]);
+        node["groups"] = scene.Groups.Length;
+        node["models"] = scene.Models.Length;
+        node["vfx"] = scene.Vfx.Length;
+        node["lights"] = scene.Lights.Length;
+        node["plates"] = scene.Plates.Length;
+        node["plateSize"] = scene.PlateSize;
+        node["env"] = scene.Env is { } env
+            ? new JsonObject { ["path"] = env.Path, ["weather"] = env.Weather, ["likely"] = new JsonArray([.. (env.Likely ?? []).Select(id => (JsonNode)id)]) }
+            : null;
+        node["weathers"] = layout == null ? null : new JsonArray([.. layout.Weathers.Select(weather => (JsonNode)new JsonObject { ["id"] = weather.Id, ["rate"] = weather.Rate })]);
+        node["timelines"] = new JsonObject
+        {
+            ["groups"] = scene.Groups.Count(group => group.Timelines is { Length: > 0 }),
+            ["slots"] = scene.Groups.Sum(group => group.Timelines?.Length ?? 0),
+        };
+        node["dropped"] = scene.Dropped;
+        // Nested group files an exclude pattern holds, per group: made with the group all the same (the game round decides).
+        node["nestedExcluded"] = new JsonArray([.. scene.Groups.Where(group => group.NestedExcluded is { Length: > 0 }).Select(group => (JsonNode)new JsonObject
+        {
+            ["group"] = group.Key,
+            ["path"] = group.Path,
+            ["count"] = group.NestedExcluded!.Length,
+            ["paths"] = new JsonArray([.. group.NestedExcluded.Select(path => (JsonNode)path)]),
+        })]);
+        node["layoutProblems"] = layout == null ? null : new JsonArray([.. layout.Problems.Select(problem => (JsonNode)problem)]);
+        return node;
+    }
+
+    /// <summary>
+    /// The duty sky: dutySky (the switch), state, path, weather, defaultWeather, weathers (the file's sections, with names), handle (address,
+    /// readState, loadState, refCount while held), loaded, section (its address) and sectionFound, active (the detour's flag), planDutySky (the
+    /// plan's), copyOn, framesApplied, problem, ready, gameProblem and the two scans. Framework thread.
+    /// </summary>
+    private JsonObject StageSkyNode(IReadOnlyList<WorldScan> scans)
+    {
+        var sky = session.Stage.Sky;
+        var game = session.StageEnvGame;
+        var handle = sky.Handle != 0 ? game.HandleState(sky.Handle) : null;
+        return new JsonObject
+        {
+            ["dutySky"] = session.Stage.DutySky,
+            ["state"] = sky.State.ToString(),
+            ["path"] = sky.Env?.Path,
+            ["weather"] = sky.State == StageSkyState.Off ? null : sky.Weather,
+            ["defaultWeather"] = sky.Env?.Weather,
+            ["weathers"] = new JsonArray([.. sky.Weathers.Select(id => (JsonNode)WeatherEntryNode(id))]),
+            ["handle"] = sky.Handle != 0 ? new JsonObject
+            {
+                ["address"] = Hex(sky.Handle),
+                ["readState"] = handle?.ReadState,
+                ["loadState"] = handle?.LoadState,
+                ["refCount"] = handle?.RefCount,
+            } : null,
+            ["loaded"] = sky.Handle != 0 && game.Loaded(sky.Handle),
+            ["section"] = sky.Section != 0 ? Hex(sky.Section) : null,
+            ["sectionFound"] = sky.Section != 0,
+            ["active"] = sky.Active,
+            ["planDutySky"] = session.WorldHooks.Plan.DutySky,
+            ["copyOn"] = session.WorldHooks.CopyOn,
+            ["framesApplied"] = sky.FramesApplied,
+            ["problem"] = sky.Problem,
             ["ready"] = game.Ready,
             ["gameProblem"] = game.Problem,
             ["scans"] = new JsonArray([.. scans.Select(scan => (JsonNode)new JsonObject

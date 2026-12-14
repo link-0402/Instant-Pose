@@ -36,6 +36,10 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     private string? problem;
     // Why the stage's last show, switch or move was refused.
     private string? stageProblem;
+    // The stage radius while its slider is dragged; set when it is let go.
+    private float? stageRadius;
+    // The Stage section's duty zone id (0: none typed).
+    private int stageTerritory;
     // The id field's value while typed; set on Enter.
     private int weatherId;
     private bool weatherIdTyping;
@@ -75,7 +79,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawWater(session, session.WorldWaterHousing);
         DrawHouse(session, session.WorldWaterHousing);
         DrawVoid(session.WorldVoid);
-        DrawStage(session.Stage);
+        DrawStage(session.Stage, session.WeatherSheet);
         DrawStudio(session.StudioSets);
         DrawFestivals(session.Festivals);
         DrawSections(session);
@@ -444,10 +448,13 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     }
 
     /// <summary>
-    /// The stage (<see cref="WorldStage"/>): a duty scene rebuilt around the selected actor on top of the void, its floor and lights switched,
-    /// and moved onto the selected actor again. The first draw starts its scans on a worker thread; a show refused (or a piece that didn't load) shows here.
+    /// The stage (<see cref="WorldStage"/>): a duty scene rebuilt around the selected actor on top of the void, how far it is built while it
+    /// builds, its floor, ground, lights and duty sky switched (the floor and ground only for a stage that has them), its radius, moved onto the
+    /// selected actor again, and its animated states folded (only for a stage that names them); any duty built by its zone id (curated, else
+    /// generated: <see cref="WorldStage.ShowTerritory"/>). The first draw starts its scans on a worker
+    /// thread; a show refused (or a piece that didn't load) shows here.
     /// </summary>
-    private void DrawStage(WorldStage stage)
+    private void DrawStage(WorldStage stage, WeatherCatalog weathers)
     {
         stage.Prepare();
         var on = stage.On;
@@ -457,7 +464,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Hint("No stages could be read.");
             return;
         }
-        var selected = stage.Catalog.Find(stage.Selected) ?? stage.Catalog.Scenes[0];
+        // A generated stage (shown by its zone id) isn't in the catalog: the shown one comes first.
+        var selected = stage.Scene ?? stage.Catalog.Find(stage.Selected) ?? stage.Catalog.Scenes[0];
         Ui.Label("Scene");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##world-stage-scene", selected.Name))
@@ -480,18 +488,109 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
                 stageProblem = null;
             }
         Ui.Tooltip("Build the scene around the selected actor. This also hides the zone.");
-        var ice = stage.IceFloor;
-        if (Ui.Checkbox("Ice floor##world-stage-floor", ref ice))
-            stageProblem = stage.SetIceFloor(ice);
-        Ui.Tooltip("The duty's ice floor. Untick for the dark floor.");
+        // Any duty by its zone id: its curated stage, else one generated from the duty's files (read in the background the first time).
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X * 0.4f);
+        ImGui.InputInt("##world-stage-territory", ref stageTerritory, 0, 0);
+        Ui.Tooltip("A duty's zone id (TerritoryType).");
+        ImGui.SameLine();
+        if (Ui.IconTextButton(FontAwesomeIcon.Hammer, "Build duty", "Build the duty with this zone id around the selected actor. A duty without a ready-made stage is built from its own files, which takes a moment the first time.", enabled: stageTerritory > 0))
+            stageProblem = stage.ShowTerritory((uint)stageTerritory);
+        if (on && stage.Queued > 0)
+            Ui.HintWrapped($"Building: {stage.Made} of {stage.Made + stage.Queued} pieces made.");
+        if (selected.Floor != null)
+        {
+            var ice = stage.IceFloor;
+            if (Ui.Checkbox("Ice floor##world-stage-floor", ref ice))
+                stageProblem = stage.SetIceFloor(ice);
+            Ui.Tooltip("The duty's ice floor. Untick for the dark floor.");
+        }
+        if (selected.Plates.Length > 0)
+        {
+            var ground = stage.Ground;
+            if (Ui.Checkbox("Ground##world-stage-ground", ref ground))
+                stageProblem = stage.SetGround(ground);
+            Ui.Tooltip("The duty's terrain under the stage.");
+        }
         var lit = stage.DutyLights;
         if (Ui.Checkbox("Duty lights##world-stage-lights", ref lit))
             stageProblem = stage.SetDutyLights(lit);
-        Ui.Tooltip("Add the duty's two lights. You can edit them in Lights.");
+        Ui.Tooltip($"Add the duty's lights, up to the {WorldStage.MaxLights} nearest the stage. You can edit them in Lights. They aren't saved with the scene.");
+        if (selected.Env != null)
+            DrawDutySky(stage, weathers);
+        // The radius takes effect when the slider is let go: a change while shown builds the stage again.
+        var radius = stageRadius ?? stage.Radius;
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##world-stage-radius", ref radius, WorldStage.MinRadius, WorldStage.MaxRadius, "Radius %.0f m", ImGuiSliderFlags.AlwaysClamp))
+            stageRadius = radius;
+        if (ImGui.IsItemDeactivatedAfterEdit() && stageRadius is { } picked)
+        {
+            stageProblem = stage.SetRadius(picked);
+            stageRadius = null;
+        }
+        Ui.Tooltip("How far from the duty's start pieces are built. A smaller radius builds faster.");
         if (Ui.IconTextButton(FontAwesomeIcon.Crosshairs, "Move to the selected actor", "Rebuild the stage around the selected actor.", enabled: on))
             stageProblem = stage.Move();
+        if (selected.Groups.Any(group => group.Timelines is { Length: > 0 }))
+            DrawAnimatedStates(stage, selected, on);
         if ((stageProblem ?? stage.Problem) is { } trouble)
             Ui.Banner("world-stage-problem", Severity.Warning, trouble);
+    }
+
+    /// <summary>The stage's animated states, folded: each group with timelines, then each named slot with Play and Stop (shown only while the stage is).</summary>
+    private void DrawAnimatedStates(WorldStage stage, StageScene scene, bool on)
+    {
+        if (!ImGui.CollapsingHeader("Animated states###world-stage-states"))
+            return;
+        if (!on)
+        {
+            Ui.Hint("Show the stage to play its animated states.");
+            return;
+        }
+        foreach (var group in scene.Groups.Where(group => group.Timelines is { Length: > 0 }))
+        {
+            Ui.Muted(group.Key);
+            foreach (var timeline in group.Timelines!)
+            {
+                ImGui.PushID($"world-stage-state-{group.Key}-{timeline.Slot}");
+                if (Ui.IconButton("play", FontAwesomeIcon.Play, $"Play {timeline.Name}."))
+                    stageProblem = stage.PlayTimeline(group.Key, timeline.Slot);
+                ImGui.SameLine();
+                if (Ui.IconButton("stop", FontAwesomeIcon.Stop, $"Stop {timeline.Name}."))
+                    stageProblem = stage.StopTimeline(group.Key, timeline.Slot);
+                ImGui.SameLine();
+                ImGui.AlignTextToFramePadding();
+                var state = stage.Playing.Contains((group.Key, timeline.Slot)) ? " (playing)"
+                    : stage.PendingPlays.Contains((group.Key, timeline.Slot)) ? " (waiting to load)" : string.Empty;
+                ImGui.TextUnformatted($"{timeline.Slot}: {timeline.Name}{state}");
+                ImGui.PopID();
+            }
+        }
+    }
+
+    /// <summary>The duty sky's switch, the weather picker when the duty's file has more than one weather, and why the sky isn't shown.</summary>
+    private void DrawDutySky(WorldStage stage, WeatherCatalog weathers)
+    {
+        var dutySky = stage.DutySky;
+        if (Ui.Checkbox("Duty sky##world-stage-sky", ref dutySky))
+            stageProblem = stage.SetDutySky(dutySky);
+        Ui.Tooltip("Show the duty's own sky, light and fog. Your environment changes still apply on top.");
+        var sky = stage.Sky;
+        if (sky.State == StageSkyState.Shown && sky.Weathers.Length > 1)
+        {
+            string Name(byte id) => weathers.Find(id)?.Name is { Length: > 0 } name ? name : $"Weather {id}";
+            Ui.Label("Duty weather");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##world-stage-sky-weather", Name(sky.Weather)))
+            {
+                closeOnEscape();
+                foreach (var id in sky.Weathers)
+                    if (ImGui.Selectable($"{Name(id)}##world-stage-sky-{id}", id == sky.Weather) && id != sky.Weather)
+                        stageProblem = stage.SetSkyWeather(id);
+                ImGui.EndCombo();
+            }
+        }
+        if (sky.Problem is { } trouble)
+            Ui.Banner("world-stage-sky-problem", Severity.Warning, trouble);
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)
