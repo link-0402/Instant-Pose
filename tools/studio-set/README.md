@@ -49,14 +49,14 @@ $run = "$env:USERPROFILE\.claude\hooks\blender-run.ps1"
   - `brighten_texture` scales the colour map up instead of tinting above 1.0.
   - The checked-in file holds the backdrop palette for mat_paper and mat_plaster (default white,
     `brighten_texture` on, so no tint exceeds 1.0).
-  - It also holds the diffuser's `lit`: `emissive_colour` (1.0, 0.875, 0.719) times `emissive_strength` 1.6, which
-    gives (1.6, 1.4, 1.15). The default is `unlit`. The calibration glow (2, 1, 0.2) already blooms strongly in game,
-    so 1.6 is a first guess.
+  - It also holds the diffuser's `lit`: `emissive_colour` (1.0, 0.875, 0.719) times `emissive_strength` 0.7, which
+    gives (0.7, 0.61, 0.50). The default is `unlit`. The first guess, 1.6 (1.6, 1.4, 1.15), read solid white with a
+    wide bloom head-on at night in game (2026-12-14), so it was lowered.
 - Every model in the manifest has `piece` (the base model's name) and `variant`. Base models take their materials'
   default variant name, else `default`; variant models also have `variant_of`. These are the fields
   `make_catalog.py` reads.
   - A layout variant name that no model has (for example `white_toward_subject` on ip_vflat, `silver` on
-    ip_reflector) stops `make_catalog.py`. With `--lenient` it falls back to the piece's base model, with a warning.
+    ip_reflector) falls back to the piece's base model in `make_catalog.py`, with a note. With `--strict` it stops the script.
 - `--normal-format bc1|bc7` (default bc7) and `--max-texture <px>` (scale down, aspect kept, sides a multiple of 4).
 - Limits:
   - 65,535 vertices per mesh. The exporter stops and asks you to split the object; it does not split meshes itself.
@@ -144,7 +144,7 @@ from the front (Blender -Y, game +Z):
 
 - What `_s` R, G and A do. The R and G packing is still a guess.
 - What the `_n` blue channel means, and whether 128 is neutral.
-- The right emissive strength for the diffusers.
+- The right emissive strength for the diffusers (0.7 not yet seen in game).
 - Whether `bg.shpk` clamps `g_DiffuseColor` above 1.0. `brighten_texture` avoids the question for the backdrops.
 - Whether BC1 normals (`--normal-format bc1`, as vanilla mostly uses) look good enough.
 - Whether `g_NormalScale` scales the normal map in `bg.shpk`.

@@ -373,7 +373,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     }
 
     /// <summary>
-    /// Studio sets (<see cref="StudioSets"/>): a built-in layout picked from a combo (its description under it), placed around your character
+    /// Studio sets (<see cref="StudioSets"/>): a built-in layout picked from a combo (its description under it, and a pointer to Void mode for
+    /// a layout with a room, whose inside the zone's scenery pokes into), placed around your character
     /// (replacing one placed) or removed, then each variant group as a combo (the set's own variants, or one option for all its pieces) and the
     /// matching lights. Place is disabled with why: no sets installed, files missing, Penumbra missing or switched off.
     /// </summary>
@@ -404,6 +405,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         }
         if (picked.Description.Length > 0)
             Ui.HintWrapped(picked.Description);
+        if (picked.HasRoom)
+            Ui.HintWrapped("Tip: turn on Hide the zone under Void to clear the zone's scenery from the room.");
         var refusal = studio.Refusal();
         if (Ui.IconTextButton(FontAwesomeIcon.Cube, "Place set", refusal ?? "Place the set around your character, facing the way it faces.", enabled: refusal == null))
             problem = studio.Place(picked.Name).Problem;

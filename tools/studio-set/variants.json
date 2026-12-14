@@ -7,7 +7,7 @@
   "Every other variant writes material/<material>_<variant>.mtrl and bgparts/<piece>_<variant>.mdl.",
   "brighten_texture: true brightens the colour map so the strongest target needs a tint of about 1 instead of above 1."
  ],
- "emissive_strength": 1.6,
+ "emissive_strength": 0.7,
  "palettes": {
   "backdrop": {
    "white":        {"target_srgb": [0.94, 0.94, 0.94]},

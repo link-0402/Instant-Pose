@@ -18,6 +18,8 @@ them to Penumbra from there). All conversion to game space happens here, so the 
     base model with a printed note (with --strict it stops the script).
   * Light anchors: the generator's piece_light_anchors (piece-local Blender), else the first lit item's local anchor. Each lit item's colour
     temperature and relative intensity go on the item.
+  * Room lift (ROOM_LIFT below): every item of a layout holding ip_room_floor is written 0.005 m higher in game Y, so the room's floor
+    clears the zone's ground (z-fighting) and the layout keeps its own relative heights.
   * Variant groups (UI combos): DEFAULT_GROUPS below, or --groups FILE ([{"name": ..., "pieces": [...]}]). A group offers every variant its
     pieces have; one offering fewer than two is left out.
 
@@ -40,6 +42,13 @@ DEFAULT_GROUPS = [
     {"name": "Paper colour", "pieces": ["ip_sweep_paper", "ip_cyc"]},
     {"name": "Lights", "pieces": [], "lit_pieces": True},
 ]
+
+# Game metres added to the height (game Y) of every item of a layout holding the room floor: its tiles are a plane at their origin, exactly
+# the grounded y, so the zone's ground z-fights through them (in-game round, 2026-12-14). The whole layout goes up, so its own heights stay
+# (the paper sheet 1.2 mm over the concrete) and the light anchors, piece-local, go with their pieces. Layouts without it stay at 0. Applied
+# to the written position only; the anchor check uses the generator's.
+ROOM_FLOOR = "ip_room_floor"
+ROOM_LIFT = 0.005
 
 
 def to_game(v):
@@ -148,6 +157,7 @@ def convert(manifest, layouts, groups_config=None, strict=False, log=print):
     problems = []
     for name, preset in layouts.get("presets", {}).items():
         items = []
+        lift = ROOM_LIFT if any(item["piece"] == ROOM_FLOOR for item in preset.get("items", [])) else 0.0
         for item in preset.get("items", []):
             piece = item["piece"]
             if piece not in pieces:
@@ -164,7 +174,7 @@ def convert(manifest, layouts, groups_config=None, strict=False, log=print):
             yaw = float(item.get("yaw_degrees", 0.0))
             scale = float(item.get("scale", 1.0))
             position = to_game(item["position"])
-            out = {"Piece": piece, "Position": rounded(position), "YawDegrees": round(yaw, 4), "Scale": scale, "Variant": variant}
+            out = {"Piece": piece, "Position": rounded(add(position, [0.0, lift, 0.0])), "YawDegrees": round(yaw, 4), "Scale": scale, "Variant": variant}
             light = item.get("light_anchor")
             if light:
                 if piece not in anchors:
@@ -254,6 +264,15 @@ def self_test():
         raise AssertionError("strict took a variant with no model")
     except SystemExit:
         pass
+    # A layout with a room floor is lifted whole, the floor and every other item alike; one without stays on the ground.
+    floor = PREFIX + "bgparts/ip_room_floor.mdl"
+    manifest["files"][floor] = "bgparts/ip_room_floor.mdl"
+    manifest["models"][floor] = {"variant_of": None}
+    tiles = convert(manifest, {"presets": {"Room": {"items": [{"piece": "ip_room_floor", "position": [2.4, 2.3, 0.0]}, item]},
+                                           "Open": {"items": [item]}}}, [], log=notes.append)
+    room, open_ = tiles["Layouts"]
+    assert room["Items"][0]["Position"] == [2.4, 0.005, -2.3] and room["Items"][1]["Position"] == [0.0, 0.005, 0.0], room
+    assert open_["Items"][0]["Position"] == [0.0, 0.0, 0.0], open_
     print("make_catalog self-test passed")
 
 

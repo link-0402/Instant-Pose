@@ -607,7 +607,7 @@
      "Piece": "ip_room_floor",
      "Position": [
       -2.4,
-      0.0,
+      0.005,
       2.3
      ],
      "YawDegrees": 0.0,
@@ -618,7 +618,7 @@
      "Piece": "ip_room_floor",
      "Position": [
       -2.4,
-      0.0,
+      0.005,
       -2.3
      ],
      "YawDegrees": 0.0,
@@ -629,7 +629,7 @@
      "Piece": "ip_room_floor",
      "Position": [
       2.4,
-      0.0,
+      0.005,
       2.3
      ],
      "YawDegrees": 0.0,
@@ -640,7 +640,7 @@
      "Piece": "ip_room_floor",
      "Position": [
       2.4,
-      0.0,
+      0.005,
       -2.3
      ],
      "YawDegrees": 0.0,
@@ -651,7 +651,7 @@
      "Piece": "ip_room_wall_back",
      "Position": [
       -2.4,
-      0.0,
+      0.005,
       -4.68
      ],
      "YawDegrees": 0.0,
@@ -662,7 +662,7 @@
      "Piece": "ip_room_wall_back",
      "Position": [
       2.4,
-      0.0,
+      0.005,
       -4.68
      ],
      "YawDegrees": 0.0,
@@ -673,7 +673,7 @@
      "Piece": "ip_room_wall_left",
      "Position": [
       -4.88,
-      0.0,
+      0.005,
       2.3
      ],
      "YawDegrees": 0.0,
@@ -684,7 +684,7 @@
      "Piece": "ip_room_wall_left",
      "Position": [
       -4.88,
-      0.0,
+      0.005,
       -2.3
      ],
      "YawDegrees": 0.0,
@@ -695,7 +695,7 @@
      "Piece": "ip_room_wall_right",
      "Position": [
       4.88,
-      0.0,
+      0.005,
       2.3
      ],
      "YawDegrees": 0.0,
@@ -706,7 +706,7 @@
      "Piece": "ip_room_wall_left",
      "Position": [
       4.88,
-      0.0,
+      0.005,
       -2.3
      ],
      "YawDegrees": 180.0,
@@ -717,7 +717,7 @@
      "Piece": "ip_room_ceiling_rig",
      "Position": [
       -2.4,
-      0.0,
+      0.005,
       2.3
      ],
      "YawDegrees": 0.0,
@@ -728,7 +728,7 @@
      "Piece": "ip_room_ceiling_rig",
      "Position": [
       -2.4,
-      0.0,
+      0.005,
       -2.3
      ],
      "YawDegrees": 0.0,
@@ -739,7 +739,7 @@
      "Piece": "ip_room_ceiling_rig",
      "Position": [
       2.4,
-      0.0,
+      0.005,
       2.3
      ],
      "YawDegrees": 0.0,
@@ -750,7 +750,7 @@
      "Piece": "ip_room_ceiling_rig",
      "Position": [
       2.4,
-      0.0,
+      0.005,
       -2.3
      ],
      "YawDegrees": 0.0,
@@ -761,7 +761,7 @@
      "Piece": "ip_sweep_paper",
      "Position": [
       0.0,
-      0.0,
+      0.005,
       -1.05
      ],
      "YawDegrees": 0.0,
@@ -772,7 +772,7 @@
      "Piece": "ip_gaffer_mark",
      "Position": [
       0.0,
-      0.0,
+      0.005,
       0.0
      ],
      "YawDegrees": 0.0,
@@ -783,7 +783,7 @@
      "Piece": "ip_softbox_octa",
      "Position": [
       -2.35,
-      0.0,
+      0.005,
       2.2
      ],
      "YawDegrees": 133.1,
@@ -798,7 +798,7 @@
      "Piece": "ip_softbox_rect",
      "Position": [
       2.1,
-      0.0,
+      0.005,
       1.75
      ],
      "YawDegrees": -129.8,
@@ -813,7 +813,7 @@
      "Piece": "ip_stripbox",
      "Position": [
       2.05,
-      0.0,
+      0.005,
       -1.45
      ],
      "YawDegrees": -54.7,
@@ -828,7 +828,7 @@
      "Piece": "ip_vflat",
      "Position": [
       -3.35,
-      0.0,
+      0.005,
       -0.75
      ],
      "YawDegrees": 62.0,
@@ -839,7 +839,7 @@
      "Piece": "ip_camera_tripod",
      "Position": [
       0.0,
-      0.0,
+      0.005,
       3.55
      ],
      "YawDegrees": 180.0,
@@ -850,7 +850,7 @@
      "Piece": "ip_backdrop_rack",
      "Position": [
       -4.5,
-      0.0,
+      0.005,
       -2.75
      ],
      "YawDegrees": 90.0,
@@ -861,7 +861,7 @@
      "Piece": "ip_posing_bench",
      "Position": [
       3.9,
-      0.0,
+      0.005,
       -0.5
      ],
      "YawDegrees": -90.0,
@@ -872,7 +872,7 @@
      "Piece": "ip_posing_stool",
      "Position": [
       -4.05,
-      0.0,
+      0.005,
       3.55
      ],
      "YawDegrees": 0.0,
@@ -883,7 +883,7 @@
      "Piece": "ip_apple_box_full",
      "Position": [
       -4.0,
-      0.0,
+      0.005,
       1.65
      ],
      "YawDegrees": 0.0,
@@ -894,7 +894,7 @@
      "Piece": "ip_apple_box_half",
      "Position": [
       -4.0,
-      0.0,
+      0.005,
       1.05
      ],
      "YawDegrees": 12.0,
@@ -905,7 +905,7 @@
      "Piece": "ip_stand_light",
      "Position": [
       3.95,
-      0.0,
+      0.005,
       -3.65
      ],
      "YawDegrees": 0.0,
@@ -916,7 +916,7 @@
      "Piece": "ip_sandbag",
      "Position": [
       -2.305,
-      0.0,
+      0.005,
       2.395
      ],
      "YawDegrees": 193.1,
@@ -927,7 +927,7 @@
      "Piece": "ip_sandbag",
      "Position": [
       2.066,
-      0.0,
+      0.005,
       1.947
      ],
      "YawDegrees": -189.8,
@@ -938,7 +938,7 @@
      "Piece": "ip_sandbag",
      "Position": [
       2.032,
-      0.0,
+      0.005,
       -1.649
      ],
      "YawDegrees": 5.3,
@@ -949,7 +949,7 @@
      "Piece": "ip_cable_floor",
      "Position": [
       -3.634,
-      0.0,
+      0.005,
       2.462
      ],
      "YawDegrees": -193.5,
@@ -960,7 +960,7 @@
      "Piece": "ip_cable_floor",
      "Position": [
       3.395,
-      0.0,
+      0.005,
       1.948
      ],
      "YawDegrees": -33.7,
@@ -971,7 +971,7 @@
      "Piece": "ip_cable_floor",
      "Position": [
       3.261,
-      0.0,
+      0.005,
       -1.95
      ],
      "YawDegrees": -2.6,

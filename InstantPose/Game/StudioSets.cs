@@ -53,7 +53,14 @@ internal sealed record StudioItemLight(float Kelvin, float Intensity);
 /// <summary>A piece in a layout, in game space relative to the subject (at the origin, facing +Z): position, yaw about +Y in degrees, uniform scale, variant.</summary>
 internal sealed record StudioItem(string Piece, Vector3 Position, float YawDegrees, float Scale, string Variant, StudioItemLight? Light);
 
-internal sealed record StudioLayout(string Name, string Description, IReadOnlyList<StudioItem> Items);
+internal sealed record StudioLayout(string Name, string Description, IReadOnlyList<StudioItem> Items)
+{
+    /// <summary>The room shell's pieces' name start (floor, walls, ceiling).</summary>
+    public const string RoomPrefix = "ip_room_";
+
+    /// <summary>Whether the layout builds a room, whose inside the zone's scenery can poke into.</summary>
+    public bool HasRoom => Items.Any(item => item.Piece.StartsWith(RoomPrefix, StringComparison.Ordinal));
+}
 
 /// <summary>A choice shown as one combo ("Paper colour", "Lights"): the pieces it changes and the variants it offers.</summary>
 internal sealed record StudioGroup(string Name, IReadOnlyList<string> Pieces, IReadOnlyList<string> Options);
@@ -384,6 +391,30 @@ internal static class StudioMath
                 return option;
         return item.Variant;
     }
+
+    /// <summary>
+    /// The group's choice a placed layout starts with: the variant its items of the group show (null, each its own, when they differ), else
+    /// the group's default (its first piece's default that it offers, else its first option).
+    /// </summary>
+    public static string? LayoutChoice(StudioCatalog catalog, StudioLayout layout, StudioGroup group)
+    {
+        var shown = layout.Items.Where(item => group.Pieces.Contains(item.Piece) && group.Options.Contains(item.Variant)).Select(item => item.Variant).Distinct().ToList();
+        if (shown.Count > 0)
+            return shown.Count == 1 ? shown[0] : null;
+        return group.Pieces.Select(piece => catalog.Pieces[piece].DefaultVariant).FirstOrDefault(group.Options.Contains) ?? group.Options[0];
+    }
+
+    /// <summary>
+    /// A matching light's label: "Studio light: " and its piece's name without <c>ip_</c> and underscores, numbered when the layout holds the
+    /// piece more than once (by its place among them, so it stays the same whatever else is lit).
+    /// </summary>
+    public static string LightLabel(StudioLayout layout, int item)
+    {
+        var piece = layout.Items[item].Piece;
+        var name = (piece.StartsWith("ip_", StringComparison.Ordinal) ? piece[3..] : piece).Replace('_', ' ');
+        var same = layout.Items.Count(other => other.Piece == piece);
+        return same > 1 ? $"Studio light: {name} {layout.Items.Take(item + 1).Count(other => other.Piece == piece)}" : $"Studio light: {name}";
+    }
 }
 
 /// <summary>What the game holds for a spawned piece now: whether it is alive (guarded), its model's load state (7 loaded) and its draw state (3 drawn, 4 failed).</summary>
@@ -540,8 +571,9 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
     }
 
     /// <summary>
-    /// Places the layout around your GPose character, removing a set placed before. Whether it was placed, and why not or a note (pieces or
-    /// lights that failed); a refusal leaves a set placed before as it was, unless the files couldn't be served after it was removed.
+    /// Places the layout around your GPose character, removing a set placed before; each variant group's choice is reset to the layout's own
+    /// (<see cref="StudioMath.LayoutChoice"/>) once the files are served. Whether it was placed, and why not or a note (pieces or lights that
+    /// failed); a refusal leaves a set placed before as it was, unless the files couldn't be served after it was removed (the choices kept then).
     /// </summary>
     public (bool Placed, string? Problem) Place(string name)
     {
@@ -555,6 +587,11 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
         if (ServeFiles() is { } refused)
             return (false, refused);
         Layout = layout;
+        // Each group starts at the layout's own choice (Low-key's black paper), not one made for another set.
+        choices.Clear();
+        foreach (var group in Catalog.Groups)
+            if (StudioMath.LayoutChoice(Catalog, layout, group) is { } option)
+                choices[group.Name] = option;
         var failed = 0;
         for (var index = 0; index < layout.Items.Count; index++)
         {
@@ -803,7 +840,7 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
                 continue;
             var anchor = Catalog.Pieces[piece.Source.Piece].Anchor!;
             var values = StudioMath.Light(StudioMath.PlaceAnchor(anchor, piece.Placement), anchor.BeamDegrees, piece.Source.Light);
-            var (id, problem) = lights.Make(values, $"Studio light {piece.Item + 1}");
+            var (id, problem) = lights.Make(values, Layout is { } layout ? StudioMath.LightLabel(layout, piece.Item) : "Studio light");
             piece.Light = id;
             first ??= problem;
         }

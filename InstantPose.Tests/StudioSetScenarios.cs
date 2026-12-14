@@ -10,7 +10,8 @@ namespace InstantPose.Tests;
 /// Studio sets (<see cref="StudioCatalogs"/>, <see cref="StudioMath"/>, <see cref="StudioSets"/>) over a fake game: the catalog parses; paths
 /// that aren't our own new bg paths, files that leave the folder and layouts naming unknown pieces or variants are refused; a piece 2 m behind
 /// the subject in Blender lands 2 m behind the character's facing at any yaw; the generator's own anchor numbers come out of the placement
-/// (the yaw's sign); the lights aim along the emitter; a variant choice makes only the pieces it changes again at the new path; the files'
+/// (the yaw's sign); the lights aim along the emitter, named by their piece; a variant choice makes only the pieces it changes again at the
+/// new path, and placing a layout resets the choices to its own; the files'
 /// temporary mod goes on the Base collection before any piece is made, comes off after they are destroyed, follows a new Base collection and
 /// comes back after a Penumbra restart; GPose's end and the game shutting down; refusals.
 /// </summary>
@@ -27,6 +28,7 @@ internal static class StudioSetScenarios
         Scenarios.Run(FilesFollowBase);
         Scenarios.Run(ExitsAndRefusals);
         Scenarios.Run(LightsFollowTheSet);
+        Scenarios.Run(ChoicesFollowTheLayout);
         Scenarios.Run(RefusesOutOfRange);
     }
 
@@ -278,11 +280,13 @@ internal static class StudioSetScenarios
     private sealed class FakeLights : IStudioLights
     {
         public readonly Dictionary<int, LightValues> Lights = [];
+        public readonly Dictionary<int, string> Labels = [];
         private int next;
 
         public (int? Id, string? Problem) Make(LightValues values, string label)
         {
             Lights[++next] = values;
+            Labels[next] = label;
             return (next, null);
         }
 
@@ -497,6 +501,47 @@ internal static class StudioSetScenarios
         r.Sets.Place("Plain");
         r.Sets.Clear("test");
         Assertions.Check(r.Warnings.Count(warning => warning.Contains("couldn't be removed")) == 1, $"files: a refused remove warned of once ({string.Join(" | ", r.Warnings)})");
+    }
+
+    static void ChoicesFollowTheLayout()
+    {
+        // Placing a layout resets each group to the layout's own choice: a choice made before (or for another set) doesn't carry over.
+        var f = new Fixture();
+        f.Sets.SetChoice("Paper colour", "white");
+        f.Sets.Place("Low-key");
+        Assertions.Check(f.Sets.Choice("Paper colour") == "black" && f.Sets.Choice("Lights") == "lit" && f.Sets.Pieces[0].Variant == "black",
+            $"choices: a place takes the layout's own (black paper, lit) over an earlier pick ({f.Sets.Choice("Paper colour")}, {f.Sets.Choice("Lights")})");
+        f.Sets.SetChoice("Paper colour", "white");
+        f.Sets.Place("Low-key");
+        Assertions.Check(f.Sets.Choice("Paper colour") == "black" && f.Sets.Pieces[0].Variant == "black", "choices: placed again, the pick made on the set is reset");
+        f.Sets.Place("Plain");
+        Assertions.Check(f.Sets.Choice("Paper colour") == "white" && f.Sets.Choice("Lights") == "unlit",
+            $"choices: a layout without the group's pieces takes the group's default ({f.Sets.Choice("Paper colour")}, {f.Sets.Choice("Lights")})");
+        f.Sets.SetChoice("Paper colour", "black");
+        f.Subject = null;
+        Assertions.Check(f.Sets.Place("Low-key").Placed == false && f.Sets.Choice("Paper colour") == "black" && f.Sets.Choice("Lights") == "unlit",
+            "choices: a refused place keeps them");
+        f.Sets.Clear("test");
+        Assertions.Check(f.Sets.Choice("Paper colour") == "black", "choices: a clear keeps them (the next place resets them)");
+
+        // Items of a group that show different variants: no single choice, each keeps its own.
+        var catalog = StudioCatalogs.Parse(Catalog());
+        var fresnel = catalog.Find("Low-key")!.Items[1];
+        var mixed = new StudioLayout("Mixed", string.Empty, [fresnel, fresnel with { Variant = "unlit" }]);
+        Assertions.Check(StudioMath.LayoutChoice(catalog, mixed, catalog.Group("Lights")!) == null, "choices: a group whose items differ is left as in the set");
+
+        // The matching lights are named by their piece, numbered only when the layout holds it more than once.
+        var g = new Fixture();
+        g.Sets.SetMatchingLights(true);
+        g.Sets.Place("Low-key");
+        g.Sets.SetChoice("Lights", "unlit");
+        g.Sets.SetChoice("Lights", "lit");
+        Assertions.Check(g.Lights.Labels.Values.All(label => label == "Studio light: fresnel"), $"labels: by the piece, the same after a relight ({string.Join(" | ", g.Lights.Labels.Values)})");
+        var two = new StudioLayout("Two", string.Empty, [fresnel, catalog.Find("Low-key")!.Items[2], fresnel]);
+        Assertions.Check(StudioMath.LightLabel(two, 0) == "Studio light: fresnel 1" && StudioMath.LightLabel(two, 2) == "Studio light: fresnel 2",
+            $"labels: a piece held twice is numbered ({StudioMath.LightLabel(two, 0)}, {StudioMath.LightLabel(two, 2)})");
+        Assertions.Check(catalog.Find("Low-key")!.HasRoom == false && new StudioLayout("Room", string.Empty, [fresnel with { Piece = "ip_room_floor" }]).HasRoom,
+            "room: a layout with an ip_room_ piece builds a room");
     }
 
     static void RefusesOutOfRange()
