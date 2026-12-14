@@ -24,6 +24,7 @@ internal static class ImagePoseSourceScenarios
         Scenarios.Run(ReadbackSizeKeepsProportions);
         Scenarios.Run(ImageSourceIsForcedLikeTheTPose);
         Scenarios.Run(ImageSourceNotes);
+        Scenarios.Run(ImageSourceIsCalibrated);
         Scenarios.Run(ProblemsArePlainLines);
         Scenarios.Run(StoreDownloadsGoodFiles);
         Scenarios.Run(StoreRefusesBadFiles);
@@ -202,6 +203,23 @@ internal static class ImagePoseSourceScenarios
         Assertions.Check(Notes(false, false).SequenceEqual([ImagePoseImport.LeftAlone, "Both hands are outside the picture and left as they are."]), "both out: said once");
         var leftOut = ImagePoseImport.Source(RestJoints(leftHand: false), "p").File;
         Assertions.Check(!leftOut.Bones.ContainsKey("j_te_l") && leftOut.Bones.ContainsKey("j_te_r"), "and the hand left out isn't written");
+    }
+
+    static void ImageSourceIsCalibrated()
+    {
+        var tpose = BuiltInPoses.Load(BuiltInPoses.TPose).File;
+        var joints = RestJoints();
+        var source = ImagePoseImport.Source(joints, "p").File;
+        var built = JointPose.Build(joints, tpose, ImagePoseImport.Calibration);
+        Assertions.Check(ImagePoseImport.Calibration.ChestPitchDegrees == -10 && ImagePoseImport.Calibration.HeadPitchDegrees == -10 &&
+                         source.Bones.Count == built.Bones.Count && source.Bones.All(pair => built.Bones.TryGetValue(pair.Key, out var other) && other == pair.Value),
+            "a picture's joints are posed with the calibration: the chest and head tipped back 10 degrees");
+        float FromTPose(PoseFile pose, string bone) => Apart(pose.Bones[bone].Rotation, tpose.Bones[bone].Rotation);
+        var (chest, head, pelvis) = (FromTPose(source, "j_sebo_c"), FromTPose(source, "j_kao"), FromTPose(source, "j_kosi"));
+        Assertions.Check(MathF.Abs(chest - 10) < 0.01f && MathF.Abs(head - 10) < 0.01f && pelvis < 0.01f,
+            $"the T-pose's own joints come back with j_sebo_c {chest:F3}° and j_kao {head:F3}° from it, j_kosi {pelvis:F4}°");
+        var plain = ImagePoseImport.Source(joints, "p", new JointPoseOptions()).File;
+        Assertions.Check(FromTPose(plain, "j_sebo_c") < 0.01f && FromTPose(plain, "j_kao") < 0.01f, "and without it, as they are");
     }
 
     static void ProblemsArePlainLines()
@@ -666,9 +684,20 @@ internal static class ImagePoseSourceScenarios
             $"its RGBA byte means per channel are the fixture's ({string.Join(", ", means.Select(mean => mean.ToString("F4")))})");
     }
 
-    /// <summary>The source the whole chain makes from the fixture's picture, as the feature makes it from a reference picture (no turn).</summary>
+    /// <summary>
+    /// The source the whole chain makes from the fixture's picture, as the feature makes it from a reference picture (no turn), but
+    /// uncalibrated, as the fixture's bones were written: they pin the chain, not <see cref="ImagePoseImport.Calibration"/>.
+    /// </summary>
     static ImportSource PictureSource(ImagePoseRuntime runtime, int width, int height, int seed) =>
-        ImagePoseImport.Estimate(runtime, ImagePoseScenarios.Pattern(width, height, seed), width, height, 0, "ImagePoseWide.png", CancellationToken.None);
+        ImagePoseImport.Estimate(runtime, ImagePoseScenarios.Pattern(width, height, seed), width, height, 0, "ImagePoseWide.png", CancellationToken.None,
+            new JointPoseOptions());
+
+    /// <summary>The angle between two rotations, in degrees, read with atan2 so tiny ones keep their precision.</summary>
+    static float Apart(System.Numerics.Quaternion a, System.Numerics.Quaternion b)
+    {
+        var d = System.Numerics.Quaternion.Normalize(a) * System.Numerics.Quaternion.Inverse(System.Numerics.Quaternion.Normalize(b));
+        return 2 * MathF.Atan2(new System.Numerics.Vector3(d.X, d.Y, d.Z).Length(), MathF.Abs(d.W)) * 180 / MathF.PI;
+    }
 
     static void PictureBonesMatchTheFixture()
     {
@@ -685,11 +714,19 @@ internal static class ImagePoseSourceScenarios
             var q = bone.Value.EnumerateArray().Select(value => (float)value.GetDouble()).ToArray();
             return new System.Numerics.Quaternion(q[0], q[1], q[2], q[3]);
         });
-        var worst = source.File.Bones.Where(pair => wanted.ContainsKey(pair.Key)).Select(pair =>
-                2 * MathF.Acos(Math.Min(1f, MathF.Abs(System.Numerics.Quaternion.Dot(pair.Value.Rotation, wanted[pair.Key])))) * 180 / MathF.PI)
+        var worst = source.File.Bones.Where(pair => wanted.ContainsKey(pair.Key)).Select(pair => Apart(pair.Value.Rotation, wanted[pair.Key]))
             .DefaultIfEmpty(180f).Max();
         Assertions.Check(wanted.Count > 0 && source.File.Bones.Keys.ToHashSet().SetEquals(wanted.Keys) && worst < 0.1f,
-            $"the fixture's picture through the whole chain writes the fixture's bones ({wanted.Count}), each within 0.1° (worst {worst:F4}°)");
+            $"the fixture's picture through the whole chain, uncalibrated, writes the fixture's bones ({wanted.Count}), each within 0.1° (worst {worst:F4}°)");
+
+        // As the feature imports it: the chest and head tipped 10 degrees from the fixture's, the pelvis as it is.
+        var (width, height) = (picture.GetProperty("width").GetInt32(), picture.GetProperty("height").GetInt32());
+        var calibrated = ImagePoseImport.Estimate(runtime, ImagePoseScenarios.Pattern(width, height, picture.GetProperty("seed").GetInt32()), width, height, 0, "p",
+            CancellationToken.None).File;
+        var (chest, head, pelvis) = (Apart(calibrated.Bones["j_sebo_c"].Rotation, wanted["j_sebo_c"]), Apart(calibrated.Bones["j_kao"].Rotation, wanted["j_kao"]),
+            Apart(calibrated.Bones["j_kosi"].Rotation, wanted["j_kosi"]));
+        Assertions.Check(MathF.Abs(chest - 10) < 0.1f && MathF.Abs(head - 10) < 0.1f && pelvis < 0.1f,
+            $"the picture imported as the feature does is calibrated: j_sebo_c {chest:F3}° and j_kao {head:F3}° from the fixture's, j_kosi {pelvis:F4}°");
     }
 
     /// <summary>

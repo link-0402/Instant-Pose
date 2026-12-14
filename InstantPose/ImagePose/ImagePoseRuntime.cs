@@ -146,14 +146,14 @@ internal sealed class ImagePoseRuntime(string modelFolder, string nativeFolder) 
     /// <summary>
     /// The pose in <paramref name="rgba"/> (<paramref name="width"/> x <paramref name="height"/>, 4 bytes a pixel) on <paramref name="reference"/>:
     /// the person in <paramref name="box"/> (the whole image when null) through both graphs, its joints read by
-    /// <see cref="ImagePoseMath.Joints"/> and posed by <see cref="JointPose.Build"/>.
+    /// <see cref="ImagePoseMath.Joints"/> and posed by <see cref="JointPose.Build"/> with <see cref="ImagePoseImport.Calibration"/>.
     /// </summary>
     public PoseFile Pose(ReadOnlySpan<byte> rgba, int width, int height, PersonBox? box, PoseFile reference)
     {
         var person = box ?? PersonBox.Whole(width, height);
         var crop = ImagePoseMath.Crop(person);
         var output = Run(ImagePoseMath.Tensor(rgba, width, height, crop), ImagePoseMath.Cliff(person, width, height));
-        return JointPose.Build(ImagePoseMath.Joints(output.Joints3d, output.Joints2d, crop, width, height), reference);
+        return JointPose.Build(ImagePoseMath.Joints(output.Joints3d, output.Joints2d, crop, width, height), reference, ImagePoseImport.Calibration);
     }
 
     /// <summary>The ONNX Runtime the process runs, the native library loaded first if it isn't yet.</summary>

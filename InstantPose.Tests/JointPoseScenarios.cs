@@ -23,6 +23,8 @@ internal static class JointPoseScenarios
         Scenarios.Run(MissingReferenceBones);
         Scenarios.Run(MirroredJointsMirrorThePose);
         Scenarios.Run(RandomPosesRoundTrip);
+        Scenarios.Run(ChestPitchTipsTheChest);
+        Scenarios.Run(ZeroChestPitchChangesNothing);
     }
 
     // The trunk and head bones, and each side's limbs, a full set of joints writes.
@@ -286,6 +288,70 @@ internal static class JointPoseScenarios
         Assertions.Check(whole, "every random pose writes every bone");
         Assertions.Check(bent < 0.1, $"40 bent random poses rebuild their limb, hand and foot directions (worst {bent:F4} degrees)");
         Assertions.Check(straight < 0.1, $"10 near-straight ones too (worst {straight:F4} degrees)");
+    }
+
+    static void ChestPitchTipsTheChest()
+    {
+        var reference = TPose();
+        var back = new JointPoseOptions { ChestPitchDegrees = -10 };
+        // Upright: the chest's turn is none, so the tipped one is -10 degrees about X and the bones between follow by their shares.
+        var pose = JointPose.Build(JointRig.Rest(reference), reference, back);
+        var chest = Delta(pose, reference, "j_sebo_c");
+        var off = new[]
+        {
+            Degrees(chest, About(Vector3.UnitX, -10)), Degrees(Delta(pose, reference, "j_sebo_a"), About(Vector3.UnitX, -10f / 3)),
+            Degrees(Delta(pose, reference, "j_sebo_b"), About(Vector3.UnitX, -20f / 3)), Degrees(Delta(pose, reference, "j_kubi"), About(Vector3.UnitX, -5)),
+            Degrees(Delta(pose, reference, "j_kosi"), Quaternion.Identity), Degrees(Delta(pose, reference, "j_kao"), Quaternion.Identity),
+        }.Max();
+        Assertions.Check(off < 0.01, $"an upright pose with the chest pitched -10: j_sebo_c -10 about X, j_sebo_a -10/3, j_sebo_b -20/3, j_kubi -5; pelvis and head stay (worst {off:F5})");
+        var up = Vector3.Transform(Vector3.UnitY, chest);
+        Assertions.Check(up.Z < -0.17f, $"negative tips the chest back: its up leans to -Z ({up.Z:F4})");
+
+        // Rolled and turned: the tip is about the chest's own left-right axis, so its shoulder line stays where it was measured.
+        var turn = About(Vector3.UnitY, 40) * About(Vector3.UnitZ, 30);
+        var joints = Turned(JointRig.Rest(reference), turn);
+        var plain = JointPose.Build(joints, reference);
+        pose = JointPose.Build(joints, reference, back);
+        var measured = Delta(plain, reference, "j_sebo_c");
+        var tipped = Delta(pose, reference, "j_sebo_c");
+        var own = Degrees(tipped, measured * About(Vector3.UnitX, -10));
+        var line = Degrees(Vector3.Transform(Vector3.UnitX, tipped), Vector3.Transform(Vector3.UnitX, measured));
+        Assertions.Check(own < 0.01 && line < 0.01, $"a rolled chest tips about its own X: measured * -10 about X (off {own:F5}), its X unmoved (off {line:F5})");
+        var pelvis = Delta(plain, reference, "j_kosi");
+        var head = Delta(plain, reference, "j_kao");
+        var follow = new[]
+        {
+            Degrees(Delta(pose, reference, "j_sebo_a"), MotionMath.Slerp(pelvis, tipped, 1f / 3)), Degrees(Delta(pose, reference, "j_sebo_b"), MotionMath.Slerp(pelvis, tipped, 2f / 3)),
+            Degrees(Delta(pose, reference, "j_kubi"), MotionMath.Slerp(tipped, head, 0.5f)),
+            Degrees(Delta(pose, reference, "j_kosi"), pelvis), Degrees(Delta(pose, reference, "j_kao"), head),
+        }.Max();
+        Assertions.Check(follow < 0.01, $"and j_sebo_a, j_sebo_b and j_kubi follow the tipped chest; pelvis and head stay (worst {follow:F5})");
+        string[] spine = ["j_sebo_a", "j_sebo_b", "j_sebo_c", "j_kubi"];
+        Assertions.Check(pose.Bones.Keys.ToHashSet().SetEquals(plain.Bones.Keys) && plain.Bones.Keys.Except(spine).All(bone => Same(pose.Bones[bone], plain.Bones[bone])),
+            "no other bone moves");
+    }
+
+    /// <summary>Whether two bones are the same bit for bit.</summary>
+    static bool Same(MotionTransform a, MotionTransform b)
+    {
+        static IEnumerable<int> Bits(MotionTransform t) =>
+            new[] { t.Position.X, t.Position.Y, t.Position.Z, t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W, t.Scale.X, t.Scale.Y, t.Scale.Z }
+                .Select(BitConverter.SingleToInt32Bits);
+        return Bits(a).SequenceEqual(Bits(b));
+    }
+
+    static void ZeroChestPitchChangesNothing()
+    {
+        var reference = TPose();
+        var same = true;
+        for (var seed = 0; seed < 10; seed++)
+        {
+            var joints = RandomPose(new Random(400 + seed), reference, false);
+            var plain = JointPose.Build(joints, reference);
+            var zero = JointPose.Build(joints, reference, new JointPoseOptions { ChestPitchDegrees = 0 });
+            same &= plain.Bones.Count == zero.Bones.Count && plain.Bones.All(pair => zero.Bones.TryGetValue(pair.Key, out var other) && Same(other, pair.Value));
+        }
+        Assertions.Check(same, "a chest pitch of 0 gives every bone bit for bit as no options do (10 random poses)");
     }
 
     /// <summary>Each side's upper arm, forearm, hand direction, palm normal, thigh, shin and foot.</summary>

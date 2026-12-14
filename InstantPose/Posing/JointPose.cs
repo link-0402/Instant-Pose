@@ -30,6 +30,9 @@ internal sealed record JointPoseOptions
 
     /// <summary>The head turned this many degrees more about its own left-right axis, positive tipping the chin down: a calibration for where the nose sits.</summary>
     public float HeadPitchDegrees { get; init; }
+
+    /// <summary>The chest turned this many degrees more about its own left-right axis, positive tipping it forward: a calibration for the trunk's lean.</summary>
+    public float ChestPitchDegrees { get; init; }
 }
 
 /// <summary>
@@ -112,8 +115,9 @@ internal static class JointPose
 
     /// <summary>
     /// The pelvis (<c>j_kosi</c>) and the chest (<c>j_sebo_c</c>) from the hip and shoulder lines, each held upright by the line from
-    /// the hips' middle to the shoulders' (+Y, for the joints and the reference alike, when any of the four is unseen); the spine's
-    /// middle bones share the turn between them. Returns both turns, null where unmeasured.
+    /// the hips' middle to the shoulders' (+Y, for the joints and the reference alike, when any of the four is unseen); the chest then
+    /// pitched by <see cref="JointPoseOptions.ChestPitchDegrees"/>. The spine's middle bones share the turn between them. Returns both
+    /// turns, null where unmeasured.
     /// </summary>
     private static (Quaternion? Pelvis, Quaternion? Chest) Trunk(Work pose)
     {
@@ -132,6 +136,9 @@ internal static class JointPose
         var chest = shoulders
             ? Delta(Frame(pose[BodyJoint.LeftShoulder] - pose[BodyJoint.RightShoulder], up), Frame(pose.At("j_ude_a_l") - pose.At("j_ude_a_r"), restUp))
             : null;
+        // Skipped at 0 so the turn stays bit for bit what it was without the option.
+        if (chest is { } measured && pose.Options.ChestPitchDegrees != 0)
+            chest = Quaternion.Normalize(measured * Quaternion.CreateFromAxisAngle(Vector3.UnitX, pose.Options.ChestPitchDegrees * MathF.PI / 180));
         if (pelvis is { } p)
             pose.Write("j_kosi", p);
         if (chest is { } c)

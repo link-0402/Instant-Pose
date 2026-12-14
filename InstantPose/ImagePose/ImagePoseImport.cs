@@ -5,8 +5,8 @@ namespace InstantPose.ImagePose;
 
 /// <summary>
 /// Pose from picture as an import source: a picture's pixels (as the reference window shows it, turned) through both graphs, its joints
-/// posed on Brio's T-pose by <see cref="JointPose.Build"/>, with what the pose leaves alone in its notes; and the plain line a failure
-/// shows. No game access: the offline tests compile this file.
+/// posed on Brio's T-pose by <see cref="JointPose.Build"/> with <see cref="Calibration"/>, with what the pose leaves alone in its notes;
+/// and the plain line a failure shows. No game access: the offline tests compile this file.
 /// </summary>
 internal static class ImagePoseImport
 {
@@ -15,15 +15,23 @@ internal static class ImagePoseImport
 
     public const string LeftAlone = "Feet, fingers and the face are left as they are.";
 
+    /// <summary>
+    /// How every picture's joints are posed: the model leans the chest and head forward, so both tip back 10 degrees. Measured
+    /// 2026-12-14 on 11 in-game poses against the real skeleton and 43 pose-pack pictures (vault note "Pose From Image"); the pelvis
+    /// and thighs lean inconsistently between the two, so they stay as measured.
+    /// </summary>
+    public static readonly JointPoseOptions Calibration = new() { ChestPitchDegrees = -10, HeadPitchDegrees = -10 };
+
     // The reference the joints are posed on, read once.
     private static readonly Lazy<PoseFile> Reference = new(() => BuiltInPoses.Load(BuiltInPoses.TPose).File);
 
     /// <summary>
     /// The pose in <paramref name="rgba"/> (<paramref name="width"/> x <paramref name="height"/>, tight RGBA) shown turned by
     /// <paramref name="degrees"/>: the whole shown picture as the person's box, both graphs on <paramref name="runtime"/>, then
-    /// <see cref="Source"/>. Off the framework thread.
+    /// <see cref="Source"/> (with <paramref name="options"/>, <see cref="Calibration"/> when null). Off the framework thread.
     /// </summary>
-    public static ImportSource Estimate(ImagePoseRuntime runtime, byte[] rgba, int width, int height, float degrees, string label, CancellationToken token)
+    public static ImportSource Estimate(ImagePoseRuntime runtime, byte[] rgba, int width, int height, float degrees, string label, CancellationToken token,
+        JointPoseOptions? options = null)
     {
         var view = new PictureView(width, height, degrees);
         var box = view.Whole;
@@ -32,13 +40,16 @@ internal static class ImagePoseImport
         token.ThrowIfCancellationRequested();
         var output = runtime.Run(image, ImagePoseMath.Cliff(box, view.ShownWidth, view.ShownHeight), token);
         token.ThrowIfCancellationRequested();
-        return Source(ImagePoseMath.Joints(output.Joints3d, output.Joints2d, crop, width, height, degrees), label);
+        return Source(ImagePoseMath.Joints(output.Joints3d, output.Joints2d, crop, width, height, degrees), label, options);
     }
 
-    /// <summary>The joints posed on the T-pose as a <see cref="SourceKind.Image"/> source, with its notes: what it leaves alone, and a hand left out.</summary>
-    public static ImportSource Source(IReadOnlyDictionary<BodyJoint, JointSample> joints, string label)
+    /// <summary>
+    /// The joints posed on the T-pose with <paramref name="options"/> (<see cref="Calibration"/> when null) as a <see cref="SourceKind.Image"/>
+    /// source, with its notes: what it leaves alone, and a hand left out.
+    /// </summary>
+    public static ImportSource Source(IReadOnlyDictionary<BodyJoint, JointSample> joints, string label, JointPoseOptions? options = null)
     {
-        var pose = JointPose.Build(joints, Reference.Value) with { Tool = Tool };
+        var pose = JointPose.Build(joints, Reference.Value, options ?? Calibration) with { Tool = Tool };
         bool Out(BodyJoint index, BodyJoint pinky) =>
             !(joints.TryGetValue(index, out var a) && a.Visibility >= 0.5f && joints.TryGetValue(pinky, out var b) && b.Visibility >= 0.5f);
         var (left, right) = (Out(BodyJoint.LeftIndex, BodyJoint.LeftPinky), Out(BodyJoint.RightIndex, BodyJoint.RightPinky));

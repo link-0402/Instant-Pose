@@ -265,5 +265,15 @@ internal static class ImagePoseScenarios
         var pose = runtime.Pose(Pattern(wide), 640, 360, null, BuiltInPoses.Load(BuiltInPoses.TPose).File);
         Assertions.Check(pose.Bones.ContainsKey("j_kosi") && pose.Bones.ContainsKey("j_ude_a_l") && !pose.Bones.ContainsKey("j_asi_d_l"),
             $"a picture goes to a pose through the entry point ({pose.Bones.Count} bones, no feet)");
+        // The fixture's picture is this one; its bones are uncalibrated, so the entry point's chest and head sit 10 degrees from them.
+        float FromFixture(string bone)
+        {
+            var q = fixture.GetProperty("picture").GetProperty("bones").GetProperty(bone).EnumerateArray().Select(value => (float)value.GetDouble()).ToArray();
+            var d = Quaternion.Normalize(pose.Bones[bone].Rotation) * Quaternion.Inverse(Quaternion.Normalize(new Quaternion(q[0], q[1], q[2], q[3])));
+            return 2 * MathF.Atan2(new Vector3(d.X, d.Y, d.Z).Length(), MathF.Abs(d.W)) * 180 / MathF.PI;
+        }
+        var (chest, head, pelvis) = (FromFixture("j_sebo_c"), FromFixture("j_kao"), FromFixture("j_kosi"));
+        Assertions.Check(MathF.Abs(chest - 10) < 0.1f && MathF.Abs(head - 10) < 0.1f && pelvis < 0.1f,
+            $"the entry point poses with the calibration: j_sebo_c {chest:F3}° and j_kao {head:F3}° from the fixture's uncalibrated bones, j_kosi {pelvis:F4}°");
     }
 }

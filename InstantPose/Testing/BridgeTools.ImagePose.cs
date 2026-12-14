@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dalamud.Interface.Textures;
 using InstantPose.ImagePose;
+using InstantPose.Posing;
 using InstantPose.Windows;
 
 namespace InstantPose.Testing;
@@ -85,7 +86,8 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// An open reference picture (by name, or the first) read back as pose from picture reads it, its RGBA's channel means, and with models
-    /// the bones the whole chain writes for it (as shown, turned); with fixture, both compared with the fixture's picture.
+    /// the bones the whole chain writes for it (as shown, turned; without <see cref="ImagePoseImport.Calibration"/>, as the fixture's were
+    /// written); with fixture, both compared with the fixture's picture.
     /// </summary>
     private JsonNode ImagePosePicture(JsonObject arguments)
     {
@@ -144,7 +146,8 @@ internal sealed partial class BridgeTools
         var nativeFolder = pi.AssemblyLocation.DirectoryName ?? throw new ArgumentException("The plugin's folder isn't known.");
         using var runtime = new ImagePoseRuntime(models, nativeFolder);
         clock.Restart();
-        var source = ImagePoseImport.Estimate(runtime, rgba, spec.Width, spec.Height, degrees, label, stop.Token);
+        // Uncalibrated, as the fixture's bones were written: the calibration's tips are checked offline.
+        var source = ImagePoseImport.Estimate(runtime, rgba, spec.Width, spec.Height, degrees, label, stop.Token, new JointPoseOptions());
         result["estimateMs"] = Math.Round(clock.Elapsed.TotalMilliseconds, 2);
         result["notes"] = new JsonArray([.. source.Notes.Select(note => (JsonNode)note)]);
         var bones = new JsonObject();
