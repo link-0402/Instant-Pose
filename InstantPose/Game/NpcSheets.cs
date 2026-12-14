@@ -11,7 +11,8 @@ namespace InstantPose.Game;
 /// and <c>Resources/GameDataProvider.cs</c> and Ktisis's <c>Services/Data/NpcService.cs</c> and <c>GameData/Excel/</c> rows (GPL-3.0): the
 /// BNpcBase rows with their BNpcCustomize and NpcEquip rows, named through LuminaSupplemental's BNpcLink list (BNpcBase to BNpcName, the
 /// first linked name the BNpcName sheet has); the ENpcBase rows with their customize and equipment columns and NpcEquip row, named and
-/// filtered by their ENpcResident row; the Mount, Companion and Ornament rows with their models and icons, named by their sheets. The
+/// filtered by their ENpcResident row; the Mount, Companion and Ornament rows with their models and icons (and a mount's equipment columns),
+/// named by their sheets. The
 /// customize columns of BNpcCustomize and ENpcBase are read in the customize bytes' order. Names come from the sheets' text, not the game's
 /// string evaluator, so the whole list reads in one go.
 /// </summary>
@@ -21,7 +22,7 @@ internal sealed class NpcSheets(IDataManager data, IPluginLog log)
     private Dictionary<(NpcKind Kind, uint Id), NpcEntry> byId = [];
     private bool requested;
 
-    /// <summary>The library shown (one entry per name and look), or null until read.</summary>
+    /// <summary>The library shown (one entry per kind, name and look), or null until read.</summary>
     public IReadOnlyList<NpcEntry>? Entries => entries;
 
     /// <summary>Every row's entry, de-duplicated or not; 0 until read.</summary>
@@ -122,7 +123,8 @@ internal sealed class NpcSheets(IDataManager data, IPluginLog log)
         try
         {
             foreach (var row in data.GetExcelSheet<Mount>())
-                models.Add(new ModelNpcRow(NpcKind.Mount, row.RowId, row.ModelChara.RowId, row.Singular.ExtractText(), row.Article, row.Icon));
+                models.Add(new ModelNpcRow(NpcKind.Mount, row.RowId, row.ModelChara.RowId, row.Singular.ExtractText(), row.Article, row.Icon, row.EquipHead,
+                    row.EquipBody, row.EquipLeg, row.EquipFoot));
             foreach (var row in data.GetExcelSheet<Companion>())
                 models.Add(new ModelNpcRow(NpcKind.Minion, row.RowId, row.Model.RowId, row.Singular.ExtractText(), row.Article, row.Icon));
             foreach (var row in data.GetExcelSheet<Ornament>())

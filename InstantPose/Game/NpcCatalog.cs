@@ -90,16 +90,22 @@ internal readonly record struct BattleNpcRow(uint Id, uint ModelId, byte[]? Cust
 internal readonly record struct EventNpcRow(uint Id, uint ModelId, byte[] Customize, NpcEquipRow? Equip, NpcEquipRow Own, byte Map, string Name = "",
     sbyte Article = 0);
 
-/// <summary>A Mount, Companion or Ornament row as the catalog takes it: its model (ModelChara row), name, article and icon.</summary>
-internal readonly record struct ModelNpcRow(NpcKind Kind, uint Id, uint ModelId, string Name = "", sbyte Article = 0, uint Icon = 0);
+/// <summary>
+/// A Mount, Companion or Ornament row as the catalog takes it: its model (ModelChara row), name, article and icon, and a Mount row's
+/// EquipHead, EquipBody, EquipLeg and EquipFoot as the sheet packs them (0 for the others).
+/// </summary>
+internal readonly record struct ModelNpcRow(NpcKind Kind, uint Id, uint ModelId, string Name = "", sbyte Article = 0, uint Icon = 0, int EquipHead = 0,
+    int EquipBody = 0, int EquipLeg = 0, int EquipFoot = 0);
 
 /// <summary>
 /// The NPC library free of the game (p7-map row P7.6, section 4). The looks after Brio's <c>Game/Actor/Appearance/ActorAppearance.cs</c>
 /// (<c>FromBNpc</c>, <c>FromENpc</c>, <c>FromNpcEquip</c>, lines 79 to 336, GPL-3.0): a battle NPC's BNpcCustomize bytes and NpcEquip row; an
 /// event NPC's own customize columns, its NpcEquip row and then its own equipment columns over it (a non-zero model replaces the slot's, dyes
-/// 0; non-zero dyes replace the slot's dyes); a mount's, minion's or ornament's model alone (Brio's <c>ActorAppearanceTypes.cs</c>). After
-/// Ktisis (<c>Services/Data/NpcService.cs</c>, <c>GameData/Excel/BattleNpc.cs</c>, <c>ResidentNpc.cs</c> and <c>EntityCharaConverter.cs</c>,
-/// GPL-3.0): customize bytes all 0 and gear all 0 count as none; only event NPCs with a resident map; one entry per name and look; names by its
+/// 0; non-zero dyes replace the slot's dyes); a minion's or ornament's model alone (Brio's <c>ActorAppearanceTypes.cs</c>); a mount's model
+/// with its Mount row's gear (<see cref="MountGear"/>; Brio takes the model alone, and a spawn given only the model drew a chocobo's barding
+/// without its body). After Ktisis (<c>Services/Data/NpcService.cs</c>, <c>GameData/Excel/BattleNpc.cs</c>, <c>ResidentNpc.cs</c> and
+/// <c>EntityCharaConverter.cs</c>, GPL-3.0): customize bytes all 0 and gear all 0 (but a mount's) count as none; only event NPCs with a resident
+/// map; one entry per name and look within a kind (Ktisis's is across battle and event NPCs; Brio's selector has none); names by its
 /// <c>FormatName</c>. Brio's filters (<c>Resources/GameDataProvider.cs</c>): a battle NPC, mount or minion with a model, an ornament with one.
 /// Brio's search (<c>UI/Controls/Selectors/NpcSelector.cs</c>): the name, row id and model id. No game access: the offline tests compile this file.
 /// </summary>
@@ -190,15 +196,37 @@ internal static class NpcCatalog
         return new NpcEntry(NpcKind.Event, row.Id, FormatName(row.Name, row.Article), new NpcLook((int)row.ModelId, Customize(row.Customize), gear, weapons));
     }
 
-    /// <summary>A mount's, minion's or ornament's entry, its model alone, or null for row 0 or a row without a model.</summary>
-    public static NpcEntry? Model(ModelNpcRow row) =>
-        row.Id == 0 || row.ModelId == 0 || row.Kind is NpcKind.Battle or NpcKind.Event ? null
-            : new NpcEntry(row.Kind, row.Id, FormatName(row.Name, row.Article), new NpcLook((int)row.ModelId, null, null, null), row.Icon);
+    /// <summary>
+    /// A mount's, minion's or ornament's entry, or null for row 0 or a row without a model: a minion or ornament its model alone, a mount its
+    /// model and <see cref="MountGear"/>.
+    /// </summary>
+    public static NpcEntry? Model(ModelNpcRow row)
+    {
+        if (row.Id == 0 || row.ModelId == 0 || row.Kind is NpcKind.Battle or NpcKind.Event)
+            return null;
+        var gear = row.Kind == NpcKind.Mount ? MountGear(row.EquipHead, row.EquipBody, row.EquipLeg, row.EquipFoot) : null;
+        return new NpcEntry(row.Kind, row.Id, FormatName(row.Name, row.Article), new NpcLook((int)row.ModelId, null, gear, null), row.Icon);
+    }
 
     /// <summary>
-    /// The library: every row's entry, by (kind, id) for a lookup, and the list shown, one entry per name and look (Ktisis's de-duplication,
-    /// the first kept in the order battle, event, then the others; an unnamed entry merges only with unnamed ones), named first by name, then
-    /// by kind and id.
+    /// A mount's gear from its Mount row's EquipHead, EquipBody, EquipLeg and EquipFoot, each the model id in the low 16 bits and the variant
+    /// above (row 1, the Company Chocobo: 65536, 65536, 65537 and 0, so 0 v1, 0 v1, 1 v1 and none), dyes 0. Every other slot is empty, and the
+    /// gear is there even when all four are 0, so a spawn cloned from your character doesn't keep your gear on the mount.
+    /// </summary>
+    public static LookGear[] MountGear(int head, int body, int legs, int feet)
+    {
+        var gear = new LookGear[ActorLook.GearSlots];
+        gear[GearSlot.Head] = GearModel.Gear((uint)head);
+        gear[GearSlot.Body] = GearModel.Gear((uint)body);
+        gear[GearSlot.Legs] = GearModel.Gear((uint)legs);
+        gear[GearSlot.Feet] = GearModel.Gear((uint)feet);
+        return gear;
+    }
+
+    /// <summary>
+    /// The library: every row's entry, by (kind, id) for a lookup, and the list shown, one entry per kind, name and look (Ktisis's
+    /// de-duplication within each kind, so a minion whose battle NPC has its name and model is still a minion; the first row of a kind kept; an
+    /// unnamed entry merges only with unnamed ones), named first by name, then by kind and id.
     /// </summary>
     public static (List<NpcEntry> List, Dictionary<(NpcKind Kind, uint Id), NpcEntry> ById) Build(IEnumerable<BattleNpcRow> battle, IEnumerable<EventNpcRow> events,
         IEnumerable<ModelNpcRow> models)
@@ -210,7 +238,7 @@ internal static class NpcCatalog
         var byId = new Dictionary<(NpcKind, uint), NpcEntry>();
         foreach (var entry in all)
             byId.TryAdd((entry.Kind, entry.Id), entry);
-        var list = all.DistinctBy(entry => (entry.Name, entry.Look)).ToList();
+        var list = all.DistinctBy(entry => (entry.Kind, entry.Name, entry.Look)).ToList();
         list.Sort((a, b) => (a.Name.Length == 0).CompareTo(b.Name.Length == 0) is var blank and not 0 ? blank
             : string.Compare(a.Name, b.Name, StringComparison.InvariantCultureIgnoreCase) is var byName and not 0 ? byName
             : a.Kind.CompareTo(b.Kind) is var byKind and not 0 ? byKind

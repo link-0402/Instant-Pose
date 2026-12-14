@@ -867,7 +867,8 @@ internal static class CharaScenarios
     /// <summary>
     /// An NPC spawned as its own actor (the Actors + menu's NPC pickers, npc_spawn): its look queued as a file of every part
     /// (<see cref="NpcApply.File"/>) goes on once the spawn has settled, by the forced redraw a file spawn takes. A monster gives its model id
-    /// alone, held in the override table for a later redraw, the spawn's own customize kept; a human NPC its customize, gear and weapons.
+    /// alone, held in the override table for a later redraw, the spawn's own customize kept; a human NPC its customize, gear and weapons; a
+    /// mount its model and its gear, every other slot emptied.
     /// </summary>
     private static void SpawnFromNpc()
     {
@@ -895,6 +896,21 @@ internal static class CharaScenarios
         Check(human.Charas.Last is { Problem: null, Outcome: not null } && drawn.Customize.SequenceEqual(other.Customize) && drawn.Gear.SequenceEqual(other.Gear)
               && drawn.Weapons.SequenceEqual(other.Weapons), "a human NPC: its customize, gear and weapons");
         Check(drawn.Glasses.SequenceEqual(before.Glasses) && drawn.Alpha == before.Alpha, "the spawn's glasses and transparency kept");
+
+        var mount = new Rig();
+        mount.Game.Add(Spawned, SpawnAddress);
+        var mounted = mount.Game.Actors[Spawned].Drawn;
+        var chocobo = NpcCatalog.Model(new ModelNpcRow(NpcKind.Mount, 1, 1, "company chocobo", 0, 0, 65536, 65536, 65537))!.Look;
+        mount.Charas.Queue(new LookActor(Spawned, SpawnAddress), NpcApply.File(chocobo), NpcParts.All);
+        mount.Frames();
+        var ridden = mount.Game.Actors[Spawned].Drawn;
+        Check(mount.Charas.Last is { Problem: null, Outcome.Redrawing: true } && ridden.ModelId == 1 && ridden.Gear.SequenceEqual(chocobo.Gear!),
+            "a mount: its model and its gear, by a redraw");
+        Check(ridden.Gear[GearSlot.Hands] == default && ridden.Gear.Skip(GearSlot.Ears).All(gear => gear == default) && mounted.Gear[GearSlot.Hands] != default,
+            "the spawn's hands and accessories emptied, not kept on the mount");
+        Check(ridden.Customize.SequenceEqual(mounted.Customize) && ridden.Weapons.SequenceEqual(mounted.Weapons), "the spawn's customize and weapons kept");
+        Check(mount.Looks.Overrides.Find(Spawned) is { } held && (held.Fields & LookFields.ModelId) != 0 && held.Values.Gear.SequenceEqual(chocobo.Gear!),
+            "the override replays the model with the mount's gear");
     }
 
     /// <summary>

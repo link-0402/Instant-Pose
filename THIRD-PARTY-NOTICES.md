@@ -353,7 +353,8 @@ see [Packages](#packages) at the end. Window size comes from WindowResize+; see 
   model, and the BNpcLink list from LuminaSupplemental) and `UI/Controls/Selectors/NpcSelector.cs` (the kinds shown, the search by name, row
   and model id, the icons): the NPC library's looks (a battle NPC's BNpcCustomize bytes and NpcEquip row; an event NPC's customize columns
   and NpcEquip row with its own equipment columns over it, a set model replacing the slot with dyes 0, a set first dye replacing both dyes) and
-  its picker. Here the customize and gear an NPC doesn't have are left as the actor has them, the glasses aren't touched, the event NPCs are
+  its picker. Here a mount also takes its Mount row's equipment columns as its gear, the list keeps one entry per kind, name and look, the
+  customize and gear an NPC doesn't have are left as the actor has them, the glasses aren't touched, the event NPCs are
   Ktisis's resident ones (below), names come from the sheets' text, and the apply goes through Instant Pose's setter asking for exactly the
   parts taken. In `InstantPose/Game/NpcCatalog.cs`, `InstantPose/Game/NpcSheets.cs` and `InstantPose/Windows/AppearancePanel.Npc.cs`.
 - `Files/AnamnesisCharaFile.cs` (lines 36 to 95: the `.chara` fields, their names and types, the vectors as "x, y, z", the shader colours
@@ -690,7 +691,8 @@ Paths are relative to its `Ktisis/` folder.
   equipment), `GameData/Excel/BattleNpc.cs`, `ResidentNpc.cs` and `EventNpc.cs` (customize bytes all 0 and equipment all 0 as none, the "B:"
   and "E:" labels), `Common/Extensions/StringEx.cs` (`FormatName`), `Editor/Characters/EntityCharaConverter.cs` (`SaveModes` and the parts each
   takes, lines 17 to 30 and 115 to 194) and `Interface/Components/Chara/CharaImportUI.cs` (the part switches, no apply on a pick): the NPC
-  library's list, names and import modes. Here the weapons count in the look an entry is told apart by, unnamed rows of one look merge,
+  library's list, names and import modes. Here the weapons and the kind count in what an entry is told apart by (a battle and an event NPC
+  of one name and look both listed), unnamed rows of one look merge,
   both eye colours go with the face (Ktisis's NPC path puts the right one with the body), the event NPC's own equipment columns go over its
   NpcEquip row (Brio's order; Ktisis's is the other way round), and the model id comes with the body. In `InstantPose/Game/NpcCatalog.cs`,
   `InstantPose/Game/NpcSheets.cs` and `InstantPose/Windows/AppearancePanel.Npc.cs`.

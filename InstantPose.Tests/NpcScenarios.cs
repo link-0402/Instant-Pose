@@ -6,9 +6,9 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// The NPC library (P7.6) without the game: names (Ktisis's formatting, the unnamed labels); the looks built from sheet-like rows (a battle
-/// NPC's customize and NpcEquip row, an event NPC's NpcEquip row with its own columns over it, models alone for mounts, minions and
-/// ornaments; customize or gear all 0 counting as none); the filters (a battle NPC without a model, an event NPC without a resident map);
-/// de-duplication by name and look; the order; the search; the parts each mode asks for, the target look, and the apply through the setter on
+/// NPC's customize and NpcEquip row, an event NPC's NpcEquip row with its own columns over it, models alone for minions and ornaments, a
+/// mount's model with its Mount row's gear unpacked; customize or gear all 0 counting as none); the filters (a battle NPC without a model, an
+/// event NPC without a resident map); de-duplication by kind, name and look; the order; the search; the parts each mode asks for, the target look, and the apply through the setter on
 /// the fake game (in place, a redraw with its override, a monster's model and back, a refusal, Revert).
 /// </summary>
 internal static class NpcScenarios
@@ -21,8 +21,10 @@ internal static class NpcScenarios
         Scenarios.Run(EventOverrides);
         Scenarios.Run(EventWithoutEquip);
         Scenarios.Run(ModelKinds);
+        Scenarios.Run(MountGearUnpacked);
         Scenarios.Run(ResidentFilter);
         Scenarios.Run(DeDuplication);
+        Scenarios.Run(MinionWithBattleTwin);
         Scenarios.Run(Order);
         Scenarios.Run(Search);
         Scenarios.Run(ModeMasks);
@@ -153,14 +155,38 @@ internal static class NpcScenarios
 
     private static void ModelKinds()
     {
-        var mount = NpcCatalog.Model(new ModelNpcRow(NpcKind.Mount, 1, 1234, "company chocobo", 0, 4001))!;
-        Check(mount.Kind == NpcKind.Mount && mount.Look == new NpcLook(1234, null, null, null) && mount.Icon == 4001 && mount.Label == "Company Chocobo",
-            "a mount: its model alone, its icon, its name");
+        var mount = NpcCatalog.Model(new ModelNpcRow(NpcKind.Mount, 1, 1234, "company chocobo", 0, 4001, 65536, 65536, 65537))!;
+        Check(mount.Kind == NpcKind.Mount && mount.Look == new NpcLook(1234, null, NpcCatalog.MountGear(65536, 65536, 65537, 0), null) && mount.Icon == 4001
+              && mount.Label == "Company Chocobo", "a mount: its model and its Mount row's gear, no customize or weapons, its icon, its name");
+        var bare = NpcCatalog.Model(new ModelNpcRow(NpcKind.Mount, 9, 300, "x"))!.Look;
+        Check(bare.Gear is { Length: ActorLook.GearSlots } && bare.Gear.All(gear => gear == default),
+            "a mount without equipment columns: every slot empty, not none, so your gear doesn't stay on it");
+        var minion = NpcCatalog.Model(new ModelNpcRow(NpcKind.Minion, 3, 427, "cherry bomb", 0, 4002, 65536, 65536, 65537, 65537))!.Look;
+        var ornament = NpcCatalog.Model(new ModelNpcRow(NpcKind.Ornament, 4, 5, "parasol", 0, 0, 65536))!.Look;
+        Check(minion == new NpcLook(427, null, null, null) && ornament == new NpcLook(5, null, null, null), "a minion or ornament: its model alone");
         Check(NpcCatalog.Model(new ModelNpcRow(NpcKind.Minion, 2, 0, "x")) == null, "no model: left out");
         Check(NpcCatalog.Model(new ModelNpcRow(NpcKind.Ornament, 0, 5)) == null, "row 0: left out");
         Check(NpcCatalog.Model(new ModelNpcRow(NpcKind.Battle, 3, 5)) == null && NpcCatalog.Model(new ModelNpcRow(NpcKind.Event, 3, 5)) == null,
             "a battle or event kind isn't a model row");
         Check(NpcCatalog.Model(new ModelNpcRow(NpcKind.Ornament, 7, 5))!.Label == "Ornament 7", "an unnamed ornament");
+    }
+
+    /// <summary>
+    /// A Mount row's EquipHead, EquipBody, EquipLeg and EquipFoot: the id in the low 16 bits, the variant above (the sheet's values: row 1, the
+    /// Company Chocobo, 65536, 65536, 65537, 0; row 12's body 131077; row 45, the black chocobo, head 65552, legs 131073 and feet 65537), into Head, Body,
+    /// Legs and Feet with dyes 0, every other slot empty.
+    /// </summary>
+    private static void MountGearUnpacked()
+    {
+        var chocobo = NpcCatalog.MountGear(65536, 65536, 65537, 0);
+        Check(chocobo[GearSlot.Head] == new LookGear(0, 1, 0, 0) && chocobo[GearSlot.Body] == new LookGear(0, 1, 0, 0) && chocobo[GearSlot.Legs] == new LookGear(1, 1, 0, 0),
+            "the Company Chocobo: Head [0, 1], Body [0, 1], Legs [1, 1], the set that drew it whole in game");
+        Check(chocobo[GearSlot.Feet] == default && chocobo.Where((_, slot) => slot is GearSlot.Hands or >= GearSlot.Ears).All(gear => gear == default)
+              && chocobo.Length == ActorLook.GearSlots, "the hands, the feet without a value and the accessories empty");
+        var black = NpcCatalog.MountGear(65552, 131077, 131073, 65537);
+        Check(black[GearSlot.Head] == new LookGear(16, 1, 0, 0) && black[GearSlot.Body] == new LookGear(5, 2, 0, 0) && black[GearSlot.Legs] == new LookGear(1, 2, 0, 0)
+              && black[GearSlot.Feet] == new LookGear(1, 1, 0, 0), "a variant above 1 from the high bits, EquipFoot into Feet");
+        Check(NpcCatalog.MountGear(0, 0, 0, 0).All(gear => gear == default), "all 0: every slot empty");
     }
 
     private static void ResidentFilter()
@@ -192,14 +218,14 @@ internal static class NpcScenarios
         };
         var events = new[] { new EventNpcRow(1000020, 4, Midlander(), Equip(), Empty(), 1, "guard") };
         var (list, byId) = NpcCatalog.Build(battle, events, []);
-        Check(list.Count(entry => entry.Name == "Guard" && entry.Look.Customize![ActorLook.Face] == 2) == 1 && list.Any(entry => entry.Id == 1)
+        Check(list.Count(entry => entry is { Kind: NpcKind.Battle, Name: "Guard" } && entry.Look.Customize![ActorLook.Face] == 2) == 1 && list.Any(entry => entry.Id == 1)
               && list.All(entry => entry.Id != 2), "the same name and look: one entry, the first row's");
         Check(list.Any(entry => entry.Id == 3), "the same name, another face: its own entry");
         Check(list.Any(entry => entry.Id == 4), "the same look, another name: its own entry");
-        Check(list.All(entry => entry.Id != 1000020), "an event NPC with a battle NPC's name and look: the battle one kept");
+        Check(list.Any(entry => entry.Id == 1000020), "an event NPC with a battle NPC's name and look: its own entry, under its own kind");
         Check(list.Count(entry => entry.Name == "" && entry.Look.ModelId == 900) == 1 && list.Any(entry => entry.Id == 7), "unnamed rows merge with unnamed rows of their look only");
         Check(list.Any(entry => entry.Id == 8), "a named row of an unnamed one's look: its own entry");
-        Check(list.Count == 6, "six entries left of nine rows");
+        Check(list.Count == 7, "seven entries left of nine rows");
         Check(byId.Count == 9 && byId[(NpcKind.Battle, 2)].Name == "Guard" && byId[(NpcKind.Event, 1000020)].Kind == NpcKind.Event,
             "every row can still be looked up by kind and id");
         Check(new NpcLook(4, Midlander(), Gear(1), null) == new NpcLook(4, Midlander(), Gear(1), null)
@@ -210,6 +236,31 @@ internal static class NpcScenarios
               && new NpcLook(4, null, null, [default, default]) != new NpcLook(4, null, null, null)
               && new NpcLook(4, Midlander(), null, null) != new NpcLook(4, Midlander(face: 9), null, null),
             "looks differ by any part, a missing part included");
+    }
+
+    /// <summary>
+    /// The de-duplication stays within a kind: a minion whose battle NPC has its name and model (Companion 1, the cherry bomb, model 427, and its
+    /// battle twin) is still listed as a minion, and so are an ornament's and a mount's; within a kind the same name and look still merge.
+    /// </summary>
+    private static void MinionWithBattleTwin()
+    {
+        var battle = new[] { new BattleNpcRow(15090, 427, null, null, "cherry bomb"), new BattleNpcRow(15091, 500, null, null, "parasol") };
+        var models = new[]
+        {
+            new ModelNpcRow(NpcKind.Minion, 1, 427, "cherry bomb"),
+            new ModelNpcRow(NpcKind.Minion, 2, 427, "cherry bomb"),
+            new ModelNpcRow(NpcKind.Ornament, 3, 500, "parasol"),
+            new ModelNpcRow(NpcKind.Mount, 4, 600, "chocobo", 0, 0, 65536),
+            new ModelNpcRow(NpcKind.Mount, 5, 600, "chocobo", 0, 0, 65536),
+            new ModelNpcRow(NpcKind.Mount, 6, 600, "chocobo", 0, 0, 65537),
+        };
+        var (list, byId) = NpcCatalog.Build(battle, [], models);
+        Check(list.Any(entry => entry is { Kind: NpcKind.Minion, Id: 1 }) && list.Any(entry => entry is { Kind: NpcKind.Battle, Id: 15090 }),
+            "a minion whose battle twin has the same name and model: listed as a minion, the battle one too");
+        Check(NpcCatalog.Search(list, "", NpcKinds.Minion).Single().Id == 1, "the minion list shows it once, the first row of the two");
+        Check(list.Any(entry => entry is { Kind: NpcKind.Ornament, Id: 3 }) && list.Any(entry => entry is { Kind: NpcKind.Battle, Id: 15091 }), "an ornament with a battle twin: both kept");
+        Check(NpcCatalog.Search(list, "", NpcKinds.Mount).Select(entry => entry.Id).SequenceEqual([4u, 6u]), "mounts: the same gear merges, other gear is its own entry");
+        Check(list.Count == 6 && byId.Count == 8, "six entries of eight rows, every row still looked up");
     }
 
     private static void Order()
@@ -467,7 +518,7 @@ internal static class NpcScenarios
 
     /// <summary>
     /// A spawn of an NPC queues its look as a file (the Actors + menu's NPC pickers, npc_spawn): with any parts, the file asks for what the
-    /// NPC apply asks and gives the same look, for a human NPC, a monster, and NPCs without gear or weapons; it carries the model id, never the
+    /// NPC apply asks and gives the same look, for a human NPC, a monster, a mount, and NPCs without gear or weapons; it carries the model id, never the
     /// glasses, transparency or a colour, and doesn't share the NPC's arrays.
     /// </summary>
     private static void SpawnFileMatchesApply()
@@ -478,6 +529,7 @@ internal static class NpcScenarios
             ("a human NPC", Full),
             ("a battle NPC with a model id", new NpcLook(3, Midlander(face: 7), Gear(700, 2), [new LookWeapon(3001, 1, 1, 0, 0), default])),
             ("a monster", new NpcLook(900, null, null, null)),
+            ("a mount", NpcCatalog.Model(new ModelNpcRow(NpcKind.Mount, 1, 1, "company chocobo", 0, 0, 65536, 65536, 65537))!.Look),
             ("no gear", Full with { Gear = null }),
             ("no weapons", Full with { Weapons = null }),
         };
