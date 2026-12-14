@@ -1,0 +1,1254 @@
+{
+ "Version": 1,
+ "Files": {
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_apple_box_full.mdl": "bgparts/ip_apple_box_full.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_apple_box_half.mdl": "bgparts/ip_apple_box_half.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_apple_box_quarter.mdl": "bgparts/ip_apple_box_quarter.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_backdrop_rack.mdl": "bgparts/ip_backdrop_rack.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_beauty_dish.mdl": "bgparts/ip_beauty_dish.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_beauty_dish_lit.mdl": "bgparts/ip_beauty_dish_lit.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cable_floor.mdl": "bgparts/ip_cable_floor.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_camera_tripod.mdl": "bgparts/ip_camera_tripod.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc.mdl": "bgparts/ip_cyc.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_beige.mdl": "bgparts/ip_cyc_beige.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_black.mdl": "bgparts/ip_cyc_black.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_charcoal.mdl": "bgparts/ip_cyc_charcoal.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_chroma_blue.mdl": "bgparts/ip_cyc_chroma_blue.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_chroma_green.mdl": "bgparts/ip_cyc_chroma_green.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_dusty_pink.mdl": "bgparts/ip_cyc_dusty_pink.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_light_grey.mdl": "bgparts/ip_cyc_light_grey.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_mid_grey.mdl": "bgparts/ip_cyc_mid_grey.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_sky_blue.mdl": "bgparts/ip_cyc_sky_blue.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_flag.mdl": "bgparts/ip_flag.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_fresnel.mdl": "bgparts/ip_fresnel.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_fresnel_lit.mdl": "bgparts/ip_fresnel_lit.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_gaffer_mark.mdl": "bgparts/ip_gaffer_mark.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_posing_bench.mdl": "bgparts/ip_posing_bench.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_posing_cube.mdl": "bgparts/ip_posing_cube.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_posing_stool.mdl": "bgparts/ip_posing_stool.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_reflector.mdl": "bgparts/ip_reflector.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_ceiling_rig.mdl": "bgparts/ip_room_ceiling_rig.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_floor.mdl": "bgparts/ip_room_floor.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_wall_back.mdl": "bgparts/ip_room_wall_back.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_wall_left.mdl": "bgparts/ip_room_wall_left.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_wall_right.mdl": "bgparts/ip_room_wall_right.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sandbag.mdl": "bgparts/ip_sandbag.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_octa.mdl": "bgparts/ip_softbox_octa.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_octa_lit.mdl": "bgparts/ip_softbox_octa_lit.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_rect.mdl": "bgparts/ip_softbox_rect.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_rect_lit.mdl": "bgparts/ip_softbox_rect_lit.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_stand_light.mdl": "bgparts/ip_stand_light.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_stripbox.mdl": "bgparts/ip_stripbox.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_stripbox_lit.mdl": "bgparts/ip_stripbox_lit.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper.mdl": "bgparts/ip_sweep_paper.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_beige.mdl": "bgparts/ip_sweep_paper_beige.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_black.mdl": "bgparts/ip_sweep_paper_black.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_charcoal.mdl": "bgparts/ip_sweep_paper_charcoal.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_chroma_blue.mdl": "bgparts/ip_sweep_paper_chroma_blue.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_chroma_green.mdl": "bgparts/ip_sweep_paper_chroma_green.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_dusty_pink.mdl": "bgparts/ip_sweep_paper_dusty_pink.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_light_grey.mdl": "bgparts/ip_sweep_paper_light_grey.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_mid_grey.mdl": "bgparts/ip_sweep_paper_mid_grey.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_sky_blue.mdl": "bgparts/ip_sweep_paper_sky_blue.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_vflat.mdl": "bgparts/ip_vflat.mdl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_accents.mtrl": "material/mat_accents.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_camera.mtrl": "material/mat_camera.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_concrete.mtrl": "material/mat_concrete.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_diffuser.mtrl": "material/mat_diffuser.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_diffuser_lit.mtrl": "material/mat_diffuser_lit.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_fabric_black.mtrl": "material/mat_fabric_black.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_foam.mtrl": "material/mat_foam.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_metal_black.mtrl": "material/mat_metal_black.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_metal_chrome.mtrl": "material/mat_metal_chrome.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper.mtrl": "material/mat_paper.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_beige.mtrl": "material/mat_paper_beige.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_black.mtrl": "material/mat_paper_black.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_charcoal.mtrl": "material/mat_paper_charcoal.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_chroma_blue.mtrl": "material/mat_paper_chroma_blue.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_chroma_green.mtrl": "material/mat_paper_chroma_green.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_dusty_pink.mtrl": "material/mat_paper_dusty_pink.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_light_grey.mtrl": "material/mat_paper_light_grey.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_mid_grey.mtrl": "material/mat_paper_mid_grey.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_paper_sky_blue.mtrl": "material/mat_paper_sky_blue.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster.mtrl": "material/mat_plaster.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_beige.mtrl": "material/mat_plaster_beige.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_black.mtrl": "material/mat_plaster_black.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_charcoal.mtrl": "material/mat_plaster_charcoal.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_chroma_blue.mtrl": "material/mat_plaster_chroma_blue.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_chroma_green.mtrl": "material/mat_plaster_chroma_green.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_dusty_pink.mtrl": "material/mat_plaster_dusty_pink.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_light_grey.mtrl": "material/mat_plaster_light_grey.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_mid_grey.mtrl": "material/mat_plaster_mid_grey.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_plaster_sky_blue.mtrl": "material/mat_plaster_sky_blue.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_room_wall.mtrl": "material/mat_room_wall.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_rubber_black.mtrl": "material/mat_rubber_black.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/material/mat_wood.mtrl": "material/mat_wood.mtrl",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_accents_d.tex": "texture/mat_accents_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_accents_n.tex": "texture/mat_accents_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_accents_s.tex": "texture/mat_accents_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_camera_d.tex": "texture/mat_camera_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_camera_n.tex": "texture/mat_camera_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_camera_s.tex": "texture/mat_camera_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_concrete_d.tex": "texture/mat_concrete_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_concrete_n.tex": "texture/mat_concrete_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_concrete_s.tex": "texture/mat_concrete_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_diffuser_d.tex": "texture/mat_diffuser_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_diffuser_n.tex": "texture/mat_diffuser_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_diffuser_s.tex": "texture/mat_diffuser_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_fabric_black_d.tex": "texture/mat_fabric_black_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_fabric_black_n.tex": "texture/mat_fabric_black_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_fabric_black_s.tex": "texture/mat_fabric_black_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_foam_d.tex": "texture/mat_foam_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_foam_n.tex": "texture/mat_foam_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_foam_s.tex": "texture/mat_foam_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_metal_black_d.tex": "texture/mat_metal_black_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_metal_black_n.tex": "texture/mat_metal_black_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_metal_black_s.tex": "texture/mat_metal_black_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_metal_chrome_d.tex": "texture/mat_metal_chrome_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_metal_chrome_n.tex": "texture/mat_metal_chrome_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_metal_chrome_s.tex": "texture/mat_metal_chrome_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_paper_d.tex": "texture/mat_paper_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_paper_n.tex": "texture/mat_paper_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_paper_s.tex": "texture/mat_paper_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_plaster_d.tex": "texture/mat_plaster_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_plaster_n.tex": "texture/mat_plaster_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_plaster_s.tex": "texture/mat_plaster_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_room_wall_d.tex": "texture/mat_room_wall_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_room_wall_n.tex": "texture/mat_room_wall_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_room_wall_s.tex": "texture/mat_room_wall_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_rubber_black_d.tex": "texture/mat_rubber_black_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_rubber_black_n.tex": "texture/mat_rubber_black_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_rubber_black_s.tex": "texture/mat_rubber_black_s.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_wood_d.tex": "texture/mat_wood_d.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_wood_n.tex": "texture/mat_wood_n.tex",
+  "bg/ffxiv/zzz_instantpose/studio/texture/mat_wood_s.tex": "texture/mat_wood_s.tex"
+ },
+ "Pieces": [
+  {
+   "Name": "ip_apple_box_full",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_apple_box_full.mdl"
+   }
+  },
+  {
+   "Name": "ip_apple_box_half",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_apple_box_half.mdl"
+   }
+  },
+  {
+   "Name": "ip_apple_box_quarter",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_apple_box_quarter.mdl"
+   }
+  },
+  {
+   "Name": "ip_backdrop_rack",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_backdrop_rack.mdl"
+   }
+  },
+  {
+   "Name": "ip_beauty_dish",
+   "Default": "unlit",
+   "Variants": {
+    "unlit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_beauty_dish.mdl",
+    "lit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_beauty_dish_lit.mdl"
+   },
+   "Anchor": {
+    "Position": [
+     0.0,
+     1.8824,
+     0.3005
+    ],
+    "Direction": [
+     0.0,
+     -0.30902,
+     0.95106
+    ],
+    "BeamDegrees": 55.0
+   }
+  },
+  {
+   "Name": "ip_cable_floor",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cable_floor.mdl"
+   }
+  },
+  {
+   "Name": "ip_camera_tripod",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_camera_tripod.mdl"
+   }
+  },
+  {
+   "Name": "ip_cyc",
+   "Default": "white",
+   "Variants": {
+    "white": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc.mdl",
+    "light_grey": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_light_grey.mdl",
+    "mid_grey": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_mid_grey.mdl",
+    "charcoal": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_charcoal.mdl",
+    "black": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_black.mdl",
+    "chroma_green": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_chroma_green.mdl",
+    "chroma_blue": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_chroma_blue.mdl",
+    "beige": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_beige.mdl",
+    "dusty_pink": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_dusty_pink.mdl",
+    "sky_blue": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_cyc_sky_blue.mdl"
+   }
+  },
+  {
+   "Name": "ip_flag",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_flag.mdl"
+   }
+  },
+  {
+   "Name": "ip_fresnel",
+   "Default": "unlit",
+   "Variants": {
+    "unlit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_fresnel.mdl",
+    "lit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_fresnel_lit.mdl"
+   },
+   "Anchor": {
+    "Position": [
+     0.0,
+     1.995,
+     0.1473
+    ],
+    "Direction": [
+     0.0,
+     -0.29237,
+     0.9563
+    ],
+    "BeamDegrees": 35.0
+   }
+  },
+  {
+   "Name": "ip_gaffer_mark",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_gaffer_mark.mdl"
+   }
+  },
+  {
+   "Name": "ip_posing_bench",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_posing_bench.mdl"
+   }
+  },
+  {
+   "Name": "ip_posing_cube",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_posing_cube.mdl"
+   }
+  },
+  {
+   "Name": "ip_posing_stool",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_posing_stool.mdl"
+   }
+  },
+  {
+   "Name": "ip_reflector",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_reflector.mdl"
+   }
+  },
+  {
+   "Name": "ip_room_ceiling_rig",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_ceiling_rig.mdl"
+   }
+  },
+  {
+   "Name": "ip_room_floor",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_floor.mdl"
+   }
+  },
+  {
+   "Name": "ip_room_wall_back",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_wall_back.mdl"
+   }
+  },
+  {
+   "Name": "ip_room_wall_left",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_wall_left.mdl"
+   }
+  },
+  {
+   "Name": "ip_room_wall_right",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_room_wall_right.mdl"
+   }
+  },
+  {
+   "Name": "ip_sandbag",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sandbag.mdl"
+   }
+  },
+  {
+   "Name": "ip_softbox_octa",
+   "Default": "unlit",
+   "Variants": {
+    "unlit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_octa.mdl",
+    "lit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_octa_lit.mdl"
+   },
+   "Anchor": {
+    "Position": [
+     0.0,
+     2.1751,
+     1.5842
+    ],
+    "Direction": [
+     0.0,
+     -0.40674,
+     0.91355
+    ],
+    "BeamDegrees": 105.0
+   }
+  },
+  {
+   "Name": "ip_softbox_rect",
+   "Default": "unlit",
+   "Variants": {
+    "unlit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_rect.mdl",
+    "lit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_softbox_rect_lit.mdl"
+   },
+   "Anchor": {
+    "Position": [
+     0.0,
+     1.8771,
+     0.4929
+    ],
+    "Direction": [
+     0.0,
+     -0.24192,
+     0.9703
+    ],
+    "BeamDegrees": 95.0
+   }
+  },
+  {
+   "Name": "ip_stand_light",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_stand_light.mdl"
+   }
+  },
+  {
+   "Name": "ip_stripbox",
+   "Default": "unlit",
+   "Variants": {
+    "unlit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_stripbox.mdl",
+    "lit": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_stripbox_lit.mdl"
+   },
+   "Anchor": {
+    "Position": [
+     0.0,
+     1.6657,
+     0.4215
+    ],
+    "Direction": [
+     0.0,
+     -0.17365,
+     0.98481
+    ],
+    "BeamDegrees": 70.0
+   }
+  },
+  {
+   "Name": "ip_sweep_paper",
+   "Default": "white",
+   "Variants": {
+    "white": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper.mdl",
+    "light_grey": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_light_grey.mdl",
+    "mid_grey": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_mid_grey.mdl",
+    "charcoal": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_charcoal.mdl",
+    "black": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_black.mdl",
+    "chroma_green": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_chroma_green.mdl",
+    "chroma_blue": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_chroma_blue.mdl",
+    "beige": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_beige.mdl",
+    "dusty_pink": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_dusty_pink.mdl",
+    "sky_blue": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_sweep_paper_sky_blue.mdl"
+   }
+  },
+  {
+   "Name": "ip_vflat",
+   "Default": "default",
+   "Variants": {
+    "default": "bg/ffxiv/zzz_instantpose/studio/bgparts/ip_vflat.mdl"
+   }
+  }
+ ],
+ "Groups": [
+  {
+   "Name": "Paper colour",
+   "Pieces": [
+    "ip_sweep_paper",
+    "ip_cyc"
+   ],
+   "Options": [
+    "white",
+    "light_grey",
+    "mid_grey",
+    "charcoal",
+    "black",
+    "chroma_green",
+    "chroma_blue",
+    "beige",
+    "dusty_pink",
+    "sky_blue"
+   ]
+  },
+  {
+   "Name": "Lights",
+   "Pieces": [
+    "ip_beauty_dish",
+    "ip_fresnel",
+    "ip_softbox_octa",
+    "ip_softbox_rect",
+    "ip_stripbox"
+   ],
+   "Options": [
+    "unlit",
+    "lit"
+   ]
+  }
+ ],
+ "Layouts": [
+  {
+   "Name": "Backdrop and three-point lights",
+   "Description": "6 m paper sweep with classic 3-point portrait lighting (boom octabox key front-left, rect softbox fill front-right, stripbox rim behind-right), white V-flat bounce facing subject, apple box, and studio dressing.",
+   "Items": [
+    {
+     "Piece": "ip_sweep_paper",
+     "Position": [
+      0.0,
+      0.0,
+      -1.05
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "mid_grey"
+    },
+    {
+     "Piece": "ip_gaffer_mark",
+     "Position": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_softbox_octa",
+     "Position": [
+      -2.35,
+      0.0,
+      2.2
+     ],
+     "YawDegrees": 133.1,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 5600.0,
+      "Intensity": 1.0
+     }
+    },
+    {
+     "Piece": "ip_softbox_rect",
+     "Position": [
+      2.1,
+      0.0,
+      1.75
+     ],
+     "YawDegrees": -129.8,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 5600.0,
+      "Intensity": 0.45
+     }
+    },
+    {
+     "Piece": "ip_stripbox",
+     "Position": [
+      2.05,
+      0.0,
+      -1.45
+     ],
+     "YawDegrees": -54.7,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 6000.0,
+      "Intensity": 0.75
+     }
+    },
+    {
+     "Piece": "ip_vflat",
+     "Position": [
+      -2.5,
+      0.0,
+      -1.05
+     ],
+     "YawDegrees": 55.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_apple_box_full",
+     "Position": [
+      -0.9,
+      0.0,
+      -0.55
+     ],
+     "YawDegrees": 18.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      -2.305,
+      0.0,
+      2.395
+     ],
+     "YawDegrees": 193.1,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      2.066,
+      0.0,
+      1.947
+     ],
+     "YawDegrees": -189.8,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      2.032,
+      0.0,
+      -1.649
+     ],
+     "YawDegrees": 5.3,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      -3.634,
+      0.0,
+      2.462
+     ],
+     "YawDegrees": -193.5,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      3.395,
+      0.0,
+      1.948
+     ],
+     "YawDegrees": -33.7,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      3.261,
+      0.0,
+      -1.95
+     ],
+     "YawDegrees": -2.6,
+     "Scale": 1.0,
+     "Variant": "default"
+    }
+   ]
+  },
+  {
+   "Name": "Full studio",
+   "Description": "Complete open-front 9.6 x 9.2 x 4.0 m concrete-floor studio with ceiling pipe grid, 6 m white paper sweep, 3-point lights, camera on tripod, spare roll rack, posing bench, stool, and apple boxes.",
+   "Items": [
+    {
+     "Piece": "ip_room_floor",
+     "Position": [
+      -2.4,
+      0.0,
+      2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_floor",
+     "Position": [
+      -2.4,
+      0.0,
+      -2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_floor",
+     "Position": [
+      2.4,
+      0.0,
+      2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_floor",
+     "Position": [
+      2.4,
+      0.0,
+      -2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_wall_back",
+     "Position": [
+      -2.4,
+      0.0,
+      -4.68
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_wall_back",
+     "Position": [
+      2.4,
+      0.0,
+      -4.68
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_wall_left",
+     "Position": [
+      -4.88,
+      0.0,
+      2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_wall_left",
+     "Position": [
+      -4.88,
+      0.0,
+      -2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_wall_right",
+     "Position": [
+      4.88,
+      0.0,
+      2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_wall_left",
+     "Position": [
+      4.88,
+      0.0,
+      -2.3
+     ],
+     "YawDegrees": 180.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_ceiling_rig",
+     "Position": [
+      -2.4,
+      0.0,
+      2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_ceiling_rig",
+     "Position": [
+      -2.4,
+      0.0,
+      -2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_ceiling_rig",
+     "Position": [
+      2.4,
+      0.0,
+      2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_room_ceiling_rig",
+     "Position": [
+      2.4,
+      0.0,
+      -2.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sweep_paper",
+     "Position": [
+      0.0,
+      0.0,
+      -1.05
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "white"
+    },
+    {
+     "Piece": "ip_gaffer_mark",
+     "Position": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_softbox_octa",
+     "Position": [
+      -2.35,
+      0.0,
+      2.2
+     ],
+     "YawDegrees": 133.1,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 5600.0,
+      "Intensity": 1.0
+     }
+    },
+    {
+     "Piece": "ip_softbox_rect",
+     "Position": [
+      2.1,
+      0.0,
+      1.75
+     ],
+     "YawDegrees": -129.8,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 5600.0,
+      "Intensity": 0.45
+     }
+    },
+    {
+     "Piece": "ip_stripbox",
+     "Position": [
+      2.05,
+      0.0,
+      -1.45
+     ],
+     "YawDegrees": -54.7,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 6000.0,
+      "Intensity": 0.75
+     }
+    },
+    {
+     "Piece": "ip_vflat",
+     "Position": [
+      -3.35,
+      0.0,
+      -0.75
+     ],
+     "YawDegrees": 62.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_camera_tripod",
+     "Position": [
+      0.0,
+      0.0,
+      3.55
+     ],
+     "YawDegrees": 180.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_backdrop_rack",
+     "Position": [
+      -4.5,
+      0.0,
+      -2.75
+     ],
+     "YawDegrees": 90.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_posing_bench",
+     "Position": [
+      3.9,
+      0.0,
+      -0.5
+     ],
+     "YawDegrees": -90.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_posing_stool",
+     "Position": [
+      -4.05,
+      0.0,
+      3.55
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_apple_box_full",
+     "Position": [
+      -4.0,
+      0.0,
+      1.65
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_apple_box_half",
+     "Position": [
+      -4.0,
+      0.0,
+      1.05
+     ],
+     "YawDegrees": 12.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_stand_light",
+     "Position": [
+      3.95,
+      0.0,
+      -3.65
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      -2.305,
+      0.0,
+      2.395
+     ],
+     "YawDegrees": 193.1,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      2.066,
+      0.0,
+      1.947
+     ],
+     "YawDegrees": -189.8,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      2.032,
+      0.0,
+      -1.649
+     ],
+     "YawDegrees": 5.3,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      -3.634,
+      0.0,
+      2.462
+     ],
+     "YawDegrees": -193.5,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      3.395,
+      0.0,
+      1.948
+     ],
+     "YawDegrees": -33.7,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      3.261,
+      0.0,
+      -1.95
+     ],
+     "YawDegrees": -2.6,
+     "Scale": 1.0,
+     "Variant": "default"
+    }
+   ]
+  },
+  {
+   "Name": "Cyclorama",
+   "Description": "8 m U-cove infinity cyclorama with gridded beauty dish editorial key, dual symmetric stripbox rim lights, clamshell fill reflector, and posing cube.",
+   "Items": [
+    {
+     "Piece": "ip_cyc",
+     "Position": [
+      0.0,
+      0.0,
+      -0.7
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "white"
+    },
+    {
+     "Piece": "ip_gaffer_mark",
+     "Position": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_beauty_dish",
+     "Position": [
+      -0.45,
+      0.0,
+      2.05
+     ],
+     "YawDegrees": 167.6,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 5500.0,
+      "Intensity": 1.0
+     }
+    },
+    {
+     "Piece": "ip_stripbox",
+     "Position": [
+      -2.15,
+      0.0,
+      -1.25
+     ],
+     "YawDegrees": 59.8,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 6200.0,
+      "Intensity": 0.7
+     }
+    },
+    {
+     "Piece": "ip_stripbox",
+     "Position": [
+      2.15,
+      0.0,
+      -1.25
+     ],
+     "YawDegrees": -59.8,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 6200.0,
+      "Intensity": 0.7
+     }
+    },
+    {
+     "Piece": "ip_reflector",
+     "Position": [
+      1.15,
+      0.0,
+      1.55
+     ],
+     "YawDegrees": -143.4,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_posing_cube",
+     "Position": [
+      0.95,
+      0.0,
+      -0.35
+     ],
+     "YawDegrees": -20.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      -0.302,
+      0.0,
+      2.185
+     ],
+     "YawDegrees": 227.6,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      -2.149,
+      0.0,
+      -1.45
+     ],
+     "YawDegrees": -0.2,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      2.149,
+      0.0,
+      -1.45
+     ],
+     "YawDegrees": 0.2,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      -1.433,
+      0.0,
+      2.915
+     ],
+     "YawDegrees": -163.7,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      -2.699,
+      0.0,
+      -0.061
+     ],
+     "YawDegrees": -139.8,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      2.699,
+      0.0,
+      -0.061
+     ],
+     "YawDegrees": -90.2,
+     "Scale": 1.0,
+     "Variant": "default"
+    }
+   ]
+  },
+  {
+   "Name": "Low-key",
+   "Description": "Dramatic low-key setup with black-tinted paper sweep, single warm tungsten Fresnel key, C-stand black flag cutting backdrop spill along the beam edge, silver edge-fill reflector, and posing stool.",
+   "Items": [
+    {
+     "Piece": "ip_sweep_paper",
+     "Position": [
+      0.0,
+      0.0,
+      -1.05
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "black"
+    },
+    {
+     "Piece": "ip_gaffer_mark",
+     "Position": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_fresnel",
+     "Position": [
+      -2.05,
+      0.0,
+      1.55
+     ],
+     "YawDegrees": 127.1,
+     "Scale": 1.0,
+     "Variant": "lit",
+     "Light": {
+      "Kelvin": 3400.0,
+      "Intensity": 1.0
+     }
+    },
+    {
+     "Piece": "ip_flag",
+     "Position": [
+      -1.65,
+      0.0,
+      -0.23
+     ],
+     "YawDegrees": -53.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_reflector",
+     "Position": [
+      1.55,
+      0.0,
+      0.75
+     ],
+     "YawDegrees": -115.8,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_posing_stool",
+     "Position": [
+      0.85,
+      0.0,
+      -0.3
+     ],
+     "YawDegrees": 0.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      -1.875,
+      0.0,
+      1.417
+     ],
+     "YawDegrees": -52.9,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_sandbag",
+     "Position": [
+      -1.826,
+      0.0,
+      -0.098
+     ],
+     "YawDegrees": -233.0,
+     "Scale": 1.0,
+     "Variant": "default"
+    },
+    {
+     "Piece": "ip_cable_floor",
+     "Position": [
+      -3.308,
+      0.0,
+      1.917
+     ],
+     "YawDegrees": -188.7,
+     "Scale": 1.0,
+     "Variant": "default"
+    }
+   ]
+  }
+ ]
+}

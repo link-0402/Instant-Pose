@@ -82,6 +82,7 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_props"] = PropsTool,
             ["instantpose_camera"] = CameraTool,
             ["instantpose_world"] = WorldTool,
+            ["instantpose_studio"] = StudioTool,
             ["instantpose_lights"] = LightsTool,
             ["instantpose_lightsetup"] = LightSetupTool,
             ["instantpose_look"] = LookTool,
@@ -457,7 +458,15 @@ internal sealed partial class BridgeTools : IDisposable
               "models": { "type": "string", "description": "The folder holding mhr-body.onnx (probe) or both model files (picture, optional)." },
               "fixture": { "type": "string", "description": "The parity fixture's full path (InstantPose.Tests\\Data\\ImagePoseFixture.json); optional for picture." },
               "name": { "type": "string", "description": "picture: the open reference picture's name. Default the first open one." },
-              "runs": { "type": "integer", "description": "Body graph runs, 1 to 50. Default 5." } } } }
+              "runs": { "type": "integer", "description": "Body graph runs, 1 to 50. Default 5." } } } },
+          { "name": "instantpose_studio",
+            "description": "Studio sets: a built-in layout of the plugin's own bg-format models (Resources/Studio/studio.json and files/) placed around your GPose character (object 201: its grounded drawn spot and its yaw) as world objects, BgObject.Create(path, \"\", null), the transform written at once with NotifyTransformChanged, destroyed by CleanupRender then Dtor(1); an address is touched only while the world's child list holds it with its virtual table and model handle unchanged. The files are served by a Penumbra temporary mod (InstantPose.Studio) on the Base (Default) collection, new paths under bg/ffxiv/zzz_instantpose/studio/ only, added before the pieces are made and removed after they are destroyed; while placed, every second, it follows a new Base collection and is added again after Penumbra's Initialized. Only names are taken, never a path. GPose only; removed when GPose ends, on a zone change and logout (guarded), and on unload. state (read-only, default): gposing, refusal (why place is refused now, or null), layout, modCollection, baseCollection, matchingLights, lights [{id, exists}], choices {group: option or null}, count, alive, loaded (model load state 7), drawn (draw state 3), failed (draw state 4), pieces: item, piece, variant, path, position, rotationDegrees, scale, game {address, made, inWorld, alive, modelLoadState, drawState, position}. list (read-only): the catalog: folder, problems, files, missing, pieces {name, default, variants, anchor}, groups {name, pieces, options}, layouts {name, description, items in game space relative to the subject}. place (layout) places it, removing a set placed; set_variant (group, option; no option = as in the set) makes the pieces it changes again at the new variant's path; lights (enabled) switches the matching lights (a spot light at each lit piece's emitter); clear removes the set; reload reads the catalog again from the plugin's Resources/Studio (removing a set placed). Each change waits two frames and replies as state with a message; a refused change replies with error.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "list", "place", "set_variant", "lights", "clear", "reload"], "description": "Default state." },
+              "layout": { "type": "string", "description": "place: the layout's name, as list gives it." },
+              "group": { "type": "string", "description": "set_variant: the group's name, as list gives it." },
+              "option": { "type": "string", "description": "set_variant: one of the group's options; leave out for the set's own variants." },
+              "enabled": { "type": "boolean", "description": "lights: on or off." } } } }
         ]
         """;
 
@@ -518,7 +527,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_look:extended_get", "instantpose_look:shader_get", "instantpose_look:npc_list", "instantpose_look:chara_read", "instantpose_look:links_get",
         "instantpose_look:mcdf_read", "instantpose_refs:refs_list", "instantpose_scene:capture", "instantpose_scene:status", "instantpose_scene:library",
         "instantpose_ipc:list", "instantpose_ipc:plugins", "instantpose_expression:get", "instantpose_lightsetup:list", "instantpose_lightsetup:get",
-        "instantpose_world:preset_list", "instantpose_world:void_get", "instantpose_imagepose",
+        "instantpose_world:preset_list", "instantpose_world:void_get", "instantpose_imagepose", "instantpose_studio:state", "instantpose_studio:list",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>

@@ -102,6 +102,16 @@ internal sealed class PoseSession : IDisposable
             // A light is made where the camera is: the free camera's pose while one flies, else the view's eye and direction.
             LightGame = new LightGame(() => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => CameraControl.ViewPose, data.FileExists, hooks, log);
             Lights = new LightList(LightGame, message => log.Warning(message));
+            // The studio sets go around your GPose character's grounded spot, facing its way; their files are shipped beside the plugin.
+            StudioGame = new StudioSetGame(pluginInterface, Collections, Switches, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
+            StudioSets = new StudioSets(StudioGame, new StudioLights(Lights),
+                () => Actions.Place(GPoseIndices.First) is { } place ? (ScenePlacement.Grounded(place.Drawn, place.DrawOffset), place.Yaw) : null,
+                message => log.Warning(message));
+            StudioSets.Use(StudioCatalogs.Load(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName!, "Resources", "Studio")));
+            foreach (var problem in StudioSets.Catalog.Problems)
+                log.Warning($"Studio sets: {problem}");
+            if (StudioSets.Catalog.Missing is { Count: > 0 } missing)
+                log.Warning($"Studio sets: {missing.Count} files are missing, first {missing[0]}.");
             GoboSheet = LoadGobos(log);
             // The lights and props on bones follow them right after each frame's bone writes; the camera's tracked bones are read there
             // too, for its update hook, which reads no bone itself.
@@ -313,6 +323,12 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The lights Instant Pose made, the only ones it ever destroys, and the camera lights it changed. Framework thread only.</summary>
     public LightList Lights { get; } = null!;
 
+    /// <summary>The game and Penumbra calls behind the studio sets.</summary>
+    public StudioSetGame StudioGame { get; } = null!;
+
+    /// <summary>The studio set placed around your GPose character, its pieces the only world objects it ever destroys. Framework thread only.</summary>
+    public StudioSets StudioSets { get; } = null!;
+
     /// <summary>The light presets, kept in their own file. Framework thread only.</summary>
     public LightPresetStore LightPresets { get; } = null!;
 
@@ -487,6 +503,8 @@ internal sealed class PoseSession : IDisposable
             Holds.Step();
             Props.Step();
             Lights.Step();
+            // Out of GPose a set left goes; in GPose, pieces gone by themselves are forgotten and the files follow Penumbra's Base collection.
+            StudioSets.Step(framework.UpdateDelta.TotalSeconds);
             Picks.Prune(actor => Tracker.Find(actor.ObjectIndex)?.Address == actor.Address);
             if (Tree.Placed > 0)
                 Tree.Prune(InScene);
@@ -546,6 +564,8 @@ internal sealed class PoseSession : IDisposable
         // The game keeps a spawned actor after GPose: ours go now, on the first frame without it.
         DeleteSpawns("GPose ended");
         DestroyProps("GPose ended");
+        // The game keeps a studio piece after GPose too (measured): ours go now, then their files' temporary mod.
+        ClearStudio("GPose ended");
         Tracker.Clear("GPose ended");
         DropAll();
         Writer.SetProbe(null);
@@ -609,6 +629,8 @@ internal sealed class PoseSession : IDisposable
         RestoreCamera(reason);
         RestoreWorld(WorldExit.GPoseEnded, reason);
         ExitLights(reason);
+        // The lights' exit took the studio set's matching lights too: the set drops them and turns them off (its pieces stay).
+        StudioSets.LightsGone();
         RestoreLooks(LookExit.Unload, reason);
         ExitLinks(LookExit.Unload, reason);
         Models.RestoreAll();
@@ -703,6 +725,9 @@ internal sealed class PoseSession : IDisposable
             // Glamourer and Customize+ keep their states past the actors: the plugin changes still go back, by the player's name.
             ExitLinks(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged, reason);
             RestoreWorld(exit, reason);
+            // Whether a zone change or logout takes the world's children with it isn't measured: the guard destroys each piece the world
+            // still holds unchanged and forgets the rest; the lights were forgotten above.
+            ClearStudio(reason);
         }
         catch (Exception error)
         {
@@ -780,6 +805,20 @@ internal sealed class PoseSession : IDisposable
     {
         if (Props.DeleteAll() is var count and > 0)
             log.Information($"Destroyed {count} {(count == 1 ? "prop" : "props")}: {reason}.");
+    }
+
+    /// <summary>The studio set removed (<see cref="StudioSets.Clear"/>); a failure is logged and the rest of the exit still runs.</summary>
+    private void ClearStudio(string reason)
+    {
+        try
+        {
+            if (StudioSets.Clear(reason) is var count and > 0)
+                log.Information($"Removed the studio set's {count} {(count == 1 ? "piece" : "pieces")}: {reason}.");
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"The studio set's removal failed: {reason}.");
+        }
     }
 
     private void RemoveStatuses(string reason, bool unloading = false)
@@ -914,6 +953,10 @@ internal sealed class PoseSession : IDisposable
             log.Warning($"The MCDF folder couldn't be emptied at unload: {left}");
         if (Props != null)
             DestroyProps("the plugin unloads");
+        // The studio pieces too (only forgotten while the game shuts down), then their files' temporary mod (a hot reload leaves none behind).
+        if (StudioSets != null)
+            ClearStudio("the plugin unloads");
+        StudioGame?.Dispose();
         TargetName?.Dispose();
         Spawner?.Dispose();
         Models?.Dispose();

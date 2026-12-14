@@ -173,6 +173,11 @@ dependencies, unmodified; see [Packages](#packages) at the end. Pose from image 
   the props are capped at 50, an address is touched only while the world's child list holds it with its virtual table unchanged, a hidden
   prop stays hidden through a restain, and Move to camera keeps the prop's own height (as an actor's). In `InstantPose/Game/Props.cs` and
   `InstantPose/Game/PropGame.cs`.
+- `Game/WorldObjects/Objects/BGOObject.cs` (`Create`, `SetTransform`, `Destroy`) and `Game/WorldObjects/Interop/BgObjectEx.cs` (`Create`,
+  the model handle): a world object made from a bg model with `BgObject.Create(path, "")`, its position, rotation and scale written, and
+  destroyed by `CleanupRender` then `Dtor(1)`. Here only the plugin's own studio models are made, the transform is followed by
+  `NotifyTransformChanged`, and an address is touched only while the world's child list holds it with its virtual table and model handle
+  unchanged. In `InstantPose/Game/StudioSetGame.cs`.
 - `Resources/Extra/ModelDatabase.cs` (the Item sheet's equippable items, their `ModelMain` and `ModelSub`, and the prop list's
   "set, secondary, variant" ids): the prop catalog, here only the main and off hand items and the prop list's weapon ids, repeats of a name
   and model dropped, in `InstantPose/Game/PropCatalog.cs` and `InstantPose/Game/PropSheets.cs`. `Resources/Embedded/Data/Props.json` ships

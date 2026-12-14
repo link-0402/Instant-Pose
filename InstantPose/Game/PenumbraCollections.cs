@@ -13,7 +13,10 @@ namespace InstantPose.Game;
 /// An assignment is saved by Penumbra, by the actor's name. An MCDF on our spawn (P7.9) uses Penumbra's temporary collections, which live only
 /// in its memory (<c>CreateTemporaryCollection</c>, <c>AddTemporaryMod</c>, <c>AssignTemporaryCollection</c> forced, <c>DeleteTemporaryCollection</c>,
 /// as Brio's <c>IPC/PenumbraService.cs</c> and Ktisis's <c>Interop/Ipc/PenumbraIpcProvider.cs</c> call them, GPL-3.0); a temporary mod goes
-/// only on a temporary collection made here, never a permanent one. Framework thread only.
+/// only on a temporary collection made here, never a permanent one, with one deliberate exception: the studio sets' files
+/// (<see cref="StudioSets"/>) go on the Base (Default) collection (<see cref="Default"/>), the only one <c>bg/</c> paths resolve through. That
+/// mod serves only new paths under <see cref="StudioPaths.Prefix"/> (never a game file), lives in Penumbra's memory only, and is removed when
+/// the set is removed and on unload (<see cref="RemoveTemporaryMod"/>). Framework thread only.
 /// </summary>
 internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog log) : ISpawnCollections, ISpawnTemporaryCollections
 {
@@ -47,6 +50,31 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     public AssignOutcome AddTemporaryMod(Guid collection, string tag, IReadOnlyDictionary<string, string> paths, string manipulations, int priority) =>
         Temporary(() => addTemporaryMod.Invoke(tag, collection, new Dictionary<string, string>(paths, StringComparer.Ordinal), manipulations, priority),
             $"add the temporary mod {tag}");
+
+    /// <summary>Takes the temporary mod <paramref name="tag"/> off the collection (the studio sets' only; MCDF collections go whole).</summary>
+    public AssignOutcome RemoveTemporaryMod(Guid collection, string tag, int priority) =>
+        Temporary(() => (removeTemporaryMod ??= new RemoveTemporaryMod(pi)).Invoke(tag, collection, priority), $"remove the temporary mod {tag}");
+
+    private RemoveTemporaryMod? removeTemporaryMod;
+
+    /// <summary>
+    /// The Base (Default) collection's id, through which Penumbra resolves every <c>bg/</c> path: <see cref="Guid.Empty"/> when it is set to
+    /// None (Penumbra's empty collection), null without Penumbra or when it can't be read.
+    /// </summary>
+    public Guid? Default()
+    {
+        if (!Available)
+            return null;
+        try { return (getByType ??= new GetCollection(pi)).Invoke(ApiCollectionType.Default) is { } found ? found.Id : null; }
+        catch (IpcNotReadyError) { return null; }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not read Penumbra's Base collection.");
+            return null;
+        }
+    }
+
+    private GetCollection? getByType;
 
     public AssignOutcome AssignTemporary(Guid collection, int objectIndex) =>
         Temporary(() => assignTemporary.Invoke(collection, objectIndex, true), $"put a temporary collection on object {objectIndex}");

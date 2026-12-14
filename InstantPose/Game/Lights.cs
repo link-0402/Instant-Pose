@@ -323,9 +323,11 @@ internal interface ILightGame
 /// <summary>
 /// A light Instant Pose made, as the list shows it: its id (never used again in the session), its label, its game address (an identity key
 /// only), whether it was turned off, whether it was imported from a world light, that import while its original is still kept hidden, and the
-/// texture path it was given (P9.7; null for none).
+/// texture path it was given (P9.7; null for none), and whether it is a studio set's matching light (<see cref="StudioSets"/>: the set's, so no
+/// scene, autosave, lighting setup or light preset takes it).
 /// </summary>
-internal sealed record LightView(int Id, string Label, nint Address, bool Hidden, bool Imported = false, LightImport? Import = null, string? Gobo = null);
+internal sealed record LightView(int Id, string Label, nint Address, bool Hidden, bool Imported = false, LightImport? Import = null, string? Gobo = null,
+    bool Studio = false);
 
 /// <summary>A GPose camera light slot: its index (0 to 2), label, the light it holds now (0 for none or unseen), and the fields Instant Pose changed on it.</summary>
 internal sealed record CameraLightView(int Index, string Label, nint Address, nint BaselineAddress, LightFields Touched);
@@ -386,6 +388,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
         /// <summary>Made by <see cref="Import"/>.</summary>
         public bool Imported { get; init; }
+
+        /// <summary>A studio set's matching light, made by <see cref="Load"/> for it.</summary>
+        public bool Studio { get; init; }
 
         /// <summary>The world light it was copied from, while that is still kept hidden; null once let go or shown again.</summary>
         public LightImport? Import { get; set; }
@@ -625,14 +630,14 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// <summary>
     /// Makes a new light with every field of the values (a preset's, placed: <see cref="LightRecords.Place"/>), labelled <paramref name="label"/>
     /// (a scene's saved label; "Light N" without one), then turns it off when <paramref name="visible"/> is false and gives it the texture
-    /// <paramref name="gobo"/> (<see cref="SetGobo"/>) when there is one. The light, or null with why not; a light made whose turn off or
-    /// texture failed comes with that problem.
+    /// <paramref name="gobo"/> (<see cref="SetGobo"/>) when there is one; <paramref name="studio"/> marks a studio set's light. The light, or
+    /// null with why not; a light made whose turn off or texture failed comes with that problem.
     /// </summary>
-    public (LightView? Light, string? Problem) Load(LightValues values, bool visible, string? label = null, string? gobo = null)
+    public (LightView? Light, string? Problem) Load(LightValues values, bool visible, string? label = null, string? gobo = null, bool studio = false)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
-        var (made, problem) = Make(values, LightFields.All, label: label);
+        var (made, problem) = Make(values, LightFields.All, label: label, studio: studio);
         if (made == null)
             return (made, problem);
         var off = visible ? null : SetVisible(made.Id, false);
@@ -1147,7 +1152,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// Makes a light with the fields of the values (checked first) and lists it as <paramref name="label"/>, else the next "Light N" ("World
     /// light N" for an import). The light, or null with why not.
     /// </summary>
-    private (LightView? Light, string? Problem) Make(LightValues values, LightFields fields, bool imported = false, string? label = null)
+    private (LightView? Light, string? Problem) Make(LightValues values, LightFields fields, bool imported = false, string? label = null, bool studio = false)
     {
         if (values.Problem(fields) is { } refused)
             return (null, refused);
@@ -1164,7 +1169,7 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (address == 0)
             return (null, problem ?? "Couldn't create the light.");
         var id = nextId++;
-        var light = new Light(id, label is { Length: > 0 } ? label : $"{(imported ? "World light" : "Light")} {id}", address) { Imported = imported };
+        var light = new Light(id, label is { Length: > 0 } ? label : $"{(imported ? "World light" : "Light")} {id}", address) { Imported = imported, Studio = studio };
         lights.Add(light);
         return (View(light), null);
     }
@@ -1226,5 +1231,5 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     private static string NotOn(int index) =>
         $"{CameraLabel(index)} isn't on, or can't be detected until a light has been added.";
 
-    private static LightView View(Light light) => new(light.Id, light.Label, light.Address, light.Hidden, light.Imported, light.Import, light.Gobo);
+    private static LightView View(Light light) => new(light.Id, light.Label, light.Address, light.Hidden, light.Imported, light.Import, light.Gobo, light.Studio);
 }

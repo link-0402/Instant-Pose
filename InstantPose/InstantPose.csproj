@@ -48,4 +48,9 @@
         <!-- The ReShade add-on and its shader (ReShadeAddon/, built by scripts/build-reshade-addon.ps1 -Ship), copied into the game by the setup. -->
         <Content Include="Resources\ReShade\InstantPoseReShade.addon64;Resources\ReShade\InstantPose.addonfx;Resources\ReShade\ReShade-LICENSE.md;Resources\ReShade\ImGui-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- The studio sets (Game/StudioSets.cs): studio.json from tools/studio-set/make_catalog.py and the models, materials and textures under
+             files/, which Penumbra serves from disk. None is needed: without studio.json the World editor says no studio sets are installed. -->
+        <Content Include="Resources\Studio\**\*" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
 </Project>

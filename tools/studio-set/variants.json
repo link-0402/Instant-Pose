@@ -1,0 +1,33 @@
+{
+ "_about": [
+  "Material variants for export_bg.py --variants. Each material (by its Blender name) lists variants, or names a palette.",
+  "A variant sets any of: target_srgb [r,g,b] (the g_DiffuseColor tint that brings the baked colour map's linear mean to that sRGB colour),",
+  "diffuse [r,g,b] (raw g_DiffuseColor), emissive_colour [r,g,b] (times emissive_strength, into g_EmissiveColor), emissive [r,g,b] (raw).",
+  "default: the variant the base .mtrl/.mdl carries (no file of its own; the manifest names the base model after it).",
+  "Every other variant writes material/<material>_<variant>.mtrl and bgparts/<piece>_<variant>.mdl.",
+  "brighten_texture: true brightens the colour map so the strongest target needs a tint of about 1 instead of above 1."
+ ],
+ "emissive_strength": 1.6,
+ "palettes": {
+  "backdrop": {
+   "white":        {"target_srgb": [0.94, 0.94, 0.94]},
+   "light_grey":   {"target_srgb": [0.75, 0.75, 0.75]},
+   "mid_grey":     {"target_srgb": [0.46, 0.46, 0.46]},
+   "charcoal":     {"target_srgb": [0.21, 0.21, 0.21]},
+   "black":        {"target_srgb": [0.06, 0.06, 0.06]},
+   "chroma_green": {"target_srgb": [0.0, 0.694, 0.251]},
+   "chroma_blue":  {"target_srgb": [0.0, 0.278, 0.733]},
+   "beige":        {"target_srgb": [0.87, 0.80, 0.68]},
+   "dusty_pink":   {"target_srgb": [0.84, 0.67, 0.67]},
+   "sky_blue":     {"target_srgb": [0.53, 0.75, 0.92]}
+  }
+ },
+ "materials": {
+  "mat_paper":    {"palette": "backdrop", "default": "white", "brighten_texture": true},
+  "mat_plaster":  {"palette": "backdrop", "default": "white", "brighten_texture": true},
+  "mat_diffuser": {"default": "unlit", "variants": {
+   "unlit": {"emissive": [0.0, 0.0, 0.0]},
+   "lit":   {"emissive_colour": [1.0, 0.875, 0.719]}
+  }}
+ }
+}

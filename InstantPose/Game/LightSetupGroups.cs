@@ -196,7 +196,8 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         var records = new List<LightRecord>();
         foreach (var id in Lights(folder))
         {
-            if (lights.Find(id) is not { } view || lights.Read(id) is not { } read)
+            // A studio set's matching light belongs to the set: never saved in a setup.
+            if (lights.Find(id) is not { Studio: false } view || lights.Read(id) is not { } read)
                 continue;
             records.Add(new LightRecord(view.Label, LightSetupMath.Capture(read.Values, group.Centre, group.Front, group.Size), !view.Hidden, Gobo: view.Gobo));
         }

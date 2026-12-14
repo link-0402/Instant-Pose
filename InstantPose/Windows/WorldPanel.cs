@@ -16,7 +16,8 @@ namespace InstantPose.Windows;
 /// change locks the time. The weather is Ktisis's weather picker (<c>Interface/Components/Environment/WeatherSelect.cs</c>, GPL-3.0): the zone's
 /// weathers with their icons, and Brio's id field (only the zone's are taken); a pick locks the weather. The values are the game's, read every
 /// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, only inside a housing interior, the
-/// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the void (<see cref="WorldVoid"/>), then the festivals folded
+/// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the void (<see cref="WorldVoid"/>), the studio sets
+/// (<see cref="StudioSets"/>), then the festivals folded
 /// (<see cref="WorldFestivalEdits"/>), Brio's festival widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment
 /// sections folded (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with
 /// its Override toggle (the editing is off until it is on, on takes the section's values as they are, off restores the game's), and its fields
@@ -29,6 +30,7 @@ namespace InstantPose.Windows;
 internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Action closeOnEscape) : IDisposable
 {
     private const string ReleasedHere = "released in the World editor";
+    private const string AsInTheSet = "As in the set";
 
     private readonly EnvTexturePicker picker = new(textures, data, closeOnEscape);
     private string? problem;
@@ -36,6 +38,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     private int weatherId;
     private bool weatherIdTyping;
     private string festivalSearch = string.Empty;
+    // The studio set picked in the combo, by name.
+    private string? studioLayout;
 
     // The presets: the name typed for Save, the one being renamed and its new name.
     private string presetName = string.Empty;
@@ -50,11 +54,13 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             return;
         }
         var locks = session.WorldLocks;
-        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all", "Reset the time, weather, water, house, festivals and environment to the game's, and show the zone again.",
-                enabled: session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On))
+        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all",
+                "Reset the time, weather, water, house, festivals and environment to the game's, show the zone again and remove the studio set.",
+                enabled: session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || session.StudioSets.Layout != null))
         {
             locks.ReleaseAll(ReleasedHere);
             session.WorldVoid.Restore(ReleasedHere);
+            session.StudioSets.Clear(ReleasedHere);
             problem = null;
         }
         DrawCopyPaste(session, locks);
@@ -67,6 +73,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawWater(session, session.WorldWaterHousing);
         DrawHouse(session, session.WorldWaterHousing);
         DrawVoid(session.WorldVoid);
+        DrawStudio(session.StudioSets);
         DrawFestivals(session.Festivals);
         DrawSections(session);
     }
@@ -360,6 +367,74 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         Ui.HintWrapped("The sky and fog stay, so it pairs well with a studio preset.");
         if (scenery.PlateProblem is { } missing)
             Ui.Banner("world-void-plates", Severity.Warning, missing);
+    }
+
+    /// <summary>
+    /// Studio sets (<see cref="StudioSets"/>): a built-in layout picked from a combo (its description under it), placed around your character
+    /// (replacing one placed) or removed, then each variant group as a combo (the set's own variants, or one option for all its pieces) and the
+    /// matching lights. Place is disabled with why: no sets installed, files missing, Penumbra missing or switched off.
+    /// </summary>
+    private void DrawStudio(StudioSets studio)
+    {
+        var placed = studio.Layout;
+        Ui.SectionHeader("Studio set", placed?.Name ?? "None");
+        var catalog = studio.Catalog;
+        if (catalog.Layouts.Count == 0)
+        {
+            Ui.Hint(StudioSets.NoSets);
+            return;
+        }
+        var picked = (studioLayout == null ? null : catalog.Find(studioLayout)) ?? placed ?? catalog.Layouts[0];
+        studioLayout = picked.Name;
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##world-studio-layout", picked.Name))
+        {
+            closeOnEscape();
+            foreach (var layout in catalog.Layouts)
+            {
+                if (ImGui.Selectable($"{layout.Name}##world-studio-{layout.Name}", layout == picked))
+                    studioLayout = layout.Name;
+                if (layout.Description.Length > 0)
+                    Ui.Tooltip(layout.Description);
+            }
+            ImGui.EndCombo();
+        }
+        if (picked.Description.Length > 0)
+            Ui.HintWrapped(picked.Description);
+        var refusal = studio.Refusal();
+        if (Ui.IconTextButton(FontAwesomeIcon.Cube, "Place set", refusal ?? "Place the set around your character, facing the way it faces.", enabled: refusal == null))
+            problem = studio.Place(picked.Name).Problem;
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Trash, "Remove set"));
+        if (Ui.IconTextButton(FontAwesomeIcon.Trash, "Remove set", enabled: placed != null))
+        {
+            studio.Clear(ReleasedHere);
+            problem = null;
+        }
+        if (refusal != null)
+            Ui.HintWrapped(refusal);
+        foreach (var group in catalog.Groups)
+            DrawStudioGroup(studio, group);
+        var lit = studio.MatchingLights;
+        if (Ui.Checkbox("Matching lights##world-studio-lights", ref lit))
+            problem = studio.SetMatchingLights(lit);
+        Ui.Tooltip("Add a spot light at each lit softbox and lamp in the set. They belong to the set and aren't saved with the scene.");
+    }
+
+    /// <summary>A variant group's combo: "As in the set" (each piece's own variant) or one of its options for every piece it holds.</summary>
+    private void DrawStudioGroup(StudioSets studio, StudioGroup group)
+    {
+        var chosen = studio.Choice(group.Name);
+        Ui.Label(group.Name);
+        ImGui.SetNextItemWidth(-1);
+        if (!ImGui.BeginCombo($"##world-studio-group-{group.Name}", chosen == null ? AsInTheSet : StudioMath.Label(chosen)))
+            return;
+        closeOnEscape();
+        if (ImGui.Selectable($"{AsInTheSet}##world-studio-{group.Name}-own", chosen == null))
+            problem = studio.SetChoice(group.Name, null);
+        foreach (var option in group.Options)
+            if (ImGui.Selectable($"{StudioMath.Label(option)}##world-studio-{group.Name}-{option}", option == chosen))
+                problem = studio.SetChoice(group.Name, option);
+        ImGui.EndCombo();
     }
 
     private void DrawTime(PoseSession session, WorldLocks locks)

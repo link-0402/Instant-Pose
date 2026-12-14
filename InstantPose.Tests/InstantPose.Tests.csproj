@@ -59,6 +59,7 @@
     <Compile Include="..\InstantPose\Game\DarkenSurroundings.cs" Link="Plugin\DarkenSurroundings.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\WorldVoid.cs" Link="Plugin\WorldVoid.cs" />
+    <Compile Include="..\InstantPose\Game\StudioSets.cs" Link="Plugin\StudioSets.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentRecord.cs" Link="Plugin\EnvironmentRecord.cs" />
     <Compile Include="..\InstantPose\Game\EnvironmentPresets.cs" Link="Plugin\EnvironmentPresets.cs" />
     <Compile Include="..\InstantPose\Game\WorldFestivalEdits.cs" Link="Plugin\WorldFestivalEdits.cs" />

@@ -27,6 +27,8 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
         {
             if (session.Lights.Find(light) is not { } view)
                 return (null, $"There is no light {light}.");
+            if (view.Studio)
+                return (null, "This light belongs to the studio set. Clone it to save it as a preset.");
             read = session.Lights.Read(light);
             visible = !view.Hidden;
             gobo = view.Gobo;
