@@ -48,6 +48,33 @@ internal static class ActorRules
     /// </summary>
     public static Vector3 UnderCamera(Vector3 actor, Vector3 eye) => eye with { Y = actor.Y };
 
+    /// <summary>How far in front of the free camera Bring here puts a short row, in metres.</summary>
+    public const float RowDistance = 2.5f;
+
+    /// <summary>The gap between two actors on Bring here's row, in metres.</summary>
+    public const float RowSpacing = 1f;
+
+    /// <summary>
+    /// The distance per metre of half the row's width that keeps a long row inside a view about 60 degrees wide (1 / tan 30° is 1.73, with
+    /// a little room at the edges).
+    /// </summary>
+    public const float RowFit = 1.8f;
+
+    /// <summary>
+    /// Where Bring here puts actor <paramref name="index"/> of <paramref name="count"/>, standing at height <paramref name="actorY"/>: on a
+    /// level row in front of the free camera (its pitch left out), <see cref="RowDistance"/> away or further so a long row fits the view
+    /// (<see cref="RowFit"/>), the actors <see cref="RowSpacing"/> apart along the screen's right and centred, the first leftmost as the
+    /// camera sees them. Each keeps its own height, as <see cref="UnderCamera"/> does, and turns to face the camera: a pure yaw, the game's
+    /// (yaw 0 faces +Z).
+    /// </summary>
+    public static (Vector3 Spot, Quaternion Turn) InFrontOfCamera(FreePose camera, int index, int count, float actorY)
+    {
+        var halfWidth = Math.Max(0, count - 1) * RowSpacing / 2;
+        var centre = camera.Position + FreeCameraMotion.Level(camera) * Math.Max(RowDistance, halfWidth * RowFit);
+        var spot = centre + FreeCameraMotion.Right(camera) * (index * RowSpacing - halfWidth);
+        return (spot with { Y = actorY }, Quaternion.CreateFromAxisAngle(Vector3.UnitY, camera.Yaw + MathF.PI));
+    }
+
     /// <summary>The list's mark for the kind.</summary>
     public static string Label(ActorKind kind) => kind switch
     {

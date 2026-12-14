@@ -178,6 +178,36 @@ internal sealed class ActorRoster : IDisposable
         return editor.ModelMove(objectIndex, now => now with { Position = ActorRules.UnderCamera(now.Position, eye) }, "Move to camera");
     }
 
+    /// <summary>How many actors Bring here would move: the picked rows, else the posed actor, else none.</summary>
+    public int BringCount => session.Picks.Count > 0 ? session.Picks.Count : editor.Actor != null ? 1 : 0;
+
+    /// <summary>
+    /// Brings the picked actors (in the order they were picked), or the posed actor when none is picked, in front of the free camera at
+    /// <paramref name="camera"/>: a row facing it, each at its own height, its scale kept (<see cref="ActorRules.InFrontOfCamera"/>). Each
+    /// actor's move is its own undo step on that actor, as Move to camera's; an actor refused keeps its place on the row empty. How many moved,
+    /// and the first problem.
+    /// </summary>
+    public (int Done, string? Problem) BringToCamera(FreePose camera)
+    {
+        int[] targets = session.Picks.Count > 0 ? [.. session.Picks.Picked.Select(picked => picked.ObjectIndex)]
+            : editor.Actor != null ? [editor.ActorIndex] : [];
+        var done = 0;
+        string? first = null;
+        for (var i = 0; i < targets.Length; i++)
+        {
+            var slot = i;
+            var problem = Find(targets[i], ActorAction.MoveToCamera, out _) ?? editor.ModelMove(targets[i], now =>
+            {
+                var (spot, turn) = ActorRules.InFrontOfCamera(camera, slot, targets.Length, now.Position.Y);
+                return now with { Position = spot, Rotation = turn };
+            }, "Bring here");
+            if (problem == null)
+                done++;
+            first ??= problem;
+        }
+        return (done, first);
+    }
+
     /// <summary>Clones the actor (any tracked one can be the source). The spawn isn't picked and doesn't become the GPose target.</summary>
     public (SpawnView? Spawned, string? Problem) Clone(int objectIndex, bool copyPosition)
     {

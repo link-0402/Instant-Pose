@@ -8,7 +8,8 @@ namespace InstantPose.Tests;
 /// <summary>
 /// The actor list's pure parts (<c>Game/ActorList.cs</c>): the list's names with an index handed out again, the GPose target sync's
 /// decisions (which side wins, a target that isn't tracked, a set that didn't take, the target's actor gone, only a pick setting the target,
-/// a busy editor), the picked rows and their pruning, the row actions only our spawns allow, Move to camera's height, and Move to you's
+/// a busy editor), the picked rows and their pruning, the row actions only our spawns allow, Move to camera's height, Bring here's row in
+/// front of the free camera (<see cref="ActorRules.InFrontOfCamera"/>: distance, spacing, order, height, facing), and Move to you's
 /// override (<see cref="ActorTransforms.Place"/>) and its undo after a reset (<see cref="ActorTransforms.GamePlace"/>).
 /// </summary>
 internal static class ActorListScenarios
@@ -30,6 +31,10 @@ internal static class ActorListScenarios
         Scenarios.Run(PicksPruned);
         Scenarios.Run(RowRules);
         Scenarios.Run(CameraHeight);
+        Scenarios.Run(BringOne);
+        Scenarios.Run(BringRow);
+        Scenarios.Run(BringLongRow);
+        Scenarios.Run(BringFacing);
         Scenarios.Run(MoveToYouOverride);
         Scenarios.Run(MoveToYouUndoAfterReset);
     }
@@ -311,6 +316,56 @@ internal static class ActorListScenarios
     {
         var placed = ActorRules.UnderCamera(new Vector3(1, 0.25f, 2), new Vector3(5, 3.5f, -4));
         Assertions.Check(placed == new Vector3(5, 0.25f, -4), "camera: under the camera at the actor's own height");
+    }
+
+    static void BringOne()
+    {
+        var camera = new FreePose(new Vector3(3, 6, -2), 0.7f, -0.6f);
+        var (spot, _) = ActorRules.InFrontOfCamera(camera, 0, 1, 0.25f);
+        var level = new Vector3(MathF.Sin(0.7f), 0, MathF.Cos(0.7f));
+        Assertions.Check(PoseFixture.Near(spot, new Vector3(3, 0.25f, -2) + level * ActorRules.RowDistance),
+            "bring: one actor lands the row distance ahead on the level forward, at its own height, the camera's pitch left out");
+    }
+
+    static void BringRow()
+    {
+        // Yaw 0 looks along +Z, and the screen's right is -X then: the first of two is on +X.
+        var straight = new FreePose(Vector3.Zero, 0, 0);
+        Assertions.Check(PoseFixture.Near(ActorRules.InFrontOfCamera(straight, 0, 2, 0).Spot, new Vector3(0.5f, 0, 2.5f)) &&
+                         PoseFixture.Near(ActorRules.InFrontOfCamera(straight, 1, 2, 0).Spot, new Vector3(-0.5f, 0, 2.5f)),
+            "bring: two actors 1 m apart, centred, the first on the camera's left");
+        var camera = new FreePose(new Vector3(1, 2, 3), -1.2f, 0.4f);
+        var right = FreeCameraMotion.Right(camera);
+        var spots = Enumerable.Range(0, 3).Select(i => ActorRules.InFrontOfCamera(camera, i, 3, 2).Spot).ToArray();
+        var centre = new Vector3(1, 2, 3) + FreeCameraMotion.Level(camera) * ActorRules.RowDistance;
+        Assertions.Check(PoseFixture.Near(spots[1], centre) && PoseFixture.Near(spots[1] - spots[0], right * ActorRules.RowSpacing) &&
+                         PoseFixture.Near(spots[2] - spots[1], right * ActorRules.RowSpacing),
+            "bring: three actors spaced along the screen's right, the middle one on the row's centre, the first leftmost");
+    }
+
+    static void BringLongRow()
+    {
+        var camera = new FreePose(Vector3.Zero, 0, 0);
+        Assertions.Check(MathF.Abs(ActorRules.InFrontOfCamera(camera, 0, 3, 0).Spot.Z - ActorRules.RowDistance) < 1e-4f,
+            "bring: a row of three keeps the short distance");
+        // Seven actors: 3 m either side of the centre, so 3 × 1.8 = 5.4 m away.
+        var (first, _) = ActorRules.InFrontOfCamera(camera, 0, 7, 0);
+        var (last, _) = ActorRules.InFrontOfCamera(camera, 6, 7, 0);
+        Assertions.Check(PoseFixture.Near(first, new Vector3(3, 0, 5.4f)) && PoseFixture.Near(last, new Vector3(-3, 0, 5.4f)),
+            "bring: a long row moves back so its ends stay inside a 60° view");
+        Assertions.Check(MathF.Atan2(3, 5.4f) < MathF.PI / 6, "bring: the row's end is inside half of a 60° view");
+    }
+
+    static void BringFacing()
+    {
+        var camera = new FreePose(new Vector3(-4, 1, 7), 2.1f, 0.5f);
+        var (spot, turn) = ActorRules.InFrontOfCamera(camera, 1, 3, 1);
+        var facing = Vector3.Transform(Vector3.UnitZ, turn);
+        var toCamera = Vector3.Normalize((camera.Position - spot) with { Y = 0 });
+        Assertions.Check(PoseFixture.Near(facing, -FreeCameraMotion.Level(camera)) && PoseFixture.Near(facing, toCamera),
+            "bring: the middle actor's +Z turns toward the camera");
+        Assertions.Check(PoseFixture.Near(turn, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 2.1f + MathF.PI)) && MathF.Abs(facing.Y) < 1e-5f,
+            "bring: the turn is a pure yaw, the camera's pitch left out");
     }
 
     static void MoveToYouOverride()

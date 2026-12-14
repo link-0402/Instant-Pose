@@ -79,7 +79,7 @@ internal sealed partial class CameraPanel
         if (control.Live is not { } live)
             Ui.Banner("camera-blocked", Severity.Warning, control.Problem ?? CameraControl.Unreadable);
         else if (control.Flight is { } flight)
-            DrawFree(session, list, control, flight, live, freeKeys, hotkeys);
+            DrawFree(session, list, control, flight, live, freeKeys, hotkeys, roster);
         else
             DrawView(session, list, control, live, freeKeys, hotkeys, editor);
 
@@ -204,11 +204,12 @@ internal sealed partial class CameraPanel
 
     /// <summary>
     /// A free camera's rows: a status row (flying, its keys behind a help mark, Leave, undo, redo, Reset all), then its flight (position, look,
-    /// speed, Move 2D, keys move) and its view (FoV offset, roll, portrait); Reset all puts those three back. A flying game camera
-    /// (<see cref="CameraList.Fly"/>) shows the same rows, with Return in place of Leave.
+    /// speed, Move 2D, keys move, Bring here: the picked actors or the posed one moved in front of it, <see cref="ActorRoster.BringToCamera"/>)
+    /// and its view (FoV offset, roll, portrait); Reset all puts those three back. A flying game camera (<see cref="CameraList.Fly"/>) shows the
+    /// same rows, with Return in place of Leave.
     /// </summary>
     private void DrawFree(PoseSession session, CameraList list, CameraControl control, FreeFlight flight, CameraValues live, FreeCameraKeys? freeKeys,
-        IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys)
+        IReadOnlyDictionary<HotkeyAction, HotkeyBinding> hotkeys, ActorRoster? roster)
     {
         var refusal = list.EditRefusal;
         if (refusal != null)
@@ -272,6 +273,12 @@ internal sealed partial class CameraPanel
         if (Ui.ToggleButton("Keys move##free-moves", ref moves))
             Edit(list, camera => camera.SetFreeMoves(moves));
         Ui.Tooltip("Off, the movement keys stay the game's. Dragging over the game still rotates it.");
+        var bring = roster?.BringCount ?? 0;
+        if (Ui.IconTextButton(FontAwesomeIcon.StreetView, bring > 1 ? $"Bring {bring} here" : "Bring here",
+                "Moves the picked actors, or the posed actor if none is picked, in a row in front of the camera, facing it, at their own height.\n" +
+                "Ctrl+click or Shift+click actors in the actor list to pick several.",
+                enabled: bring > 0))
+            problem = roster!.BringToCamera(flight.Pose).Problem;
 
         Ui.SectionHeader("View");
         DrawLens(list, control, live);
