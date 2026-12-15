@@ -29,7 +29,8 @@ namespace InstantPose.Game;
 /// <c>CharacterBase</c> fields on the body and on each weapon's draw object (Brio's <c>Game/Actor/ActorAppearanceService.cs</c> lines 292 to
 /// 323), the shader colours through <c>Human.CustomizeParameterCBuffer</c>'s contents pointer (no upload asked for) by
 /// <c>CustomizeParameter</c>'s fields, each field writing only its own components. An actor the actor list hid (<see cref="ActorActions"/>) has
-/// its weapons hidden by us: its look reads and writes its own weapons setting there instead of the flag. Framework thread only.
+/// its weapon slots hidden by us, never its weapon-hidden flag, which stays its own setting here; a weapons setting written to it is handed to
+/// the actor list too, so its weapons come back that way on show. Framework thread only.
 /// </summary>
 internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, IDalamudPluginInterface pi, IDataManager data,
     ActorActions actions, IPluginLog log) : IAppearanceGame, IHeldGame
@@ -49,9 +50,6 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
         if (character == null)
             return null;
         var data = DataLook(character);
-        // Hidden by the actor list, its weapons flag reads our hide: the look takes the actor's own setting.
-        if (actions.OwnWeaponHidden(actor.ObjectIndex, actor.Address) is { } own)
-            data = data with { WeaponHidden = own };
         var drawObject = character->GameObject.DrawObject;
         var human = HumanOf(character);
         var drawn = human == null ? data : data with { Customize = Bytes(human->Customize), Gear = GearOf(human->EquipmentModels) };
@@ -127,9 +125,12 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
     public void SetWeaponHidden(LookActor actor, bool hidden)
     {
         var character = Writable(actor);
-        // On an actor the actor list hid, its own setting changes (put back on show) and its weapons stay hidden.
-        if (character != null && !actions.KeepWeaponHidden(actor.ObjectIndex, actor.Address, hidden))
-            character->DrawData.HideWeapons(hidden);
+        if (character == null)
+            return;
+        character->DrawData.HideWeapons(hidden);
+        // On an actor the actor list hid, the setting that took (Glamourer may veto the call on an actor with its state) is put back on show
+        // and its weapons are hidden again.
+        actions.FollowWeaponSetting(actor.ObjectIndex, actor.Address, character->DrawData.IsWeaponHidden);
     }
 
     public void SetVieraEarsHidden(LookActor actor, bool hidden)

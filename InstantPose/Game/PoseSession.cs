@@ -66,9 +66,10 @@ internal sealed class PoseSession : IDisposable
             if (McdfFolders.Clear() is { } stale)
                 log.Warning($"The MCDF folder couldn't be emptied at load: {stale}");
             Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches);
-            // Before the look's game calls: an actor it hid reads and writes its own weapons setting there, and a clone of it takes that setting.
+            // Before the look's game calls: a weapons setting written to an actor it hid is handed to it, and a clone of such an actor takes its
+            // own weapon slots.
             Actions = new ActorActions(Tracker, log);
-            Spawner.OwnWeaponHidden = Actions.OwnWeaponHidden;
+            Spawner.OwnWeaponSlots = Actions.OwnWeaponSlots;
             AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, data, Actions, log);
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
@@ -526,7 +527,7 @@ internal sealed class PoseSession : IDisposable
             if (CameraHooks.TakeLostTrack() is { } untracked)
                 Cameras.OrbitGone(untracked.ObjectIndex, untracked.Address);
             Spawns.Step();
-            // Before the redraws' step reads a look: a hidden actor a redraw showed again gets its weapons back to its own setting.
+            // Before the redraws' step reads a look: a hidden actor a redraw showed again gets its weapon slots back as they were.
             Actions.Step();
             // After the tracker: each redraw steps on the actors as this tick has them, before the model transforms see a new draw object.
             Appearances.Step();
@@ -841,10 +842,10 @@ internal sealed class PoseSession : IDisposable
         var (plugins, memory) = ActorLinks.Split(asked, Links.RouteOf(objectIndex));
         if (plugins != LookFields.None && Links.SetToggles(objectIndex, target, plugins) is { } refused)
             return (null, refused, LookFields.None);
-        // Glamourer took the weapons toggle into its state and onto the actor: on an actor the actor list hid it is that actor's own setting,
-        // put back on show (the weapon-hidden bit is set again next tick, unseen by Glamourer).
+        // Glamourer took the weapons toggle into its state and onto the actor: on an actor the actor list hid it is put back on show, and its
+        // weapon slots are hidden again at once (by their hide bits, unseen by Glamourer).
         if ((plugins & LookFields.WeaponHidden) != 0 && Tracker.Find(objectIndex) is { } tracked)
-            Actions.KeepWeaponHidden(objectIndex, tracked.Address, target.WeaponHidden);
+            Actions.FollowWeaponSetting(objectIndex, tracked.Address, target.WeaponHidden);
         if (memory == LookFields.None && !forceRedraw)
             return (null, null, plugins);
         if (plugins != LookFields.None && Appearances.Read(objectIndex) is { } now)

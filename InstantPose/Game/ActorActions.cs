@@ -8,26 +8,32 @@ namespace InstantPose.Game;
 /// <summary>
 /// The actor list's game calls on any tracked GPose actor, lifted from Instant Edit's <c>Services/Actors/ActorSpawner.cs</c> (revision
 /// <c>99b5344a</c>): hide and show (<c>SetVisible</c>, <c>ShowAll</c>: the body by its draw object's visible flag, which the game leaves alone
-/// until a redraw; the weapons by the <c>DrawData</c> weapon-hidden bit (ClientStructs' <c>IsWeaponHidden</c>, <c>Flags2</c> at +0x23F bit 0),
-/// from which the game writes each weapon draw object's visible flag again every frame (measured 2026-12-15), put back to the actor's own
-/// setting on show. The bit is written directly, never through <c>DrawDataContainer.HideWeapons</c>: Glamourer hooks that call and puts its
-/// state's value over ours, or records our hide as the actor's own in its state (the player's, for a GPose copy of you), measured 2026-12-15
-/// on every spawn carrying a Glamourer state. The ornament, a fashion accessory such as a
+/// until a redraw; the weapons by each weapon slot's hide bit (<see cref="HideWeaponSlots"/>), set again every tick and put back to the actor's
+/// own slots on show. Never through <c>DrawDataContainer.HideWeapons</c> (Glamourer hooks it and vetoes it on an actor with its state) and never
+/// the <c>DrawData</c> weapon-hidden flag (<c>IsWeaponHidden</c>, which alone moves no weapon, measured 2026-12-16): that flag stays the actor's
+/// own setting, which its look reads and writes as ever. The ornament, a fashion accessory such as a
 /// parasol, which is its own game object drawn on when its owner's body is hidden, by its draw object's visible flag), and Move to you
 /// (<c>MoveToYou</c> with <c>PartnerPlacement.Grounded</c>: your drawn spot without your draw offset's height, the defaults written so GPose
 /// doesn't put the actor back, and no draw offset of its own, which a redraw would add again). Each call finds the actor through the tracker
-/// and touches it only while it still sits at its index; what was hidden is kept with the character and draw object it was hidden on. While an
-/// actor is hidden here its weapons flag reads our hide, so its look reads and writes its own setting here instead
-/// (<see cref="OwnWeaponHidden"/>, <see cref="KeepWeaponHidden"/>): a look or scene saved never takes our hide for the actor's own. A redraw
-/// shows the actor again (a new draw object), and <see cref="Step"/> then puts its weapons back to its own setting. Framework thread only.
+/// and touches it only while it still sits at its index; what was hidden is kept with the character and draw object it was hidden on. A
+/// weapons setting the actor's look takes while it is hidden here becomes the slots put back on show (<see cref="FollowWeaponSetting"/>), and a
+/// clone of it takes its own slots (<see cref="OwnWeaponSlots"/>). A redraw shows the actor again (a new draw object), and <see cref="Step"/>
+/// then puts its weapon slots back. Framework thread only.
 /// </summary>
 internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
 {
     // What SetVisible hid, by object index: the character and draw object it hid, which another actor at the index or a redraw (a new,
-    // shown draw object) no longer matches, the character's own weapons-hidden setting and the ornament draw object hidden here, or 0.
+    // shown draw object) no longer matches, the character's own weapon slots hidden (WeaponSlotsHidden) and the ornament draw object hidden
+    // here, or 0.
     private readonly Dictionary<int, HiddenActor> hidden = [];
 
-    private readonly record struct HiddenActor(nint Character, nint Drawn, bool WeaponsHidden, nint Ornament);
+    private readonly record struct HiddenActor(nint Character, nint Drawn, byte Weapons, nint Ornament);
+
+    // The weapon slots: ClientStructs' WeaponData (main hand, off hand, system) and UnkWeaponData, the four HideWeapons walks.
+    private const int WeaponSlotCount = 4;
+
+    /// <summary>Every weapon slot hidden (<see cref="WeaponSlotsHidden"/>), as <c>HideWeapons(true)</c> leaves them.</summary>
+    public const byte AllWeaponSlots = (1 << WeaponSlotCount) - 1;
 
     public int HiddenCount => hidden.Count;
 
@@ -59,11 +65,11 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
         character->GameObject.DrawObject->IsVisible = visible;
         if (!visible)
         {
-            // The actor's own setting from the first hide (kept over a weapon drawn, which may clear the flag): put back on show.
+            // The actor's own weapon slots from the first hide (kept over a weapon drawn, which may rewrite them): put back on show.
             var kept = hidden.TryGetValue(objectIndex, out var was);
-            var weaponsHidden = kept ? was.WeaponsHidden : character->DrawData.IsWeaponHidden;
-            character->DrawData.IsWeaponHidden = true;
-            hidden[objectIndex] = new HiddenActor((nint)character, (nint)character->GameObject.DrawObject, weaponsHidden,
+            var weapons = kept ? was.Weapons : WeaponSlotsHidden(character);
+            HideWeaponSlots(character);
+            hidden[objectIndex] = new HiddenActor((nint)character, (nint)character->GameObject.DrawObject, weapons,
                 HideOrnament(character, kept ? was.Ornament : 0));
         }
         else if (hidden.Remove(objectIndex, out var shown))
@@ -72,8 +78,8 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
     }
 
     /// <summary>
-    /// Called every framework tick: an actor hidden here that a redraw showed again (a new draw object) gets its weapons back to its own setting
-    /// and its ornament shown, and is forgotten; one still hidden gets its weapons hidden again where the flag was cleared (a weapon drawn, a
+    /// Called every framework tick: an actor hidden here that a redraw showed again (a new draw object) gets its weapon slots back as they were
+    /// and its ornament shown, and is forgotten; one still hidden gets its weapon slots hidden again where a bit was cleared (a weapon drawn, a
     /// plugin's write) and its ornament hidden again, a new one too (whether the game shows an ornament again by itself is unmeasured).
     /// </summary>
     public void Step()
@@ -87,35 +93,41 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
             if (character == null || !Settle(objectIndex, character) || character->GameObject.DrawObject == null)
                 continue;
             var was = hidden[objectIndex];
-            character->DrawData.IsWeaponHidden = true;
+            HideWeaponSlots(character);
             hidden[objectIndex] = was with { Ornament = HideOrnament(character, was.Ornament) };
         }
     }
 
-    /// <summary>The actor's own weapons-hidden setting while it is hidden here (its <c>DrawData</c> flag then reads our hide), or null.</summary>
-    public bool? OwnWeaponHidden(int objectIndex, nint address)
+    /// <summary>The actor's own weapon slots hidden (<see cref="WeaponSlotsHidden"/>) while it is hidden here (its slots then read our hide), or null.</summary>
+    public byte? OwnWeaponSlots(int objectIndex, nint address)
     {
         if (!hidden.ContainsKey(objectIndex))
             return null;
         var character = CharacterAt(objectIndex);
-        return character != null && (nint)character == address && Settle(objectIndex, character) ? hidden[objectIndex].WeaponsHidden : null;
+        return character != null && (nint)character == address && Settle(objectIndex, character) ? hidden[objectIndex].Weapons : null;
     }
 
     /// <summary>
-    /// A weapons-hidden setting written to an actor hidden here (a look set on it): kept as its own setting, put back on show, while its weapons
-    /// stay hidden. False when the actor isn't hidden here, and the caller writes it.
+    /// A weapons-hidden setting the actor's look just took (the game's <c>HideWeapons</c> or Glamourer's, which set or clear every slot): on an
+    /// actor hidden here its slots put back on show become that setting's, and its weapons are hidden again at once. Nothing on another actor.
     /// </summary>
-    public bool KeepWeaponHidden(int objectIndex, nint address, bool weaponsHidden)
+    public void FollowWeaponSetting(int objectIndex, nint address, bool weaponsHidden)
     {
-        if (OwnWeaponHidden(objectIndex, address) == null)
-            return false;
-        hidden[objectIndex] = hidden[objectIndex] with { WeaponsHidden = weaponsHidden };
-        return true;
+        if (!hidden.ContainsKey(objectIndex))
+            return;
+        var character = CharacterAt(objectIndex);
+        if (character == null || (nint)character != address)
+            return;
+        // Kept before Settle, so an actor a redraw showed again since the last tick gets the new setting's slots back, not the old ones.
+        hidden[objectIndex] = hidden[objectIndex] with { Weapons = weaponsHidden ? AllWeaponSlots : (byte)0 };
+        // Mid-redraw nothing is written, as in Step.
+        if (Settle(objectIndex, character) && character->GameObject.DrawObject != null)
+            HideWeaponSlots(character);
     }
 
     /// <summary>
     /// Shows again every actor hidden here that still sits at its index, and forgets them all: the plugin unloads. The body only on the draw
-    /// object hidden here (a redraw's new one the game shows itself); the weapons back to the actor's own setting and the ornament shown either way.
+    /// object hidden here (a redraw's new one the game shows itself); the weapon slots back to the actor's own and the ornament shown either way.
     /// </summary>
     public void ShowAll()
     {
@@ -140,6 +152,48 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
 
     /// <summary>The tracker dropped the actor at the index: what was hidden there is forgotten, nothing is written.</summary>
     public void Forget(int objectIndex) => hidden.Remove(objectIndex);
+
+    /// <summary>
+    /// Which weapon slots are hidden, one bit per slot (bit 0 the main hand): each slot's hide bit, ClientStructs' <c>DrawObjectData.IsHidden</c>
+    /// (bit 1 of its <c>State</c> byte, <c>DrawData</c> + 0x70 + slot * 0x70). The game's <c>HideWeapons</c> sets or clears that bit on all four
+    /// slots (with the weapon-hidden flag and a native call per loaded slot), and the game draws each weapon by it: the bit alone hides the weapon
+    /// one frame later and holds, with or without a Glamourer state, and cleared it shows the weapon again (measured 2026-12-15/16). The game's
+    /// visibility check skips the bit in character modes 5 and 6 (crafting, gathering), so it may not hide a weapon there.
+    /// </summary>
+    public static byte WeaponSlotsHidden(Character* character)
+    {
+        byte slots = 0;
+        for (var slot = 0; slot < WeaponSlotCount; slot++)
+            if (WeaponSlot(character, slot).IsHidden)
+                slots |= (byte)(1 << slot);
+        return slots;
+    }
+
+    /// <summary>
+    /// Hides every weapon slot of the character by its hide bit (<see cref="WeaponSlotsHidden"/>), only that bit written. Set again every tick by
+    /// the callers: a redraw of an actor with a Glamourer state puts Glamourer's weapons shown back, clearing it.
+    /// </summary>
+    public static void HideWeaponSlots(Character* character)
+    {
+        for (var slot = 0; slot < WeaponSlotCount; slot++)
+        {
+            ref var weapon = ref WeaponSlot(character, slot);
+            if (!weapon.IsHidden)
+                weapon.IsHidden = true;
+        }
+    }
+
+    /// <summary>Puts each weapon slot's hide bit back as <paramref name="slots"/> has it (<see cref="WeaponSlotsHidden"/>), only that bit written.</summary>
+    public static void ShowWeaponSlots(Character* character, byte slots)
+    {
+        for (var slot = 0; slot < WeaponSlotCount; slot++)
+        {
+            ref var weapon = ref WeaponSlot(character, slot);
+            var hide = (slots & (1 << slot)) != 0;
+            if (weapon.IsHidden != hide)
+                weapon.IsHidden = hide;
+        }
+    }
 
     /// <summary>
     /// Hides the character's ornament (a fashion accessory such as a parasol: its own game object, drawn on when its owner's body is hidden) by
@@ -244,12 +298,16 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
         return false;
     }
 
-    // The weapons back to the character's own setting and the ornament hidden here shown again.
+    // The weapon slots back to the character's own and the ornament hidden here shown again.
     private static void ShowRest(Character* character, HiddenActor was)
     {
-        character->DrawData.IsWeaponHidden = was.WeaponsHidden;
+        ShowWeaponSlots(character, was.Weapons);
         ShowOrnament(character, was.Ornament);
     }
+
+    // WeaponData's three slots, then UnkWeaponData's one (0x70 apart from DrawData + 0x10).
+    private static ref DrawObjectData WeaponSlot(Character* character, int slot) =>
+        ref slot < 3 ? ref character->DrawData.WeaponData[slot] : ref character->DrawData.UnkWeaponData[slot - 3];
 
     private static DrawObject* OrnamentOf(Character* character) =>
         character->OrnamentData.OrnamentObject == null ? null : character->OrnamentData.OrnamentObject->DrawObject;
