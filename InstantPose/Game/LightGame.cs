@@ -187,8 +187,18 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
         return new LightRead(new LightValues((uint)render->LightFlags, (uint)render->LightShape, render->Color, render->Intensity,
             render->ShadowPlaneNear, render->ShadowPlaneFar, (uint)render->FalloffType, render->FlatLightSkewAngleDegrees, render->FalloffFactor,
             render->SpotLightAngleDegrees, render->AngularFalloffDegrees, render->Range, render->CharacterShadowRange, light->Position, light->Rotation),
-            light->ObjectFlags, light->IsVisible);
+            light->ObjectFlags, Drawn(light));
     }
+
+    /// <summary>The draw object's flags byte; <c>IsVisible</c> is its bits 0x09 both set (ClientStructs).</summary>
+    public const int DrawFlagsOffset = 0x88;
+
+    /// <summary>
+    /// Whether the light is drawn: the flags' bit 0, not <c>IsVisible</c>. Measured outdoors (Empyreum, 2026-12-15): after <c>IsVisible = false</c>
+    /// (0x4F to 0x46) the game sets bit 0 again on the next frame (0x47), and the light shines again while <c>IsVisible</c> still reads false;
+    /// clearing it again each frame keeps it dark. So reading bit 0 lets the tick see such a light as shown and hide it again.
+    /// </summary>
+    private static bool Drawn(SceneLight* light) => (*((byte*)light + DrawFlagsOffset) & 0x01) != 0;
 
     public bool Write(nint address, LightValues values, LightFields fields)
     {
