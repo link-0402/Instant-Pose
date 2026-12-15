@@ -528,6 +528,8 @@ internal sealed class PosingWindow : ToolWindow
                     if (view < MapPages.Length)
                         mapPage = view;
                 }
+                if (page == 0 && mapPage != 2)
+                    DrawFrontView();
                 if (page == 0 && mapPage == 2)
                     DrawHair(editor, actor);
                 else if (page == 0)
@@ -910,6 +912,23 @@ internal sealed class PosingWindow : ToolWindow
 
     // ---- Bone map ----
 
+    /// <summary>The Front view toggle, at the right of the map's tab row: which side of the map the character's left bones sit on, saved.</summary>
+    private void DrawFrontView()
+    {
+        const string label = "Front view##map-front";
+        var width = UiHelpers.ButtonWidth("Front view");
+        ImGui.SameLine(MathF.Max(ImGui.GetCursorPosX(), ImGui.GetContentRegionMax().X - width));
+        var front = config.MapFrontView;
+        if (Ui.ToggleButton(label, ref front))
+        {
+            config.MapFrontView = front;
+            save();
+        }
+        Ui.Tooltip(front
+            ? "The map faces you: the character's left side is on the map's right, as when you look at them from the front. Click for a mirror view."
+            : "The map is a mirror view: the character's left side is on the map's left, as when you look at them from behind. Click to face them.");
+    }
+
     /// <summary>
     /// Instant Edit's bone map (<c>Ui/Timeline/BonesPanel.cs</c>, <c>DrawBoneMap</c>), on the live actor: the body's pictures (the armor,
     /// toes, groin and tail ones when the body has their bones) or the face's picture for the race in the body skeleton's path, a dot for
@@ -950,7 +969,7 @@ internal sealed class PosingWindow : ToolWindow
             var image = textures.GetFromManifestResource(typeof(PosingWindow).Assembly, PoseMap.Resource(placement.Section)).GetWrapOrEmpty();
             drawList.AddImage(image.Handle, min, min + placement.Section.Size * placement.Scale);
             mapSections.Add(placement.Section.Key);
-            foreach (var spot in PoseMap.Place(placement.Section, false))
+            foreach (var spot in PoseMap.Place(placement.Section, config.MapFrontView))
                 if (Spotted(spot.Bone) is { } bone)
                     mapSpots.Add(new MapSpot(bone, placement.Section.Key, min + spot.Position * placement.Scale, spot.Handle));
         }

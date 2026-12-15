@@ -47,6 +47,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the bone list and the dots show only moved bones and the selection (moved past Instant Edit's thresholds, <see cref="Posing.BoneMoved"/>; off by default).</summary>
     public bool OnlyMovedBones { get; set; }
 
+    /// <summary>Whether the bone map shows the character from the front, their left side on the map's right (<see cref="Windows.PoseMap.Place"/>; on by default).</summary>
+    public bool MapFrontView { get; set; } = true;
+
     /// <summary>Whether a button to open the main window shows in GPose while it is closed (Ktisis's <c>OpenTrayOnWorkspaceClose</c>, on by default).</summary>
     public bool ShowReopenButton { get; set; } = true;
 

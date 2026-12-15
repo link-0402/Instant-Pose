@@ -165,6 +165,11 @@ internal static class MapScenarios
         var right = spots.First(spot => spot.Bone == "j_te_r");
         Assertions.Check(right.Position.X == PoseMap.Body.Size.X - left.Position.X && right.Position.Y == left.Position.Y, "a twin sits mirrored across the picture");
         Assertions.Check(spots.Count(spot => spot.Bone == "j_kosi") == 1, "a bone in the middle has one dot");
+        var front = PoseMap.Place(PoseMap.Body, true).ToList();
+        Assertions.Check(front.First(spot => spot.Bone == "j_te_l").Position == right.Position && front.First(spot => spot.Bone == "j_te_r").Position == left.Position &&
+                         front.First(spot => spot.Bone == "j_kosi").Position == spots.First(spot => spot.Bone == "j_kosi").Position,
+            "the front view swaps the sides and keeps the middle");
+        Assertions.Check(front.First(spot => spot.Bone == "j_te_l").Position.X > PoseMap.Body.Size.X / 2, "from the front, the left hand is on the picture's right");
         var extras = PoseMap.Extras(bone => bone is "n_sippo_a" or "j_asi_e_l");
         Assertions.Check(extras == (false, false, false, true), "the tail's picture comes with a tail; the toes need IVCS toes, not the foot");
         var layout = PoseMap.Layout(new Vector2(600, 800), 8, false, false, false, true);
