@@ -7,9 +7,10 @@ using InstantPose.Together;
 namespace InstantPose.Tests;
 
 /// <summary>
-/// GPose Together's stand-ins (G3, gpose-together-map section 3.11) on a fake game: no clone before GPose, a retry a second after a source not in
-/// view, nothing resolved before Ready and Settled, the freeze every tick, the source hidden while a clone stands and shown on every way it goes,
-/// conflicted and refused members left out, the manual map, and over the loopback relay: a member's pose and model reaching the stand-in, kept and
+/// GPose Together's stand-ins (G3, gpose-together-map section 3.11) on a fake game: no clone before GPose nor before GPose's own actors, a retry a
+/// second after a source not in view, a clone outside the tracked actors dropped with its source shown, nothing resolved before Ready and Settled,
+/// the freeze every tick, the source hidden while a clone stands and shown on every way it goes, conflicted and refused members left out, the
+/// manual map, and over the loopback relay: a member's pose and model reaching the stand-in, kept and
 /// applied again on a clone made again at the same index, never sent back; and the ghost member's payloads reaching it.
 /// </summary>
 internal static partial class TogetherScenarios
@@ -23,6 +24,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(StandInConflictRefused);
         Scenarios.Run(StandInManualMap);
         Scenarios.Run(StandInSceneLoadBusy);
+        Scenarios.Run(StandInWaitsForGPoseActors);
+        Scenarios.Run(StandInOutsideRangeDropped);
         Scenarios.Run(StandInDeleteThrows);
         Scenarios.Run(StandInReleased);
         Scenarios.Run(StandInFreezeAll);
@@ -339,6 +342,80 @@ internal static partial class TogetherScenarios
         world.Busy = false;
         standIns.Reconcile(bea);
         Assertions.Check(world.Clones == 2 && standIns.IsStandIn(Other), "the load done: made again");
+    }
+
+    static void StandInWaitsForGPoseActors()
+    {
+        // Bea is in view as you enter GPose: the game makes its own GPose actors (your copy at 201) some 600 ms after the start, and the game
+        // side reads Busy until then.
+        var world = new StandInWorld { AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        long now = 0;
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        world.InGPose = true;
+        world.Busy = true;
+        for (var tick = 0; tick < 5; tick++)
+        {
+            now += 150;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(world.Clones == 0 && world.Finds == 0 && world.Hidden.Count == 0 && !standIns.IsStandIn(Other) && standIns.Resolve("Bea", 40) == null &&
+                         standIns.StatusOf(2)!.State == StandInState.NotInView, "the member there at GPose entry: no search, no clone, nothing hidden before GPose's own actors");
+        world.Busy = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1 && world.Hidden.SetEquals([BeaSource]) && standIns.StatusOf(2) is { State: StandInState.Cloning, ObjectIndex: Other },
+            "GPose's actors there: cloned at that tick, with no second's wait");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "and it resolves once Ready");
+    }
+
+    static void StandInOutsideRangeDropped()
+    {
+        // A clone that lands at 200 (made before GPose's own actors): never tracked, so never frozen nor posed.
+        var world = new StandInWorld { InGPose = true, AutoReady = true, NextIndex = 200 };
+        world.Sources[("Bea", 40)] = BeaSource;
+        long now = 0;
+        var logged = new List<string>();
+        var standIns = new StandIns(world, () => now, logged.Add);
+        var bea = new[] { Member(2, "Bea") };
+        int Strays() => logged.Count(line => line.Contains("outside the tracked GPose actors"));
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1 && world.Deleted is [{ ObjectIndex: 200 } stray] && world.Live.Count == 0 && world.Released.SequenceEqual([stray]) &&
+                         world.Hidden.Count == 0 && world.Shown.Count == 0 && !standIns.IsStandIn(200) && standIns.Resolve("Bea", 40) == null && Strays() == 1 &&
+                         standIns.StatusOf(2) is { State: StandInState.Failed, Problem: { } problem } && problem.Contains("200"),
+            "a clone at 200: deleted at once, the source never hidden, the status failed and the log says why");
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1, "not tried again within the second");
+        for (var tick = 0; tick < 3; tick++)
+        {
+            now += StandIns.RetryMilliseconds;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(world.Clones == 4 && world.Deleted.Count == 4 && world.Hidden.Count == 0 && Strays() == 1, "tried again each second, each deleted, logged once");
+        world.NextIndex = Other;
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 5 && world.Hidden.SetEquals([BeaSource]) && standIns.Resolve("Bea", 40) == Other &&
+                         standIns.StatusOf(2) is { State: StandInState.Ready, Problem: null }, "landing at 202: hidden, resolves, the problem cleared");
+
+        // The delete of the stray clone throws: the clone stays a stand-in until it goes, and the source is never hidden behind it.
+        var throws = new StandInWorld { InGPose = true, AutoReady = true, NextIndex = 200, DeleteThrows = true };
+        throws.Sources[("Bea", 40)] = BeaSource;
+        var failing = new StandIns(throws, () => now);
+        failing.Reconcile(bea);
+        Assertions.Check(throws.Live.Count == 1 && throws.Hidden.Count == 0 && failing.IsStandIn(200) && failing.Resolve("Bea", 40) == null,
+            "a stray whose delete throws: kept as a stand-in, the source shown");
+        now += StandIns.RetryMilliseconds;
+        failing.Reconcile(bea);
+        Assertions.Check(throws.Hidden.Count == 0 && throws.Frozen.Count == 0 && throws.Clones == 1, "still there a second later: tried again, still not hidden nor frozen, no new clone");
+        throws.DeleteThrows = false;
+        now += StandIns.RetryMilliseconds;
+        failing.Reconcile(bea);
+        Assertions.Check(throws.Live.Count == 0 && throws.Deleted.Count == 1 && throws.Hidden.Count == 0 && !failing.IsStandIn(200),
+            "the delete works again: the stray goes, the source still shown");
     }
 
     static void StandInDeleteThrows()

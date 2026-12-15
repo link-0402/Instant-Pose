@@ -10,7 +10,10 @@ internal interface IStandInGame
 {
     bool InGPose { get; }
 
-    /// <summary>Whether a scene load runs: no clone is made meanwhile (a Replace waits for the spawns it deleted to leave their slots).</summary>
+    /// <summary>
+    /// Whether a scene load runs or GPose's own actors aren't there yet (your copy at 201): no clone is made meanwhile (a Replace waits for the
+    /// spawns it deleted to leave their slots; a clone before GPose's actors would take 200).
+    /// </summary>
     bool Busy { get; }
 
     /// <summary>A player character at the overworld indices 1 to 199 named <paramref name="name"/> of home world <paramref name="world"/> that a spawn can copy now (drawn), or null.</summary>
@@ -84,8 +87,8 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// GPose Together's stand-ins for the other members' characters (gpose-together-map section 3.11): every tick (<see cref="Tick"/>, before the
 /// session's) the members wanted (a hello, no conflict, not you, while you are in GPose) are compared with the stand-ins there. A member with
 /// none gets an <c>AddWorld</c> clone of their overworld character (found by name and home world among indices 1 to 199, drawn), tried again a
-/// second after a try that found nothing or was refused; one that goes by itself (GPose's end, a scene's Replace) is made again the same way;
-/// one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
+/// second after a try that found nothing, was refused or landed outside the tracked actors (deleted at once); one that goes by itself (GPose's
+/// end, a scene's Replace) is made again the same way; one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
 /// second once it unloaded, and hidden again when back) and shown again as soon as the clone goes, whatever made it go. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled; its motion freeze is kept on every tick. A member mapped by hand
 /// (<see cref="Map"/>) resolves to that actor instead, kept frozen too, never deleted here. Framework thread only. No game access: the offline
@@ -216,6 +219,9 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         }
         if (entry.Spawn is { } live)
         {
+            // Left by a delete that threw: tried again, its source not hidden behind it.
+            if (Stray(entry, live))
+                return;
             // The source unloaded or its index was taken: forgotten, and the character looked for again each second (back in view, it is hidden again).
             if (entry.Source is { } source && !game.Hide(source, entry.Name, entry.World))
                 entry.Source = null;
@@ -252,11 +258,28 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             entry.Problem = problem ?? "the spawn was refused.";
             return;
         }
-        entry.Problem = null;
         entry.Spawn = clone;
+        if (Stray(entry, clone))
+            return;
+        entry.Problem = null;
         entry.Source = found;
         game.Hide(found, entry.Name, entry.World);
         log?.Invoke($"GPose Together: {entry.Name}'s stand-in made at {clone.ObjectIndex}, from {found.ObjectIndex}.");
+    }
+
+    // A clone outside the tracked GPose actors (202 to 439; made before GPose's own, at 200, say) is never frozen nor posed: deleted at once,
+    // logged once, its source left shown, and made again a second later. Whether it was.
+    private bool Stray(Entry entry, StandInActor spawn)
+    {
+        if (spawn.ObjectIndex is > GPoseIndices.First and <= GPoseIndices.Last)
+            return false;
+        var problem = $"the clone landed at {spawn.ObjectIndex}, outside the tracked GPose actors ({GPoseIndices.First + 1} to {GPoseIndices.Last}), so it was deleted.";
+        if (problem != entry.Problem)
+            log?.Invoke($"GPose Together: {entry.Name}'s stand-in couldn't be made: {problem}");
+        entry.Problem = problem;
+        entry.Due = clock() + RetryMilliseconds;
+        Remove(entry);
+        return true;
     }
 
     /// <summary>

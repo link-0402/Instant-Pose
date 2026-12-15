@@ -10,26 +10,27 @@ namespace InstantPose.Together;
 /// spawner's actors from the world (<see cref="ActorSpawner.WorldActors"/>: drawn and copyable) at indices 1 to 199, a player character whose
 /// name and home world (Dalamud's <see cref="IPlayerCharacter.HomeWorld"/>) match; the clone is <see cref="ActorSpawns.AddWorld"/>'s, known by
 /// its spawn's index and address. The freeze is GPose's own, toggled only while <see cref="GPoseService.MotionFrozen"/> reads it off. A source
-/// is hidden as <see cref="ActorActions.SetVisible"/> hides a GPose actor (its draw object's visible flag and its shown weapons'), but through
-/// the object table, since the tracker never sees an overworld index; it is touched only while the index still holds the character of that name
-/// and world, and shown again only on the draw objects hidden here. A player character's object address is fixed per index, so the name and
+/// is hidden through the object table, since the tracker never sees an overworld index: its body by its draw object's visible flag, its weapons
+/// by the game's own weapon hide (<c>DrawData.HideWeapons</c>; a weapon draw object's visible flag is written again from it every frame, measured),
+/// put back to the character's own setting on show. It is touched only while the index still holds the character of that name and world, and
+/// its body shown again only on the draw object hidden here. A player character's object address is fixed per index, so the name and
 /// world tell another player at the index apart. <see cref="ShowAll"/> shows every source still hidden, whatever the stand-ins' state (stop and
-/// unload). <paramref name="busy"/>: whether a scene load runs. Framework thread only.
+/// unload). <paramref name="busy"/>: whether a scene load runs; <see cref="Busy"/> also holds while GPose's own actors aren't there yet. Framework
+/// thread only.
 /// </summary>
 internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objects, Func<bool> busy, IPluginLog log) : IStandInGame
 {
-    private static readonly DrawDataContainer.WeaponSlot[] WeaponSlots =
-        [DrawDataContainer.WeaponSlot.MainHand, DrawDataContainer.WeaponSlot.OffHand, DrawDataContainer.WeaponSlot.System];
-
-    // Each source hidden here: the character it must still be, the draw object hidden and the weapons hidden.
-    private readonly Dictionary<StandInActor, (string Name, uint World, nint Drawn, List<nint> Weapons)> hidden = [];
+    // Each source hidden here: the character it must still be, the draw object hidden and the character's own weapons-hidden setting.
+    private readonly Dictionary<StandInActor, (string Name, uint World, nint Drawn, bool WeaponsHidden)> hidden = [];
     // Stand-ins whose freeze toggled but didn't take: not toggled again, so a freeze that won't hold isn't flipped every tick; forgotten once
     // the actor stops standing in (Release), as its slot is reused.
     private readonly HashSet<StandInActor> unfreezable = [];
 
     public bool InGPose => session.GPose.IsGPosing;
 
-    public bool Busy => busy();
+    // Also until the tracker has your GPose copy at 201: the game makes GPose's own actors some 600 ms after the GPose start, and a clone made
+    // before them takes 200, outside the tracked range.
+    public bool Busy => busy() || session.Tracker.Find(GPoseIndices.First) == null;
 
     /// <summary>The sources hidden now.</summary>
     public int HiddenCount => hidden.Count;
@@ -45,7 +46,24 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     public (StandInActor? Spawned, string? Problem) Clone(StandInActor source)
     {
         var (view, problem) = session.Spawns.AddWorld(source.ObjectIndex, source.Address);
-        return view == null ? (null, problem) : (new StandInActor(view.Actor.ObjectIndex, view.Actor.Address), null);
+        if (view == null)
+            return (null, problem);
+        // A source still hidden here has its weapons hidden by us: the clone copied that flag, so it gets the character's own setting instead.
+        // Never throws, so the spawn is always handed back (and deleted when it goes).
+        if (hidden.TryGetValue(source, out var was))
+        {
+            try
+            {
+                var clone = (Character*)view.Actor.Address;
+                if (clone->DrawData.IsWeaponHidden != was.WeaponsHidden)
+                    clone->DrawData.HideWeapons(was.WeaponsHidden);
+            }
+            catch (Exception error)
+            {
+                log.Warning(error, $"GPose Together: couldn't set the weapons of {was.Name}'s stand-in at {view.Actor.ObjectIndex} as the character has them.");
+            }
+        }
+        return (new StandInActor(view.Actor.ObjectIndex, view.Actor.Address), null);
     }
 
     public bool Alive(StandInActor spawn) => View(spawn) != null;
@@ -87,20 +105,12 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         var drawObject = character->GameObject.DrawObject;
         if (drawObject == null)
             return true;
-        // Kept over a redraw of the body: weapons hidden before it may still be the ones drawn.
-        var weapons = hidden.TryGetValue(source, out var was) ? was.Weapons : [];
         drawObject->IsVisible = false;
-        foreach (var slot in WeaponSlots)
-        {
-            var weapon = character->DrawData.Weapon(slot).DrawData.DrawObject;
-            if (weapon != null && weapon->IsVisible)
-            {
-                weapon->IsVisible = false;
-                if (!weapons.Contains((nint)weapon))
-                    weapons.Add((nint)weapon);
-            }
-        }
-        hidden[source] = (name, world, (nint)drawObject, weapons);
+        // The character's own setting, from the first hide (kept over a redraw or the weapon drawn, which may clear the flag): put back on show.
+        var weaponsHidden = hidden.TryGetValue(source, out var was) ? was.WeaponsHidden : character->DrawData.IsWeaponHidden;
+        if (!character->DrawData.IsWeaponHidden)
+            character->DrawData.HideWeapons(true);
+        hidden[source] = (name, world, (nint)drawObject, weaponsHidden);
         return true;
     }
 
@@ -113,15 +123,11 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
             if (!Is(source.ObjectIndex, source.Address, was.Name, was.World))
                 return;
             var character = (Character*)source.Address;
-            // The body only on the draw object hidden here (a redraw's new one the game shows itself); the weapons hidden here that are still drawn.
+            // The body only on the draw object hidden here (a redraw's new one the game shows itself); the weapons back to the character's own setting.
             if (character->GameObject.DrawObject != null && (nint)character->GameObject.DrawObject == was.Drawn)
                 character->GameObject.DrawObject->IsVisible = true;
-            foreach (var slot in WeaponSlots)
-            {
-                var weapon = character->DrawData.Weapon(slot).DrawData.DrawObject;
-                if (weapon != null && was.Weapons.Contains((nint)weapon))
-                    weapon->IsVisible = true;
-            }
+            if (character->DrawData.IsWeaponHidden != was.WeaponsHidden)
+                character->DrawData.HideWeapons(was.WeaponsHidden);
         }
         catch (Exception error)
         {
