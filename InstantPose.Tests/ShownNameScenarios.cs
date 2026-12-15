@@ -58,7 +58,8 @@ internal static class ShownNameScenarios
             "the game's name in a tooltip is hidden the same way");
         Assertions.Check(ShownNames.Hidden(true, true, 201) == "Actor 1" && ShownNames.Hidden(false, true, 201) == null && ShownNames.Hidden(true, false, 201) == null,
             "hidden only for a player with the setting on");
-        Assertions.Check(ShownNames.Of(null, Player, true, true, 200) == Player && ShownNames.Of(null, Player, true, true, GPoseIndices.Last + 1) == Player,
+        Assertions.Check(ShownNames.Of(null, Player, true, true, 200) == "Actor 0", "a player at 200 (your copy at a crowded spot) is hidden too, as Actor 0");
+        Assertions.Check(ShownNames.Of(null, Player, true, true, 199) == Player && ShownNames.Of(null, Player, true, true, GPoseIndices.Last + 1) == Player,
             "outside the GPose range there is no Actor N: the name stays");
         var shown = Actors.Select(actor => Shown(actor, true)).ToArray();
         Assertions.Check(!shown.Contains(Player) && !shown.Contains(Other), "with the setting on, no list entry holds a player's game name");

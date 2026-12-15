@@ -50,7 +50,7 @@ internal sealed class PoseSession : IDisposable
             Skeletons = new SkeletonHooks(hooks, log, AfterBonePhysics);
             Physics = new PhysicsFreeze(scanner, log);
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
-            Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, hooks, log);
+            Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, () => YourCopy.Index, hooks, log);
             Collections = new PenumbraCollections(pluginInterface, log);
             Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, new AnimationFit(data, Collections, log), log);
             // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.
@@ -65,10 +65,13 @@ internal sealed class PoseSession : IDisposable
             McdfFolders = new McdfFolders(Path.Combine(Path.GetTempPath(), "InstantPose", McdfFolders.LeafName));
             if (McdfFolders.Clear() is { } stale)
                 log.Warning($"The MCDF folder couldn't be emptied at load: {stale}");
-            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches);
+            Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches,
+                () => YourCopy.Index);
+            // Your copy is never one of our spawns, which Penumbra may tie to you too.
+            YourCopy = new YourCopy(new YourCopyGame(Tracker, Collections, Spawns.Owns, () => objects.LocalPlayer?.Name.TextValue));
             // Before the look's game calls: a weapons setting written to an actor it hid is handed to it, and a clone of such an actor takes its
             // own weapon slots.
-            Actions = new ActorActions(Tracker, log);
+            Actions = new ActorActions(Tracker, () => YourCopy.Index, log);
             Spawner.OwnWeaponSlots = Actions.OwnWeaponSlots;
             AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, data, Actions, log);
             // Made off; the override table turns them on while it holds an entry.
@@ -93,7 +96,7 @@ internal sealed class PoseSession : IDisposable
             PropSheets = new PropSheets(data, log);
             CustomizeSheet = new CustomizeSheets(data, log);
             NpcSheet = new NpcSheets(data, log);
-            PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
+            PropGame = new PropGame(objects, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, () => YourCopy.Index, log);
             Props = new PropSpawns(PropGame, message => log.Warning(message));
             CameraBaseline = new CameraBaseline(CameraState, message => log.Warning(message));
             // The bones read live: the lights and props on bones and the camera's tracked bones.
@@ -108,7 +111,7 @@ internal sealed class PoseSession : IDisposable
             // The studio sets go around your GPose character's grounded spot, facing its way; their files are shipped beside the plugin.
             StudioGame = new StudioSetGame(pluginInterface, Collections, Switches, () => GPose.IsGPosing, () => framework.IsFrameworkUnloading, () => Frame, log);
             StudioSets = new StudioSets(StudioGame, new StudioLights(Lights),
-                () => Actions.Place(GPoseIndices.First) is { } place ? (ScenePlacement.Grounded(place.Drawn, place.DrawOffset), place.Yaw) : null,
+                () => Actions.Place(YourCopy.Index) is { } place ? (ScenePlacement.Grounded(place.Drawn, place.DrawOffset), place.Yaw) : null,
                 message => log.Warning(message));
             StudioSets.Use(StudioCatalogs.Load(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName!, "Resources", "Studio")));
             foreach (var problem in StudioSets.Catalog.Problems)
@@ -170,6 +173,7 @@ internal sealed class PoseSession : IDisposable
             log.Information($"Pose session started; {(GPose.IsGPosing ? "in GPose" : "not in GPose")}.");
             if (GPose.IsGPosing)
                 Tracker.Walk("walk at plugin start");
+            YourCopy.Step();
             framework.Update += OnUpdate;
         }
         catch
@@ -182,6 +186,9 @@ internal sealed class PoseSession : IDisposable
     public GPoseService GPose { get; } = null!;
 
     public ActorTracker Tracker { get; } = null!;
+
+    /// <summary>Which tracked actor is your posed copy (usually 201, at a crowded spot 200), worked out again when the tracked actors change.</summary>
+    public YourCopy YourCopy { get; } = null!;
 
     public SkeletonHooks Skeletons { get; } = null!;
 
@@ -268,10 +275,10 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The character create and enable draw hooks that replay the override table at each redraw, on only while it holds an entry.</summary>
     public AppearanceHooks AppearanceHooks { get; } = null!;
 
-    /// <summary>The looks Instant Pose changed on GPose actors (201 on), with their redraws, first-touch baselines and override table. Framework thread only.</summary>
+    /// <summary>The looks Instant Pose changed on GPose actors (200 on), with their redraws, first-touch baselines and override table. Framework thread only.</summary>
     public ActorAppearances Appearances { get; } = null!;
 
-    /// <summary>The tints, wetness and shader colours Instant Pose holds on GPose actors (201 on), written again every tick while set. Framework thread only.</summary>
+    /// <summary>The tints, wetness and shader colours Instant Pose holds on GPose actors (200 on), written again every tick while set. Framework thread only.</summary>
     public LookHolds Holds { get; } = null!;
 
     /// <summary>The .chara files applied to GPose actors, and those waiting for a spawn to settle or a redraw to end. Framework thread only.</summary>
@@ -291,7 +298,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The game reads behind the plugin panels and the route.</summary>
     public LinkGame LinkGame { get; } = null!;
 
-    /// <summary>The Appearance window's plugin panels and per-actor route, with the plugin changes recorded on GPose actors (201 on). Framework thread only.</summary>
+    /// <summary>The Appearance window's plugin panels and per-actor route, with the plugin changes recorded on GPose actors (200 on). Framework thread only.</summary>
     public ActorLinks Links { get; } = null!;
 
     /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
@@ -418,7 +425,7 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>Where the stage goes: the first picked actor, else the posed one, else the GPose target, else your GPose actor (<see cref="StagePlacement.Target"/>).</summary>
     public Vector3? StageTarget() => StagePlacement.Target([.. Picks.Picked.Select(picked => (int)picked.ObjectIndex)], PosedActor?.Invoke() ?? -1,
-        StageGame.GPoseTargetIndex, GPoseIndices.First, StageGame.Position);
+        StageGame.GPoseTargetIndex, YourCopy.Index, StageGame.Position);
 
     /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>
     public WeatherCatalog WeatherSheet { get; } = null!;
@@ -518,6 +525,8 @@ internal sealed class PoseSession : IDisposable
             }
             Physics.Tick(GPose.IsGPosing);
             Tracker.Tick(GPose.IsGPosing);
+            // Right after the tracker: your copy found again when the tracked actors changed.
+            YourCopy.Step();
             // After the tracker: a playback whose actor went is forgotten, a redraw releases its hold, then the speeds are held.
             Animations.Step();
             // An orbit target the orbit hook found gone before the tracker saw it go: the cameras orbit the game's target again.
@@ -580,6 +589,7 @@ internal sealed class PoseSession : IDisposable
         if (gposing)
         {
             Tracker.Walk("walk at GPose start");
+            YourCopy.Step();
             return;
         }
         // The animations first, before any redraw a restore below starts: each actor still there gets its own base and mode back as fields.
@@ -881,6 +891,8 @@ internal sealed class PoseSession : IDisposable
     public void Recheck()
     {
         Collections?.Recheck();
+        // Penumbra may have loaded or gone: your copy is asked for again.
+        YourCopy?.Recheck();
         Looks?.Recheck();
         Profiles?.Recheck();
         Slappy?.Recheck();

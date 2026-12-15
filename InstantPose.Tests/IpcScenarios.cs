@@ -151,11 +151,12 @@ internal static class IpcScenarios
             "the posing core not running: NotReady, before the index");
         rig.Game.Ready = true;
         rig.Game.InGPose = false;
-        Assertions.Check(Every(All(rig, 200), PoseApiCode.IndexRefused) && Every(All(rig, 0), PoseApiCode.IndexRefused) && Every(All(rig, -1), PoseApiCode.IndexRefused)
-                         && Every(All(rig, 440), PoseApiCode.IndexRefused), "0, 200, -1 and 440 are refused by index, in GPose or not");
+        Assertions.Check(Every(All(rig, 199), PoseApiCode.IndexRefused) && Every(All(rig, 0), PoseApiCode.IndexRefused) && Every(All(rig, -1), PoseApiCode.IndexRefused)
+                         && Every(All(rig, 440), PoseApiCode.IndexRefused), "0, 199, -1 and 440 are refused by index, in GPose or not");
         Assertions.Check(Every(All(rig, You), PoseApiCode.NotInGPose) && rig.Api.IsReady && !rig.Api.InGPose, "outside GPose: NotInGPose at 201; IsReady but not InGPose");
         rig.Game.InGPose = true;
         Assertions.Check(Every(All(rig, 203), PoseApiCode.NotTracked) && rig.Api.InGPose, "no tracked actor at 203: NotTracked");
+        Assertions.Check(Every(All(rig, 200), PoseApiCode.NotTracked), "no tracked actor at 200 (the usual EventNpc): NotTracked");
         Assertions.Check(rig.Steps == 0 && rig.Edits() == 0 && rig.Transforms.Count == 0 && rig.Game.CopiedCalls == 0 && rig.Game.File == null,
             "no refusal changed anything or asked for the actor's copies");
         Assertions.Check(All(rig, You).All(code => code == PoseApiCode.Ok) && rig.Steps == 3,

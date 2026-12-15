@@ -9,7 +9,7 @@ internal readonly record struct CameraAnchorSpot(CameraAnchor Anchor, ActorId? A
 
 /// <summary>
 /// The camera presets' game side, shared by the camera editor and the Bridge tool: the anchor a record's positions are relative to (the GPose target
-/// when it is a tracked actor, else your GPose character, object 201; where each is drawn, as Brio's presets take the local player's position,
+/// when it is a tracked actor, else your GPose character (usually object 201); where each is drawn, as Brio's presets take the local player's position,
 /// <c>Services/PresetSystem.cs</c>), an orbit target named for a record (you, else its rename or "Actor N", never a game name) and found again by that name,
 /// and the store's save and load through the camera list (<see cref="CameraList.RecordCurrent"/>, <see cref="CameraList.Load"/>). A change with
 /// <c>persist</c> false (the Bridge's) goes to the store's unsaved copy. Framework thread only.
@@ -21,7 +21,7 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
     {
         if (roster.TargetIndex is { } target && Spot(target) is { } aimed)
             return new CameraAnchorSpot(CameraAnchor.Target, aimed.Id, aimed.Spot);
-        if (Spot(GPoseIndices.First) is { } you)
+        if (Spot(session.YourCopy.Index) is { } you)
             return new CameraAnchorSpot(CameraAnchor.You, you.Id, you.Spot);
         return new CameraAnchorSpot(CameraAnchor.None, null, Vector3.Zero);
     }
@@ -36,7 +36,7 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
     /// </summary>
     public CameraOrbitLink? Link(ActorId actor) =>
         session.Tracker.Find(actor.ObjectIndex) is { } found && found.Address == actor.Address
-            ? new CameraOrbitLink(actor.ObjectIndex == GPoseIndices.First, SceneNames.ForIndex(session.Names.Get(actor), found.Name, actor.ObjectIndex))
+            ? new CameraOrbitLink(actor.ObjectIndex == session.YourCopy.Index, SceneNames.ForIndex(session.Names.Get(actor), found.Name, actor.ObjectIndex))
             : null;
 
     /// <summary>
@@ -46,7 +46,7 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
     public ActorId? Find(CameraOrbitLink link)
     {
         if (link.You)
-            return Spot(GPoseIndices.First)?.Id;
+            return Spot(session.YourCopy.Index)?.Id;
         var wanted = link.Name?.Trim();
         foreach (var saved in new[] { true, false })
             foreach (var actor in session.Tracker.Actors)

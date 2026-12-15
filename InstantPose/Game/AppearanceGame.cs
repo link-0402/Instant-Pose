@@ -23,7 +23,7 @@ namespace InstantPose.Game;
 /// when shown, Ktisis's); visor by <c>SetVisor</c>; weapons hidden by <c>HideWeapons</c>; Viera ears hidden by <c>HideVieraEars</c> (Brio's
 /// toggle); alpha by the field. A redraw by <c>DisableDraw</c>,
 /// <c>IsReadyToDraw</c> and <c>EnableDraw</c> (Brio's <c>Game/Actor/ActorRedrawService.cs</c>), or on unload Penumbra's <c>RedrawObject</c>,
-/// the only plugin call here. Every call first checks the object index is a GPose actor's (201 to 439) and refuses anything else; an object
+/// the only plugin call here. Every call first checks the object index is a GPose actor's (200 to 439) and refuses anything else; an object
 /// no longer at its index is left alone. <c>HandleGearsetDrawDataPacket</c> is never called. The face and hair files are looked up in the
 /// game's data (<c>IDataManager.FileExists</c>). The held values (P7.5, <see cref="LookHolds"/>): the tints and wetness by ClientStructs'
 /// <c>CharacterBase</c> fields on the body and on each weapon's draw object (Brio's <c>Game/Actor/ActorAppearanceService.cs</c> lines 292 to

@@ -299,9 +299,12 @@ internal static class ActorListScenarios
 
     static void RowRules()
     {
-        Assertions.Check(ActorRules.Kind(201, false) == ActorKind.Yours && ActorRules.Kind(202, true) == ActorKind.Ours &&
-                         ActorRules.Kind(203, false) == ActorKind.NotOurs && ActorRules.Kind(240, false) == ActorKind.NotOurs,
+        Assertions.Check(ActorRules.Kind(201, false, 201) == ActorKind.Yours && ActorRules.Kind(202, true, 201) == ActorKind.Ours &&
+                         ActorRules.Kind(203, false, 201) == ActorKind.NotOurs && ActorRules.Kind(240, false, 201) == ActorKind.NotOurs,
             "rules: you at 201, our spawns, and everything else not ours");
+        Assertions.Check(ActorRules.Kind(200, false, 200) == ActorKind.Yours && ActorRules.Kind(201, false, 200) == ActorKind.NotOurs,
+            "rules: your copy at 200, another player's copy at 201 isn't yours");
+        Assertions.Check(ActorRules.Kind(201, false, YourCopy.None) == ActorKind.NotOurs, "rules: no copy found, no actor is yours");
         Assertions.Check(ActorRules.Refusal(ActorKind.Ours, ActorAction.Delete) == null, "rules: our spawn can be deleted");
         Assertions.Check(ActorRules.Refusal(ActorKind.NotOurs, ActorAction.Delete) != null && ActorRules.Refusal(ActorKind.Yours, ActorAction.Delete) != null,
             "rules: another tool's actor and your copy can't be deleted");

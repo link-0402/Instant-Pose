@@ -36,9 +36,9 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 
     public bool InGPose => session.GPose.IsGPosing;
 
-    // Also until the tracker has your GPose copy at 201: the game makes GPose's own actors some 600 ms after the GPose start, and a clone made
+    // Also until the tracker has your GPose copy (YourCopy, usually 201): the game makes GPose's own actors some 600 ms after the GPose start, and a clone made
     // before them takes 200, outside the tracked range.
-    public bool Busy => busy() || session.Tracker.Find(GPoseIndices.First) == null;
+    public bool Busy => busy() || session.Tracker.Find(session.YourCopy.Index) == null;
 
     /// <summary>The sources hidden now.</summary>
     public int HiddenCount => hidden.Count;
@@ -182,7 +182,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     }
 
     public StandInActor? Tracked(int objectIndex) =>
-        objectIndex is > GPoseIndices.First and <= GPoseIndices.Last && session.Tracker.Find(objectIndex) is { } actor ? new StandInActor(objectIndex, actor.Address) : null;
+        objectIndex is >= GPoseIndices.Special and <= GPoseIndices.Last && objectIndex != session.YourCopy.Index && session.Tracker.Find(objectIndex) is { } actor
+            ? new StandInActor(objectIndex, actor.Address) : null;
 
     private SpawnView? View(StandInActor spawn) =>
         session.Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == spawn.ObjectIndex && view.Actor.Address == spawn.Address);

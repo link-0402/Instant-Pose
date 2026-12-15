@@ -194,8 +194,11 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// </summary>
 internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections collections, ISpawnLooks looks, ISpawnProfiles profiles, SpawnAssignments assignments,
     Action<string>? warn = null, Func<string, bool>? presetNamed = null, ISpawnTemporaryCollections? temporaries = null, McdfFolders? folders = null,
-    PluginSwitches? switches = null) : ISpawnLinks
+    PluginSwitches? switches = null, Func<int>? yourCopy = null) : ISpawnLinks
 {
+    // Your GPose copy's object index (YourCopy); 201 without one given.
+    private readonly Func<int> yourIndex = yourCopy ?? (() => GPoseIndices.First);
+
     /// <summary>
     /// Frames a spawn whose collection was assigned waits before its draw (Instant Edit's <c>PartnerService.CollectionFrames</c>): drawn
     /// before Penumbra's next update, it loads the game's own files and keeps them until a redraw.
@@ -378,7 +381,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         var name = preset.Name.Trim();
         if (spawns.Any(spawn => string.Equals(spawn.Name, name, StringComparison.OrdinalIgnoreCase)) || game.NameTaken(name))
             return (null, PartnerNames.Taken);
-        var sourceIndex = GPoseIndices.First;
+        var sourceIndex = yourIndex();
         if (game.Source(sourceIndex) == null)
             return (null, "Your GPose character isn't loaded yet.");
         var (made, problem) = game.Spawn(sourceIndex, name, copyPosition);
@@ -757,7 +760,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             }
             // Without Penumbra's answer the player's GPose copy is still asked through the player (object 0).
             var parent = collections.Available ? collections.ParentOf(source) : -1;
-            var (outcome, profile) = profiles.Read(parent >= 0 ? parent : source == GPoseIndices.First ? 0 : source);
+            var (outcome, profile) = profiles.Read(parent >= 0 ? parent : source == yourIndex() ? 0 : source);
             if (outcome.Status == LinkStatus.Done)
                 spawn.Profile = profile;
             else if (outcome.Status != LinkStatus.Nothing)

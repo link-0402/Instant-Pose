@@ -37,10 +37,11 @@ internal static class WorldSources
     public static string Replaced(int objectIndex) => "That actor has changed. Refresh the list.";
 
     /// <summary>
-    /// Whether the index is outside the GPose range and not your own character: 0 is you (201 is your GPose copy), 200 is the object Brio
-    /// skips as special and neither Brio nor Ktisis lists, and 201 to <see cref="GPoseIndices.Last"/> are the GPose actors the tracker follows.
+    /// Whether the index is outside the GPose range and not your own character: 0 is you (your GPose copy is in the range), and 200 to
+    /// <see cref="GPoseIndices.Last"/> are the GPose actors the tracker follows (200, the object Brio skips as special, only when it holds a
+    /// player character).
     /// </summary>
-    public static bool InWorld(int objectIndex) => objectIndex > 0 && objectIndex is < GPoseIndices.First - 1 or > GPoseIndices.Last;
+    public static bool InWorld(int objectIndex) => objectIndex > 0 && objectIndex is < GPoseIndices.Special or > GPoseIndices.Last;
 
     /// <summary>Why the object at the index can't be copied, or null when it can: <paramref name="drawn"/> is enabled, drawing and with a visible draw object.</summary>
     public static string? Refusal(int objectIndex, bool character, WorldKind kind, bool drawn)

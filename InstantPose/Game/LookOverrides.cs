@@ -11,7 +11,7 @@ internal sealed record LookOverride(LookActor Actor, ActorLook Values, LookField
 }
 
 /// <summary>
-/// The override table (p7-map row P7.2), one entry per GPose actor (201 to 439, <see cref="GPoseIndices"/>), after Ktisis's override layer
+/// The override table (p7-map row P7.2), one entry per GPose actor (200 to 439, <see cref="GPoseIndices"/>), after Ktisis's override layer
 /// (<c>Editor/Characters/CharacterModule.cs</c>, GPL-3.0) but holding only what Instant Pose changed: the parts each set changed, in place or
 /// by a redraw (<see cref="Register"/>), and a later set asking for a part held gives it the new value even when unchanged (<see cref="Update"/>),
 /// so the table never replays a value older than the one set. An entry is the actor's own: another actor at the index starts its own entry, the old one dropped. Every change hands the

@@ -31,16 +31,19 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
     private readonly ActorTracker tracker;
     private readonly IObjectTable objects;
     private readonly Func<bool> gposing;
+    // Your GPose copy's object index (YourCopy).
+    private readonly Func<int> yourCopy;
     private readonly IPluginLog log;
     private readonly Hook<HeightScaleUpdateDelegate>? guardHook;
     // Whether a spawn of ours lives; the guard's detour may run off the framework thread.
     private volatile bool spawnsLive;
 
-    public ActorSpawner(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, HookFactory hooks, IPluginLog log)
+    public ActorSpawner(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, Func<int> yourCopy, HookFactory hooks, IPluginLog log)
     {
         this.tracker = tracker;
         this.objects = objects;
         this.gposing = gposing;
+        this.yourCopy = yourCopy;
         this.log = log;
         guardHook = hooks.FromSignature<HeightScaleUpdateDelegate>(GuardHook, HeightScaleUpdateSignature, GuardDetour);
         hooks.Enable(GuardHook, guardHook);
@@ -279,7 +282,8 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
     /// <summary>Your GPose character's spot, or null when it isn't there.</summary>
     private Vector3? YourSpot()
     {
-        var you = (GameObject*)objects.GetObjectAddress(GPoseIndices.First);
+        var index = yourCopy();
+        var you = index >= 0 ? (GameObject*)objects.GetObjectAddress(index) : null;
         return you == null ? null : you->Position;
     }
 

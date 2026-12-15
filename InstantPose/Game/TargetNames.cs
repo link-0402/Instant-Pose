@@ -85,15 +85,17 @@ internal static class ShownNames
     public const string HiddenIdentity = "a player (name hidden)";
 
     // "Actor N" for each index in the GPose range, made once.
-    private static readonly string?[] ActorLabels = new string?[GPoseIndices.Last - GPoseIndices.First + 1];
+    private static readonly string?[] ActorLabels = new string?[GPoseIndices.Count];
 
-    /// <summary>"Actor N" for a GPose actor while its name is hidden: a player character in the GPose range with the setting on; else null.</summary>
+    /// <summary>
+    /// "Actor N" for a GPose actor while its name is hidden (<see cref="GPoseIndices.Number"/>: 201 is Actor 1, 200 Actor 0): a player character
+    /// in the GPose range with the setting on; else null.
+    /// </summary>
     public static string? Hidden(bool hide, bool isPlayer, int objectIndex)
     {
         if (!hide || !isPlayer || !GPoseIndices.InRange(objectIndex))
             return null;
-        var slot = objectIndex - GPoseIndices.First;
-        return ActorLabels[slot] ??= $"Actor {slot + 1}";
+        return ActorLabels[objectIndex - GPoseIndices.Special] ??= $"Actor {GPoseIndices.Number(objectIndex)}";
     }
 
     /// <summary>The game's name as the lists show it: hidden as "Actor N" (<see cref="Hidden"/>), else as it is.</summary>

@@ -108,7 +108,7 @@ internal sealed record LookRestore(LookActor Actor, string Path, LookFields Draw
 /// <c>IsReadyToDraw</c> (at least <see cref="MinDisabledFrames"/> frames, Brio's <c>ActorRedrawService.DrawWhenReady</c>), <c>EnableDraw</c>,
 /// then the toggles set again once its new draw object is there; an <c>UpdateDrawData</c> the game refuses falls back to the redraw
 /// (Ktisis's <c>CustomizeEditor.UpdateCustomizeData</c>). Every write passes the guard first: an object index in the GPose range
-/// (<see cref="GPoseIndices"/>, so never your real character 0 or the world below 201), a tracked GPose actor still at its address, and GPose
+/// (<see cref="GPoseIndices"/>, so never your real character 0 or the world below 200), a tracked GPose actor still at its address, and GPose
 /// on for a set. A customize whose face or hair has no model file is refused (<see cref="LookFiles"/>). The first touch of an actor takes its
 /// baseline (<see cref="AppearanceBaseline"/>); <see cref="Exit"/> puts the touched parts back. Every set registers the parts it changed, in
 /// place or by a redraw, in the override table (<see cref="Overrides"/>, P7.2), which the create hook replays at every redraw of that actor,
@@ -396,7 +396,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// <summary>
     /// The exit path (p7-map section 5). Every exit first empties the override table, which turns the hooks off, so a put back's redraw
     /// below is the game's own. A zone change, logout and GPose's end forget every baseline and redraw with no game call: the exit runs
-    /// a tick after the game's own, which takes the GPose actors (201 and up, the only ones ever edited) down with GPose, so nothing of theirs is
+    /// a tick after the game's own, which takes the GPose actors (200 and up, the only ones ever edited) down with GPose, so nothing of theirs is
     /// left to put back and a freed actor must not be drawn. An unload in GPose first enables every actor a redraw left disabled, then put back each baseline's touched parts on the actor it came from, while it is
     /// still a tracked GPose actor at its address: in place where the plan allows, else <c>DrawData</c> as first read and a redraw that can't
     /// wait frames (Penumbra's on unload when it is there, else disable and enable back to back), the toggles set before it. A baseline whose

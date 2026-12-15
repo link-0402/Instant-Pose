@@ -26,7 +26,7 @@ internal sealed partial class BridgeTools
                 return OnFramework(ActorList);
             case "spawn":
             {
-                var source = Int(arguments, "source") ?? GPoseIndices.First;
+                var source = Int(arguments, "source") ?? session.YourCopy.Index;
                 var copyPosition = Bool(arguments, "copy_position");
                 var copyLook = arguments["copy_look"] is not JsonValue lookValue || !lookValue.TryGetValue<bool>(out var lookFlag) || lookFlag;
                 var wait = arguments["wait"] is not JsonValue waitValue || !waitValue.TryGetValue<bool>(out var waitFlag) || waitFlag;

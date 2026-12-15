@@ -18,7 +18,7 @@ namespace InstantPose.Game;
 /// once a frame, without reading our address first) and its first word is still the virtual table it had at the create. A failure part way
 /// through a create or a build frees what it made. Framework thread only.
 /// </summary>
-internal sealed unsafe class PropGame(IObjectTable objects, Func<bool> gposing, Func<bool> unloading, Func<long> frame, IPluginLog log) : IPropGame
+internal sealed unsafe class PropGame(IObjectTable objects, Func<bool> gposing, Func<bool> unloading, Func<long> frame, Func<int> yourCopy, IPluginLog log) : IPropGame
 {
     // A guard on the world's child list walk, far past any scene's size.
     private const int MaxWorldChildren = 1 << 16;
@@ -37,7 +37,8 @@ internal sealed unsafe class PropGame(IObjectTable objects, Func<bool> gposing, 
     {
         get
         {
-            var you = (GameObject*)objects.GetObjectAddress(GPoseIndices.First);
+            var index = yourCopy();
+            var you = index >= 0 ? (GameObject*)objects.GetObjectAddress(index) : null;
             if (you == null)
                 return null;
             return you->DrawObject != null ? you->DrawObject->Object.Position : you->Position;

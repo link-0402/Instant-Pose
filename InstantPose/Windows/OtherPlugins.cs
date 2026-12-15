@@ -49,8 +49,8 @@ internal sealed class OtherPlugins : IDisposable
         installed = new ShortCache<IReadOnlyList<InstalledPlugin>>(ReadInstalled, () => Environment.TickCount64, PosingPlugins.CacheMilliseconds);
         posing = new ShortCache<bool?>(ReadPosing, () => Environment.TickCount64, PosingPlugins.CacheMilliseconds);
         ktisisPosing = pi.GetIpcSubscriber<bool>(PosingPlugins.KtisisIsPosing);
-        penumbraInitialized = PenumbraInitialized.Subscriber(pi, session.Collections.Recheck);
-        penumbraDisposed = PenumbraDisposed.Subscriber(pi, session.Collections.Recheck);
+        penumbraInitialized = PenumbraInitialized.Subscriber(pi, OnPenumbraChanged);
+        penumbraDisposed = PenumbraDisposed.Subscriber(pi, OnPenumbraChanged);
         glamourerChanged = session.Looks.Recheck;
         glamourerInitialized = pi.GetIpcSubscriber<object>("Glamourer.Initialized");
         glamourerInitialized.Subscribe(glamourerChanged);
@@ -173,6 +173,13 @@ internal sealed class OtherPlugins : IDisposable
         glamourerDisposed.Unsubscribe(glamourerChanged);
         penumbraInitialized.Dispose();
         penumbraDisposed.Dispose();
+    }
+
+    // Any thread: only marks the reads stale. Your GPose copy is found through Penumbra's cutscene parents, so it is worked out again too.
+    private void OnPenumbraChanged()
+    {
+        session.Collections.Recheck();
+        session.YourCopy.Recheck();
     }
 
     // Any thread: only marks the reads stale.

@@ -5,7 +5,7 @@ namespace InstantPose.Game;
 /// <summary>Whose a tracked GPose actor is, for the actor list: the player's copy, a spawn of ours, or another's.</summary>
 internal enum ActorKind
 {
-    /// <summary>The player's GPose copy (object 201).</summary>
+    /// <summary>The player's GPose copy (<see cref="YourCopy"/>: usually object 201).</summary>
     Yours,
 
     /// <summary>An actor Instant Pose spawned.</summary>
@@ -30,8 +30,9 @@ internal enum ActorAction
 /// <summary>Which row actions an actor allows: only our spawns are deleted, and the player's copy isn't moved to itself. No game access.</summary>
 internal static class ActorRules
 {
-    public static ActorKind Kind(int objectIndex, bool ours) =>
-        ours ? ActorKind.Ours : objectIndex == GPoseIndices.First ? ActorKind.Yours : ActorKind.NotOurs;
+    /// <summary>The kind of the actor at <paramref name="objectIndex"/>; <paramref name="yourCopy"/> is your copy's index (<see cref="YourCopy.Index"/>).</summary>
+    public static ActorKind Kind(int objectIndex, bool ours, int yourCopy) =>
+        ours ? ActorKind.Ours : objectIndex == yourCopy ? ActorKind.Yours : ActorKind.NotOurs;
 
     /// <summary>Why the action isn't offered on an actor of this kind, or null when it is.</summary>
     public static string? Refusal(ActorKind kind, ActorAction action) => (kind, action) switch

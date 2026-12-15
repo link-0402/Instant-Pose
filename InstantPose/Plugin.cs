@@ -440,12 +440,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
         standIns = new Together.StandIns(standInGame, log: message => log.Information("{Message}", message));
         if (editor != null)
             editor.StandIn = standIns.IsStandIn;
-        var ids = new Together.SyncIds(standIns);
+        var ids = new Together.SyncIds(standIns, () => session!.YourCopy.Index);
         var game = new Together.TogetherGame(session!, ipc!, standIns.IsStandIn);
         var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, game, ids);
         var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message));
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
-            () => sceneLoad?.Loader.Running == true || session.Tracker.Find(GPoseIndices.First) == null,
+            () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
             id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null);
         var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message));

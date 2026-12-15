@@ -27,10 +27,10 @@ internal static class SceneNames
 
     /// <summary>
     /// <see cref="Saved"/> for an actor outside a scene (a .chara export, a camera preset's orbit target), numbered by its GPose index as the
-    /// target window counts (201 is "Actor 1"); an index outside the GPose range is numbered as it is.
+    /// target window counts (<see cref="GPoseIndices.Number"/>: 201 is "Actor 1", 200 "Actor 0"); an index outside the GPose range is numbered as it is.
     /// </summary>
     public static string ForIndex(string? rename, string? gameName, int objectIndex) =>
-        Saved(rename, gameName, GPoseIndices.InRange(objectIndex) ? objectIndex - GPoseIndices.First + 1 : objectIndex);
+        Saved(rename, gameName, GPoseIndices.InRange(objectIndex) ? GPoseIndices.Number(objectIndex) : objectIndex);
 
     /// <summary>The look with its nickname set to the actor's saved name, never the one it was read or captured with.</summary>
     public static CharaFile Look(CharaFile look, string savedName) => look with { Nickname = savedName };

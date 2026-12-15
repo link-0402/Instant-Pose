@@ -88,8 +88,8 @@ internal static class SceneRecords
 
     public const int MaximumBytes = 64 * 1024 * 1024;
 
-    /// <summary>Every GPose actor index there is: 201 to 439.</summary>
-    public const int MaxActors = GPoseIndices.Last - GPoseIndices.First + 1;
+    /// <summary>Every GPose actor index there is: 200 to 439.</summary>
+    public const int MaxActors = GPoseIndices.Count;
 
     /// <summary>The longest folder name or link name.</summary>
     public const int MaxText = 256;

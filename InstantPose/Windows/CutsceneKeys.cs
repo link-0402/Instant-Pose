@@ -124,7 +124,7 @@ internal sealed unsafe class CutsceneKeys(PoseSession session, PoseEditor editor
             index = picked.ObjectIndex;
         }
         else
-            index = roster.TargetIndex ?? GPoseIndices.First;
+            index = roster.TargetIndex ?? session.YourCopy.Index;
         if (session.Tracker.Find(index) is not { } actor)
             return (null, null, CutscenePlayer.NoBase);
         var id = new ActorId(index, actor.Address);

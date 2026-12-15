@@ -19,6 +19,7 @@ internal static class SceneCaptureScenarios
     public static void Run()
     {
         Scenarios.Run(TakenAndLeftOut);
+        Scenarios.Run(YouAt200);
         Scenarios.Run(LinksTaken);
         Scenarios.Run(GlamourerRule);
         Scenarios.Run(Names);
@@ -297,6 +298,20 @@ internal static class SceneCaptureScenarios
             "capture: your face expression weights are kept with your pose; actors without have none");
     }
 
+    /// <summary>A crowded spot: your copy at 200 (the list's You), another player's copy at 201: you are captured from 200, 201 is left out.</summary>
+    static void YouAt200()
+    {
+        var you = new ActorId(200, 0x1000);
+        var reads = Fake();
+        var captured = Capture(Input(
+            new CaptureActor(YouId, ActorKind.NotOurs, OtherName, null, Place(TwoAt, 0), null, false),
+            new CaptureActor(you, ActorKind.Yours, YourName, null, Place(YouAt, YourYaw), null, false),
+            new CaptureActor(OneId, ActorKind.Ours, "Pose One", null, Place(SpawnAt, -2), null, false, Spawn(OneId, "Pose One"))), reads);
+        Assertions.Check(captured.Scene is { } scene && scene.Actors.Count == 2 && scene.Actors[0].You && reads.Poses.Order().SequenceEqual([200, 202]) &&
+                         Has(captured, "Skipped an actor that isn't a spawned actor"),
+            $"capture: your copy at 200 is You and the origin; another player's copy at 201 is left out ({captured.Problem})");
+    }
+
     static void LinksTaken()
     {
         var reads = Fake();
@@ -363,13 +378,16 @@ internal static class SceneCaptureScenarios
 
         var you = Actors()[2];
         var ownName = new LinkIdentity("Pose One", false);
-        Assertions.Check(!SceneCapture.ReadsGlamourer(you with { Spawn = Spawn(YouId, "Pose One") }, ownName) &&
-                         !SceneCapture.ReadsGlamourer(you with { Kind = ActorKind.Ours, Spawn = Spawn(YouId, "Pose One") }, ownName),
+        Assertions.Check(!SceneCapture.ReadsGlamourer(you with { Spawn = Spawn(YouId, "Pose One") }, ownName, YouId.ObjectIndex) &&
+                         !SceneCapture.ReadsGlamourer(you with { Kind = ActorKind.Ours, Spawn = Spawn(YouId, "Pose One") }, ownName, YouId.ObjectIndex),
             "glamourer: never off object 201, whatever it is marked");
+        var at200 = you with { Id = new ActorId(200, 0x1000), Kind = ActorKind.Ours, Spawn = Spawn(new ActorId(200, 0x1000), "Pose One") };
+        Assertions.Check(!SceneCapture.ReadsGlamourer(at200, ownName, 200) && SceneCapture.ReadsGlamourer(at200, ownName, YouId.ObjectIndex),
+            "glamourer: never off your copy at 200 either (a crowded spot), whatever it is marked");
         var one = Actors()[1];
-        Assertions.Check(SceneCapture.ReadsGlamourer(one, new LinkIdentity("pose one", false)) && !SceneCapture.ReadsGlamourer(one with { Spawn = one.Spawn! with { Settled = false } }, ownName) &&
-                         !SceneCapture.ReadsGlamourer(one with { Spawn = one.Spawn! with { Parented = true } }, ownName) &&
-                         !SceneCapture.ReadsGlamourer(one with { Kind = ActorKind.NotOurs }, ownName),
+        Assertions.Check(SceneCapture.ReadsGlamourer(one, new LinkIdentity("pose one", false), YouId.ObjectIndex) && !SceneCapture.ReadsGlamourer(one with { Spawn = one.Spawn! with { Settled = false } }, ownName, YouId.ObjectIndex) &&
+                         !SceneCapture.ReadsGlamourer(one with { Spawn = one.Spawn! with { Parented = true } }, ownName, YouId.ObjectIndex) &&
+                         !SceneCapture.ReadsGlamourer(one with { Kind = ActorKind.NotOurs }, ownName, YouId.ObjectIndex),
             "glamourer: the rule holds a settled, unparented spawn of ours tied to its own name (case ignored), and nothing else");
     }
 

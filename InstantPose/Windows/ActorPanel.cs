@@ -293,7 +293,7 @@ internal sealed class ActorPanel
         if (mode == GazeMode.Actor && target == null)
         {
             var others = session.Tracker.Actors.Where(other => other.ObjectIndex != id.ObjectIndex).ToList();
-            var first = others.FirstOrDefault(other => other.ObjectIndex == GPoseIndices.First) ?? others.FirstOrDefault();
+            var first = others.FirstOrDefault(other => other.ObjectIndex == session.YourCopy.Index) ?? others.FirstOrDefault();
             target = first != null ? new ActorId(first.ObjectIndex, first.Address) : null;
         }
         return gaze with { Parts = parts, Mode = mode, Position = position, Target = target };

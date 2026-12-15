@@ -14,7 +14,7 @@ internal sealed class TogetherGame(PoseSession session, IPoseApiGame poses, Func
 {
     public bool Owned(int objectIndex) =>
         session.GPose.IsGPosing && !standIn(objectIndex) && session.Tracker.Find(objectIndex) is { } actor &&
-        (objectIndex == GPoseIndices.First || session.Spawns.Views.Any(view => view.Actor.ObjectIndex == objectIndex && view.Actor.Address == actor.Address));
+        (objectIndex == session.YourCopy.Index || session.Spawns.Views.Any(view => view.Actor.ObjectIndex == objectIndex && view.Actor.Address == actor.Address));
 
     public IEnumerable<int> OwnedActors => session.Tracker.Actors.Select(actor => actor.ObjectIndex).Where(Owned).ToArray();
 

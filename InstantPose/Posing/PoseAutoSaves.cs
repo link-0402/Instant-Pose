@@ -55,7 +55,7 @@ internal static class PoseAutoSaves
     /// </summary>
     public static string ActorName(string? rename, string gameName, int objectIndex, IReadOnlySet<string> gameNames)
     {
-        var number = objectIndex - GPoseIndices.First + 1;
+        var number = GPoseIndices.Number(objectIndex);
         var name = SceneNames.Saved(rename, gameName, number);
         return gameNames.Contains(name) ? SceneNames.Fallback(number) : name;
     }

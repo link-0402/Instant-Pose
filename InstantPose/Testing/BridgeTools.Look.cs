@@ -13,7 +13,7 @@ namespace InstantPose.Testing;
 /// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5); and the NPC
 /// library (npc_list read only, npc_apply, npc_spawn; P7.6); and .chara files (chara_read read only, chara_apply, chara_export under the temp folder only,
 /// chara_spawn; P7.7); and the plugin panels and route (links_get read only, links_set, links_revert, route_set; P7.8); and MCDF files
-/// (mcdf_read read only, mcdf_apply on our spawns only, mcdf_spawn; P7.9). Every write is refused for an object index below 201.
+/// (mcdf_read read only, mcdf_apply on our spawns only, mcdf_spawn; P7.9). Every write is refused for an object index below 200.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -682,14 +682,14 @@ internal sealed partial class BridgeTools
 
     private static JsonNode HeldNumber(float value) => float.IsFinite(value) ? JsonValue.Create(Round(value)) : JsonValue.Create(value.ToString())!;
 
-    /// <summary>The index argument; without one the first tracked actor, unless <paramref name="required"/>. Framework thread for the default.</summary>
+    /// <summary>The index argument; without one your GPose copy, unless <paramref name="required"/>. Framework thread for the default.</summary>
     private int LookIndex(JsonObject arguments, bool required)
     {
         if (Int(arguments, "index") is { } index)
             return index;
         if (required)
-            throw new ArgumentException("Give index, the actor's object index (201 or more).");
-        return OnFramework(() => session.Tracker.Actors.FirstOrDefault()?.ObjectIndex) ?? throw new ArgumentException("No actor is tracked.");
+            throw new ArgumentException("Give index, the actor's object index (200 or more).");
+        return OnFramework(() => session.Tracker.Find(session.YourCopy.Index)?.ObjectIndex) ?? throw new ArgumentException("Your GPose copy isn't tracked; give an index.");
     }
 
     /// <summary>
@@ -781,7 +781,7 @@ internal sealed partial class BridgeTools
     };
 
     /// <summary>
-    /// links_set, links_revert and route_set (P7.8): the panel's pick, the actor's put back or the route switch, refused below 201; then two
+    /// links_set, links_revert and route_set (P7.8): the panel's pick, the actor's put back or the route switch, refused below 200; then two
     /// frames, and links_get's view with the message. A test may pick only the test collection (MCPTest), never one of the user's.
     /// </summary>
     private JsonNode LinksWrite(JsonObject arguments, string action)

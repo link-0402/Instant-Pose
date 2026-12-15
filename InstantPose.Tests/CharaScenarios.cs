@@ -631,7 +631,7 @@ internal static class CharaScenarios
     private static void ApplyGuard()
     {
         var rig = new Rig();
-        foreach (var index in new[] { 0, 200, 440 })
+        foreach (var index in new[] { 0, 199, 200, 440 })
             Check(rig.Charas.Apply(index, FileOf(LookFields.Gear), NpcParts.All).Problem != null, $"object {index} refused");
         Check(rig.Charas.Apply(202, FileOf(LookFields.Gear), NpcParts.All).Problem != null, "an untracked index refused");
         rig.Game.InGPose = false;
@@ -852,7 +852,7 @@ internal static class CharaScenarios
     private static void QueueRules()
     {
         var rig = new Rig();
-        Check(rig.Charas.Queue(new LookActor(200, SpawnAddress), FileOf(LookFields.Gear), NpcParts.Gear) != null && rig.Charas.Pending.Count == 0, "object 200 refused");
+        Check(rig.Charas.Queue(new LookActor(199, SpawnAddress), FileOf(LookFields.Gear), NpcParts.Gear) != null && rig.Charas.Pending.Count == 0, "object 199 refused");
         var first = FileOf(LookFields.Gear);
         var second = FileOf(LookFields.Weapons);
         rig.Charas.Queue(new LookActor(Spawned, SpawnAddress), first, NpcParts.Gear);

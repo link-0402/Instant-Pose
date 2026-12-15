@@ -11,7 +11,7 @@ namespace InstantPose.Windows;
 /// for looks, the gestures and <see cref="ModelTransformService"/> for poses and model transforms, <see cref="PropSpawns"/>,
 /// <see cref="LightList"/>, <see cref="CameraList"/>, <see cref="EnvironmentRecords.Apply"/>, and the Scene window's <see cref="SceneTree"/> with
 /// its hides through <see cref="SceneTreeActions"/>). Every call is checked again against the actor's
-/// index and address, and a plugin or placement call only against Instant Pose's own spawns; 201 gets only its look (memory) and its pose and
+/// index and address, and a plugin or placement call only against Instant Pose's own spawns; your character (its GPose copy) gets only its look (memory) and its pose and
 /// model transform. A pose goes on the way an import's preview does, but in one tick: its partials watched until their copies are there,
 /// then a group gesture begun, each member sent its target from the file, the model transform set inside it, and the group ended as one undo
 /// step. A zone change, logout and the unload stop a load under way, as GPose's end does through the loader's tick. An MCDF file is read off
@@ -86,8 +86,8 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     public uint Territory => session.WorldState.Territory;
 
     public (ActorId Id, ActorPlace Place, ModelPose? Model)? You =>
-        session.Tracker.Find(GPoseIndices.First) is { } actor && session.Actions.Place(GPoseIndices.First) is { } place
-            ? (new ActorId(actor.ObjectIndex, actor.Address), place, session.Transforms.Get(GPoseIndices.First))
+        session.YourCopy.Index is var index && session.Tracker.Find(index) is { } actor && session.Actions.Place(index) is { } place
+            ? (new ActorId(actor.ObjectIndex, actor.Address), place, session.Transforms.Get(index))
             : null;
 
     public bool Tracked(ActorId actor) => GPoseIndices.InRange(actor.ObjectIndex) && session.Tracker.Find(actor.ObjectIndex)?.Address == actor.Address;
@@ -135,7 +135,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public string? ApplyLook(ActorId actor, CharaFile look, bool redraw)
     {
-        if (actor.ObjectIndex != GPoseIndices.First && Ours(actor) is { } refused)
+        if (actor.ObjectIndex != session.YourCopy.Index && Ours(actor) is { } refused)
             return refused;
         if (!Tracked(actor))
             return "the actor is gone";
@@ -200,7 +200,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     }
 
     public string? SetHidden(ActorId actor, bool hidden) =>
-        actor.ObjectIndex != GPoseIndices.First && Ours(actor) is { } refused ? refused
+        actor.ObjectIndex != session.YourCopy.Index && Ours(actor) is { } refused ? refused
         : !Tracked(actor) ? "the actor is gone"
         : session.Actions.SetVisible(actor.ObjectIndex, !hidden);
 

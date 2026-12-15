@@ -19,18 +19,24 @@ internal static class TrackingScenarios
 
     static void IndexRange()
     {
-        Assertions.Check(GPoseIndices.InRange(201) && GPoseIndices.InRange(242) && GPoseIndices.InRange(439), "201, 242 and 439 are in range");
-        Assertions.Check(!GPoseIndices.InRange(0) && !GPoseIndices.InRange(200) && !GPoseIndices.InRange(440), "0, 200 and 440 are out of range");
-        Assertions.Check(GPoseIndices.RangeText == "201 to 439", "range text");
+        Assertions.Check(GPoseIndices.InRange(200) && GPoseIndices.InRange(201) && GPoseIndices.InRange(242) && GPoseIndices.InRange(439),
+            "200, 201, 242 and 439 are in range");
+        Assertions.Check(!GPoseIndices.InRange(0) && !GPoseIndices.InRange(199) && !GPoseIndices.InRange(440), "0, 199 and 440 are out of range");
+        Assertions.Check(GPoseIndices.RangeText == "200 to 439" && GPoseIndices.Count == 240, "range text and size");
+        Assertions.Check(GPoseIndices.Number(201) == 1 && GPoseIndices.Number(200) == 0 && GPoseIndices.Number(439) == 239,
+            "numbering: 201 stays Actor 1, as names saved before 200 was tracked have it; 200 is Actor 0");
     }
 
     static void AttachRules()
     {
-        Assertions.Check(GPoseIndices.ShouldTrack(201, isCharacter: true, isOrnament: false), "a character at 201 is tracked");
-        Assertions.Check(!GPoseIndices.ShouldTrack(0, true, false) && !GPoseIndices.ShouldTrack(200, true, false), "0 and 200 never are (Brio)");
-        Assertions.Check(!GPoseIndices.ShouldTrack(202, isCharacter: false, isOrnament: false), "a non-character is not");
-        Assertions.Check(!GPoseIndices.ShouldTrack(202, isCharacter: true, isOrnament: true), "an ornament is not");
-        Assertions.Check(!GPoseIndices.ShouldTrack(12, true, false), "an overworld character is not");
+        Assertions.Check(GPoseIndices.ShouldTrack(201, isCharacter: true, isOrnament: false, isPlayer: true), "a character at 201 is tracked");
+        Assertions.Check(GPoseIndices.ShouldTrack(202, isCharacter: true, isOrnament: false, isPlayer: false), "a non-player character at 202 is too");
+        Assertions.Check(GPoseIndices.ShouldTrack(200, isCharacter: true, isOrnament: false, isPlayer: true), "a player character at 200 is tracked (your copy at a crowded spot)");
+        Assertions.Check(!GPoseIndices.ShouldTrack(200, isCharacter: true, isOrnament: false, isPlayer: false), "the usual nameless EventNpc at 200 is not (Brio)");
+        Assertions.Check(!GPoseIndices.ShouldTrack(0, true, false, true) && !GPoseIndices.ShouldTrack(199, true, false, true), "0 and 199 never are");
+        Assertions.Check(!GPoseIndices.ShouldTrack(202, isCharacter: false, isOrnament: false, isPlayer: false), "a non-character is not");
+        Assertions.Check(!GPoseIndices.ShouldTrack(202, isCharacter: true, isOrnament: true, isPlayer: false), "an ornament is not");
+        Assertions.Check(!GPoseIndices.ShouldTrack(12, true, false, true), "an overworld character is not");
     }
 
     static void FirstRead()

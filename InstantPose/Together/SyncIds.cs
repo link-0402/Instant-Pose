@@ -26,8 +26,11 @@ internal sealed class NoActorResolver : IActorResolver
 /// one character put its id in conflict: no one's until one of them leaves. Framework thread
 /// only. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class SyncIds(IActorResolver resolver)
+internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = null)
 {
+    // Your GPose copy's object index (YourCopy); 201 without one given.
+    private readonly Func<int> yourIndex = yourCopy ?? (() => GPoseIndices.First);
+
     private readonly Dictionary<int, Guid> spawns = [];
     private readonly Dictionary<Guid, int> owners = [];
     private readonly Dictionary<int, (string Name, uint World)> members = [];
@@ -62,7 +65,7 @@ internal sealed class SyncIds(IActorResolver resolver)
     /// <summary>The id of an actor you own: your GPose character (201) is <see cref="Self"/>, any other gets its own the first time.</summary>
     public Guid IdOf(int objectIndex)
     {
-        if (objectIndex == GPoseIndices.First && Self is { } self)
+        if (objectIndex == yourIndex() && Self is { } self)
             return self;
         if (!spawns.TryGetValue(objectIndex, out var id))
             spawns[objectIndex] = id = Guid.NewGuid();
@@ -170,7 +173,7 @@ internal sealed class SyncIds(IActorResolver resolver)
     public int? LinkActor(Guid id)
     {
         if (id == Self)
-            return GPoseIndices.First;
+            return yourIndex() is var you and >= 0 ? you : null;
         foreach (var (objectIndex, spawn) in spawns)
             if (spawn == id)
                 return objectIndex;

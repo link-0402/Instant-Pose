@@ -405,8 +405,9 @@ internal static class CustomizeScenarios
         Check(looks.Revert(You).Problem is { } none && none.Contains("no look changes to revert"), "No change made: nothing to revert");
         looks.Set(You, With(first, CustomizeIndex.Hairstyle, 9), LookBits.CustomizeByte(CustomizeIndex.Hairstyle));
         game.Calls.Clear();
-        foreach (var index in new[] { 0, 200, 440 })
+        foreach (var index in new[] { 0, 199, 440 })
             Check(looks.Revert(index).Problem is { } outside && outside.Contains("Only GPose actors"), $"Object {index}: refused");
+        Check(looks.Revert(200).Problem != null, "Object 200 untracked (the usual EventNpc): refused");
         game.InGPose = false;
         Check(looks.Revert(You).Problem == ActorAppearances.NotGPosing, "Out of GPose: refused");
         game.InGPose = true;

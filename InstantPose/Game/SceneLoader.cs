@@ -96,7 +96,7 @@ internal interface ISceneLoadGame
 
     uint Territory { get; }
 
-    /// <summary>Your GPose character (object 201) now: its identity, where it is drawn and its model transform edit; null when it isn't tracked or drawn.</summary>
+    /// <summary>Your GPose character (<see cref="YourCopy"/>, usually object 201) now: its identity, where it is drawn and its model transform edit; null when it isn't tracked or drawn.</summary>
     (ActorId Id, ActorPlace Place, ModelPose? Model)? You { get; }
 
     /// <summary>Whether the actor is still tracked at its index with its address.</summary>
@@ -315,7 +315,7 @@ internal static class SceneLoads
 /// as the parts must be there to go in them (the map's order put them third); then each Lights folder's lighting setup centre (L5), placed in
 /// the frame as its lights are, set on the actor loaded for it (listed when that actor wasn't loaded).</item>
 /// </list>
-/// Safety: nothing below object 201 is named; your character (201) gets its pose, model transform and, if ticked, its look, never a plugin
+/// Safety: nothing below the GPose actors (200 on) is named; your character (its GPose copy) gets its pose, model transform and, if ticked, its look, never a plugin
 /// call or a placement; plugin calls go only to the spawns this load made, Penumbra only through their own assignments. A cancel leaves what is
 /// done in place and lists the rest; every exit (GPose's end, your character changing, a zone change, the unload) stops the load with no game
 /// call, and an MCDF read not applied is dropped with its folder. No game access: the offline tests compile this file. Framework thread only.
@@ -385,7 +385,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     /// <summary>Frames spent in the stage under way.</summary>
     public int StageFrames => frames;
 
-    /// <summary>The actors this load made or posed, by object index and address: 201 and its spawns.</summary>
+    /// <summary>The actors this load made or posed, by object index and address: your copy and its spawns.</summary>
     public IReadOnlyList<ActorId> Actors => [.. entries.Where(entry => entry.Live != null).Select(entry => entry.Live!.Value)];
 
     public SceneLoadReport Report => new(Stage, [.. done], [.. left], [.. stages], warning, problem);
@@ -408,8 +408,6 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             return "Pick at least one part of the scene to load.";
         if (game.You is not { } yours)
             return "Your character isn't loaded yet. Scenes are placed around it.";
-        if (yours.Id.ObjectIndex != GPoseIndices.First)
-            return "Your character isn't in its usual GPose slot, so the scene can't be placed.";
         var here = SceneCapture.Origin(new CaptureActor(yours.Id, ActorKind.Yours, string.Empty, null, yours.Place, yours.Model, false), yours.Place);
         var (placed, warned, refused) = SceneLoads.Frame(loading, options.WhereSaved, game.Territory, here);
         if (placed is not { } by)
@@ -596,7 +594,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     /// <summary>A clone of your GPose character for the saved spawn, with no plugin look of yours.</summary>
     private void Spawn(Entry entry)
     {
-        var (view, why) = spawns.Clone(GPoseIndices.First, copyPosition: true, copyLook: false);
+        var (view, why) = spawns.Clone(you.ObjectIndex, copyPosition: true, copyLook: false);
         if (view == null)
         {
             entry.Failed = true;
@@ -604,7 +602,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             return;
         }
         var actor = new ActorId(view.Actor.ObjectIndex, view.Actor.Address);
-        // Never below 201: a spawn there isn't one this load may touch.
+        // Never below the GPose actors (200 on): a spawn there isn't one this load may touch.
         if (!GPoseIndices.InRange(actor.ObjectIndex))
         {
             spawns.Delete(actor.ObjectIndex);

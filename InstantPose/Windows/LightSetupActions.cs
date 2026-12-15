@@ -34,7 +34,7 @@ internal sealed unsafe class LightSetupActions(PoseSession session, ActorRoster 
             return Tracked(named) is { } actor ? (actor, null) : (null, "That actor isn't in GPose.");
         if (roster.TargetIndex is { } target && Tracked(target) is { } aimed)
             return (aimed, null);
-        return Tracked(GPoseIndices.First) is { } you ? (you, null) : (null, "Your GPose character isn't loaded yet.");
+        return Tracked(session.YourCopy.Index) is { } you ? (you, null) : (null, "Your GPose character isn't loaded yet.");
     }
 
     /// <summary>The actor's head in the world and its facing (yaw), or null with why: gone, its skeleton not read yet, or no head bone.</summary>

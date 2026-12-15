@@ -52,6 +52,9 @@ internal sealed class DebugView
         Ui.LabeledValue("Last change", session.GPose.LastChange);
         Ui.LabeledValue("Tracked range", GPoseIndices.RangeText, "The object indices searched for GPose actors.");
         Ui.LabeledValue("Indices seen", session.Tracker.SeenIndicesText, "Every index that has held a tracked actor since loading.");
+        var copy = session.YourCopy.Index;
+        Ui.LabeledValue("Your copy", copy == YourCopy.None ? "none" : $"{copy}{(session.YourCopy.Named ? "" : " (assumed)")}",
+            "The object index of your posed copy: the one Penumbra ties to you, else 201 (assumed).");
     }
 
     private void DrawHooks(PoseSession session)

@@ -341,7 +341,7 @@ internal sealed partial class BridgeTools
         ["held"] = session.Holds.Count,
         ["charasWaiting"] = session.Charas.Pending.Count,
         ["mcdfFolders"] = session.McdfFolders.Count,
-        ["edits201"] = EditStore.ActorEdits(session.Edits.Snapshot, GPoseIndices.First).Length,
+        ["edits201"] = EditStore.ActorEdits(session.Edits.Snapshot, session.YourCopy.Index).Length,
     };
 
     /// <summary>Watches the saved actors' partials, waits for their copies (at most <see cref="SceneSaver.CaptureFrames"/> frames), captures, and takes its watches off.</summary>

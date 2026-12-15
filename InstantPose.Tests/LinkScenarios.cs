@@ -261,15 +261,16 @@ internal static class LinkScenarios
     static void GuardRefuses()
     {
         var rig = Make();
-        foreach (var index in new[] { 0, 1, 200, 440, 500 })
+        foreach (var index in new[] { 0, 1, 199, 440, 500 })
         {
-            Check(rig.Links.Resolve(index).Problem is { } why && why.Contains("Only GPose actors"), $"guard: object {index} is outside 201 to 439");
+            Check(rig.Links.Resolve(index).Problem is { } why && why.Contains("Only GPose actors"), $"guard: object {index} is outside 200 to 439");
             Check(rig.Links.SetDesign(index, Dress) != null && rig.Links.SetProfile(index, Tall) != null && rig.Links.SetCollection(index, Dress) != null &&
                   rig.Links.SetToggles(index, Look(true), LookFields.HatHidden) != null && rig.Links.SetRoute(index, LookRoute.Plugins) != null &&
                   rig.Links.Revert(index) != null,
                 $"guard: every change on object {index} refused");
         }
         Check(rig.Links.SetDesign(205, Dress) is { } untracked && untracked.Contains("The actor is gone"), "guard: an untracked index refused");
+        Check(rig.Links.SetDesign(200, Dress) is { } eventNpc && eventNpc.Contains("The actor is gone"), "guard: an untracked 200 (the usual EventNpc) refused");
         rig.Game.InGPose = false;
         Check(rig.Links.SetDesign(You, Dress) == ActorLinks.NotGPosing, "guard: out of GPose refused");
         Check(rig.Order.Count == 0 && rig.Links.Records.Count == 0, "guard: no call, no record" + Detail(rig.Order));

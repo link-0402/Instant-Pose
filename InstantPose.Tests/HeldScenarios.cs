@@ -283,12 +283,13 @@ internal static class HeldScenarios
     {
         var (game, holds) = Make();
         game.Add(0, 0x1000);
-        game.Add(200, 0x2000);
+        game.Add(199, 0x2000);
         game.Add(440, 0x3000);
-        foreach (var index in new[] { 0, 200, 440 })
+        foreach (var index in new[] { 0, 199, 440 })
             Check(holds.Set(index, One(HeldField.CharacterTint, White)) is { } why && why.Contains("Only GPose actors", StringComparison.Ordinal),
-                $"201 guard: object {index} refused");
-        Check(holds.Release(200, HeldFields.All) != null, "201 guard: a release on object 200 refused");
+                $"range guard: object {index} refused");
+        Check(holds.Release(199, HeldFields.All) != null, "range guard: a release on object 199 refused");
+        Check(holds.Set(200, One(HeldField.CharacterTint, White)) != null, "Guard: an untracked 200 (the usual EventNpc) refused");
         game.Untracked.Add(You);
         Check(holds.Set(You, One(HeldField.CharacterTint, White)) != null, "Guard: an untracked actor refused");
         game.Untracked.Clear();

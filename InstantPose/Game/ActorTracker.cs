@@ -62,13 +62,16 @@ internal sealed unsafe class ActorTracker : IDisposable
     /// <summary>The tracked actors, by object index.</summary>
     public IReadOnlyList<ActorPose> Actors => actors;
 
+    /// <summary>Goes up whenever an actor starts or stops being tracked, for what is worked out from the tracked set (<see cref="YourCopy"/>).</summary>
+    public int Version { get; private set; }
+
     /// <summary>Every index that has held a tracked actor since the plugin started, for the range question.</summary>
     public string SeenIndicesText { get; private set; } = "none yet";
 
     /// <summary>Attaches every actor in the GPose range that passes the rules.</summary>
     public void Walk(string source)
     {
-        for (var index = GPoseIndices.First; index <= GPoseIndices.Last; index++)
+        for (var index = GPoseIndices.Special; index <= GPoseIndices.Last; index++)
             TryAttach(index, objects.GetObjectAddress(index), source);
     }
 
@@ -93,6 +96,12 @@ internal sealed unsafe class ActorTracker : IDisposable
             if ((nint)gameObject != actor.Address || !gameObject->IsCharacter())
             {
                 Remove(i, "the object slot changed");
+                continue;
+            }
+            // 200 is tracked only while it holds a player character: the game hands slots out again at the same address.
+            if (actor.ObjectIndex == GPoseIndices.Special && gameObject->ObjectKind != FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind.Pc)
+            {
+                Remove(i, "the object at 200 isn't a player character any more");
                 continue;
             }
             try
@@ -162,12 +171,13 @@ internal sealed unsafe class ActorTracker : IDisposable
         var reference = objects[index];
         if (reference == null || reference.Address != address)
             return;
-        if (!GPoseIndices.ShouldTrack(index, gameObject->IsCharacter(), reference.ObjectKind == ObjectKind.Ornament))
+        if (!GPoseIndices.ShouldTrack(index, gameObject->IsCharacter(), reference.ObjectKind == ObjectKind.Ornament, reference.ObjectKind == ObjectKind.Pc))
             return;
         var kind = reference.ObjectKind.ToString();
         var actor = new ActorPose(index, address, reference.Name.TextValue, kind, source);
         var at = actors.FindIndex(other => other.ObjectIndex > index);
         actors.Insert(at < 0 ? actors.Count : at, actor);
+        Version++;
         log.Information($"Tracking actor {index} ({kind}) from the {source}.");
         if (seenIndices.Add(index))
         {
@@ -180,6 +190,7 @@ internal sealed unsafe class ActorTracker : IDisposable
     {
         var actor = actors[position];
         actors.RemoveAt(position);
+        Version++;
         log.Information($"Stopped tracking actor {actor.ObjectIndex}: {reason}.");
         ActorRemoved?.Invoke(actor.ObjectIndex);
     }
@@ -187,7 +198,7 @@ internal sealed unsafe class ActorTracker : IDisposable
     /// <summary>The object index holding <paramref name="address"/> in the GPose range, or -1. Never follows the address.</summary>
     private int IndexOf(nint address)
     {
-        for (var index = GPoseIndices.First; index <= GPoseIndices.Last; index++)
+        for (var index = GPoseIndices.Special; index <= GPoseIndices.Last; index++)
             if (objects.GetObjectAddress(index) == address)
                 return index;
         return -1;

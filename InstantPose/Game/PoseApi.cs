@@ -15,7 +15,7 @@ internal enum PoseApiCode
     /// <summary>The posing core isn't running (it didn't start, or the plugin unloads).</summary>
     NotReady = 2,
 
-    /// <summary>The object index is below 201 or above 439: Instant Pose never writes outside GPose's actors.</summary>
+    /// <summary>The object index is below 200 or above 439: Instant Pose never writes outside GPose's actors.</summary>
     IndexRefused = 3,
 
     NotInGPose = 4,
@@ -100,7 +100,7 @@ internal interface IPoseApiGame
 /// <summary>
 /// Instant Pose's own IPC (p8-map decision 8 b, rows 177 and 178): what each gate does, the same handlers the gates and the offline tests
 /// call. Every call answers a code and a reason and never throws to its caller. The refusals come in one order: switched off, not ready, an
-/// index outside 201 to 439, not in GPose, no tracked actor there, then for a change anything under way (a gesture, a group gesture that
+/// index outside 200 to 439, not in GPose, no tracked actor there, then for a change anything under way (a gesture, a group gesture that
 /// doesn't yield, and the game side's <see cref="IPoseApiGame.Busy"/>). An import's open preview is the pose applied: a pose read takes it as
 /// it shows, and a change keeps it first as its own undo step (<see cref="PoseGestures.Yield"/>). A change is exactly one
 /// undo step on the actor, or none when it changed nothing: a load is one group gesture over the partials it poses, a reset drops the edits and

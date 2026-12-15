@@ -20,7 +20,7 @@ namespace InstantPose.Game;
 /// clone of it takes its own slots (<see cref="OwnWeaponSlots"/>). A redraw shows the actor again (a new draw object), and <see cref="Step"/>
 /// then puts its weapon slots back. Framework thread only.
 /// </summary>
-internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
+internal sealed unsafe class ActorActions(ActorTracker tracker, Func<int> yourCopy, IPluginLog log)
 {
     // What SetVisible hid, by object index: the character and draw object it hid, which another actor at the index or a redraw (a new,
     // shown draw object) no longer matches, the character's own weapon slots hidden (WeaponSlotsHidden) and the ornament draw object hidden
@@ -229,7 +229,7 @@ internal sealed unsafe class ActorActions(ActorTracker tracker, IPluginLog log)
     public (Vector3 Spot, Quaternion Turn)? MoveToYou(int objectIndex, out string? problem)
     {
         problem = null;
-        var you = CharacterAt(GPoseIndices.First);
+        var you = CharacterAt(yourCopy());
         if (you == null || you->GameObject.DrawObject == null)
         {
             problem = "Your GPose character isn't loaded yet.";

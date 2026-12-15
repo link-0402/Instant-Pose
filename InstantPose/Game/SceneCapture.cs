@@ -63,21 +63,21 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 }
 
 /// <summary>
-/// The live session captured into a <see cref="SceneRecord"/> (p8-map row P8.2, decisions 2, 3, 4 and 9). Taken: your GPose character (object
-/// 201) as You and Instant Pose's settled spawns, in the actor list's order with You first; every other tracked actor (another plugin's, the
+/// The live session captured into a <see cref="SceneRecord"/> (p8-map row P8.2, decisions 2, 3, 4 and 9). Taken: your GPose character (the actor
+/// list's You, <see cref="YourCopy"/>) as You and Instant Pose's settled spawns, in the actor list's order with You first; every other tracked actor (another plugin's, the
 /// game's) is left out and listed. Each actor is saved under its rename, else
-/// "Actor N" numbered in the scene's order (You is 1), never a game name of any actor tracked (<see cref="SceneNames"/>). The origin is 201's
-/// grounded drawn spot (its model transform's original when it has an edit) and its yaw, and every part is mapped with
+/// "Actor N" numbered in the scene's order (You is 1), never a game name of any actor tracked (<see cref="SceneNames"/>). The origin is your
+/// character's grounded drawn spot (its model transform's original when it has an edit) and its yaw, and every part is mapped with
 /// <see cref="ScenePlacement.Into"/>. A spawn keeps its collection, design and profile by id and name; a link name holding a game name keeps
 /// the id with a plain name. Glamourer's state is read only when <see cref="ReadsGlamourer"/> holds: Glamourer makes a state for an identity it
-/// is asked about, so never on 201 or an actor Glamourer ties to anyone but the spawn's own name (decision 3). An MCDF is kept by its file
+/// is asked about, so never on your character or an actor Glamourer ties to anyone but the spawn's own name (decision 3). An MCDF is kept by its file
 /// name and size, never its path, and left out when the file is gone or its name holds a game name. Props, lights and cameras (not the
 /// default camera, the game's own) are kept with anchor None in the frame; a camera orbit, and a light's or prop's bone link (P9.5), becomes
 /// the actor's id, or is dropped, listed, when that actor isn't saved. The environment is kept when it holds anything. The Scene window's folders are kept with their names, parents and
 /// hides, each child by the id the scene gave its part (<see cref="SceneTree.Record"/>), a part the scene leaves out left out of its folder
 /// too (P8.4); a Lights folder with a lighting setup centre keeps it (L5) in the frame, its centre as a light's position and its yaw turned as a
 /// light's rotation, its actor by the scene's id or, listed, none when the scene leaves that actor out. Each part is checked as it is built, and one
-/// that fails is left out with why, so the scene as a whole can be written. Refused whole without 201 tracked and drawn: a scene is never
+/// that fails is left out with why, so the scene as a whole can be written. Refused whole without your character tracked and drawn: a scene is never
 /// placed by a zero origin (Brio's fallback). Nothing is written to the game or a plugin. No game access: the offline tests compile this file.
 /// </summary>
 internal static class SceneCapture
@@ -94,15 +94,15 @@ internal static class SceneCapture
 
     /// <summary>
     /// Whether a capture may ask Glamourer for the actor's state (decision 3): a settled spawn of ours that Penumbra gives its own identity,
-    /// which Glamourer ties to the spawn's own name and not to you.
+    /// which Glamourer ties to the spawn's own name and not to you, and never your copy (<paramref name="yourCopy"/>), whatever it is marked.
     /// </summary>
-    public static bool ReadsGlamourer(CaptureActor actor, LinkIdentity? identity) =>
-        actor is { Kind: ActorKind.Ours, Spawn: { Settled: true, Parented: false } spawn } && actor.Id.ObjectIndex != GPoseIndices.First &&
+    public static bool ReadsGlamourer(CaptureActor actor, LinkIdentity? identity, int yourCopy) =>
+        actor is { Kind: ActorKind.Ours, Spawn: { Settled: true, Parented: false } spawn } && actor.Id.ObjectIndex != yourCopy &&
         identity is { You: false } own && string.Equals(own.Name, spawn.Name, StringComparison.OrdinalIgnoreCase);
 
     public static SceneCaptured Capture(SceneCaptureInput input, ISceneReads reads, DateTime saved)
     {
-        if (input.Actors.FirstOrDefault(actor => actor.Kind == ActorKind.Yours && actor.Id.ObjectIndex == GPoseIndices.First) is not { } you)
+        if (input.Actors.FirstOrDefault(actor => actor.Kind == ActorKind.Yours) is not { } you)
             return new SceneCaptured(null, [], NoYou);
         if (you.Place is not { } yourPlace)
             return new SceneCaptured(null, [], YouNotDrawn);
@@ -145,7 +145,7 @@ internal static class SceneCapture
                 left.Add($"{label}: its look wasn't saved ({lookProblem ?? "couldn't read it"}).");
             SceneLinks? links = null;
             if (actor.Kind == ActorKind.Ours && actor.Spawn is { } spawn)
-                links = Links(actor, spawn, label, reads, gameNames, left);
+                links = Links(actor, spawn, label, reads, gameNames, left, you.Id.ObjectIndex);
             var scene = new SceneActor(Guid.NewGuid(), actor == you, name, into.Point(ScenePlacement.Grounded(actor.Model?.Original.Position ?? place.Drawn, place.DrawOffset)),
                 into.Facing(place.Yaw), actor.Model is { } model ? into.Model(model) : null, pose, look is { } drawn ? SceneNames.Look(drawn, name) : null, actor.Hidden,
                 links, pose != null ? actor.Expressions : null);
@@ -296,7 +296,7 @@ internal static class SceneCapture
     }
 
     /// <summary>The spawn's links (decision 3), each one left out noted; null when it has none or Penumbra ties it to another object.</summary>
-    private static SceneLinks? Links(CaptureActor actor, SpawnView spawn, string label, ISceneReads reads, HashSet<string> gameNames, List<string> left)
+    private static SceneLinks? Links(CaptureActor actor, SpawnView spawn, string label, ISceneReads reads, HashSet<string> gameNames, List<string> left, int yourCopy)
     {
         if (spawn.Parented)
         {
@@ -306,7 +306,7 @@ internal static class SceneCapture
         string? state = null;
         if (reads.GlamourerAvailable)
         {
-            if (ReadsGlamourer(actor, reads.Identity(actor.Id)))
+            if (ReadsGlamourer(actor, reads.Identity(actor.Id), yourCopy))
             {
                 var (outcome, read) = reads.Glamourer(actor.Id.ObjectIndex);
                 if (outcome.Status == LinkStatus.Done && !string.IsNullOrEmpty(read))

@@ -286,7 +286,7 @@ internal sealed record HeldRestore(LookActor Actor, string Path, HeldFields Writ
 /// The held values (p7-map decisions 6 and 9, rows 155, 156 and 163): tints, wetness and shader colours set on a GPose actor and written again
 /// every framework tick while set (Ktisis's per-frame wetness, <c>Scene/Entities/Game/ActorEntity.cs</c> lines 106 to 115, GPL-3.0), with no
 /// hook: <see cref="Step"/> reads each held field and writes ours where the game changed it. Every set passes the guard first: an object index in
-/// the GPose range (<see cref="GPoseIndices"/>, never your real character 0 or the world below 201), a tracked GPose actor still at its
+/// the GPose range (<see cref="GPoseIndices"/>, never your real character 0 or the world below 200), a tracked GPose actor still at its
 /// address, GPose on. The first set of a field keeps the value found on its draw object; a redraw or a weapon change makes a new draw object,
 /// whose own value becomes the first found before ours is written on it, so a put back never writes an old object's value on a new one. A
 /// release puts the field's first-found value back once, only on that same draw object, and stops holding it. An unload in GPose puts every

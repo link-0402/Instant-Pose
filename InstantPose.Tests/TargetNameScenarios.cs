@@ -86,8 +86,9 @@ internal static class TargetNameScenarios
         Assertions.Check(TargetNames.Text(null, true, true, GPoseIndices.Last) == $"Actor {GPoseIndices.Last - 200}", "the range's last index");
         Assertions.Check(TargetNames.Text(null, false, true, 201) == null, "the setting off leaves a player's name to the game");
         Assertions.Check(TargetNames.Text(null, true, false, 205) == null, "a non-player keeps its name with the setting on");
-        Assertions.Check(TargetNames.Text(null, true, true, 200) == null && TargetNames.Text(null, true, true, 0) == null,
-            "an index below the GPose range is never Actor 0 or less");
+        Assertions.Check(TargetNames.Text(null, true, true, 200) == "Actor 0", "a player at 200 (your copy at a crowded spot) is Actor 0: 201 stays Actor 1");
+        Assertions.Check(TargetNames.Text(null, true, true, 199) == null && TargetNames.Text(null, true, true, 0) == null,
+            "an index below the GPose range is never Actor N");
         Assertions.Check(TargetNames.Text(null, true, true, GPoseIndices.Last + 1) == null, "nor one above it");
         Assertions.Check(ReferenceEquals(TargetNames.Text(null, true, true, 202), TargetNames.Text(null, true, true, 202)), "Actor N is made once per index");
     }

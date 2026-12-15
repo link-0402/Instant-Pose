@@ -19,7 +19,7 @@ internal readonly record struct LookReplayed(int ObjectIndex, LookFields Written
 /// <item>Enable draw, ClientStructs' <c>Character</c> virtual table (vf 12, <c>EnableDraw</c>; 0x907F70 offline, the function that calls
 /// the create, in six tables). The create call carries no character (its customize and gear are copies on <c>EnableDraw</c>'s stack), so this
 /// detour only notes which actor is being drawn, as Ktisis's <c>EnableDrawDetour</c> does: an actor of the table matched by its object index
-/// (201 to 439 only) and its address, on the framework thread. Nothing else is touched.</item>
+/// (200 to 439 only) and its address, on the framework thread. Nothing else is touched.</item>
 /// </list>
 /// Off the framework thread both detours leave the game alone and count the call. The detours read the table's snapshot, swapped whole.
 /// </summary>

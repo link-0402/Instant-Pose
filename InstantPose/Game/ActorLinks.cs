@@ -118,17 +118,17 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 
 /// <summary>
 /// The Appearance window's plugin panels and the per-actor route (p7-map row P7.8): a Penumbra collection, a Glamourer design and a Customize+
-/// profile on any tracked GPose actor (201 on), after Brio's <c>UI/Controls/Editors/AppearanceEditorCommon.cs</c> with
+/// profile on any tracked GPose actor (200 on), after Brio's <c>UI/Controls/Editors/AppearanceEditorCommon.cs</c> with
 /// <c>Capabilities/Actor/ActorAppearanceCapability.cs</c> and its <c>IPC/*</c> services (the redraw after a collection change, a design
 /// applied with Glamourer's design default flags, Once with equipment and customization, which Glamourer 1.7.1.3 records as a manual
 /// change, as an edit in its own window is, never as a fixed one that holds against the game's changes), and Ktisis's
 /// <c>Interface/Components/Chara/PluginDataEditorTab.cs</c> with its <c>Interop/Ipc/*</c> providers (GPL-3.0). On our own spawns every change
 /// goes through <see cref="ISpawnLinks"/>, undone with the spawn (the collection through <see cref="SpawnAssignments"/>, then redrawn by
-/// Penumbra <see cref="ActorSpawns.CollectionFrames"/> later). On every other actor, 201 included (which is you to the three plugins), each
+/// Penumbra <see cref="ActorSpawns.CollectionFrames"/> later). On every other actor, your GPose copy included (which is you to the three plugins), each
 /// change is recorded with what puts it back: Glamourer's state read just before the first change, applied again once (no lock) by index
 /// while an actor changed is still the same one there, else by the player's name with no index; a Customize+ temporary profile, removed by its
 /// id. Penumbra is refused there: its only way to put another collection on that actor is a saved individual assignment on your name, whose
-/// put back needs an index Instant Pose never writes (below 201 once GPose is gone). The route sends the hat, visor, weapon and Viera ear
+/// put back needs an index Instant Pose never writes (below 200 once GPose is gone). The route sends the hat, visor, weapon and Viera ear
 /// toggles of an actor switched to plugins through Glamourer's meta states, recorded the same way; every other edit stays on memory
 /// (<see cref="Capabilities"/>). The put backs run newest first, each once (dropped before its calls), on GPose's end, an unload, a zone
 /// change and logout, and when the last actor of a record goes; a plugin gone or changed is a warning, its record dropped. A plugin switched
@@ -207,7 +207,7 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         _ => throw new ArgumentOutOfRangeException(nameof(toggle), toggle, "Not one toggle."),
     };
 
-    /// <summary>The guard for every change: an index from 201, in GPose, a tracked actor still there; or why not.</summary>
+    /// <summary>The guard for every change: an index from 200, in GPose, a tracked actor still there; or why not.</summary>
     public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
     {
         if (!GPoseIndices.InRange(objectIndex))

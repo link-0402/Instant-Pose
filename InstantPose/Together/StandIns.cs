@@ -11,7 +11,7 @@ internal interface IStandInGame
     bool InGPose { get; }
 
     /// <summary>
-    /// Whether a scene load runs or GPose's own actors aren't there yet (your copy at 201): no clone is made meanwhile (a Replace waits for the
+    /// Whether a scene load runs or GPose's own actors aren't there yet (your GPose copy): no clone is made meanwhile (a Replace waits for the
     /// spawns it deleted to leave their slots; a clone before GPose's actors would take 200).
     /// </summary>
     bool Busy { get; }
@@ -50,7 +50,7 @@ internal interface IStandInGame
     /// <summary>Shows the source again when it is still the character hidden and draws what was hidden; forgets it either way.</summary>
     void Show(StandInActor source);
 
-    /// <summary>The tracked GPose actor at the index (202 to 439), or null.</summary>
+    /// <summary>The tracked GPose actor at the index (200 to 439), but for your GPose copy, or null.</summary>
     StandInActor? Tracked(int objectIndex);
 }
 
@@ -280,13 +280,13 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         log?.Invoke($"GPose Together: {entry.Name}'s stand-in made at {clone.ObjectIndex}, from {found.ObjectIndex}.");
     }
 
-    // A clone outside the tracked GPose actors (202 to 439; made before GPose's own, at 200, say) is never frozen nor posed: deleted at once,
+    // A clone outside the tracked GPose actors (200 to 439; your copy's index is never handed out) is never frozen nor posed: deleted at once,
     // logged once, its source left shown, and made again a second later. Whether it was.
     private bool Stray(Entry entry, StandInActor spawn)
     {
-        if (spawn.ObjectIndex is > GPoseIndices.First and <= GPoseIndices.Last)
+        if (spawn.ObjectIndex is >= GPoseIndices.Special and <= GPoseIndices.Last)
             return false;
-        var problem = $"the clone landed at {spawn.ObjectIndex}, outside the tracked GPose actors ({GPoseIndices.First + 1} to {GPoseIndices.Last}), so it was deleted.";
+        var problem = $"the clone landed at {spawn.ObjectIndex}, outside the tracked GPose actors ({GPoseIndices.Special} to {GPoseIndices.Last}), so it was deleted.";
         if (problem != entry.Problem)
             log?.Invoke($"GPose Together: {entry.Name}'s stand-in couldn't be made: {problem}");
         entry.Problem = problem;
@@ -296,15 +296,15 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     }
 
     /// <summary>
-    /// Maps the member to the tracked GPose actor at the index (202 to 439) in place of the automatic clone, which goes at the next tick. Why not,
-    /// or null.
+    /// Maps the member to the tracked GPose actor at the index (200 to 439, not your copy) in place of the automatic clone, which goes at the
+    /// next tick. Why not, or null.
     /// </summary>
     public string? Map(int member, int objectIndex)
     {
         if (!entries.TryGetValue(member, out var entry))
             return $"No other member {member} with a hello is in the lobby.";
-        if (objectIndex is <= GPoseIndices.First or > GPoseIndices.Last || game.Tracked(objectIndex) is not { } actor)
-            return $"No tracked GPose actor is at {objectIndex}: give one at {GPoseIndices.First + 1} to {GPoseIndices.Last}.";
+        if (objectIndex is < GPoseIndices.Special or > GPoseIndices.Last || game.Tracked(objectIndex) is not { } actor)
+            return $"No tracked GPose actor is at {objectIndex}: give one at {GPoseIndices.Special} to {GPoseIndices.Last}, not your copy.";
         if (entry.Spawn?.ObjectIndex == objectIndex)
             return $"That is {entry.Name}'s own stand-in already.";
         if (entries.Values.FirstOrDefault(other => other != entry && (other.Spawn?.ObjectIndex == objectIndex || other.Mapped?.ObjectIndex == objectIndex)) is { } taken)

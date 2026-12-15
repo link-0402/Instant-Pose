@@ -110,11 +110,12 @@ internal sealed class ActorRoster : IDisposable
         var views = session.Spawns.Views;
         var rows = new List<ActorRow>(actors.Count);
         var hide = config.HidePlayerNames;
+        var yourCopy = session.YourCopy.Index;
         foreach (var actor in actors)
         {
             var id = new ActorId(actor.ObjectIndex, actor.Address);
             var spawn = views.FirstOrDefault(view => view.Actor.ObjectIndex == actor.ObjectIndex);
-            var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null);
+            var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null, yourCopy);
             var rename = session.Names.Get(id);
             rows.Add(new ActorRow(id, rename ?? actor.Name, actor.Name, kind, spawn, session.Actions.Visible(actor.ObjectIndex),
                 ShownNames.Of(rename, actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex),

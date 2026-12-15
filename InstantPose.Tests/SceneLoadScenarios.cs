@@ -35,7 +35,9 @@ internal static class SceneLoadScenarios
         Scenarios.Run(Parts);
         Scenarios.Run(Exits);
         Scenarios.Run(Refusals);
-        Scenarios.Run(NeverBelow201);
+        Scenarios.Run(NeverBelowGPose);
+        Scenarios.Run(YouAt200);
+        Scenarios.Run(SpawnAt200Kept);
         Scenarios.Run(PureRules);
         Scenarios.Run(FolderRemap);
         Scenarios.Run(LightSetupsRestored);
@@ -892,24 +894,51 @@ internal static class SceneLoadScenarios
         var you = rig.Game.You;
         rig.Game.You = null;
         Assertions.Check(rig.Start(Scene()) != null, "refused: your GPose character not drawn");
-        rig.Game.You = you!.Value with { Id = new ActorId(200, 0x1000) };
-        Assertions.Check(rig.Start(Scene()) is { } not201 && not201.Contains("usual GPose slot", StringComparison.Ordinal), "refused: the character isn't object 201");
-        rig.Game.You = you.Value with { Place = new ActorPlace(new Vector3(float.NaN), Vector3.Zero, 0) };
+        rig.Game.You = you!.Value with { Place = new ActorPlace(new Vector3(float.NaN), Vector3.Zero, 0) };
         Assertions.Check(rig.Start(Scene()) != null, "refused: a spot that isn't finite");
         Assertions.Check(rig.Calls.Count == 0 && !rig.Loader.Running, "refused: no call made by a refusal");
         rig.Game.You = you;
         Assertions.Check(rig.Start(Scene()) == null && rig.Start(Scene()) is { } twice && twice.Contains("already loading", StringComparison.Ordinal), "refused: a second load while one runs");
     }
 
-    static void NeverBelow201()
+    static void NeverBelowGPose()
     {
         var rig = new Rig();
+        rig.Spawner.ObjectBase = 199;
         rig.Spawner.FirstSlot = 0;
         rig.Start(Scene());
         rig.Run();
-        Assertions.Check(rig.Calls.Contains("delete 200") && !rig.Calls.Any(call => call is "place 200" or "collection 200 Duo" or "pose 200" || call.StartsWith("rename 200", StringComparison.Ordinal)) &&
-                         Has(rig.Loader.Report.LeftOut, "outside GPose's actors") && !rig.Loader.Actors.Any(actor => actor.ObjectIndex < 201),
-            "below 201: a spawn landing below 201 is deleted at once and gets nothing" + rig.Log);
+        Assertions.Check(rig.Calls.Contains("delete 199") && !rig.Calls.Any(call => call is "place 199" or "collection 199 Duo" or "pose 199" || call.StartsWith("rename 199", StringComparison.Ordinal)) &&
+                         Has(rig.Loader.Report.LeftOut, "outside GPose's actors") && !rig.Loader.Actors.Any(actor => actor.ObjectIndex < GPoseIndices.Special),
+            "below 200: a spawn landing below the GPose actors is deleted at once and gets nothing" + rig.Log);
+    }
+
+    /// <summary>Your copy at 200, another player's at 201 (a crowded spot): the scene is placed around 200 and its spawns cloned from it.</summary>
+    static void YouAt200()
+    {
+        var rig = new Rig();
+        var you = new ActorId(200, 0x1000);
+        rig.Spawner.YourIndex = 200;
+        rig.Game.You = rig.Game.You!.Value with { Id = you };
+        Assertions.Require(rig.Start(Scene()) == null, "your copy at 200: the load starts" + rig.Log);
+        rig.Run();
+        var spawns = rig.Calls.Where(call => call.StartsWith("spawn ", StringComparison.Ordinal)).ToList();
+        Assertions.Check(rig.Loader.Report is { Stage: SceneLoadStage.Done, Problem: null } && spawns.Count == 2 && spawns.All(call => call.StartsWith("spawn 200 ", StringComparison.Ordinal)),
+            "your copy at 200: both spawns are clones of 200, none of 201" + rig.Log);
+        Assertions.Check(rig.Loader.Actors.First() == you && rig.Calls.Contains("pose 200") && !rig.Calls.Any(call => call.StartsWith("pose 201", StringComparison.Ordinal) || call.StartsWith("rename 201", StringComparison.Ordinal) || call.StartsWith("hidden 201", StringComparison.Ordinal) || call.StartsWith("look 201", StringComparison.Ordinal) || call.StartsWith("spawn 201", StringComparison.Ordinal)),
+            "your copy at 200: it is posed as You, and the other player's copy at 201 gets nothing" + rig.Log);
+    }
+
+    /// <summary>A spawn landing at 200 (a player character of ours there is tracked): kept, placed and posed like any other.</summary>
+    static void SpawnAt200Kept()
+    {
+        var rig = new Rig();
+        rig.Spawner.FirstSlot = 0;
+        Assertions.Require(rig.Start(Scene()) == null, "a spawn at 200: the load starts" + rig.Log);
+        rig.Run();
+        Assertions.Check(rig.Loader.Report is { Stage: SceneLoadStage.Done, Problem: null } && rig.Loader.Actors.Any(actor => actor.ObjectIndex == 200) &&
+                         rig.Calls.Contains("place 200") && !rig.Calls.Contains("delete 200") && !Has(rig.Loader.Report.LeftOut, "outside GPose's actors"),
+            "a spawn at 200: kept and placed, nothing left out" + rig.Log);
     }
 
     static void PureRules()
@@ -1013,12 +1042,14 @@ internal static class SceneLoadScenarios
         public string? GuardProblem { get; set; }
         public string? PlayerName => "Player One";
         public uint FirstSlot = 2;
+        // The object index of slot 0, and your copy's index (at a crowded spot 200, with another player's copy at 201).
+        public int ObjectBase = 200;
+        public int YourIndex = 201;
 
-        public SpawnSource? Source(int objectIndex) => objectIndex switch
+        public SpawnSource? Source(int objectIndex) => objectIndex == YourIndex ? new SpawnSource("Player One") : objectIndex switch
         {
-            201 => new SpawnSource("Player One"),
             240 => new SpawnSource("Brio One"),
-            _ => Slots.ContainsKey((uint)(objectIndex - 200)) ? new SpawnSource("Spawn") : null,
+            _ => Slots.ContainsKey((uint)(objectIndex - ObjectBase)) ? new SpawnSource("Spawn") : null,
         };
 
         public bool NameTaken(string name) => name is "Player One" or "Brio One";
@@ -1029,11 +1060,11 @@ internal static class SceneLoadScenarios
         {
             calls.Add($"spawn {sourceIndex} {name}");
             var slot = FirstSlot;
-            // Slot 1 is object 201, your copy's: never handed out.
-            while (Slots.ContainsKey(slot) || slot == 1)
+            // Slot 1 is object 201, your copy's (or another player's copy beside yours): never handed out, nor your copy's.
+            while (Slots.ContainsKey(slot) || slot == 1 || ObjectBase + slot == YourIndex)
                 slot++;
             Slots[slot] = 0x1000 + (nint)slot * 0x10;
-            return (new SpawnedActor(slot, (ushort)(200 + slot), Slots[slot]), null);
+            return (new SpawnedActor(slot, (ushort)(ObjectBase + slot), Slots[slot]), null);
         }
 
         public bool Exists(SpawnedActor actor) => Slots.TryGetValue(actor.Slot, out var address) && address == actor.Address;
@@ -1170,8 +1201,8 @@ internal static class SceneLoadScenarios
 
         public (ActorId Id, ActorPlace Place, ModelPose? Model)? You { get; set; } = (YouId, new ActorPlace(YouAt, Vector3.Zero, YourYaw), null);
 
-        public bool Tracked(ActorId actor) => actor == YouId || Lingering.Contains(actor.ObjectIndex) ||
-                                              spawner.Slots.TryGetValue((uint)(actor.ObjectIndex - 200), out var address) && address == actor.Address;
+        public bool Tracked(ActorId actor) => actor == YouId || actor == You?.Id || Lingering.Contains(actor.ObjectIndex) ||
+                                              spawner.Slots.TryGetValue((uint)(actor.ObjectIndex - spawner.ObjectBase), out var address) && address == actor.Address;
 
         public bool Redrawing(ActorId actor) => Busy.Contains(actor.ObjectIndex);
 

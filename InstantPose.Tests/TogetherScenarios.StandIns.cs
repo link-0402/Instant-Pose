@@ -354,7 +354,7 @@ internal static partial class TogetherScenarios
         world.NextIndex = 203;
         standIns.Reconcile(members);
         var clone = world.Live.Single(spawn => spawn.ObjectIndex == Other);
-        Assertions.Check(standIns.Map(2, 150) is { } low && low.Contains("202") && standIns.Map(2, 240) != null && standIns.Map(9, 230) != null &&
+        Assertions.Check(standIns.Map(2, 150) is { } low && low.Contains("200 to 439") && standIns.Map(2, 240) != null && standIns.Map(9, 230) != null &&
                          standIns.Map(2, 203) is { } taken && taken.Contains("Cid") && standIns.Map(2, Other) is { } own && own.Contains("own stand-in"),
             "a map is refused to an overworld index, an untracked one, an unknown member, another member's stand-in, the member's own");
         Assertions.Check(standIns.Map(2, 230) == null, "mapped by hand to the tracked actor at 230");
@@ -374,6 +374,9 @@ internal static partial class TogetherScenarios
         standIns.Reconcile(members);
         Assertions.Check(standIns.StatusOf(2)!.State == StandInState.Cloning || standIns.StatusOf(2)!.State == StandInState.Ready, "the mapped actor gone: back to the automatic clone");
         Assertions.Check(!world.Deleted.Any(deleted => deleted.ObjectIndex == 231), "never deleted by the stand-ins");
+        // At a crowded spot 201 may hold another player's copy (yours at 200): it can be mapped. The game side never offers your copy.
+        world.TrackedActors[201] = new StandInActor(201, 0x9200);
+        Assertions.Check(standIns.Map(2, 201) == null, "another player's copy at 201 can be mapped");
     }
 
     static void StandInSceneLoadBusy()
@@ -433,8 +436,8 @@ internal static partial class TogetherScenarios
 
     static void StandInOutsideRangeDropped()
     {
-        // A clone that lands at 200 (made before GPose's own actors): never tracked, so never frozen nor posed.
-        var world = new StandInWorld { InGPose = true, AutoReady = true, NextIndex = 200 };
+        // A clone that lands at 199, below the GPose actors: never tracked, so never frozen nor posed.
+        var world = new StandInWorld { InGPose = true, AutoReady = true, NextIndex = 199 };
         world.Sources[("Bea", 40)] = BeaSource;
         long now = 0;
         var logged = new List<string>();
@@ -442,10 +445,10 @@ internal static partial class TogetherScenarios
         var bea = new[] { Member(2, "Bea") };
         int Strays() => logged.Count(line => line.Contains("outside the tracked GPose actors"));
         standIns.Reconcile(bea);
-        Assertions.Check(world.Clones == 1 && world.Deleted is [{ ObjectIndex: 200 } stray] && world.Live.Count == 0 && world.Released.SequenceEqual([stray]) &&
-                         world.Hidden.Count == 0 && world.Shown.Count == 0 && !standIns.IsStandIn(200) && standIns.Resolve("Bea", 40) == null && Strays() == 1 &&
-                         standIns.StatusOf(2) is { State: StandInState.Failed, Problem: { } problem } && problem.Contains("200"),
-            "a clone at 200: deleted at once, the source never hidden, the status failed and the log says why");
+        Assertions.Check(world.Clones == 1 && world.Deleted is [{ ObjectIndex: 199 } stray] && world.Live.Count == 0 && world.Released.SequenceEqual([stray]) &&
+                         world.Hidden.Count == 0 && world.Shown.Count == 0 && !standIns.IsStandIn(199) && standIns.Resolve("Bea", 40) == null && Strays() == 1 &&
+                         standIns.StatusOf(2) is { State: StandInState.Failed, Problem: { } problem } && problem.Contains("199"),
+            "a clone at 199: deleted at once, the source never hidden, the status failed and the log says why");
         standIns.Reconcile(bea);
         Assertions.Check(world.Clones == 1, "not tried again within the second");
         for (var tick = 0; tick < 3; tick++)
@@ -462,11 +465,11 @@ internal static partial class TogetherScenarios
                          standIns.StatusOf(2) is { State: StandInState.Ready, Problem: null }, "landing at 202: hidden, resolves, the problem cleared");
 
         // The delete of the stray clone throws: the clone stays a stand-in until it goes, and the source is never hidden behind it.
-        var throws = new StandInWorld { InGPose = true, AutoReady = true, NextIndex = 200, DeleteThrows = true };
+        var throws = new StandInWorld { InGPose = true, AutoReady = true, NextIndex = 199, DeleteThrows = true };
         throws.Sources[("Bea", 40)] = BeaSource;
         var failing = new StandIns(throws, () => now);
         failing.Reconcile(bea);
-        Assertions.Check(throws.Live.Count == 1 && throws.Hidden.Count == 0 && failing.IsStandIn(200) && failing.Resolve("Bea", 40) == null,
+        Assertions.Check(throws.Live.Count == 1 && throws.Hidden.Count == 0 && failing.IsStandIn(199) && failing.Resolve("Bea", 40) == null,
             "a stray whose delete throws: kept as a stand-in, the source shown");
         now += StandIns.RetryMilliseconds;
         failing.Reconcile(bea);
@@ -474,8 +477,17 @@ internal static partial class TogetherScenarios
         throws.DeleteThrows = false;
         now += StandIns.RetryMilliseconds;
         failing.Reconcile(bea);
-        Assertions.Check(throws.Live.Count == 0 && throws.Deleted.Count == 1 && throws.Hidden.Count == 0 && !failing.IsStandIn(200),
+        Assertions.Check(throws.Live.Count == 0 && throws.Deleted.Count == 1 && throws.Hidden.Count == 0 && !failing.IsStandIn(199),
             "the delete works again: the stray goes, the source still shown");
+
+        // A clone at 200 (a player character there is tracked; at a crowded spot your copy is elsewhere): kept and resolved like any other.
+        var low = new StandInWorld { InGPose = true, AutoReady = true, NextIndex = 200 };
+        low.Sources[("Bea", 40)] = BeaSource;
+        var kept = new StandIns(low, () => now);
+        kept.Reconcile(bea);
+        kept.Reconcile(bea);
+        Assertions.Check(low.Deleted.Count == 0 && low.Hidden.SetEquals([BeaSource]) && kept.Resolve("Bea", 40) == 200 && kept.IsStandIn(200),
+            "a clone at 200: kept, its source hidden, and it resolves");
     }
 
     static void StandInDeleteThrows()

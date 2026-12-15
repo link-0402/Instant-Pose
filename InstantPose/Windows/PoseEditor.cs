@@ -360,8 +360,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     public PoseSession Session => session;
 
     /// <summary>
-    /// Follows the session once a framework tick: keeps the actor (the first tracked one when it is gone, with the selection
-    /// cleared) and the slot (the body when the chosen one's draw object went), drops selected bones the slot lacks, forgets a
+    /// Follows the session once a framework tick: keeps the actor (your GPose copy, else the first tracked one, when it is gone,
+    /// with the selection cleared) and the slot (the body when the chosen one's draw object went), drops selected bones the slot lacks, forgets a
     /// gesture the session dropped, and watches the primary bone's partial so a gesture can begin on it.
     /// </summary>
     public void Refresh()
@@ -386,7 +386,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         foreach (var candidate in actors)
             if (candidate.ObjectIndex == ActorIndex)
                 actor = candidate;
-        actor ??= actors.Count > 0 ? actors[0] : null;
+        actor ??= session.Tracker.Find(session.YourCopy.Index) ?? (actors.Count > 0 ? actors[0] : null);
         if ((actor?.ObjectIndex ?? -1) != ActorIndex)
         {
             // The old actor is no longer tracked: the session forgot its model transform and dropped its undo steps, so a change

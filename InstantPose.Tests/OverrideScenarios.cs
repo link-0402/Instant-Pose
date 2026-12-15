@@ -126,9 +126,10 @@ internal static class OverrideScenarios
     private static void TableRefusesOutsideRange()
     {
         var table = new LookOverrides();
-        foreach (var index in new[] { 0, 1, 200, 440, -1 })
+        foreach (var index in new[] { 0, 1, 199, 440, -1 })
             Check(table.Register(new LookActor(index, 0x900), Look(), LookFields.ModelId) == null, $"Object {index}: never in the table");
         Check(table.Count == 0, "The table stays empty");
+        Check(table.Register(new LookActor(200, 0x900), Look(), LookFields.ModelId) != null && table.Remove(200), "Object 200 (your copy at a crowded spot): in the table");
         Check(table.Register(new LookActor(439, 0x900), Look(), LookFields.ModelId) != null, "Object 439: in the table");
     }
 
@@ -195,7 +196,7 @@ internal static class OverrideScenarios
 
     private static void ReplayGuard()
     {
-        foreach (var index in new[] { 0, 200, 440 })
+        foreach (var index in new[] { 0, 199, 440 })
         {
             var entry = new LookOverride(new LookActor(index, 0x900), With(Look(), ActorLook.Race, 2) with { ModelId = 5 }, LookFields.Customize | LookFields.Gear | LookFields.ModelId);
             var (model, customize, gear) = Game();

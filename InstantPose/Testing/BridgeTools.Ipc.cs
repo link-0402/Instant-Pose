@@ -184,7 +184,7 @@ internal sealed partial class BridgeTools
             name = name[PoseIpc.Prefix.Length..];
         if (!ipcGates.TryGetValue(name, out var subscriber))
             throw new ArgumentException($"No function gate {PoseIpc.Prefix}{name}.");
-        var index = Int(arguments, "index") ?? GPoseIndices.First;
+        var index = Int(arguments, "index") ?? session.YourCopy.Index;
         var onFramework = Bool(arguments, "on_framework");
         var node = new JsonObject { ["gate"] = PoseIpc.Prefix + name, ["index"] = index, ["thread"] = onFramework ? "framework" : "worker" };
         var before = OnFramework(() => (session.History.UndoCount(index), session.Edits.Snapshot.Count(edit => edit.Key.ObjectIndex == index), session.Transforms.Get(index) != null));
@@ -196,7 +196,7 @@ internal sealed partial class BridgeTools
             while (true)
             {
                 attempts++;
-                reply = onFramework ? OnFramework(() => Invoke(name, subscriber, arguments)) : Invoke(name, subscriber, arguments);
+                reply = onFramework ? OnFramework(() => Invoke(name, subscriber, arguments, index)) : Invoke(name, subscriber, arguments, index);
                 if (attempts >= IpcAttempts || name is not ("GetPoseJson" or "LoadPoseJson") || reply["code"]?.GetValue<int>() != (int)PoseApiCode.NotCopiedYet)
                     break;
                 framework.DelayTicks(2).GetAwaiter().GetResult();
@@ -220,9 +220,8 @@ internal sealed partial class BridgeTools
         return node;
     }
 
-    private static JsonObject Invoke(string name, ICallGateSubscriber subscriber, JsonObject arguments)
+    private static JsonObject Invoke(string name, ICallGateSubscriber subscriber, JsonObject arguments, int index)
     {
-        var index = Int(arguments, "index") ?? GPoseIndices.First;
         switch (name)
         {
             case "ApiVersion":

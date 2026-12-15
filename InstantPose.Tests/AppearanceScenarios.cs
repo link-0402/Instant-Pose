@@ -412,12 +412,13 @@ internal static class AppearanceScenarios
     private static void GuardRefuses()
     {
         var (game, looks, _) = Make();
-        foreach (var index in new[] { 0, 1, 200, 440, -1 })
+        foreach (var index in new[] { 0, 1, 199, 440, -1 })
         {
             game.Add(index, 0x900 + index);
             var (outcome, problem) = looks.Set(index, WithByte(Look(), 6, 9), LookBits.CustomizeByte(6));
             Check(outcome == null && problem != null && problem.Contains("never"), $"Object {index}: refused as not a GPose actor");
         }
+        Check(looks.Set(200, WithByte(Look(), 6, 9), LookBits.CustomizeByte(6)).Problem != null, "An untracked 200 (the usual EventNpc): refused");
         game.Untracked.Add(You);
         Check(looks.Set(You, WithByte(Look(), 6, 9), LookBits.CustomizeByte(6)).Problem != null, "An untracked 201: refused");
         game.Untracked.Clear();
@@ -430,8 +431,8 @@ internal static class AppearanceScenarios
         game.InGPose = false;
         Check(looks.Set(You, WithByte(Look(), 6, 9), LookBits.CustomizeByte(6)).Problem == ActorAppearances.NotGPosing, "Out of GPose: refused");
         Check(game.Calls.Count == 0 && looks.Baseline.Count == 0, "No game call and no baseline for any refusal");
-        Check(ActorAppearances.OutOfRange(201) == null && ActorAppearances.OutOfRange(439) == null && ActorAppearances.OutOfRange(200) != null,
-            "The range is 201 to 439");
+        Check(ActorAppearances.OutOfRange(200) == null && ActorAppearances.OutOfRange(439) == null && ActorAppearances.OutOfRange(199) != null,
+            "The range is 200 to 439");
     }
 
     private static void SetInPlace()
