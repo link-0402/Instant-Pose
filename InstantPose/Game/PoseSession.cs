@@ -66,7 +66,10 @@ internal sealed class PoseSession : IDisposable
             if (McdfFolders.Clear() is { } stale)
                 log.Warning($"The MCDF folder couldn't be emptied at load: {stale}");
             Spawns = new ActorSpawns(Spawner, Collections, Looks, Profiles, Assignments, message => log.Warning(message), Presets.Uses, Collections, McdfFolders, Switches);
-            AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, data, log);
+            // Before the look's game calls: an actor it hid reads and writes its own weapons setting there, and a clone of it takes that setting.
+            Actions = new ActorActions(Tracker, log);
+            Spawner.OwnWeaponHidden = Actions.OwnWeaponHidden;
+            AppearanceGame = new AppearanceGame(Tracker, objects, () => GPose.IsGPosing, pluginInterface, data, Actions, log);
             // Made off; the override table turns them on while it holds an entry.
             AppearanceHooks = new AppearanceHooks(hooks, log);
             Appearances = new ActorAppearances(AppearanceGame, message => log.Warning(message), AppearanceHooks.Apply,
@@ -80,7 +83,6 @@ internal sealed class PoseSession : IDisposable
             Links = new ActorLinks(LinkGame, Looks, Profiles, Spawns, message => log.Warning(message),
                 index => Appearances.Baseline.Find(index) != null || Appearances.Redrawing(index) != null, index => Appearances.Redrawing(index) != null, Switches);
             Mcdf = new McdfQueue(McdfFolders, SpawnSettled, Links.ApplyMcdf, message => log.Warning(message));
-            Actions = new ActorActions(Tracker, log);
             Gaze = new GazeGame(Tracker, Writer, () => GPose.IsGPosing);
             Gazes = new ActorGazes(Gaze);
             StatusSheet = new StatusCatalog(data, log);
@@ -524,6 +526,8 @@ internal sealed class PoseSession : IDisposable
             if (CameraHooks.TakeLostTrack() is { } untracked)
                 Cameras.OrbitGone(untracked.ObjectIndex, untracked.Address);
             Spawns.Step();
+            // Before the redraws' step reads a look: a hidden actor a redraw showed again gets its weapons back to its own setting.
+            Actions.Step();
             // After the tracker: each redraw steps on the actors as this tick has them, before the model transforms see a new draw object.
             Appearances.Step();
             // After the redraws: a spawn whose collection changed is redrawn by Penumbra once no redraw of ours runs on it.
@@ -837,6 +841,10 @@ internal sealed class PoseSession : IDisposable
         var (plugins, memory) = ActorLinks.Split(asked, Links.RouteOf(objectIndex));
         if (plugins != LookFields.None && Links.SetToggles(objectIndex, target, plugins) is { } refused)
             return (null, refused, LookFields.None);
+        // Glamourer took the weapons toggle into its state and onto the actor: on an actor the actor list hid it is that actor's own setting,
+        // put back on show (the weapon-hidden bit is set again next tick, unseen by Glamourer).
+        if ((plugins & LookFields.WeaponHidden) != 0 && Tracker.Find(objectIndex) is { } tracked)
+            Actions.KeepWeaponHidden(objectIndex, tracked.Address, target.WeaponHidden);
         if (memory == LookFields.None && !forceRedraw)
             return (null, null, plugins);
         if (plugins != LookFields.None && Appearances.Read(objectIndex) is { } now)
@@ -1018,7 +1026,9 @@ internal sealed class PoseSession : IDisposable
         // The actors are still tracked: their model transforms go back first, the hidden ones show again and the statuses we added come
         // off, then our spawns and props go (a hot reload leaves none behind; a game shutting down keeps its props, PropSpawns.DeleteAll).
         Models?.RestoreAll();
-        Actions?.ShowAll();
+        // Not while the game shuts down, as the looks' put back: the characters' memory goes with it.
+        if (!framework.IsFrameworkUnloading)
+            Actions?.ShowAll();
         if (Statuses != null)
             RemoveStatuses("the plugin unloads", unloading: true);
         if (Spawns != null)

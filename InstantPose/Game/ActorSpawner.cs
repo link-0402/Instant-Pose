@@ -147,6 +147,13 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
             if (events == null)
                 throw new InvalidOperationException("No event framework.");
             events->EventSceneModule.EventGPoseController.AddCharacterToGPose(character);
+
+            // The copy took the weapon hide flag, which on a source the actor list hid is ours: the clone gets the source's own setting (as
+            // GPose Together's stand-ins get theirs, StandInGame.Clone).
+            step = "weapons";
+            // The bit directly, never HideWeapons: Glamourer hooks that call (ActorActions).
+            if (OwnWeaponHidden?.Invoke(sourceIndex, (nint)source) is { } own)
+                character->DrawData.IsWeaponHidden = own;
             return (actor, null);
         }
         catch (Exception e)
@@ -204,6 +211,9 @@ internal sealed unsafe class ActorSpawner : ISpawnGame, IDisposable
 
     /// <summary>Told the object index of a spawn about to be deleted, before any game call: what plays on it is forgotten (the animations).</summary>
     public Action<int>? BeforeDelete { get; set; }
+
+    /// <summary>The own weapons-hidden setting of a source the actor list hid (<see cref="ActorActions.OwnWeaponHidden"/>), by object index and address, or null.</summary>
+    public Func<int, nint, bool?>? OwnWeaponHidden { get; set; }
 
     /// <summary>Takes the actor out of GPose and deletes it while its slot still holds it; never throws.</summary>
     public void Delete(SpawnedActor actor)

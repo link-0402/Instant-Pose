@@ -28,10 +28,11 @@ namespace InstantPose.Game;
 /// game's data (<c>IDataManager.FileExists</c>). The held values (P7.5, <see cref="LookHolds"/>): the tints and wetness by ClientStructs'
 /// <c>CharacterBase</c> fields on the body and on each weapon's draw object (Brio's <c>Game/Actor/ActorAppearanceService.cs</c> lines 292 to
 /// 323), the shader colours through <c>Human.CustomizeParameterCBuffer</c>'s contents pointer (no upload asked for) by
-/// <c>CustomizeParameter</c>'s fields, each field writing only its own components. Framework thread only.
+/// <c>CustomizeParameter</c>'s fields, each field writing only its own components. An actor the actor list hid (<see cref="ActorActions"/>) has
+/// its weapons hidden by us: its look reads and writes its own weapons setting there instead of the flag. Framework thread only.
 /// </summary>
 internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable objects, Func<bool> gposing, IDalamudPluginInterface pi, IDataManager data,
-    IPluginLog log) : IAppearanceGame, IHeldGame
+    ActorActions actions, IPluginLog log) : IAppearanceGame, IHeldGame
 {
     private readonly RedrawObject redrawObject = new(pi);
 
@@ -48,6 +49,9 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
         if (character == null)
             return null;
         var data = DataLook(character);
+        // Hidden by the actor list, its weapons flag reads our hide: the look takes the actor's own setting.
+        if (actions.OwnWeaponHidden(actor.ObjectIndex, actor.Address) is { } own)
+            data = data with { WeaponHidden = own };
         var drawObject = character->GameObject.DrawObject;
         var human = HumanOf(character);
         var drawn = human == null ? data : data with { Customize = Bytes(human->Customize), Gear = GearOf(human->EquipmentModels) };
@@ -123,7 +127,8 @@ internal sealed unsafe class AppearanceGame(ActorTracker tracker, IObjectTable o
     public void SetWeaponHidden(LookActor actor, bool hidden)
     {
         var character = Writable(actor);
-        if (character != null)
+        // On an actor the actor list hid, its own setting changes (put back on show) and its weapons stay hidden.
+        if (character != null && !actions.KeepWeaponHidden(actor.ObjectIndex, actor.Address, hidden))
             character->DrawData.HideWeapons(hidden);
     }
 

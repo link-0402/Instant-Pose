@@ -144,7 +144,7 @@ internal sealed class ActorRoster : IDisposable
         return null;
     }
 
-    /// <summary>Hides or shows the actor (and the weapons hiding turned off). Why not, or null.</summary>
+    /// <summary>Hides or shows the actor with its weapons and ornament (<see cref="ActorActions.SetVisible"/>). Why not, or null.</summary>
     public string? SetVisible(int objectIndex, bool visible) =>
         Find(objectIndex, ActorAction.Hide, out _) ?? session.Actions.SetVisible(objectIndex, visible);
 

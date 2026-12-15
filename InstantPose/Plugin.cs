@@ -512,7 +512,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         }
         finally
         {
-            standInGame?.ShowAll();
+            // Not while the game shuts down: the characters' memory goes with it.
+            if (!framework.IsFrameworkUnloading)
+                standInGame?.ShowAll();
             together = null;
             togetherDev = null;
             standIns = null;
