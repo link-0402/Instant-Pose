@@ -20,6 +20,25 @@ internal enum GestureMode
     Start,
 }
 
+/// <summary>What happened to an actor's pose through the gestures, for the change feed (GPose Together, gpose-together-map section 3.8).</summary>
+internal enum GestureChange
+{
+    /// <summary>A gesture or a group began on the actor.</summary>
+    Began,
+
+    /// <summary>An update of the open gesture or group member stored new offsets: <see cref="GestureEvent.Gesture"/> holds its target.</summary>
+    Updated,
+
+    /// <summary>The open gesture or group ended, was cancelled or was dropped.</summary>
+    Ended,
+
+    /// <summary>The actor's edits changed in one go, outside any gesture: an undo, a redo, a clear, a stash put back, a reset.</summary>
+    Replaced,
+}
+
+/// <summary>One <see cref="PoseGestures.Changed"/> event: what happened, on which actor, and for an update the gesture it was.</summary>
+internal readonly record struct GestureEvent(GestureChange Change, int ObjectIndex, PoseGesture? Gesture = null);
+
 /// <summary>One gesture on one partial: what it started from and what it last sent.</summary>
 internal sealed class PoseGesture(PartialKey key, GestureMode mode, PartialSkeleton partial, MotionTransform[] start, BoneEdit[] startEdits,
     BoneOffset[] startOffsets, bool watching)
@@ -133,6 +152,12 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     public PoseGesture? Last { get; private set; }
 
     /// <summary>
+    /// Raised, on the framework thread, as each gesture begins, updates and ends, and after each change of an actor's edits made outside a
+    /// gesture (GPose Together's change feed). Handlers must not begin, update or end gestures.
+    /// </summary>
+    public event Action<GestureEvent>? Changed;
+
+    /// <summary>
     /// Begins a gesture on a partial captured in the writer's latest frame (watch it a frame ahead). The partial stays
     /// watched while the gesture lasts, so it is still captured when an update leaves it no offsets. A group that yields is
     /// cancelled first. False when a gesture or a group that doesn't yield is under way, the partial has no fresh capture,
@@ -145,6 +170,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         if (Start(key, mode, store.Snapshot) is not { } gesture)
             return false;
         Active = Last = gesture;
+        Raise(GestureChange.Began, key.ObjectIndex);
         return true;
     }
 
@@ -178,6 +204,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             YieldCommit = yieldCommit,
         };
         Last = members[0];
+        Raise(GestureChange.Began, keys[0].ObjectIndex);
         return true;
     }
 
@@ -243,6 +270,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         gesture.Offsets = offsets;
         gesture.Updates++;
         gesture.UpdatedFrame = capture.Frame;
+        Raise(GestureChange.Updated, gesture.Key.ObjectIndex, gesture);
         return true;
     }
 
@@ -254,17 +282,25 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return false;
         Active = null;
         Finish(gesture);
-        return Push(gesture.Key.ObjectIndex, gesture.StartEdits, gesture.WeightsStart);
+        var pushed = Push(gesture.Key.ObjectIndex, gesture.StartEdits, gesture.WeightsStart);
+        Raise(GestureChange.Ended, gesture.Key.ObjectIndex);
+        return pushed;
     }
 
-    /// <summary>Ends the group as one undo step. True when it changed the actor's edits, its model transform or its expression weights and left one.</summary>
-    public bool EndGroup()
+    /// <summary>
+    /// Ends the group as one undo step. True when it changed the actor's edits, its model transform or its expression weights and left one.
+    /// Without <paramref name="record"/> it leaves no undo step and answers true (another player's pose applied, GPose Together: undo holds only
+    /// your own steps).
+    /// </summary>
+    public bool EndGroup(bool record = true)
     {
         var group = Group;
         if (group == null)
             return false;
         FinishGroup(group);
-        return Push(group.ObjectIndex, group.StartEdits, group.WeightsStart, group);
+        var pushed = !record || Push(group.ObjectIndex, group.StartEdits, group.WeightsStart, group);
+        Raise(GestureChange.Ended, group.ObjectIndex);
+        return pushed;
     }
 
     /// <summary>Ends the gesture and puts the actor's edits back as they were when it began. False when none was active.</summary>
@@ -277,6 +313,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         Finish(gesture);
         Restore(gesture.Key.ObjectIndex, gesture.StartEdits);
         expressions?.Restore(gesture.Key.ObjectIndex, gesture.WeightsStart);
+        Raise(GestureChange.Ended, gesture.Key.ObjectIndex);
         return true;
     }
 
@@ -290,6 +327,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         Restore(group.ObjectIndex, group.StartEdits);
         RestoreModel(group);
         expressions?.Restore(group.ObjectIndex, group.WeightsStart);
+        Raise(GestureChange.Ended, group.ObjectIndex);
         return true;
     }
 
@@ -340,6 +378,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         if (Group != null || !history.Undo(objectIndex, store))
             return false;
         restoredFrame = captures.Frame;
+        Raise(GestureChange.Replaced, objectIndex);
         return true;
     }
 
@@ -356,6 +395,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         if (Group != null || !history.Redo(objectIndex, store))
             return false;
         restoredFrame = captures.Frame;
+        Raise(GestureChange.Replaced, objectIndex);
         return true;
     }
 
@@ -379,6 +419,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         {
             history.Push(objectIndex, before, store.Snapshot, null, replaced ? new WeightStep(weights, expressions?.Get(objectIndex)) : null);
             restoredFrame = captures.Frame;
+            Raise(GestureChange.Replaced, objectIndex);
         }
         return removed;
     }
@@ -400,6 +441,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         store.RestoreActor(objectIndex, edits);
         history.Push(objectIndex, before, store.Snapshot, null, ZeroExpressions(objectIndex) ? new WeightStep(weights, null) : null);
         restoredFrame = captures.Frame;
+        Raise(GestureChange.Replaced, objectIndex);
         return true;
     }
 
@@ -421,6 +463,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
             return false;
         history.Push(objectIndex, before, store.Snapshot, step, zeroed);
         restoredFrame = captures.Frame;
+        Raise(GestureChange.Replaced, objectIndex);
         return true;
     }
 
@@ -445,9 +488,13 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         {
             Active = null;
             Finish(active);
+            Raise(GestureChange.Ended, objectIndex);
         }
         if (Group is { } group && group.ObjectIndex == objectIndex)
+        {
             FinishGroup(group);
+            Raise(GestureChange.Ended, objectIndex);
+        }
         if (Last?.Key.ObjectIndex == objectIndex)
             Last = null;
     }
@@ -458,11 +505,17 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         {
             Active = null;
             Finish(active);
+            Raise(GestureChange.Ended, active.Key.ObjectIndex);
         }
         if (Group is { } group)
+        {
             FinishGroup(group);
+            Raise(GestureChange.Ended, group.ObjectIndex);
+        }
         Last = null;
     }
+
+    private void Raise(GestureChange change, int objectIndex, PoseGesture? gesture = null) => Changed?.Invoke(new GestureEvent(change, objectIndex, gesture));
 
     /// <summary>
     /// A gesture on the partial, its start taken from the latest capture: the final pose, or, when the edits changed since that

@@ -70,6 +70,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private SceneLoadPanel? sceneLoadPanel;
     private BridgeTools? bridgeTools;
     private PoseIpc? ipc;
+    private Together.TogetherSession? together;
     private OtherPlugins? otherPlugins;
     private readonly IKeyState keyState;
     private readonly IAddonLifecycle addonLifecycle;
@@ -242,6 +243,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
     {
         disposed = true;
         stop.Cancel();
+        // GPose Together leaves its lobby before the IPC's game side it applies through goes.
+        StopTogether();
         // Our IPC's Disposed goes out first, while the posing core still runs.
         StopIpc();
         bridgeTools?.Dispose();
@@ -366,6 +369,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             posingWindow.Ipc = ipc;
             if (bridgeTools != null)
                 bridgeTools.Ipc = ipc;
+            StartTogether();
         }
         catch (Exception error)
         {
@@ -389,6 +393,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             posingWindow.FreeKeys = null;
             posingWindow.Cutscene = null;
             posingWindow.Reopen = null;
+            StopTogether();
             StopIpc();
             StopOtherPlugins();
             StopActorRemoved();
@@ -416,6 +421,93 @@ public sealed class Plugin : IAsyncDalamudPlugin
             editor = null;
             session?.Dispose();
             session = null;
+        }
+    }
+
+    /// <summary>
+    /// GPose Together (G1a, gpose-together-map section 4): the session, its change feed on the posing core's gestures and model transforms, and its
+    /// applies through the IPC's game side, ticked after the session. Nothing connects until <c>/ipose together create</c> or <c>join</c>.
+    /// </summary>
+    private void StartTogether()
+    {
+        var ids = new Together.SyncIds(new Together.NoActorResolver());
+        var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, new Together.TogetherGame(session, ipc!), ids);
+        var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message));
+        together = new Together.TogetherSession(lobbyId => Together.WebSocketTransport.LobbyUri(configuration.TogetherRelay, lobbyId) is { } uri
+            ? new Together.WebSocketTransport(uri)
+            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}"), ids, feed, apply);
+        framework.Update += TogetherTick;
+        session.Tracker.ActorRemoved += together.ActorRemoved;
+    }
+
+    private void TogetherTick(IFramework _)
+    {
+        try
+        {
+            together?.Tick();
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "GPose Together's tick failed.");
+        }
+    }
+
+    /// <summary>GPose Together's tick and actor handler let go, then its lobby left.</summary>
+    private void StopTogether()
+    {
+        if (together == null)
+            return;
+        framework.Update -= TogetherTick;
+        if (session != null)
+            session.Tracker.ActorRemoved -= together.ActorRemoved;
+        together.Dispose();
+        together = null;
+    }
+
+    /// <summary>
+    /// <c>/ipose together</c>, a dev entry until the lobby UI (G2): <c>create</c>, <c>join &lt;code&gt;</c>, <c>leave</c>, <c>request</c>,
+    /// <c>give &lt;member&gt;</c>, <c>accept</c> or <c>decline &lt;member&gt;</c>, and with nothing the status. Returns the chat line.
+    /// </summary>
+    private string TogetherCommand(string[] words)
+    {
+        if (together == null)
+            return "GPose Together isn't running: the posing core didn't start.";
+        Together.TogetherIdentity? Identity() => objects.LocalPlayer is { } player
+            ? new Together.TogetherIdentity(typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "0", player.Name.TextValue, player.HomeWorld.RowId)
+            : null;
+        int? Member() => int.TryParse(words.ElementAtOrDefault(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : null;
+        switch (words.ElementAtOrDefault(1)?.ToLowerInvariant())
+        {
+            case "create":
+                if (Identity() is not { } creator)
+                    return "Log in first.";
+                return $"Lobby created: {together.Create(creator)}. Others join with /ipose together join <code>.";
+            case "join":
+                if (Identity() is not { } joiner)
+                    return "Log in first.";
+                return together.Join(string.Join(' ', words.Skip(2)), joiner) ? $"Joining {together.Code}…" : together.Problem!;
+            case "leave":
+                together.Leave();
+                return "Left the lobby.";
+            case "request":
+                together.RequestControl();
+                return "Asked the controller for the role.";
+            case "give" when Member() is { } to:
+                together.GiveControl(to);
+                return $"Gave the controller role to member {to}.";
+            case "accept" or "decline" when Member() is { } asker:
+                together.AnswerControl(asker, words[1].Equals("accept", StringComparison.OrdinalIgnoreCase));
+                return "Answered.";
+            case null or "status":
+                var members = string.Join(", ", together.Members.Select(member =>
+                    $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));
+                return $"{together.State}{(together.Code is { } code ? $" {code}" : "")}. Members: {(members.Length > 0 ? members : "none")}." +
+                       $"{(together.ControlRequests.Count > 0 ? $" Asking for control: {string.Join(", ", together.ControlRequests)}." : "")}" +
+                       $"{(together.Held > 0 ? $" {together.Held} frames held by the rate limit." : "")}" +
+                       $"{(together.Problem is { } problem ? $" Problem: {problem}" : "")}{(together.Apply.Problem is { } applyProblem ? $" {applyProblem}" : "")}" +
+                       $"{(together.Note is { } note ? $" {note}" : "")}";
+            default:
+                return "Use /ipose together create, join <code>, leave, request, give <member>, accept <member>, decline <member> or status.";
         }
     }
 
@@ -583,6 +675,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 break;
             case "fps":
                 chat.Print($"[Instant Pose] {FpsCommand(words.ElementAtOrDefault(1))}");
+                break;
+            // GPose Together's dev entry, in dev builds only until its lobby UI comes (G2).
+            case "together" when pluginInterface.IsDev:
+                chat.Print($"[Instant Pose] {TogetherCommand(words)}");
                 break;
             case "anim":
                 // Drawn only with the main window: open but hidden behind a closed main window, it shows by opening that; opened, it opens that too.

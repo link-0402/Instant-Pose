@@ -192,6 +192,15 @@
     <Compile Include="..\InstantPose\Resize\NativeAddonIdentity.cs" Link="Plugin\Resize\NativeAddonIdentity.cs" />
     <Compile Include="..\InstantPose\Resize\ReShadeSetup.cs" Link="Plugin\Resize\ReShadeSetup.cs" />
     <Compile Include="..\InstantPose\Resize\WindowSizeSettings.cs" Link="Plugin\Resize\WindowSizeSettings.cs" />
+    <!-- GPose Together's offline core (G1a), tested by TogetherScenarios.cs; TogetherGame.cs is the game side and stays out. -->
+    <Compile Include="..\InstantPose\Together\LobbyCode.cs" Link="Plugin\Together\LobbyCode.cs" />
+    <Compile Include="..\InstantPose\Together\RelayFrames.cs" Link="Plugin\Together\RelayFrames.cs" />
+    <Compile Include="..\InstantPose\Together\Transports.cs" Link="Plugin\Together\Transports.cs" />
+    <Compile Include="..\InstantPose\Together\TogetherCodec.cs" Link="Plugin\Together\TogetherCodec.cs" />
+    <Compile Include="..\InstantPose\Together\SyncIds.cs" Link="Plugin\Together\SyncIds.cs" />
+    <Compile Include="..\InstantPose\Together\ChangeFeed.cs" Link="Plugin\Together\ChangeFeed.cs" />
+    <Compile Include="..\InstantPose\Together\RemoteApply.cs" Link="Plugin\Together\RemoteApply.cs" />
+    <Compile Include="..\InstantPose\Together\TogetherSession.cs" Link="Plugin\Together\TogetherSession.cs" />
     <!-- Dalamud's IPluginConfiguration is stood in for by Support\PluginConfiguration.cs. -->
     <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
   </ItemGroup>

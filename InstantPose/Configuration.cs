@@ -207,6 +207,16 @@ public sealed class Configuration : IPluginConfiguration
     /// the builder's defaults isn't listed. (An earlier, unreleased build kept bare indices as <c>StageLayers</c>; that key is no longer read.)
     /// </summary>
     public Dictionary<uint, StageLayerSet> StageLayerSets { get; set; } = [];
+
+    /// <summary>
+    /// GPose Together's relay (gpose-together-map section 3.7): its address, <c>wss://</c> (or <c>https://</c>, read as <c>wss://</c>), without the
+    /// <c>/v1/lobby/</c> path. The default is a placeholder until the relay is deployed; a self-hosted relay goes here. Nothing connects until a
+    /// lobby is created or joined.
+    /// </summary>
+    public string TogetherRelay { get; set; } = DefaultTogetherRelay;
+
+    /// <summary>The placeholder relay address, until the deployed relay's <c>*.workers.dev</c> address replaces it.</summary>
+    public const string DefaultTogetherRelay = "wss://instantpose-together.example.workers.dev";
 }
 
 /// <summary>

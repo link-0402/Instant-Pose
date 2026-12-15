@@ -88,6 +88,12 @@ internal sealed class ActorTransforms
     public ModelPose? Get(int objectIndex) => poses.TryGetValue(objectIndex, out var pose) ? pose : null;
 
     /// <summary>
+    /// Raised with the actor's object index after its override was set, placed, put back or taken away (GPose Together's change feed); not for a
+    /// new original alone or an actor forgotten.
+    /// </summary>
+    public event Action<int>? Changed;
+
+    /// <summary>
     /// Sets the actor's override to <paramref name="value"/>; <paramref name="current"/>, where the game has it now, becomes the
     /// original the first time, unless an original waits to be written back (a reset this frame): that one stays the original. False,
     /// changing nothing, for an invalid value or original.
@@ -99,6 +105,7 @@ internal sealed class ActorTransforms
         if (poses.TryGetValue(objectIndex, out var pose))
         {
             poses[objectIndex] = pose with { Value = value.Normalized() };
+            Changed?.Invoke(objectIndex);
             return true;
         }
         var waiting = restores.FindLastIndex(restore => restore.ObjectIndex == objectIndex);
@@ -108,6 +115,7 @@ internal sealed class ActorTransforms
             return false;
         poses[objectIndex] = new ModelPose(current.Normalized(), value.Normalized());
         restores.RemoveAll(restore => restore.ObjectIndex == objectIndex);
+        Changed?.Invoke(objectIndex);
         return true;
     }
 
@@ -125,6 +133,7 @@ internal sealed class ActorTransforms
         if (!value.IsValid || !original.IsValid)
             return false;
         poses[objectIndex] = new ModelPose(original.Normalized(), value.Normalized());
+        Changed?.Invoke(objectIndex);
         return true;
     }
 
@@ -141,6 +150,7 @@ internal sealed class ActorTransforms
         if (!poses.Remove(objectIndex, out var pose))
             return false;
         restores.Add((objectIndex, pose.Original));
+        Changed?.Invoke(objectIndex);
         return true;
     }
 
@@ -165,6 +175,7 @@ internal sealed class ActorTransforms
                 : Waiting(objectIndex) ?? (GamePlace?.Invoke(objectIndex) is { IsValid: true } game ? game.Normalized() : value.Original);
             poses[objectIndex] = value with { Original = original };
             restores.RemoveAll(restore => restore.ObjectIndex == objectIndex);
+            Changed?.Invoke(objectIndex);
         }
         else
             Reset(objectIndex);

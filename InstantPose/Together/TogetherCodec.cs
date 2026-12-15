@@ -1,0 +1,297 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json;
+using InstantPose.Posing;
+
+namespace InstantPose.Together;
+
+/// <summary>One encrypted payload (gpose-together-map section 3.9), by its kind <c>k</c>.</summary>
+internal abstract record TogetherPayload
+{
+    public abstract string Kind { get; }
+}
+
+/// <summary>
+/// <c>hello</c>: the sender's Instant Pose version, its character (name and home world id, which map players to actors) and the payload protocol.
+/// </summary>
+internal sealed record HelloPayload(string Plugin, string Name, uint World, int Protocol = TogetherCodec.Protocol) : TogetherPayload
+{
+    public override string Kind => "hello";
+}
+
+/// <summary>
+/// <c>pose</c>: bones of the actor <paramref name="Actor"/> in absolute model space, keyed <c>slot/partial/bone</c> (<see cref="TogetherCodec.BoneKey"/>);
+/// <paramref name="Full"/> when they belong to a whole pose, <paramref name="End"/> on the last payload of a gesture's end.
+/// </summary>
+internal sealed record PosePayload(Guid Actor, bool Full, IReadOnlyDictionary<string, MotionTransform> Bones, bool End) : TogetherPayload
+{
+    public override string Kind => "pose";
+}
+
+/// <summary><c>model</c>: where the actor stands, turns and is scaled in the world.</summary>
+internal sealed record ModelPayload(Guid Actor, ActorTransform Value) : TogetherPayload
+{
+    public override string Kind => "model";
+}
+
+/// <summary><c>lock</c>: the sender began (<paramref name="On"/>) or ended a gesture on <paramref name="Object"/> (a sync id, or <c>env</c>).</summary>
+internal sealed record LockPayload(string Object, bool On) : TogetherPayload
+{
+    public override string Kind => "lock";
+}
+
+/// <summary>A payload of a kind this version doesn't apply: reserved for G1b (<c>light</c>, <c>snap</c> and the rest) or unknown.</summary>
+internal sealed record OtherPayload(string OtherKind) : TogetherPayload
+{
+    public override string Kind => OtherKind;
+}
+
+/// <summary>
+/// GPose Together's payloads as UTF-8 JSON, version 1 (gpose-together-map section 3.9): <c>{"v":1,"k":"&lt;kind&gt;",...}</c>. A pose bone is
+/// <c>[px,py,pz, rx,ry,rz,rw, sx,sy,sz]</c> under the key <c>slot/partial/bone</c>, the slot as its number (<see cref="SkeletonSlot"/>). The
+/// reader answers null for anything that isn't a version 1 payload, skips a bone or a field it can't read, and keeps an unknown kind as
+/// <see cref="OtherPayload"/> for the receiver to ignore. No game access: the offline tests compile this file.
+/// </summary>
+internal static class TogetherCodec
+{
+    public const int Version = 1, Protocol = 1;
+
+    /// <summary>
+    /// The largest bone position component (model space, about a metre a unit) and scale component (bones and models) read: anything past them is
+    /// no pose, and is skipped (a bone) or refused (a model). A model's position is the world's, bounded only by being finite.
+    /// </summary>
+    public const float MaxBonePosition = 1000, MaxScale = 100;
+
+    /// <summary>The kinds only the scene controller may send; a receiver drops them from anyone else.</summary>
+    public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "studio", "stage", "void", "snap"];
+
+    /// <summary>The kinds G1b brings (<c>light</c>, <c>prop</c>, the controller's), reserved: received, nothing is done with them yet.</summary>
+    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "env", "studio", "stage", "void", "snap"];
+
+    /// <summary>A pose bone's key: <c>slot/partial/bone</c>.</summary>
+    public static string BoneKey(SkeletonSlot slot, int partial, string bone) => $"{(int)slot}/{partial.ToString(CultureInfo.InvariantCulture)}/{bone}";
+
+    /// <summary>A pose bone's key read back; false for one that isn't <c>slot/partial/bone</c> with a known slot.</summary>
+    public static bool TryBone(string key, out SkeletonSlot slot, out int partial, out string bone)
+    {
+        slot = default;
+        partial = 0;
+        bone = "";
+        var parts = key.Split('/', 3);
+        if (parts.Length != 3 || parts[2].Length == 0 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var number) ||
+            !Enum.IsDefined((SkeletonSlot)number) || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out partial))
+            return false;
+        slot = (SkeletonSlot)number;
+        bone = parts[2];
+        return true;
+    }
+
+    /// <summary>
+    /// A pose payload's bones as a pose file for the load planning (<see cref="Game.IPoseApiGame.PlanLoad"/>): the body's by name, the weapons', prop's
+    /// and ornament's in their slots. A bone in two partials of a slot is the same bone (a partial's root copies the body's); the last read wins.
+    /// </summary>
+    public static PoseFile ToPoseFile(IReadOnlyDictionary<string, MotionTransform> bones)
+    {
+        var slots = new Dictionary<SkeletonSlot, ImmutableDictionary<string, MotionTransform>.Builder>();
+        foreach (var (key, value) in bones)
+        {
+            if (!TryBone(key, out var slot, out _, out var bone))
+                continue;
+            if (!slots.TryGetValue(slot, out var builder))
+                slots[slot] = builder = ImmutableDictionary.CreateBuilder<string, MotionTransform>(StringComparer.Ordinal);
+            builder[bone] = value;
+        }
+        ImmutableDictionary<string, MotionTransform> Slot(SkeletonSlot slot) =>
+            slots.TryGetValue(slot, out var builder) ? builder.ToImmutable() : ImmutableDictionary<string, MotionTransform>.Empty;
+        return new PoseFile("Together", Slot(SkeletonSlot.Body))
+        {
+            TypeName = "GPose Together",
+            MainHand = Slot(SkeletonSlot.MainHand),
+            OffHand = Slot(SkeletonSlot.OffHand),
+            Prop = Slot(SkeletonSlot.Prop),
+            Ornament = Slot(SkeletonSlot.Ornament),
+        };
+    }
+
+    /// <summary>
+    /// The final pose of <paramref name="keys"/>' partials from the writer's latest frame, by <see cref="BoneKey"/>, in model space; null when any
+    /// partial has no fresh capture. A partial's root other than the skeleton's is left out (it copies a body bone, and no load takes it).
+    /// </summary>
+    public static Dictionary<string, MotionTransform>? FromCaptures(PoseCaptures captures, IEnumerable<PartialKey> keys)
+    {
+        var bones = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+        foreach (var key in keys)
+        {
+            if (captures.Latest(key) is not { } capture)
+                return null;
+            for (var b = 0; b < capture.Partial.Bones.Length; b++)
+            {
+                var bone = capture.Partial.Bones[b];
+                if (!(bone.IsPartialRoot && !bone.IsSkeletonRoot))
+                    bones[BoneKey(key.Slot, key.Partial, bone.Name)] = capture.Final[b];
+            }
+        }
+        return bones;
+    }
+
+    // ---- Writing ----
+
+    public static byte[] Encode(TogetherPayload payload)
+    {
+        using var stream = new MemoryStream();
+        using (var json = new Utf8JsonWriter(stream))
+        {
+            json.WriteStartObject();
+            json.WriteNumber("v", Version);
+            json.WriteString("k", payload.Kind);
+            switch (payload)
+            {
+                case HelloPayload hello:
+                    json.WriteString("plugin", hello.Plugin);
+                    json.WriteString("name", hello.Name);
+                    json.WriteNumber("world", hello.World);
+                    json.WriteNumber("protocol", hello.Protocol);
+                    break;
+                case PosePayload pose:
+                    json.WriteString("a", pose.Actor.ToString("D"));
+                    json.WriteBoolean("full", pose.Full);
+                    json.WriteStartObject("b");
+                    foreach (var (key, value) in pose.Bones.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                    {
+                        if (!Finite(value))
+                            continue;
+                        json.WriteStartArray(key);
+                        Numbers(json, value.Position);
+                        Numbers(json, value.Rotation);
+                        Numbers(json, value.Scale);
+                        json.WriteEndArray();
+                    }
+                    json.WriteEndObject();
+                    json.WriteBoolean("end", pose.End);
+                    break;
+                case ModelPayload model:
+                    json.WriteString("a", model.Actor.ToString("D"));
+                    json.WriteStartArray("p");
+                    Numbers(json, model.Value.Position);
+                    json.WriteEndArray();
+                    json.WriteStartArray("r");
+                    Numbers(json, model.Value.Rotation);
+                    json.WriteEndArray();
+                    json.WriteStartArray("s");
+                    Numbers(json, model.Value.Scale);
+                    json.WriteEndArray();
+                    break;
+                case LockPayload lockPayload:
+                    json.WriteString("obj", lockPayload.Object);
+                    json.WriteBoolean("on", lockPayload.On);
+                    break;
+            }
+            json.WriteEndObject();
+        }
+        return stream.ToArray();
+    }
+
+    private static void Numbers(Utf8JsonWriter json, Vector3 value)
+    {
+        json.WriteNumberValue(value.X);
+        json.WriteNumberValue(value.Y);
+        json.WriteNumberValue(value.Z);
+    }
+
+    private static void Numbers(Utf8JsonWriter json, Quaternion value)
+    {
+        json.WriteNumberValue(value.X);
+        json.WriteNumberValue(value.Y);
+        json.WriteNumberValue(value.Z);
+        json.WriteNumberValue(value.W);
+    }
+
+    private static bool Finite(MotionTransform value) =>
+        float.IsFinite(value.Position.X) && float.IsFinite(value.Position.Y) && float.IsFinite(value.Position.Z) &&
+        float.IsFinite(value.Rotation.X) && float.IsFinite(value.Rotation.Y) && float.IsFinite(value.Rotation.Z) && float.IsFinite(value.Rotation.W) &&
+        float.IsFinite(value.Scale.X) && float.IsFinite(value.Scale.Y) && float.IsFinite(value.Scale.Z);
+
+    // ---- Reading ----
+
+    /// <summary>The payload in <paramref name="utf8"/>, or null when it isn't a version 1 payload or a known kind lacks what it needs.</summary>
+    public static TogetherPayload? Decode(ReadOnlySpan<byte> utf8)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(utf8);
+            using var document = JsonDocument.ParseValue(ref reader);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("v", out var v) || v.ValueKind != JsonValueKind.Number ||
+                !v.TryGetInt32(out var version) || version != Version || Text(root, "k") is not { Length: > 0 } kind)
+                return null;
+            return kind switch
+            {
+                "hello" => Text(root, "plugin") is { } plugin && Text(root, "name") is { } name && Number(root, "world") is { } world and >= 0 and <= uint.MaxValue
+                           && Number(root, "protocol") is { } protocol
+                    ? new HelloPayload(plugin, name, (uint)world, (int)protocol)
+                    : null,
+                "pose" => Id(root) is { } actor ? new PosePayload(actor, Flag(root, "full"), Bones(root), Flag(root, "end")) : null,
+                "model" => Id(root) is { } moved && Floats(root, "p", 3) is { } p && Floats(root, "r", 4) is { } r && Floats(root, "s", 3) is { } s &&
+                           Sane(s[0], s[1], s[2], MaxScale) &&
+                           new ActorTransform(new Vector3(p[0], p[1], p[2]), new Quaternion(r[0], r[1], r[2], r[3]), new Vector3(s[0], s[1], s[2])) is { IsValid: true } value
+                    ? new ModelPayload(moved, value.Normalized())
+                    : null,
+                "lock" => Text(root, "obj") is { Length: > 0 } obj && root.TryGetProperty("on", out var on) && on.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? new LockPayload(obj, on.GetBoolean())
+                    : null,
+                _ => new OtherPayload(kind),
+            };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static Dictionary<string, MotionTransform> Bones(JsonElement root)
+    {
+        var bones = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+        if (!root.TryGetProperty("b", out var list) || list.ValueKind != JsonValueKind.Object)
+            return bones;
+        foreach (var bone in list.EnumerateObject())
+        {
+            if (!TryBone(bone.Name, out _, out _, out _) || Floats(bone.Value, 10) is not { } f || !Sane(f[0], f[1], f[2], MaxBonePosition) ||
+                !Sane(f[7], f[8], f[9], MaxScale))
+                continue;
+            var rotation = new Quaternion(f[3], f[4], f[5], f[6]);
+            // A rotation of no length counts as none, as a pose file's does.
+            rotation = rotation.LengthSquared() < 1e-12f ? Quaternion.Identity : Quaternion.Normalize(rotation);
+            bones[bone.Name] = new MotionTransform(new Vector3(f[0], f[1], f[2]), rotation, new Vector3(f[7], f[8], f[9]));
+        }
+        return bones;
+    }
+
+    /// <summary>Every component within <paramref name="most"/> either way.</summary>
+    private static bool Sane(float x, float y, float z, float most) => MathF.Abs(x) <= most && MathF.Abs(y) <= most && MathF.Abs(z) <= most;
+
+    private static Guid? Id(JsonElement root) => Text(root, "a") is { } text && Guid.TryParse(text, out var id) ? id : null;
+
+    private static bool Flag(JsonElement root, string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+
+    private static string? Text(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static long? Number(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) ? number : null;
+
+    private static float[]? Floats(JsonElement root, string name, int count) => root.TryGetProperty(name, out var value) ? Floats(value, count) : null;
+
+    /// <summary>Exactly <paramref name="count"/> finite numbers, or null.</summary>
+    private static float[]? Floats(JsonElement value, int count)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != count)
+            return null;
+        var result = new float[count];
+        var i = 0;
+        foreach (var item in value.EnumerateArray())
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetSingle(out result[i++]) || !float.IsFinite(result[i - 1]))
+                return null;
+        return result;
+    }
+}
