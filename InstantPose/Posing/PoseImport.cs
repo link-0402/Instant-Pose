@@ -36,7 +36,8 @@ internal static class PoseImports
     /// below it still find their parent. Moved bones and proportions are judged against the skeleton's
     /// rest pose, since the file doesn't say which body it was made on. Only the body's own bones count
     /// as moved (see <see cref="Positional"/>): the others sit elsewhere on other skeleton versions and
-    /// with other gear even when nobody moved them.
+    /// with other gear even when nobody moved them. The body's place (n_hara) counts as moved whenever
+    /// the file has it.
     /// </summary>
     public static PoseImport FromModel(SkeletonDescription skeleton, IReadOnlyDictionary<string, MotionTransform> model,
         ReadOnlySpan<MotionTransform> fill)
@@ -72,7 +73,9 @@ internal static class PoseImports
             var value = bone.Parent < 0 ? models[b] : MotionMath.Relative(models[bone.Parent], models[b]);
             local[bone.Name] = value;
             var away = Away(value.Position, bone.Reference.Position);
-            if (away && Positional(bone.Name))
+            // The body's place (n_hara) is where the pose stands the body, near its rest or not: the animation under the pose may have
+            // moved it anywhere, and the share of its 1 m offset would hide 3 cm.
+            if ((away || bone.Name == Body) && Positional(bone.Name))
                 moved.Add(bone.Name);
             if (Measures(bone))
             {

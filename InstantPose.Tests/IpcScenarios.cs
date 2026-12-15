@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using System.Numerics;
+using System.Text;
 using InstantPose.Game;
 using InstantPose.Posing;
 using InstantPose.Tests.Support;
@@ -19,6 +21,7 @@ internal static class IpcScenarios
         Scenarios.Run(BusyRefusesWithoutCancelling);
         Scenarios.Run(LoadArgumentsChecked);
         Scenarios.Run(LoadIsOneUndoStep);
+        Scenarios.Run(LoadTakesTheBodysPlace);
         Scenarios.Run(ResetIsOneUndoStep);
         Scenarios.Run(ModelTransformIsOneUndoStep);
         Scenarios.Run(PoseJsonRead);
@@ -42,6 +45,8 @@ internal static class IpcScenarios
         public int CopiedCalls { get; private set; }
         public string? Json { get; set; } = SampleJson;
         public PoseLoadPlan? Plan { get; set; }
+        /// <summary>Plans each load from its file and options instead of answering <see cref="Plan"/>, when set.</summary>
+        public Func<PoseFile, ImportOptions, PoseLoadPlan>? Planner { get; set; }
         public ImportOptions? Options { get; private set; }
         public PoseFile? File { get; private set; }
         public bool RefuseModel { get; set; }
@@ -70,8 +75,9 @@ internal static class IpcScenarios
                 throw Throw;
             File = pose;
             Options = options;
-            problem = Plan == null ? "no plan" : null;
-            return Plan;
+            var plan = Planner?.Invoke(pose, options) ?? Plan;
+            problem = plan == null ? "no plan" : null;
+            return plan;
         }
 
         public ActorTransform? ModelNow(int objectIndex) => transforms.Get(objectIndex)?.Value ?? Game;
@@ -89,13 +95,16 @@ internal static class IpcScenarios
         public readonly PoseGestures Gestures;
         public readonly FakeGame Game;
         public readonly PoseApi Api;
-        public readonly PartialSkeleton Partial = PoseFixture.Partial();
-        public readonly MotionTransform[] Base = PoseFixture.Model(PoseFixture.Locals(11));
+        public readonly PartialSkeleton Partial;
+        public readonly MotionTransform[] Base;
         public bool Enabled = true;
         public readonly List<Exception> Logged = [];
 
-        public Rig()
+        /// <summary>A rig on <paramref name="partial"/> frozen on <paramref name="basePose"/> (model space), by default the fixture's.</summary>
+        public Rig(PartialSkeleton? partial = null, MotionTransform[]? basePose = null)
         {
+            Partial = partial ?? PoseFixture.Partial();
+            Base = basePose ?? PoseFixture.Model(PoseFixture.Locals(11));
             History = new PoseHistory(Transforms, Weights);
             Gestures = new PoseGestures(Store, History, Captures, Transforms, Weights);
             Game = new FakeGame(Transforms) { Plan = TurnHand(0.4f) };
@@ -249,6 +258,67 @@ internal static class IpcScenarios
             "its undo brings the bone's weight back, its redo takes it again");
         Assertions.Check(face.Api.ResetPose(You).IsOk && face.Weights.Get(You) == null && face.Gestures.Undo(You) && face.Weights.Get(You)!.At(smile, "j_f_dlip_02_l") == 0,
             "the IPC reset takes every weight, its undo brings them back");
+    }
+
+    static readonly ImmutableArray<BoneCategory> Categories = BoneCategories.Load();
+
+    /// <summary>
+    /// A load puts the body (n_hara) where the file has it in model space, and every bone below it with it, also when the file's body sits
+    /// within a few centimetres of its rest place and the frozen animation moved it elsewhere (measured in game 2026-12-15: a standing pose's
+    /// n_hara 5 mm from rest was dropped, so the whole body stayed 70 mm off). Through the real planning (<see cref="ImportChoice.Plan"/> and
+    /// <see cref="ImportChoice.Target"/>, as <c>PoseIpc.PlanLoad</c>), on the fixture with the hips renamed n_hara.
+    /// </summary>
+    static void LoadTakesTheBodysPlace()
+    {
+        const int Body = PoseFixture.Hips;
+        string[] names = [.. PoseFixture.Names.Select((name, b) => b == Body ? "n_hara" : name)];
+        // Unscaled bones, the root at the origin and the body standing 1 m up, as on a real skeleton.
+        var reference = PoseFixture.Locals().Select(local => local with { Scale = Vector3.One }).ToArray();
+        reference[PoseFixture.Root] = MotionTransform.Identity;
+        reference[Body] = new MotionTransform(new Vector3(0, 1, 0), Quaternion.Identity, Vector3.One);
+        // The file: other turns, the body 5 mm from rest and tilted a little (the hips facing with it), every other bone at its rest offset.
+        var turns = PoseFixture.Locals(13);
+        var fileLocals = reference.Select((local, b) => local with { Rotation = turns[b].Rotation }).ToArray();
+        fileLocals[PoseFixture.Root] = MotionTransform.Identity;
+        fileLocals[Body] = new MotionTransform(new Vector3(0, 0.995f, -0.0005f), Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.0575f), Vector3.One);
+        fileLocals[PoseFixture.Spine] = fileLocals[PoseFixture.Spine] with { Rotation = reference[PoseFixture.Spine].Rotation };
+        var fileModel = PoseFixture.Model(fileLocals);
+        var json = Encoding.UTF8.GetString(PoseFiles.Write(new PoseFile("Test",
+            names.Select((name, b) => (name, fileModel[b])).ToImmutableDictionary(bone => bone.name, bone => bone.Item2, StringComparer.Ordinal))));
+
+        // The pose loaded on a frozen frame of other turns whose body stands at basePlace; the writer's next final pose.
+        MotionTransform[] Loaded(Vector3 basePlace)
+        {
+            var frame = PoseFixture.Locals(5);
+            var baseLocals = reference.Select((local, b) => local with { Rotation = frame[b].Rotation }).ToArray();
+            baseLocals[PoseFixture.Root] = MotionTransform.Identity;
+            baseLocals[Body] = baseLocals[Body] with { Position = basePlace };
+            var partial = PoseFixture.Partial(reference, names);
+            var skeleton = new Skeleton();
+            skeleton.Set(partial);
+            skeleton.Link();
+            var rig = new Rig(partial, PoseFixture.Model(baseLocals));
+            rig.Game.Planner = (file, options) =>
+            {
+                var plan = ImportChoice.Plan(ImportSource.Of(file, "IPC"), options, skeleton, [], Categories, _ => null, true);
+                return new PoseLoadPlan([PoseFixture.Key], (key, part, current) => ImportChoice.Target(plan, key.Slot, part, current));
+            };
+            rig.Frame();
+            Assertions.Check(rig.Api.LoadPoseJson(You, json, 7).IsOk && rig.Steps == 1, "the load: Ok, one undo step");
+            rig.Frame();
+            return rig.Captures.Latest(PoseFixture.Key)!.Final;
+        }
+
+        bool Lands(MotionTransform[] final) => Enumerable.Range(0, names.Length)
+            .All(b => PoseFixture.Near(final[b].Position, fileModel[b].Position) && PoseFixture.Near(final[b].Rotation, fileModel[b].Rotation, 1e-5f));
+        var far = Loaded(new Vector3(0, 0.935f, 0.037f));
+        Assertions.Check(PoseFixture.Near(far[Body].Position, fileModel[Body].Position),
+            $"the body lands on the file's place, not the frozen frame's 70 mm away (at {far[Body].Position}, the file's {fileModel[Body].Position})");
+        Assertions.Check(PoseFixture.Near(far[PoseFixture.Hand].Position, fileModel[PoseFixture.Hand].Position) && Lands(far),
+            "every bone below it lands on the file's model-space place and turn");
+        var near = Loaded(new Vector3(0, 1.005f, 0));
+        Assertions.Check(PoseFixture.Near(near[Body].Position, fileModel[Body].Position) && Lands(near),
+            "a frozen frame whose body is only 10 mm from the file's: the file's place all the same");
     }
 
     static void ResetIsOneUndoStep()

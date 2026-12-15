@@ -146,7 +146,8 @@ internal sealed class ImportPlan
 /// Turns a pose file into one target pose per partial (p2-map section 1). The file's model-space bones are made local over the
 /// whole partial (<see cref="PoseImports.FromModel"/>, the bones it lacks filled with the current pose), then chosen bone by bone
 /// and component by component in local space: a bone not chosen keeps its current local transform; a chosen one takes the file's
-/// rotation when Rotation is on and its position when positions are on and the file really moved it (Instant Edit's rule).
+/// rotation when Rotation is on and its position when positions are on and the file really moved it (Instant Edit's rule; the body's
+/// place, n_hara, whenever the file has it).
 /// Composed parents first, a chosen bone under a parent that isn't imported lands at its file-local transform under the current
 /// parent (Ktisis's selective rule). Scale is taken per bone in model space, only for chosen bones with Scale on, so a parent's
 /// scale never spreads to bones left out. A chain with nothing chosen at or above it keeps the current pose bit for bit, so the
