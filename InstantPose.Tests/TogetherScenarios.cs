@@ -15,7 +15,7 @@ namespace InstantPose.Tests;
 /// a gesture streamed and applied on the other side through the load planning with no undo step and nothing sent back, ownership, controller-only
 /// kinds, and an apply waiting while a gesture is open.
 /// </summary>
-internal static class TogetherScenarios
+internal static partial class TogetherScenarios
 {
     public static void Run()
     {
@@ -43,6 +43,7 @@ internal static class TogetherScenarios
         Scenarios.Run(BadPoseDropped);
         Scenarios.Run(SameCharacterTwice);
         Scenarios.Run(ClaimMovesDropQueued);
+        RunLive();
     }
 
     // Worked out with Node's crypto (hkdfSync, aes-256-gcm), not with this code: the code 00 01 .. 0f.
@@ -476,7 +477,14 @@ internal static class TogetherScenarios
         public Counting? Wire;
 
         public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false)
+            : this(relay.Connect, name, seed, plugin, realApply)
         {
+        }
+
+        /// <summary>A player on any relay; <paramref name="clock"/> for the session and the feed instead of <see cref="Now"/> (the live relay's real time).</summary>
+        public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null)
+        {
+            clock ??= () => Now;
             Me = new TogetherIdentity(plugin, name, 40);
             Seed = seed;
             Skeleton.Set(Partial);
@@ -486,11 +494,11 @@ internal static class TogetherScenarios
             Bases = new() { [You] = PoseFixture.Model(PoseFixture.Locals(seed)), [Other] = PoseFixture.Model(PoseFixture.Locals(seed + 100)) };
             Game = new Game(this);
             Ids = new SyncIds(Resolver);
-            Feed = new ChangeFeed(Gestures, Transforms, Captures, Game, Ids, () => Now);
+            Feed = new ChangeFeed(Gestures, Transforms, Captures, Game, Ids, clock);
             if (realApply)
                 PoseGame = new PoseGame(this);
             Apply = new RemoteApply(PoseGame != null ? new PoseApiRemoteTarget(PoseGame, Gestures) : Recorder, Ids, Feed, Logs.Add);
-            Session = new TogetherSession(lobbyId => Wire = new Counting(relay.Connect(lobbyId)), Ids, Feed, Apply, () => Now);
+            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock);
         }
 
         public Guid Character => SyncIds.CharacterId(Me.Name, Me.World);
