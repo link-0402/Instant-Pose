@@ -71,6 +71,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private BridgeTools? bridgeTools;
     private PoseIpc? ipc;
     private Together.TogetherSession? together;
+    private Together.StandIns? standIns;
+    private Together.StandInGame? standInGame;
+    private Together.TogetherDev? togetherDev;
     private OtherPlugins? otherPlugins;
     private readonly IKeyState keyState;
     private readonly IAddonLifecycle addonLifecycle;
@@ -427,13 +430,18 @@ public sealed class Plugin : IAsyncDalamudPlugin
     /// <summary>
     /// GPose Together (G1a and G1b, gpose-together-map section 4): the session, its change feed on the posing core's gestures and model transforms,
     /// its applies through the IPC's game side, and its scene sync on the lights, props, cameras and bone links (waiting while a scene loads or
-    /// your character isn't there) and the World editor's states, ticked after the session. Nothing connects until <c>/ipose together create</c>
-    /// or <c>join</c>.
+    /// your character isn't there) and the World editor's states, ticked after the session. The other members' characters resolve to their
+    /// stand-ins (G3, section 3.11), reconciled before the session's tick and never sent as yours. Nothing connects until <c>/ipose together create</c>
+    /// or <c>join</c> (or a ghost lobby, on a relay in process).
     /// </summary>
     private void StartTogether()
     {
-        var ids = new Together.SyncIds(new Together.NoActorResolver());
-        var game = new Together.TogetherGame(session!, ipc!);
+        standInGame = new Together.StandInGame(session!, this.objects, () => sceneLoad?.Loader.Running == true, log);
+        standIns = new Together.StandIns(standInGame, log: message => log.Information("{Message}", message));
+        if (editor != null)
+            editor.StandIn = standIns.IsStandIn;
+        var ids = new Together.SyncIds(standIns);
+        var game = new Together.TogetherGame(session!, ipc!, standIns.IsStandIn);
         var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, game, ids);
         var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message));
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
@@ -441,18 +449,39 @@ public sealed class Plugin : IAsyncDalamudPlugin
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
             id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null);
         var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message));
-        together = new Together.TogetherSession(lobbyId => Together.WebSocketTransport.LobbyUri(configuration.TogetherRelay, lobbyId) is { } uri
+        var dev = togetherDev = new Together.TogetherDev(standIns, standInGame, this.objects, TogetherIdentity);
+        together = new Together.TogetherSession(lobbyId => dev.Connect(lobbyId) ?? (Together.WebSocketTransport.LobbyUri(configuration.TogetherRelay, lobbyId) is { } uri
             ? new Together.WebSocketTransport(uri)
-            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}"), ids, feed, apply, scene: scene);
+            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}")), ids, feed, apply, scene: scene);
+        dev.Session = together;
+        if (bridgeTools != null)
+            bridgeTools.Together = dev;
         framework.Update += TogetherTick;
         session.Tracker.ActorRemoved += together.ActorRemoved;
     }
 
+    /// <summary>Who you are in a lobby: Instant Pose's version and your character; null before login.</summary>
+    private Together.TogetherIdentity? TogetherIdentity() => objects.LocalPlayer is { } player
+        ? new Together.TogetherIdentity(typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "0", player.Name.TextValue, player.HomeWorld.RowId)
+        : null;
+
     private void TogetherTick(IFramework _)
     {
+        if (together == null)
+            return;
+        // The stand-ins first, so this tick's applies resolve to the ones there now; a failure here doesn't hold the session up.
         try
         {
-            together?.Tick();
+            standIns?.Tick(together);
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "GPose Together's stand-ins failed to update.");
+        }
+        try
+        {
+            together.Tick();
+            togetherDev?.Tick();
         }
         catch (Exception error)
         {
@@ -460,44 +489,88 @@ public sealed class Plugin : IAsyncDalamudPlugin
         }
     }
 
-    /// <summary>GPose Together's tick and actor handler let go, then its lobby left.</summary>
+    /// <summary>
+    /// GPose Together's tick and actor handler let go, then its lobby left, the ghost gone, the stand-ins deleted, and every overworld character
+    /// they hid shown again, that last whatever went wrong before it.
+    /// </summary>
     private void StopTogether()
     {
         if (together == null)
             return;
         framework.Update -= TogetherTick;
-        if (session != null)
-            session.Tracker.ActorRemoved -= together.ActorRemoved;
-        together.Dispose();
-        together = null;
+        if (bridgeTools != null)
+            bridgeTools.Together = null;
+        if (editor != null)
+            editor.StandIn = null;
+        try
+        {
+            if (session != null)
+                session.Tracker.ActorRemoved -= together.ActorRemoved;
+            together.Dispose();
+            togetherDev?.Dispose();
+            standIns?.Clear();
+        }
+        finally
+        {
+            standInGame?.ShowAll();
+            together = null;
+            togetherDev = null;
+            standIns = null;
+            standInGame = null;
+        }
     }
 
     /// <summary>
     /// <c>/ipose together</c>, a dev entry until the lobby UI (G2): <c>create</c>, <c>join &lt;code&gt;</c>, <c>leave</c>, <c>request</c>,
-    /// <c>give &lt;member&gt;</c>, <c>accept</c> or <c>decline &lt;member&gt;</c>, <c>follow on|off</c>, and with nothing the status (the scene's
-    /// synced objects, locks, Follow and changes waiting too). Returns the chat line.
+    /// <c>give &lt;member&gt;</c>, <c>accept</c> or <c>decline &lt;member&gt;</c>, <c>follow on|off</c>, <c>map &lt;member&gt; &lt;index&gt;|auto</c>
+    /// (a member's stand-in by hand), <c>ghost start &lt;index|name&gt;</c>, <c>ghost pose &lt;path|json&gt;</c>, <c>ghost model &lt;x y z yaw&gt;</c>
+    /// and <c>ghost leave</c> (a made-up member in a lobby on a relay in process, <see cref="Together.TogetherDev"/>), and with nothing the status
+    /// (the scene's synced objects, locks, Follow, changes waiting and each member's stand-in too). Returns the chat line.
     /// </summary>
     private string TogetherCommand(string[] words)
     {
-        if (together == null)
+        if (together == null || togetherDev == null)
             return "GPose Together isn't running: the posing core didn't start.";
-        Together.TogetherIdentity? Identity() => objects.LocalPlayer is { } player
-            ? new Together.TogetherIdentity(typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "0", player.Name.TextValue, player.HomeWorld.RowId)
-            : null;
+        var dev = togetherDev;
+        Together.TogetherIdentity? Identity() => TogetherIdentity();
         int? Member() => int.TryParse(words.ElementAtOrDefault(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : null;
         switch (words.ElementAtOrDefault(1)?.ToLowerInvariant())
         {
             case "create":
                 if (Identity() is not { } creator)
                     return "Log in first.";
+                dev.EndGhost();
                 return $"Lobby created: {together.Create(creator)}. Others join with /ipose together join <code>.";
             case "join":
                 if (Identity() is not { } joiner)
                     return "Log in first.";
+                dev.EndGhost();
                 return together.Join(string.Join(' ', words.Skip(2)), joiner) ? $"Joining {together.Code}…" : together.Problem!;
             case "leave":
                 together.Leave();
+                dev.EndGhost();
                 return "Left the lobby.";
+            case "map" when Member() is { } mapped && words.ElementAtOrDefault(3) is { } target:
+                return dev.Map(mapped, target);
+            case "ghost":
+                switch (words.ElementAtOrDefault(2)?.ToLowerInvariant())
+                {
+                    case "start" when words.Length > 3:
+                        var rest = string.Join(' ', words.Skip(3));
+                        return int.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out var claimed)
+                            ? dev.StartGhost(claimed, null)
+                            : dev.StartGhost(null, rest);
+                    case "pose" when words.Length > 3:
+                        return dev.GhostPose(string.Join(' ', words.Skip(3)));
+                    case "model" when words.Length == 7 && words.Skip(3).Select(word =>
+                                          float.TryParse(word, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : (float?)null).ToArray() is
+                                          [{ } x, { } y, { } z, { } yaw]:
+                        return dev.GhostModel(new Vector3(x, y, z), yaw);
+                    case "leave":
+                        return dev.GhostLeave();
+                    default:
+                        return "Use /ipose together ghost start <object index or name>, ghost pose <path or JSON>, ghost model <x> <y> <z> <yaw degrees> or ghost leave.";
+                }
             case "request":
                 together.RequestControl();
                 return "Asked the controller for the role.";
@@ -520,11 +593,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
                     : "";
                 return $"{together.State}{(together.Code is { } code ? $" {code}" : "")}. Members: {(members.Length > 0 ? members : "none")}." +
                        $"{(together.ControlRequests.Count > 0 ? $" Asking for control: {string.Join(", ", together.ControlRequests)}." : "")}" +
-                       $"{(together.Held > 0 ? $" {together.Held} frames held by the rate limit." : "")}{synced}" +
+                       $"{(together.Held > 0 ? $" {together.Held} frames held by the rate limit." : "")}{synced}{dev.StandInLine()}" +
                        $"{(together.Problem is { } problem ? $" Problem: {problem}" : "")}{(together.Apply.Problem is { } applyProblem ? $" {applyProblem}" : "")}" +
                        $"{(together.Note is { } note ? $" {note}" : "")}";
             default:
-                return "Use /ipose together create, join <code>, leave, request, give <member>, accept <member>, decline <member>, follow on|off or status.";
+                return "Use /ipose together create, join <code>, leave, request, give <member>, accept <member>, decline <member>, follow on|off, " +
+                       "map <member> <index>|auto, ghost start|pose|model|leave or status.";
         }
     }
 

@@ -204,6 +204,9 @@
     <Compile Include="..\InstantPose\Together\SceneSync.cs" Link="Plugin\Together\SceneSync.cs" />
     <Compile Include="..\InstantPose\Together\SceneObjects.cs" Link="Plugin\Together\SceneObjects.cs" />
     <Compile Include="..\InstantPose\Together\SceneStates.cs" Link="Plugin\Together\SceneStates.cs" />
+    <!-- G3's stand-ins and ghost member (TogetherScenarios.StandIns.cs); StandInGame.cs and TogetherDev.cs are the game side and stay out. -->
+    <Compile Include="..\InstantPose\Together\StandIns.cs" Link="Plugin\Together\StandIns.cs" />
+    <Compile Include="..\InstantPose\Together\TogetherGhost.cs" Link="Plugin\Together\TogetherGhost.cs" />
     <!-- Dalamud's IPluginConfiguration is stood in for by Support\PluginConfiguration.cs. -->
     <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
   </ItemGroup>

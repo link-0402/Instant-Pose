@@ -6,13 +6,14 @@ namespace InstantPose.Together;
 
 /// <summary>
 /// The game side of GPose Together's change feed (<see cref="ITogetherGame"/>): the actors you own are your GPose character (201) and the actors
-/// Instant Pose spawned, in GPose; a whole pose is read from the writer's copies of every partial the actor has out (watched through the IPC's
+/// Instant Pose spawned, in GPose, but for the stand-ins of other members' characters (<paramref name="standIn"/>: <see cref="StandIns.IsStandIn"/>,
+/// an actor mapped to a member included); a whole pose is read from the writer's copies of every partial the actor has out (watched through the IPC's
 /// game side, so the first ask only watches), the model transform as the IPC reads it. Framework thread only.
 /// </summary>
-internal sealed class TogetherGame(PoseSession session, IPoseApiGame poses) : ITogetherGame
+internal sealed class TogetherGame(PoseSession session, IPoseApiGame poses, Func<int, bool> standIn) : ITogetherGame
 {
     public bool Owned(int objectIndex) =>
-        session.GPose.IsGPosing && session.Tracker.Find(objectIndex) is { } actor &&
+        session.GPose.IsGPosing && !standIn(objectIndex) && session.Tracker.Find(objectIndex) is { } actor &&
         (objectIndex == GPoseIndices.First || session.Spawns.Views.Any(view => view.Actor.ObjectIndex == objectIndex && view.Actor.Address == actor.Address));
 
     public IEnumerable<int> OwnedActors => session.Tracker.Actors.Select(actor => actor.ObjectIndex).Where(Owned).ToArray();

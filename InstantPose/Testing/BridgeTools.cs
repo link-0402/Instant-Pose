@@ -89,6 +89,7 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_refs"] = RefsTool,
             ["instantpose_scene"] = SceneTool,
             ["instantpose_ipc"] = IpcTool,
+            ["instantpose_together"] = TogetherTool,
             // Makes ONNX Runtime sessions, which takes a moment: stays on the bridge's worker thread.
             ["instantpose_imagepose"] = ImagePoseTool,
         };
@@ -478,7 +479,19 @@ internal sealed partial class BridgeTools : IDisposable
               "layout": { "type": "string", "description": "place: the layout's name, as list gives it." },
               "group": { "type": "string", "description": "set_variant: the group's name, as list gives it." },
               "option": { "type": "string", "description": "set_variant: one of the group's options; leave out for the set's own variants." },
-              "enabled": { "type": "boolean", "description": "lights: on or off." } } } }
+              "enabled": { "type": "boolean", "description": "lights: on or off." } } } },
+          { "name": "instantpose_together",
+            "description": "GPose Together's stand-ins (G3), testable on one client through a ghost member. Each other lobby member with a hello (no conflict, not refused) gets a stand-in while you are in GPose: an add_world clone of their overworld character (a player character at 1 to 199 with their name and home world, drawn), tried again a second later while none is found (not in view) or the clone is refused (failed), made again when it goes (GPose's end, a scene's Replace), deleted when the member leaves, the lobby closes or Together stops. While it stands, the overworld character is hidden locally (its draw object's visible flag and shown weapons, asserted again every tick) and shown again whenever the stand-in goes. A stand-in counts as theirs from its spawn on (never sent as yours), resolves for their poses and model transform only once Ready and Settled, and has GPose's motion freeze kept on every tick. Their last applied pose and model transform go again onto a stand-in made again. status (read-only, default): state, code, ghostLobby, you, controller, problem, members [{id, you, name, world, refused, conflict, standIn {state WaitingForGPose, NotInView, Cloning, Ready, Mapped, Conflict or Failed, text, index, problem}}], hiddenSources, ghost {name, world, character, joined}, apply {pending, applied, failed, problem}. map (member, index 202 to 439 of a tracked GPose actor, or target auto): the member's stand-in by hand (frozen too, never deleted; no overworld character is hidden for it); auto goes back to the clone. ghost_start (index 1 to 199 of a player character, or name): leaves any lobby, makes a lobby on a relay in process (never the network) with you in it and a ghost member whose hello claims that character's name and home world. ghost_pose (path to a pose file, or json as text or an object): the ghost sends it as its character's whole pose (in model space, as a member's pose; 100 bones a payload). ghost_model (position [x, y, z] in the world, yaw degrees): the ghost sends its character's model transform. ghost_leave: the ghost leaves (you stay). leave: you leave the lobby, a ghost lobby ending with its ghost. Every action replies as status, with message.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["status", "map", "ghost_start", "ghost_pose", "ghost_model", "ghost_leave", "leave"], "description": "Default status." },
+              "member": { "type": "integer", "description": "map: the member id (status lists them)." },
+              "index": { "type": "integer", "description": "map: the GPose actor's object index. ghost_start: the player character's object index (1 to 199)." },
+              "target": { "type": "string", "description": "map: auto to go back to the automatic clone." },
+              "name": { "type": "string", "description": "ghost_start: the player character's name, when no index is given." },
+              "path": { "type": "string", "description": "ghost_pose: a pose file's full path." },
+              "json": { "type": ["string", "object"], "description": "ghost_pose: a pose file's JSON, as text or an object." },
+              "position": { "type": "array", "items": { "type": "number" }, "description": "ghost_model: world position [x, y, z]." },
+              "yaw": { "type": "number", "description": "ghost_model: degrees about the up axis. Default 0." } } } }
         ]
         """;
 
@@ -540,6 +553,8 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_look:mcdf_read", "instantpose_refs:refs_list", "instantpose_scene:capture", "instantpose_scene:status", "instantpose_scene:library",
         "instantpose_ipc:list", "instantpose_ipc:plugins", "instantpose_expression:get", "instantpose_lightsetup:list", "instantpose_lightsetup:get",
         "instantpose_world:preset_list", "instantpose_world:void_get", "instantpose_world:stage_get", "instantpose_world:stage_layout", "instantpose_imagepose", "instantpose_studio:state", "instantpose_studio:list",
+        // Changes no setting, whatever the action.
+        "instantpose_together",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>

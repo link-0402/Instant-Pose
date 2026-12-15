@@ -1,0 +1,150 @@
+using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using InstantPose.Game;
+
+namespace InstantPose.Together;
+
+/// <summary>
+/// The game side of GPose Together's stand-ins (<see cref="IStandInGame"/>, gpose-together-map section 3.11). The source is found among the
+/// spawner's actors from the world (<see cref="ActorSpawner.WorldActors"/>: drawn and copyable) at indices 1 to 199, a player character whose
+/// name and home world (Dalamud's <see cref="IPlayerCharacter.HomeWorld"/>) match; the clone is <see cref="ActorSpawns.AddWorld"/>'s, known by
+/// its spawn's index and address. The freeze is GPose's own, toggled only while <see cref="GPoseService.MotionFrozen"/> reads it off. A source
+/// is hidden as <see cref="ActorActions.SetVisible"/> hides a GPose actor (its draw object's visible flag and its shown weapons'), but through
+/// the object table, since the tracker never sees an overworld index; it is touched only while the index still holds the character of that name
+/// and world, and shown again only on the draw objects hidden here. A player character's object address is fixed per index, so the name and
+/// world tell another player at the index apart. <see cref="ShowAll"/> shows every source still hidden, whatever the stand-ins' state (stop and
+/// unload). <paramref name="busy"/>: whether a scene load runs. Framework thread only.
+/// </summary>
+internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objects, Func<bool> busy, IPluginLog log) : IStandInGame
+{
+    private static readonly DrawDataContainer.WeaponSlot[] WeaponSlots =
+        [DrawDataContainer.WeaponSlot.MainHand, DrawDataContainer.WeaponSlot.OffHand, DrawDataContainer.WeaponSlot.System];
+
+    // Each source hidden here: the character it must still be, the draw object hidden and the weapons hidden.
+    private readonly Dictionary<StandInActor, (string Name, uint World, nint Drawn, List<nint> Weapons)> hidden = [];
+    // Stand-ins whose freeze toggled but didn't take: not toggled again, so a freeze that won't hold isn't flipped every tick; forgotten once
+    // the actor stops standing in (Release), as its slot is reused.
+    private readonly HashSet<StandInActor> unfreezable = [];
+
+    public bool InGPose => session.GPose.IsGPosing;
+
+    public bool Busy => busy();
+
+    /// <summary>The sources hidden now.</summary>
+    public int HiddenCount => hidden.Count;
+
+    public StandInActor? FindSource(string name, uint world)
+    {
+        foreach (var actor in session.Spawner.WorldActors())
+            if (actor.Kind == WorldKind.Pc && actor.ObjectIndex < GPoseIndices.First - 1 && actor.Name == name && Is(actor.ObjectIndex, actor.Address, name, world))
+                return new StandInActor(actor.ObjectIndex, actor.Address);
+        return null;
+    }
+
+    public (StandInActor? Spawned, string? Problem) Clone(StandInActor source)
+    {
+        var (view, problem) = session.Spawns.AddWorld(source.ObjectIndex, source.Address);
+        return view == null ? (null, problem) : (new StandInActor(view.Actor.ObjectIndex, view.Actor.Address), null);
+    }
+
+    public bool Alive(StandInActor spawn) => View(spawn) != null;
+
+    public bool Ready(StandInActor spawn) => View(spawn) is { Stage: SpawnStage.Ready, Settled: true };
+
+    public void Delete(StandInActor spawn)
+    {
+        if (View(spawn) != null)
+            session.Spawns.Delete(spawn.ObjectIndex);
+    }
+
+    public void KeepFrozen(StandInActor actor)
+    {
+        if (!InGPose || unfreezable.Contains(actor) || session.Tracker.Find(actor.ObjectIndex) is not { } pose || pose.Address != actor.Address)
+            return;
+        var character = session.Tracker.Validate(pose);
+        // A status add clears the marker of a frozen actor for a couple of ticks: a toggle then would free it.
+        if (character == null || GPoseService.MotionFrozen(character) || session.StatusGame.Thawing(new ActorId(actor.ObjectIndex, actor.Address)))
+            return;
+        // Not reached (no controller or target system this tick): tried again next tick.
+        if (!GPoseService.ToggleMotionFreeze(character) || GPoseService.MotionFrozen(character))
+            return;
+        unfreezable.Add(actor);
+        log.Warning($"GPose Together: the stand-in at {actor.ObjectIndex} couldn't be frozen; a pose on it rides its animation.");
+    }
+
+    public void Release(StandInActor actor) => unfreezable.Remove(actor);
+
+    public bool Hide(StandInActor source, string name, uint world)
+    {
+        if (!Is(source.ObjectIndex, source.Address, name, world))
+        {
+            // Unloaded or another character at the index: what was hidden went with it.
+            hidden.Remove(source);
+            return false;
+        }
+        var character = (Character*)source.Address;
+        var drawObject = character->GameObject.DrawObject;
+        if (drawObject == null)
+            return true;
+        // Kept over a redraw of the body: weapons hidden before it may still be the ones drawn.
+        var weapons = hidden.TryGetValue(source, out var was) ? was.Weapons : [];
+        drawObject->IsVisible = false;
+        foreach (var slot in WeaponSlots)
+        {
+            var weapon = character->DrawData.Weapon(slot).DrawData.DrawObject;
+            if (weapon != null && weapon->IsVisible)
+            {
+                weapon->IsVisible = false;
+                if (!weapons.Contains((nint)weapon))
+                    weapons.Add((nint)weapon);
+            }
+        }
+        hidden[source] = (name, world, (nint)drawObject, weapons);
+        return true;
+    }
+
+    public void Show(StandInActor source)
+    {
+        if (!hidden.Remove(source, out var was))
+            return;
+        try
+        {
+            if (!Is(source.ObjectIndex, source.Address, was.Name, was.World))
+                return;
+            var character = (Character*)source.Address;
+            // The body only on the draw object hidden here (a redraw's new one the game shows itself); the weapons hidden here that are still drawn.
+            if (character->GameObject.DrawObject != null && (nint)character->GameObject.DrawObject == was.Drawn)
+                character->GameObject.DrawObject->IsVisible = true;
+            foreach (var slot in WeaponSlots)
+            {
+                var weapon = character->DrawData.Weapon(slot).DrawData.DrawObject;
+                if (weapon != null && was.Weapons.Contains((nint)weapon))
+                    weapon->IsVisible = true;
+            }
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"GPose Together: couldn't show {was.Name} at {source.ObjectIndex} again.");
+        }
+    }
+
+    /// <summary>Every source still hidden shown again and forgotten; never throws.</summary>
+    public void ShowAll()
+    {
+        foreach (var source in hidden.Keys.ToArray())
+            Show(source);
+        unfreezable.Clear();
+    }
+
+    public StandInActor? Tracked(int objectIndex) =>
+        objectIndex is > GPoseIndices.First and <= GPoseIndices.Last && session.Tracker.Find(objectIndex) is { } actor ? new StandInActor(objectIndex, actor.Address) : null;
+
+    private SpawnView? View(StandInActor spawn) =>
+        session.Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == spawn.ObjectIndex && view.Actor.Address == spawn.Address);
+
+    // Whether the object at the index is still the player character of that name and home world, at that address.
+    private bool Is(int objectIndex, nint address, string name, uint world) =>
+        objectIndex is > 0 and < GPoseIndices.First - 1 && objects[objectIndex] is IPlayerCharacter pc && pc.Address == address &&
+        pc.Name.TextValue == name && pc.HomeWorld.RowId == world;
+}

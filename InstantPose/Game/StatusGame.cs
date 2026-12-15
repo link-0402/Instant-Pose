@@ -110,6 +110,9 @@ internal sealed unsafe class StatusGame(ActorTracker tracker, StatusCatalog cata
         thawed.Clear();
     }
 
+    /// <summary>Whether a status add cleared the actor's freeze marker and <see cref="Tick"/> hasn't set it again yet: the actor is frozen though the marker reads it free.</summary>
+    public bool Thawing(ActorId actor) => thawed.Exists(thaw => thaw.Actor == actor);
+
     /// <summary>How many ticks a frozen actor's marker stays cleared after a status add: one sufficed in game, two leave a margin.</summary>
     public const int ThawTicks = 2;
 

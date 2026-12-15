@@ -1,0 +1,594 @@
+using System.Collections.Immutable;
+using System.Numerics;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+using InstantPose.Together;
+
+namespace InstantPose.Tests;
+
+/// <summary>
+/// GPose Together's stand-ins (G3, gpose-together-map section 3.11) on a fake game: no clone before GPose, a retry a second after a source not in
+/// view, nothing resolved before Ready and Settled, the freeze every tick, the source hidden while a clone stands and shown on every way it goes,
+/// conflicted and refused members left out, the manual map, and over the loopback relay: a member's pose and model reaching the stand-in, kept and
+/// applied again on a clone made again at the same index, never sent back; and the ghost member's payloads reaching it.
+/// </summary>
+internal static partial class TogetherScenarios
+{
+    static void RunStandIns()
+    {
+        Scenarios.Run(StandInWaitsForGPose);
+        Scenarios.Run(StandInSourceRetry);
+        Scenarios.Run(StandInReadyAndFrozen);
+        Scenarios.Run(StandInSourceShown);
+        Scenarios.Run(StandInConflictRefused);
+        Scenarios.Run(StandInManualMap);
+        Scenarios.Run(StandInSceneLoadBusy);
+        Scenarios.Run(StandInDeleteThrows);
+        Scenarios.Run(StandInReleased);
+        Scenarios.Run(StandInFreezeAll);
+        Scenarios.Run(StandInMadeAgainReapplies);
+        Scenarios.Run(StandInEndToEnd);
+        Scenarios.Run(StandInGhost);
+    }
+
+    /// <summary>
+    /// The game behind the stand-ins: sources in view by name and world, clones at <see cref="NextIndex"/> (202 unless set), Ready once in
+    /// <see cref="Settled"/> or with <see cref="AutoReady"/>, the hides and shows, the freezes, and the tracked actors a map may take.
+    /// </summary>
+    sealed class StandInWorld : IStandInGame
+    {
+        public bool InGPose { get; set; }
+        public bool Busy { get; set; }
+        public bool AutoReady;
+        /// <summary>A delete that throws (the spawn stays).</summary>
+        public bool DeleteThrows;
+        public readonly List<StandInActor> Released = [];
+        public int NextIndex = Other;
+        public string? CloneProblem;
+        public readonly Dictionary<(string Name, uint World), StandInActor> Sources = [];
+        public readonly HashSet<StandInActor> Live = [];
+        public readonly HashSet<StandInActor> Settled = [];
+        public readonly HashSet<StandInActor> Hidden = [];
+        public readonly List<StandInActor> Deleted = [];
+        public readonly List<StandInActor> Frozen = [];
+        public readonly List<StandInActor> Shown = [];
+        public readonly Dictionary<int, StandInActor> TrackedActors = [];
+        /// <summary>Sources no longer at their index (unloaded): a hide there finds nothing.</summary>
+        public readonly HashSet<StandInActor> Gone = [];
+        public int Finds, Clones, DeleteCalls;
+        private nint nextAddress = 0x10000;
+
+        public StandInActor? FindSource(string name, uint world)
+        {
+            Finds++;
+            return Sources.TryGetValue((name, world), out var source) && !Hidden.Contains(source) ? source : null;
+        }
+
+        public (StandInActor? Spawned, string? Problem) Clone(StandInActor source)
+        {
+            if (CloneProblem != null)
+                return (null, CloneProblem);
+            Clones++;
+            var spawn = new StandInActor(NextIndex, nextAddress += 0x100);
+            Live.Add(spawn);
+            return (spawn, null);
+        }
+
+        public bool Alive(StandInActor spawn) => Live.Contains(spawn);
+
+        public bool Ready(StandInActor spawn) => Live.Contains(spawn) && (AutoReady || Settled.Contains(spawn));
+
+        public void Delete(StandInActor spawn)
+        {
+            DeleteCalls++;
+            if (DeleteThrows)
+                throw new InvalidOperationException("delete failed");
+            if (Live.Remove(spawn))
+                Deleted.Add(spawn);
+        }
+
+        public void KeepFrozen(StandInActor actor) => Frozen.Add(actor);
+
+        public void Release(StandInActor actor) => Released.Add(actor);
+
+        public bool Hide(StandInActor source, string name, uint world)
+        {
+            if (Gone.Contains(source))
+            {
+                Hidden.Remove(source);
+                return false;
+            }
+            Hidden.Add(source);
+            return true;
+        }
+
+        public void Show(StandInActor source)
+        {
+            if (Hidden.Remove(source))
+                Shown.Add(source);
+        }
+
+        public StandInActor? Tracked(int objectIndex) =>
+            TrackedActors.TryGetValue(objectIndex, out var actor) ? actor : Live.Where(spawn => spawn.ObjectIndex == objectIndex).Select(spawn => (StandInActor?)spawn).FirstOrDefault();
+
+        /// <summary>GPose ends: the game's (or the spawns') delete takes every clone, with no call from the stand-ins.</summary>
+        public void EndGPose()
+        {
+            InGPose = false;
+            Live.Clear();
+        }
+    }
+
+    static readonly StandInActor BeaSource = new(12, 0x500);
+
+    static TogetherMember Member(int id, string name, bool conflict = false, bool refused = false) =>
+        new(id, id) { Hello = refused ? null : new HelloPayload("0.1.0.0", name, 40), Conflict = conflict, Refused = refused };
+
+    static void StandInWaitsForGPose()
+    {
+        var world = new StandInWorld();
+        world.Sources[("Bea", 40)] = BeaSource;
+        var standIns = new StandIns(world, () => 0);
+        var members = new[] { Member(2, "Bea") };
+        standIns.Reconcile(members);
+        standIns.Reconcile(members);
+        Assertions.Check(world.Clones == 0 && world.Finds == 0 && standIns.StatusOf(2) is { State: StandInState.WaitingForGPose, Text: "waiting for GPose" } && standIns.Resolve("Bea", 40) == null,
+            "a hello before GPose: no clone, no search, the status waits for GPose");
+        world.InGPose = true;
+        standIns.Reconcile(members);
+        Assertions.Check(world.Clones == 1 && world.Hidden.SetEquals([BeaSource]) && standIns.IsStandIn(Other) && standIns.StatusOf(2) is { State: StandInState.Cloning, ObjectIndex: Other },
+            "GPose entered: the source is cloned at once, hidden, and the clone counts as a stand-in from then on");
+    }
+
+    static void StandInSourceRetry()
+    {
+        var world = new StandInWorld { InGPose = true };
+        long now = 5000;
+        var standIns = new StandIns(world, () => now);
+        var members = new[] { Member(2, "Bea") };
+        standIns.Reconcile(members);
+        Assertions.Check(world.Finds == 1 && world.Clones == 0 && standIns.StatusOf(2) is { State: StandInState.NotInView, Text: "not in view" },
+            "no source in view: the status says so");
+        world.Sources[("Bea", 40)] = BeaSource;
+        now += 500;
+        standIns.Reconcile(members);
+        now += 499;
+        standIns.Reconcile(members);
+        Assertions.Check(world.Finds == 1 && world.Clones == 0, "no new search within a second of the last");
+        now += 1;
+        standIns.Reconcile(members);
+        Assertions.Check(world.Finds == 2 && world.Clones == 1 && standIns.StatusOf(2)!.State == StandInState.Cloning, "a second later: searched again, found, cloned");
+        var world2 = new StandInWorld { InGPose = true, CloneProblem = "No free actor names left." };
+        world2.Sources[("Bea", 40)] = BeaSource;
+        var refused = new StandIns(world2, () => now);
+        refused.Reconcile(members);
+        refused.Reconcile(members);
+        Assertions.Check(world2.Finds == 1 && refused.StatusOf(2) is { State: StandInState.Failed, Problem: "No free actor names left." } status && status.Text.Contains("No free actor names") &&
+                         world2.Hidden.Count == 0, "a refused clone: said, nothing hidden, not tried again within the second");
+        world2.CloneProblem = null;
+        now += StandIns.RetryMilliseconds;
+        refused.Reconcile(members);
+        Assertions.Check(world2.Clones == 1 && refused.StatusOf(2)!.State == StandInState.Cloning, "and tried again a second later");
+    }
+
+    static void StandInReadyAndFrozen()
+    {
+        var world = new StandInWorld { InGPose = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        var standIns = new StandIns(world, () => 0);
+        var members = new[] { Member(2, "Bea") };
+        standIns.Reconcile(members);
+        standIns.Reconcile(members);
+        var spawn = world.Live.Single();
+        Assertions.Check(standIns.Resolve("Bea", 40) == null && world.Frozen.Count == 0 && standIns.IsStandIn(Other), "drawing, not settled: nothing resolves, nothing frozen yet");
+        world.Settled.Add(spawn);
+        standIns.Reconcile(members);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.Resolve("Bea", 41) == null && standIns.Resolve("Ada", 40) == null &&
+                         standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" } && world.Frozen.SequenceEqual([spawn]),
+            "Ready and Settled: the character resolves to the stand-in, which is frozen");
+        standIns.Reconcile(members);
+        standIns.Reconcile(members);
+        Assertions.Check(world.Frozen.Count == 3 && world.Frozen.All(frozen => frozen == spawn) && world.Hidden.Contains(BeaSource),
+            "the freeze is asserted every tick, the source hidden again every tick");
+    }
+
+    static void StandInSourceShown()
+    {
+        long now = 0;
+        StandIns Made(StandInWorld world, TogetherMember[] members)
+        {
+            world.InGPose = true;
+            world.AutoReady = true;
+            world.Sources[("Bea", 40)] = BeaSource;
+            var made = new StandIns(world, () => now);
+            made.Reconcile(members);
+            return made;
+        }
+        var bea = new[] { Member(2, "Bea") };
+
+        var left = new StandInWorld();
+        var standIns = Made(left, bea);
+        Assertions.Check(left.Hidden.Contains(BeaSource), "the source is hidden while the stand-in stands");
+        standIns.Reconcile([]);
+        Assertions.Check(left.Deleted.Count == 1 && left.Hidden.Count == 0 && left.Shown.SequenceEqual([BeaSource]) && !standIns.IsStandIn(Other) &&
+                         standIns.Resolve("Bea", 40) == null && standIns.Statuses.Count == 0, "the member leaves: the stand-in is deleted, the source shown");
+
+        var stopped = new StandInWorld();
+        standIns = Made(stopped, bea);
+        standIns.Clear();
+        Assertions.Check(stopped.Deleted.Count == 1 && stopped.Hidden.Count == 0 && !standIns.IsStandIn(Other), "Together stops: deleted and shown");
+
+        var ended = new StandInWorld();
+        standIns = Made(ended, bea);
+        ended.EndGPose();
+        standIns.Reconcile(bea);
+        Assertions.Check(ended.Deleted.Count == 0 && ended.Hidden.Count == 0 && ended.Shown.Count == 1 && standIns.StatusOf(2)!.State == StandInState.WaitingForGPose &&
+                         !standIns.IsStandIn(Other), "GPose ends, the clone taken with it: the source is shown though the stand-in is gone, nothing deleted twice");
+
+        var late = new StandInWorld();
+        standIns = Made(late, bea);
+        late.InGPose = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(late.Deleted.Count == 1 && late.Hidden.Count == 0, "GPose ends with the clone still there this tick: deleted and shown");
+
+        var replaced = new StandInWorld();
+        standIns = Made(replaced, bea);
+        var first = replaced.Live.Single();
+        replaced.Live.Clear();
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(replaced.Shown.SequenceEqual([BeaSource]) && replaced.Clones == 1 && replaced.Hidden.Count == 0 && !standIns.IsStandIn(Other) &&
+                         replaced.Released.SequenceEqual([first]), "a scene's Replace deletes the clone: the source is shown, the clone released, and not made again in that tick");
+        standIns.Reconcile(bea);
+        Assertions.Check(replaced.Clones == 2 && replaced.Hidden.SetEquals([BeaSource]) && standIns.IsStandIn(Other),
+            "the next tick: the source found again (it was shown), cloned again and hidden again");
+
+        var reloaded = new StandInWorld();
+        standIns = Made(reloaded, bea);
+        var findsBefore = reloaded.Finds;
+        // Bea walks out of range and back: her character loads again at another index.
+        var elsewhere = new StandInActor(40, 0x540);
+        reloaded.Gone.Add(BeaSource);
+        reloaded.Sources[("Bea", 40)] = elsewhere;
+        standIns.Reconcile(bea);
+        Assertions.Check(reloaded.Hidden.Count == 0 && reloaded.Finds == findsBefore && reloaded.Live.Count == 1 && reloaded.Clones == 1 && standIns.Resolve("Bea", 40) == Other,
+            "the source unloads: forgotten, nothing left to show; the stand-in stays and resolves; not looked for again within the second");
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(reloaded.Hidden.SetEquals([elsewhere]) && reloaded.Clones == 1, "a second later: found at its new index and hidden there, no new clone");
+        standIns.Reconcile([]);
+        Assertions.Check(reloaded.Hidden.Count == 0 && reloaded.Shown.SequenceEqual([elsewhere]), "and that one is shown when the stand-in goes");
+    }
+
+    static void StandInConflictRefused()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        world.Sources[("Cid", 40)] = new StandInActor(13, 0x600);
+        var standIns = new StandIns(world, () => 0);
+        standIns.Reconcile([Member(2, "Bea", conflict: true), Member(3, "Cid", refused: true)]);
+        Assertions.Check(world.Clones == 0 && world.Finds == 0 && standIns.StatusOf(2)!.State == StandInState.Conflict && standIns.StatusOf(3) == null &&
+                         standIns.Resolve("Bea", 40) == null, "a conflicted or refused member gets no stand-in");
+        standIns.Reconcile([Member(2, "Bea")]);
+        standIns.Reconcile([Member(2, "Bea")]);
+        Assertions.Check(world.Clones == 1 && standIns.Resolve("Bea", 40) == Other, "the conflict over: the stand-in comes (resolving once Ready, a tick later)");
+        standIns.Reconcile([Member(2, "Bea", conflict: true)]);
+        Assertions.Check(world.Deleted.Count == 1 && world.Hidden.Count == 0 && standIns.Resolve("Bea", 40) == null, "a conflict after it came: deleted, the source shown");
+    }
+
+    static void StandInManualMap()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        world.Sources[("Cid", 40)] = new StandInActor(13, 0x600);
+        var mine = new StandInActor(230, 0x9000);
+        world.TrackedActors[230] = mine;
+        world.TrackedActors[231] = new StandInActor(231, 0x9100);
+        var standIns = new StandIns(world, () => 0);
+        var members = new[] { Member(2, "Bea"), Member(3, "Cid") };
+        world.NextIndex = Other;
+        standIns.Reconcile([members[0]]);
+        world.NextIndex = 203;
+        standIns.Reconcile(members);
+        var clone = world.Live.Single(spawn => spawn.ObjectIndex == Other);
+        Assertions.Check(standIns.Map(2, 150) is { } low && low.Contains("202") && standIns.Map(2, 240) != null && standIns.Map(9, 230) != null &&
+                         standIns.Map(2, 203) is { } taken && taken.Contains("Cid") && standIns.Map(2, Other) is { } own && own.Contains("own stand-in"),
+            "a map is refused to an overworld index, an untracked one, an unknown member, another member's stand-in, the member's own");
+        Assertions.Check(standIns.Map(2, 230) == null, "mapped by hand to the tracked actor at 230");
+        standIns.Reconcile(members);
+        Assertions.Check(world.Deleted.SequenceEqual([clone]) && !world.Hidden.Contains(BeaSource) && standIns.Resolve("Bea", 40) == 230 &&
+                         standIns.IsStandIn(230) && !standIns.IsStandIn(Other) && world.Frozen.Contains(mine) && standIns.StatusOf(2) is { State: StandInState.Mapped, Text: "mapped (230)" },
+            "the clone goes and its source shows; the character resolves to the mapped actor, which counts as a stand-in (never sent as yours) and is frozen");
+        world.NextIndex = 204;
+        Assertions.Check(standIns.Auto(2) == null, "back to auto");
+        standIns.Reconcile(members);
+        standIns.Reconcile(members);
+        Assertions.Check(!world.Deleted.Contains(mine) && !standIns.IsStandIn(230) && world.Clones == 3 && standIns.Resolve("Bea", 40) is { } back && back != 230,
+            "the mapped actor stays (yours) and is no stand-in any more; a new clone stands in");
+        standIns.Map(2, 231);
+        standIns.Reconcile(members);
+        world.TrackedActors.Remove(231);
+        standIns.Reconcile(members);
+        Assertions.Check(standIns.StatusOf(2)!.State == StandInState.Cloning || standIns.StatusOf(2)!.State == StandInState.Ready, "the mapped actor gone: back to the automatic clone");
+        Assertions.Check(!world.Deleted.Any(deleted => deleted.ObjectIndex == 231), "never deleted by the stand-ins");
+    }
+
+    static void StandInSceneLoadBusy()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true, Busy = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        long now = 0;
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 0 && world.Hidden.Count == 0 && !standIns.IsStandIn(Other), "a scene load runs: no clone is made");
+        world.Busy = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1 && world.Hidden.SetEquals([BeaSource]), "the load done: the clone comes at the next tick");
+        // A Replace deletes the clone with the load running, then waits for the slot to leave: nothing is cloned into it meanwhile.
+        world.Busy = true;
+        world.Live.Clear();
+        for (var tick = 0; tick < 5; tick++)
+        {
+            now += StandIns.RetryMilliseconds;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(world.Clones == 1 && world.Hidden.Count == 0 && standIns.Resolve("Bea", 40) == null, "the Replace's delete: the source shown, no clone while the load runs");
+        world.Busy = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 2 && standIns.IsStandIn(Other), "the load done: made again");
+    }
+
+    static void StandInDeleteThrows()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        var cidSource = new StandInActor(13, 0x600);
+        world.Sources[("Cid", 40)] = cidSource;
+        long now = 0;
+        var logged = new List<string>();
+        var standIns = new StandIns(world, () => now, logged.Add);
+        var bea = Member(2, "Bea");
+        var cid = Member(3, "Cid");
+        var beaConflict = Member(2, "Bea", conflict: true);
+        world.NextIndex = Other;
+        standIns.Reconcile([bea]);
+        world.NextIndex = 203;
+        standIns.Reconcile([bea, cid]);
+        var clone = world.Live.Single(spawn => spawn.ObjectIndex == Other);
+        var cidClone = world.Live.Single(spawn => spawn.ObjectIndex == 203);
+        int CidFreezes() => world.Frozen.Count(frozen => frozen == cidClone);
+        int Failures() => logged.Count(line => line.Contains("failed to update"));
+        world.DeleteThrows = true;
+        var freezes = CidFreezes();
+        standIns.Reconcile([beaConflict, cid]);
+        Assertions.Check(standIns.IsStandIn(Other) && world.Hidden.SetEquals([cidSource]) && world.Shown.SequenceEqual([BeaSource]) && !world.Released.Contains(clone),
+            "a delete that throws: the clone stays a stand-in (never sent as yours), its source is shown all the same");
+        Assertions.Check(standIns.StatusOf(2) is { Error: "delete failed" } status && status.Text.EndsWith("(failed: delete failed)") && Failures() == 1,
+            "the failure is logged and in the member's status");
+        Assertions.Check(CidFreezes() == freezes + 1 && standIns.Resolve("Cid", 40) == 203, "the other member's stand-in still gets its update that tick");
+        var deletes = world.DeleteCalls;
+        for (var tick = 0; tick < 5; tick++)
+        {
+            now += 100;
+            standIns.Reconcile([beaConflict, cid]);
+        }
+        Assertions.Check(world.DeleteCalls == deletes && CidFreezes() == freezes + 6 && Failures() == 1, "within the second: no new try, no new log, the other member updated every tick");
+        now += 500;
+        standIns.Reconcile([beaConflict, cid]);
+        Assertions.Check(world.DeleteCalls == deletes + 1 && Failures() == 1 && standIns.StatusOf(2)!.Error != null, "a second later: tried again, still failing, not logged again");
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile([bea, cid]);
+        standIns.Reconcile([bea, cid]);
+        Assertions.Check(world.Clones == 2 && world.Live.SetEquals([clone, cidClone]) && standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2)!.Error == null &&
+                         world.Hidden.SetEquals([BeaSource, cidSource]), "wanted again: the clone still there serves (hidden source again), no second one is made, the error cleared");
+        freezes = CidFreezes();
+        standIns.Reconcile([cid]);
+        Assertions.Check(standIns.StatusOf(2)!.Error != null && standIns.IsStandIn(Other) && world.Hidden.SetEquals([cidSource]) && CidFreezes() == freezes + 1 && Failures() == 2,
+            "Bea leaves with the delete failing: she stays listed with the error, her source shown, Cid updated; logged again as it had succeeded since");
+        world.DeleteThrows = false;
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile([cid]);
+        Assertions.Check(standIns.StatusOf(2) == null && world.Deleted.Contains(clone) && world.Released.Contains(clone) && !standIns.IsStandIn(Other) && Failures() == 2,
+            "the delete works again a second later: her stand-in goes");
+        world.DeleteThrows = true;
+        var threw = false;
+        try
+        {
+            standIns.Clear();
+        }
+        catch (InvalidOperationException)
+        {
+            threw = true;
+        }
+        Assertions.Check(threw && world.Hidden.Count == 0 && world.Live.SetEquals([cidClone]), "Together stops with a delete that throws: the source is shown, the throw reaches the caller");
+    }
+
+    static void StandInReleased()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        var mine = new StandInActor(230, 0x9000);
+        world.TrackedActors[230] = mine;
+        long now = 0;
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        var clone = world.Live.Single();
+        standIns.Map(2, 230);
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Released.SequenceEqual([clone]), "the clone deleted for a map: released (its slot's freeze record goes)");
+        standIns.Auto(2);
+        Assertions.Check(world.Released.SequenceEqual([clone, mine]), "the map ended: the mapped actor released");
+        standIns.Reconcile(bea);
+        var again = world.Live.Single();
+        world.Live.Clear();
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Released.SequenceEqual([clone, mine, again]), "a clone gone by itself: released");
+        standIns.Map(2, 230);
+        standIns.Reconcile([]);
+        Assertions.Check(world.Released.SequenceEqual([clone, mine, again, mine]), "the member leaves while mapped: the mapped actor released");
+    }
+
+    static void StandInFreezeAll()
+    {
+        bool StandIn(int index) => index == Other;
+        Assertions.Check(StandIns.FreezeAllToggles([(201, false), (Other, true), (230, true)], StandIn).SequenceEqual([201]),
+            "freeze-all with a stand-in frozen and 201 running: only 201 is toggled (to frozen), the stand-in left alone");
+        Assertions.Check(StandIns.FreezeAllToggles([(201, true), (Other, true), (230, true)], StandIn).SequenceEqual([201, 230]),
+            "every other actor frozen: each is toggled free, the stand-in left frozen");
+        Assertions.Check(StandIns.FreezeAllToggles([(201, false), (Other, false), (230, false)], StandIn).SequenceEqual([201, 230]),
+            "none frozen: the others freeze, the stand-in never toggled");
+        Assertions.Check(StandIns.FreezeAllToggles([(Other, true)], StandIn).Count == 0, "only stand-ins: nothing toggled");
+    }
+
+    /// <summary>A player whose stand-ins run on their own fake game, Ready at once, with the other player's source in view.</summary>
+    static (Player Player, StandInWorld World) WithStandIns(LoopbackRelay relay, string name, int seed, Player? sees = null, bool realApply = false)
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        var player = new Player(relay, name, seed, realApply: realApply, standIns: world);
+        if (sees != null)
+        {
+            world.Sources[(sees.Me.Name, sees.Me.World)] = BeaSource;
+            player.Sees(sees);
+            player.Resolver.Map.Clear();
+        }
+        return (player, world);
+    }
+
+    static void StandInMadeAgainReapplies()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        var (b, world) = WithStandIns(relay, "Bea", 2, sees: a, realApply: true);
+        var players = Lobby(relay, a, b);
+        var moved = new ActorTransform(new Vector3(12, 0.5f, 9), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.2f), Vector3.One);
+        a.Transforms.Set(You, Origin, moved);
+        a.Frame();
+        a.Gestures.Begin(Key(You));
+        a.TurnHand(0.6f);
+        a.Gestures.End();
+        Tick(players, 3);
+        Assertions.Check(b.StandIns!.Resolve("Ada", 40) == Other && PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) == -1 &&
+                         b.Transforms.Get(Other) is { } first && first.Value.IsApproximately(moved) && world.Hidden.Contains(BeaSource),
+            "Ada's pose and model transform land on Bea's stand-in at 202 through the real planning");
+        var sent = a.Wire!.Data;
+        var plans = b.PoseGame!.Plans;
+        // A scene's Replace deletes the clone: the actor at 202 goes with its edits and model transform.
+        world.Live.Clear();
+        b.Store.ClearActor(Other);
+        b.Transforms.Forget(Other);
+        b.Frame();
+        Assertions.Check(PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) != -1, "the stand-in gone, 202 shows the base frame again");
+        // Made again once a second has passed since the last clone (every try is spaced a second apart).
+        Tick(players, 12);
+        Assertions.Check(world.Clones == 2 && b.StandIns.Resolve("Ada", 40) == Other && b.PoseGame.Plans > plans &&
+                         PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) == -1 && b.Transforms.Get(Other) is { } again && again.Value.IsApproximately(moved),
+            "made again at the same index: the kept pose and model transform are applied again");
+        Assertions.Check(a.Wire.Data == sent, "without Ada sending anything");
+        world.EndGPose();
+        b.Store.ClearActor(Other);
+        b.Transforms.Forget(Other);
+        Tick(players, 2);
+        Assertions.Check(b.StandIns.Resolve("Ada", 40) == null && world.Hidden.Count == 0, "GPose ends: nothing resolves, the source is shown");
+        plans = b.PoseGame.Plans;
+        world.InGPose = true;
+        Tick(players, 12);
+        Assertions.Check(world.Clones == 3 && b.PoseGame.Plans > plans && PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) == -1 &&
+                         b.Transforms.Get(Other) is { } third && third.Value.IsApproximately(moved) && a.Wire.Data == sent,
+            "the next GPose: a new stand-in with Ada's kept pose and place, still nothing asked of Ada");
+        plans = b.PoseGame.Plans;
+        Tick(players, 3);
+        Assertions.Check(b.PoseGame.Plans == plans && b.Apply.Pending == 0, "applied once, not again every tick");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
+    static void StandInEndToEnd()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, aWorld) = WithStandIns(relay, "Ada", 1);
+        var (b, bWorld) = WithStandIns(relay, "Bea", 2);
+        aWorld.Sources[("Bea", 40)] = BeaSource;
+        bWorld.Sources[("Ada", 40)] = new StandInActor(14, 0x700);
+        var players = Lobby(relay, a, b);
+        // The clones are spawns of each player's own: were they not excluded, each would be sent as theirs.
+        a.Game.Owns.Add(Other);
+        b.Game.Owns.Add(Other);
+        Assertions.Check(a.StandIns!.Resolve("Bea", 40) == Other && b.StandIns!.Resolve("Ada", 40) == Other && !a.Game.Owned(Other) && a.Game.Owned(You),
+            "each has the other's stand-in at 202, not owned");
+        var sent = a.Wire!.Data;
+        a.Recorder.Poses.Clear();
+        b.Frame();
+        b.Gestures.Begin(Key(You));
+        b.TurnHand(0.5f);
+        b.Gestures.End();
+        Tick(players, 3);
+        Assertions.Check(a.Recorder.Poses.Count > 0 && a.Recorder.Poses.All(pose => pose.Index == Other), "Bea's pose reaches Ada's stand-in of her at 202");
+        Assertions.Check(a.Wire.Data == sent, $"Ada sends nothing back while Bea poses ({a.Wire.Data - sent} frames)");
+        a.Feed.SendAll();
+        Tick(players, 3);
+        Assertions.Check(b.Apply.Pending == 0 && b.Session.Dropped(DropReason.NotOwner) == 0 && b.Session.Dropped(DropReason.Owned) == 0,
+            "Ada sending all she owns (as for a newcomer): her character only, never her stand-in of Bea");
+        a.Game.StandIn = null;
+        a.Feed.SendAll();
+        Tick(players, 3);
+        Assertions.Check(b.Apply.Pending == 1, "the check can fail: with the stand-in not excluded, it goes out as an actor of Ada's");
+        a.Game.StandIn = a.StandIns.IsStandIn;
+        var mine = new StandInActor(230, 0x9000);
+        aWorld.TrackedActors[230] = mine;
+        a.Game.Owns.Add(230);
+        Assertions.Check(a.Game.Owned(230) && a.StandIns.Map(b.Session.You, 230) == null, "a spawn of Ada's at 230, mapped by hand to Bea");
+        Tick(players, 1);
+        Assertions.Check(!a.Game.Owned(230) && a.StandIns.Resolve("Bea", 40) == 230 && !aWorld.Live.Any(), "now a stand-in: no longer Ada's to send; the clone went");
+        a.StandIns.Auto(b.Session.You);
+        Tick(players, 2);
+        Assertions.Check(a.Game.Owned(230) && !aWorld.Deleted.Contains(mine) && aWorld.Live.Count == 1, "back to auto: the spawn is Ada's again, never deleted; a clone again");
+        b.Session.Leave();
+        Tick([a], 2);
+        Assertions.Check(aWorld.Live.Count == 0 && aWorld.Hidden.Count == 0 && a.StandIns.Statuses.Count == 0, "Bea leaves: Ada's stand-in of her goes, the source shown");
+        var c = WithStandIns(relay, "Cid", 3);
+        c.Player.Session.Join(a.Session.Code!, c.Player.Me);
+        aWorld.Sources[("Cid", 40)] = new StandInActor(15, 0x800);
+        Tick([a, c.Player], 3);
+        Assertions.Check(aWorld.Live.Count == 1 && aWorld.Hidden.Count == 1, "Cid joins: his stand-in comes");
+        a.Session.Leave();
+        Tick([a], 1);
+        Assertions.Check(aWorld.Live.Count == 0 && aWorld.Hidden.Count == 0, "Ada's lobby closes: every stand-in goes, every source shown");
+        c.Player.Session.Dispose();
+    }
+
+    static void StandInGhost()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, world) = WithStandIns(relay, "Ada", 1);
+        world.Sources[("Gus Ghost", 40)] = BeaSource;
+        a.Session.Create(a.Me);
+        Tick([a], 1);
+        using var ghost = new TogetherGhost(relay.Connect(a.Session.LobbyId!), LobbyCode.Parse(a.Session.Code)!, new HelloPayload(a.Me.Plugin, "Gus Ghost", 40));
+        Tick([a], 3);
+        ghost.Pump();
+        Assertions.Check(ghost.Joined && a.Session.Members.Count == 2 && a.Session.Members.Any(member => member.Hello?.Name == "Gus Ghost") &&
+                         a.StandIns!.Resolve("Gus Ghost", 40) == Other && world.Hidden.Contains(BeaSource),
+            "the ghost joins with its hello: a member here, its stand-in made");
+        var bones = Enumerable.Range(0, 150).ToImmutableDictionary(i => $"j_x_{i:000}", i => new MotionTransform(new Vector3(i * 0.01f, 1, 0), Quaternion.Identity, Vector3.One));
+        var pose = new PoseFile("Test", bones) { MainHand = ImmutableDictionary<string, MotionTransform>.Empty.Add("n_buki", MotionTransform.Identity) };
+        a.Recorder.Poses.Clear();
+        Assertions.Check(ghost.Pose(pose) == 151, "the ghost sends 151 bones");
+        Tick([a], 2);
+        Assertions.Check(a.Recorder.Poses is [{ Index: Other, Pose: var got }] && got.Bones.Count == 150 && got.MainHand.ContainsKey("n_buki") &&
+                         PoseFixture.Near(got.Bones["j_x_042"], bones["j_x_042"]),
+            "they reach the stand-in in one apply, in their slots, the values as sent (two payloads merged)");
+        ghost.Model(new Vector3(3, 0, -4), 90);
+        Tick([a], 2);
+        Assertions.Check(a.Recorder.Models is [{ Index: Other, Value: var model }] && model.Position == new Vector3(3, 0, -4) &&
+                         PoseFixture.Near(model.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2)),
+            "the model transform reaches it: the place, turned 90 degrees about up");
+        ghost.Leave();
+        Tick([a], 2);
+        Assertions.Check(!ghost.Joined && a.Session.Members.Count == 1 && world.Deleted.Count == 1 && world.Hidden.Count == 0, "the ghost leaves: its stand-in goes, the source shown");
+        a.Session.Dispose();
+    }
+}

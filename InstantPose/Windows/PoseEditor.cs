@@ -121,6 +121,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     public ActorPose? Actor { get; private set; }
 
+    /// <summary>Whether the actor at an object index is a GPose Together stand-in (left out of freeze-all); null while Together isn't running.</summary>
+    public Func<int, bool>? StandIn { get; set; }
+
     /// <summary>The skeleton slot the bone list, the overlay and the bone edits work on.</summary>
     public SkeletonSlot Slot { get; private set; } = SkeletonSlot.Body;
 
@@ -478,14 +481,34 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>
     /// GPose's own motion freeze (its Pause button) on the chosen actor, or with <paramref name="all"/> on every GPose actor (any frozen: all
-    /// run again; none: all freeze). What it did. Not an edit: no undo step; GPose's end frees them as the game does.
+    /// run again; none: all freeze). What it did. Not an edit: no undo step; GPose's end frees them as the game does. With GPose Together's
+    /// stand-ins present (always frozen), all is decided from the other actors and each toggled alone (<see cref="Together.StandIns.FreezeAllToggles"/>).
     /// </summary>
     public unsafe string FreezeMotion(bool all)
     {
         if (!session.GPose.IsGPosing)
             return "Enter GPose first.";
         var character = Actor != null ? session.Tracker.Validate(Actor) : (Character*)null;
-        if (all)
+        if (all && StandIn is { } standIn && session.Tracker.Actors.Any(actor => standIn(actor.ObjectIndex)))
+        {
+            var actors = new List<(int ObjectIndex, bool Frozen)>();
+            var pointers = new Dictionary<int, nint>();
+            foreach (var actor in session.Tracker.Actors)
+            {
+                var each = session.Tracker.Validate(actor);
+                if (each == null)
+                    continue;
+                actors.Add((actor.ObjectIndex, GPoseService.MotionFrozen(each)));
+                pointers[actor.ObjectIndex] = (nint)each;
+            }
+            foreach (var index in Together.StandIns.FreezeAllToggles(actors, standIn))
+                if (!GPoseService.ToggleMotionFreeze((Character*)pointers[index]))
+                    return "Can't reach GPose's motion freeze.";
+            ReadGame(Actor);
+            // Said from what was done, not the chosen actor: a chosen stand-in stays frozen either way.
+            return actors.Any(actor => !standIn(actor.ObjectIndex) && !actor.Frozen) ? "Every actor's motion frozen (stand-ins stay frozen)." : "Every actor's motion runs (stand-ins stay frozen).";
+        }
+        else if (all)
         {
             if (!GPoseService.ToggleMotionFreezeAll())
                 return "Can't reach GPose's motion freeze.";

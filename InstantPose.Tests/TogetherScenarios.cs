@@ -44,6 +44,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SameCharacterTwice);
         Scenarios.Run(ClaimMovesDropQueued);
         RunScene();
+        RunStandIns();
         RunLive();
     }
 
@@ -391,9 +392,12 @@ internal static partial class TogetherScenarios
         public readonly HashSet<int> Owns = [You];
         public Func<int, IReadOnlyDictionary<string, MotionTransform>?>? Pose;
 
-        public bool Owned(int objectIndex) => Owns.Contains(objectIndex);
+        /// <summary>The stand-ins, never owned (as <c>TogetherGame</c> excludes them), when set.</summary>
+        public Func<int, bool>? StandIn;
 
-        public IEnumerable<int> OwnedActors => Owns;
+        public bool Owned(int objectIndex) => Owns.Contains(objectIndex) && StandIn?.Invoke(objectIndex) != true;
+
+        public IEnumerable<int> OwnedActors => Owns.Where(Owned).ToArray();
 
         public IReadOnlyDictionary<string, MotionTransform>? FullPose(int objectIndex) =>
             Pose != null ? Pose(objectIndex) : TogetherCodec.FromCaptures(player.Captures, [Key(objectIndex)]);
@@ -512,19 +516,22 @@ internal static partial class TogetherScenarios
         public readonly TogetherSession Session;
         public readonly TogetherIdentity Me;
         public readonly SceneRig? Scene;
+        public readonly StandIns? StandIns;
         public Counting? Wire;
 
-        public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, bool scene = false)
-            : this(relay.Connect, name, seed, plugin, realApply, scene: scene)
+        public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, bool scene = false,
+            IStandInGame? standIns = null)
+            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns)
         {
         }
 
         /// <summary>
         /// A player on any relay; <paramref name="clock"/> for the session and the feed instead of <see cref="Now"/> (the live relay's real time);
-        /// with <paramref name="scene"/>, a scene sync on its own lists (<see cref="SceneRig"/>).
+        /// with <paramref name="scene"/>, a scene sync on its own lists (<see cref="SceneRig"/>); with <paramref name="standIns"/>, the other
+        /// members' characters resolve to stand-ins on that game (G3), reconciled before each session tick, never owned.
         /// </summary>
         public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null,
-            bool scene = false)
+            bool scene = false, IStandInGame? standIns = null)
         {
             clock ??= () => Now;
             Me = new TogetherIdentity(plugin, name, 40);
@@ -535,7 +542,12 @@ internal static partial class TogetherScenarios
             Gestures = new PoseGestures(Store, History, Captures, Transforms);
             Bases = new() { [You] = PoseFixture.Model(PoseFixture.Locals(seed)), [Other] = PoseFixture.Model(PoseFixture.Locals(seed + 100)) };
             Game = new Game(this);
-            Ids = new SyncIds(Resolver);
+            if (standIns != null)
+            {
+                StandIns = new StandIns(standIns, clock, Logs.Add);
+                Game.StandIn = StandIns.IsStandIn;
+            }
+            Ids = new SyncIds(StandIns ?? (IActorResolver)Resolver);
             Feed = new ChangeFeed(Gestures, Transforms, Captures, Game, Ids, clock);
             if (realApply)
                 PoseGame = new PoseGame(this);
@@ -593,6 +605,7 @@ internal static partial class TogetherScenarios
             foreach (var player in players)
             {
                 player.Now += 100;
+                player.StandIns?.Tick(player.Session);
                 player.Session.Tick();
                 player.Scene?.Links.Step();
                 player.Frame();

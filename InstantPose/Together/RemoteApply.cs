@@ -95,7 +95,10 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
 /// <see cref="Tick"/>. Values are absolute, so what waits for one actor is merged: the newest value of each bone, the newest model transform. A
 /// change waits while its id has no local actor (<see cref="SyncIds.Resolve"/>) or the target defers it, and goes once applied or once the
 /// target refused it <see cref="Attempts"/> times (logged once). Every apply runs inside <see cref="ChangeFeed.Remote"/>, so it is never sent
-/// back out. Framework thread only. No game access: the offline tests compile this file.
+/// back out. What was applied is kept per id (every bone's newest applied value, the newest model transform) with the actor it landed on; when
+/// the id shows on another actor (a stand-in made again, gpose-together-map section 3.11) it is applied there again, under anything newer that
+/// waits. An id that resolves to no actor forgets where it landed, so a stand-in made again at the same index counts as another actor too.
+/// Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, ChangeFeed? feed = null, Action<string>? log = null)
 {
@@ -105,6 +108,10 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> poses = [];
     private readonly Dictionary<Guid, ActorTransform> models = [];
     private readonly Dictionary<(Guid Id, bool Model), int> refusals = [];
+    // What was applied per id, and the actor each part last landed on (or was given up on).
+    private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> keptPoses = [];
+    private readonly Dictionary<Guid, ActorTransform> keptModels = [];
+    private readonly Dictionary<(Guid Id, bool Model), int> landed = [];
     private string? thrown;
 
     /// <summary>The actors with a pose or a model transform waiting.</summary>
@@ -128,28 +135,80 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
 
     public void Enqueue(ModelPayload model) => models[model.Actor] = model.Value;
 
-    /// <summary>Applies what can be applied now.</summary>
+    /// <summary>Applies what can be applied now, the kept state first queued again for an id that shows on another actor.</summary>
     public void Tick()
     {
+        Again();
         foreach (var (id, bones) in poses.ToArray())
             if (ids.Resolve(id) is { } objectIndex && bones.Count > 0)
-                Done(poses.Remove, id, false, Run(() => target.ApplyPose(objectIndex, TogetherCodec.ToPoseFile(bones))));
+            {
+                var result = Run(() => target.ApplyPose(objectIndex, TogetherCodec.ToPoseFile(bones)));
+                if (result == ApplyResult.Applied)
+                {
+                    if (!keptPoses.TryGetValue(id, out var kept))
+                        keptPoses[id] = kept = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+                    foreach (var (key, value) in bones)
+                        kept[key] = value;
+                }
+                Done(poses.Remove, id, false, objectIndex, result);
+            }
             else if (bones.Count == 0)
                 poses.Remove(id);
         foreach (var (id, value) in models.ToArray())
             if (ids.Resolve(id) is { } objectIndex)
-                Done(models.Remove, id, true, Run(() => target.ApplyModel(objectIndex, value)));
+            {
+                var result = Run(() => target.ApplyModel(objectIndex, value));
+                if (result == ApplyResult.Applied)
+                    keptModels[id] = value;
+                Done(models.Remove, id, true, objectIndex, result);
+            }
     }
 
-    /// <summary>What waited for these ids goes (their member left, or the id is someone else's now).</summary>
+    /// <summary>
+    /// The kept pose and model transform of each id queued again when the id shows on an actor other than the one they last landed on, under
+    /// what waits for it already (newer); an id showing on none forgets where they landed.
+    /// </summary>
+    private void Again()
+    {
+        foreach (var id in keptPoses.Keys.Concat(keptModels.Keys).Distinct().ToArray())
+        {
+            var objectIndex = ids.Resolve(id);
+            if (keptPoses.TryGetValue(id, out var kept) && Moved(id, false, objectIndex))
+            {
+                if (!poses.TryGetValue(id, out var bones))
+                    poses[id] = bones = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+                foreach (var (key, value) in kept)
+                    bones.TryAdd(key, value);
+            }
+            if (keptModels.TryGetValue(id, out var model) && Moved(id, true, objectIndex))
+                models.TryAdd(id, model);
+        }
+    }
+
+    private bool Moved(Guid id, bool model, int? objectIndex)
+    {
+        if (objectIndex is not { } now)
+        {
+            landed.Remove((id, model));
+            return false;
+        }
+        return !landed.TryGetValue((id, model), out var at) || at != now;
+    }
+
+    /// <summary>What waited for these ids goes (their member left, or the id is someone else's now), and what was kept for them.</summary>
     public void Drop(IEnumerable<Guid> gone)
     {
         foreach (var id in gone)
         {
             poses.Remove(id);
             models.Remove(id);
-            refusals.Remove((id, false));
-            refusals.Remove((id, true));
+            keptPoses.Remove(id);
+            keptModels.Remove(id);
+            foreach (var model in new[] { false, true })
+            {
+                refusals.Remove((id, model));
+                landed.Remove((id, model));
+            }
         }
     }
 
@@ -158,6 +217,9 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         poses.Clear();
         models.Clear();
         refusals.Clear();
+        keptPoses.Clear();
+        keptModels.Clear();
+        landed.Clear();
         Applied = Failed = 0;
         Problem = null;
     }
@@ -179,7 +241,8 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         }
     }
 
-    private void Done(Func<Guid, bool> remove, Guid id, bool model, ApplyResult result)
+    // Applied or given up on at objectIndex: the kept state isn't queued again for that actor.
+    private void Done(Func<Guid, bool> remove, Guid id, bool model, int objectIndex, ApplyResult result)
     {
         if (result == ApplyResult.Deferred)
             return;
@@ -187,6 +250,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         {
             remove(id);
             refusals.Remove((id, model));
+            landed[(id, model)] = objectIndex;
             Applied++;
             return;
         }
@@ -198,6 +262,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         }
         remove(id);
         refusals.Remove((id, model));
+        landed[(id, model)] = objectIndex;
         Failed++;
         Problem = $"Another player's {(model ? "model transform" : "pose")} couldn't be applied {Attempts} times and was dropped.";
         log?.Invoke($"GPose Together: {Problem} (actor {id}{(thrown is { } message ? $", last error: {message}" : "")})");
