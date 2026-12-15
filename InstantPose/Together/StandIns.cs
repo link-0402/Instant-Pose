@@ -34,6 +34,9 @@ internal interface IStandInGame
     /// <summary>Puts GPose's motion freeze on the actor when it is off (other code may have freed it).</summary>
     void KeepFrozen(StandInActor actor);
 
+    /// <summary>Whether the actor's motion freeze is on, or was given up on (it wouldn't hold): a clone resolves only then.</summary>
+    bool FreezeSettled(StandInActor actor);
+
     /// <summary>The actor no longer stands in (its clone or mapping went): what was kept for it goes, as its slot may hold another actor next.</summary>
     void Release(StandInActor actor);
 
@@ -90,7 +93,9 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// second after a try that found nothing, was refused or landed outside the tracked actors (deleted at once); one that goes by itself (GPose's
 /// end, a scene's Replace) is made again the same way; one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
 /// second once it unloaded, and hidden again when back) and shown again as soon as the clone goes, whatever made it go. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
-/// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled; its motion freeze is kept on every tick. A member mapped by hand
+/// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
+/// applied before the freeze takes is dragged by the animation until the freeze locks it in; once resolved, a thaw (a status add) never un-resolves
+/// it. Its motion freeze is kept on every tick from Ready. A member mapped by hand
 /// (<see cref="Map"/>) resolves to that actor instead, kept frozen too, never deleted here. Framework thread only. No game access: the offline
 /// tests compile this file.
 /// </summary>
@@ -109,9 +114,11 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public readonly string Name = name;
         public readonly uint World = world;
         public bool Conflict;
-        // Our clone, whether it was Ready and Settled at the last tick, and the overworld character hidden for it.
+        // Our clone, whether it was Ready and Settled with its freeze settled at the last tick (it resolves), whether its freeze ever settled
+        // (kept for that clone), and the overworld character hidden for it.
         public StandInActor? Spawn;
         public bool Ready;
+        public bool Frozen;
         public StandInActor? Source;
         // The actor mapped by hand, which stands in instead.
         public StandInActor? Mapped;
@@ -128,7 +135,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
 
     public StandInStatus? StatusOf(int member) => entries.TryGetValue(member, out var entry) ? Status(entry) : null;
 
-    /// <summary>The stand-in of the character, once it is Ready and Settled, or the actor it is mapped to; null otherwise.</summary>
+    /// <summary>The stand-in of the character, once it is Ready and Settled and frozen (or its freeze given up on), or the actor it is mapped to; null otherwise.</summary>
     public int? Resolve(string name, uint world)
     {
         foreach (var entry in entries.Values)
@@ -234,9 +241,14 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                     game.Hide(back, entry.Name, entry.World);
                 }
             }
-            entry.Ready = game.Ready(live);
-            if (entry.Ready)
+            // Resolved once its freeze settles too (a clone made in GPose's first moments takes it a second later, measured): what lands before
+            // rides the animation. Read after this tick's toggle, and kept for the clone, so a later thaw (a status add) never un-resolves it.
+            if (game.Ready(live))
+            {
                 game.KeepFrozen(live);
+                entry.Frozen |= game.FreezeSettled(live);
+                entry.Ready = entry.Frozen;
+            }
             return;
         }
         var now = clock();
@@ -259,6 +271,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             return;
         }
         entry.Spawn = clone;
+        entry.Frozen = false;
         if (Stray(entry, clone))
             return;
         entry.Problem = null;

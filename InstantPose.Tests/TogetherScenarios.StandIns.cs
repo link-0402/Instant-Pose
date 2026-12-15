@@ -8,8 +8,8 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// GPose Together's stand-ins (G3, gpose-together-map section 3.11) on a fake game: no clone before GPose nor before GPose's own actors, a retry a
-/// second after a source not in view, a clone outside the tracked actors dropped with its source shown, nothing resolved before Ready and Settled,
-/// the freeze every tick, the source hidden while a clone stands and shown on every way it goes, conflicted and refused members left out, the
+/// second after a source not in view, a clone outside the tracked actors dropped with its source shown, nothing resolved before Ready and Settled
+/// and frozen (or the freeze given up on), never un-resolved by a thaw, the freeze every tick, the source hidden while a clone stands and shown on every way it goes, conflicted and refused members left out, the
 /// manual map, and over the loopback relay: a member's pose and model reaching the stand-in, kept and
 /// applied again on a clone made again at the same index, never sent back; and the ghost member's payloads reaching it.
 /// </summary>
@@ -20,6 +20,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(StandInWaitsForGPose);
         Scenarios.Run(StandInSourceRetry);
         Scenarios.Run(StandInReadyAndFrozen);
+        Scenarios.Run(StandInWaitsForFreeze);
+        Scenarios.Run(StandInFreezeGivenUp);
         Scenarios.Run(StandInSourceShown);
         Scenarios.Run(StandInConflictRefused);
         Scenarios.Run(StandInManualMap);
@@ -36,13 +38,17 @@ internal static partial class TogetherScenarios
 
     /// <summary>
     /// The game behind the stand-ins: sources in view by name and world, clones at <see cref="NextIndex"/> (202 unless set), Ready once in
-    /// <see cref="Settled"/> or with <see cref="AutoReady"/>, the hides and shows, the freezes, and the tracked actors a map may take.
+    /// <see cref="Settled"/> or with <see cref="AutoReady"/>, the hides and shows, the freezes (taking at once unless <see cref="FreezeOff"/>), and
+    /// the tracked actors a map may take.
     /// </summary>
     sealed class StandInWorld : IStandInGame
     {
         public bool InGPose { get; set; }
         public bool Busy { get; set; }
         public bool AutoReady;
+        /// <summary>No freeze takes (a clone in GPose's first moments, or a thaw), but on the actors in <see cref="GivenUp"/>.</summary>
+        public bool FreezeOff;
+        public readonly HashSet<StandInActor> GivenUp = [];
         /// <summary>A delete that throws (the spawn stays).</summary>
         public bool DeleteThrows;
         public readonly List<StandInActor> Released = [];
@@ -91,6 +97,8 @@ internal static partial class TogetherScenarios
         }
 
         public void KeepFrozen(StandInActor actor) => Frozen.Add(actor);
+
+        public bool FreezeSettled(StandInActor actor) => !FreezeOff || GivenUp.Contains(actor);
 
         public void Release(StandInActor actor) => Released.Add(actor);
 
@@ -193,6 +201,58 @@ internal static partial class TogetherScenarios
         standIns.Reconcile(members);
         Assertions.Check(world.Frozen.Count == 3 && world.Frozen.All(frozen => frozen == spawn) && world.Hidden.Contains(BeaSource),
             "the freeze is asserted every tick, the source hidden again every tick");
+    }
+
+    static void StandInWaitsForFreeze()
+    {
+        // A clone made at GPose entry is Ready and Settled some 0.25 s after it is made, but its freeze takes only a second later: a pose applied
+        // between the two is dragged by the animation.
+        var world = new StandInWorld { InGPose = true, AutoReady = true, FreezeOff = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        long now = 0;
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        var spawn = world.Live.Single();
+        Assertions.Check(standIns.Resolve("Bea", 40) == null && world.Frozen.Count == 2 && world.Frozen.All(frozen => frozen == spawn) && standIns.IsStandIn(Other) &&
+                         standIns.StatusOf(2) is { State: StandInState.Cloning, ObjectIndex: Other },
+            "Ready and Settled, the freeze not taken: nothing resolves, the freeze asked every tick, the status still cloning");
+        world.FreezeOff = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" },
+            "the freeze taken: resolves that tick");
+        world.FreezeOff = true;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Frozen.Count == 4 && standIns.StatusOf(2)!.State == StandInState.Ready,
+            "a thaw later (a status add): still resolved, the freeze asked again");
+        // A scene's Replace deletes the clone: the one made again waits for its own freeze.
+        world.Live.Clear();
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 2 && world.Live.Single() != spawn && standIns.Resolve("Bea", 40) == null && standIns.StatusOf(2)!.State == StandInState.Cloning,
+            "a clone made again: not resolved until its own freeze takes");
+        world.FreezeOff = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "and resolved once it does");
+    }
+
+    static void StandInFreezeGivenUp()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true, FreezeOff = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        var standIns = new StandIns(world, () => 0);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == null, "the freeze not taking: not resolved");
+        world.GivenUp.Add(world.Live.Single());
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2)!.State == StandInState.Ready,
+            "the freeze given up on: resolves anyway, so poses still land (riding the animation)");
     }
 
     static void StandInSourceShown()

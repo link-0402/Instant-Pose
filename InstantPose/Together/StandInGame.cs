@@ -110,6 +110,17 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         log.Warning($"GPose Together: the stand-in at {actor.ObjectIndex} couldn't be frozen after {FreezeTries} tries; a pose on it rides its animation.");
     }
 
+    // Read as KeepFrozen reads it, never toggling: false while the actor isn't tracked at that address or its marker is cleared (a status add).
+    public bool FreezeSettled(StandInActor actor)
+    {
+        if (unfreezable.Contains(actor))
+            return true;
+        if (!InGPose || session.Tracker.Find(actor.ObjectIndex) is not { } pose || pose.Address != actor.Address)
+            return false;
+        var character = session.Tracker.Validate(pose);
+        return character != null && GPoseService.MotionFrozen(character);
+    }
+
     public void Release(StandInActor actor)
     {
         unfreezable.Remove(actor);
