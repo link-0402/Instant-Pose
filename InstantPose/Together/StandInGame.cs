@@ -22,8 +22,12 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 {
     // Each source hidden here: the character it must still be, the draw object hidden and the character's own weapons-hidden setting.
     private readonly Dictionary<StandInActor, (string Name, uint World, nint Drawn, bool WeaponsHidden)> hidden = [];
-    // Stand-ins whose freeze toggled but didn't take: not toggled again, so a freeze that won't hold isn't flipped every tick; forgotten once
-    // the actor stops standing in (Release), as its slot is reused.
+    // Stand-ins whose freeze toggled but didn't take: tried again a second later (a clone made in GPose's first moments doesn't take the first
+    // toggle, measured 3 of 3 at entry), given up after FreezeTries so a freeze that won't hold isn't flipped every tick; forgotten once the
+    // actor stops standing in (Release), as its slot is reused.
+    private const int FreezeTries = 5;
+    private const long FreezeRetryMilliseconds = 1000;
+    private readonly Dictionary<StandInActor, (int Tries, long Next)> freezeTries = [];
     private readonly HashSet<StandInActor> unfreezable = [];
 
     public bool InGPose => session.GPose.IsGPosing;
@@ -82,16 +86,35 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
             return;
         var character = session.Tracker.Validate(pose);
         // A status add clears the marker of a frozen actor for a couple of ticks: a toggle then would free it.
-        if (character == null || GPoseService.MotionFrozen(character) || session.StatusGame.Thawing(new ActorId(actor.ObjectIndex, actor.Address)))
+        if (character == null)
+            return;
+        if (GPoseService.MotionFrozen(character))
+        {
+            freezeTries.Remove(actor);
+            return;
+        }
+        var now = Environment.TickCount64;
+        if (session.StatusGame.Thawing(new ActorId(actor.ObjectIndex, actor.Address)) || freezeTries.TryGetValue(actor, out var tried) && now < tried.Next)
             return;
         // Not reached (no controller or target system this tick): tried again next tick.
         if (!GPoseService.ToggleMotionFreeze(character) || GPoseService.MotionFrozen(character))
             return;
+        var tries = tried.Tries + 1;
+        if (tries < FreezeTries)
+        {
+            freezeTries[actor] = (tries, now + FreezeRetryMilliseconds);
+            return;
+        }
+        freezeTries.Remove(actor);
         unfreezable.Add(actor);
-        log.Warning($"GPose Together: the stand-in at {actor.ObjectIndex} couldn't be frozen; a pose on it rides its animation.");
+        log.Warning($"GPose Together: the stand-in at {actor.ObjectIndex} couldn't be frozen after {FreezeTries} tries; a pose on it rides its animation.");
     }
 
-    public void Release(StandInActor actor) => unfreezable.Remove(actor);
+    public void Release(StandInActor actor)
+    {
+        unfreezable.Remove(actor);
+        freezeTries.Remove(actor);
+    }
 
     public bool Hide(StandInActor source, string name, uint world)
     {
@@ -141,6 +164,7 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         foreach (var source in hidden.Keys.ToArray())
             Show(source);
         unfreezable.Clear();
+        freezeTries.Clear();
     }
 
     public StandInActor? Tracked(int objectIndex) =>
