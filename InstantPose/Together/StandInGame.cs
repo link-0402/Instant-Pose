@@ -11,10 +11,11 @@ namespace InstantPose.Together;
 /// name and home world (Dalamud's <see cref="IPlayerCharacter.HomeWorld"/>) match; the clone is <see cref="ActorSpawns.AddWorld"/>'s, known by
 /// its spawn's index and address. The freeze is GPose's own, toggled only while <see cref="GPoseService.MotionFrozen"/> reads it off. A source
 /// is hidden through the object table, since the tracker never sees an overworld index: its body by its draw object's visible flag, its weapons
-/// by the <c>DrawData</c> weapon-hidden bit (<c>IsWeaponHidden</c>; a weapon draw object's visible flag is written again from it every frame,
-/// measured), written directly as <see cref="ActorActions"/> does, never through <c>HideWeapons</c>, which Glamourer hooks, and put back to the
-/// character's own setting on show, its ornament (a parasol: its own game object, drawn on when the body is hidden) by its draw
-/// object's visible flag (<see cref="ActorActions.HideOrnament"/>). It is touched only while the index still holds the character of that name
+/// by the game's <c>HideWeapons</c> (a weapon draw object's own visible flag is written again every frame on an overworld character; the call
+/// held on four strangers, measured 2026-12-15; the weapon-hidden bit written alone moved no weapon on any actor tried, measured 2026-12-16),
+/// and put back to the character's own setting on show. Glamourer hooks <c>HideWeapons</c> and may veto it on a character with its state (a
+/// synced player): unmeasured on strangers. Its ornament (a parasol: its own game object, drawn on when the body is hidden) is hidden by its
+/// draw object's visible flag (<see cref="ActorActions.HideOrnament"/>). It is touched only while the index still holds the character of that name
 /// and world, and its body and ornament shown again only on the draw objects hidden here. A player character's object address is fixed per index, so the name and
 /// world tell another player at the index apart. <see cref="ShowAll"/> shows every source still hidden, whatever the stand-ins' state (stop and
 /// unload). <paramref name="busy"/>: whether a scene load runs; <see cref="Busy"/> also holds while GPose's own actors aren't there yet. Framework
@@ -62,7 +63,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
             try
             {
                 var clone = (Character*)view.Actor.Address;
-                clone->DrawData.IsWeaponHidden = was.WeaponsHidden;
+                if (clone->DrawData.IsWeaponHidden != was.WeaponsHidden)
+                    clone->DrawData.HideWeapons(was.WeaponsHidden);
             }
             catch (Exception error)
             {
@@ -144,7 +146,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         drawObject->IsVisible = false;
         // The character's own setting, from the first hide (kept over a redraw or the weapon drawn, which may clear the flag): put back on show.
         var weaponsHidden = hidden.TryGetValue(source, out var was) ? was.WeaponsHidden : character->DrawData.IsWeaponHidden;
-        character->DrawData.IsWeaponHidden = true;
+        if (!character->DrawData.IsWeaponHidden)
+            character->DrawData.HideWeapons(true);
         // Hidden again every tick, like the body: a new ornament too (whether the game shows one again by itself is unmeasured).
         hidden[source] = (name, world, (nint)drawObject, weaponsHidden, ActorActions.HideOrnament(character, was.Ornament));
         return true;
@@ -163,7 +166,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
             // character's own setting.
             if (character->GameObject.DrawObject != null && (nint)character->GameObject.DrawObject == was.Drawn)
                 character->GameObject.DrawObject->IsVisible = true;
-            character->DrawData.IsWeaponHidden = was.WeaponsHidden;
+            if (character->DrawData.IsWeaponHidden != was.WeaponsHidden)
+                character->DrawData.HideWeapons(was.WeaponsHidden);
             ActorActions.ShowOrnament(character, was.Ornament);
         }
         catch (Exception error)
