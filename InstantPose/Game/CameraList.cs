@@ -225,6 +225,24 @@ internal sealed class CameraList
     }
 
     /// <summary>
+    /// A new camera from <paramref name="record"/> (anchor None: its positions the world's), added to the list without a switch, so the view
+    /// stays as it is: GPose Together's cameras from other players. No orbit or tracking; not an undo step. Its id.
+    /// </summary>
+    public int Keep(CameraRecord record)
+    {
+        var placed = CameraRecords.Place(record, Vector3.Zero)!.Value;
+        var id = nextId++;
+        var free = record.Kind == CameraKind.Free;
+        cameras.Add(new VirtualCamera(id, free ? CameraKind.Free : CameraKind.Game, record.Name.Length > MaxName ? record.Name[..MaxName] : record.Name)
+        {
+            Setup = free ? new CameraSetup { Portrait = placed.Setup.Portrait } : placed.Setup,
+            View = placed.View,
+            Free = free ? placed.Free with { Speed = FreeCameraMotion.ClampSpeed(placed.Free.Speed) } : default,
+        });
+        return id;
+    }
+
+    /// <summary>
     /// The change through the control, in the gesture open on the current camera (one opened from its values now when none is): the camera read
     /// just before and after it, and only what it moved folded into the gesture (<see cref="CameraSaved.Fold"/>). A flown game camera's edits
     /// in flight are no step: its return makes the whole flight one.

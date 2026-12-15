@@ -25,8 +25,11 @@ internal interface ITransport : IDisposable
     /// <summary>Opens the connection; what the relay answers arrives through <see cref="Pump"/>.</summary>
     void Connect();
 
-    /// <summary>A sealed payload to every other member, or with <paramref name="to"/> to that one.</summary>
-    void SendData(string payload, int? to = null);
+    /// <summary>
+    /// A sealed payload to every other member, or with <paramref name="to"/> to that one; <paramref name="reference"/> (from 1, 0 for none) comes back
+    /// on the relay's ack or error for it.
+    /// </summary>
+    void SendData(string payload, int? to = null, long reference = 0);
 
     void SendControl(ControlOp op, int? to = null, bool? accept = null);
 
@@ -58,7 +61,7 @@ internal abstract class QueuedTransport : ITransport
 
     public abstract void Connect();
 
-    public void SendData(string payload, int? to = null) => Send(RelayFrames.Data(payload, to));
+    public void SendData(string payload, int? to = null, long reference = 0) => Send(RelayFrames.Data(payload, to, reference));
 
     public void SendControl(ControlOp op, int? to = null, bool? accept = null) => Send(RelayFrames.Control(op, to, accept));
 
@@ -120,7 +123,9 @@ internal sealed class ClosedTransport(string reason) : QueuedTransport
 /// <summary>
 /// The relay in process (gpose-together-map section 3.9), for the offline tests: lobbies by id, member ids from a counter per lobby (a member's join
 /// order is its id), the welcome (every member, the new one included, by order) and joined, left, controller, control-request and control-declined
-/// frames, data stamped with its sender and sent to every other member or to one other, one <c>seq</c> per event that only grows (a welcome and its
+/// frames, data stamped with its sender and sent to every other member or to one other, its sender answered with an <c>ack</c> carrying the same
+/// seq and the frame's <c>ref</c> (a data frame refused gets its error instead, with the ref; a ref that isn't a positive whole number is
+/// bad-frame, without one; errors to control frames carry none), one <c>seq</c> per event that only grows (a welcome and its
 /// joined share it, as every copy of a broadcast does; errors carry one too), the controller rules (the first member, told by its welcome alone; a
 /// request from the controller ignored and a repeated one sent again; answers and gives only from the controller, an answer only to a request still
 /// open, a give to yourself doing nothing, every open request cleared when the role moves; the earliest member left when the controller leaves),
@@ -207,27 +212,33 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
                 transport.Deliver(RelayFrames.Pong);
                 return;
             }
-            if (rateLimit && !Token(lobby, transport))
+            if (rateLimit && !Token(lobby, transport, text))
                 return;
             if (Encoding.UTF8.GetByteCount(text) > RelayFrames.MaxFrameBytes)
             {
-                Error(lobby, transport, "too-large", "The frame is over 65,536 bytes.");
+                Error(lobby, transport, "too-large", "The frame is over 65,536 bytes.", RelayFrames.PrefixRef(text));
                 return;
             }
             if (RelayFrames.ReadClient(text) is not { } frame)
             {
-                Error(lobby, transport, "bad-frame", "The frame can't be read.");
+                Error(lobby, transport, "bad-frame", "The frame can't be read.", RelayFrames.DataRef(text));
                 return;
             }
             if (frame.Data)
             {
                 var data = new RelayFrame(RelayFrameKind.Data, 0, from, Payload: frame.Payload);
+                long seq;
                 if (frame.To is not { } one)
-                    Others(lobby, from, data with { Seq = Seq(lobby) });
+                    Others(lobby, from, data with { Seq = seq = Seq(lobby) });
                 else if (one == from || Find(lobby, one) is not { } target)
-                    Error(lobby, transport, "no-such-member", $"No other member {one} is in the lobby.");
+                {
+                    Error(lobby, transport, "no-such-member", $"No other member {one} is in the lobby.", frame.Ref);
+                    return;
+                }
                 else
-                    target.Deliver(RelayFrames.Write(data with { Seq = Seq(lobby) }));
+                    target.Deliver(RelayFrames.Write(data with { Seq = seq = Seq(lobby) }));
+                // The sender hears the seq its frame went out with, under the frame's ref.
+                transport.Deliver(RelayFrames.Write(new RelayFrame(RelayFrameKind.Ack, seq, Ref: frame.Ref)));
                 return;
             }
             if (frame.Op == ControlOp.Request)
@@ -272,7 +283,7 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
     /// The relay's token bucket for the frame (<see cref="RatePerSecond"/>, <see cref="RateBurst"/>): false when it is dropped with
     /// <c>rate-limited</c>, the sender closed with 4003 after more than <see cref="RateStrikes"/> of those in 10 s.
     /// </summary>
-    private bool Token(Lobby lobby, LoopbackTransport transport)
+    private bool Token(Lobby lobby, LoopbackTransport transport, string text)
     {
         var now = clock();
         if (!lobby.Buckets.TryGetValue(transport.Member, out var bucket))
@@ -289,7 +300,7 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
         bucket.Strikes.Add(now);
         lobby.Buckets[transport.Member] = bucket;
         RateLimitedFrames++;
-        Error(lobby, transport, "rate-limited", $"Over {RatePerSecond} frames a second.");
+        Error(lobby, transport, "rate-limited", $"Over {RatePerSecond} frames a second.", RelayFrames.PrefixRef(text));
         if (bucket.Strikes.Count > RateStrikes)
         {
             Leave(transport);
@@ -342,8 +353,8 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
 
     private static LoopbackTransport? Find(Lobby lobby, int id) => lobby.Members.FirstOrDefault(member => member.Id == id).Transport;
 
-    private void Error(Lobby lobby, LoopbackTransport transport, string code, string message) =>
-        transport.Deliver(RelayFrames.Write(new RelayFrame(RelayFrameKind.Error, Seq(lobby), Code: code, Message: message)));
+    private void Error(Lobby lobby, LoopbackTransport transport, string code, string message, long reference = 0) =>
+        transport.Deliver(RelayFrames.Write(new RelayFrame(RelayFrameKind.Error, Seq(lobby), Code: code, Message: message, Ref: reference)));
 
     // As the relay: unique, only growing, never written to storage.
     private long Seq(Lobby lobby) => lobby.LastSeq = Math.Max(lobby.LastSeq + 1, clock() * 1000);

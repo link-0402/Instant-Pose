@@ -535,6 +535,9 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
     /// <summary>The layout placed, or null.</summary>
     public StudioLayout? Layout { get; private set; }
 
+    /// <summary>The world place and yaw (radians) the layout was placed around, or null when none is placed.</summary>
+    public (Vector3 Position, float Yaw)? Origin { get; private set; }
+
     /// <summary>The collection holding our temporary mod, or null when none does.</summary>
     public Guid? ModCollection { get; private set; }
 
@@ -571,22 +574,24 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
     }
 
     /// <summary>
-    /// Places the layout around your GPose character, removing a set placed before; each variant group's choice is reset to the layout's own
-    /// (<see cref="StudioMath.LayoutChoice"/>) once the files are served. Whether it was placed, and why not or a note (pieces or lights that
-    /// failed); a refusal leaves a set placed before as it was, unless the files couldn't be served after it was removed (the choices kept then).
+    /// Places the layout around your GPose character, or at <paramref name="at"/> (GPose Together's controller's place), removing a set placed
+    /// before; each variant group's choice is reset to the layout's own (<see cref="StudioMath.LayoutChoice"/>) once the files are served. Whether
+    /// it was placed, and why not or a note (pieces or lights that failed); a refusal leaves a set placed before as it was, unless the files
+    /// couldn't be served after it was removed (the choices kept then).
     /// </summary>
-    public (bool Placed, string? Problem) Place(string name)
+    public (bool Placed, string? Problem) Place(string name, (Vector3 Position, float Yaw)? at = null)
     {
         if (Refusal() is { } why)
             return (false, why);
         if (Catalog.Find(name) is not { } layout)
             return (false, $"There is no studio set named {name}.");
-        if (subject() is not { } frame)
+        if ((at ?? subject()) is not { } frame)
             return (false, NoSubject);
         Clear("placed again");
         if (ServeFiles() is { } refused)
             return (false, refused);
         Layout = layout;
+        Origin = frame;
         // Each group starts at the layout's own choice (Low-key's black paper), not one made for another set.
         choices.Clear();
         foreach (var group in Catalog.Groups)
@@ -705,6 +710,7 @@ internal sealed class StudioSets(IStudioGame game, IStudioLights lights, Func<(V
         foreach (var piece in made)
             DeleteLight(piece);
         Layout = null;
+        Origin = null;
         sinceCheck = 0;
         if (ModCollection is { } collection)
         {

@@ -14,7 +14,7 @@ namespace InstantPose.Tests;
 /// <see cref="WebSocketTransport"/>s and real time, each scenario in a fresh lobby of a new random code, ticked as the framework would until what
 /// is awaited comes: welcome, joined and left with the member lists, hellos and a version refused, a sealed pose round trip the relay forwards
 /// unread, targeted data, the controller role, the frame size limit both ways, the ninth member, the rate limit (the session's own and the
-/// relay's), and the keep-alive over an idle 80 s (one scenario, the long one).
+/// relay's), a scene change crossing another and converging, and the keep-alive over an idle 80 s (one scenario, the long one).
 /// </summary>
 internal static partial class TogetherScenarios
 {
@@ -33,6 +33,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(LiveFrameLimit);
         Scenarios.Run(LiveLobbyFull);
         Scenarios.Run(LiveRateLimit);
+        Scenarios.Run(LiveSceneCrossing);
         Scenarios.Run(LiveKeepAlive);
     }
 
@@ -47,8 +48,8 @@ internal static partial class TogetherScenarios
 
     static Uri LiveUri(string lobbyId) => WebSocketTransport.LobbyUri(liveRelay!, lobbyId)!;
 
-    static Player LivePlayer(string name, int seed, string plugin = "0.1.0.0") =>
-        new(lobbyId => new WebSocketTransport(LiveUri(lobbyId)), name, seed, plugin, clock: () => Environment.TickCount64);
+    static Player LivePlayer(string name, int seed, string plugin = "0.1.0.0", bool scene = false) =>
+        new(lobbyId => new WebSocketTransport(LiveUri(lobbyId)), name, seed, plugin, clock: () => Environment.TickCount64, scene: scene);
 
     /// <summary>Ticks every player (the session, then a writer frame) every 10 ms until <paramref name="done"/> or <paramref name="seconds"/> pass; whether it came.</summary>
     static bool Until(Player[] players, Func<bool> done, double seconds = 5)
@@ -179,6 +180,40 @@ internal static partial class TogetherScenarios
         }
     }
 
+    /// <summary>
+    /// Scene sync over the real relay: a light made on one side has the seq of its ack on both; then both change it at once with the frames truly
+    /// crossing (the second side sends before reading the first's, held unread), and both end on the frame the relay stamped last.
+    /// </summary>
+    static void LiveSceneCrossing()
+    {
+        Player[] players = [LivePlayer("Ada Ace", 1, scene: true), LivePlayer("Bea Bee", 2, scene: true)];
+        var (a, b) = (players[0], players[1]);
+        Assertions.Check(JoinLive(players), $"two scene players in a fresh lobby ({Describe(players)})");
+        var light = a.Rig().AddLight();
+        var made = Until(players, () => b.Rig().Lights.Views.Count == 1 && a.Session.Unacked == 0 && b.Session.Unacked == 0);
+        var id = a.Rig().Sync.IdOf(SceneKind.Light, light);
+        Assertions.Check(made && id is { } synced && a.Rig().Sync.SeqOf(synced) is > 0 && b.Rig().Sync.SeqOf(synced) == a.Rig().Sync.SeqOf(synced),
+            "a light made over the live relay: on both sides, held with the seq its ack gave");
+        var bLight = b.Rig().Lights.Views.Single().Id;
+        var before = a.Rig().Sync.SeqOf(id!.Value);
+        // The maker's lock goes after a second without changes.
+        Settle(players, 1.3);
+
+        var (aSent, bSent) = (a.Wire!.Data, b.Wire!.Data);
+        b.Wire.Paused = true;
+        a.Rig().SetRange(light, 8);
+        b.Rig().SetRange(bLight, 9);
+        var crossed = Until(players, () => a.Wire.Data > aSent && b.Wire.Data > bSent, 3);
+        // Ada's change reaches Bea's connection, unread.
+        Settle(players, 0.3);
+        b.Wire.Paused = false;
+        var converged = Until(players, () => a.Rig().Range(light) == b.Rig().Range(bLight) && a.Rig().Sync.Pending == 0 && b.Rig().Sync.Pending == 0 &&
+                                             a.Session.Unacked == 0 && b.Session.Unacked == 0 && a.Rig().Sync.SeqOf(id.Value) == b.Rig().Sync.SeqOf(id.Value), 8);
+        Assertions.Check(crossed && converged && a.Rig().Range(light) is 8 or 9 && a.Rig().Sync.SeqOf(id.Value) > before,
+            $"crossing on the live relay: both end on one value with the same, newer seq ({a.Rig().Range(light)} / {b.Rig().Range(bLight)}, seq {a.Rig().Sync.SeqOf(id.Value)} / {b.Rig().Sync.SeqOf(id.Value)})");
+        Leave(players);
+    }
+
     static void Leave(params Player[] players)
     {
         foreach (var player in players)
@@ -298,7 +333,7 @@ internal static partial class TogetherScenarios
         Leave(players);
     }
 
-    /// <summary>A pose of <paramref name="actor"/> with as many bones as keep its sealed frame (base64, with the JSON's escapes) safely within the limit.</summary>
+    /// <summary>A pose of <paramref name="actor"/> with as many bones as keep its sealed frame (base64, written unescaped) safely within the limit.</summary>
     static Dictionary<string, MotionTransform> NearLimitPose(Guid actor)
     {
         var overhead = Encoding.UTF8.GetByteCount(RelayFrames.Data(""));
@@ -309,8 +344,8 @@ internal static partial class TogetherScenarios
             for (var j = i; j < i + 10; j++)
                 more[TogetherCodec.BoneKey(SkeletonSlot.Body, 0, $"j_x_{j:0000}")] = MotionTransform.Identity;
             var base64 = (TogetherCodec.Encode(new PosePayload(actor, true, more, true)).Length + 28 + 2) / 3 * 4;
-            // A '+' is written as +: one in 64 characters on average, five bytes more each; 600 bytes kept for the spread.
-            if (overhead + base64 + base64 * 5 / 64 > RelayFrames.MaxFrameBytes - 600)
+            // Base64 is written as it is (a '+' not escaped); 600 bytes kept for the ref and the pose's own size spread.
+            if (overhead + base64 > RelayFrames.MaxFrameBytes - 600)
                 return bones;
             bones = more;
         }

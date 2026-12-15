@@ -1,0 +1,158 @@
+using System.Text.Json.Nodes;
+using InstantPose.Game;
+
+namespace InstantPose.Together;
+
+/// <summary>
+/// The controller's whole states in the game (<see cref="ISceneStates"/>, gpose-together-map section 3.10), through the World editor's own services
+/// as its panel uses them: the environment as <see cref="EnvironmentRecords"/> captures and applies it, with what the record lacks given back
+/// to the game (a time or weather unlocked, a section switched off, the water thawed) so an unlock reaches the followers too; void mode
+/// (<see cref="WorldVoid"/>); the studio set by its layout, variant choices and matching lights (<see cref="StudioSets"/>), placed where the
+/// controller placed it; the stage by its id, radius, duty sky and a generated stage's layers (<see cref="WorldStage"/>; the layers held for the
+/// lobby only, never in the settings, <see cref="WorldStage.SetLobbyLayers"/>), shown at the controller's offset (v1 lobbies share one instance,
+/// so one world place is the same place for everyone). Waits outside GPose and while the stage's duty is still read. Framework thread only.
+/// </summary>
+internal sealed class TogetherStates(PoseSession session) : ISceneStates
+{
+    private const string Reason = "GPose Together";
+
+    public JsonObject? Read(string kind)
+    {
+        switch (kind)
+        {
+            case "env":
+                var environment = EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+                return EnvironmentRecords.Problem(environment) == null ? EnvironmentRecords.Write(environment) : null;
+            case "void":
+                return SceneStates.Write(new VoidState(session.WorldVoid.On));
+            case "studio":
+                var studio = session.StudioSets;
+                var choices = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var group in studio.Catalog.Groups)
+                    if (studio.Choice(group.Name) is { } option)
+                        choices[group.Name] = option;
+                return SceneStates.Write(new StudioState(studio.Layout?.Name, choices, studio.MatchingLights, studio.Origin?.Position, studio.Origin?.Yaw ?? 0));
+            case "stage":
+                var stage = session.Stage;
+                int[]? layers = stage.Scene?.Layers is { } shown ? [.. shown.Select((layer, index) => (layer, index)).Where(each => each.layer.On).Select(each => each.index)] : null;
+                return SceneStates.Write(new StageState(stage.Scene?.Id ?? stage.PendingShow, stage.Radius, stage.DutySky, layers, stage.Scene != null ? stage.Offset : null));
+            default:
+                return null;
+        }
+    }
+
+    public ApplyResult Apply(string kind, JsonObject state)
+    {
+        if (!session.GPose.IsGPosing)
+            return ApplyResult.Deferred;
+        return kind switch
+        {
+            "env" => Environment(state),
+            "void" => Void(state),
+            "studio" => Studio(state),
+            "stage" => Stage(state),
+            _ => ApplyResult.Failed,
+        };
+    }
+
+    private ApplyResult Environment(JsonObject state)
+    {
+        if (EnvironmentRecords.Read(state, out _) is not { } record)
+            return ApplyResult.Failed;
+        var (locks, sections, water) = (session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+        EnvironmentRecords.Apply(record, true, locks, sections, water);
+        if (record.Time == null && locks.HeldTime != null)
+            locks.ReleaseTime(Reason);
+        if (record.Weather == null && locks.HeldWeather != null)
+            locks.ReleaseWeather(Reason);
+        var listed = record.Sections.Aggregate(WorldParts.None, (all, section) => all | section.Section);
+        if ((sections.On & ~listed) is var off and not WorldParts.None)
+            sections.Release(off, Reason);
+        if (!record.WaterFrozen && water.WaterFrozen)
+            water.Unfreeze(Reason);
+        return ApplyResult.Applied;
+    }
+
+    private ApplyResult Void(JsonObject state)
+    {
+        if (SceneStates.ReadVoid(state) is not { } want)
+            return ApplyResult.Failed;
+        var scenery = session.WorldVoid;
+        if (want.On == scenery.On)
+            return ApplyResult.Applied;
+        if (!want.On)
+        {
+            scenery.Restore(Reason);
+            return ApplyResult.Applied;
+        }
+        return scenery.Enable() == null ? ApplyResult.Applied : ApplyResult.Failed;
+    }
+
+    private ApplyResult Studio(JsonObject state)
+    {
+        if (SceneStates.ReadStudio(state) is not { } want)
+            return ApplyResult.Failed;
+        var studio = session.StudioSets;
+        if (want.Layout == null)
+        {
+            if (studio.Layout != null)
+                studio.Clear(Reason);
+        }
+        else if (!string.Equals(studio.Layout?.Name, want.Layout, StringComparison.OrdinalIgnoreCase) || Moved(studio.Origin, want))
+        {
+            if (studio.Refusal() is { } refused)
+                return refused == StudioSets.NotInGPose ? ApplyResult.Deferred : ApplyResult.Failed;
+            var (placed, problem) = studio.Place(want.Layout, want.At is { } at ? (at, want.Yaw) : null);
+            if (!placed)
+                return problem == StudioSets.NoSubject ? ApplyResult.Deferred : ApplyResult.Failed;
+        }
+        foreach (var group in studio.Catalog.Groups)
+        {
+            var option = want.Choices.GetValueOrDefault(group.Name);
+            if (studio.Choice(group.Name) != option)
+                studio.SetChoice(group.Name, option);
+        }
+        studio.SetMatchingLights(want.Lights);
+        return ApplyResult.Applied;
+    }
+
+    private ApplyResult Stage(JsonObject state)
+    {
+        if (SceneStates.ReadStage(state) is not { } want)
+            return ApplyResult.Failed;
+        var stage = session.Stage;
+        if (want.Id == null)
+        {
+            stage.CancelPending();
+            if (stage.On)
+                stage.Hide();
+            return ApplyResult.Applied;
+        }
+        stage.SetDutySky(want.Sky);
+        stage.SetRadius(want.Radius);
+        // The lobby's layers, never written to the settings; a duty still being read builds them once it is.
+        if (want.Layers is { } layers && StageIds.Territory(want.Id) is { } zone && stage.SetLobbyLayers(zone, layers.ToHashSet()) == WorldStage.Scanning)
+            return ApplyResult.Deferred;
+        // The controller's stage still being read there: shown here once it stands, where it stands.
+        if (want.At is not { } at)
+            return ApplyResult.Applied;
+        if (stage.Scene?.Id == want.Id)
+            return stage.MoveTo(at) == WorldStage.NotGPosing ? ApplyResult.Deferred : ApplyResult.Applied;
+        if (stage.PendingShow == want.Id)
+            return ApplyResult.Applied;
+        // Still reading the duty's files: the stage shows it once they are read.
+        return stage.Request(want.Id, at) switch
+        {
+            null or WorldStage.Scanning => ApplyResult.Applied,
+            WorldStage.NoActor or WorldStage.NotGPosing => ApplyResult.Deferred,
+            _ => ApplyResult.Failed,
+        };
+    }
+
+    /// <summary>The lobby left: the stage layers held for it go (each zone builds with its kept set again).</summary>
+    public void Forget() => session.Stage.ForgetLobbyLayers();
+
+    // Placed elsewhere than the controller's set: a centimetre or a tenth of a degree apart.
+    private static bool Moved((System.Numerics.Vector3 Position, float Yaw)? origin, StudioState want) =>
+        want.At is { } at && (origin is not { } placed || System.Numerics.Vector3.Distance(placed.Position, at) > 0.01f || MathF.Abs(placed.Yaw - want.Yaw) > 0.002f);
+}

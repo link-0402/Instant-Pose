@@ -1,0 +1,1124 @@
+using System.Numerics;
+using System.Text;
+using System.Text.Json.Nodes;
+using InstantPose.Game;
+using InstantPose.Posing;
+using InstantPose.Tests.Support;
+using InstantPose.Together;
+
+namespace InstantPose.Tests;
+
+/// <summary>
+/// GPose Together's scene sync (G1b, gpose-together-map section 3.10) on two and three sessions over the loopback relay, each with the real light,
+/// prop, camera and bone link lists over fake games and fake whole states: the scene payloads' codec; a light, prop and camera made, changed and
+/// deleted on one side and the other, their ids kept and the view not switched; nothing echoed back; the soft locks holding another player's change
+/// and the newer-than-your-last rule; the whole states from the controller only; Follow off then on; an owner leaving; the join snapshot in
+/// chunks under the frame limit, the newcomer keeping and publishing its own; a bone-linked light whose actor can't be found here; and changes
+/// waiting while the game isn't ready, GPose's end no delete.
+/// </summary>
+internal static partial class TogetherScenarios
+{
+    static void RunScene()
+    {
+        Scenarios.Run(SceneCodec);
+        Scenarios.Run(SceneRoundTrip);
+        Scenarios.Run(SceneNoEcho);
+        Scenarios.Run(SceneLocksDeferNewer);
+        Scenarios.Run(SceneControllerOnlyStates);
+        Scenarios.Run(SceneFollowOffOn);
+        Scenarios.Run(SceneOwnerLeaves);
+        Scenarios.Run(SceneJoinSnapshot);
+        Scenarios.Run(SceneBoneLinkUnresolvable);
+        Scenarios.Run(SceneApplyWaitsNotReady);
+        Scenarios.Run(SceneCameraCurrentWaits);
+        Scenarios.Run(SceneSyncRules);
+        Scenarios.Run(SceneSnapshotRequest);
+        Scenarios.Run(SceneBaselineSameFrame);
+        Scenarios.Run(SceneSendAnswered);
+        Scenarios.Run(SceneAnswersByRef);
+        Scenarios.Run(SceneCameraDeleteAfterSwitch);
+        Scenarios.Run(SceneCameraChangeAfterSwitch);
+        Scenarios.Run(SceneEarlyPayloadsHeld);
+        Scenarios.Run(SceneEarlyPayloadsBounded);
+        Scenarios.Run(SceneRejoinKeepsIds);
+        Scenarios.Run(SceneOtherLobbyFresh);
+        Scenarios.Run(SceneControllerFollowOff);
+        Scenarios.Run(SceneRetriesSpaced);
+        Scenarios.Run(SceneRateLimitedResent);
+    }
+
+    /// <summary>A game holding lights by address.</summary>
+    sealed class SceneLightGame : ILightGame
+    {
+        public readonly Dictionary<nint, LightValues> Live = [];
+        private nint next = 0x1000;
+        public bool InGPose { get; set; } = true;
+        public bool Unloading => false;
+        public FreePose? CameraPose { get; set; } = new(new Vector3(1, 2, 3), 0.7f, -0.3f);
+
+        public (nint Address, string? Problem) Create(LightValues values, LightFields fields)
+        {
+            next += 0x100;
+            Live[next] = default(LightValues).With(values, fields);
+            return (next, null);
+        }
+
+        public bool Alive(nint address) => Live.ContainsKey(address);
+
+        public LightRead? Read(nint address) => Live.TryGetValue(address, out var values) ? new LightRead(values, 0, true) : null;
+
+        public bool Write(nint address, LightValues values, LightFields fields)
+        {
+            if (!Live.TryGetValue(address, out var now))
+                return false;
+            Live[address] = now.With(values, fields);
+            return true;
+        }
+
+        public bool SetVisible(nint address, bool visible) => Live.ContainsKey(address);
+
+        public void Destroy(nint address) => Live.Remove(address);
+
+        public nint CameraSlot(int index) => 0;
+
+        public string? CameraLightOff(int index, CameraLightMethod method) => null;
+
+        public WorldWalk WalkWorld() => new([], 0, 0, false);
+
+        public bool SetWorldVisible(nint address, bool visible) => false;
+
+        public bool FileExists(string path) => false;
+
+        public string? TextureUnavailable => null;
+
+        public string? SetTexture(nint address, string path) => "No textures here.";
+
+        public bool ClearTexture(nint address) => Live.ContainsKey(address);
+
+        public LightTextureRead? ReadTexture(nint address) => null;
+    }
+
+    /// <summary>A game holding props by address.</summary>
+    sealed class ScenePropGame : IPropGame
+    {
+        public readonly Dictionary<nint, ActorTransform> Live = [];
+        private nint next = 0x9000;
+        public bool InGPose { get; set; } = true;
+        public bool Unloading => false;
+        public Vector3? YourSpot { get; set; } = new Vector3(1, 0, 1);
+        public Vector3? CameraSpot { get; set; } = new Vector3(5, 1, 5);
+
+        public (nint Address, string? Problem) Create(PropModel model, byte stain0, byte stain1, ActorTransform transform)
+        {
+            next += 0x100;
+            Live[next] = transform;
+            return (next, null);
+        }
+
+        public bool Alive(nint address) => Live.ContainsKey(address);
+
+        public bool SetTransform(nint address, ActorTransform transform)
+        {
+            if (!Live.ContainsKey(address))
+                return false;
+            Live[address] = transform;
+            return true;
+        }
+
+        public bool Reload(nint address, PropModel model, byte stain0, byte stain1, ActorTransform transform, bool hidden) => Live.ContainsKey(address);
+
+        public bool SetHidden(nint address, bool hidden) => Live.ContainsKey(address);
+
+        public void Destroy(nint address) => Live.Remove(address);
+
+        public PropRead? Read(nint address) => Live.TryGetValue(address, out var transform) ? new PropRead(new PropModel(9001, 269, 1), 0, 0, 0, transform) : null;
+    }
+
+    /// <summary>Your character (201) and the stand-in at 202 tracked, each one's every bone at a place of its own, moved by <see cref="Shift"/>.</summary>
+    sealed class SceneBones : IBoneLinkGame
+    {
+        public readonly HashSet<ActorId> Actors = [SceneRig.Actor(You), SceneRig.Actor(Other)];
+        public Vector3 Shift;
+        public bool InGPose { get; set; } = true;
+
+        public bool Tracked(ActorId actor) => Actors.Contains(actor);
+
+        public WorldPlace? Bone(ActorId actor, string bone) =>
+            Actors.Contains(actor) ? new WorldPlace(new Vector3(actor.ObjectIndex - 200, 1, 0) + Shift, Quaternion.Identity) : null;
+    }
+
+    /// <summary>The controller's whole states as a game would hold them: each kind's JSON now, taken whole on an apply, deferred while not <see cref="Ready"/>.</summary>
+    sealed class FakeStates : ISceneStates
+    {
+        public readonly Dictionary<string, JsonObject> Now = new(StringComparer.Ordinal)
+        {
+            ["env"] = EnvironmentRecords.Write(new EnvironmentRecord(null, null, [], false)),
+            ["void"] = SceneStates.Write(new VoidState(false)),
+            ["studio"] = SceneStates.Write(new StudioState(null, new Dictionary<string, string>(), false)),
+            ["stage"] = SceneStates.Write(new StageState(null, 30, false, null)),
+        };
+
+        public readonly List<string> Applies = [];
+        public bool Ready = true;
+        public bool Refuse;
+        public int Tries;
+        public int Forgets;
+
+        public void Forget() => Forgets++;
+
+        public JsonObject? Read(string kind) => Now.TryGetValue(kind, out var state) ? (JsonObject)state.DeepClone() : null;
+
+        public ApplyResult Apply(string kind, JsonObject state)
+        {
+            if (!Ready)
+                return ApplyResult.Deferred;
+            Tries++;
+            if (Refuse)
+                return ApplyResult.Failed;
+            Now[kind] = (JsonObject)state.DeepClone();
+            Applies.Add(kind);
+            return ApplyResult.Applied;
+        }
+
+        public string Text(string kind) => Now[kind].ToJsonString();
+    }
+
+    sealed class NoSwitches : ICameraSwitches
+    {
+        public void Apply(CameraPlan plan)
+        {
+        }
+    }
+
+    /// <summary>One player's scene: the real lists over fake games, the adapter on them, and the sync on the player's ids and clock.</summary>
+    sealed class SceneRig
+    {
+        public readonly SceneLightGame LightGame = new();
+        public readonly ScenePropGame PropGame = new();
+        public readonly SceneBones BoneGame = new();
+        public readonly CameraScenarios.FakeGame CameraGame = new();
+        public readonly List<string> Warnings = [];
+        public readonly LightList Lights;
+        public readonly PropSpawns Props;
+        public readonly BoneLinkList Links;
+        public readonly CameraList Cameras;
+        public readonly FakeStates States = new();
+        public readonly SceneObjects Objects;
+        public readonly SceneSync Sync;
+        public bool Busy;
+
+        public SceneRig(SyncIds ids, Func<long> clock, Action<string> log)
+        {
+            Lights = new LightList(LightGame, Warnings.Add);
+            Props = new PropSpawns(PropGame, Warnings.Add);
+            Links = new BoneLinkList(BoneGame, Lights, Props, Warnings.Add);
+            var baseline = new CameraBaseline(CameraGame);
+            baseline.Take();
+            Cameras = new CameraList(new CameraControl(CameraGame, baseline, new NoSwitches()));
+            Objects = new SceneObjects(Lights, Props, Cameras, Links, () => InGPose, () => Busy,
+                actor => ids.LinkId(actor.ObjectIndex, actor.ObjectIndex == You),
+                id => ids.LinkActor(id) is { } index && BoneGame.Tracked(Actor(index)) ? Actor(index) : null);
+            Sync = new SceneSync(Objects, States, clock, log);
+        }
+
+        public static ActorId Actor(int objectIndex) => new(objectIndex, 0x10000 + objectIndex);
+
+        public bool InGPose { get; private set; } = true;
+
+        /// <summary>GPose ends as PoseSession ends it: the links cleared, every light and prop destroyed, the cameras cleared.</summary>
+        public void EndGPose()
+        {
+            Links.Clear();
+            Lights.DeleteAll();
+            Props.DeleteAll();
+            Cameras.Clear();
+            InGPose = LightGame.InGPose = PropGame.InGPose = BoneGame.InGPose = false;
+        }
+
+        public void StartGPose() => InGPose = LightGame.InGPose = PropGame.InGPose = BoneGame.InGPose = true;
+
+        public int AddLight()
+        {
+            var (light, problem) = Lights.Add((uint)LightShapeId.SpotLight);
+            return light?.Id ?? throw new InvalidOperationException(problem);
+        }
+
+        public int AddProp()
+        {
+            var (prop, problem) = Props.Add(new PropModel(9001, 269, 1));
+            return prop?.Id ?? throw new InvalidOperationException(problem);
+        }
+
+        public int AddCamera()
+        {
+            if (Cameras.Create() is { } problem)
+                throw new InvalidOperationException(problem);
+            return Cameras.Current.Id;
+        }
+
+        public float Range(int light) => Lights.Read(light)!.Value.Values.Range;
+
+        public void SetRange(int light, float range) => Lights.Set(light, default(LightValues) with { Range = range }, LightFields.Range);
+
+        /// <summary>The one light here with the sync id, by its list id.</summary>
+        public int LightOf(Guid id) => Sync.LocalOf(id) ?? throw new InvalidOperationException($"no light {id} here");
+    }
+
+    static Player[] SceneLobby(int count)
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var names = new[] { "Ada", "Bea", "Cid" };
+        return Lobby(relay, [.. Enumerable.Range(0, count).Select(i => new Player(relay, names[i], i + 1, scene: true))]);
+    }
+
+    static SceneRig Rig(this Player player) => player.Scene!;
+
+    static void SceneCodec()
+    {
+        var rig = new SceneRig(new SyncIds(new Resolver()), () => 0, _ => { });
+        var light = rig.Objects.Read(SceneKind.Light, rig.AddLight())!;
+        var prop = rig.Objects.Read(SceneKind.Prop, rig.AddProp())!;
+        var camera = rig.Objects.Read(SceneKind.Camera, rig.AddCamera())!;
+        var id = Guid.NewGuid();
+        var json = Encoding.UTF8.GetString(TogetherCodec.Encode(new ScenePayload(SceneKind.Light, id, false, 3, light)));
+        Assertions.Check(json.StartsWith($$"""{"v":1,"k":"light","id":"{{id:D}}","op":"set","owner":3,"rec":{""", StringComparison.Ordinal),
+            $"the wire shape: v, k, id, op, owner, rec ({json[..Math.Min(json.Length, 90)]})");
+        var all = true;
+        foreach (var (kind, record) in new[] { (SceneKind.Light, light), (SceneKind.Prop, prop), (SceneKind.Camera, camera) })
+            all &= TogetherCodec.Decode(TogetherCodec.Encode(new ScenePayload(kind, id, false, 3, record))) is ScenePayload { Delete: false, Owner: 3 } back &&
+                   back.Object == kind && back.Id == id && back.Record!.ToJsonString() == record.ToJsonString() && back.Kind == SceneKinds.Name(kind);
+        Assertions.Check(all, "a light, a prop and a camera round-trip: kind, id, owner, the record to the same JSON");
+        Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new ScenePayload(SceneKind.Prop, id, true, 2, null))) is ScenePayload { Object: SceneKind.Prop, Delete: true, Owner: 2, Record: null } gone &&
+                         gone.Id == id, "a delete round-trips with no record");
+        var state = SceneStates.Write(new StageState("tt777", 42.5f, true, [3, 1], new Vector3(1.5f, -2, 300)));
+        Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new StatePayload("stage", state))) is StatePayload { StateKind: "stage" } stage &&
+                         SceneStates.ReadStage(stage.State) is { Id: "tt777", Radius: 42.5f, Sky: true, Layers: [1, 3] } readStage && readStage.At == new Vector3(1.5f, -2, 300) &&
+                         TogetherCodec.Decode(TogetherCodec.Encode(new StatePayload("studio", SceneStates.Write(new StudioState("Paper", new Dictionary<string, string> { ["Backdrop"] = "Blue" }, true, new Vector3(4, 0, -9), 0.75f))))) is
+                             StatePayload { State: var studio } && SceneStates.ReadStudio(studio) is { Layout: "Paper", Lights: true, Yaw: 0.75f } read && read.Choices["Backdrop"] == "Blue" && read.At == new Vector3(4, 0, -9),
+            "a stage and a studio state round-trip, with the place they stand at");
+        Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new SnapPayload(id, 1, 2, "part \"two\" é"))) is SnapPayload { Index: 1, Count: 2, Data: "part \"two\" é" } snap &&
+                         snap.Id == id, "a snapshot chunk round-trips");
+
+        var anchored = (JsonObject)camera.DeepClone();
+        anchored["Anchor"] = "Target";
+        var brokenLight = (JsonObject)light.DeepClone();
+        brokenLight.Remove("Range");
+        Assertions.Check(TogetherCodec.Decode("""{"v":1,"k":"light"}"""u8) == null &&
+                         TogetherCodec.Decode(TogetherCodec.Encode(new ScenePayload(SceneKind.Camera, id, false, 1, anchored))) == null &&
+                         TogetherCodec.Decode(TogetherCodec.Encode(new ScenePayload(SceneKind.Light, id, false, 1, brokenLight))) == null &&
+                         TogetherCodec.Decode(Encoding.UTF8.GetBytes($$"""{"v":1,"k":"prop","id":"{{id}}","op":"set","owner":1}""")) == null &&
+                         TogetherCodec.Decode(Encoding.UTF8.GetBytes($$"""{"v":1,"k":"prop","id":"x","op":"del","owner":1}""")) == null,
+            "refused: a scene kind with nothing, a camera anchored to a target, a light missing a value, a set with no record, a bad id");
+        Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new SnapPayload(id, 2, 2, "x"))) == null &&
+                         TogetherCodec.Decode(TogetherCodec.Encode(new SnapPayload(id, 0, TogetherCodec.MaxSnapChunks + 1, "x"))) == null &&
+                         TogetherCodec.Decode("""{"v":1,"k":"void","s":{"On":1}}"""u8) == null &&
+                         TogetherCodec.Decode("""{"v":1,"k":"env","s":{"Version":99}}"""u8) == null &&
+                         TogetherCodec.Decode("""{"v":1,"k":"stage","s":{"Id":null,"Radius":5,"Sky":false,"Layers":[1.5]}}"""u8) == null,
+            "refused: a chunk index past its count, too many chunks, a void that isn't true or false, an environment it can't read, a layer that isn't whole");
+    }
+
+    static void SceneRoundTrip()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var light = a.Rig().AddLight();
+        var prop = a.Rig().AddProp();
+        var camera = a.Rig().AddCamera();
+        Tick(players, 5);
+        var ids = SceneKindsAll.ToDictionary(kind => kind, kind => a.Rig().Sync.Owners(kind).Keys.Single());
+        Assertions.Check(SceneKindsAll.All(kind => b.Rig().Sync.Owners(kind) is { Count: 1 } owners && owners.Single().Key == ids[kind] && owners.Single().Value == a.Session.You),
+            "made: each object reached the other with the sender's id, owned by the sender");
+        Assertions.Check(b.Rig().Lights.Views.Count == 1 && b.Rig().Props.Views.Count == 1 && b.Rig().Cameras.Cameras.Count == 2,
+            "made: a light, a prop and a camera entry on the other side");
+        Assertions.Check(b.Rig().Cameras.Current.Kind == CameraKind.Default && b.Rig().Cameras.Find(b.Rig().Sync.LocalOf(ids[SceneKind.Camera])!.Value)!.Name == a.Rig().Cameras.Find(camera)!.Name,
+            "made: the camera is listed with its name, the other's view not switched to it");
+        var (bLight, bProp, bCamera) = (b.Rig().LightOf(ids[SceneKind.Light]), b.Rig().Sync.LocalOf(ids[SceneKind.Prop])!.Value, b.Rig().Sync.LocalOf(ids[SceneKind.Camera])!.Value);
+
+        a.Rig().SetRange(light, 7.5f);
+        var moved = new ActorTransform(new Vector3(4, 0.5f, -2), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1), new Vector3(2));
+        a.Rig().Props.SetTransform(prop, moved);
+        a.Rig().Cameras.Rename(camera, "Wide");
+        Tick(players, 5);
+        Assertions.Check(b.Rig().Range(bLight) == 7.5f && b.Rig().Props.Find(bProp)!.Transform == moved && b.Rig().Cameras.Find(bCamera)!.Name == "Wide",
+            "changed: the light's range, the prop's place and the camera's name reached the other");
+        Assertions.Check(b.Rig().LightOf(ids[SceneKind.Light]) == bLight && b.Rig().Sync.LocalOf(ids[SceneKind.Prop]) == bProp && b.Rig().Sync.LocalOf(ids[SceneKind.Camera]) == bCamera &&
+                         b.Rig().Lights.Views.Count == 1, "changed: the same objects changed in place, not made again");
+
+        // The maker's lock from its change gone first (a second idle), else this waits behind it.
+        Tick(players, 10);
+        b.Rig().SetRange(bLight, 2);
+        Tick(players, 5);
+        Assertions.Check(a.Rig().Range(light) == 2 && a.Rig().Sync.Owners(SceneKind.Light)[ids[SceneKind.Light]] == a.Session.You,
+            "changed by the other: anyone may change it, the owner stays");
+
+        a.Rig().Lights.Delete(light);
+        a.Rig().Props.Delete(prop);
+        a.Rig().Cameras.Delete(camera);
+        // The other's lock from its change holds the light's delete back for the rest of its second.
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Lights.Views.Count == 0 && b.Rig().Props.Views.Count == 0 && b.Rig().Cameras.Cameras.Count == 1 &&
+                         SceneKindsAll.All(kind => b.Rig().Sync.Count(kind) == 0 && a.Rig().Sync.Count(kind) == 0),
+            "deleted: gone on the other side and from both tables");
+        Assertions.Check(b.Session.Locks.Count == 0 && a.Session.Locks.Count == 0, "deleted: no lock left behind");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static readonly SceneKind[] SceneKindsAll = [SceneKind.Light, SceneKind.Prop, SceneKind.Camera];
+
+    static void SceneNoEcho()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 15);
+        var (aSent, bSent) = (a.Wire!.Data, b.Wire!.Data);
+        var light = a.Rig().AddLight();
+        Tick(players, 20);
+        Assertions.Check(b.Rig().Lights.Views.Count == 1 && b.Wire.Data == bSent && b.Rig().Sync.Locked == 0,
+            $"applied on the other side, which sent nothing back and took no lock ({b.Wire.Data - bSent} frames)");
+        Assertions.Check(a.Wire.Data - aSent == 3 && a.Rig().Sync.Locked == 0 && b.Session.Locks.Count == 0,
+            $"the maker sent the lock, the light and, a second later, the lock back: 3 frames ({a.Wire.Data - aSent})");
+        (aSent, bSent) = (a.Wire.Data, b.Wire.Data);
+        b.Rig().SetRange(b.Rig().Lights.Views.Single().Id, 3);
+        Tick(players, 20);
+        Assertions.Check(a.Rig().Range(light) == 3 && a.Wire.Data == aSent && b.Wire.Data - bSent == 3,
+            $"the other way too: applied, nothing back ({a.Wire.Data - aSent} frames from the maker)");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static void SceneLocksDeferNewer()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var light = a.Rig().AddLight();
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Light).Keys.Single();
+        var bLight = b.Rig().LightOf(id);
+
+        // A newer change while you hold the lock: it waits, then lands.
+        a.Rig().SetRange(light, 3);
+        Tick(players, 2);
+        Assertions.Check(b.Rig().Range(bLight) == 3 && b.Session.Locks.ContainsKey(id.ToString("D")), "newer: the other has the change and sees the lock");
+        b.Rig().SetRange(bLight, 5);
+        Tick(players, 2);
+        Assertions.Check(a.Rig().Range(light) == 3 && a.Rig().Sync.Pending == 1 && a.Rig().Sync.Locked == 1,
+            "newer: while the lock holds, the other's change waits");
+        Tick(players, 12);
+        Assertions.Check(a.Rig().Range(light) == 5 && b.Rig().Range(bLight) == 5 && a.Rig().Sync.Pending == 0,
+            "newer: the lock given back, the other's later change lands; both show it");
+
+        // Both change at once with the frames truly crossing: the other side sends before it has read this side's frame (held in flight).
+        // Every client ends on the frame the relay stamped last.
+        Tick(players, 12);
+        b.Wire!.Paused = true;
+        a.Rig().SetRange(light, 8);
+        b.Rig().SetRange(bLight, 9);
+        Tick(players, 1);
+        b.Wire.Paused = false;
+        Tick(players, 2);
+        Assertions.Check(a.Rig().Range(light) == 8 && a.Rig().Sync.Pending == 1, "crossing: the other's change waits behind the lock");
+        Tick(players, 15);
+        Assertions.Check(a.Rig().Range(light) == 9 && b.Rig().Range(bLight) == 9 && a.Rig().Sync.Pending == 0 && b.Rig().Sync.Pending == 0 &&
+                         a.Rig().Sync.SeqOf(id) == b.Rig().Sync.SeqOf(id),
+            $"crossing in flight: both end on the frame the relay stamped last, with its seq; no split ({a.Rig().Range(light)} / {b.Rig().Range(bLight)})");
+
+        // The same the other way round: this side's frame stamped last.
+        Tick(players, 12);
+        a.Wire!.Paused = true;
+        b.Rig().SetRange(bLight, 4);
+        a.Rig().SetRange(light, 6);
+        Tick([b, a], 1);
+        a.Wire.Paused = false;
+        Tick(players, 20);
+        Assertions.Check(a.Rig().Range(light) == 6 && b.Rig().Range(bLight) == 6 && a.Rig().Sync.SeqOf(id) == b.Rig().Sync.SeqOf(id),
+            $"crossing the other way: both end on the later frame ({a.Rig().Range(light)} / {b.Rig().Range(bLight)})");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static void SceneControllerOnlyStates()
+    {
+        var players = SceneLobby(3);
+        var (a, b, c) = (players[0], players[1], players[2]);
+        Tick(players, 5);
+        var before = c.Rig().States.Text("void");
+        b.Rig().States.Now["void"] = SceneStates.Write(new VoidState(true));
+        Tick(players, 5);
+        Assertions.Check(a.Rig().States.Text("void") == before && c.Rig().States.Text("void") == before && a.Rig().Sync.Latest("void") is { } kept &&
+                         SceneStates.ReadVoid(kept) is { On: false }, "a member without the role changing its own void mode sends nothing");
+        b.Session.Send(new StatePayload("void", SceneStates.Write(new VoidState(true))));
+        Tick(players, 3);
+        Assertions.Check(a.Session.Dropped(DropReason.ControllerOnly) == 1 && c.Session.Dropped(DropReason.ControllerOnly) == 1 && c.Rig().States.Text("void") == before,
+            "a void state sent by a member without the role anyway: dropped by both others");
+        a.Rig().States.Now["env"] = EnvironmentRecords.Write(new EnvironmentRecord(null, 3, [], false));
+        a.Rig().States.Now["stage"] = SceneStates.Write(new StageState("tt777", 25, true, [0, 2]));
+        Tick(players, 5);
+        Assertions.Check(b.Rig().States.Text("env") == a.Rig().States.Text("env") && c.Rig().States.Text("env") == a.Rig().States.Text("env") &&
+                         b.Rig().States.Text("stage") == a.Rig().States.Text("stage") && c.Rig().States.Text("stage") == a.Rig().States.Text("stage"),
+            "the controller's environment and stage reach both members");
+        Assertions.Check(b.Rig().States.Text("void") == SceneStates.Write(new VoidState(true)).ToJsonString(),
+            "a member's own void mode, which the controller never changed, stays its own");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static void SceneFollowOffOn()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 5);
+        b.Rig().Sync.Follow = false;
+        var own = b.Rig().States.Text("void");
+        a.Rig().States.Now["void"] = SceneStates.Write(new VoidState(true));
+        Tick(players, 5);
+        a.Rig().States.Now["studio"] = SceneStates.Write(new StudioState("Paper", new Dictionary<string, string> { ["Backdrop"] = "Blue" }, true));
+        Tick(players, 5);
+        Assertions.Check(b.Rig().States.Text("void") == own && b.Rig().Sync.Latest("void")!.ToJsonString() == a.Rig().States.Text("void") &&
+                         b.Rig().Sync.Latest("studio")!.ToJsonString() == a.Rig().States.Text("studio") && b.Rig().Sync.Pending == 0,
+            "Follow off: the controller's void mode and studio set kept, not applied, nothing counted as waiting");
+        b.Rig().Sync.Follow = true;
+        Tick(players, 2);
+        Assertions.Check(b.Rig().States.Text("void") == a.Rig().States.Text("void") && b.Rig().States.Text("studio") == a.Rig().States.Text("studio"),
+            "Follow back on: the latest of each applied at once");
+        var applies = b.Rig().States.Applies.Count;
+        Tick(players, 5);
+        Assertions.Check(b.Rig().States.Applies.Count == applies, "and applied once, not again");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static void SceneOwnerLeaves()
+    {
+        var players = SceneLobby(3);
+        var (a, b, c) = (players[0], players[1], players[2]);
+        b.Rig().AddLight();
+        var cLight = c.Rig().AddLight();
+        Tick(players, 15);
+        var bId = b.Rig().Sync.Owners(SceneKind.Light).Single(owner => owner.Value == b.Session.You).Key;
+        var cId = c.Rig().Sync.Owners(SceneKind.Light).Single(owner => owner.Value == c.Session.You).Key;
+        b.Session.Leave();
+        Tick(players, 3);
+        Assertions.Check(a.Rig().Sync.Owners(SceneKind.Light)[bId] == a.Session.You && c.Rig().Sync.Owners(SceneKind.Light)[bId] == a.Session.You &&
+                         a.Rig().Lights.Views.Count == 2 && c.Rig().Lights.Views.Count == 2,
+            "the owner left: its light stays on everyone's side, now the controller's");
+        a.Session.Leave();
+        Tick([c], 3);
+        Assertions.Check(c.Session.IsController && c.Rig().Sync.Owners(SceneKind.Light).Values.All(owner => owner == c.Session.You) && c.Rig().Lights.Views.Count == 2,
+            "the controller left: the role moved, and every object with it");
+        c.Rig().SetRange(cLight, 4);
+        Tick([c], 3);
+        Assertions.Check(c.Rig().Sync.Owners(SceneKind.Light).ContainsKey(cId) && c.Session.Problem == null, "the one left goes on");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static void SceneJoinSnapshot()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        const int Lights = 120;
+        for (var i = 0; i < Lights; i++)
+            a.Rig().SetRange(a.Rig().AddLight(), 1 + i * 0.25f);
+        var bProp = b.Rig().AddProp();
+        a.Rig().States.Now["env"] = EnvironmentRecords.Write(new EnvironmentRecord(null, 3, [], false));
+        Tick([a, b], 80);
+        Assertions.Require(b.Rig().Lights.Views.Count == Lights && a.Rig().Props.Views.Count == 1 && a.Session.Held == 0 && b.Session.Held == 0,
+            $"the first two have the scene ({b.Rig().Lights.Views.Count} lights)");
+
+        var c = new Player(relay, "Cid", 3, scene: true);
+        var cLight = c.Rig().AddLight();
+        c.Rig().SetRange(cLight, 99);
+        c.Session.Join(a.Session.Code!, c.Me);
+        Player[] all = [a, b, c];
+        Tick(all, 60);
+        Assertions.Check(a.Rig().Sync.SnapshotChunks >= 2 && c.Rig().Sync.Snapshots == 1 && a.Session.Problem == null && c.Rig().Sync.Problem == null,
+            $"the snapshot went in {a.Rig().Sync.SnapshotChunks} chunks, every frame within the relay's limit, and was read whole");
+        Assertions.Check(c.Rig().Lights.Views.Count == Lights + 1 && c.Rig().Props.Views.Count == 1 && c.Rig().States.Text("env") == a.Rig().States.Text("env"),
+            "the newcomer has everyone's lights and props and the controller's environment, and its own light too");
+        var cId = c.Rig().Sync.IdOf(SceneKind.Light, cLight)!.Value;
+        Assertions.Check(c.Rig().Range(cLight) == 99 && c.Rig().Sync.Owners(SceneKind.Light)[cId] == c.Session.You,
+            "its own light kept as it was, still its own");
+        Assertions.Check(a.Rig().Range(a.Rig().LightOf(cId)) == 99 && b.Rig().Range(b.Rig().LightOf(cId)) == 99 &&
+                         a.Rig().Sync.Owners(SceneKind.Light)[cId] == c.Session.You && a.Rig().Lights.Views.Count == Lights + 1,
+            "and published: the others have it, owned by the newcomer");
+        var sample = a.Rig().Lights.Views[57];
+        var sampleId = a.Rig().Sync.IdOf(SceneKind.Light, sample.Id)!.Value;
+        Assertions.Check(c.Rig().Range(c.Rig().LightOf(sampleId)) == a.Rig().Range(sample.Id) &&
+                         c.Rig().Sync.Owners(SceneKind.Prop).Single().Value == b.Session.You,
+            "a light from the middle of the snapshot has its values and the prop its owner");
+        var cSent = c.Wire!.Data;
+        Tick(all, 15);
+        Assertions.Check(c.Wire.Data == cSent, "nothing from the snapshot echoes back");
+        foreach (var player in all)
+            player.Session.Dispose();
+    }
+
+    static void SceneBoneLinkUnresolvable()
+    {
+        var players = SceneLobby(3);
+        var (a, b, c) = (players[0], players[1], players[2]);
+        c.Sees(a);
+        var light = a.Rig().AddLight();
+        Assertions.Require(a.Rig().Links.Attach(BoneLinkTarget.Light(light), SceneRig.Actor(You), "j_te_r") == null, "the light attaches to the maker's hand");
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Light).Keys.Single();
+        var (bLight, cLight) = (b.Rig().LightOf(id), c.Rig().LightOf(id));
+        Assertions.Check(b.Rig().Lights.Views.Count == 1 && b.Rig().Links.Find(BoneLinkTarget.Light(bLight)) == null,
+            "an actor this client can't find: the light made, unlinked here");
+        Assertions.Check(c.Rig().Links.Find(BoneLinkTarget.Light(cLight)) is { } seen && seen.Link.Actor == SceneRig.Actor(Other) && seen.Link.Bone == "j_te_r",
+            "an actor this client shows: the light on the same bone of its stand-in");
+
+        var aSent = a.Wire!.Data;
+        var height = a.Rig().Lights.Read(light)!.Value.Values.Position.Y;
+        a.Rig().BoneGame.Shift = new Vector3(0, 0.5f, 0);
+        Tick(players, 5);
+        Assertions.Check(a.Wire.Data == aSent && MathF.Abs(a.Rig().Lights.Read(light)!.Value.Values.Position.Y - height - 0.5f) < 1e-4f,
+            $"the bone moves the light on the maker's side: no change sent for it ({a.Wire.Data - aSent} frames)");
+
+        b.Rig().SetRange(bLight, 6);
+        Tick(players, 15);
+        Assertions.Check(a.Rig().Range(light) == 6 && a.Rig().Links.Find(BoneLinkTarget.Light(light)) != null && c.Rig().Links.Find(BoneLinkTarget.Light(cLight)) != null,
+            "changed where it isn't linked: the link carried, so it stays on for the others");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static void SceneApplyWaitsNotReady()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 5);
+        b.Rig().Busy = true;
+        var light = a.Rig().AddLight();
+        a.Rig().States.Now["void"] = SceneStates.Write(new VoidState(true));
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Lights.Views.Count == 0 && b.Rig().Sync.Count(SceneKind.Light) == 1 && b.Rig().Sync.Pending == 2 &&
+                         SceneStates.ReadVoid(b.Rig().States.Now["void"]) is { On: false },
+            "busy: the light and the void mode wait, kept");
+        b.Rig().Busy = false;
+        Tick(players, 2);
+        Assertions.Check(b.Rig().Lights.Views.Count == 1 && b.Rig().Sync.Pending == 0 && SceneStates.ReadVoid(b.Rig().States.Now["void"]) is { On: true },
+            "ready again: both applied");
+
+        var bSent = b.Wire!.Data;
+        b.Rig().EndGPose();
+        Tick(players, 5);
+        Assertions.Check(a.Rig().Lights.Views.Count == 1 && b.Wire.Data == bSent && b.Rig().Sync.Count(SceneKind.Light) == 1,
+            "GPose ends on one side: its lights went with it, but no delete went out");
+        a.Rig().SetRange(light, 4);
+        Tick(players, 15);
+        b.Rig().States.Ready = false;
+        b.Rig().StartGPose();
+        b.Rig().States.Now["void"] = SceneStates.Write(new VoidState(false));
+        Tick(players, 3);
+        Assertions.Check(b.Rig().Lights.Views.Count == 1 && b.Rig().Range(b.Rig().Lights.Views.Single().Id) == 4 && b.Rig().Sync.Count(SceneKind.Light) == 1,
+            "GPose back: the light made again, with the change made meanwhile, under the same id");
+        Assertions.Check(b.Rig().Sync.Pending == SceneKinds.States.Length && SceneStates.ReadVoid(b.Rig().States.Now["void"]) is { On: false },
+            "the controller's states wait to be applied again while their game side isn't ready");
+        b.Rig().States.Ready = true;
+        Tick(players, 15);
+        Assertions.Check(SceneStates.ReadVoid(b.Rig().States.Now["void"]) is { On: true } && b.Rig().Sync.Pending == 0 && b.Wire.Data == bSent &&
+                         a.Rig().Lights.Views.Count == 1 && a.Rig().Sync.Count(SceneKind.Light) == 1,
+            $"then applied; nothing went back from the side that came back ({b.Wire.Data - bSent} frames)");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static void SceneCameraCurrentWaits()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var camera = a.Rig().AddCamera();
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Camera).Keys.Single();
+        var bCamera = b.Rig().Sync.LocalOf(id)!.Value;
+        Assertions.Require(b.Rig().Cameras.Select(bCamera) == null, "the other looks through the camera");
+        Tick(players, 15);
+        var bSent = b.Wire!.Data;
+        var name = b.Rig().Cameras.Find(bCamera)!.Name;
+        a.Rig().Cameras.Rename(camera, "Wide");
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera)!.Name == name && b.Rig().Sync.Pending == 1, "a change to the camera you look through waits");
+        a.Rig().Cameras.Delete(camera);
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera) != null && b.Rig().Cameras.Current.Id == bCamera && b.Rig().Sync.Count(SceneKind.Camera) == 1 &&
+                         b.Rig().Sync.LocalOf(id) == bCamera && b.Wire.Data == bSent,
+            "its delete waits too: the view stays, the camera stays bound, nothing published under a new id");
+        b.Rig().Cameras.Select(0);
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera) == null && b.Rig().Sync.Count(SceneKind.Camera) == 0 && b.Rig().Sync.Pending == 0 && b.Wire.Data == bSent &&
+                         a.Rig().Sync.Count(SceneKind.Camera) == 0,
+            $"switched away: the delete lands, nothing goes back ({b.Wire.Data - bSent} frames)");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>A scene of objects as JSON by kind and list id; deletes refused while <see cref="DeleteResult"/> says so.</summary>
+    sealed class StubScene : ISceneGame
+    {
+        public readonly Dictionary<(SceneKind, int), JsonObject> Live = [];
+        public ApplyResult DeleteResult = ApplyResult.Applied;
+        public ApplyResult ApplyResult = ApplyResult.Applied;
+        public int Applies;
+        private int next;
+
+        public bool InGPose { get; set; } = true;
+
+        public bool Busy => false;
+
+        public bool Viewing(SceneKind kind, int local) => false;
+
+        public IEnumerable<(SceneKind Kind, int Local)> Objects => Live.Keys;
+
+        public JsonObject? Read(SceneKind kind, int local) => Live.TryGetValue((kind, local), out var record) ? (JsonObject)record.DeepClone() : null;
+
+        public ApplyResult Apply(SceneKind kind, int? local, JsonObject record, out int made)
+        {
+            Applies++;
+            made = 0;
+            if (ApplyResult != ApplyResult.Applied)
+                return ApplyResult;
+            made = local is { } at && Live.ContainsKey((kind, at)) ? at : ++next;
+            Live[(kind, made)] = (JsonObject)record.DeepClone();
+            return ApplyResult.Applied;
+        }
+
+        public int Deletes;
+
+        public ApplyResult Delete(SceneKind kind, int local)
+        {
+            Deletes++;
+            if (DeleteResult == ApplyResult.Applied)
+                Live.Remove((kind, local));
+            return DeleteResult;
+        }
+    }
+
+    /// <summary>The sync's rules on its own: a refused delete keeps the binding, a state waits for its ack, the snapshot asked for again, answers once a second.</summary>
+    static void SceneSyncRules()
+    {
+        long now = 0;
+        int[] members = [1, 2, 3];
+        var game = new StubScene();
+        var sync = new SceneSync(game, new FakeStates(), () => now);
+        sync.Start(1, 1, false);
+        var id = Guid.NewGuid();
+        sync.Receive(new ScenePayload(SceneKind.Light, id, false, 2, new JsonObject { ["Name"] = "Key", ["Range"] = 3 }), 2, 100, members);
+        sync.Tick(1);
+        var local = sync.LocalOf(id);
+        now += 200;
+        Assertions.Check(local != null && sync.Take(1).Count(due => due.Payload is ScenePayload) == 0, "applied, nothing echoed");
+        game.DeleteResult = ApplyResult.Failed;
+        sync.Receive(new ScenePayload(SceneKind.Light, id, true, 2, null), 2, 200, members);
+        for (var i = 0; i < RemoteApply.Attempts; i++)
+        {
+            sync.Tick(1);
+            // Tried again a second after each refusal, not every frame.
+            sync.Tick(1);
+            now += SceneSync.RetryWait;
+        }
+        now += 200;
+        Assertions.Check(game.Live.Count == 1 && sync.LocalOf(id) == local && sync.Count(SceneKind.Light) == 1 && sync.Failed == 1 && sync.Pending == 0 &&
+                         game.Deletes == RemoteApply.Attempts &&
+                         sync.Take(1).Count(due => due.Payload is ScenePayload) == 0,
+            "a delete the list refuses: given up after its tries, the object still bound, never published again under a new id");
+
+        // The controller's states: one that comes while yours waits for its ack waits too, then the seqs decide.
+        foreach (var (ours, theirs, wins) in new[] { (600L, 500L, "ours"), (400L, 500L, "theirs") })
+        {
+            var states = new FakeStates();
+            var controller = new SceneSync(new StubScene(), states, () => now);
+            controller.Start(1, 1, false);
+            states.Now["void"] = SceneStates.Write(new VoidState(true));
+            now += 200;
+            var sent = controller.Take(1).Where(due => due.Payload is StatePayload).ToDictionary(due => ((StatePayload)due.Payload).StateKind);
+            controller.Receive(new StatePayload("void", SceneStates.Write(new VoidState(false))), theirs);
+            controller.Tick(1);
+            var held = controller.Latest("void")!.ToJsonString();
+            sent["void"].Sent!(ours);
+            controller.Tick(1);
+            now += 200;
+            var won =SceneStates.ReadVoid(controller.Latest("void")!)!.On == (wins == "ours");
+            Assertions.Check(sent.Count == 4 && held == SceneStates.Write(new VoidState(true)).ToJsonString() && won && controller.Pending == 0 &&
+                             SceneStates.ReadVoid(states.Now["void"])!.On == (wins == "ours") && controller.Take(1).Count(due => due.Payload is StatePayload) == 0,
+                $"a state crossing yours ({wins} later): held back until your ack, then the later one is the lobby's, applied here and not sent back");
+        }
+
+        // A newcomer waiting for its snapshot: asked again once after five seconds without a chunk, and of each new controller.
+        var newcomer = new SceneSync(new StubScene(), new FakeStates(), () => now);
+        now = 10_000;
+        newcomer.Start(3, 1, true);
+        int Asked(int to) => newcomer.Take(1 + (to - 1)).Count(due => due.Payload is SnapRequestPayload && due.To == to);
+        now += SceneSync.SnapWait - 100;
+        var early = Asked(1);
+        now += 100;
+        var late = Asked(1);
+        now += 20_000;
+        var again = Asked(1);
+        var moved = Asked(2);
+        Assertions.Check(early == 0 && late == 1 && again == 0 && moved == 1 && newcomer.SnapshotRequests == 2 && newcomer.AwaitingSnapshot,
+            "a snapshot owed: asked once after five seconds without a chunk, and of the new controller when the role moves");
+        newcomer.Take(3);
+        Assertions.Check(!newcomer.AwaitingSnapshot, "the role come to the newcomer: nothing more to wait for");
+
+        // The controller answers a member once a second at most.
+        var first = sync.Answer(3).Count;
+        var twice = sync.Answer(3).Count;
+        now += SceneSync.SnapAgain;
+        var later = sync.Answer(3).Count;
+        Assertions.Check(first >= 1 && twice == 0 && later >= 1 && sync.SnapshotsSent == 2, "a request within a second of the last snapshot sent to that member is ignored");
+    }
+
+    static void SceneSnapshotRequest()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        a.Rig().AddLight();
+        b.Rig().AddProp();
+        Tick([a, b], 20);
+        var c = new Player(relay, "Cid", 3, scene: true);
+        c.Session.Join(a.Session.Code!, c.Me);
+        // The newcomer's hello is out, but the controller leaves before it reads it: no snapshot comes from it.
+        Tick([c], 1);
+        a.Session.Leave();
+        Tick([b, c], 30);
+        Assertions.Check(b.Session.IsController && c.Rig().Sync.SnapshotRequests == 1 && b.Rig().Sync.SnapshotsSent == 1 && c.Rig().Sync.Snapshots == 1 &&
+                         !c.Rig().Sync.AwaitingSnapshot,
+            $"the controller left before the snapshot: the newcomer asked the new one, which sent it ({c.Rig().Sync.SnapshotRequests} asked, {b.Rig().Sync.SnapshotsSent} sent)");
+        Assertions.Check(c.Rig().Lights.Views.Count == 1 && c.Rig().Props.Views.Count == 1, "the newcomer has the scene: the light the old controller made and the prop");
+        foreach (var player in new[] { a, b, c })
+            player.Session.Dispose();
+    }
+
+    static void SceneBaselineSameFrame()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var light = a.Rig().AddLight();
+        Tick(players, 15);
+        var bLight = b.Rig().Lights.Views.Single().Id;
+        a.Rig().SetRange(light, 3);
+        Tick(players, 1);
+        Assertions.Require(b.Rig().Range(bLight) == 3, "the change applied on the other side within the round");
+        // Changed right after the apply, in the same frame: it is a change of its own and goes out.
+        b.Rig().SetRange(bLight, 5);
+        Tick(players, 20);
+        Assertions.Check(a.Rig().Range(light) == 5 && b.Rig().Range(bLight) == 5, $"a change made just after an apply is sent ({a.Rig().Range(light)})");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>Every frame the sync sends hears an answer, in send order: the relay's ack with its seq, or 0 for one refused or never sent.</summary>
+    static void SceneSendAnswered()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 3);
+        var answers = new List<(string What, long Seq)>();
+        a.Session.Send(new LockPayload("one", false), sent: seq => answers.Add(("one", seq)));
+        a.Session.Send(new LockPayload("two", false), to: 9, sent: seq => answers.Add(("nobody", seq)));
+        a.Session.Send(new LockPayload("three", false), to: 2, sent: seq => answers.Add(("three", seq)));
+        var huge = new ScenePayload(SceneKind.Light, Guid.NewGuid(), false, 1, new JsonObject { ["Name"] = new string('x', RelayFrames.MaxFrameBytes) });
+        a.Session.Send(huge, sent: seq => answers.Add(("huge", seq)));
+        Assertions.Check(answers.SequenceEqual([("huge", 0L)]) && a.Session.Unacked == 3, "too large: answered 0 at once, never queued");
+        Tick(players, 2);
+        Assertions.Check(answers.Count == 4 && answers[1] is ("one", > 0) && answers[2] == ("nobody", 0) && answers[3] is ("three", > 0) &&
+                         answers[3].Seq > answers[1].Seq && a.Session.Unacked == 0,
+            $"the relay's answers in send order: acked, refused (no-such-member), acked ({string.Join(", ", answers)})");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>A control frame's error among unanswered data frames answers none of them: every later ack lands on its own frame, by ref.</summary>
+    static void SceneAnswersByRef()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 3);
+        var received = new List<long>();
+        b.Wire!.Received += frame =>
+        {
+            if (frame.Kind == RelayFrameKind.Data)
+                received.Add(frame.Seq);
+        };
+        var errors = new List<RelayFrame>();
+        a.Wire!.Received += frame =>
+        {
+            if (frame.Kind == RelayFrameKind.Error)
+                errors.Add(frame);
+        };
+        var answers = new Dictionary<string, long>();
+        a.Session.Send(new LockPayload("one", false), sent: seq => answers["one"] = seq);
+        a.Session.GiveControl(42);
+        a.Session.Send(new LockPayload("two", false), to: 2, sent: seq => answers["two"] = seq);
+        a.Session.Send(new LockPayload("three", false), to: 9, sent: seq => answers["three"] = seq);
+        a.Session.Send(new LockPayload("four", false), sent: seq => answers["four"] = seq);
+        Assertions.Require(a.Session.Unacked == 4, "four data frames out, none answered yet");
+        Tick(players, 2);
+        Assertions.Check(errors is [{ Code: "no-such-member", Ref: 0 }, { Code: "no-such-member", Ref: > 0 }] && received.Count >= 3 && answers.Count == 4 &&
+                         answers["one"] == received[0] && answers["two"] == received[1] && answers["three"] == 0 && answers["four"] == received[2] &&
+                         a.Session.Unacked == 0,
+            $"the give's error (no ref) answers no data frame; each ack lands on its own frame, the refused one 0 ({string.Join(", ", answers)} / {string.Join(", ", received.Take(3))})");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>The other player deletes the camera you look through; you move your view, then switch away: the delete lands, nothing comes back.</summary>
+    static void SceneCameraDeleteAfterSwitch()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var camera = a.Rig().AddCamera();
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Camera).Keys.Single();
+        var bCamera = b.Rig().Sync.LocalOf(id)!.Value;
+        b.Rig().Cameras.Select(bCamera);
+        Tick(players, 15);
+        var bSent = b.Wire!.Data;
+        a.Rig().Cameras.Delete(camera);
+        Tick(players, 15);
+        // The view moved, then saved into the camera by the switch away: no change of b's.
+        b.Rig().CameraGame.Change(CameraScenarios.GPoseCamera, values => values with { Distance = values.Distance + 1.5f });
+        b.Rig().Cameras.Select(0);
+        Tick(players, 20);
+        Assertions.Check(a.Rig().Sync.Count(SceneKind.Camera) == 0 && b.Rig().Sync.Count(SceneKind.Camera) == 0 && b.Rig().Cameras.Find(bCamera) == null &&
+                         a.Rig().Cameras.Cameras.All(each => each.Id != camera) && b.Wire.Data == bSent,
+            $"a delete of the camera looked through lands at the switch away; the view the switch saved isn't sent and brings nothing back ({a.Rig().Sync.Count(SceneKind.Camera)} / {b.Rig().Sync.Count(SceneKind.Camera)}, {b.Wire.Data - bSent} frames)");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>The other player renames the camera you look through; you move your view, then switch away: theirs lands on both sides.</summary>
+    static void SceneCameraChangeAfterSwitch()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var camera = a.Rig().AddCamera();
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Camera).Keys.Single();
+        var bCamera = b.Rig().Sync.LocalOf(id)!.Value;
+        b.Rig().Cameras.Select(bCamera);
+        Tick(players, 15);
+        var view = a.Rig().Cameras.Find(camera)!.View;
+        a.Rig().Cameras.Rename(camera, "Wide");
+        Tick(players, 15);
+        b.Rig().CameraGame.Change(CameraScenarios.GPoseCamera, values => values with { Distance = values.Distance + 1.5f });
+        b.Rig().Cameras.Select(0);
+        Tick(players, 20);
+        Assertions.Check(a.Rig().Cameras.Find(camera)!.Name == "Wide" && b.Rig().Cameras.Find(bCamera)!.Name == "Wide" && a.Rig().Cameras.Find(camera)!.View == view &&
+                         b.Rig().Cameras.Find(bCamera)!.View == view && a.Rig().Sync.SeqOf(id) == b.Rig().Sync.SeqOf(id),
+            $"a rename of the camera looked through lands at the switch away, over the view the switch saved ('{a.Rig().Cameras.Find(camera)!.Name}' / '{b.Rig().Cameras.Find(bCamera)!.Name}')");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>A light made by a member who hasn't read the newcomer's joined yet reaches the newcomer before that member's hello: held, then taken.</summary>
+    static void SceneEarlyPayloadsHeld()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        Tick([a, b], 20);
+        var c = new Player(relay, "Cid", 3, scene: true);
+        c.Session.Join(a.Session.Code!, c.Me);
+        Tick([c], 1);
+        Tick([a], 2);
+        b.Wire!.Paused = true;
+        b.Rig().AddLight();
+        Tick([b], 3);
+        b.Wire.Paused = false;
+        Tick([a, b, c], 30);
+        Assertions.Check(c.Rig().Lights.Views.Count == 1 && a.Rig().Lights.Views.Count == 1 && c.Session.Dropped(DropReason.NoHello) == 0,
+            $"held until the maker's hello, then taken: the light reaches the newcomer (c {c.Rig().Lights.Views.Count}, a {a.Rig().Lights.Views.Count})");
+        foreach (var player in new[] { a, b, c })
+            player.Session.Dispose();
+    }
+
+    /// <summary>Past <see cref="TogetherSession.EarlyFrames"/> payloads before a member's hello, the oldest go, counted and said; a member who leaves takes theirs.</summary>
+    static void SceneEarlyPayloadsBounded()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        Tick([a, b], 20);
+        var c = new Player(relay, "Cid", 3, scene: true);
+        c.Session.Join(a.Session.Code!, c.Me);
+        Tick([c, a], 2);
+        // Bea hasn't read Cid's joined, so her hello isn't out: everything she sends Cid reaches him first.
+        b.Wire!.Paused = true;
+        const int sent = TogetherSession.EarlyFrames + 44;
+        for (var i = 0; i < sent; i++)
+            b.Session.Send(new LockPayload($"early-{i}", false));
+        for (var round = 0; round < 10; round++)
+        {
+            b.Now += 3000;
+            Tick([b, c], 1);
+        }
+        Assertions.Check(b.Session.Held == 0 && c.Session.Dropped(DropReason.NoHello) >= 44 && c.Session.Problem is { } why && why.Contains("before their hello"),
+            $"the oldest past the limit dropped, counted and said ({c.Session.Dropped(DropReason.NoHello)} dropped)");
+        var dropped = c.Session.Dropped(DropReason.NoHello);
+        b.Session.Leave();
+        Tick([a, c], 5);
+        Assertions.Check(c.Session.Dropped(DropReason.NoHello) == dropped && c.Session.Members.Count == 2, "the member left: what was held for them went, nothing more dropped or taken");
+        foreach (var player in new[] { a, b, c })
+            player.Session.Dispose();
+    }
+
+    /// <summary>
+    /// A member leaves (or loses the connection) and joins the same lobby again: what came from the lobby keeps its ids, one of each on both sides;
+    /// a delete made while away lands; what was made meanwhile goes out as new.
+    /// </summary>
+    static void SceneRejoinKeepsIds()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        var light = a.Rig().AddLight();
+        var prop = a.Rig().AddProp();
+        b.Rig().AddLight();
+        Tick([a, b], 20);
+        var ids = a.Rig().Sync.Owners(SceneKind.Light).Keys.Order().ToArray();
+        b.Session.Leave();
+        Tick([a, b], 3);
+        a.Rig().Props.Delete(prop);
+        a.Rig().SetRange(light, 7);
+        Tick([a], 20);
+        b.Rig().AddLight();
+        b.Session.Join(a.Session.Code!, b.Me);
+        Tick([a, b], 40);
+        var bLight = b.Rig().LightOf(a.Rig().Sync.IdOf(SceneKind.Light, light)!.Value);
+        Assertions.Check(a.Rig().Lights.Views.Count == 3 && b.Rig().Lights.Views.Count == 3 && a.Rig().Props.Views.Count == 0 && b.Rig().Props.Views.Count == 0 &&
+                         ids.All(id => a.Rig().Sync.LocalOf(id) != null && b.Rig().Sync.LocalOf(id) != null) && a.Rig().Sync.Owners(SceneKind.Light).Count == 3 &&
+                         b.Rig().Range(bLight) == 7,
+            $"rejoined: one of each, the ids kept, the prop deleted while away gone, the change made while away here, the light made meanwhile out as new (lights a {a.Rig().Lights.Views.Count} b {b.Rig().Lights.Views.Count}, props a {a.Rig().Props.Views.Count} b {b.Rig().Props.Views.Count})");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
+    /// <summary>Leaving a lobby and joining another starts a fresh table: what came from the first goes out under new ids.</summary>
+    static void SceneOtherLobbyFresh()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        Lobby(relay, a, b);
+        a.Rig().AddLight();
+        Tick([a, b], 20);
+        var first = a.Rig().Sync.Owners(SceneKind.Light).Keys.Single();
+        b.Session.Leave();
+        var c = new Player(relay, "Cid", 3, scene: true);
+        c.Session.Create(c.Me);
+        Tick([c], 2);
+        b.Session.Join(c.Session.Code!, b.Me);
+        Tick([b, c], 30);
+        var bLight = b.Rig().Lights.Views.Single().Id;
+        Assertions.Check(b.Rig().Sync.IdOf(SceneKind.Light, bLight) is { } fresh && fresh != first && c.Rig().Sync.Owners(SceneKind.Light).Keys.Single() == fresh &&
+                         c.Rig().Lights.Views.Count == 1,
+            "another lobby: a fresh table, the light out under a new id, no id of the first lobby's");
+        foreach (var player in new[] { a, b, c })
+            player.Session.Dispose();
+    }
+
+    /// <summary>Follow off, then the role given to you: the controller's kept states count as applied, never reach your game; yours go out.</summary>
+    static void SceneControllerFollowOff()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 5);
+        b.Rig().Sync.Follow = false;
+        a.Rig().States.Now["void"] = SceneStates.Write(new VoidState(true));
+        Tick(players, 10);
+        Assertions.Require(SceneStates.ReadVoid(b.Rig().Sync.Latest("void")!) is { On: true } && SceneStates.ReadVoid(b.Rig().States.Now["void"]) is { On: false },
+            "Follow off: the controller's void kept, not applied");
+        var applies = b.Rig().States.Applies.Count;
+        a.Session.GiveControl(b.Session.You);
+        Tick(players, 10);
+        Assertions.Check(b.Session.IsController && b.Rig().States.Applies.Count == applies && SceneStates.ReadVoid(b.Rig().States.Now["void"]) is { On: false } &&
+                         b.Rig().Sync.Pending == 0 && SceneStates.ReadVoid(a.Rig().States.Now["void"]) is { On: false } &&
+                         SceneStates.ReadVoid(b.Rig().Sync.Latest("void")!) is { On: false },
+            "the role taken with Follow off: your own void is the lobby's, the old controller's never applied here, the others follow yours");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>Refused applies are tried again a second apart, not every frame; an object to make again stays waiting past the tries, said once.</summary>
+    static void SceneRetriesSpaced()
+    {
+        long now = 0;
+        var game = new StubScene();
+        var states = new FakeStates();
+        var sync = new SceneSync(game, states, () => now);
+        sync.Start(2, 1, false);
+        var id = Guid.NewGuid();
+        sync.Receive(new ScenePayload(SceneKind.Light, id, false, 1, new JsonObject { ["Name"] = "Key", ["Range"] = 3 }), 1, 100, [1, 2]);
+        sync.Tick(1);
+        Assertions.Require(sync.LocalOf(id) != null, "made");
+        game.InGPose = false;
+        game.Live.Clear();
+        sync.Tick(1);
+        game.InGPose = true;
+        game.ApplyResult = ApplyResult.Failed;
+        var applies = game.Applies;
+        for (var frame = 0; frame < 30; frame++)
+        {
+            now += 100;
+            sync.Tick(1);
+        }
+        Assertions.Check(game.Applies - applies == 3 && sync.Failed == 1 && sync.Pending == 1 && sync.Problem != null,
+            $"3 s of frames: three tries a second apart, said once, the object still to be made ({game.Applies - applies} tries)");
+        for (var frame = 0; frame < 30; frame++)
+        {
+            now += 100;
+            sync.Tick(1);
+        }
+        Assertions.Check(game.Applies - applies == 6 && sync.Failed == 1, "still tried each second, said once");
+        game.ApplyResult = ApplyResult.Applied;
+        now += SceneSync.RetryWait;
+        sync.Tick(1);
+        Assertions.Check(sync.Pending == 0 && sync.LocalOf(id) != null && game.Live.Count == 1, "the game takes it again: made");
+
+        // The controller's state the game refuses: tried a second apart, then dropped.
+        states.Refuse = true;
+        sync.Receive(new StatePayload("void", SceneStates.Write(new VoidState(true))), 200);
+        for (var frame = 0; frame < 15; frame++)
+        {
+            now += 100;
+            sync.Tick(1);
+        }
+        Assertions.Check(states.Tries == 2 && sync.Pending == 1, $"a state refused: 1.5 s of frames, two tries ({states.Tries})");
+        for (var frame = 0; frame < 25; frame++)
+        {
+            now += 100;
+            sync.Tick(1);
+        }
+        Assertions.Check(states.Tries == RemoteApply.Attempts && sync.Failed == 2 && sync.Pending == 0, $"a state refused: {RemoteApply.Attempts} tries a second apart, then dropped ({states.Tries})");
+    }
+
+    /// <summary>A frame the relay refused for now (rate-limited, -1) goes out again on the next read; one refused for good (0) doesn't.</summary>
+    static void SceneRateLimitedResent()
+    {
+        long now = 0;
+        var game = new StubScene();
+        var sync = new SceneSync(game, new FakeStates(), () => now);
+        sync.Start(1, 1, false);
+        game.Live[(SceneKind.Light, 1)] = new JsonObject { ["Name"] = "Key", ["Range"] = 3 };
+        now += 200;
+        List<Outgoing> Changes() => [.. sync.Take(1).Where(due => due.Payload is ScenePayload)];
+        var first = Changes().Single();
+        first.Sent!(-1);
+        now += 200;
+        var again = Changes();
+        Assertions.Check(again.Count == 1 && ((ScenePayload)again[0].Payload).Id == ((ScenePayload)first.Payload).Id, "rate-limited: sent again on the next read, same id");
+        again[0].Sent!(0);
+        now += 200;
+        Assertions.Check(Changes().Count == 0, "refused for good: not sent again");
+        game.Live.Clear();
+        now += 200;
+        var delete = Changes().Single();
+        delete.Sent!(-1);
+        now += 200;
+        Assertions.Check(delete.Payload is ScenePayload { Delete: true } && Changes() is [{ Payload: ScenePayload { Delete: true } }], "a delete rate-limited: sent again");
+    }
+}

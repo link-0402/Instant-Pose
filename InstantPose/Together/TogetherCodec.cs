@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using InstantPose.Game;
 using InstantPose.Posing;
 
 namespace InstantPose.Together;
@@ -41,7 +43,34 @@ internal sealed record LockPayload(string Object, bool On) : TogetherPayload
     public override string Kind => "lock";
 }
 
-/// <summary>A payload of a kind this version doesn't apply: reserved for G1b (<c>light</c>, <c>snap</c> and the rest) or unknown.</summary>
+/// <summary>
+/// <c>light</c>, <c>prop</c> or <c>camera</c> (gpose-together-map section 3.10): one object by its sync id, set to <paramref name="Record"/> (its
+/// scene codec's JSON, positions the world's) or deleted (<paramref name="Delete"/>, no record), with the member who owns it.
+/// </summary>
+internal sealed record ScenePayload(SceneKind Object, Guid Id, bool Delete, int Owner, JsonObject? Record) : TogetherPayload
+{
+    public override string Kind => SceneKinds.Name(Object);
+}
+
+/// <summary><c>env</c>, <c>studio</c>, <c>stage</c> or <c>void</c>: the controller's whole state of it.</summary>
+internal sealed record StatePayload(string StateKind, JsonObject State) : TogetherPayload
+{
+    public override string Kind => StateKind;
+}
+
+/// <summary><c>snap</c>: chunk <paramref name="Index"/> of <paramref name="Count"/> of the controller's snapshot <paramref name="Id"/> for a newcomer.</summary>
+internal sealed record SnapPayload(Guid Id, int Index, int Count, string Data) : TogetherPayload
+{
+    public override string Kind => "snap";
+}
+
+/// <summary><c>snapreq</c>: a member still waiting for its snapshot asks the controller (sent to it alone) for one; nothing else in it.</summary>
+internal sealed record SnapRequestPayload : TogetherPayload
+{
+    public override string Kind => "snapreq";
+}
+
+/// <summary>A payload of a kind this version doesn't apply: unknown.</summary>
 internal sealed record OtherPayload(string OtherKind) : TogetherPayload
 {
     public override string Kind => OtherKind;
@@ -66,8 +95,11 @@ internal static class TogetherCodec
     /// <summary>The kinds only the scene controller may send; a receiver drops them from anyone else.</summary>
     public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "studio", "stage", "void", "snap"];
 
-    /// <summary>The kinds G1b brings (<c>light</c>, <c>prop</c>, the controller's), reserved: received, nothing is done with them yet.</summary>
-    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "env", "studio", "stage", "void", "snap"];
+    /// <summary>The scene kinds G1b brings (<c>light</c>, <c>prop</c>, <c>camera</c>, the controller's): a session without a scene sync ignores them.</summary>
+    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "env", "studio", "stage", "void", "snap", "snapreq"];
+
+    /// <summary>The most chunks a snapshot is read in.</summary>
+    public const int MaxSnapChunks = 10_000;
 
     /// <summary>A pose bone's key: <c>slot/partial/bone</c>.</summary>
     public static string BoneKey(SkeletonSlot slot, int partial, string bone) => $"{(int)slot}/{partial.ToString(CultureInfo.InvariantCulture)}/{bone}";
@@ -186,6 +218,26 @@ internal static class TogetherCodec
                     json.WriteString("obj", lockPayload.Object);
                     json.WriteBoolean("on", lockPayload.On);
                     break;
+                case ScenePayload scene:
+                    json.WriteString("id", scene.Id.ToString("D"));
+                    json.WriteString("op", scene.Delete ? "del" : "set");
+                    json.WriteNumber("owner", scene.Owner);
+                    if (!scene.Delete && scene.Record is { } record)
+                    {
+                        json.WritePropertyName("rec");
+                        record.WriteTo(json);
+                    }
+                    break;
+                case StatePayload state:
+                    json.WritePropertyName("s");
+                    state.State.WriteTo(json);
+                    break;
+                case SnapPayload snap:
+                    json.WriteString("id", snap.Id.ToString("D"));
+                    json.WriteNumber("i", snap.Index);
+                    json.WriteNumber("n", snap.Count);
+                    json.WriteString("d", snap.Data);
+                    break;
             }
             json.WriteEndObject();
         }
@@ -240,6 +292,13 @@ internal static class TogetherCodec
                 "lock" => Text(root, "obj") is { Length: > 0 } obj && root.TryGetProperty("on", out var on) && on.ValueKind is JsonValueKind.True or JsonValueKind.False
                     ? new LockPayload(obj, on.GetBoolean())
                     : null,
+                "light" or "prop" or "camera" => Scene(root, SceneKinds.Of(kind)!.Value),
+                "env" or "studio" or "stage" or "void" => Node(root, "s") is { } state && ValidState(kind, state) ? new StatePayload(kind, state) : null,
+                "snap" => Text(root, "id") is { } snapId && Guid.TryParse(snapId, out var snapGuid) && Number(root, "n") is { } count and > 0 and <= MaxSnapChunks &&
+                          Number(root, "i") is { } index && index >= 0 && index < count && Text(root, "d") is { } data
+                    ? new SnapPayload(snapGuid, (int)index, (int)count, data)
+                    : null,
+                "snapreq" => new SnapRequestPayload(),
                 _ => new OtherPayload(kind),
             };
         }
@@ -248,6 +307,43 @@ internal static class TogetherCodec
             return null;
         }
     }
+
+    /// <summary>
+    /// Whether the record is one the kind's scene codec reads (<see cref="LightRecords"/>, <see cref="PropRecords"/>, <see cref="CameraRecords"/>), with
+    /// no anchor (positions the world's) and, for a camera, no orbit or tracked actor by name.
+    /// </summary>
+    public static bool Valid(SceneKind kind, JsonObject record) => kind switch
+    {
+        SceneKind.Light => LightRecords.Read(record, out _) is { } light && SceneRecords.LightProblem(light) == null,
+        SceneKind.Prop => PropRecords.Read(record, out _) != null,
+        _ => CameraRecords.Read(record, out _) is { Anchor: CameraAnchor.None, Orbit: null, Track: null },
+    };
+
+    /// <summary>Whether the state is one its kind reads: an <see cref="EnvironmentRecord"/>, or a <see cref="SceneStates"/> record.</summary>
+    public static bool ValidState(string kind, JsonObject state) => kind switch
+    {
+        "env" => EnvironmentRecords.Read(state, out _) != null,
+        "studio" => SceneStates.ReadStudio(state) != null,
+        "stage" => SceneStates.ReadStage(state) != null,
+        "void" => SceneStates.ReadVoid(state) != null,
+        _ => false,
+    };
+
+    private static ScenePayload? Scene(JsonElement root, SceneKind kind)
+    {
+        if (Text(root, "id") is not { } text || !Guid.TryParse(text, out var id) || Number(root, "owner") is not { } owner || owner is < 0 or > int.MaxValue)
+            return null;
+        return Text(root, "op") switch
+        {
+            "del" => new ScenePayload(kind, id, true, (int)owner, null),
+            "set" when Node(root, "rec") is { } record && Valid(kind, record) => new ScenePayload(kind, id, false, (int)owner, record),
+            _ => null,
+        };
+    }
+
+    /// <summary>The JSON object under the key, as a node of its own; null when it isn't an object.</summary>
+    private static JsonObject? Node(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object ? JsonNode.Parse(value.GetRawText()) as JsonObject : null;
 
     private static Dictionary<string, MotionTransform> Bones(JsonElement root)
     {

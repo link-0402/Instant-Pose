@@ -425,17 +425,25 @@ public sealed class Plugin : IAsyncDalamudPlugin
     }
 
     /// <summary>
-    /// GPose Together (G1a, gpose-together-map section 4): the session, its change feed on the posing core's gestures and model transforms, and its
-    /// applies through the IPC's game side, ticked after the session. Nothing connects until <c>/ipose together create</c> or <c>join</c>.
+    /// GPose Together (G1a and G1b, gpose-together-map section 4): the session, its change feed on the posing core's gestures and model transforms,
+    /// its applies through the IPC's game side, and its scene sync on the lights, props, cameras and bone links (waiting while a scene loads or
+    /// your character isn't there) and the World editor's states, ticked after the session. Nothing connects until <c>/ipose together create</c>
+    /// or <c>join</c>.
     /// </summary>
     private void StartTogether()
     {
         var ids = new Together.SyncIds(new Together.NoActorResolver());
-        var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, new Together.TogetherGame(session, ipc!), ids);
+        var game = new Together.TogetherGame(session!, ipc!);
+        var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, game, ids);
         var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message));
+        var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
+            () => sceneLoad?.Loader.Running == true || session.Tracker.Find(GPoseIndices.First) == null,
+            actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
+            id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null);
+        var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message));
         together = new Together.TogetherSession(lobbyId => Together.WebSocketTransport.LobbyUri(configuration.TogetherRelay, lobbyId) is { } uri
             ? new Together.WebSocketTransport(uri)
-            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}"), ids, feed, apply);
+            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}"), ids, feed, apply, scene: scene);
         framework.Update += TogetherTick;
         session.Tracker.ActorRemoved += together.ActorRemoved;
     }
@@ -466,7 +474,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     /// <summary>
     /// <c>/ipose together</c>, a dev entry until the lobby UI (G2): <c>create</c>, <c>join &lt;code&gt;</c>, <c>leave</c>, <c>request</c>,
-    /// <c>give &lt;member&gt;</c>, <c>accept</c> or <c>decline &lt;member&gt;</c>, and with nothing the status. Returns the chat line.
+    /// <c>give &lt;member&gt;</c>, <c>accept</c> or <c>decline &lt;member&gt;</c>, <c>follow on|off</c>, and with nothing the status (the scene's
+    /// synced objects, locks, Follow and changes waiting too). Returns the chat line.
     /// </summary>
     private string TogetherCommand(string[] words)
     {
@@ -498,16 +507,24 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "accept" or "decline" when Member() is { } asker:
                 together.AnswerControl(asker, words[1].Equals("accept", StringComparison.OrdinalIgnoreCase));
                 return "Answered.";
+            case "follow" when together.Scene is { } followed && words.ElementAtOrDefault(2)?.ToLowerInvariant() is "on" or "off":
+                followed.Follow = words[2].Equals("on", StringComparison.OrdinalIgnoreCase);
+                return followed.Follow ? "Following the controller's environment, studio set, stage and void mode." : "Keeping your own environment, studio set, stage and void mode.";
             case null or "status":
                 var members = string.Join(", ", together.Members.Select(member =>
                     $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));
+                var synced = together.Scene is { } sync
+                    ? $" Scene: {sync.Count(Together.SceneKind.Light)} lights, {sync.Count(Together.SceneKind.Prop)} props, {sync.Count(Together.SceneKind.Camera)} cameras; " +
+                      $"{together.Locks.Count} locks ({sync.Locked} yours); Follow {(sync.Follow ? "on" : "off")}; {sync.Pending} waiting to apply." +
+                      $"{(sync.Problem is { } sceneProblem ? $" {sceneProblem}" : "")}"
+                    : "";
                 return $"{together.State}{(together.Code is { } code ? $" {code}" : "")}. Members: {(members.Length > 0 ? members : "none")}." +
                        $"{(together.ControlRequests.Count > 0 ? $" Asking for control: {string.Join(", ", together.ControlRequests)}." : "")}" +
-                       $"{(together.Held > 0 ? $" {together.Held} frames held by the rate limit." : "")}" +
+                       $"{(together.Held > 0 ? $" {together.Held} frames held by the rate limit." : "")}{synced}" +
                        $"{(together.Problem is { } problem ? $" Problem: {problem}" : "")}{(together.Apply.Problem is { } applyProblem ? $" {applyProblem}" : "")}" +
                        $"{(together.Note is { } note ? $" {note}" : "")}";
             default:
-                return "Use /ipose together create, join <code>, leave, request, give <member>, accept <member>, decline <member> or status.";
+                return "Use /ipose together create, join <code>, leave, request, give <member>, accept <member>, decline <member>, follow on|off or status.";
         }
     }
 

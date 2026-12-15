@@ -239,17 +239,103 @@ describe("data", () => {
     const { clients } = await lobbyOf(3);
     const [a, b, c] = clients;
     a.send({ t: "data", p: "AAEC", from: 99 }); // a forged from is ignored
-    const expected = { t: "data", from: 1, p: "AAEC", seq: anySeq };
-    expect(await b.next()).toEqual(expected);
-    expect(await c.next()).toEqual(expected);
+    const received = await b.next();
+    expect(received).toEqual({ t: "data", from: 1, p: "AAEC", seq: anySeq });
+    expect(await c.next()).toEqual(received);
+    // The sender gets an ack with the same seq, and nothing else.
+    expect(await a.next()).toEqual({ t: "ack", seq: received.seq });
     await a.expectNothingPending();
+  });
+
+  it("acks every data frame to its sender with the seq its recipients got, in order, a targeted one too", async () => {
+    const { clients } = await lobbyOf(3);
+    const [a, b, c] = clients;
+    a.send({ t: "data", p: "b25l" });
+    a.send({ t: "data", p: "dHdv", to: 3 });
+    b.send({ t: "data", p: "dGhyZWU=" });
+    const take = async (x: Client, n: number) => Promise.all(Array.from({ length: n }, () => x.next()));
+    const [atA, atB, atC] = [await take(a, 3), await take(b, 2), await take(c, 3)];
+    const one = atC.find((f) => f.p === "b25l")!;
+    const two = atC.find((f) => f.p === "dHdv")!;
+    const three = atC.find((f) => f.p === "dGhyZWU=")!;
+    expect(one).toMatchObject({ t: "data", from: 1 });
+    expect(two).toMatchObject({ t: "data", from: 1 });
+    expect(three).toMatchObject({ t: "data", from: 2 });
+    expect(atB.find((f) => f.t === "data")).toEqual(one);
+    expect(atA.find((f) => f.t === "data")).toEqual(three);
+    // Each sender's acks carry the seqs its frames reached the others with, in the order it sent them.
+    expect(atA.filter((f) => f.t === "ack")).toEqual([
+      { t: "ack", seq: one.seq },
+      { t: "ack", seq: two.seq },
+    ]);
+    expect(atB.filter((f) => f.t === "ack")).toEqual([{ t: "ack", seq: three.seq }]);
+    expect(new Set([one.seq, two.seq, three.seq]).size).toBe(3);
+    await a.expectNothingPending();
+    await b.expectNothingPending();
+    await c.expectNothingPending();
+  });
+  it("echoes a data frame's ref on its ack and on any error answering it, and never on a control frame's error", async () => {
+    const { clients } = await lobbyOf(2);
+    const [a, b] = clients;
+    a.send({ t: "data", p: "b25l", ref: 1 });
+    const one = await b.next();
+    expect(await a.next()).toEqual({ t: "ack", ref: 1, seq: one.seq });
+    a.send({ t: "data", p: "dHdv", to: 2, ref: 2 });
+    const two = await b.next();
+    expect(await a.next()).toEqual({ t: "ack", ref: 2, seq: two.seq });
+    a.send({ t: "data", p: "x", to: 7, ref: 3 });
+    expect(await a.next()).toEqual({ t: "error", code: "no-such-member", message: expect.any(String), ref: 3, seq: anySeq });
+    a.send({ t: "data", ref: 4 });
+    expect(await a.next()).toEqual({ t: "error", code: "bad-frame", message: expect.any(String), ref: 4, seq: anySeq });
+    a.send({ t: "data", p: "x", to: "2", ref: 5 });
+    expect(await a.next()).toMatchObject({ t: "error", code: "bad-frame", ref: 5 });
+    const head = '{"t":"data","ref":6,"p":"';
+    a.send(head + "a".repeat(65_537 - head.length - 2) + '"}');
+    expect(await a.next()).toMatchObject({ t: "error", code: "too-large", ref: 6 });
+    // A control frame's error carries no ref, even with one on the frame.
+    a.send({ t: "control", op: "give", to: 42, ref: 7 });
+    const control = await a.next();
+    expect(control).toMatchObject({ t: "error", code: "no-such-member" });
+    expect(control).not.toHaveProperty("ref");
+    await b.expectNothingPending();
+  });
+
+  it("echoes the ref of a frame over 1 MB on its too-large error, read from the frame's start only", async () => {
+    const { clients } = await lobbyOf(2);
+    const [a, b] = clients;
+    a.send('{"t":"data","ref":12,"p":"' + "a".repeat(1_100_000) + '"}');
+    expect(await a.next()).toMatchObject({ t: "error", code: "too-large", ref: 12 });
+    // A ref past the first 64 characters isn't looked for.
+    a.send('{"t":"data","p":"' + "a".repeat(70_000) + '","ref":13}');
+    const late = await a.next();
+    expect(late).toMatchObject({ t: "error", code: "too-large" });
+    expect(late).not.toHaveProperty("ref");
+    await b.expectNothingPending();
+  });
+
+  it("answers bad-frame without a ref for a ref that isn't a positive integer", async () => {
+    const { clients } = await lobbyOf(2);
+    const [a, b] = clients;
+    for (const ref of [0, -1, 1.5, "1", null, true, [1], 2 ** 53]) {
+      a.send({ t: "data", p: "x", ref });
+      expect(await a.next()).toEqual({ t: "error", code: "bad-frame", message: expect.any(String), seq: anySeq });
+    }
+    await b.expectNothingPending();
+  });
+
+  it("acks a member's frame when it is alone in the lobby", async () => {
+    const { clients } = await lobbyOf(1);
+    clients[0].send({ t: "data", p: "c29sbw==" });
+    expect(await clients[0].next()).toEqual({ t: "ack", seq: anySeq });
   });
 
   it("sends a targeted frame to that member only", async () => {
     const { clients } = await lobbyOf(3);
     const [a, b, c] = clients;
     a.send({ t: "data", p: "c2Vj", to: 3 });
-    expect(await c.next()).toEqual({ t: "data", from: 1, p: "c2Vj", seq: anySeq });
+    const sent = await c.next();
+    expect(sent).toEqual({ t: "data", from: 1, p: "c2Vj", seq: anySeq });
+    expect(await a.next()).toEqual({ t: "ack", seq: sent.seq });
     await b.expectNothingPending();
     await a.expectNothingPending();
   });
@@ -270,6 +356,7 @@ describe("data", () => {
     const seqs: number[] = [];
     for (let i = 0; i < 20; i++) a.send({ t: "data", p: String(i) });
     for (let i = 0; i < 20; i++) seqs.push((await b.next()).seq as number);
+    for (let i = 0; i < 20; i++) expect(await a.next()).toEqual({ t: "ack", seq: seqs[i] });
 
     const stub = env.LOBBY.get(env.LOBBY.idFromName(lobby));
     await evictDurableObject(stub);
@@ -422,6 +509,7 @@ describe("limits and errors", () => {
     expect(exact.length).toBe(65_536);
     a.send(exact);
     expect(await b.next()).toMatchObject({ t: "data", from: 1 });
+    expect(await a.next()).toMatchObject({ t: "ack" });
 
     a.send(frameOf(65_537));
     expect(await a.next()).toEqual({ t: "error", code: "too-large", message: expect.any(String), seq: anySeq });
@@ -488,6 +576,20 @@ describe("limits and errors", () => {
     await freezeClock(lobby, t0 + 1000); // one second later: 60 tokens back
     a.send({ t: "data", p: "YWdhaW4=" });
     expect(await b.next()).toEqual({ t: "data", from: 1, p: "YWdhaW4=", seq: anySeq });
+  });
+
+  it("echoes a data frame's ref on its rate-limited error, and none for other frames", async () => {
+    const { lobby, clients } = await lobbyOf(2);
+    const [a, b] = clients;
+    await freezeClock(lobby);
+    expect(await flood(a, 120)).toEqual(Array(120).fill("bad-frame"));
+    a.send({ t: "data", p: "x", ref: 9 });
+    expect(await a.next()).toMatchObject({ t: "error", code: "rate-limited", ref: 9 });
+    a.send("x");
+    const bare = await a.next();
+    expect(bare).toMatchObject({ t: "error", code: "rate-limited" });
+    expect(bare).not.toHaveProperty("ref");
+    await b.expectNothingPending();
   });
 
   it("closes a member with 4003 after more than 10 rate-limited errors", async () => {

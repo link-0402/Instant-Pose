@@ -42,7 +42,7 @@ internal enum DropReason
     /// <summary>It didn't open with the lobby's key or isn't a version 1 payload.</summary>
     Unreadable,
 
-    /// <summary>Its sender's hello hasn't come yet.</summary>
+    /// <summary>Held for its sender's hello and dropped: more came before the hello than is held (<see cref="TogetherSession.EarlyFrames"/>, <see cref="TogetherSession.EarlyBytes"/>).</summary>
     NoHello,
 
     /// <summary>Its sender's version was refused.</summary>
@@ -67,17 +67,25 @@ internal enum DropReason
 /// leaves); the scene controller role as the relay's <c>controller</c> frames say, asked for, answered and given; the soft locks each member's
 /// gestures hold, yours included; and the pose and model transform changes of the actors each member owns, sent from the
 /// <see cref="ChangeFeed"/> and applied through <see cref="RemoteApply"/>. A change of an actor you own, or of one another member owns, is
-/// dropped; a kind only the controller sends is dropped from anyone else; a kind this version doesn't apply is ignored. Every payload is sealed
+/// dropped; a kind only the controller sends is dropped from anyone else; a kind this version doesn't apply is ignored. What a member sends before
+/// their hello comes is held (at most <see cref="EarlyFrames"/> payloads and <see cref="EarlyBytes"/>, the oldest dropped past that) and taken in
+/// order once it does; it goes if they leave or are refused. Every payload is sealed
 /// with the lobby's key. Frames go out under the relay's rate limit (<see cref="SendRate"/> a second, bursts of <see cref="SendBurst"/>, a little
 /// under the relay's 60 and 120): one that can't go yet is held and sent on a later tick, in order, never dropped, and the feed isn't asked for
 /// more while any is held (what it holds is absolute, so it only merges). Everything happens on the framework thread in <see cref="Tick"/>: the
-/// transport's frames, the feed's payloads and the applies. Owns the feed. No game access: the offline tests compile this file.
+/// transport's frames, the feed's payloads and the applies. Owns the feed. With a <see cref="SceneSync"/> (G1b, section 3.10) it also carries the
+/// scene: the lights, props and cameras anyone changes, the controller's environment, studio set, stage and void mode, and a snapshot from the
+/// controller to each newcomer; without one those kinds are ignored. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null)
+internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
+    SceneSync? scene = null)
     : IDisposable
 {
     /// <summary>The frames a second sent at most, and the most sent at once after a quiet spell.</summary>
     public const double SendRate = 50, SendBurst = 100;
+
+    /// <summary>What is held per member before their hello: payloads, and their sealed size in all.</summary>
+    public const int EarlyFrames = 256, EarlyBytes = 1 << 20;
 
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Queue<Action<ITransport>> outbox = [];
@@ -87,6 +95,12 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
     private readonly List<int> requests = [];
     private readonly Dictionary<string, int> locks = new(StringComparer.Ordinal);
     private readonly Dictionary<DropReason, int> drops = [];
+    // Each member's payloads that came before their hello, in order, with their seq and sealed size, and that size in all.
+    private readonly Dictionary<int, (Queue<(TogetherPayload Payload, long Seq, int Bytes)> Frames, int Bytes)> early = [];
+    // Each data frame sent and not yet answered, by its ref (from 1, increasing per connection), with what hears the relay's answer: the relay's
+    // ack and any error it sends for a data frame carry the frame's ref; errors to control frames carry none and answer nothing here.
+    private readonly Dictionary<long, Action<long>?> unacked = [];
+    private long lastRef;
     private ITransport? transport;
     private PayloadCrypto? crypto;
     private TogetherIdentity? me;
@@ -136,6 +150,12 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
     public SyncIds Ids => ids;
 
     public RemoteApply Apply => apply;
+
+    /// <summary>The scene sync, or null when this session carries poses only.</summary>
+    public SceneSync? Scene => scene;
+
+    /// <summary>Your data frames the relay hasn't answered yet (its <c>ack</c>, or its error for a refused one).</summary>
+    public int Unacked => unacked.Count;
 
     /// <summary>Creates a lobby with a new code and joins it; the code as shown.</summary>
     public string Create(TogetherIdentity identity)
@@ -211,29 +231,46 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
             return;
         Flush();
         if (outbox.Count == 0)
+        {
             foreach (var payload in feed.Take())
                 Send(payload);
+            foreach (var due in scene?.Take(Controller) ?? [])
+                Send(due.Payload, due.To, due.Sent);
+        }
         apply.Tick();
+        scene?.Tick(Controller);
     }
 
     /// <summary>
     /// Seals <paramref name="payload"/> and sends it to every other member, or to <paramref name="to"/>, now or, past the rate limit, on a later
-    /// tick; your own lock is noted here at once.
+    /// tick; your own lock is noted here at once (a delete of a scene object gives its lock back). <paramref name="sent"/> hears the relay's
+    /// answer for the frame: the seq it went out with (its <c>ack</c>), or 0 when the relay refused it or it couldn't be sent (too large, no lobby).
     /// </summary>
-    public void Send(TogetherPayload payload, int? to = null)
+    public void Send(TogetherPayload payload, int? to = null, Action<long>? sent = null)
     {
         if (State != TogetherState.Joined || transport == null || crypto == null)
+        {
+            sent?.Invoke(0);
             return;
+        }
         var sealedPayload = crypto.Seal(TogetherCodec.Encode(payload));
-        // The whole frame must stay within the relay's limit; the feed splits poses well below it.
-        if (Encoding.UTF8.GetByteCount(RelayFrames.Data(sealedPayload, to)) > RelayFrames.MaxFrameBytes)
+        var reference = ++lastRef;
+        // The whole frame must stay within the relay's limit; the feed splits poses well below it, the scene its snapshots.
+        if (Encoding.UTF8.GetByteCount(RelayFrames.Data(sealedPayload, to, reference)) > RelayFrames.MaxFrameBytes)
         {
             Problem = $"A {payload.Kind} change was too large for the relay and wasn't sent.";
+            sent?.Invoke(0);
             return;
         }
         if (payload is LockPayload held && to == null)
             Lock(held, You);
-        Queue(wire => wire.SendData(sealedPayload, to));
+        if (payload is ScenePayload { Delete: true } gone && to == null)
+            locks.Remove(gone.Id.ToString("D"));
+        Queue(wire =>
+        {
+            unacked[reference] = sent;
+            wire.SendData(sealedPayload, to, reference);
+        });
     }
 
     /// <summary>A frame for the relay, behind any held back; sent at once when the rate limit allows.</summary>
@@ -291,6 +328,11 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         crypto = null;
         feed.Active = false;
         apply.Clear();
+        // The scene's table stays for a join of the same lobby: what came from it keeps its ids.
+        scene?.Leave();
+        unacked.Clear();
+        early.Clear();
+        lastRef = 0;
         ids.Clear();
         members.Clear();
         requests.Clear();
@@ -332,6 +374,8 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
                 Controller = frame.Id;
                 requests.Clear();
                 Asking = false;
+                // A controller who left hands its objects on here: the left frame came before this one.
+                scene?.Adopt(Controller, members.Keys);
                 break;
             case RelayFrameKind.ControlRequest:
                 // A repeated request is sent again by the relay: listed once.
@@ -343,10 +387,18 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
                 Note = $"{Name(frame.Id)} declined your request for the controller role.";
                 break;
             case RelayFrameKind.Data:
-                Data(frame.Id, frame.Payload!);
+                Data(frame.Id, frame.Payload!, frame.Seq);
+                break;
+            case RelayFrameKind.Ack:
+                if (unacked.Remove(frame.Ref, out var acked))
+                    acked?.Invoke(frame.Seq);
                 break;
             case RelayFrameKind.Error:
                 Problem = $"The relay refused a change: {frame.Code} ({frame.Message})";
+                // A data frame the relay refused gets this error instead of its ack, under its ref; an error without one answers a control frame.
+                // Rate-limited is a refusal for now (-1: sent again), the others for good (0).
+                if (frame.Ref > 0 && unacked.Remove(frame.Ref, out var refused))
+                    refused?.Invoke(frame.Code == "rate-limited" ? -1 : 0);
                 break;
         }
     }
@@ -364,16 +416,21 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         members[You].Hello = Hello();
         State = TogetherState.Joined;
         feed.Active = true;
+        // Members there before you: the controller sends you the scene.
+        scene?.Start(You, Controller, members.Count > 1 && Controller != You, LobbyId!);
+        scene?.Adopt(Controller, members.Keys);
         Send(Hello());
     }
 
     private void Left(int id)
     {
         members.Remove(id);
+        early.Remove(id);
         requests.Remove(id);
         foreach (var obj in locks.Where(held => held.Value == id).Select(held => held.Key).ToArray())
             locks.Remove(obj);
         apply.Drop(ids.RemoveMember(id));
+        scene?.Adopt(Controller, members.Keys);
         Conflicts();
     }
 
@@ -389,7 +446,7 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         }
     }
 
-    private void Data(int from, string sealedPayload)
+    private void Data(int from, string sealedPayload, long seq)
     {
         if (crypto!.Open(sealedPayload) is not { } plaintext || TogetherCodec.Decode(plaintext) is not { } payload)
         {
@@ -410,9 +467,30 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         }
         if (member.Hello == null)
         {
-            Drop(DropReason.NoHello);
+            HoldEarly(member, payload, seq, sealedPayload.Length);
             return;
         }
+        Take(from, payload, seq);
+    }
+
+    /// <summary>A payload from a member before their hello, held for it; past the limits the oldest held goes, counted and said.</summary>
+    private void HoldEarly(TogetherMember member, TogetherPayload payload, long seq, int bytes)
+    {
+        var (frames, held) = early.TryGetValue(member.Id, out var kept) ? kept : (new Queue<(TogetherPayload Payload, long Seq, int Bytes)>(), 0);
+        frames.Enqueue((payload, seq, bytes));
+        held += bytes;
+        while (frames.Count > EarlyFrames || held > EarlyBytes)
+        {
+            held -= frames.Dequeue().Bytes;
+            Drop(DropReason.NoHello);
+            Problem = $"{Name(member.Id)} sent more before their hello than is held: the oldest of it was dropped.";
+        }
+        early[member.Id] = (frames, held);
+    }
+
+    /// <summary>A payload from a member whose hello came: applied, routed or dropped by its kind.</summary>
+    private void Take(int from, TogetherPayload payload, long seq)
+    {
         switch (payload)
         {
             case PosePayload pose when Owns(from, pose.Actor):
@@ -426,11 +504,29 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
             case LockPayload held:
                 Lock(held, from);
                 break;
+            case { } when TogetherCodec.ControllerOnly.Contains(payload.Kind) && from != Controller:
+                Drop(DropReason.ControllerOnly);
+                break;
+            case ScenePayload change when scene != null:
+                // A delete gives the object's lock back, whoever held it.
+                if (change.Delete)
+                    locks.Remove(change.Id.ToString("D"));
+                scene.Receive(change, from, seq, members.Keys);
+                break;
+            case StatePayload state when scene != null:
+                scene.Receive(state, seq);
+                break;
+            case SnapPayload snap when scene != null:
+                scene.Receive(snap, members.Keys);
+                break;
+            case SnapRequestPayload when scene != null:
+                // Asked of the controller alone; one asked again within a second isn't sent twice.
+                if (IsController)
+                    foreach (var chunk in scene.Answer(from))
+                        Send(chunk.Payload, chunk.To);
+                break;
             default:
-                if (TogetherCodec.ControllerOnly.Contains(payload.Kind) && from != Controller)
-                    Drop(DropReason.ControllerOnly);
-                else
-                    Ignored++;
+                Ignored++;
                 break;
         }
     }
@@ -443,6 +539,9 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         if (hello.Plugin != me!.Plugin || hello.Protocol != TogetherCodec.Protocol)
         {
             member.Refused = true;
+            if (early.Remove(member.Id, out var refused))
+                for (var i = 0; i < refused.Frames.Count; i++)
+                    Drop(DropReason.Refused);
             var problem = hello.Protocol != TogetherCodec.Protocol
                 ? $"{hello.Name} uses GPose Together protocol {hello.Protocol}, you use {TogetherCodec.Protocol}: everyone in a lobby needs the same Instant Pose version."
                 : $"{hello.Name} uses Instant Pose {hello.Plugin}, you use {me.Plugin}: everyone in a lobby needs the same version.";
@@ -460,6 +559,14 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         foreach (var (obj, holder) in locks)
             if (holder == You)
                 Send(new LockPayload(obj, true), member.Id);
+        // The newcomer gets the scene from the controller, in chunks through the rate limit.
+        if (IsController && member.Id != You && scene != null)
+            foreach (var chunk in scene.Answer(member.Id))
+                Send(chunk.Payload, chunk.To);
+        // What they sent before the hello, in order.
+        if (early.Remove(member.Id, out var held))
+            foreach (var (payload, seq, _) in held.Frames)
+                Take(member.Id, payload, seq);
     }
 
     /// <summary>Whether <paramref name="from"/> may change the actor; the drop counted when not.</summary>

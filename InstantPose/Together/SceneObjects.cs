@@ -1,0 +1,204 @@
+using System.Numerics;
+using System.Text.Json.Nodes;
+using InstantPose.Game;
+
+namespace InstantPose.Together;
+
+/// <summary>
+/// GPose Together's scene objects on Instant Pose's own lists (<see cref="ISceneGame"/>), through the calls a scene load makes
+/// (<c>SceneLoading</c>): a light as <see cref="LightRecords"/> writes it (its label, values, on or off, texture), made with
+/// <see cref="LightList.Load"/> and changed with its setters; a prop as <see cref="PropRecords"/> writes it, made with <see cref="PropSpawns.Add"/>
+/// and changed with its setters; a camera entry as <see cref="CameraRecords"/> writes it, its orbit and tracking left out (they name actors this
+/// client's own way), made with <see cref="CameraList.Keep"/> so the view stays yours, and changed on its saved values (the current camera's
+/// changes and its delete wait until you switch away: its values are the view). A delete the list refuses is said (failed). A label, model or camera kind changed makes the object again. A light's or prop's bone
+/// link carries its actor's sync id (<paramref name="linkId"/>); one whose actor this client can't find (<paramref name="linkActor"/>) isn't
+/// followed here, but stays in the record read back, so a change made here doesn't take it off for everyone. Studio set and stage lights and the
+/// default camera aren't synced. No game access: the offline tests compile this file. Framework thread only.
+/// </summary>
+internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraList cameras, BoneLinkList links, Func<bool> inGPose, Func<bool> busy,
+    Func<ActorId, Guid?> linkId, Func<Guid, ActorId?> linkActor) : ISceneGame
+{
+    private readonly Dictionary<BoneLinkTarget, BoneLinkRecord> carried = [];
+
+    public bool InGPose => inGPose();
+
+    public bool Busy => busy();
+
+    public bool Viewing(SceneKind kind, int local) => kind == SceneKind.Camera && cameras.Current.Id == local;
+
+    public IEnumerable<(SceneKind Kind, int Local)> Objects =>
+        lights.Views.Where(view => !view.Unsaved).Select(view => (SceneKind.Light, view.Id))
+            .Concat(props.Views.Select(view => (SceneKind.Prop, view.Id)))
+            .Concat(cameras.Cameras.Where(camera => camera.Kind is CameraKind.Game or CameraKind.Free).Select(camera => (SceneKind.Camera, camera.Id)));
+
+    public JsonObject? Read(SceneKind kind, int local)
+    {
+        switch (kind)
+        {
+            case SceneKind.Light:
+                if (lights.Find(local) is not { } light || lights.Read(local) is not { } read)
+                    return null;
+                var lightRecord = LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero, light.Gobo) with
+                {
+                    Link = Link(BoneLinkTarget.Light(local)),
+                };
+                return LightRecords.Problem(lightRecord) == null ? LightRecords.Write(lightRecord) : null;
+            case SceneKind.Prop:
+                if (props.Find(local) is not { } prop)
+                    return null;
+                var propRecord = PropRecords.From(prop) with { Link = Link(BoneLinkTarget.Prop(local)) };
+                return PropRecords.Problem(propRecord) == null ? PropRecords.Write(propRecord) : null;
+            default:
+                if (cameras.Find(local) is not { Kind: CameraKind.Game or CameraKind.Free } camera)
+                    return null;
+                var cameraRecord = CameraRecords.From(camera.Kind, camera.Name, camera.Setup, camera.View, camera.Free, null, CameraAnchor.None, Vector3.Zero);
+                return SceneRecords.CameraProblem(new SceneCameraEntry(Guid.Empty, cameraRecord), null) == null ? CameraRecords.Write(cameraRecord) : null;
+        }
+    }
+
+    public ApplyResult Apply(SceneKind kind, int? local, JsonObject record, out int made)
+    {
+        made = local ?? 0;
+        if (!inGPose())
+            return ApplyResult.Deferred;
+        return kind switch
+        {
+            SceneKind.Light => ApplyLight(local, record, ref made),
+            SceneKind.Prop => ApplyProp(local, record, ref made),
+            _ => ApplyCamera(local, record, ref made),
+        };
+    }
+
+    public ApplyResult Delete(SceneKind kind, int local)
+    {
+        if (!inGPose())
+            return ApplyResult.Deferred;
+        switch (kind)
+        {
+            case SceneKind.Light:
+                links.Detach(BoneLinkTarget.Light(local));
+                carried.Remove(BoneLinkTarget.Light(local));
+                return lights.Find(local) == null || lights.Delete(local) == null ? ApplyResult.Applied : ApplyResult.Failed;
+            case SceneKind.Prop:
+                links.Detach(BoneLinkTarget.Prop(local));
+                carried.Remove(BoneLinkTarget.Prop(local));
+                return props.Find(local) == null || props.Delete(local) == null ? ApplyResult.Applied : ApplyResult.Failed;
+            default:
+                // The camera you look through goes once you switch away, as its changes wait.
+                if (cameras.Find(local) is not { } camera)
+                    return ApplyResult.Applied;
+                if (camera == cameras.Current)
+                    return ApplyResult.Deferred;
+                return cameras.Delete(local) == null ? ApplyResult.Applied : ApplyResult.Failed;
+        }
+    }
+
+    private ApplyResult ApplyLight(int? local, JsonObject json, ref int made)
+    {
+        if (LightRecords.Read(json, out _) is not { } record)
+            return ApplyResult.Failed;
+        if (local is { } id && lights.Find(id) is { } light)
+        {
+            if (light.Label == record.Name)
+            {
+                if ((lights.Set(id, record.Values, LightFields.All) ?? (light.Hidden == record.Visible ? lights.SetVisible(id, record.Visible) : null)) != null)
+                    return ApplyResult.Failed;
+                // A texture that doesn't go on leaves the light as it is, as when it is made: what the game took is read back.
+                if (lights.Find(id)?.Gobo != record.Gobo)
+                    _ = record.Gobo is { } gobo ? lights.SetGobo(id, gobo) : lights.ClearGobo(id);
+                made = id;
+                Link(BoneLinkTarget.Light(id), record.Link);
+                return ApplyResult.Applied;
+            }
+            // Renamed: a light's label is set when it is made.
+            Delete(SceneKind.Light, id);
+        }
+        // A texture or a turn off that didn't go on leaves the light made: what the game took is read back as it is.
+        if (lights.Load(record.Values, record.Visible, record.Name, record.Gobo).Light is not { } loaded)
+            return ApplyResult.Failed;
+        made = loaded.Id;
+        Link(BoneLinkTarget.Light(made), record.Link);
+        return ApplyResult.Applied;
+    }
+
+    private ApplyResult ApplyProp(int? local, JsonObject json, ref int made)
+    {
+        if (PropRecords.Read(json, out _) is not { } record)
+            return ApplyResult.Failed;
+        if (local is { } id && props.Find(id) is { } prop)
+        {
+            if (prop.Label == record.Label && prop.Model == record.Model)
+            {
+                if ((props.Restain(id, record.Stain0, record.Stain1) ?? props.SetTransform(id, record.Transform) ??
+                     (prop.Hidden != record.Hidden ? props.SetHidden(id, record.Hidden) : null)) != null)
+                    return ApplyResult.Failed;
+                made = id;
+                Link(BoneLinkTarget.Prop(id), record.Link);
+                return ApplyResult.Applied;
+            }
+            // Another label or model: a prop's are set when it is made.
+            Delete(SceneKind.Prop, id);
+        }
+        if (props.Add(record.Model, record.Stain0, record.Stain1, record.Label).Prop is not { } added)
+            return ApplyResult.Failed;
+        made = added.Id;
+        props.SetTransform(made, record.Transform);
+        if (record.Hidden)
+            props.SetHidden(made, true);
+        Link(BoneLinkTarget.Prop(made), record.Link);
+        return ApplyResult.Applied;
+    }
+
+    private ApplyResult ApplyCamera(int? local, JsonObject json, ref int made)
+    {
+        if (CameraRecords.Read(json, out _) is not { Anchor: CameraAnchor.None } record || CameraRecords.Place(record, null) is not { } placed)
+            return ApplyResult.Failed;
+        if (local is { } id && cameras.Find(id) is { } camera)
+        {
+            // The current camera's values are your view: they wait until you switch away.
+            if (camera == cameras.Current)
+                return ApplyResult.Deferred;
+            if (camera.Kind == record.Kind)
+            {
+                camera.Name = record.Name.Length > CameraList.MaxName ? record.Name[..CameraList.MaxName] : record.Name;
+                // The orbit and tracking stay this client's own.
+                camera.Setup = record.Kind == CameraKind.Free ? new CameraSetup { Portrait = placed.Setup.Portrait }
+                    : placed.Setup with { Orbit = camera.Setup.Orbit, Track = camera.Setup.Track };
+                camera.View = placed.View;
+                camera.Free = record.Kind == CameraKind.Free ? placed.Free with { Speed = FreeCameraMotion.ClampSpeed(placed.Free.Speed) } : default;
+                made = id;
+                return ApplyResult.Applied;
+            }
+            if (cameras.Delete(id) != null)
+                return ApplyResult.Failed;
+        }
+        made = cameras.Keep(record);
+        return ApplyResult.Applied;
+    }
+
+    /// <summary>The light's or prop's bone link for its record: followed here, by its actor's sync id; else one carried from another player's record.</summary>
+    private BoneLinkRecord? Link(BoneLinkTarget target)
+    {
+        if (links.Find(target) is { } view && linkId(view.Link.Actor) is { } actor)
+        {
+            carried.Remove(target);
+            return new BoneLinkRecord(actor, view.Link.Bone, view.Link.Offset, view.Link.Turn);
+        }
+        return carried.GetValueOrDefault(target);
+    }
+
+    /// <summary>The record's link put on the light or prop (it follows the bone from the links' next step), or taken off; one whose actor isn't here is only carried.</summary>
+    private void Link(BoneLinkTarget target, BoneLinkRecord? link)
+    {
+        carried.Remove(target);
+        if (link == null)
+        {
+            links.Detach(target);
+            return;
+        }
+        if (linkActor(link.Actor) is { } actor && links.Restore(target, actor, link.Bone, link.Offset, link.Turn) == null)
+            return;
+        links.Detach(target);
+        carried[target] = link;
+    }
+}

@@ -152,6 +152,32 @@ internal sealed class SyncIds(IActorResolver resolver)
     }
 
     /// <summary>
+    /// The id a bone link names the actor by (gpose-together-map section 3.10): one you own by its id (<see cref="IdOf"/>), else the character of
+    /// the member the resolver shows there; null for any other actor.
+    /// </summary>
+    public Guid? LinkId(int objectIndex, bool owned)
+    {
+        if (owned)
+            return IdOf(objectIndex);
+        foreach (var (member, character) in members)
+            if (owners.TryGetValue(CharacterId(character.Name, character.World), out var owner) && owner == member &&
+                resolver.Resolve(character.Name, character.World) == objectIndex)
+                return CharacterId(character.Name, character.World);
+        return null;
+    }
+
+    /// <summary>The local actor a bone link's id names: your character, an actor you sent, or a member's character the resolver shows; null for none.</summary>
+    public int? LinkActor(Guid id)
+    {
+        if (id == Self)
+            return GPoseIndices.First;
+        foreach (var (objectIndex, spawn) in spawns)
+            if (spawn == id)
+                return objectIndex;
+        return Resolve(id);
+    }
+
+    /// <summary>
     /// The local actor a remote id shows, or null: a member's character through the resolver; another member's spawn has none yet (the shared
     /// scene's spawns come with G4).
     /// </summary>

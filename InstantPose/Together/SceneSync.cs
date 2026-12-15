@@ -1,0 +1,979 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace InstantPose.Together;
+
+/// <summary>The scene objects GPose Together syncs one by one (gpose-together-map section 3.10): Instant Pose's lights, props and camera list entries.</summary>
+internal enum SceneKind
+{
+    Light,
+    Prop,
+    Camera,
+}
+
+/// <summary>The synced kinds' payload names, and the controller's whole-state kinds.</summary>
+internal static class SceneKinds
+{
+    /// <summary>The controller's whole-state kinds (<c>env</c>, <c>void</c>, <c>studio</c>, <c>stage</c>), applied in this order.</summary>
+    public static readonly string[] States = ["env", "void", "studio", "stage"];
+
+    public static string Name(SceneKind kind) => kind switch
+    {
+        SceneKind.Light => "light",
+        SceneKind.Prop => "prop",
+        _ => "camera",
+    };
+
+    public static SceneKind? Of(string name) => name switch
+    {
+        "light" => SceneKind.Light,
+        "prop" => SceneKind.Prop,
+        "camera" => SceneKind.Camera,
+        _ => null,
+    };
+}
+
+/// <summary>
+/// The scene objects as the game holds them, for GPose Together (<c>SceneObjects</c> over the lists, or a test's): each object by its kind and
+/// its list's id, its record as the scene codecs write it, made, changed and deleted through the same calls a scene load makes. Framework thread only.
+/// </summary>
+internal interface ISceneGame
+{
+    /// <summary>Whether GPose is on: out of it the lists are empty (GPose's end took everything down), which is no delete.</summary>
+    bool InGPose { get; }
+
+    /// <summary>Whether nothing may be read or applied now (a scene load runs, your character isn't there yet): changes wait.</summary>
+    bool Busy { get; }
+
+    /// <summary>The synced objects there are now, by kind and list id: never a studio set's or a stage's light, never the default camera.</summary>
+    IEnumerable<(SceneKind Kind, int Local)> Objects { get; }
+
+    /// <summary>The object's record JSON now (a bone link's actor by its sync id), or null when it can't be read or written.</summary>
+    JsonObject? Read(SceneKind kind, int local);
+
+    /// <summary>
+    /// The record put on the object (<paramref name="local"/>), or on a new one when it is null or gone; <paramref name="made"/> is the object's
+    /// id after (a new one when it had to be made again). Deferred while the game can't take it yet.
+    /// </summary>
+    ApplyResult Apply(SceneKind kind, int? local, JsonObject record, out int made);
+
+    /// <summary>Deletes the object; deferred while it can't go yet (the camera you look through), failed when the list refuses.</summary>
+    ApplyResult Delete(SceneKind kind, int local);
+
+    /// <summary>
+    /// Whether the object is the view now (the camera you look through): another player's change or delete of it waits until you switch away,
+    /// and what the switch saves into it then is no change of yours.
+    /// </summary>
+    bool Viewing(SceneKind kind, int local);
+}
+
+/// <summary>The controller's whole states as the game holds them (the environment, void mode, the studio set, the stage), by their payload kind.</summary>
+internal interface ISceneStates
+{
+    /// <summary>The state of <paramref name="kind"/> now, or null when it can't be read.</summary>
+    JsonObject? Read(string kind);
+
+    /// <summary>Makes the game's state of <paramref name="kind"/> the given one; deferred while the game can't take it yet.</summary>
+    ApplyResult Apply(string kind, JsonObject state);
+
+    /// <summary>The lobby was left: anything held for it alone (a stage's lobby layers) goes; what was applied stays.</summary>
+    void Forget();
+}
+
+/// <summary>
+/// A payload to send, to one member or (null) all, and what to do once the relay has answered for its frame: the seq it stamped it with (its
+/// <c>ack</c>), 0 when it refused the frame for good (too large, malformed) or it couldn't be sent, -1 when it was refused for now (rate-limited:
+/// sent again by the next read).
+/// </summary>
+internal readonly record struct Outgoing(TogetherPayload Payload, int? To = null, Action<long>? Sent = null);
+
+/// <summary>
+/// GPose Together's scene sync (gpose-together-map section 3.10). Every light, prop and camera entry has a sync id: one of yours gets a new one the
+/// first time the sync sees it, one made from another player's keeps theirs. At most every <see cref="Interval"/> each object's record is read and
+/// compared with what was last sent or applied (a linked object's place left out: its bone places it, on every client its own way); one that
+/// differs goes out whole, one gone goes out as a delete. Every value has the relay seq of the frame that carried it (yours from the relay's
+/// <c>ack</c>), and each client holds, per object and per state, the seq of the value it shows: another player's value applies only when its seq
+/// is higher, and one arriving while your own change still waits for its ack waits for that ack first, so every client ends on the value with
+/// the highest seq. A change also takes the object's soft lock, given back after <see cref="LockIdle"/> with no change; another player's value
+/// waits while you hold it, then the seqs decide. An applied change counts as sent: the record read back at once is the baseline, so nothing
+/// echoes and a change made right after goes out. A delete is kept as a tombstone with its seq. The member who made an object owns it; anyone
+/// may change or delete it; a member's objects pass to the controller when they leave. The controller alone sends the whole states
+/// (<see cref="SceneKinds.States"/>); the others apply the latest while <see cref="Follow"/> is on and keep it otherwise. A newcomer gets a
+/// snapshot of everything, each value with its seq, from the controller in <c>snap</c> chunks; while it waits it asks the controller again
+/// (<c>snapreq</c>) when the role moves and once after <see cref="SnapWait"/> with no chunk. Out of GPose nothing is read or sent: GPose's end
+/// takes the game's objects down, so the table forgets their list ids and makes them again once GPose is back (the controller's states too).
+/// Changes wait while the game is busy and are never dropped for it; a refused one is tried again after <see cref="RetryWait"/>, and dropped after
+/// <see cref="RemoteApply.Attempts"/> refusals (an object to make again keeps being tried, said once). The table outlives a lost connection or a
+/// leave: joining the same lobby again keeps every object's sync id and seq, the snapshot settles them by seq (deletes included), and only
+/// objects the lobby doesn't have go out; another lobby starts a fresh table. The controller's role taken with Follow off makes your own states
+/// the lobby's. Framework thread only. No game access: the offline tests compile this file.
+/// </summary>
+internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>? clockMilliseconds = null, Action<string>? log = null)
+{
+    /// <summary>The shortest time between two reads of the scene: 10 a second.</summary>
+    public const long Interval = 100;
+
+    /// <summary>How long without a change before an object's lock is given back, in milliseconds.</summary>
+    public const long LockIdle = 1000;
+
+    /// <summary>The most bytes one <c>snap</c> payload holds before it is sealed: its frame stays well under the relay's 64 KB after base64.</summary>
+    public const int MaxSnapBytes = 40_000;
+
+    /// <summary>How long after the game refused an apply it is tried again, per object or state, in milliseconds.</summary>
+    public const long RetryWait = 1000;
+
+    /// <summary>How long a newcomer waits with no snapshot chunk before it asks the controller again, once.</summary>
+    public const long SnapWait = 5000;
+
+    /// <summary>How soon after a snapshot sent to a member another request of theirs is ignored.</summary>
+    public const long SnapAgain = 1000;
+
+    private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
+    private readonly Dictionary<Guid, Entry> entries = [];
+    private readonly Dictionary<string, State> stateTable = SceneKinds.States.ToDictionary(kind => kind, _ => new State(), StringComparer.Ordinal);
+    private readonly Dictionary<Guid, string?[]> chunks = [];
+    private readonly Dictionary<int, long> answered = [];
+    private readonly List<Outgoing> waiting = [];
+    private bool snapshotDue;
+    private int askedController;
+    private long waitingSince;
+    private bool askedAgain;
+    private bool wasInGPose;
+    private bool follow = true;
+    private long scannedAt = long.MinValue / 2;
+    private int you;
+    private int controller;
+    private string? thrown;
+    // The lobby the table belongs to, and your member id when you were last in it (the table outlives a leave, for a join of the same lobby).
+    private string? lobby;
+    private int lastYou;
+
+    private sealed class Entry(Guid id, SceneKind kind, int owner)
+    {
+        public readonly Guid Id = id;
+        public readonly SceneKind Kind = kind;
+        public int Owner = owner;
+
+        /// <summary>The object's list id here; null while it isn't made (yet, again after GPose's end, or deleted).</summary>
+        public int? Local;
+
+        /// <summary>Deleted (here or by the lobby): a tombstone holding the delete's seq, so an older value can't bring it back.</summary>
+        public bool Gone;
+
+        /// <summary>The record held here: last sent or applied.</summary>
+        public JsonObject? Record;
+
+        /// <summary><see cref="Compare"/>'s key of the record last read, sent or read back after an apply.</summary>
+        public string? Key;
+
+        public bool Locked;
+        public long ChangedAt;
+
+        /// <summary>The relay seq of the value held here (yours once its ack came); 0 for none.</summary>
+        public long HeldSeq;
+
+        /// <summary>Your frames for it the relay hasn't answered yet.</summary>
+        public int Unacked;
+
+        /// <summary>To be made again from <see cref="Record"/>: GPose's end took it down.</summary>
+        public bool Remake;
+
+        /// <summary>Another player's value waiting: a record, or a delete, with its seq.</summary>
+        public bool HasPending, PendingDelete;
+        public JsonObject? Pending;
+        public long PendingSeq;
+        public int Refusals;
+
+        /// <summary>When the game's last refusal allows the next try.</summary>
+        public long RetryAt;
+
+        /// <summary>The waiting value is for the camera you look through: it lands when you switch away, over what the switch saved into it.</summary>
+        public bool ViewHeld;
+
+        /// <summary>Kept from your last time in this lobby: its changes wait until the snapshot has settled it.</summary>
+        public bool Kept;
+
+        /// <summary>Your delete of it was refused for now (rate-limited): sent again.</summary>
+        public bool RedoDelete;
+    }
+
+    private sealed class State
+    {
+        /// <summary>The lobby's latest state (the controller's: received, or yours as sent), its seq, and whether the game holds it.</summary>
+        public JsonObject? Latest;
+        public long HeldSeq;
+        public bool Applied = true;
+
+        /// <summary>The controller's state that came while your own still waited for its ack, and its seq.</summary>
+        public JsonObject? Pending;
+        public long PendingSeq;
+        public int Unacked;
+
+        /// <summary>The state last sent, or read back after an apply, as text.</summary>
+        public string? Sent;
+        public int Refusals;
+        public long RetryAt;
+    }
+
+    /// <summary>Whether the controller's states apply here (on by default); off keeps the latest of each without applying it.</summary>
+    public bool Follow
+    {
+        get => follow;
+        set
+        {
+            if (value && !follow)
+                foreach (var state in stateTable.Values)
+                    if (state.Latest != null)
+                        state.Applied = false;
+            follow = value;
+        }
+    }
+
+    /// <summary>The synced objects of the kind, made here or waiting to be.</summary>
+    public int Count(SceneKind kind) => entries.Values.Count(entry => entry.Kind == kind && Live(entry));
+
+    /// <summary>The sync ids of the kind's objects, and each one's owner.</summary>
+    public IReadOnlyDictionary<Guid, int> Owners(SceneKind kind) =>
+        entries.Values.Where(entry => entry.Kind == kind && Live(entry)).ToDictionary(entry => entry.Id, entry => entry.Owner);
+
+    // Not deleted, or deleted with another player's value of it waiting to be made.
+    private static bool Live(Entry entry) => !entry.Gone || entry is { HasPending: true, PendingDelete: false };
+
+    /// <summary>The list id here of a synced object, or null.</summary>
+    public int? LocalOf(Guid id) => entries.TryGetValue(id, out var entry) ? entry.Local : null;
+
+    /// <summary>The sync id of the object at the list id, or null.</summary>
+    public Guid? IdOf(SceneKind kind, int local) => entries.Values.FirstOrDefault(entry => entry.Kind == kind && entry.Local == local)?.Id;
+
+    /// <summary>The relay seq of the value held for the object, or null for an object not in the table.</summary>
+    public long? SeqOf(Guid id) => entries.TryGetValue(id, out var entry) ? entry.HeldSeq : null;
+
+    /// <summary>Other players' changes and states waiting to be applied (held back by a lock, an ack, or the game), and objects to make again.</summary>
+    public int Pending => entries.Values.Count(entry => entry.HasPending || entry.Remake) +
+                          stateTable.Values.Count(state => state.Pending != null || (!state.Applied && (Follow || you == controller)));
+
+    /// <summary>The objects whose lock you hold.</summary>
+    public int Locked => entries.Values.Count(entry => entry.Locked);
+
+    /// <summary>The controller's latest state of the kind (applied or kept), or null.</summary>
+    public JsonObject? Latest(string kind) => stateTable.GetValueOrDefault(kind)?.Latest;
+
+    /// <summary>Changes applied and given up on since the lobby was joined.</summary>
+    public int Applied { get; private set; }
+
+    public int Failed { get; private set; }
+
+    /// <summary>
+    /// The snapshots applied since the lobby was joined, the chunks the last snapshot sent was split into, the snapshots sent, and the requests
+    /// for one this client sent.
+    /// </summary>
+    public int Snapshots { get; private set; }
+
+    public int SnapshotChunks { get; private set; }
+
+    public int SnapshotsSent { get; private set; }
+
+    public int SnapshotRequests { get; private set; }
+
+    /// <summary>Whether this client still waits for the controller's snapshot.</summary>
+    public bool AwaitingSnapshot => snapshotDue;
+
+    /// <summary>The last change given up on, or a snapshot that couldn't be read, said in words; null when none.</summary>
+    public string? Problem { get; private set; }
+
+    /// <summary>
+    /// A lobby (<paramref name="lobbyId"/>) joined as member <paramref name="member"/>, <paramref name="controllerNow"/> holding the role; a snapshot
+    /// comes from it when <paramref name="snapshot"/> (others were there first). The same lobby as last time keeps the table: your objects are yours
+    /// under your new member id, and what was kept waits for the snapshot to settle it; another lobby starts a fresh one.
+    /// </summary>
+    public void Start(int member, int controllerNow, bool snapshot, string lobbyId = "")
+    {
+        if (lobbyId != lobby)
+            Clear();
+        else
+            foreach (var entry in entries.Values)
+            {
+                if (lastYou != 0 && entry.Owner == lastYou)
+                    entry.Owner = member;
+                entry.Kept = snapshot;
+            }
+        lobby = lobbyId;
+        you = member;
+        controller = askedController = controllerNow;
+        snapshotDue = snapshot;
+        waitingSince = clock();
+        wasInGPose = game.InGPose;
+        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = 0;
+        Problem = null;
+    }
+
+    /// <summary>
+    /// The lobby left (or the connection lost): the table stays for a join of the same lobby, your locks given back and a change the relay never
+    /// answered sent again then; whatever was applied stays in the game; what the game held for the lobby alone goes.
+    /// </summary>
+    public void Leave()
+    {
+        if (you != 0)
+            lastYou = you;
+        foreach (var entry in entries.Values)
+        {
+            entry.Locked = false;
+            if (entry.Unacked == 0)
+                continue;
+            entry.Unacked = 0;
+            if (entry.Gone)
+                entry.RedoDelete = true;
+            else
+                entry.Key = null;
+        }
+        foreach (var state in stateTable.Values)
+        {
+            if (state.Unacked > 0)
+                state.Sent = null;
+            state.Unacked = 0;
+        }
+        chunks.Clear();
+        answered.Clear();
+        waiting.Clear();
+        snapshotDue = askedAgain = false;
+        scannedAt = long.MinValue / 2;
+        you = controller = askedController = 0;
+        states.Forget();
+    }
+
+    /// <summary>A fresh table (another lobby): every object's sync id and seq forgotten, whatever was applied stays in the game.</summary>
+    public void Clear()
+    {
+        lobby = null;
+        lastYou = 0;
+        entries.Clear();
+        chunks.Clear();
+        answered.Clear();
+        waiting.Clear();
+        foreach (var state in stateTable.Values)
+        {
+            state.Latest = state.Pending = null;
+            state.HeldSeq = state.PendingSeq = 0;
+            state.Unacked = state.Refusals = 0;
+            state.Applied = true;
+            state.Sent = null;
+        }
+        snapshotDue = askedAgain = false;
+        scannedAt = long.MinValue / 2;
+        you = controller = askedController = 0;
+        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = 0;
+        Problem = null;
+        states.Forget();
+    }
+
+    /// <summary>
+    /// The payloads due now: locks given back, a snapshot request while one is owed, then, at most every <see cref="Interval"/> while the game is
+    /// ready, each object's change or delete and, as the controller, each state that changed.
+    /// </summary>
+    public List<Outgoing> Take(int controllerNow)
+    {
+        Role(controllerNow);
+        Watch();
+        var due = new List<Outgoing>(waiting);
+        waiting.Clear();
+        var now = clock();
+        foreach (var entry in entries.Values)
+            if (entry.Locked && now - entry.ChangedAt >= LockIdle)
+                Release(entry, due);
+        AskSnapshot(now, due);
+        if (!game.InGPose || game.Busy || now - scannedAt < Interval)
+            return due;
+        scannedAt = now;
+        var bound = entries.Values.Where(entry => entry.Local != null).ToDictionary(entry => (entry.Kind, entry.Local!.Value));
+        var seen = new HashSet<Guid>();
+        foreach (var (kind, local) in game.Objects.ToArray())
+        {
+            bound.TryGetValue((kind, local), out var entry);
+            if (entry != null)
+            {
+                seen.Add(entry.Id);
+                // The view's waiting value lands when you switch away; one kept from your last time here waits for the snapshot.
+                if (entry.ViewHeld || (entry.Kept && snapshotDue))
+                    continue;
+            }
+            if (game.Read(kind, local) is not { } record)
+                continue;
+            var key = Compare(record);
+            if (entry == null)
+            {
+                entry = new Entry(Guid.NewGuid(), kind, you) { Local = local };
+                entries[entry.Id] = entry;
+                seen.Add(entry.Id);
+                Changed(entry, record, key, now, due);
+            }
+            else if (key != entry.Key)
+                Changed(entry, record, key, now, due);
+        }
+        // Gone from its list while the game is ready: deleted here (GPose's end is no delete: the game isn't ready then).
+        foreach (var entry in entries.Values.Where(entry => entry.Local != null && !seen.Contains(entry.Id)).ToArray())
+        {
+            entry.Local = null;
+            entry.Gone = true;
+            entry.Remake = false;
+            // The delete frees the lock on every side.
+            entry.Locked = false;
+            Deleted(entry, due);
+        }
+        foreach (var entry in entries.Values.Where(entry => entry is { RedoDelete: true, Gone: true, Local: null }).ToArray())
+            Deleted(entry, due);
+        if (you != controller)
+            return due;
+        foreach (var (kind, state) in stateTable)
+        {
+            // A state still to be applied (back in GPose) isn't read: what the game holds then is no change.
+            if (!state.Applied || states.Read(kind) is not { } read)
+                continue;
+            var text = read.ToJsonString();
+            if (text == state.Sent)
+                continue;
+            state.Sent = text;
+            state.Latest = read;
+            state.Unacked++;
+            due.Add(new Outgoing(new StatePayload(kind, read), Sent: seq => Acked(state, seq)));
+        }
+        return due;
+    }
+
+    /// <summary>
+    /// Applies what waits, once the game is ready: each object's newer value in turn (one you changed since the last read goes out first instead),
+    /// an object to make again, then the states (the controller's latest, while followed).
+    /// </summary>
+    public void Tick(int controllerNow)
+    {
+        Role(controllerNow);
+        Watch();
+        var now = clock();
+        foreach (var state in stateTable.Values)
+            if (state is { Pending: { } pending, Unacked: 0 })
+            {
+                if (state.PendingSeq > state.HeldSeq)
+                    Hold(state, pending, state.PendingSeq);
+                state.Pending = null;
+            }
+        if (!game.InGPose || game.Busy)
+            return;
+        foreach (var entry in entries.Values.Where(entry => entry.HasPending || entry.Remake).ToArray())
+        {
+            if (now < entry.RetryAt)
+                continue;
+            if (entry.HasPending && (entry.Locked || entry.Unacked > 0))
+                continue;
+            if (entry.HasPending && entry.PendingSeq <= entry.HeldSeq)
+            {
+                DropPending(entry);
+                if (!entry.Remake)
+                    continue;
+            }
+            // The camera you look through: its waiting value lands once you switch away, over what the switch saves into it.
+            if (entry is { HasPending: true, Local: { } viewed } && game.Viewing(entry.Kind, viewed))
+            {
+                entry.ViewHeld = true;
+                continue;
+            }
+            // Your change since the last read is newer than anything waiting: it goes out, and the seqs decide once its ack is here.
+            if (entry is { ViewHeld: false, Local: { } shown, Gone: false } && !(entry.Kept && snapshotDue) && game.Read(entry.Kind, shown) is { } read &&
+                Compare(read) is var key && key != entry.Key)
+            {
+                Changed(entry, read, key, now, waiting);
+                continue;
+            }
+            if (entry is { HasPending: true, PendingDelete: true })
+                ApplyDelete(entry);
+            else
+                ApplyRecord(entry);
+        }
+        if (!Follow && you != controller)
+            return;
+        foreach (var kind in SceneKinds.States)
+        {
+            var state = stateTable[kind];
+            if (state.Applied || state.Latest is not { } latest || now < state.RetryAt)
+                continue;
+            var result = Run(() => states.Apply(kind, latest));
+            if (result == ApplyResult.Deferred)
+                continue;
+            if (result == ApplyResult.Applied)
+            {
+                state.Applied = true;
+                state.Sent = states.Read(kind)?.ToJsonString();
+                state.Refusals = 0;
+                Applied++;
+                continue;
+            }
+            // Tried again a second later, not every frame (a studio set placed again clears the one before it).
+            state.RetryAt = now + RetryWait;
+            if (++state.Refusals < RemoteApply.Attempts)
+                continue;
+            state.Applied = true;
+            state.Refusals = 0;
+            GiveUp($"The controller's {kind}", kind);
+        }
+    }
+
+    /// <summary>Another player's value or delete of an object, stamped by the relay with its sender and seq.</summary>
+    public void Receive(ScenePayload payload, int from, long seq, ICollection<int> members)
+    {
+        if (!entries.TryGetValue(payload.Id, out var entry))
+            // Nothing here yet: a tombstone the value lands on. An owner who has left hands it to the controller, as Adopt does.
+            entries[payload.Id] = entry = new Entry(payload.Id, payload.Object, members.Contains(payload.Owner) ? payload.Owner : controller) { Gone = true };
+        else if (entry.Kind != payload.Object)
+            return;
+        Offer(entry, payload.Delete ? null : payload.Record, seq);
+    }
+
+    /// <summary>The controller's whole state of a kind (the session drops it from anyone else), with its seq: kept, and applied while followed.</summary>
+    public void Receive(StatePayload payload, long seq)
+    {
+        if (stateTable.TryGetValue(payload.StateKind, out var state))
+            Offer(state, payload.State, seq);
+    }
+
+    /// <summary>A chunk of the controller's snapshot; once every chunk of it is here its values are offered as one batch.</summary>
+    public void Receive(SnapPayload payload, ICollection<int> members)
+    {
+        waitingSince = clock();
+        if (!chunks.TryGetValue(payload.Id, out var parts))
+            chunks[payload.Id] = parts = new string?[payload.Count];
+        if (parts.Length != payload.Count || payload.Index >= parts.Length)
+            return;
+        parts[payload.Index] = payload.Data;
+        if (parts.Any(part => part == null))
+            return;
+        chunks.Remove(payload.Id);
+        ApplySnapshot(string.Concat(parts), members);
+    }
+
+    /// <summary>A snapshot for <paramref name="member"/> (newly joined, or asking): none when one went to them within <see cref="SnapAgain"/>.</summary>
+    public List<Outgoing> Answer(int member)
+    {
+        var now = clock();
+        if (answered.TryGetValue(member, out var at) && now - at < SnapAgain)
+            return [];
+        answered[member] = now;
+        SnapshotsSent++;
+        return Snapshot(member);
+    }
+
+    /// <summary>
+    /// The snapshot for a newcomer: every synced object with its owner, the newest value known here and its seq (at least 1, so anything live wins),
+    /// and the lobby's latest states with theirs, as JSON cut into <c>snap</c> chunks of at most <see cref="MaxSnapBytes"/> each, to <paramref name="to"/>.
+    /// </summary>
+    public List<Outgoing> Snapshot(int to)
+    {
+        var objects = new JsonArray();
+        foreach (var entry in entries.Values)
+        {
+            var newer = entry.HasPending && entry.PendingSeq > entry.HeldSeq;
+            var (record, seq) = newer ? (entry.PendingDelete ? null : entry.Pending, entry.PendingSeq) : (entry.Gone ? null : entry.Record, entry.HeldSeq);
+            if (record == null)
+            {
+                // A delete goes too, with its seq: one who still holds the object from an earlier visit (a rejoin) deletes it.
+                if (seq > 0)
+                    objects.Add(new JsonObject
+                    {
+                        ["k"] = SceneKinds.Name(entry.Kind),
+                        ["id"] = entry.Id.ToString("D"),
+                        ["owner"] = entry.Owner,
+                        ["seq"] = seq,
+                        ["del"] = true,
+                    });
+                continue;
+            }
+            objects.Add(new JsonObject
+            {
+                ["k"] = SceneKinds.Name(entry.Kind),
+                ["id"] = entry.Id.ToString("D"),
+                ["owner"] = entry.Owner,
+                ["seq"] = Math.Max(1, seq),
+                ["rec"] = record.DeepClone(),
+            });
+        }
+        var held = new JsonObject();
+        foreach (var (kind, state) in stateTable)
+            if (state.Latest != null)
+                held[kind] = new JsonObject { ["seq"] = Math.Max(1, state.HeldSeq), ["s"] = state.Latest.DeepClone() };
+        var text = new JsonObject { ["objects"] = objects, ["states"] = held }.ToJsonString();
+        var id = Guid.NewGuid();
+        var parts = new List<string>();
+        for (var at = 0; at < text.Length;)
+        {
+            var length = Math.Min(MaxSnapBytes, text.Length - at);
+            while (true)
+            {
+                // Never between a surrogate pair's halves.
+                if (at + length < text.Length && char.IsHighSurrogate(text[at + length - 1]))
+                    length--;
+                var bytes = TogetherCodec.Encode(new SnapPayload(id, 99_999, 99_999, text.Substring(at, length))).Length;
+                if (bytes <= MaxSnapBytes || length <= 1)
+                    break;
+                length = Math.Max(1, (int)((long)length * MaxSnapBytes / bytes) - 16);
+            }
+            parts.Add(text.Substring(at, length));
+            at += length;
+        }
+        SnapshotChunks = parts.Count;
+        return [.. parts.Select((part, index) => new Outgoing(new SnapPayload(id, index, parts.Count, part), to))];
+    }
+
+    /// <summary>A member left or the role moved: the objects of anyone no longer in the lobby pass to the controller (once it is a member).</summary>
+    public void Adopt(int controllerNow, ICollection<int> members)
+    {
+        Role(controllerNow);
+        if (!members.Contains(controllerNow))
+            return;
+        foreach (var entry in entries.Values)
+            if (!members.Contains(entry.Owner))
+                entry.Owner = controllerNow;
+    }
+
+    /// <summary>The record's key for finding changes: its JSON, a linked light's or prop's place and turn left out (its bone places it here).</summary>
+    public static string Compare(JsonObject record)
+    {
+        if (record["Link"] is not JsonObject)
+            return record.ToJsonString();
+        var copy = (JsonObject)record.DeepClone();
+        copy.Remove("Position");
+        copy.Remove("Rotation");
+        if (copy["Transform"] is JsonObject transform)
+        {
+            transform.Remove("Position");
+            transform.Remove("Rotation");
+        }
+        return copy.ToJsonString();
+    }
+
+    /// <summary>
+    /// While the snapshot is owed: asked of a controller the role moved to (one that may never have had your hello's turn to send it), and once
+    /// more after <see cref="SnapWait"/> with no chunk; the role come to you ends the wait (you hold the scene now).
+    /// </summary>
+    private void AskSnapshot(long now, List<Outgoing> due)
+    {
+        if (!snapshotDue || controller == 0)
+            return;
+        if (controller == you)
+        {
+            snapshotDue = false;
+            foreach (var entry in entries.Values)
+                entry.Kept = false;
+            return;
+        }
+        if (controller != askedController)
+        {
+            askedController = controller;
+            waitingSince = now;
+            askedAgain = false;
+        }
+        else if (askedAgain || now - waitingSince < SnapWait)
+            return;
+        else
+            askedAgain = true;
+        SnapshotRequests++;
+        due.Add(new Outgoing(new SnapRequestPayload(), controller));
+    }
+
+    /// <summary>
+    /// GPose ended since the last call: the game's objects went with it, so each one's list id is forgotten and it waits to be made again, its lock
+    /// given back; the states wait to be applied again.
+    /// </summary>
+    private void Watch()
+    {
+        var inGPose = game.InGPose;
+        if (wasInGPose && !inGPose)
+        {
+            foreach (var entry in entries.Values)
+            {
+                if (entry.Locked)
+                    Release(entry, waiting);
+                if (entry.Local == null)
+                    continue;
+                entry.Local = null;
+                entry.Remake = entry.Record != null;
+            }
+            foreach (var state in stateTable.Values)
+                if (state.Latest != null)
+                    state.Applied = false;
+        }
+        wasInGPose = inGPose;
+    }
+
+    /// <summary>A change of yours goes out whole, its lock taken first; its seq comes with the relay's ack.</summary>
+    private static void Changed(Entry entry, JsonObject record, string key, long now, List<Outgoing> due)
+    {
+        entry.Record = record;
+        entry.Key = key;
+        entry.ChangedAt = now;
+        entry.Gone = false;
+        if (!entry.Locked)
+        {
+            entry.Locked = true;
+            due.Add(new Outgoing(new LockPayload(entry.Id.ToString("D"), true)));
+        }
+        entry.Unacked++;
+        due.Add(new Outgoing(new ScenePayload(entry.Kind, entry.Id, false, entry.Owner, record), Sent: seq => Acked(entry, seq)));
+    }
+
+    /// <summary>
+    /// The relay answered for your frame: its seq is the value's. A refused one (0: too large or malformed, which sending again wouldn't mend; the
+    /// session says so) only stops holding other players' values back; one refused for now (-1: rate-limited) goes out again on the next read.
+    /// </summary>
+    private static void Acked(Entry entry, long seq)
+    {
+        entry.Unacked = Math.Max(0, entry.Unacked - 1);
+        if (seq > 0)
+            entry.HeldSeq = Math.Max(entry.HeldSeq, seq);
+        else if (seq < 0 && entry.Gone)
+            entry.RedoDelete = true;
+        else if (seq < 0)
+            entry.Key = null;
+    }
+
+    private static void Acked(State state, long seq)
+    {
+        state.Unacked = Math.Max(0, state.Unacked - 1);
+        if (seq > 0)
+            state.HeldSeq = Math.Max(state.HeldSeq, seq);
+        else if (seq < 0)
+            state.Sent = null;
+    }
+
+    /// <summary>Your delete of the object goes out; its seq comes with the relay's ack.</summary>
+    private static void Deleted(Entry entry, List<Outgoing> due)
+    {
+        entry.RedoDelete = false;
+        entry.Unacked++;
+        due.Add(new Outgoing(new ScenePayload(entry.Kind, entry.Id, true, entry.Owner, null), Sent: seq => Acked(entry, seq)));
+    }
+
+    /// <summary>
+    /// The role as the relay says now. Taken by you with Follow off, your own scene becomes the lobby's: the controller's states kept here count as
+    /// applied (they never reach your game) and your own go out on the next read.
+    /// </summary>
+    private void Role(int controllerNow)
+    {
+        if (controllerNow == controller)
+            return;
+        var taken = you != 0 && controllerNow == you;
+        controller = controllerNow;
+        if (!taken || follow)
+            return;
+        foreach (var state in stateTable.Values)
+        {
+            state.Pending = null;
+            state.Applied = true;
+            state.Sent = null;
+        }
+    }
+
+    private static void Release(Entry entry, List<Outgoing> due)
+    {
+        entry.Locked = false;
+        due.Add(new Outgoing(new LockPayload(entry.Id.ToString("D"), false)));
+    }
+
+    /// <summary>Another player's value (null: a delete) waits for the object, unless it is no newer than what is held or already waits.</summary>
+    private static void Offer(Entry entry, JsonObject? record, long seq)
+    {
+        if (seq <= entry.HeldSeq || (entry.HasPending && seq <= entry.PendingSeq))
+            return;
+        entry.HasPending = true;
+        entry.PendingDelete = record == null;
+        entry.Pending = record;
+        entry.PendingSeq = seq;
+        entry.Refusals = 0;
+    }
+
+    /// <summary>The controller's state, unless no newer than what is held; while your own waits for its ack, it waits for the ack too.</summary>
+    private static void Offer(State state, JsonObject value, long seq)
+    {
+        if (seq <= state.HeldSeq)
+            return;
+        if (state.Unacked > 0)
+        {
+            if (seq > state.PendingSeq || state.Pending == null)
+                (state.Pending, state.PendingSeq) = (value, seq);
+            return;
+        }
+        Hold(state, value, seq);
+    }
+
+    private static void Hold(State state, JsonObject value, long seq)
+    {
+        state.Latest = value;
+        state.HeldSeq = seq;
+        state.Applied = false;
+        state.Refusals = 0;
+    }
+
+    private static void DropPending(Entry entry)
+    {
+        entry.ViewHeld = false;
+        entry.HasPending = entry.PendingDelete = false;
+        entry.Pending = null;
+        entry.Refusals = 0;
+    }
+
+    private void ApplyDelete(Entry entry)
+    {
+        if (entry.Local is { } local)
+        {
+            var result = Run(() => game.Delete(entry.Kind, local));
+            if (result == ApplyResult.Deferred)
+                return;
+            if (result == ApplyResult.Failed)
+            {
+                entry.RetryAt = clock() + RetryWait;
+                // Refused: the object stays bound here (never sent again as a new one) until a try takes or the tries run out.
+                if (++entry.Refusals >= RemoteApply.Attempts)
+                {
+                    DropPending(entry);
+                    GiveUp($"A {SceneKinds.Name(entry.Kind)} deleted by another player", entry.Id.ToString("D"));
+                }
+                return;
+            }
+        }
+        entry.Local = null;
+        entry.Gone = true;
+        entry.Remake = false;
+        entry.HeldSeq = entry.PendingSeq;
+        DropPending(entry);
+        Applied++;
+    }
+
+    /// <summary>The waiting value (or, to make again, the record held) put on the object; the record read back at once is the baseline.</summary>
+    private void ApplyRecord(Entry entry)
+    {
+        var remake = !entry.HasPending;
+        var record = remake ? entry.Record! : entry.Pending!;
+        var made = 0;
+        var result = Run(() => game.Apply(entry.Kind, entry.Gone ? null : entry.Local, record, out made));
+        if (result == ApplyResult.Deferred)
+            return;
+        if (result == ApplyResult.Applied)
+        {
+            entry.Local = made;
+            entry.Gone = entry.Remake = false;
+            entry.Record = record;
+            entry.Key = game.Read(entry.Kind, made) is { } back ? Compare(back) : Compare(record);
+            if (!remake)
+            {
+                entry.HeldSeq = entry.PendingSeq;
+                DropPending(entry);
+            }
+            entry.Refusals = 0;
+            Applied++;
+            return;
+        }
+        // A refusal may have changed part of the object, or taken it down to make it again: what is left is no change of yours to send, and
+        // one gone is made afresh by the next try, not sent as a delete.
+        if (entry.Local is { } was)
+        {
+            if (game.Objects.Contains((entry.Kind, was)) && game.Read(entry.Kind, was) is { } left)
+                entry.Key = Compare(left);
+            else
+                entry.Local = null;
+        }
+        entry.RetryAt = clock() + RetryWait;
+        if (++entry.Refusals < RemoteApply.Attempts)
+            return;
+        // An object to make again stays waiting, tried each second, said once; another player's value is dropped.
+        if (remake)
+        {
+            if (entry.Refusals == RemoteApply.Attempts)
+                GiveUp($"A {SceneKinds.Name(entry.Kind)} to make again", entry.Id.ToString("D"));
+            return;
+        }
+        entry.Refusals = 0;
+        DropPending(entry);
+        GiveUp($"A {SceneKinds.Name(entry.Kind)} from another player", entry.Id.ToString("D"));
+    }
+
+    /// <summary>
+    /// The snapshot's objects (values and deletes) and states offered as one batch, each with its seq: what is newer here already stays, your own
+    /// objects too. What was kept from your last time in the lobby is settled: the lobby's newer value replaces what you changed meanwhile, and one
+    /// the lobby doesn't have goes out again under its id.
+    /// </summary>
+    private void ApplySnapshot(string text, ICollection<int> members)
+    {
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            root = null;
+        }
+        if (root?["objects"] is not JsonArray objects || root["states"] is not JsonObject held)
+        {
+            Problem = "The lobby's scene couldn't be read: its snapshot is damaged.";
+            return;
+        }
+        var mentioned = new HashSet<Guid>();
+        foreach (var item in objects.OfType<JsonObject>())
+        {
+            if (item["k"]?.GetValueKind() != JsonValueKind.String || SceneKinds.Of(item["k"]!.GetValue<string>()) is not { } kind ||
+                item["id"]?.GetValueKind() != JsonValueKind.String || !Guid.TryParse(item["id"]!.GetValue<string>(), out var id) || Seq(item) is not { } seq)
+                continue;
+            var deleted = item["del"]?.GetValueKind() == JsonValueKind.True;
+            var record = item["rec"] as JsonObject;
+            if (!deleted && (record == null || !TogetherCodec.Valid(kind, record)))
+                continue;
+            var owner = item["owner"]?.GetValueKind() == JsonValueKind.Number && item["owner"]!.GetValue<double>() is var number && number == (int)number ? (int)number : 0;
+            if (!entries.TryGetValue(id, out var entry))
+                // A delete of an object never seen here is a tombstone at its seq: an older value of it can't bring it back.
+                entries[id] = entry = new Entry(id, kind, members.Contains(owner) ? owner : controller) { Gone = true, HeldSeq = deleted ? seq : 0 };
+            else if (entry.Kind != kind)
+                continue;
+            else if (members.Contains(owner))
+                entry.Owner = owner;
+            mentioned.Add(id);
+            Offer(entry, deleted ? null : (JsonObject)record!.DeepClone(), seq);
+        }
+        foreach (var entry in entries.Values.Where(entry => entry.Kept))
+        {
+            entry.Kept = false;
+            if (!mentioned.Contains(entry.Id))
+            {
+                if (entry is { Gone: false, Local: not null })
+                    entry.Key = null;
+            }
+            else if (entry is { HasPending: true, Local: { } shown } && game.Read(entry.Kind, shown) is { } now)
+                entry.Key = Compare(now);
+        }
+        foreach (var kind in SceneKinds.States)
+            if (held[kind] is JsonObject entry && entry["s"] is JsonObject state && TogetherCodec.ValidState(kind, state) && Seq(entry) is { } seq)
+                Offer(stateTable[kind], (JsonObject)state.DeepClone(), seq);
+        snapshotDue = false;
+        Snapshots++;
+    }
+
+    private static long? Seq(JsonObject item) =>
+        item["seq"]?.GetValueKind() == JsonValueKind.Number && item["seq"]!.GetValue<double>() is var number && number >= 1 && number == Math.Floor(number) ? (long)number : null;
+
+    // A game call that throws counts as a refusal: it can't hold the tick up for ever.
+    private ApplyResult Run(Func<ApplyResult> apply)
+    {
+        try
+        {
+            return apply();
+        }
+        catch (Exception error)
+        {
+            thrown = error.Message;
+            return ApplyResult.Failed;
+        }
+    }
+
+    private void GiveUp(string what, string which)
+    {
+        Failed++;
+        Problem = $"{what} couldn't be applied {RemoteApply.Attempts} times and was dropped.";
+        log?.Invoke($"GPose Together: {Problem} ({which}{(thrown is { } message ? $", last error: {message}" : "")})");
+        thrown = null;
+    }
+}

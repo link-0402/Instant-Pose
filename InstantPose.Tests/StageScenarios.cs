@@ -78,6 +78,60 @@ internal static class StageScenarios
         Scenarios.Run(LayerChoicesChecked);
         Scenarios.Run(LayerNames);
         Scenarios.Run(PendingShow);
+        Scenarios.Run(LobbyLayersAndPlace);
+    }
+
+    /// <summary>
+    /// GPose Together's stage (gpose-together-map section 3.10): the lobby's layers build and show like your own but never reach the settings, not
+    /// even unsaved, until forgotten or until you change the zone's layers yourself; a stage shown at the controller's offset, and moved to a new one.
+    /// </summary>
+    static void LobbyLayersAndPlace()
+    {
+        var duty = new LayeredDuty();
+        var config = new Configuration();
+        var saves = 0;
+        var f = new Fixture(duty.Generate, []);
+        f.Stage.LayerChoices = new StageLayerChoices(() => config.StageLayerSets, () => saves++);
+        f.Stage.ShowTerritory(997);
+        f.Log.Clear();
+        Assertions.Check(f.Stage.SetLobbyLayers(997, new HashSet<int> { 0, 2 }) == null && Made(f, "model").Order().SequenceEqual(["a", "c"]) &&
+                         !config.StageLayerSets.ContainsKey(997) && saves == 0,
+            "lobby layers: the stage built again with them; nothing in the settings, not even unsaved");
+        f.Stage.Hide();
+        f.Log.Clear();
+        f.Stage.ShowTerritory(997);
+        Assertions.Check(Made(f, "model").Order().SequenceEqual(["a", "c"]) && f.Stage.LayersOf(997, out _)!.Select(layer => layer.On).SequenceEqual([true, false, true]),
+            "lobby layers: held for the next show while in the lobby");
+        // Left while shown: the stage keeps the lobby's layers, still not in the settings, and your next toggle starts from them.
+        f.Stage.ForgetLobbyLayers();
+        Assertions.Check(f.Stage.LayersOf(997, out _)!.Select(layer => layer.On).SequenceEqual([true, false, true]) && !config.StageLayerSets.ContainsKey(997) && saves == 0,
+            "lobby layers: left while the stage shows them, they stay its layers, never saved");
+        f.Stage.Hide();
+        f.Stage.ForgetLobbyLayers();
+        f.Log.Clear();
+        f.Stage.ShowTerritory(997);
+        Assertions.Check(Made(f, "model").Order().SequenceEqual(["a", "b"]) && !config.StageLayerSets.ContainsKey(997), "lobby layers: forgotten once not shown, the defaults again");
+        f.Stage.SetLobbyLayers(997, new HashSet<int> { 0, 2 });
+        Assertions.Check(f.Stage.SetLayer(997, 1, true) == null && Kept(config)?.SequenceEqual([0, 1, 2]) == true && saves == 1,
+            "lobby layers: your own change starts from what is shown, is kept and saved, and ends the lobby's for the zone");
+        f.Stage.ForgetLobbyLayers();
+        Assertions.Check(f.Stage.LayersOf(997, out _)!.Select(layer => layer.On).SequenceEqual([true, true, true]), "lobby layers: your own set stays once the lobby's are forgotten");
+
+        // Placed at the controller's offset, not around the selected actor; moved when the controller's moves.
+        f.Stage.Hide();
+        var at = new Vector3(120, 4, -60);
+        Assertions.Check(f.Stage.Request(StageIds.Generated(997), at) == null && f.Stage.Offset == at && f.Stage.Offset != Actor,
+            $"placed: shown at the controller's offset ({f.Stage.Offset})");
+        var lamp = f.Lights.Lights.Count > 0 ? f.Lights.Lights.Values.First().Values.Position : (Vector3?)null;
+        f.Log.Clear();
+        var moved = at + new Vector3(5, 0, 0);
+        Assertions.Check(f.Stage.MoveTo(moved) == null && f.Stage.Offset == moved && Creates(f) > 0 &&
+                         (lamp == null || f.Lights.Lights.Values.First().Values.Position == lamp.Value + new Vector3(5, 0, 0)),
+            "placed: moved to the controller's new offset, its pieces made there and its lights moved by as much");
+        f.Log.Clear();
+        Assertions.Check(f.Stage.MoveTo(moved) == null && Creates(f) == 0, "placed: the same offset again moves nothing");
+        f.Stage.Hide();
+        Assertions.Check(f.Stage.Request(StageIds.Generated(997)) == null && f.Stage.Offset == Actor, "placed: a show of your own is around the selected actor again");
     }
 
     static void TimelinesOnePerGroup()

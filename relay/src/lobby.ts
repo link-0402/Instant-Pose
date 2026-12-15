@@ -103,7 +103,7 @@ export class Lobby extends DurableObject<Env> {
     const me = member(ws);
     if (!me) return;
     this.lastFrameAt.set(me.id, this.now());
-    const verdict = this.takeToken(ws, me);
+    const verdict = this.takeToken(ws, me, message);
     if (verdict === "close") {
       try {
         ws.close(CLOSE_RATE_LIMITED, "rate-limited");
@@ -115,7 +115,8 @@ export class Lobby extends DurableObject<Env> {
     if (verdict === "drop") return;
 
     if (typeof message !== "string") return this.error(ws, "bad-frame", "Frames must be JSON text.");
-    if (utf8Length(message) > MAX_FRAME_BYTES) return this.error(ws, "too-large", `Frames are limited to ${MAX_FRAME_BYTES} bytes.`);
+    if (utf8Length(message) > MAX_FRAME_BYTES)
+      return this.error(ws, "too-large", `Frames are limited to ${MAX_FRAME_BYTES} bytes.`, dataRef(message));
 
     let frame: unknown;
     try {
@@ -127,7 +128,11 @@ export class Lobby extends DurableObject<Env> {
       return this.error(ws, "bad-frame", "Frame must be a JSON object.");
     const f = frame as Record<string, unknown>;
 
-    if (f.t === "data") return this.onData(ws, me, f);
+    if (f.t === "data") {
+      // A data frame's ref comes back on its ack or its error; one that isn't a positive integer is bad-frame, with no ref.
+      if (f.ref !== undefined && !isRef(f.ref)) return this.error(ws, "bad-frame", "ref must be a positive integer.");
+      return this.onData(ws, me, f, f.ref as number | undefined);
+    }
     if (f.t === "control") return await this.onControl(ws, me, f);
     return this.error(ws, "bad-frame", "Unknown frame type.");
   }
@@ -145,19 +150,25 @@ export class Lobby extends DurableObject<Env> {
     await this.leave(ws);
   }
 
-  private onData(ws: WebSocket, me: Member, f: Record<string, unknown>): void {
-    if (typeof f.p !== "string") return this.error(ws, "bad-frame", "data needs a string p.");
-    if (f.to !== undefined && !isId(f.to)) return this.error(ws, "bad-frame", "to must be a member id.");
+  private onData(ws: WebSocket, me: Member, f: Record<string, unknown>, ref: number | undefined): void {
+    if (typeof f.p !== "string") return this.error(ws, "bad-frame", "data needs a string p.", ref);
+    if (f.to !== undefined && !isId(f.to)) return this.error(ws, "bad-frame", "to must be a member id.", ref);
 
+    // Every data frame forwarded is answered to its sender with an ack carrying the seq its recipients got (and the frame's ref), so clients
+    // can order their own changes against everyone else's. A refused data frame gets its error instead, with the same ref.
     const peers = this.peers();
     if (f.to !== undefined) {
       const target = peers.find((p) => p.m.id === f.to && p.m.id !== me.id);
-      if (!target) return this.error(ws, "no-such-member", "No other member has that id.");
-      this.send(target.ws, { t: "data", from: me.id, p: f.p, seq: this.nextSeq() });
+      if (!target) return this.error(ws, "no-such-member", "No other member has that id.", ref);
+      const seq = this.nextSeq();
+      this.send(target.ws, { t: "data", from: me.id, p: f.p, seq });
+      this.send(ws, { t: "ack", ref, seq });
       return;
     }
-    const text = JSON.stringify({ t: "data", from: me.id, p: f.p, seq: this.nextSeq() });
+    const seq = this.nextSeq();
+    const text = JSON.stringify({ t: "data", from: me.id, p: f.p, seq });
     for (const p of peers) if (p.m.id !== me.id) this.sendText(p.ws, text);
+    this.send(ws, { t: "ack", ref, seq });
   }
 
   private async onControl(ws: WebSocket, me: Member, f: Record<string, unknown>): Promise<void> {
@@ -266,7 +277,7 @@ export class Lobby extends DurableObject<Env> {
   }
 
   /** Token bucket per member. Every frame that reaches the relay costs a token, valid or not. */
-  private takeToken(ws: WebSocket, me: Member): "ok" | "drop" | "close" {
+  private takeToken(ws: WebSocket, me: Member, message: string | ArrayBuffer): "ok" | "drop" | "close" {
     const now = this.now();
     let b = this.buckets.get(me.id);
     if (!b) {
@@ -282,7 +293,7 @@ export class Lobby extends DurableObject<Env> {
 
     b.strikes = b.strikes.filter((t) => now - t < RATE_STRIKE_WINDOW_MS);
     b.strikes.push(now);
-    this.error(ws, "rate-limited", `Over ${RATE_PER_SECOND} frames a second.`);
+    this.error(ws, "rate-limited", `Over ${RATE_PER_SECOND} frames a second.`, typeof message === "string" ? dataRef(message) : undefined);
     return b.strikes.length > RATE_STRIKES ? "close" : "drop";
   }
 
@@ -292,8 +303,9 @@ export class Lobby extends DurableObject<Env> {
     return this.lastSeq;
   }
 
-  private error(ws: WebSocket, code: ErrorCode, message: string): void {
-    this.send(ws, { t: "error", code, message, seq: this.nextSeq() });
+  /** An error frame; `ref` (a data frame's own) is left out when undefined, as JSON.stringify drops it. */
+  private error(ws: WebSocket, code: ErrorCode, message: string, ref?: number): void {
+    this.send(ws, { t: "error", code, message, ref, seq: this.nextSeq() });
   }
 
   private send(ws: WebSocket, frame: object): void {
@@ -319,6 +331,26 @@ function clearRequest(p: Peer): void {
 
 function isId(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v) && v > 0;
+}
+
+function isRef(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+}
+
+const REF_PREFIX = 64;
+const DATA_HEAD = /^\{\s*"t"\s*:\s*"data"/;
+const REF_HEAD = /"ref"\s*:\s*(\d{1,16})\s*[,}]/;
+
+/**
+ * The ref of a data frame the relay refuses before reading it (too large, rate-limited), from its first REF_PREFIX characters only (clients write
+ * ref before p), so a huge frame is never parsed; undefined when it isn't there or isn't a positive safe integer.
+ */
+function dataRef(message: string): number | undefined {
+  const head = message.slice(0, REF_PREFIX);
+  if (!DATA_HEAD.test(head)) return undefined;
+  const found = REF_HEAD.exec(head);
+  const ref = found ? Number(found[1]) : undefined;
+  return isRef(ref) ? ref : undefined;
 }
 
 function utf8Length(s: string): number {

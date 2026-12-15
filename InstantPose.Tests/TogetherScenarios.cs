@@ -43,6 +43,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(BadPoseDropped);
         Scenarios.Run(SameCharacterTwice);
         Scenarios.Run(ClaimMovesDropQueued);
+        RunScene();
         RunLive();
     }
 
@@ -133,8 +134,8 @@ internal static partial class TogetherScenarios
         Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new HelloPayload("0.1.0.0", "Some One", 73))) is HelloPayload { Plugin: "0.1.0.0", Name: "Some One", World: 73, Protocol: 1 },
             "a hello round-trips with protocol 1");
         Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new LockPayload("env", true))) is LockPayload { Object: "env", On: true }, "a lock round-trips");
-        Assertions.Check(TogetherCodec.Decode("""{"v":1,"k":"sparkle","x":1}"""u8) is OtherPayload { Kind: "sparkle" } &&
-                         TogetherCodec.Decode("""{"v":1,"k":"light"}"""u8) is OtherPayload { Kind: "light" }, "an unknown or reserved kind is kept as such, to be ignored");
+        Assertions.Check(TogetherCodec.Decode("""{"v":1,"k":"sparkle","x":1}"""u8) is OtherPayload { Kind: "sparkle" } && TogetherCodec.Decode("""{"v":1,"k":"light"}"""u8) == null,
+            "an unknown kind is kept as such, to be ignored; a scene kind with nothing in it is refused (its codec: TogetherScenarios.Scene)");
         Assertions.Check(TogetherCodec.Decode("""{"v":2,"k":"pose"}"""u8) == null && TogetherCodec.Decode("not json"u8) == null &&
                          TogetherCodec.Decode("""{"v":1,"k":"model","a":"x"}"""u8) == null && TogetherCodec.Decode("""{"v":1,"k":"model","a":"00000000-0000-0000-0000-000000000001","p":[0,0,0],"r":[0,0,0,1],"s":[0,1,1]}"""u8) == null,
             "refused: version 2, not JSON, a model without a valid id or with a zero scale");
@@ -209,14 +210,43 @@ internal static partial class TogetherScenarios
         b.Transport.SendData("abc");
         var aData = a.Take().Single();
         var cData = c.Take().Single();
-        Assertions.Check(aData is { Kind: RelayFrameKind.Data, Id: 2, Payload: "abc" } && cData.Seq == aData.Seq && b.Take().Count == 0,
-            "data goes to every other member, stamped with its sender, one seq for every copy, not back to its sender");
+        Assertions.Check(aData is { Kind: RelayFrameKind.Data, Id: 2, Payload: "abc" } && cData.Seq == aData.Seq &&
+                         b.Take() is [{ Kind: RelayFrameKind.Ack } ack] && ack.Seq == aData.Seq,
+            "data goes to every other member, stamped with its sender, one seq for every copy; its sender hears only an ack with that seq");
         a.Transport.SendData("only", 3);
-        Assertions.Check(c.Take().Single() is { Id: 1, Payload: "only" } && b.Take().Count == 0, "data with to goes to that one member only");
+        var only = c.Take().Single();
+        Assertions.Check(only is { Id: 1, Payload: "only" } && b.Take().Count == 0 && a.Take() is [{ Kind: RelayFrameKind.Ack } toAck] && toAck.Seq == only.Seq,
+            "data with to goes to that one member only, acked to its sender with the same seq");
         a.Transport.SendData("me", 1);
         a.Transport.SendData("nobody", 9);
         Assertions.Check(a.Take() is [{ Kind: RelayFrameKind.Error, Code: "no-such-member" }, { Code: "no-such-member" } second] && second.Seq > 0,
             "data to yourself or a member not there: no-such-member, with a seq");
+        a.Transport.SendData("refd", null, 7);
+        a.Transport.SendData("refd", 9, 8);
+        b.Take();
+        a.Transport.SendControl(ControlOp.Give, 42);
+        var refs = a.Take();
+        Assertions.Check(refs is [{ Kind: RelayFrameKind.Ack, Ref: 7 }, { Kind: RelayFrameKind.Error, Code: "no-such-member", Ref: 8 }, { Kind: RelayFrameKind.Error, Ref: 0 }] &&
+                         c.Take().Single().Seq == refs[0].Seq,
+            "a data frame's ref comes back on its ack and its error; a control frame's error has none");
+        Assertions.Check(RelayFrames.DataRef("""{"t":"data","ref":9}""") == 9 && RelayFrames.DataRef("""{"t":"control","op":"give","ref":9}""") == 0,
+            "data that can't be read (no p) with a good ref: its bad-frame carries the ref; a control frame's never");
+        foreach (var bad in new[] { "0", "-1", "1.5", "\"1\"", "null", "true", "9007199254740992" })
+            Assertions.Check(RelayFrames.ReadClient($$"""{"t":"data","p":"x","ref":{{bad}}}""") == null && RelayFrames.DataRef($$"""{"t":"data","p":"x","ref":{{bad}}}""") == 0,
+                $"a ref of {bad}: bad-frame, no ref echoed");
+        Assertions.Check(RelayFrames.ReadClient("""{"t":"data","p":"x","ref":9007199254740991}""") is { Ref: 9_007_199_254_740_991 } &&
+                         RelayFrames.ReadClient("""{"t":"data","p":"x"}""") is { Ref: 0 } &&
+                         RelayFrames.Read(RelayFrames.Write(new RelayFrame(RelayFrameKind.Ack, 5, Ref: 3))) is { Kind: RelayFrameKind.Ack, Seq: 5, Ref: 3 } &&
+                         RelayFrames.Write(new RelayFrame(RelayFrameKind.Ack, 5, Ref: 3)) == """{"t":"ack","ref":3,"seq":5}""" &&
+                         RelayFrames.Write(new RelayFrame(RelayFrameKind.Error, 6, Code: "too-large", Message: "m", Ref: 4)) == """{"t":"error","code":"too-large","message":"m","ref":4,"seq":6}""" &&
+                         RelayFrames.Write(new RelayFrame(RelayFrameKind.Error, 6, Code: "bad-frame", Message: "m")) == """{"t":"error","code":"bad-frame","message":"m","seq":6}""" &&
+                         RelayFrames.Data("p", 2, 11) == """{"t":"data","ref":11,"p":"p","to":2}""",
+            "refs on the wire: up to 2^53 - 1, none when left out; the ack and error shapes, a data frame's");
+        Assertions.Check(RelayFrames.Data("a+b/c=") == """{"t":"data","p":"a+b/c="}""" &&
+                         RelayFrames.PrefixRef(RelayFrames.Data(new string('A', 100_000), 3, 12)) == 12 && RelayFrames.PrefixRef("""{"t":"data","p":"x","ref":5}""") == 5 &&
+                         RelayFrames.PrefixRef("{\"t\":\"data\",\"p\":\"" + new string('A', 80) + "\",\"ref\":5}") == 0 && RelayFrames.PrefixRef("""{"t":"control","ref":5}""") == 0 &&
+                         RelayFrames.PrefixRef("""{"t":"data","ref":0,"p":"x"}""") == 0,
+            "a data frame's base64 written as it is (+ not escaped); a refused frame's ref read from its first 64 characters only, as the relay does");
         b.Transport.SendControl(ControlOp.Answer, 3, true);
         b.Transport.SendControl(ControlOp.Give, 9);
         Assertions.Check(b.Take() is [{ Code: "not-controller" }, { Code: "not-controller" }], "an answer or a give from a non-controller: not-controller first");
@@ -327,15 +357,22 @@ internal static partial class TogetherScenarios
 
         public void Connect() => inner.Connect();
 
-        public void SendData(string payload, int? to = null)
+        public void SendData(string payload, int? to = null, long reference = 0)
         {
             Data++;
-            inner.SendData(payload, to);
+            inner.SendData(payload, to, reference);
         }
 
         public void SendControl(ControlOp op, int? to = null, bool? accept = null) => inner.SendControl(op, to, accept);
 
-        public void Pump() => inner.Pump();
+        /// <summary>While set, what the relay sent stays queued, unread: frames in flight toward this player.</summary>
+        public bool Paused;
+
+        public void Pump()
+        {
+            if (!Paused)
+                inner.Pump();
+        }
 
         public void Close() => inner.Close();
 
@@ -474,15 +511,20 @@ internal static partial class TogetherScenarios
         public readonly RemoteApply Apply;
         public readonly TogetherSession Session;
         public readonly TogetherIdentity Me;
+        public readonly SceneRig? Scene;
         public Counting? Wire;
 
-        public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false)
-            : this(relay.Connect, name, seed, plugin, realApply)
+        public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, bool scene = false)
+            : this(relay.Connect, name, seed, plugin, realApply, scene: scene)
         {
         }
 
-        /// <summary>A player on any relay; <paramref name="clock"/> for the session and the feed instead of <see cref="Now"/> (the live relay's real time).</summary>
-        public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null)
+        /// <summary>
+        /// A player on any relay; <paramref name="clock"/> for the session and the feed instead of <see cref="Now"/> (the live relay's real time);
+        /// with <paramref name="scene"/>, a scene sync on its own lists (<see cref="SceneRig"/>).
+        /// </summary>
+        public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null,
+            bool scene = false)
         {
             clock ??= () => Now;
             Me = new TogetherIdentity(plugin, name, 40);
@@ -498,7 +540,9 @@ internal static partial class TogetherScenarios
             if (realApply)
                 PoseGame = new PoseGame(this);
             Apply = new RemoteApply(PoseGame != null ? new PoseApiRemoteTarget(PoseGame, Gestures) : Recorder, Ids, Feed, Logs.Add);
-            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock);
+            if (scene)
+                Scene = new SceneRig(Ids, clock, Logs.Add);
+            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync);
         }
 
         public Guid Character => SyncIds.CharacterId(Me.Name, Me.World);
@@ -541,7 +585,7 @@ internal static partial class TogetherScenarios
 
     /// <summary>
     /// <paramref name="rounds"/> ticks of every player, 100 ms apart, each followed by a writer frame, as in game (the framework's update runs
-    /// before the frame's write).
+    /// before the frame's write); a scene's bone links step after the session, as PoseSession's update steps them.
     /// </summary>
     static void Tick(Player[] players, int rounds = 3)
     {
@@ -550,6 +594,7 @@ internal static partial class TogetherScenarios
             {
                 player.Now += 100;
                 player.Session.Tick();
+                player.Scene?.Links.Step();
                 player.Frame();
             }
     }
@@ -807,17 +852,23 @@ internal static partial class TogetherScenarios
         var relay = new LoopbackRelay(() => Epoch);
         var (a, b, c) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2), new Player(relay, "Cid", 3));
         var players = Lobby(relay, a, b, c);
-        foreach (var kind in new[] { "env", "studio", "stage", "void", "snap" })
-            b.Session.Send(new OtherPayload(kind));
+        var env = new StatePayload("env", EnvironmentRecords.Write(new EnvironmentRecord(null, 3, [], false)));
+        foreach (var payload in new TogetherPayload[]
+                 {
+                     env, new StatePayload("studio", SceneStates.Write(new StudioState(null, new Dictionary<string, string>(), false))),
+                     new StatePayload("stage", SceneStates.Write(new StageState(null, 30, false, null))), new StatePayload("void", SceneStates.Write(new VoidState(true))),
+                     new SnapPayload(Guid.NewGuid(), 0, 1, "{}"),
+                 })
+            b.Session.Send(payload);
         Tick(players);
         Assertions.Check(a.Session.Dropped(DropReason.ControllerOnly) == 5 && c.Session.Dropped(DropReason.ControllerOnly) == 5 && a.Session.Ignored == 0,
             "env, studio, stage, void and snap from a member without the role: dropped");
-        a.Session.Send(new OtherPayload("env"));
-        a.Session.Send(new OtherPayload("light"));
+        a.Session.Send(env);
+        a.Session.Send(new ScenePayload(SceneKind.Prop, Guid.NewGuid(), true, a.Session.You, null));
         b.Session.Send(new OtherPayload("sparkle"));
         Tick(players);
         Assertions.Check(b.Session.Dropped(DropReason.ControllerOnly) == 0 && b.Session.Ignored == 2 && c.Session.Ignored == 3 && a.Session.Ignored == 1,
-            "from the controller they pass (nothing applies them yet: ignored), and an unknown kind is ignored from anyone");
+            "from the controller they pass (no scene sync here to apply them: ignored), and an unknown kind is ignored from anyone");
         foreach (var player in players)
             player.Session.Dispose();
     }

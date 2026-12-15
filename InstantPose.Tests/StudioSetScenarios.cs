@@ -30,6 +30,7 @@ internal static class StudioSetScenarios
         Scenarios.Run(LightsFollowTheSet);
         Scenarios.Run(ChoicesFollowTheLayout);
         Scenarios.Run(RefusesOutOfRange);
+        Scenarios.Run(PlacedAtOrigin);
     }
 
     private const string P = StudioPaths.Prefix;
@@ -293,6 +294,22 @@ internal static class StudioSetScenarios
         public bool Exists(int id) => Lights.ContainsKey(id);
 
         public void Delete(int id) => Lights.Remove(id);
+    }
+
+    /// <summary>GPose Together's studio set: placed at a given world place and yaw (the controller's), not around your character, and the place it used kept.</summary>
+    static void PlacedAtOrigin()
+    {
+        var f = new Fixture();
+        Assertions.Check(f.Sets.Place("Low-key") == (true, null) && f.Sets.Origin == f.Subject, "origin: placed around your character, its place kept");
+        var at = (new Vector3(-20, 1, 40), 1.2f);
+        var layout = f.Sets.Catalog.Find("Low-key")!;
+        Assertions.Check(f.Sets.Place("Low-key", at) == (true, null) && f.Sets.Origin == at && f.Sets.Pieces.Count == layout.Items.Count &&
+                         f.Sets.Pieces.All(piece => piece.Placement == StudioMath.Place(layout.Items[piece.Item], at.Item1, at.Item2)),
+            "origin: placed at the given place and yaw, every piece where the maths puts it there");
+        f.Subject = null;
+        Assertions.Check(f.Sets.Place("Plain", at).Placed && f.Sets.Origin == at, "origin: a given place needs no character of yours");
+        f.Sets.Clear("test");
+        Assertions.Check(f.Sets.Origin == null, "origin: none once cleared");
     }
 
     private sealed class Fixture

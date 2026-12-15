@@ -259,6 +259,10 @@ internal sealed class WorldStage
     private int made;
     private readonly List<int> lightIds = [];
     private readonly HashSet<nint> owned = [];
+    // GPose Together's layers by zone (null: the defaults), over the settings' (SetLobbyLayers).
+    private readonly Dictionary<uint, IReadOnlySet<int>?> lobbyLayers = [];
+    // Where the show asked for puts the stage (GPose Together's controller's offset) instead of around the selected actor; null for there.
+    private Vector3? showAt;
     private bool floorPending;
     // The zone a waiting show was asked for in.
     private uint pendingZone;
@@ -444,7 +448,12 @@ internal sealed class WorldStage
     {
         if (Scene?.Id == scene.Id)
             return null;
-        if (target() is not { } actor)
+        Vector3 offset;
+        if (showAt is { } at)
+            offset = at;
+        else if (target() is { } actor)
+            offset = StagePlacement.Offset(actor, scene.Start);
+        else
             return NoActor;
         if (On)
             Remove("another stage was picked", sceneGone: false, putTimeBack: true, switching: true);
@@ -457,7 +466,7 @@ internal sealed class WorldStage
         Scene = scene;
         Territory = territory();
         ClearProblems();
-        Offset = StagePlacement.Offset(actor, scene.Start);
+        Offset = offset;
         Spawn(scene);
         if (DutyLights)
             AddLights(scene);
@@ -618,7 +627,28 @@ internal sealed class WorldStage
     /// its layers change, it is made again where it is (<see cref="Rebuild"/>). A reset forgets the kept set whatever the build says. Null, or
     /// why not.
     /// </summary>
-    public string? SetLayers(uint territory, IReadOnlySet<int>? enabled, bool persist = true)
+    public string? SetLayers(uint territory, IReadOnlySet<int>? enabled, bool persist = true) => SetLayers(territory, enabled, persist, keep: true);
+
+    /// <summary>
+    /// GPose Together's layers for the zone (another player's stage): built and shown as <see cref="SetLayers(uint, IReadOnlySet{int}?, bool)"/>
+    /// does, but held here only, never in the settings (<see cref="LayerChoices"/>, not even unsaved), until <see cref="ForgetLobbyLayers"/> or
+    /// your own change of the zone's layers. Null, or why not.
+    /// </summary>
+    public string? SetLobbyLayers(uint territory, IReadOnlySet<int>? enabled) => SetLayers(territory, enabled, persist: false, keep: false);
+
+    /// <summary>
+    /// The lobby's layers (<see cref="SetLobbyLayers"/>) forgotten: each zone builds with its kept set again from its next build, except the stage
+    /// shown now, whose layers stay as they are (still not in the settings), so your next toggle starts from what you see.
+    /// </summary>
+    public void ForgetLobbyLayers()
+    {
+        var shown = Scene is { Layers: not null } scene && lobbyLayers.TryGetValue(scene.Territory, out var layers) ? (scene.Territory, layers) : default;
+        lobbyLayers.Clear();
+        if (shown.Territory != 0)
+            lobbyLayers[shown.Territory] = shown.layers;
+    }
+
+    private string? SetLayers(uint territory, IReadOnlySet<int>? enabled, bool persist, bool keep)
     {
         if (Catalog.Scenes.Any(scene => scene.Territory == territory))
             return HandMade;
@@ -637,15 +667,27 @@ internal sealed class WorldStage
         if (enabled?.FirstOrDefault(index => index < 0 || index >= layers.Length, -1) is { } wrong and not -1)
             return $"The stage has no layer {wrong}.";
         if (enabled == null)
-            LayerChoices?.Set(territory, null, layers, persist);
+            Keep(territory, null, layers, persist, keep);
         var build = generated(territory, enabled);
         if (build.Problem is { } problem)
             return problem;
         if (build.Scene is not { } rebuilt)
             return Scanning;
         if (enabled != null)
-            LayerChoices?.Set(territory, enabled, layers, persist);
+            Keep(territory, enabled, layers, persist, keep);
         return shown == null ? null : Rebuild(shown, rebuilt);
+    }
+
+    /// <summary>The zone's layers kept in the settings (your own change, which ends the lobby's for the zone), or held as the lobby's only.</summary>
+    private void Keep(uint territory, IReadOnlySet<int>? enabled, IReadOnlyList<StageLayer> layers, bool persist, bool keep)
+    {
+        if (!keep)
+        {
+            lobbyLayers[territory] = enabled;
+            return;
+        }
+        lobbyLayers.Remove(territory);
+        LayerChoices?.Set(territory, enabled, layers, persist);
     }
 
     /// <summary>The zone's layers back to the builder's defaults (<see cref="SetLayers"/> with none). Null, or why not.</summary>
@@ -693,6 +735,8 @@ internal sealed class WorldStage
     /// </summary>
     private IReadOnlySet<int>? Chosen(uint territory)
     {
+        if (lobbyLayers.TryGetValue(territory, out var lobby))
+            return lobby;
         if (LayerChoices is not { } choices || !choices.Has(territory) || generated?.Invoke(territory, null).Scene?.Layers is not { } layers)
             return null;
         var enabled = choices.Get(territory, layers, out var dropped);
@@ -710,17 +754,22 @@ internal sealed class WorldStage
     /// <summary>
     /// The user's show (the Show checkbox, the duty picker, Build duty): <see cref="Show"/> now, or, while its duty's files or the scans are
     /// still read (<see cref="Scanning"/>), kept as <see cref="PendingShow"/> and tried each tick until it shows or fails. A new request, any removal
-    /// (the checkbox, Bridge stage_off, GPose end, a zone change, the void's off, Reset all) and leaving GPose or the zone drop it. Null when shown, else why not.
+    /// (the checkbox, Bridge stage_off, GPose end, a zone change, the void's off, Reset all) and leaving GPose or the zone drop it. With
+    /// <paramref name="at"/> (GPose Together's controller's <see cref="Offset"/>) the stage is shown there, not around the selected actor. Null when
+    /// shown, else why not.
     /// </summary>
-    public string? Request(string id)
+    public string? Request(string id, Vector3? at = null)
     {
         CancelPending();
+        showAt = at;
         var problem = Show(id);
         if (problem == Scanning)
         {
             PendingShow = id;
             pendingZone = territory();
         }
+        else
+            showAt = null;
         return problem;
     }
 
@@ -729,6 +778,21 @@ internal sealed class WorldStage
     {
         PendingShow = null;
         PendingProblem = null;
+        showAt = null;
+    }
+
+    /// <summary>Moves the stage shown to <paramref name="offset"/> (GPose Together's controller's): its pieces queued again there, its lights moved by as much. Null, or why not.</summary>
+    public string? MoveTo(Vector3 offset)
+    {
+        if (Scene is not { } scene || offset == Offset)
+            return null;
+        if (!gposing())
+            return NotGPosing;
+        var by = offset - Offset;
+        Respawn(scene, offset, "moved");
+        foreach (var id in lightIds.Where(lights.Has))
+            lights.Move(id, by);
+        return null;
     }
 
     /// <summary>The waiting show tried again (the tick): dropped out of GPose or in another zone, kept while still read, else done with its answer.</summary>
@@ -746,6 +810,7 @@ internal sealed class WorldStage
             return;
         PendingShow = null;
         PendingProblem = problem;
+        showAt = null;
     }
     /// <summary>Whether two scenes make the same lights (their labels, which number them, aside).</summary>
     private static bool SameLights(StageScene a, StageScene b) =>
