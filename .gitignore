@@ -9,3 +9,6 @@ docs/superpowers/
 spike-image-pose/
 ReShadeAddon/vendor/
 ReShadeAddon/build/
+relay/node_modules/
+relay/.wrangler/
+relay/.dev.vars

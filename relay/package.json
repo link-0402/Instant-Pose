@@ -1,0 +1,20 @@
+{
+  "name": "instantpose-together-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GPose Together relay: a Cloudflare Worker and Durable Object that forwards encrypted frames between lobby members.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "typescript": "^5.9.3",
+    "vitest": "~4.1.12",
+    "wrangler": "^4.173.1"
+  }
+}
