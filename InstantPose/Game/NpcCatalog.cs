@@ -209,6 +209,12 @@ internal static class NpcCatalog
     }
 
     /// <summary>
+    /// The gear slots a Mount row sets (<see cref="MountGear"/>): head, body, legs and feet. An apply onto an actor asks only for these
+    /// (<see cref="NpcApply.SetsSlot"/>); a spawn's file takes every slot.
+    /// </summary>
+    public static readonly int[] MountSlots = [GearSlot.Head, GearSlot.Body, GearSlot.Legs, GearSlot.Feet];
+
+    /// <summary>
     /// A mount's gear from its Mount row's EquipHead, EquipBody, EquipLeg and EquipFoot, each the model id in the low 16 bits and the variant
     /// above (row 1, the Company Chocobo: 65536, 65536, 65537 and 0, so 0 v1, 0 v1, 1 v1 and none), dyes 0. Every other slot is empty, and the
     /// gear is there even when all four are 0, so a spawn cloned from your character doesn't keep your gear on the mount.
@@ -332,8 +338,12 @@ internal static class NpcApply
     public static string Describe(NpcParts parts) =>
         parts == NpcParts.None ? "nothing" : string.Join(", ", Each.Where(part => (parts & part) != 0).Select(Name));
 
-    /// <summary>The look's parts that <paramref name="parts"/> asks for, as the setter's fields: only those the NPC has, the model id with the body.</summary>
-    public static LookFields Mask(NpcParts parts, NpcLook look)
+    /// <summary>
+    /// The look's parts that <paramref name="parts"/> asks for, as the setter's fields: only those the NPC has, the model id with the body. With
+    /// <paramref name="kind"/> (an apply onto an actor: the Appearance window, the Bridge's npc_apply), a mount asks only for the gear slots its
+    /// Mount row sets (<see cref="SetsSlot"/>), so the actor keeps its hands and accessories; without it (a spawn's file) every gear slot.
+    /// </summary>
+    public static LookFields Mask(NpcParts parts, NpcLook look, NpcKind? kind = null)
     {
         var fields = LookFields.None;
         if (look.Customize != null)
@@ -354,7 +364,7 @@ internal static class NpcApply
         }
         if (look.Gear != null)
             for (var slot = 0; slot < ActorLook.GearSlots; slot++)
-                if ((parts & (slot < GearSlot.Ears ? NpcParts.Gear : NpcParts.Accessories)) != 0)
+                if ((parts & (slot < GearSlot.Ears ? NpcParts.Gear : NpcParts.Accessories)) != 0 && (kind is not { } of || SetsSlot(of, slot)))
                     fields |= LookBits.GearSlot(slot);
         if (look.Weapons != null && (parts & NpcParts.Weapons) != 0)
             fields |= LookFields.Weapons;
@@ -363,10 +373,16 @@ internal static class NpcApply
         return fields;
     }
 
-    /// <summary>The look <paramref name="now"/> with the NPC's parts that <paramref name="parts"/> asks for, and those parts (for the setter's asked).</summary>
-    public static (ActorLook Target, LookFields Asked) Target(ActorLook now, NpcLook look, NpcParts parts)
+    /// <summary>Whether an NPC of the kind sets the gear slot: a mount only head, body, legs and feet (<see cref="NpcCatalog.MountSlots"/>), the others every slot.</summary>
+    public static bool SetsSlot(NpcKind kind, int slot) => kind != NpcKind.Mount || NpcCatalog.MountSlots.Contains(slot);
+
+    /// <summary>
+    /// The look <paramref name="now"/> with the NPC's parts that <paramref name="parts"/> asks for, and those parts (for the setter's asked);
+    /// <paramref name="kind"/> as for <see cref="Mask"/>.
+    /// </summary>
+    public static (ActorLook Target, LookFields Asked) Target(ActorLook now, NpcLook look, NpcParts parts, NpcKind? kind = null)
     {
-        var asked = Mask(parts, look);
+        var asked = Mask(parts, look, kind);
         var from = now with
         {
             Customize = look.Customize ?? now.Customize,

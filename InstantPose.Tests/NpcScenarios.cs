@@ -31,6 +31,7 @@ internal static class NpcScenarios
         Scenarios.Run(MasksFollowTheNpc);
         Scenarios.Run(ParseModes);
         Scenarios.Run(TargetMerge);
+        Scenarios.Run(MountKeepsAccessories);
         Scenarios.Run(ApplyEquipmentInPlace);
         Scenarios.Run(ApplyAllRedraws);
         Scenarios.Run(MonsterAndBack);
@@ -383,6 +384,37 @@ internal static class NpcScenarios
         Check(beastAsked == LookFields.ModelId && beast.Diff(now) == LookFields.ModelId && beast.Customize.SequenceEqual(now.Customize),
             "a monster: the model id alone, the actor's customize kept");
         Check(now.ModelId == 0 && now.Gear[0] == AppearanceScenarios.Look().Gear[0], "the look applied to is unchanged");
+    }
+
+    /// <summary>
+    /// A mount applied onto an actor (the Appearance window's NPC tab, npc_apply: its kind given) asks only for the head, body, legs and feet its
+    /// Mount row sets: Equipment or All from the Company Chocobo leaves the actor's hands and accessories as they are. A spawn's file (no kind)
+    /// still takes every slot.
+    /// </summary>
+    private static void MountKeepsAccessories()
+    {
+        var mount = NpcCatalog.Model(new ModelNpcRow(NpcKind.Mount, 1, 1, "company chocobo", 0, 0, 65536, 65536, 65537))!;
+        var fourSlots = LookBits.GearSlot(GearSlot.Head) | LookBits.GearSlot(GearSlot.Body) | LookBits.GearSlot(GearSlot.Legs) | LookBits.GearSlot(GearSlot.Feet);
+        Check(NpcApply.Mask(NpcParts.Equipment, mount.Look, mount.Kind) == fourSlots, "a mount's equipment: head, body, legs and feet only");
+        Check(NpcApply.Mask(NpcParts.Accessories, mount.Look, mount.Kind) == LookFields.None, "a mount's accessories: none asked");
+        Check(NpcApply.Mask(NpcParts.All, mount.Look, mount.Kind) == (fourSlots | LookFields.ModelId), "a mount's all: the four slots and the model id");
+        Check(NpcApply.Mask(NpcParts.Equipment, mount.Look) == LookFields.Gear, "without a kind (a spawn's file): every gear slot, as before");
+        Check(NpcApply.Mask(NpcParts.Equipment, Full, NpcKind.Event) == NpcApply.Mask(NpcParts.Equipment, Full), "another kind: every slot it has");
+
+        var (game, looks) = Make();
+        var worn = Gear(800, 3);
+        game.Actors[You].Data = game.Actors[You].Data with { Gear = worn };
+        game.Actors[You].DrawnGear = worn;
+        var now = game.Actors[You].Drawn;
+        var (target, asked) = NpcApply.Target(now, mount.Look, NpcParts.Equipment, mount.Kind);
+        Check(NpcCatalog.MountSlots.All(slot => target.Gear[slot] == mount.Look.Gear![slot]), "the mount's four slots go on");
+        Check(Enumerable.Range(0, ActorLook.GearSlots).Where(slot => !NpcCatalog.MountSlots.Contains(slot)).All(slot => target.Gear[slot] == now.Gear[slot]),
+            "the hands, ears, neck, wrists and rings stay the actor's");
+        var (_, problem) = looks.Set(You, target, asked);
+        Check(problem == null && Enumerable.Range(GearSlot.Ears, ActorLook.GearSlots - GearSlot.Ears).All(slot => game.Count($"SetGear {You} {slot}") == 0)
+              && game.Count($"SetGear {You} {GearSlot.Hands}") == 0, "set on the actor: no accessory or hands call");
+        Check(Enumerable.Range(GearSlot.Ears, ActorLook.GearSlots - GearSlot.Ears).All(slot => game.Actors[You].Drawn.Gear[slot] == now.Gear[slot]),
+            "the actor still wears its accessories");
     }
 
     private static (AppearanceScenarios.FakeGame Game, ActorAppearances Looks) Make()

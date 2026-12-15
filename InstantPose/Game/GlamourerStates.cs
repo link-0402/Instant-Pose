@@ -14,7 +14,7 @@ namespace InstantPose.Game;
 /// lock so the user can still edit it, is Ktisis's <c>Interop/Ipc/GlamourerIpcProvider.cs</c> (<c>CopyState</c>, GPL-3.0). A preset's
 /// design, Instant Edit's <c>Services/GlamourerIpc.cs</c>: the designs listed (<c>GetDesignList.V2</c>) and one put on an object by its id
 /// without the Lock flag (<c>ApplyDesign</c>), dropped by name at the delete as a state is. Gates and
-/// argument types as Glamourer.Api 2.8.2 declares them. The Appearance tab's panels and route (P7.8, <see cref="ActorLinks"/>): a design, a
+/// argument types as Glamourer.Api 2.8.2 declares them. The Appearance window's panels and route (P7.8, <see cref="ActorLinks"/>): a design, a
 /// state put back and a meta state, each applied once (Glamourer.Api's <c>ApplyFlagEx.DesignDefault</c>, Once with equipment and
 /// customization, as Brio's <c>IPC/GlamourerService.cs</c> applies a design, GPL-3.0) and never locked; a state put back by the player's name
 /// (<c>ApplyStateName</c>, which Glamourer runs only on states it holds already, any world) once no actor of the record is left.

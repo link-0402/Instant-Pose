@@ -58,6 +58,27 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     private RemoveTemporaryMod? removeTemporaryMod;
 
     /// <summary>
+    /// Opens Penumbra's main window on its Mods tab (<c>OpenMainWindow</c>), for the Appearance window's Open Penumbra. It changes nothing, so the
+    /// Allow switch doesn't gate it. Why it didn't open, or null.
+    /// </summary>
+    public string? OpenWindow()
+    {
+        try
+        {
+            var code = (openMainWindow ??= new OpenMainWindow(pi)).Invoke(TabType.Mods, string.Empty, string.Empty);
+            return code == PenumbraApiEc.Success ? null : $"Penumbra didn't open its window ({code}).";
+        }
+        catch (IpcNotReadyError) { return "Penumbra isn't loaded."; }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not open Penumbra's main window.");
+            return $"Couldn't open Penumbra: {e.Message}";
+        }
+    }
+
+    private OpenMainWindow? openMainWindow;
+
+    /// <summary>
     /// The Base (Default) collection's id, through which Penumbra resolves every <c>bg/</c> path: <see cref="Guid.Empty"/> when it is set to
     /// None (Penumbra's empty collection), null without Penumbra or when it can't be read.
     /// </summary>

@@ -618,7 +618,7 @@ internal sealed class CharaApplies(ActorAppearances looks, LookHolds holds, Func
 
     public IReadOnlyList<CharaPending> Pending => pending;
 
-    /// <summary>The last apply's result, for the Appearance tab and the Bridge.</summary>
+    /// <summary>The last apply's result, for the Appearance window and the Bridge.</summary>
     public CharaResult? Last { get; private set; }
 
     /// <summary>Whether an apply waits for the actor at the index.</summary>

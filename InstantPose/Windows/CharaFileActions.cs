@@ -5,7 +5,7 @@ using InstantPose.Game;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The <c>.chara</c> file actions (p7-map row P7.7), shared by the Appearance tab's File section and the Bridge tool: a file read
+/// The <c>.chara</c> file actions (p7-map row P7.7), shared by the Appearance window's File tab and the Bridge tool: a file read
 /// (<see cref="CharaFiles.Read"/>), applied to a GPose actor or to a new spawn (<see cref="CharaApplies"/>), and a GPose actor's drawn look saved
 /// as one, after Brio's <c>ActorAppearanceCapability</c> import and export and Ktisis's <c>EntityCharaConverter</c> (GPL-3.0). What an import
 /// takes is remembered (Ktisis's <c>ImportCharaModes</c>), all by default, and so is the folder. An NPC from the library spawns as its own

@@ -288,7 +288,7 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The game reads behind the plugin panels and the route.</summary>
     public LinkGame LinkGame { get; } = null!;
 
-    /// <summary>The Appearance tab's plugin panels and per-actor route, with the plugin changes recorded on GPose actors (201 on). Framework thread only.</summary>
+    /// <summary>The Appearance window's plugin panels and per-actor route, with the plugin changes recorded on GPose actors (201 on). Framework thread only.</summary>
     public ActorLinks Links { get; } = null!;
 
     /// <summary>The actor list's hide, show and Move to you on any tracked actor. Framework thread only.</summary>
@@ -315,10 +315,10 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The prop catalog (weapon and tool models) and the stains, read once on the framework thread.</summary>
     public PropSheets PropSheets { get; } = null!;
 
-    /// <summary>The Appearance tab's menus (CharaMakeType) and colours (<c>human.cmp</c>), read once on the framework thread.</summary>
+    /// <summary>The Appearance window's menus (CharaMakeType) and colours (<c>human.cmp</c>), read once on the framework thread.</summary>
     public CustomizeSheets CustomizeSheet { get; } = null!;
 
-    /// <summary>The Appearance tab's NPC library (battle and event NPCs, mounts, minions, ornaments), read once on the framework thread.</summary>
+    /// <summary>The Appearance window's NPC library (battle and event NPCs, mounts, minions, ornaments), read once on the framework thread.</summary>
     public NpcSheets NpcSheet { get; } = null!;
 
     /// <summary>The game calls that make, move, restain, hide and destroy props.</summary>
@@ -828,7 +828,7 @@ internal sealed class PoseSession : IDisposable
     }
 
     /// <summary>
-    /// A look change from the Appearance tab or the Bridge through the actor's route (<see cref="ActorLinks.Split"/>): the toggles of an actor
+    /// A look change from the Appearance window or the Bridge through the actor's route (<see cref="ActorLinks.Split"/>): the toggles of an actor
     /// on the plugins route go to Glamourer first, then the rest to the setter with those toggles as drawn now. The setter's outcome (null when
     /// nothing went to it), why not, and the fields Glamourer took.
     /// </summary>

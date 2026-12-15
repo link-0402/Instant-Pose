@@ -264,7 +264,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     }
 
     /// <summary>
-    /// The Appearance tab's revert (p7-map section 5): the actor back to its first-touch look, in GPose, only while the baseline's actor (the
+    /// The Appearance window's revert (p7-map section 5): the actor back to its first-touch look, in GPose, only while the baseline's actor (the
     /// same index and address) is the tracked one there. Its override goes first, so a redraw rebuilds from <c>DrawData</c> as first read rather
     /// than replaying our values; then the put back's aims (<see cref="LookBaseline.Targets"/>) in place where the plan allows, else
     /// <c>DrawData</c> as first read and a redraw stepped like a set's; on our spawn whose copied Glamourer look a set dropped, <c>DrawData</c>

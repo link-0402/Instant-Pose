@@ -4,7 +4,7 @@ using Lumina.Excel.Sheets;
 namespace InstantPose.Game;
 
 /// <summary>
-/// The Appearance tab's data, read once on first use, on the framework thread only: asked from anywhere else, it is read on the next tick
+/// The Appearance window's data, read once on first use, on the framework thread only: asked from anywhere else, it is read on the next tick
 /// (<see cref="Tick"/>), as <see cref="StatusCatalog"/> reads. The CharaMakeType rows (with the CharaMakeCustomize sheet for the hairstyles and
 /// face paints) made into each tribe and sex's menus (<see cref="CustomizeMenus.Build"/>), and <c>human.cmp</c>'s colours
 /// (<see cref="HumanCmp"/>). A tribe and sex's face and hair lists are checked against the game's files the first time they are asked for

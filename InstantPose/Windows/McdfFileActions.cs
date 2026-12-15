@@ -4,7 +4,7 @@ using InstantPose.Game;
 namespace InstantPose.Windows;
 
 /// <summary>
-/// The MCDF file actions (p7-map row P7.9), shared by the Appearance tab's File section and the Bridge tool: a file read and extracted off the
+/// The MCDF file actions (p7-map row P7.9), shared by the Appearance window's File tab and the Bridge tool: a file read and extracted off the
 /// framework thread (<see cref="McdfFiles.Load"/>), then on it put on our spawn (<see cref="ActorLinks.ApplyMcdf"/>) or on a new spawn of your
 /// GPose character, cloned without your Glamourer state and Customize+ profile and given the file once it has settled (<see cref="McdfQueue"/>),
 /// after Brio's <c>MCDFService</c> and Ktisis's <c>McdfManager</c> (GPL-3.0) as P7.7's <see cref="CharaFileActions"/> spawns from a .chara file.
@@ -14,7 +14,7 @@ internal sealed class McdfFileActions(PoseSession session, ActorRoster roster, I
 {
     private Task? reading;
 
-    /// <summary>What the last read is doing or did, for the Appearance tab.</summary>
+    /// <summary>What the last read is doing or did, for the Appearance window.</summary>
     public string? Status { get; private set; }
 
     /// <summary>Whether a file is being read and extracted.</summary>

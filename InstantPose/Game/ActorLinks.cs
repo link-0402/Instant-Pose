@@ -117,7 +117,7 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 }
 
 /// <summary>
-/// The Appearance tab's plugin panels and the per-actor route (p7-map row P7.8): a Penumbra collection, a Glamourer design and a Customize+
+/// The Appearance window's plugin panels and the per-actor route (p7-map row P7.8): a Penumbra collection, a Glamourer design and a Customize+
 /// profile on any tracked GPose actor (201 on), after Brio's <c>UI/Controls/Editors/AppearanceEditorCommon.cs</c> with
 /// <c>Capabilities/Actor/ActorAppearanceCapability.cs</c> and its <c>IPC/*</c> services (the redraw after a collection change, a design
 /// applied with Glamourer's design default flags, Once with equipment and customization, which Glamourer 1.7.1.3 records as a manual

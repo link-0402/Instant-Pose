@@ -185,6 +185,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The Animation window, set with the plugin.</summary>
     public AnimationWindow? AnimationWindow { get; set; }
 
+    /// <summary>The Appearance window, set with the plugin.</summary>
+    public AppearanceWindow? AppearanceWindow { get; set; }
+
     /// <summary>Whether the main window is open: "the plugin is on" for the overlay, the reopen button, the roster, the library and the Bridge.</summary>
     public bool MainOpen => MainWindow?.IsOpen == true;
 
@@ -227,10 +230,13 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The cutscene camera's file, base, play and stop, and its keys, once the posing core has started.</summary>
     public CutsceneKeys? Cutscene { get; set; }
 
-    /// <summary>The .chara file actions (Save scene and the Bridge), once the posing core has started.</summary>
+    /// <summary>The .chara file actions (the Appearance window's File tab, Save scene and the Bridge), once the posing core has started.</summary>
     public CharaFileActions? Charas { get; set; }
 
-    /// <summary>The MCDF file actions (the Bridge, and the folder the scene loader's Pick file... opens in); null until the posing core starts.</summary>
+    /// <summary>
+    /// The MCDF file actions (the Appearance window's File tab, the Bridge, and the folder the scene loader's Pick file... opens in); null until
+    /// the posing core starts.
+    /// </summary>
     public McdfFileActions? Mcdf { get; set; }
 
     /// <summary>The scene Save and Save as (the main window's Scene menu, the scene file window); null until the posing core starts.</summary>

@@ -162,7 +162,7 @@ internal interface ISpawnProfiles
 /// spawned from, null for a new actor or clone. World: the actor from the world it copies, as it was at the spawn; null for a copy of a GPose actor. Design and Profile: the Appearance
 /// tab's last pick on it (<see cref="ActorSpawns.SetDesign"/>, <see cref="ActorSpawns.SetProfile"/>), by name; null for none. Mcdf: the MCDF
 /// file on it now with its temporary collection and folder (<see cref="ActorSpawns.ApplyMcdf"/>); null for none. CollectionLink, DesignLink and
-/// ProfileLink: the collection in effect, the design and the profile by id and name, as a scene keeps them (P8.2): the Appearance tab's pick,
+/// ProfileLink: the collection in effect, the design and the profile by id and name, as a scene keeps them (P8.2): the Appearance window's pick,
 /// else the preset's; null when none is known by id (a clone's copied Glamourer state and Customize+ profile have none). Parented: Penumbra
 /// ties the spawn to another object's identity, so no plugin call goes to it.
 /// </summary>
@@ -263,7 +263,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         // Glamourer was asked for its state (a scene capture), which makes one for a name without: the delete drops it as for Looked.
         public bool StateRead;
         public Guid? Temporary;
-        // The Appearance tab's picks (P7.8), by id and name; the Glamourer state and the profile it had before the first pick, for its "back to before".
+        // The Appearance window's picks (P7.8), by id and name; the Glamourer state and the profile it had before the first pick, for its "back to before".
         public PartnerLink? PickedDesign, PickedProfile;
         public bool DesignKept, ProfileKept;
         public string? DesignBefore, ProfileBefore;
@@ -397,7 +397,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     public SpawnView? PresetSpawn(Guid presetId) => spawns.FirstOrDefault(spawn => spawn.Preset?.Id == presetId) is { } spawn ? View(spawn) : null;
 
     /// <summary>
-    /// The Appearance tab's collection on our spawn (P7.8): set as the spawn's own is (allowed to create and delete the individual collection,
+    /// The Appearance window's collection on our spawn (P7.8): set as the spawn's own is (allowed to create and delete the individual collection,
     /// the name's assignment before ours kept to go back at the delete, recorded in <see cref="SpawnAssignments"/> first); null puts back what
     /// the name had before ours. Only on a drawn spawn that Penumbra gives its own identity. Whether the assignment changed (the caller has
     /// Penumbra redraw it), and why not.
@@ -435,7 +435,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     }
 
     /// <summary>
-    /// The Appearance tab's design on our spawn (P7.8), unlocked as a preset's is; the spawn's state is read before the first pick, and null
+    /// The Appearance window's design on our spawn (P7.8), unlocked as a preset's is; the spawn's state is read before the first pick, and null
     /// applies it again (drops the name's state when it had none). The draw offset clear waits for the redraw again, as after the spawn's
     /// own look. The delete drops the state by name as for any look. Why not, or null.
     /// </summary>
@@ -502,7 +502,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     }
 
     /// <summary>
-    /// The Appearance tab's profile on our spawn (P7.8), as a temporary one that replaces the spawn's; null puts back the profile it had
+    /// The Appearance window's profile on our spawn (P7.8), as a temporary one that replaces the spawn's; null puts back the profile it had
     /// before the first pick (takes ours off when it had none). The delete removes the temporary profile by its id. Why not, or null.
     /// </summary>
     public string? SetProfile(int objectIndex, PartnerLink? profile)
@@ -555,7 +555,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     private static string NotOurs(int objectIndex) => "That isn't a spawned actor.";
 
     /// <summary>
-    /// Why the Appearance tab's plugin panels can't change the spawn now, or null. A <paramref name="fresh"/> change (a pick, not "back to
+    /// Why the Appearance window's plugin panels can't change the spawn now, or null. A <paramref name="fresh"/> change (a pick, not "back to
     /// before") is refused too while the plugin's switch is off.
     /// </summary>
     private string? LinkRefused(Spawn spawn, bool available, LinkPlugin link, bool fresh)
@@ -1137,7 +1137,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
 
     private static PartnerLink? Link(CollectionInfo? info) => info is { } now ? new PartnerLink(now.Id, now.Name) : null;
 
-    // The design and profile a scene keeps (P8.2): the Appearance tab's pick, else the preset's while its design or temporary profile stands.
+    // The design and profile a scene keeps (P8.2): the Appearance window's pick, else the preset's while its design or temporary profile stands.
     private static SpawnView View(Spawn spawn) =>
         new(spawn.Actor, spawn.Name, spawn.Source, spawn.Stage, spawn is { Stage: SpawnStage.Ready, Grounded: true }, spawn.Collection?.Name, [.. spawn.Notes],
             spawn.Looked, spawn.Temporary != null, spawn.Preset?.Id, spawn.World, spawn.PickedDesign?.Name, spawn.PickedProfile?.Name,

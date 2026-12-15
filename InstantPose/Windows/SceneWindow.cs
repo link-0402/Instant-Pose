@@ -187,8 +187,8 @@ internal sealed class SceneWindow : ToolWindow
     }
 
     /// <summary>
-    /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library), Animation and the Scene menu (Save, Save as, Load, the
-    /// scene library); then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
+    /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library), Animation, Appearance (the look editor) and the
+    /// Scene menu (Save, Save as, Load, the scene library), wrapping at the window's width; then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
     /// save did.
     /// </summary>
     private void DrawToolbar()
@@ -207,6 +207,11 @@ internal sealed class SceneWindow : ToolWindow
         if (Ui.ToggleButton("Animation##animation-window", ref animation) && posing.AnimationWindow is { } animationWindow)
             animationWindow.IsOpen = animation;
         Ui.Tooltip("Show or hide the Animation window, where actors play game animations.");
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Appearance"));
+        var appearance = posing.AppearanceWindow?.IsOpen == true;
+        if (Ui.ToggleButton("Appearance##appearance-window", ref appearance) && posing.AppearanceWindow is { } appearanceWindow)
+            appearanceWindow.IsOpen = appearance;
+        Ui.Tooltip("Show or hide the Appearance window, where you change an actor's look.");
         UiHelpers.SameLineIfFits(UiHelpers.MenuButtonWidth("Scene"));
         if (UiHelpers.MenuButton("Scene##scene-menu-open", posing.Scene != null))
             ImGui.OpenPopup(SceneMenu);

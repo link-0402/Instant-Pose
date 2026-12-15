@@ -1,6 +1,6 @@
 namespace InstantPose.Game;
 
-/// <summary>The colour lists of <c>human.cmp</c> the Appearance tab offers, one per customize colour.</summary>
+/// <summary>The colour lists of <c>human.cmp</c> the Appearance window offers, one per customize colour.</summary>
 internal enum CustomizePalette
 {
     /// <summary>Skin (byte 8), per tribe and sex.</summary>

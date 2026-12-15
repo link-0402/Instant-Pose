@@ -62,6 +62,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the Animation window is open; off by default, saved when it opens or closes.</summary>
     public bool ShowAnimationWindow { get; set; }
 
+    /// <summary>Whether the Appearance window is open; off by default, saved when it opens or closes.</summary>
+    public bool ShowAppearanceWindow { get; set; }
+
     /// <summary>The main window's list height above its details, in pixels at 100 %; changed only by dragging the splitter between them.</summary>
     public float SceneListHeight { get; set; } = 300;
 

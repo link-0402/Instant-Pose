@@ -47,6 +47,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly SceneFileWindow sceneFileWindow;
     private readonly PresetsWindow presetsWindow;
     private readonly AnimationWindow animationWindow;
+    private readonly AppearanceWindow appearanceWindow;
     private readonly ExportDetailsWindow detailsWindow;
     private readonly PoseBrowserWindow browserWindow;
     private readonly SettingsWindow settingsWindow;
@@ -123,6 +124,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         animationWindow = new AnimationWindow(posingWindow, configuration, settings.Save, data, keys);
         windowSystem.AddWindow(animationWindow);
         posingWindow.AnimationWindow = animationWindow;
+        // The look editor on the main window's picked actor; its .chara and MCDF actions come with the posing core (posingWindow.Charas, .Mcdf).
+        appearanceWindow = new AppearanceWindow(posingWindow, configuration, settings.Save, textures, keys);
+        windowSystem.AddWindow(appearanceWindow);
+        posingWindow.AppearanceWindow = appearanceWindow;
         // Dalamud's settings button and the main window's cog open the settings.
         settingsWindow = new SettingsWindow(posingWindow);
         windowSystem.AddWindow(settingsWindow);

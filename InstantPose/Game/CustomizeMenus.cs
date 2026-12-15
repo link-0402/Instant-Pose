@@ -112,7 +112,7 @@ internal sealed record MakeMenus(byte Tribe, byte Sex, IReadOnlyDictionary<int, 
 }
 
 /// <summary>
-/// The Appearance tab's menus from the CharaMakeType and CharaMakeCustomize sheets, after Ktisis's <c>Editor/Characters/Make/MakeTypeData.cs</c>
+/// The Appearance window's menus from the CharaMakeType and CharaMakeCustomize sheets, after Ktisis's <c>Editor/Characters/Make/MakeTypeData.cs</c>
 /// (GPL-3.0; its facial feature icons credit karou): each customize byte's kind from its menu's <c>SubMenuType</c>; list and icon menus of ten
 /// or fewer take their values from <c>SubMenuGraphic</c> and icons from <c>SubMenuParam</c>; a larger icon menu (hairstyles, face paint) is a
 /// run of CharaMakeCustomize rows (feature id and icon) around the row its first param names (face paint: the second, its first being "none").

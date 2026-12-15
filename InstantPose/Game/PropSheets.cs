@@ -9,7 +9,7 @@ namespace InstantPose.Game;
 /// (<c>Resources/Extra/ModelDatabase.cs</c>, GPL-3.0): every item of the Item sheet that goes in the main or off hand (weapons, shields and
 /// tools), its <c>ModelMain</c> and its <c>ModelSub</c> when it has one, then the weapon entries of Anamnesis's prop list as Brio ships it
 /// (<see cref="PropCatalog.ParseProps"/>), embedded unmodified. The stains are the Stain sheet's named rows, None first. The same reading gives
-/// the Appearance tab's gear list (<see cref="GearCatalog"/>, Brio's model database for gear): Brio's "None" and "Smallclothes", every
+/// the Appearance window's gear list (<see cref="GearCatalog"/>, Brio's model database for gear): Brio's "None" and "Smallclothes", every
 /// equippable item of the Item sheet with its icon by the slots its EquipSlotCategory gives it, then the prop list's weapon ids; and the glasses,
 /// the Glasses sheet's named rows, None first.
 /// </summary>

@@ -136,7 +136,7 @@ internal static class HeldLayout
         _ => -1,
     };
 
-    /// <summary>The name the Appearance tab shows.</summary>
+    /// <summary>The name the Appearance window shows.</summary>
     public static string Label(HeldField field) => field switch
     {
         HeldField.CharacterTint => "Character tint",

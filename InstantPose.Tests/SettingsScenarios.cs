@@ -10,7 +10,7 @@ namespace InstantPose.Tests;
 /// <summary>
 /// The settings hold a Bridge test takes: no save while held, and the release puts the settings back as they were, unsaved, the
 /// collections refilled in place so the library's references to them stay good. On a stand-in for the configuration. Then the gizmo's snap
-/// switches, the reopen button and the Only moved bones box on the configuration itself (compiled with a stand-in for Dalamud's interface), written and read with System.Text.Json in place of
+/// switches, the reopen button, the Only moved bones box and the Appearance window's open state on the configuration itself (compiled with a stand-in for Dalamud's interface), written and read with System.Text.Json in place of
 /// Dalamud's Newtonsoft: both keep a property's initial value when the file has none.
 /// </summary>
 internal static class SettingsScenarios
@@ -25,6 +25,19 @@ internal static class SettingsScenarios
         Scenarios.Run(SnapSettingsRoundTrip);
         Scenarios.Run(ReopenAndMovedDefaults);
         Scenarios.Run(ReopenAndMovedRoundTrip);
+        Scenarios.Run(AppearanceWindowKept);
+    }
+
+    /// <summary>The Appearance window's open state: closed in a new configuration and in an older file without it; saved open, it reads back open.</summary>
+    static void AppearanceWindowKept()
+    {
+        Assertions.Check(!new Configuration().ShowAppearanceWindow, "a new configuration has the Appearance window closed");
+        var older = JsonNode.Parse(JsonSerializer.Serialize(new Configuration { ShowAnimationWindow = true }, WithFields))!.AsObject();
+        older.Remove(nameof(Configuration.ShowAppearanceWindow));
+        var loaded = JsonSerializer.Deserialize<Configuration>(older.ToJsonString(), WithFields)!;
+        Assertions.Check(!loaded.ShowAppearanceWindow && loaded.ShowAnimationWindow, "a file saved before it loads with it closed, the rest unchanged");
+        var read = JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(new Configuration { ShowAppearanceWindow = true }, WithFields), WithFields)!;
+        Assertions.Check(read.ShowAppearanceWindow, "saved open, it reads back open");
     }
 
     // Newtonsoft writes a Vector2's X and Y, which are fields; System.Text.Json does only when asked.

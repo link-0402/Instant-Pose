@@ -594,7 +594,7 @@ internal sealed class McdfQueue(McdfFolders folders, Func<LookActor, bool?> spaw
         pending.Add(new McdfPending(spawn, load));
     }
 
-    /// <summary>Keeps an apply's outcome for the Appearance tab and the Bridge.</summary>
+    /// <summary>Keeps an apply's outcome for the Appearance window and the Bridge.</summary>
     public void Record(McdfResult result) => Last = result;
 
     /// <summary>Called every framework tick, after the spawns' step: each spawn settled gets its file.</summary>

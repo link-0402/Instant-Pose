@@ -7,8 +7,8 @@ namespace InstantPose.Testing;
 
 /// <summary>
 /// The look tool (P7.1, p7-map section 9): an actor's look read from its draw object and from <c>DrawData</c>, its first-touch baseline and the
-/// redraw under way (get, read only); a look set by field names through the same <see cref="ActorAppearances"/> the Appearance tab will use,
-/// waiting for its redraw; the Appearance tab's quick gear states (quick, P7.4); the look read once a frame (probe, read only); the exit path
+/// redraw under way (get, read only); a look set by field names through the same <see cref="ActorAppearances"/> the Appearance window will use,
+/// waiting for its redraw; the Appearance window's quick gear states (quick, P7.4); the look read once a frame (probe, read only); the exit path
 /// run with the reads before and after (restore_check); the redraw override table with its hooks (override, read only; P7.2); and the held
 /// tints, wetness and shader colours (extended_get and shader_get read only, extended_set, shader_set and their releases; P7.5); and the NPC
 /// library (npc_list read only, npc_apply, npc_spawn; P7.6); and .chara files (chara_read read only, chara_apply, chara_export under the temp folder only,
@@ -228,7 +228,7 @@ internal sealed partial class BridgeTools
         String(arguments, "path") is { Length: > 0 } path ? path : throw new ArgumentException("Give path, the MCDF file's full path.");
 
     /// <summary>
-    /// chara_apply: the .chara file at path applied to the actor with the parts mode names, as the Appearance tab's File section does (one set
+    /// chara_apply: the .chara file at path applied to the actor with the parts mode names, as the Appearance window's File section does (one set
     /// asking for exactly the parts taken that the file has, then its shader colours held once any redraw ended); up to frames frames waited
     /// for the redraw and the colours. Replies as set (without outcome when the file gave colours only), with parts, asked, colours (as
     /// shader_get's fields) and problem (a colour refusal after the look went on).
@@ -381,7 +381,7 @@ internal sealed partial class BridgeTools
         };
     }
 
-    /// <summary>npc_list (read only): the NPC library searched (search, kind, limit), as the Appearance tab's NPC section lists it. Framework thread.</summary>
+    /// <summary>npc_list (read only): the NPC library searched (search, kind, limit), as the Appearance window's NPC section lists it. Framework thread.</summary>
     private JsonNode NpcList(JsonObject arguments)
     {
         var kinds = NpcKindsOf(String(arguments, "kind"));
@@ -431,7 +431,7 @@ internal sealed partial class BridgeTools
                 throw new ArgumentException("The NPC library isn't read yet; try again.");
             var npc = session.NpcSheet.Find(kind, id) ?? throw new ArgumentException($"The library has no {NpcKindName(kind)} row {id}.");
             var now = session.Appearances.Read(index) ?? throw new ArgumentException($"Object {index} isn't a tracked GPose actor whose look can be read.");
-            var (target, fields) = NpcApply.Target(now.Drawn, npc.Look, parts);
+            var (target, fields) = NpcApply.Target(now.Drawn, npc.Look, parts, npc.Kind);
             if (fields == LookFields.None)
                 throw new ArgumentException($"{npc.Label} has none of {NpcApply.Describe(parts)}.");
             var (done, why) = session.Appearances.Set(index, target, fields);
@@ -863,7 +863,7 @@ internal sealed partial class BridgeTools
         return found;
     }
 
-    /// <summary>revert: the Appearance tab's Revert on the actor, then up to frames frames waited for its redraw; replies as set.</summary>
+    /// <summary>revert: the Appearance window's Revert on the actor, then up to frames frames waited for its redraw; replies as set.</summary>
     private JsonNode LookRevert(JsonObject arguments)
     {
         var index = LookIndex(arguments, true);
@@ -878,7 +878,7 @@ internal sealed partial class BridgeTools
     }
 
     /// <summary>
-    /// quick: the Appearance tab's quick gear state (state: none, smallclothes, invisible or emperors; <see cref="GearStates"/>) on the actor, one
+    /// quick: the Appearance window's quick gear state (state: none, smallclothes, invisible or emperors; <see cref="GearStates"/>) on the actor, one
     /// set of exactly the state's parts, then up to frames frames waited for its redraw; replies as set.
     /// </summary>
     private JsonNode LookQuick(JsonObject arguments)
