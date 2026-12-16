@@ -21,6 +21,9 @@ internal sealed partial class BridgeTools
                 var hasBypass = arguments["bypass"] is JsonValue bv && bv.TryGetValue<bool>(out var bypassVal);
                 var bypassFlag = hasBypass && arguments["bypass"]!.GetValue<bool>();
 
+                JsonObject? bdObj = arguments["backdrop"] as JsonObject;
+                var hasBd = bdObj != null;
+
                 JsonObject? grObj = arguments["godrays"] as JsonObject;
                 var hasGr = grObj != null || arguments.ContainsKey("enabled") || arguments.ContainsKey("sourceMode") ||
                             arguments.ContainsKey("angleDegrees") || arguments.ContainsKey("screenPos") ||
@@ -35,8 +38,19 @@ internal sealed partial class BridgeTools
                 JsonObject? dofObj = arguments["dof"] as JsonObject;
                 var hasDof = dofObj != null;
 
+                JsonObject? gradeObj = arguments["grade"] as JsonObject;
+                var hasGrade = gradeObj != null;
+
                 return OnFramework(() =>
                 {
+                    if (hasBd)
+                    {
+                        var nextBd = ReadBackdropSettings(bdObj!, session.PostFx.Backdrop);
+                        if (bdObj!["snapBehindActor"] is JsonValue snapV && snapV.TryGetValue<bool>(out var snap) && snap &&
+                            session.SnapBackdropCutoffMeters() is { } snapped)
+                            nextBd = nextBd with { CutoffMeters = snapped };
+                        Refuse(session.PostFx.SetBackdrop(nextBd));
+                    }
                     if (hasGr)
                     {
                         var next = ReadGodRaySettings(grObj ?? arguments, session.PostFx.GodRays);
@@ -46,6 +60,11 @@ internal sealed partial class BridgeTools
                     {
                         var nextDof = ReadDofSettings(dofObj!, session.PostFx.BokehDof);
                         Refuse(session.PostFx.SetDof(nextDof));
+                    }
+                    if (hasGrade)
+                    {
+                        var nextGrade = ReadColorGradeSettings(gradeObj!, session.PostFx.ColorGrade);
+                        Refuse(session.PostFx.SetColorGrade(nextGrade));
                     }
                     if (hasBypass)
                         session.PostFx.SetBypass(bypassFlag);
@@ -113,8 +132,10 @@ internal sealed partial class BridgeTools
     private JsonObject EffectsNode(string message)
     {
         var fx = session.PostFx;
+        var bd = fx.Backdrop;
         var s = fx.GodRays;
         var dof = fx.BokehDof;
+        var cg = fx.ColorGrade;
         var st = fx.Status;
         var host = session.PostFxHost;
         return new JsonObject
@@ -123,6 +144,18 @@ internal sealed partial class BridgeTools
             ["gposing"] = session.GPose.IsGPosing,
             ["bypass"] = fx.Bypass,
             ["activeCount"] = fx.ActiveCount,
+            ["backdrop"] = new JsonObject
+            {
+                ["enabled"] = bd.Enabled,
+                ["mode"] = bd.Mode.ToString(),
+                ["cutoffMeters"] = Finite(bd.CutoffMeters),
+                ["featherMeters"] = Finite(bd.FeatherMeters),
+                ["opacity"] = Finite(bd.Opacity),
+                ["imageFile"] = bd.ImageFile,
+                ["imageLoaded"] = host.LastBackdropImageLoaded,
+                ["problem"] = host.LastBackdropProblem,
+                ["debugView"] = bd.DebugView.ToString(),
+            },
             ["godrays"] = new JsonObject
             {
                 ["enabled"] = s.Enabled,
@@ -160,6 +193,23 @@ internal sealed partial class BridgeTools
                 ["focusDistanceMeters"] = Finite(host.LastFocusDistanceMeters),
                 ["focalLengthMm"] = Finite(host.LastFocalLengthMm),
                 ["eyeTargetResolved"] = host.LastEyeTargetResolved,
+            },
+            ["grade"] = new JsonObject
+            {
+                ["enabled"] = cg.Enabled,
+                ["exposureEv"] = Finite(cg.ExposureEv),
+                ["temperature"] = Finite(cg.Temperature),
+                ["tint"] = Finite(cg.Tint),
+                ["contrast"] = Finite(cg.Contrast),
+                ["tonemap"] = cg.Tonemap.ToString(),
+                ["lutFile"] = cg.LutFile,
+                ["lutStrength"] = Finite(cg.LutStrength),
+                ["lutLoaded"] = host.LastLutLoaded,
+                ["lutSize"] = host.LastLutSize,
+                ["problem"] = host.LastGradeProblem,
+                ["grainAmount"] = Finite(cg.GrainAmount),
+                ["vignetteAmount"] = Finite(cg.VignetteAmount),
+                ["debugView"] = cg.DebugView.ToString(),
             },
             ["status"] = new JsonObject
             {
@@ -291,6 +341,109 @@ internal sealed partial class BridgeTools
             NearScale = FloatArg("nearScale", current.NearScale),
             FarScale = FloatArg("farScale", current.FarScale),
             FocusDeadZone = FloatArg("focusDeadZone", current.FocusDeadZone),
+            DebugView = dbg,
+        };
+    }
+
+    private static BackdropSettings ReadBackdropSettings(JsonObject obj, BackdropSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = BackdropPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown backdrop preset '{presetName}'.");
+
+        var mode = current.Mode;
+        if (String(obj, "mode") is { } modeText && !Enum.TryParse(modeText, ignoreCase: true, out mode))
+            throw new ArgumentException($"Unknown backdrop.mode '{modeText}'.");
+
+        var fit = current.FitMode;
+        if (String(obj, "fitMode") is { } fitText && !Enum.TryParse(fitText, ignoreCase: true, out fit))
+            throw new ArgumentException($"Unknown backdrop.fitMode '{fitText}'.");
+
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown backdrop.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        var top = current.TopColor;
+        if (obj["topColor"] is JsonArray tc && tc.Count >= 3 &&
+            tc[0] is JsonValue t0 && t0.TryGetValue<double>(out var tr) &&
+            tc[1] is JsonValue t1 && t1.TryGetValue<double>(out var tg) &&
+            tc[2] is JsonValue t2 && t2.TryGetValue<double>(out var tb))
+            top = new System.Numerics.Vector3((float)tr, (float)tg, (float)tb);
+
+        var bot = current.BottomColor;
+        if (obj["bottomColor"] is JsonArray bc && bc.Count >= 3 &&
+            bc[0] is JsonValue b0 && b0.TryGetValue<double>(out var br) &&
+            bc[1] is JsonValue b1 && b1.TryGetValue<double>(out var bg) &&
+            bc[2] is JsonValue b2 && b2.TryGetValue<double>(out var bb))
+            bot = new System.Numerics.Vector3((float)br, (float)bg, (float)bb);
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            Mode = mode,
+            CutoffMeters = FloatArg("cutoffMeters", current.CutoffMeters),
+            FeatherMeters = FloatArg("featherMeters", current.FeatherMeters),
+            Opacity = FloatArg("opacity", current.Opacity),
+            InvertMask = BoolArg("invertMask", current.InvertMask),
+            TopColor = top,
+            BottomColor = bot,
+            Horizon = FloatArg("horizon", current.Horizon),
+            RadialAmount = FloatArg("radialAmount", current.RadialAmount),
+            SpillSuppression = FloatArg("spillSuppression", current.SpillSuppression),
+            ImageFile = obj.ContainsKey("imageFile") ? String(obj, "imageFile") : current.ImageFile,
+            FitMode = fit,
+            ImageScale = FloatArg("imageScale", current.ImageScale),
+            FollowCameraRoll = BoolArg("followCameraRoll", current.FollowCameraRoll),
+            ImageExposure = FloatArg("imageExposure", current.ImageExposure),
+            BgExposure = FloatArg("bgExposure", current.BgExposure),
+            BgSaturation = FloatArg("bgSaturation", current.BgSaturation),
+            BgTemperature = FloatArg("bgTemperature", current.BgTemperature),
+            BgTint = FloatArg("bgTint", current.BgTint),
+            DebugView = dbg,
+        };
+    }
+
+    private static ColorGradeSettings ReadColorGradeSettings(JsonObject obj, ColorGradeSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = ColorGradePresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown color grade preset '{presetName}'.");
+
+        var tm = current.Tonemap;
+        if (String(obj, "tonemap") is { } tmText && !Enum.TryParse(tmText, ignoreCase: true, out tm))
+            throw new ArgumentException($"Unknown grade.tonemap '{tmText}'.");
+
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown grade.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            ExposureEv = FloatArg("exposureEv", current.ExposureEv),
+            Temperature = FloatArg("temperature", current.Temperature),
+            Tint = FloatArg("tint", current.Tint),
+            Contrast = FloatArg("contrast", current.Contrast),
+            Shadows = FloatArg("shadows", current.Shadows),
+            Midtones = FloatArg("midtones", current.Midtones),
+            Highlights = FloatArg("highlights", current.Highlights),
+            SplitStrength = FloatArg("splitStrength", current.SplitStrength),
+            Vibrance = FloatArg("vibrance", current.Vibrance),
+            Saturation = FloatArg("saturation", current.Saturation),
+            Tonemap = tm,
+            TonemapStrength = FloatArg("tonemapStrength", current.TonemapStrength),
+            LutFile = obj.ContainsKey("lutFile") ? String(obj, "lutFile") : current.LutFile,
+            LutStrength = FloatArg("lutStrength", current.LutStrength),
+            ChromaticAberration = FloatArg("chromaticAberration", current.ChromaticAberration),
+            GrainAmount = FloatArg("grainAmount", current.GrainAmount),
+            GrainSize = FloatArg("grainSize", current.GrainSize),
+            GrainColored = BoolArg("grainColored", current.GrainColored),
+            GrainFreeze = BoolArg("grainFreeze", current.GrainFreeze),
+            VignetteAmount = FloatArg("vignetteAmount", current.VignetteAmount),
             DebugView = dbg,
         };
     }

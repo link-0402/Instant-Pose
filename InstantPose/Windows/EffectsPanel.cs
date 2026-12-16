@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
@@ -12,11 +13,16 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class EffectsPanel(Action closeOnEscape)
 {
+    private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
+    private static readonly string[] BackdropFitNames = ["Cover", "Contain", "Stretch"];
+    private static readonly string[] BackdropDebugNames = ["Final", "Matte only"];
     private static readonly string[] GodRaySourceNames = ["Directional", "Screen", "World spot", "Light"];
     private static readonly string[] GodRayDebugNames = ["Final", "Bright mask", "Rays only"];
     private static readonly string[] DofFocusNames = ["Eye AF (bone-locked)", "World spot", "Screen point", "Manual"];
     private static readonly string[] DofSensorNames = ["Full Frame (36 mm)", "Medium Format (53.7 mm)", "APS-C (23.5 mm)"];
     private static readonly string[] DofDebugNames = ["Final", "Focus peaking", "CoC heatmap"];
+    private static readonly string[] TonemapNames = ["None", "ACES Fitted", "AgX Soft"];
+    private static readonly string[] GradeDebugNames = ["Final", "Before / After split"];
 
     private string? problem;
     private string presetName = string.Empty;
@@ -55,8 +61,634 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             Ui.Banner("fx-problem", Severity.Warning, err);
 
         DrawPresets(session, fx);
-        DrawBokehDof(session, fx, places);
+        DrawDepthBackdrop(session, fx);
         DrawGodRays(session, fx, places);
+        DrawBokehDof(session, fx, places);
+        DrawColorGrade(session, fx);
+    }
+
+    private void DrawDepthBackdrop(PoseSession session, PostFxController fx)
+    {
+        var s = fx.Backdrop;
+        var host = session.PostFxHost;
+        Ui.SectionHeader("Depth backdrop", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable depth backdrop##fx-bd-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Cut out your character behind any depth plane for instant studio backdrops, chroma keys, custom images, or split grading.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetBackdrop(next);
+            return;
+        }
+
+        if (host.LastBackdropProblem is { } bdErr)
+            Ui.Banner("fx-bd-problem", Severity.Warning, bdErr);
+
+        var firstPreset = true;
+        foreach (var name in BackdropPresets.Names)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-bd-preset-{shortName}"))
+                problem = fx.ApplyBackdropPreset(name);
+            Ui.Tooltip($"Apply the {name} backdrop preset without changing depth cutoff.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+        if (ImGui.SmallButton("Reset##fx-bd-reset"))
+        {
+            next = BackdropSettings.Default with { Enabled = true };
+            changed = true;
+        }
+
+        Ui.Label("Mode");
+        ImGui.SetNextItemWidth(-1);
+        var modeIdx = (int)next.Mode;
+        if (ImGui.BeginCombo("##fx-bd-mode", BackdropModeNames[Math.Clamp(modeIdx, 0, BackdropModeNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < BackdropModeNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{BackdropModeNames[i]}##fx-bd-mode-{i}", i == modeIdx))
+                {
+                    next = next with { Mode = (BackdropMode)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        var cutoff = next.CutoffMeters;
+        Ui.Label("Cutoff distance (m)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bd-cutoff", ref cutoff, 0.20f, 100f, "%.2f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { CutoffMeters = cutoff };
+            changed = true;
+        }
+
+        var snapDist = session.SnapBackdropCutoffMeters();
+        if (Ui.IconTextButton(FontAwesomeIcon.Crosshairs, "Snap behind actor##fx-bd-snap",
+                snapDist is { } d ? $"Set cutoff 0.80 m behind the selected actor ({d:F2} m)." : "No actor or camera found.",
+                enabled: snapDist != null) && snapDist is { } snapped)
+        {
+            next = next with { CutoffMeters = snapped };
+            changed = true;
+        }
+
+        var feather = next.FeatherMeters;
+        Ui.Label("Edge feather (m)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bd-feather", ref feather, 0.005f, 5.0f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { FeatherMeters = feather };
+            changed = true;
+        }
+
+        var opacity = next.Opacity;
+        Ui.Label("Opacity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bd-opacity", ref opacity, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Opacity = opacity };
+            changed = true;
+        }
+
+        if (next.Mode is BackdropMode.Solid or BackdropMode.Gradient)
+        {
+            var topCol = next.TopColor;
+            Ui.Label(next.Mode == BackdropMode.Solid ? "Colour" : "Top colour");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-bd-topcol", ref topCol))
+            {
+                next = next with { TopColor = topCol };
+                changed = true;
+            }
+        }
+
+        if (next.Mode == BackdropMode.Gradient)
+        {
+            var botCol = next.BottomColor;
+            Ui.Label("Bottom colour");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-bd-botcol", ref botCol))
+            {
+                next = next with { BottomColor = botCol };
+                changed = true;
+            }
+        }
+
+        if (next.Mode == BackdropMode.CustomImage)
+        {
+            var currentImg = next.ImageFile ?? "None";
+            Ui.Label("Backdrop image", "PNG/JPG/BMP placed in your InstantPose Backdrops folder.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-bd-img", currentImg))
+            {
+                closeOnEscape();
+                if (ImGui.Selectable("None##fx-bd-img-none", next.ImageFile == null))
+                {
+                    next = next with { ImageFile = null };
+                    changed = true;
+                }
+                foreach (var f in host.BackdropFiles)
+                {
+                    if (ImGui.Selectable($"{f}##fx-bd-img-{f}", string.Equals(f, next.ImageFile, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        next = next with { ImageFile = f };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+            if (Ui.IconTextButton(FontAwesomeIcon.Sync, "Refresh##fx-bd-refresh", "Rescan Backdrops folder."))
+                host.RefreshAssetLists();
+            if (host.BackdropsFolder != null)
+            {
+                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.FolderOpen, "Open folder"));
+                if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder##fx-bd-folder", "Open the Backdrops folder in Explorer."))
+                    OpenFolder(host.BackdropsFolder);
+            }
+
+            var fitIdx = (int)next.FitMode;
+            Ui.Label("Image fit");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-bd-fit", BackdropFitNames[Math.Clamp(fitIdx, 0, BackdropFitNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < BackdropFitNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{BackdropFitNames[i]}##fx-bd-fit-{i}", i == fitIdx))
+                    {
+                        next = next with { FitMode = (BackdropFitMode)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            var imgScale = next.ImageScale;
+            Ui.Label("Image zoom");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bd-imgscale", ref imgScale, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { ImageScale = imgScale };
+                changed = true;
+            }
+
+            var imgExp = next.ImageExposure;
+            Ui.Label("Image exposure");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bd-imgexp", ref imgExp, -4f, 4f, "%.2f EV", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { ImageExposure = imgExp };
+                changed = true;
+            }
+        }
+
+        if (next.Mode == BackdropMode.SplitGradeOnly)
+        {
+            var bgExp = next.BgExposure;
+            Ui.Label("Background exposure");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bd-bgexp", ref bgExp, -4f, 4f, "%.2f EV", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { BgExposure = bgExp };
+                changed = true;
+            }
+
+            var bgSat = next.BgSaturation;
+            Ui.Label("Background saturation");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bd-bgsat", ref bgSat, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { BgSaturation = bgSat };
+                changed = true;
+            }
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-bd-advanced"))
+        {
+            var inv = next.InvertMask;
+            if (Ui.Checkbox("Invert mask (replace foreground)##fx-bd-invert", ref inv))
+            {
+                next = next with { InvertMask = inv };
+                changed = true;
+            }
+
+            var spill = next.SpillSuppression;
+            Ui.Label("Edge decontamination");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bd-spill", ref spill, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { SpillSuppression = spill };
+                changed = true;
+            }
+
+            if (next.Mode == BackdropMode.Gradient)
+            {
+                var horizon = next.Horizon;
+                Ui.Label("Gradient horizon");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##fx-bd-horizon", ref horizon, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { Horizon = horizon };
+                    changed = true;
+                }
+
+                var radial = next.RadialAmount;
+                Ui.Label("Radial studio spot");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##fx-bd-radial", ref radial, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { RadialAmount = radial };
+                    changed = true;
+                }
+            }
+
+            if (next.Mode == BackdropMode.CustomImage)
+            {
+                var pan = next.ImagePan;
+                Ui.Label("Image pan");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat2("##fx-bd-pan", ref pan, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { ImagePan = pan };
+                    changed = true;
+                }
+
+                var roll = next.FollowCameraRoll;
+                if (Ui.Checkbox("Follow camera Dutch roll##fx-bd-roll", ref roll))
+                {
+                    next = next with { FollowCameraRoll = roll };
+                    changed = true;
+                }
+            }
+
+            if (next.Mode is BackdropMode.SplitGradeOnly or BackdropMode.CustomImage)
+            {
+                var bgTemp = next.BgTemperature;
+                Ui.Label("Background temp");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##fx-bd-bgtemp", ref bgTemp, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { BgTemperature = bgTemp };
+                    changed = true;
+                }
+
+                var bgTint = next.BgTint;
+                Ui.Label("Background tint");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##fx-bd-bgtint", ref bgTint, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { BgTint = bgTint };
+                    changed = true;
+                }
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-bd-debug", BackdropDebugNames[Math.Clamp(dbgIdx, 0, BackdropDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < BackdropDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{BackdropDebugNames[i]}##fx-bd-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (BackdropDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetBackdrop(next);
+    }
+
+    private void DrawColorGrade(PoseSession session, PostFxController fx)
+    {
+        var s = fx.ColorGrade;
+        var host = session.PostFxHost;
+        Ui.SectionHeader("Color grading & LUTs", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable color grading##fx-grade-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Final Pre-UI color grading, .cube 3D LUTs, radial CA, film grain, and vignette. FFXIV HUD & menus stay 100% untinted.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetColorGrade(next);
+            return;
+        }
+
+        if (host.LastGradeProblem is { } lutErr)
+            Ui.Banner("fx-grade-problem", Severity.Warning, lutErr);
+
+        var firstPreset = true;
+        foreach (var name in ColorGradePresets.Names)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-grade-preset-{shortName}"))
+                problem = fx.ApplyColorGradePreset(name);
+            Ui.Tooltip($"Apply {name} color grade without clearing your selected .cube LUT.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+        if (ImGui.SmallButton("Reset##fx-grade-reset"))
+        {
+            next = ColorGradeSettings.Default with { Enabled = true };
+            changed = true;
+        }
+
+        // 3D .cube LUT selector
+        var currentLut = next.LutFile ?? "None";
+        Ui.Label("3D LUT (.cube)", host.LastLutLoaded ? $"Loaded {host.LastLutSize}³ LUT cleanly." : "Drop .cube files in the InstantPose LUTs folder.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##fx-grade-lut", currentLut))
+        {
+            closeOnEscape();
+            if (ImGui.Selectable("None##fx-grade-lut-none", next.LutFile == null))
+            {
+                next = next with { LutFile = null };
+                changed = true;
+            }
+            foreach (var f in host.LutFiles)
+            {
+                if (ImGui.Selectable($"{f}##fx-grade-lut-{f}", string.Equals(f, next.LutFile, StringComparison.OrdinalIgnoreCase)))
+                {
+                    next = next with { LutFile = f };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+        if (Ui.IconTextButton(FontAwesomeIcon.Sync, "Refresh##fx-grade-refresh", "Rescan LUTs folder."))
+            host.RefreshAssetLists();
+        if (host.LutsFolder != null)
+        {
+            UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.FolderOpen, "Open folder"));
+            if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder##fx-grade-folder", "Open the LUTs folder in Explorer."))
+                OpenFolder(host.LutsFolder);
+        }
+
+        if (next.LutFile != null)
+        {
+            var lutStr = next.LutStrength;
+            Ui.Label("LUT strength");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-lutstr", ref lutStr, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { LutStrength = lutStr };
+                changed = true;
+            }
+        }
+
+        var exp = next.ExposureEv;
+        Ui.Label("Exposure (EV)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-exp", ref exp, -4f, 4f, "%.2f EV", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { ExposureEv = exp };
+            changed = true;
+        }
+
+        var temp = next.Temperature;
+        Ui.Label("Temperature");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-temp", ref temp, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Temperature = temp };
+            changed = true;
+        }
+
+        var tint = next.Tint;
+        Ui.Label("Tint");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-tint", ref tint, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Tint = tint };
+            changed = true;
+        }
+
+        var contrast = next.Contrast;
+        Ui.Label("Contrast");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-contrast", ref contrast, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Contrast = contrast };
+            changed = true;
+        }
+
+        var vibrance = next.Vibrance;
+        Ui.Label("Vibrance");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-vib", ref vibrance, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Vibrance = vibrance };
+            changed = true;
+        }
+
+        var sat = next.Saturation;
+        Ui.Label("Saturation");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-sat", ref sat, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Saturation = sat };
+            changed = true;
+        }
+
+        var tmIdx = (int)next.Tonemap;
+        Ui.Label("Filmic tonemap");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##fx-grade-tm", TonemapNames[Math.Clamp(tmIdx, 0, TonemapNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < TonemapNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{TonemapNames[i]}##fx-grade-tm-{i}", i == tmIdx))
+                {
+                    next = next with { Tonemap = (TonemapMode)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        var grain = next.GrainAmount;
+        Ui.Label("Film grain");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-grain", ref grain, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { GrainAmount = grain };
+            changed = true;
+        }
+
+        var vig = next.VignetteAmount;
+        Ui.Label("Vignette");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-grade-vig", ref vig, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { VignetteAmount = vig };
+            changed = true;
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-grade-advanced"))
+        {
+            var sh = next.Shadows;
+            Ui.Label("Shadows");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-shadows", ref sh, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Shadows = sh };
+                changed = true;
+            }
+
+            var mid = next.Midtones;
+            Ui.Label("Midtones");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-mids", ref mid, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Midtones = mid };
+                changed = true;
+            }
+
+            var hi = next.Highlights;
+            Ui.Label("Highlights");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-hi", ref hi, -1f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Highlights = hi };
+                changed = true;
+            }
+
+            var splitStr = next.SplitStrength;
+            Ui.Label("Split toning strength");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-splitstr", ref splitStr, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { SplitStrength = splitStr };
+                changed = true;
+            }
+
+            var shTint = next.ShadowTint;
+            Ui.Label("Shadow tint");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-grade-shtint", ref shTint))
+            {
+                next = next with { ShadowTint = shTint };
+                changed = true;
+            }
+
+            var hiTint = next.HighlightTint;
+            Ui.Label("Highlight tint");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-grade-hitint", ref hiTint))
+            {
+                next = next with { HighlightTint = hiTint };
+                changed = true;
+            }
+
+            var ca = next.ChromaticAberration;
+            Ui.Label("Chromatic aberration");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-ca", ref ca, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { ChromaticAberration = ca };
+                changed = true;
+            }
+
+            var grainFreeze = next.GrainFreeze;
+            if (Ui.Checkbox("Freeze grain seed##fx-grade-gfreeze", ref grainFreeze))
+            {
+                next = next with { GrainFreeze = grainFreeze };
+                changed = true;
+            }
+
+            var grainColored = next.GrainColored;
+            if (Ui.Checkbox("Color film grain##fx-grade-gcolor", ref grainColored))
+            {
+                next = next with { GrainColored = grainColored };
+                changed = true;
+            }
+
+            var vigRound = next.VignetteRoundness;
+            Ui.Label("Vignette roundness");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-viground", ref vigRound, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { VignetteRoundness = vigRound };
+                changed = true;
+            }
+
+            var vigFeather = next.VignetteFeather;
+            Ui.Label("Vignette feather");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-grade-vigfeather", ref vigFeather, 0.05f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { VignetteFeather = vigFeather };
+                changed = true;
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-grade-debug", GradeDebugNames[Math.Clamp(dbgIdx, 0, GradeDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < GradeDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{GradeDebugNames[i]}##fx-grade-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (ColorGradeDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetColorGrade(next);
+    }
+
+    private static void OpenFolder(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private void DrawBokehDof(PoseSession session, PostFxController fx, PlaceGizmos? places)

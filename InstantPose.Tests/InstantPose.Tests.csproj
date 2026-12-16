@@ -60,15 +60,23 @@
     <Compile Include="..\InstantPose\Game\DarkenSurroundings.cs" Link="Plugin\DarkenSurroundings.cs" />
     <Compile Include="..\InstantPose\Game\GodRays.cs" Link="Plugin\GodRays.cs" />
     <Compile Include="..\InstantPose\Game\BokehDof.cs" Link="Plugin\BokehDof.cs" />
+    <Compile Include="..\InstantPose\Game\DepthBackdrop.cs" Link="Plugin\DepthBackdrop.cs" />
+    <Compile Include="..\InstantPose\Game\ColorGrade.cs" Link="Plugin\ColorGrade.cs" />
     <Compile Include="..\InstantPose\Game\PostFxRecord.cs" Link="Plugin\PostFxRecord.cs" />
     <Compile Include="..\InstantPose\Game\PostFxController.cs" Link="Plugin\PostFxController.cs" />
     <Compile Include="..\InstantPose\Graphics\D3D11Interop.cs" Link="Plugin\Graphics\D3D11Interop.cs" />
     <Compile Include="..\InstantPose\Graphics\IPostFxPass.cs" Link="Plugin\Graphics\IPostFxPass.cs" />
     <Compile Include="..\InstantPose\Graphics\PostFxPipeline.cs" Link="Plugin\Graphics\PostFxPipeline.cs" />
+    <Compile Include="..\InstantPose\Graphics\BackdropImageLoader.cs" Link="Plugin\Graphics\BackdropImageLoader.cs" />
+    <Compile Include="..\InstantPose\Graphics\DepthBackdropShaderSource.cs" Link="Plugin\Graphics\DepthBackdropShaderSource.cs" />
+    <Compile Include="..\InstantPose\Graphics\DepthBackdropPass.cs" Link="Plugin\Graphics\DepthBackdropPass.cs" />
     <Compile Include="..\InstantPose\Graphics\GodRayShaderSource.cs" Link="Plugin\Graphics\GodRayShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\GodRayPass.cs" Link="Plugin\Graphics\GodRayPass.cs" />
     <Compile Include="..\InstantPose\Graphics\BokehDofShaderSource.cs" Link="Plugin\Graphics\BokehDofShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\BokehDofPass.cs" Link="Plugin\Graphics\BokehDofPass.cs" />
+    <Compile Include="..\InstantPose\Graphics\CubeLutLoader.cs" Link="Plugin\Graphics\CubeLutLoader.cs" />
+    <Compile Include="..\InstantPose\Graphics\ColorGradeShaderSource.cs" Link="Plugin\Graphics\ColorGradeShaderSource.cs" />
+    <Compile Include="..\InstantPose\Graphics\ColorGradePass.cs" Link="Plugin\Graphics\ColorGradePass.cs" />
     <Compile Include="..\InstantPose\Graphics\GodRayRenderer.cs" Link="Plugin\Graphics\GodRayRenderer.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\WorldVoid.cs" Link="Plugin\WorldVoid.cs" />

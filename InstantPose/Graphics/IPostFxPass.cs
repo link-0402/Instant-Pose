@@ -27,10 +27,18 @@ internal struct PostFxFrameData
     public Vector3 CameraPos { get; set; }
 
     // Effect payloads
+    public bool BackdropActive { get; set; }
+    public BackdropFrameParams Backdrop { get; set; }
+    public string? BackdropImagePath { get; set; }
+    public BackdropFitMode BackdropFit { get; set; }
+    public float BackdropImageScale { get; set; }
     public bool GodRaysActive { get; set; }
     public GodRayFrameParams GodRays { get; set; }
     public bool DofActive { get; set; }
     public DofFrameParams Dof { get; set; }
+    public bool ColorGradeActive { get; set; }
+    public ColorGradeFrameParams ColorGrade { get; set; }
+    public string? LutFilePath { get; set; }
 }
 
 /// <summary>

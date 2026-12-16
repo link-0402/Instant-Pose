@@ -1,0 +1,131 @@
+using System.Numerics;
+using System.Text.Json.Nodes;
+using InstantPose.Game;
+using InstantPose.Graphics;
+using InstantPose.Tests.Support;
+
+namespace InstantPose.Tests;
+
+internal static class DepthBackdropScenarios
+{
+    private sealed class FakeHost : IPostFxHost
+    {
+        public bool InGPose { get; set; } = true;
+        public int SyncCount { get; private set; }
+        public int DisableCount { get; private set; }
+        public PostFxStatus Status => new(SyncCount > DisableCount, false, false, 0, 0, 0, 0, 0, 0, false, false, null);
+        public void SyncHooks(bool anyActive) => SyncCount++;
+        public void Disable() => DisableCount++;
+    }
+
+    public static void Run()
+    {
+        Scenarios.Run(SanitizeAndPresetsWork);
+        Scenarios.Run(SnapBehindActorAndImageUvScaleAreAccurate);
+        Scenarios.Run(WicDecodesRealPngAndRejectsMissingFile);
+        Scenarios.Run(RecordSerializationStripsPathsAndPreservesLegacy);
+        Scenarios.Run(ControllerTracksBackdropCount);
+    }
+
+    static void SanitizeAndPresetsWork()
+    {
+        var dirty = new BackdropSettings
+        {
+            Enabled = true,
+            Mode = (BackdropMode)99,
+            FitMode = (BackdropFitMode)99,
+            CutoffMeters = float.NaN,
+            FeatherMeters = -5f,
+            Opacity = 5f,
+            TopColor = new Vector3(2f, -1f, 0.5f),
+            ImageFile = "   ",
+            BgExposure = 99f,
+        }.Sanitize();
+
+        Assertions.Check(dirty.Mode == BackdropMode.Gradient, "Invalid backdrop mode falls back to Gradient");
+        Assertions.Check(dirty.FitMode == BackdropFitMode.Cover, "Invalid fit mode falls back to Cover");
+        Assertions.Check(MathF.Abs(dirty.CutoffMeters - 4.0f) < 1e-4f, "NaN cutoff restores 4.0m");
+        Assertions.Check(dirty.FeatherMeters >= 0.005f, "Negative feather clamped");
+        Assertions.Check(MathF.Abs(dirty.Opacity - 1.0f) < 1e-4f, "Opacity clamped to [0..1]");
+        Assertions.Check(dirty.TopColor == new Vector3(1f, 0f, 0.5f), "TopColor clamped channel-wise");
+        Assertions.Check(dirty.ImageFile == null, "Whitespace image file becomes null");
+        Assertions.Check(MathF.Abs(dirty.BgExposure - 4.0f) < 1e-4f, "BgExposure clamped to 4.0");
+
+        var chroma = BackdropPresets.Apply(BackdropSettings.Default with { CutoffMeters = 7.5f }, "Chroma Green");
+        Assertions.Check(chroma is { Mode: BackdropMode.ChromaGreen, CutoffMeters: 7.5f }, "Preset preserves user CutoffMeters");
+    }
+
+    static void SnapBehindActorAndImageUvScaleAreAccurate()
+    {
+        var view = Matrix4x4.Identity;
+        var snapped = BackdropMath.SnapBehindActor(new Vector3(0f, 1.2f, -3.2f), view, 0.8f);
+        Assertions.Check(snapped is > 3.99f and < 4.01f, $"SnapBehindActor = viewZ(3.2) + 0.8 = 4.0 (got {snapped})");
+
+        var coverWide = BackdropMath.ComputeImageUvScale(1920, 1080, 1000, 1000, BackdropFitMode.Cover, 1.0f);
+        Assertions.Check(coverWide.Y < 1.0f && MathF.Abs(coverWide.X - 1.0f) < 1e-4f,
+            $"Wide screen cover fits width and crops vertically ({coverWide})");
+
+        var containWide = BackdropMath.ComputeImageUvScale(1920, 1080, 1000, 1000, BackdropFitMode.Contain, 1.0f);
+        Assertions.Check(containWide.X > 1.0f && MathF.Abs(containWide.Y - 1.0f) < 1e-4f,
+            $"Wide screen contain fits height and pillarboxes X ({containWide})");
+
+        var rollZero = BackdropMath.ExtractCameraRoll(Matrix4x4.Identity);
+        Assertions.Check(MathF.Abs(rollZero) < 1e-5f, "Identity view roll = 0");
+    }
+
+    static void WicDecodesRealPngAndRejectsMissingFile()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"instantpose-bd-test-{Guid.NewGuid():N}.png");
+        try
+        {
+            using (var stream = typeof(DepthBackdropScenarios).Assembly.GetManifestResourceStream("InstantPose.Tests.ImagePoseWide.png")!)
+            using (var fs = File.Create(tmp))
+                stream.CopyTo(fs);
+
+            Assertions.Check(BackdropImageLoader.DecodeRgba(tmp, out var rgba, out var w, out var h, out var err),
+                $"WIC decodes embedded PNG cleanly (err={err})");
+            Assertions.Check(rgba != null && w > 0 && h > 0 && rgba.Length == w * h * 4,
+                $"Decoded RGBA buffer has tight stride ({w}x{h})");
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+
+        var okMissing = BackdropImageLoader.DecodeRgba(Path.Combine(Path.GetTempPath(), "does-not-exist-12345.png"), out _, out _, out _, out var missingErr);
+        Assertions.Check(!okMissing && !string.IsNullOrEmpty(missingErr), "Missing PNG reports readable problem");
+    }
+
+    static void RecordSerializationStripsPathsAndPreservesLegacy()
+    {
+        var rec = new PostFxRecord(Backdrop: new BackdropSettings
+        {
+            Enabled = true,
+            Mode = BackdropMode.CustomImage,
+            CutoffMeters = 5.2f,
+            ImageFile = @"C:\Users\secret\Pictures\studio_wall.png",
+        });
+
+        var json = PostFxRecords.Write(rec);
+        var back = PostFxRecords.Read(json, out var problem);
+        Assertions.Check(problem == null && back?.Backdrop != null, "PostFxRecord roundtrips Backdrop cleanly");
+        Assertions.Check(back!.Backdrop!.ImageFile == "studio_wall.png" && MathF.Abs(back.Backdrop.CutoffMeters - 5.2f) < 1e-3f,
+            $"Serialized ImageFile stripped private directory path ({back.Backdrop.ImageFile})");
+
+        // Legacy V1 with only GodRays stays compatible
+        var legacy = JsonNode.Parse("{\"Version\":1,\"GodRays\":{\"Enabled\":true,\"Intensity\":1.5}}");
+        var legacyRead = PostFxRecords.Read(legacy, out var legacyErr);
+        Assertions.Check(legacyErr == null && legacyRead?.GodRays?.Enabled == true && legacyRead.Backdrop == null,
+            "Legacy V1 JSON without Backdrop/ColorGrade loads cleanly");
+    }
+
+    static void ControllerTracksBackdropCount()
+    {
+        var host = new FakeHost();
+        var ctrl = new PostFxController(host);
+        ctrl.SetBackdrop(BackdropSettings.Default with { Enabled = true });
+        Assertions.Check(ctrl.ActiveCount == 1 && host.SyncCount == 1, "Backdrop increments ActiveCount");
+        ctrl.ResetAll();
+        Assertions.Check(ctrl.ActiveCount == 0 && !ctrl.AnyEnabled, "ResetAll clears Backdrop");
+    }
+}

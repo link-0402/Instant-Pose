@@ -30,13 +30,37 @@ internal sealed class PostFxController(IPostFxHost host)
 {
     public const string NotInGPose = "Enter GPose to use post-processing effects.";
 
+    public BackdropSettings Backdrop { get; private set; } = BackdropSettings.Default;
     public GodRaySettings GodRays { get; private set; } = GodRaySettings.Default;
     public DofSettings BokehDof { get; private set; } = DofSettings.Default;
+    public ColorGradeSettings ColorGrade { get; private set; } = ColorGradeSettings.Default;
     public bool Bypass { get; private set; }
 
-    public bool AnyEnabled => GodRays.Enabled || BokehDof.Enabled;
-    public int ActiveCount => (GodRays.Enabled ? 1 : 0) + (BokehDof.Enabled ? 1 : 0);
+    public bool AnyEnabled => Backdrop.Enabled || GodRays.Enabled || BokehDof.Enabled || ColorGrade.Enabled;
+    public int ActiveCount =>
+        (Backdrop.Enabled ? 1 : 0) +
+        (GodRays.Enabled ? 1 : 0) +
+        (BokehDof.Enabled ? 1 : 0) +
+        (ColorGrade.Enabled ? 1 : 0);
     public PostFxStatus Status => host.Status;
+
+    public string? SetBackdrop(BackdropSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        Backdrop = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplyBackdropPreset(string name)
+    {
+        if (BackdropPresets.Apply(Backdrop, name) is not { } next)
+            return $"Unknown backdrop preset '{name}'.";
+        return SetBackdrop(next);
+    }
 
     public string? SetGodRays(GodRaySettings next)
     {
@@ -74,6 +98,24 @@ internal sealed class PostFxController(IPostFxHost host)
         return SetDof(next);
     }
 
+    public string? SetColorGrade(ColorGradeSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        ColorGrade = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplyColorGradePreset(string name)
+    {
+        if (ColorGradePresets.Apply(ColorGrade, name) is not { } next)
+            return $"Unknown color grading preset '{name}'.";
+        return SetColorGrade(next);
+    }
+
     public void SetBypass(bool bypass)
     {
         Bypass = bypass;
@@ -84,7 +126,9 @@ internal sealed class PostFxController(IPostFxHost host)
     {
         var record = new PostFxRecord(
             GodRays.Enabled ? GodRays : null,
-            BokehDof.Enabled ? BokehDof : null);
+            BokehDof.Enabled ? BokehDof : null,
+            Backdrop.Enabled ? Backdrop : null,
+            ColorGrade.Enabled ? ColorGrade : null);
         return record.HoldsAnything ? record : null;
     }
 
@@ -95,8 +139,10 @@ internal sealed class PostFxController(IPostFxHost host)
         if (PostFxRecords.Problem(record) is { } invalid)
             return $"Couldn't apply effects: {invalid}";
 
+        Backdrop = record.Backdrop is { Enabled: true } bd ? bd.Sanitize() : BackdropSettings.Default;
         GodRays = record.GodRays is { Enabled: true } gr ? gr.Sanitize() : GodRaySettings.Default;
         BokehDof = record.BokehDof is { Enabled: true } dof ? dof.Sanitize() : DofSettings.Default;
+        ColorGrade = record.ColorGrade is { Enabled: true } cg ? cg.Sanitize() : ColorGradeSettings.Default;
         Bypass = false;
         Sync();
         return host.Status.Problem;
@@ -104,8 +150,10 @@ internal sealed class PostFxController(IPostFxHost host)
 
     public void ResetAll()
     {
+        Backdrop = BackdropSettings.Default;
         GodRays = GodRaySettings.Default;
         BokehDof = DofSettings.Default;
+        ColorGrade = ColorGradeSettings.Default;
         Bypass = false;
         host.Disable();
     }

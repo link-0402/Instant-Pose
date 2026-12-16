@@ -28,6 +28,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private readonly DepthTarget depthTarget = new();
     private readonly Lock stateLock = new();
     private readonly Lock renderLock = new();
+    private DepthBackdropPass? backdropPass;
+    private ColorGradePass? colorGradePass;
+    private string[] backdropFiles = [];
+    private string[] lutFiles = [];
 
     private Hook<OMSetRenderTargetsDelegate>? omHook;
     private Hook<PresentDelegate>? presentHook;
@@ -64,6 +68,11 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private float lastFocusDistanceMeters = 3.0f;
     private float lastFocalLengthMm = 50.0f;
     private bool lastEyeTargetResolved;
+    private bool lastBackdropImageLoaded;
+    private string? lastBackdropProblem;
+    private bool lastLutLoaded;
+    private int lastLutSize;
+    private string? lastGradeProblem;
 
     // Live frame diagnostics (zero render-thread allocation unless trace captured)
     public volatile bool ForcePresent;
@@ -102,11 +111,60 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         uint DepthBindFlags,
         OmTraceEntry[] Entries);
 
-    public PostFxHost(Func<bool> inGPose, HookFactory hooks, IPluginLog log)
+    public PostFxHost(Func<bool> inGPose, HookFactory hooks, IPluginLog log, string? configFolder = null)
     {
         this.inGPose = inGPose;
         this.hooks = hooks;
         this.log = log;
+        BackdropsFolder = configFolder != null ? Path.Combine(configFolder, "Backdrops") : null;
+        LutsFolder = configFolder != null ? Path.Combine(configFolder, "LUTs") : null;
+        RefreshAssetLists();
+    }
+
+    public string? BackdropsFolder { get; }
+    public string? LutsFolder { get; }
+    public IReadOnlyList<string> BackdropFiles => backdropFiles;
+    public IReadOnlyList<string> LutFiles => lutFiles;
+    public bool LastBackdropImageLoaded => lastBackdropImageLoaded;
+    public string? LastBackdropProblem => lastBackdropProblem;
+    public bool LastLutLoaded => lastLutLoaded;
+    public int LastLutSize => lastLutSize;
+    public string? LastGradeProblem => lastGradeProblem;
+
+    public void RefreshAssetLists()
+    {
+        backdropFiles = ScanFolder(BackdropsFolder, ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff");
+        lutFiles = ScanFolder(LutsFolder, ".cube");
+    }
+
+    private static string[] ScanFolder(string? folder, params string[] extensions)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+            return [];
+        try
+        {
+            Directory.CreateDirectory(folder);
+            return Directory.EnumerateFiles(folder)
+                .Where(f => extensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                .Select(Path.GetFileName)
+                .Where(n => !string.IsNullOrEmpty(n))
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToArray()!;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    internal static string? ResolveAssetPath(string? file, string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(file))
+            return null;
+        var trimmed = file.Trim();
+        if (Path.IsPathRooted(trimmed))
+            return trimmed;
+        return folder != null ? Path.Combine(folder, Path.GetFileName(trimmed)) : null;
     }
 
     public HookStatus OMSetRenderTargetsHook { get; } = new("D3D11 OMSetRenderTargets (PostFX)", "Kernel.Device.D3D11DeviceContext[33]");
@@ -308,6 +366,23 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         lastFocusDistanceMeters = builtDof.FocusDistMeters;
         lastFocalLengthMm = builtDof.FocalLengthMm;
 
+        var bd = controller.Backdrop;
+        var bdPath = ResolveAssetPath(bd.ImageFile, BackdropsFolder);
+        var builtBackdrop = BackdropMath.Build(
+            bd,
+            width,
+            height,
+            nearPlane,
+            farPlane,
+            depthScale,
+            hasDepth: depthTex != 0,
+            reversedZ: reversedZ,
+            view: camera?.View ?? Matrix4x4.Identity);
+
+        var cg = controller.ColorGrade;
+        var lutPath = ResolveAssetPath(cg.LutFile, LutsFolder);
+        var builtGrade = ColorGradeMath.Build(cg, width, height, totalSeconds);
+
         var frame = new PostFxFrameData
         {
             Width = width,
@@ -324,11 +399,25 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             Projection = camera?.Projection ?? Matrix4x4.Identity,
             InvViewProj = invViewProj,
             CameraPos = camPos,
+            BackdropActive = bd.Enabled && depthTex != 0,
+            Backdrop = builtBackdrop,
+            BackdropImagePath = bdPath,
+            BackdropFit = bd.FitMode,
+            BackdropImageScale = bd.ImageScale,
             GodRaysActive = gr.Enabled,
             GodRays = builtGodRays,
             DofActive = dof.Enabled && depthTex != 0 && !isOrtho,
             Dof = builtDof,
+            ColorGradeActive = cg.Enabled,
+            ColorGrade = builtGrade,
+            LutFilePath = lutPath,
         };
+
+        lastBackdropImageLoaded = backdropPass?.HasLoadedImage ?? false;
+        lastBackdropProblem = backdropPass?.Problem;
+        lastLutLoaded = colorGradePass?.HasLoadedLut ?? false;
+        lastLutSize = colorGradePass?.LoadedLutSize ?? 0;
+        lastGradeProblem = colorGradePass?.Problem;
 
         lock (stateLock)
         {
@@ -367,6 +456,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         {
             pipeline?.Dispose();
             pipeline = null;
+            backdropPass = null;
+            colorGradePass = null;
             cachedBackbufferTex = 0;
         }
     }
@@ -405,8 +496,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         if (pipeline == null)
         {
             pipeline = new PostFxPipeline(targetDevice);
+            backdropPass = new DepthBackdropPass();
+            colorGradePass = new ColorGradePass();
+            pipeline.Register(backdropPass);
             pipeline.Register(new GodRayPass());
             pipeline.Register(new BokehDofPass());
+            pipeline.Register(colorGradePass);
         }
 
         RefreshBackbufferPointer();

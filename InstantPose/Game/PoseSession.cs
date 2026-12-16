@@ -156,7 +156,7 @@ internal sealed class PoseSession : IDisposable
                 () => WorldHooks.WaterHook.State == HookState.Unavailable ? "Freezing the water is unavailable." : null,
                 () => WorldHooks.SsaoProblem);
             Darken = new DarkenSurroundings(WorldSections, WorldWaterHousing);
-            PostFxHost = new PostFxHost(() => GPose.IsGPosing, hooks, log);
+            PostFxHost = new PostFxHost(() => GPose.IsGPosing, hooks, log, pluginInterface.GetPluginConfigDirectory());
             PostFx = new PostFxController(PostFxHost);
             PostFxPresets = new PostFxPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             EnvironmentPresets = new EnvironmentPresetStore(pluginInterface.GetPluginConfigDirectory(), EnvironmentPresetStore.LoadBuiltIn(message => log.Warning(message)), message => log.Warning(message));
@@ -448,6 +448,14 @@ internal sealed class PoseSession : IDisposable
         if (idx < 0 || Tracker.Find(idx) is not { } actor)
             return null;
         return Gaze.AimPoint(new ActorId(actor.ObjectIndex, actor.Address));
+    }
+
+    /// <summary>Computes a depth cutoff 0.8 m behind the active/selected actor for Depth Backdrops.</summary>
+    public float? SnapBackdropCutoffMeters(float marginMeters = 0.8f)
+    {
+        if (ResolveFocusEyeWorld(null) is not { } actorWorld || Camera.GameCamera.Read() is not { View: var view })
+            return null;
+        return BackdropMath.SnapBehindActor(actorWorld, view, marginMeters);
     }
 
     /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>

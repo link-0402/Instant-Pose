@@ -9,9 +9,17 @@ namespace InstantPose.Game;
 /// Serialized snapshot of all native D3D11 Pre-UI post-processing effects held by the user or saved with a scene/preset.
 /// Pure C#: compiled into both InstantPose and InstantPose.Tests.
 /// </summary>
-internal sealed record PostFxRecord(GodRaySettings? GodRays = null, DofSettings? BokehDof = null)
+internal sealed record PostFxRecord(
+    GodRaySettings? GodRays = null,
+    DofSettings? BokehDof = null,
+    BackdropSettings? Backdrop = null,
+    ColorGradeSettings? ColorGrade = null)
 {
-    public bool HoldsAnything => GodRays is { Enabled: true } || BokehDof is { Enabled: true };
+    public bool HoldsAnything =>
+        GodRays is { Enabled: true } ||
+        BokehDof is { Enabled: true } ||
+        Backdrop is { Enabled: true } ||
+        ColorGrade is { Enabled: true };
 }
 
 internal static class PostFxRecords
@@ -22,10 +30,58 @@ internal static class PostFxRecords
 
     public static string? Problem(PostFxRecord record)
     {
+        if (record.Backdrop is { } bd && BackdropProblem(bd) is { } bdWhy)
+            return $"Depth backdrop: {bdWhy}";
         if (record.GodRays is { } gr && GodRayProblem(gr) is { } why)
             return $"God rays: {why}";
         if (record.BokehDof is { } dof && DofProblem(dof) is { } dofWhy)
             return $"Bokeh DoF: {dofWhy}";
+        if (record.ColorGrade is { } cg && ColorGradeProblem(cg) is { } cgWhy)
+            return $"Color grading: {cgWhy}";
+        return null;
+    }
+
+    private static string? SafeFileName(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        var name = Path.GetFileName(path.Trim());
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
+    private static string? BackdropProblem(BackdropSettings s)
+    {
+        if (!Finite(s.CutoffMeters) || !Finite(s.FeatherMeters) || !Finite(s.Opacity) ||
+            !Finite(s.TopColor) || !Finite(s.BottomColor) || !Finite(s.Horizon) ||
+            !Finite(s.RadialAmount) || !Finite(s.SpillSuppression) || !Finite(s.ImageScale) ||
+            !Finite(s.ImagePan) || !Finite(s.ImageExposure) || !Finite(s.BgExposure) ||
+            !Finite(s.BgSaturation) || !Finite(s.BgTemperature) || !Finite(s.BgTint))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.Mode))
+            return $"unknown backdrop mode '{s.Mode}'.";
+        if (!Enum.IsDefined(s.FitMode))
+            return $"unknown backdrop fit mode '{s.FitMode}'.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
+        return null;
+    }
+
+    private static string? ColorGradeProblem(ColorGradeSettings s)
+    {
+        if (!Finite(s.ExposureEv) || !Finite(s.Temperature) || !Finite(s.Tint) ||
+            !Finite(s.Contrast) || !Finite(s.ContrastPivot) || !Finite(s.Shadows) ||
+            !Finite(s.Midtones) || !Finite(s.Highlights) || !Finite(s.Lift) ||
+            !Finite(s.Gamma) || !Finite(s.Gain) || !Finite(s.ShadowTint) ||
+            !Finite(s.HighlightTint) || !Finite(s.SplitStrength) || !Finite(s.SplitBalance) ||
+            !Finite(s.Vibrance) || !Finite(s.Saturation) || !Finite(s.TonemapStrength) ||
+            !Finite(s.LutStrength) || !Finite(s.ChromaticAberration) || !Finite(s.GrainAmount) ||
+            !Finite(s.GrainSize) || !Finite(s.GrainSeed) || !Finite(s.VignetteAmount) ||
+            !Finite(s.VignetteRoundness) || !Finite(s.VignetteFeather))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.Tonemap))
+            return $"unknown tonemap mode '{s.Tonemap}'.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
         return null;
     }
 
@@ -65,6 +121,35 @@ internal static class PostFxRecords
     public static JsonObject Write(PostFxRecord record)
     {
         var root = new JsonObject { ["Version"] = Version };
+        if (record.Backdrop is { Enabled: true } bd)
+        {
+            var clean = bd.Sanitize();
+            root["Backdrop"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["Mode"] = clean.Mode.ToString(),
+                ["CutoffMeters"] = clean.CutoffMeters,
+                ["FeatherMeters"] = clean.FeatherMeters,
+                ["Opacity"] = clean.Opacity,
+                ["InvertMask"] = clean.InvertMask,
+                ["TopColor"] = new JsonArray(clean.TopColor.X, clean.TopColor.Y, clean.TopColor.Z),
+                ["BottomColor"] = new JsonArray(clean.BottomColor.X, clean.BottomColor.Y, clean.BottomColor.Z),
+                ["Horizon"] = clean.Horizon,
+                ["RadialAmount"] = clean.RadialAmount,
+                ["SpillSuppression"] = clean.SpillSuppression,
+                ["ImageFile"] = SafeFileName(clean.ImageFile),
+                ["FitMode"] = clean.FitMode.ToString(),
+                ["ImageScale"] = clean.ImageScale,
+                ["ImagePan"] = new JsonArray(clean.ImagePan.X, clean.ImagePan.Y),
+                ["FollowCameraRoll"] = clean.FollowCameraRoll,
+                ["ImageExposure"] = clean.ImageExposure,
+                ["BgExposure"] = clean.BgExposure,
+                ["BgSaturation"] = clean.BgSaturation,
+                ["BgTemperature"] = clean.BgTemperature,
+                ["BgTint"] = clean.BgTint,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
         if (record.GodRays is { Enabled: true } g)
         {
             var clean = g.Sanitize();
@@ -128,6 +213,45 @@ internal static class PostFxRecords
                 ["DebugView"] = clean.DebugView.ToString(),
             };
         }
+        if (record.ColorGrade is { Enabled: true } cg)
+        {
+            var clean = cg.Sanitize();
+            root["ColorGrade"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["ExposureEv"] = clean.ExposureEv,
+                ["Temperature"] = clean.Temperature,
+                ["Tint"] = clean.Tint,
+                ["Contrast"] = clean.Contrast,
+                ["ContrastPivot"] = clean.ContrastPivot,
+                ["Shadows"] = clean.Shadows,
+                ["Midtones"] = clean.Midtones,
+                ["Highlights"] = clean.Highlights,
+                ["Lift"] = new JsonArray(clean.Lift.X, clean.Lift.Y, clean.Lift.Z),
+                ["Gamma"] = new JsonArray(clean.Gamma.X, clean.Gamma.Y, clean.Gamma.Z),
+                ["Gain"] = new JsonArray(clean.Gain.X, clean.Gain.Y, clean.Gain.Z),
+                ["ShadowTint"] = new JsonArray(clean.ShadowTint.X, clean.ShadowTint.Y, clean.ShadowTint.Z),
+                ["HighlightTint"] = new JsonArray(clean.HighlightTint.X, clean.HighlightTint.Y, clean.HighlightTint.Z),
+                ["SplitStrength"] = clean.SplitStrength,
+                ["SplitBalance"] = clean.SplitBalance,
+                ["Vibrance"] = clean.Vibrance,
+                ["Saturation"] = clean.Saturation,
+                ["Tonemap"] = clean.Tonemap.ToString(),
+                ["TonemapStrength"] = clean.TonemapStrength,
+                ["LutFile"] = SafeFileName(clean.LutFile),
+                ["LutStrength"] = clean.LutStrength,
+                ["ChromaticAberration"] = clean.ChromaticAberration,
+                ["GrainAmount"] = clean.GrainAmount,
+                ["GrainSize"] = clean.GrainSize,
+                ["GrainColored"] = clean.GrainColored,
+                ["GrainFreeze"] = clean.GrainFreeze,
+                ["GrainSeed"] = clean.GrainSeed,
+                ["VignetteAmount"] = clean.VignetteAmount,
+                ["VignetteRoundness"] = clean.VignetteRoundness,
+                ["VignetteFeather"] = clean.VignetteFeather,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
         return root;
     }
 
@@ -142,6 +266,22 @@ internal static class PostFxRecords
         {
             problem = "unsupported effects version";
             return null;
+        }
+
+        BackdropSettings? backdrop = null;
+        if (root["Backdrop"] is { } bdNode)
+        {
+            if (bdNode is not JsonObject b)
+            {
+                problem = "Backdrop must be an object";
+                return null;
+            }
+            backdrop = ReadBackdrop(b, out var bdProblem);
+            if (backdrop == null)
+            {
+                problem = $"Backdrop: {bdProblem}";
+                return null;
+            }
         }
 
         GodRaySettings? godRays = null;
@@ -176,7 +316,23 @@ internal static class PostFxRecords
             }
         }
 
-        var record = new PostFxRecord(godRays, bokehDof);
+        ColorGradeSettings? colorGrade = null;
+        if (root["ColorGrade"] is { } cgNode)
+        {
+            if (cgNode is not JsonObject c)
+            {
+                problem = "ColorGrade must be an object";
+                return null;
+            }
+            colorGrade = ReadColorGrade(c, out var cgProblem);
+            if (colorGrade == null)
+            {
+                problem = $"ColorGrade: {cgProblem}";
+                return null;
+            }
+        }
+
+        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -216,21 +372,208 @@ internal static class PostFxRecords
         }
     }
 
+    private static BackdropSettings? ReadBackdrop(JsonObject b, out string? problem)
+    {
+        var def = BackdropSettings.Default;
+        bool ReadBool(string key, bool fallback) => ReadJsonBool(b, key, fallback);
+        string? ReadString(string key, string? fallback) => b[key] is JsonValue v && v.TryGetValue<string>(out var sv) ? SafeFileName(sv) : fallback;
+        float? ReadFloat(string key, float fallback) => ReadJsonFloat(b, key, fallback);
+
+        var mode = def.Mode;
+        if (b["Mode"] is JsonValue mv && mv.TryGetValue<string>(out var modeStr) &&
+            (!Enum.TryParse(modeStr, ignoreCase: true, out mode) || !Enum.IsDefined(mode)))
+        {
+            problem = $"unknown mode '{modeStr}'";
+            return null;
+        }
+
+        var fit = def.FitMode;
+        if (b["FitMode"] is JsonValue fv && fv.TryGetValue<string>(out var fitStr) &&
+            (!Enum.TryParse(fitStr, ignoreCase: true, out fit) || !Enum.IsDefined(fit)))
+        {
+            problem = $"unknown fit mode '{fitStr}'";
+            return null;
+        }
+
+        var dbg = def.DebugView;
+        if (b["DebugView"] is JsonValue dvNode && dvNode.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var topCol = def.TopColor;
+        if (b["TopColor"] is { } tcNode && !ReadVec3(tcNode, out topCol))
+        {
+            problem = "invalid TopColor";
+            return null;
+        }
+
+        var botCol = def.BottomColor;
+        if (b["BottomColor"] is { } bcNode && !ReadVec3(bcNode, out botCol))
+        {
+            problem = "invalid BottomColor";
+            return null;
+        }
+
+        var pan = def.ImagePan;
+        if (b["ImagePan"] is { } panNode && !ReadVec2(panNode, out pan))
+        {
+            problem = "invalid ImagePan";
+            return null;
+        }
+
+        if (ReadFloat("CutoffMeters", def.CutoffMeters) is not { } cutoff ||
+            ReadFloat("FeatherMeters", def.FeatherMeters) is not { } feather ||
+            ReadFloat("Opacity", def.Opacity) is not { } opacity ||
+            ReadFloat("Horizon", def.Horizon) is not { } horizon ||
+            ReadFloat("RadialAmount", def.RadialAmount) is not { } radial ||
+            ReadFloat("SpillSuppression", def.SpillSuppression) is not { } spill ||
+            ReadFloat("ImageScale", def.ImageScale) is not { } imgScale ||
+            ReadFloat("ImageExposure", def.ImageExposure) is not { } imgExp ||
+            ReadFloat("BgExposure", def.BgExposure) is not { } bgExp ||
+            ReadFloat("BgSaturation", def.BgSaturation) is not { } bgSat ||
+            ReadFloat("BgTemperature", def.BgTemperature) is not { } bgTemp ||
+            ReadFloat("BgTint", def.BgTint) is not { } bgTint)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        problem = null;
+        return new BackdropSettings
+        {
+            Enabled = ReadBool("Enabled", false),
+            Mode = mode,
+            CutoffMeters = cutoff,
+            FeatherMeters = feather,
+            Opacity = opacity,
+            InvertMask = ReadBool("InvertMask", def.InvertMask),
+            TopColor = topCol,
+            BottomColor = botCol,
+            Horizon = horizon,
+            RadialAmount = radial,
+            SpillSuppression = spill,
+            ImageFile = ReadString("ImageFile", null),
+            FitMode = fit,
+            ImageScale = imgScale,
+            ImagePan = pan,
+            FollowCameraRoll = ReadBool("FollowCameraRoll", def.FollowCameraRoll),
+            ImageExposure = imgExp,
+            BgExposure = bgExp,
+            BgSaturation = bgSat,
+            BgTemperature = bgTemp,
+            BgTint = bgTint,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static ColorGradeSettings? ReadColorGrade(JsonObject c, out string? problem)
+    {
+        var def = ColorGradeSettings.Default;
+        bool ReadBool(string key, bool fallback) => ReadJsonBool(c, key, fallback);
+        string? ReadString(string key, string? fallback) => c[key] is JsonValue v && v.TryGetValue<string>(out var sv) ? SafeFileName(sv) : fallback;
+        float? ReadFloat(string key, float fallback) => ReadJsonFloat(c, key, fallback);
+
+        var tm = def.Tonemap;
+        if (c["Tonemap"] is JsonValue tv && tv.TryGetValue<string>(out var tmStr) &&
+            (!Enum.TryParse(tmStr, ignoreCase: true, out tm) || !Enum.IsDefined(tm)))
+        {
+            problem = $"unknown tonemap '{tmStr}'";
+            return null;
+        }
+
+        var dbg = def.DebugView;
+        if (c["DebugView"] is JsonValue dvNode && dvNode.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var lift = def.Lift;
+        if (c["Lift"] is { } lNode && !ReadVec3(lNode, out lift)) { problem = "invalid Lift"; return null; }
+        var gamma = def.Gamma;
+        if (c["Gamma"] is { } gNode && !ReadVec3(gNode, out gamma)) { problem = "invalid Gamma"; return null; }
+        var gain = def.Gain;
+        if (c["Gain"] is { } gnNode && !ReadVec3(gnNode, out gain)) { problem = "invalid Gain"; return null; }
+        var shTint = def.ShadowTint;
+        if (c["ShadowTint"] is { } stNode && !ReadVec3(stNode, out shTint)) { problem = "invalid ShadowTint"; return null; }
+        var hiTint = def.HighlightTint;
+        if (c["HighlightTint"] is { } htNode && !ReadVec3(htNode, out hiTint)) { problem = "invalid HighlightTint"; return null; }
+
+        if (ReadFloat("ExposureEv", def.ExposureEv) is not { } exp ||
+            ReadFloat("Temperature", def.Temperature) is not { } temp ||
+            ReadFloat("Tint", def.Tint) is not { } tint ||
+            ReadFloat("Contrast", def.Contrast) is not { } contrast ||
+            ReadFloat("ContrastPivot", def.ContrastPivot) is not { } pivot ||
+            ReadFloat("Shadows", def.Shadows) is not { } shadows ||
+            ReadFloat("Midtones", def.Midtones) is not { } mids ||
+            ReadFloat("Highlights", def.Highlights) is not { } highs ||
+            ReadFloat("SplitStrength", def.SplitStrength) is not { } splitStr ||
+            ReadFloat("SplitBalance", def.SplitBalance) is not { } splitBal ||
+            ReadFloat("Vibrance", def.Vibrance) is not { } vib ||
+            ReadFloat("Saturation", def.Saturation) is not { } sat ||
+            ReadFloat("TonemapStrength", def.TonemapStrength) is not { } tmStrVal ||
+            ReadFloat("LutStrength", def.LutStrength) is not { } lutStr ||
+            ReadFloat("ChromaticAberration", def.ChromaticAberration) is not { } ca ||
+            ReadFloat("GrainAmount", def.GrainAmount) is not { } grainAmt ||
+            ReadFloat("GrainSize", def.GrainSize) is not { } grainSize ||
+            ReadFloat("GrainSeed", def.GrainSeed) is not { } grainSeed ||
+            ReadFloat("VignetteAmount", def.VignetteAmount) is not { } vigAmt ||
+            ReadFloat("VignetteRoundness", def.VignetteRoundness) is not { } vigRound ||
+            ReadFloat("VignetteFeather", def.VignetteFeather) is not { } vigFeather)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        problem = null;
+        return new ColorGradeSettings
+        {
+            Enabled = ReadBool("Enabled", false),
+            ExposureEv = exp,
+            Temperature = temp,
+            Tint = tint,
+            Contrast = contrast,
+            ContrastPivot = pivot,
+            Shadows = shadows,
+            Midtones = mids,
+            Highlights = highs,
+            Lift = lift,
+            Gamma = gamma,
+            Gain = gain,
+            ShadowTint = shTint,
+            HighlightTint = hiTint,
+            SplitStrength = splitStr,
+            SplitBalance = splitBal,
+            Vibrance = vib,
+            Saturation = sat,
+            Tonemap = tm,
+            TonemapStrength = tmStrVal,
+            LutFile = ReadString("LutFile", null),
+            LutStrength = lutStr,
+            ChromaticAberration = ca,
+            GrainAmount = grainAmt,
+            GrainSize = grainSize,
+            GrainColored = ReadBool("GrainColored", def.GrainColored),
+            GrainFreeze = ReadBool("GrainFreeze", def.GrainFreeze),
+            GrainSeed = grainSeed,
+            VignetteAmount = vigAmt,
+            VignetteRoundness = vigRound,
+            VignetteFeather = vigFeather,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
     private static GodRaySettings? ReadGodRays(JsonObject g, out string? problem)
     {
         var d = GodRaySettings.Default;
 
-        bool ReadBool(string key, bool fallback) =>
-            g[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
-        int ReadInt(string key, int fallback) =>
-            g[key] is JsonValue v && v.TryGetValue<int>(out var iv) ? iv : fallback;
-        float? ReadFloat(string key, float fallback)
-        {
-            if (g[key] is null) return fallback;
-            if (g[key] is not JsonValue v || !v.TryGetValue<double>(out var dv) || !double.IsFinite(dv))
-                return null;
-            return (float)dv;
-        }
+        bool ReadBool(string key, bool fallback) => ReadJsonBool(g, key, fallback);
+        int ReadInt(string key, int fallback) => g[key] is JsonValue v && v.TryGetValue<int>(out var iv) ? iv : fallback;
+        float? ReadFloat(string key, float fallback) => ReadJsonFloat(g, key, fallback);
 
         var mode = d.SourceMode;
         if (g["SourceMode"] is JsonValue mv && mv.TryGetValue<string>(out var modeStr))
@@ -346,15 +689,9 @@ internal static class PostFxRecords
     private static DofSettings? ReadDof(JsonObject d, out string? problem)
     {
         var def = DofSettings.Default;
-        bool ReadBool(string key, bool fallback) => d[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        bool ReadBool(string key, bool fallback) => ReadJsonBool(d, key, fallback);
         int ReadInt(string key, int fallback) => d[key] is JsonValue v && v.TryGetValue<int>(out var iv) ? iv : fallback;
-        float? ReadFloat(string key, float fallback)
-        {
-            if (d[key] is null) return fallback;
-            if (d[key] is not JsonValue v || !v.TryGetValue<double>(out var dv) || !double.IsFinite(dv))
-                return null;
-            return (float)dv;
-        }
+        float? ReadFloat(string key, float fallback) => ReadJsonFloat(d, key, fallback);
 
         var mode = def.FocusMode;
         if (d["FocusMode"] is JsonValue mv && mv.TryGetValue<string>(out var modeStr) &&
@@ -448,14 +785,32 @@ internal static class PostFxRecords
         }.Sanitize();
     }
 
+    private static bool ReadJsonBool(JsonObject obj, string key, bool fallback) =>
+        obj[key] is JsonValue v && v.TryGetValue<bool>(out var bv) ? bv : fallback;
+
+    private static float? ReadJsonFloat(JsonObject obj, string key, float fallback)
+    {
+        if (obj[key] is null)
+            return fallback;
+        if (obj[key] is not JsonValue v)
+            return null;
+        if (v.TryGetValue<float>(out var fv))
+            return float.IsFinite(fv) ? fv : null;
+        if (v.TryGetValue<double>(out var dv))
+            return double.IsFinite(dv) ? (float)dv : null;
+        if (v.TryGetValue<int>(out var iv))
+            return iv;
+        return null;
+    }
+
     private static bool ReadVec2(JsonNode node, out Vector2 v)
     {
         v = default;
         if (node is not JsonArray arr || arr.Count != 2 ||
-            arr[0] is not JsonValue x || !x.TryGetValue<double>(out var dx) || !double.IsFinite(dx) ||
-            arr[1] is not JsonValue y || !y.TryGetValue<double>(out var dy) || !double.IsFinite(dy))
+            !TryReadNodeFloat(arr[0], out var x) ||
+            !TryReadNodeFloat(arr[1], out var y))
             return false;
-        v = new Vector2((float)dx, (float)dy);
+        v = new Vector2(x, y);
         return true;
     }
 
@@ -463,12 +818,35 @@ internal static class PostFxRecords
     {
         v = default;
         if (node is not JsonArray arr || arr.Count != 3 ||
-            arr[0] is not JsonValue x || !x.TryGetValue<double>(out var dx) || !double.IsFinite(dx) ||
-            arr[1] is not JsonValue y || !y.TryGetValue<double>(out var dy) || !double.IsFinite(dy) ||
-            arr[2] is not JsonValue z || !z.TryGetValue<double>(out var dz) || !double.IsFinite(dz))
+            !TryReadNodeFloat(arr[0], out var x) ||
+            !TryReadNodeFloat(arr[1], out var y) ||
+            !TryReadNodeFloat(arr[2], out var z))
             return false;
-        v = new Vector3((float)dx, (float)dy, (float)dz);
+        v = new Vector3(x, y, z);
         return true;
+    }
+
+    private static bool TryReadNodeFloat(JsonNode? node, out float result)
+    {
+        result = 0f;
+        if (node is not JsonValue v)
+            return false;
+        if (v.TryGetValue<float>(out var fv) && float.IsFinite(fv))
+        {
+            result = fv;
+            return true;
+        }
+        if (v.TryGetValue<double>(out var dv) && double.IsFinite(dv))
+        {
+            result = (float)dv;
+            return true;
+        }
+        if (v.TryGetValue<int>(out var iv))
+        {
+            result = iv;
+            return true;
+        }
+        return false;
     }
 
     private static bool Finite(float f) => float.IsFinite(f);
