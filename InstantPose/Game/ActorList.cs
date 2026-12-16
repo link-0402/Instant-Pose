@@ -42,6 +42,11 @@ internal static class ActorRules
     public const string StandInDelete = "It stands in for a GPose Together member, so it can't be deleted while it does.";
     public const string StandInRename = "It stands in for a GPose Together member and is named after them.";
 
+    /// <summary>The refusals on another GPose Together member's spawn made here (G4b): only its maker deletes, renames or dresses it.</summary>
+    public const string RemoteSpawnDelete = "It is another GPose Together member's spawn: only they can delete it.";
+    public const string RemoteSpawnRename = "It is another GPose Together member's spawn: only they can rename it.";
+    public const string RemoteSpawnLook = "It is another GPose Together member's spawn: only they can change its look.";
+
     /// <summary>
     /// The kind of the actor at <paramref name="objectIndex"/>; <paramref name="yourCopy"/> is your copy's index (<see cref="YourCopy.Index"/>),
     /// <paramref name="standIn"/> whether it stands in for a GPose Together member (a spawn of ours or not).
@@ -111,6 +116,9 @@ internal static class ActorRules
 
     /// <summary>A stand-in's tooltip line, <paramref name="member"/> the member's name as the lists show it (<see cref="ShownNames.Game"/>).</summary>
     public static string StandInTip(string member) => $"Stands in for {member} (GPose Together).";
+
+    /// <summary>Another member's spawn's tooltip line, <paramref name="member"/> its maker's name as the lists show it.</summary>
+    public static string RemoteSpawnTip(string member) => $"{member}'s spawn (GPose Together).";
 }
 
 /// <summary>A tracked actor as an identity: its object index and address. The address is a key only, never followed.</summary>

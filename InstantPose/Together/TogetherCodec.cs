@@ -95,8 +95,11 @@ internal static class TogetherCodec
     /// <summary>The kinds only the scene controller may send; a receiver drops them from anyone else.</summary>
     public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "studio", "stage", "void", "snap"];
 
-    /// <summary>The scene kinds G1b brings (<c>light</c>, <c>prop</c>, <c>camera</c>, the controller's): a session without a scene sync ignores them.</summary>
-    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "env", "studio", "stage", "void", "snap", "snapreq"];
+    /// <summary>
+    /// The scene kinds G1b brings (<c>light</c>, <c>prop</c>, <c>camera</c>, the controller's) and G4b's <c>actor</c>: a session without a scene
+    /// sync ignores them.
+    /// </summary>
+    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "actor", "env", "studio", "stage", "void", "snap", "snapreq"];
 
     /// <summary>The most chunks a snapshot is read in.</summary>
     public const int MaxSnapChunks = 10_000;
@@ -292,7 +295,7 @@ internal static class TogetherCodec
                 "lock" => Text(root, "obj") is { Length: > 0 } obj && root.TryGetProperty("on", out var on) && on.ValueKind is JsonValueKind.True or JsonValueKind.False
                     ? new LockPayload(obj, on.GetBoolean())
                     : null,
-                "light" or "prop" or "camera" => Scene(root, SceneKinds.Of(kind)!.Value),
+                "light" or "prop" or "camera" or "actor" => Scene(root, SceneKinds.Of(kind)!.Value),
                 "env" or "studio" or "stage" or "void" => Node(root, "s") is { } state && ValidState(kind, state) ? new StatePayload(kind, state) : null,
                 "snap" => Text(root, "id") is { } snapId && Guid.TryParse(snapId, out var snapGuid) && Number(root, "n") is { } count and > 0 and <= MaxSnapChunks &&
                           Number(root, "i") is { } index && index >= 0 && index < count && Text(root, "d") is { } data
@@ -309,13 +312,14 @@ internal static class TogetherCodec
     }
 
     /// <summary>
-    /// Whether the record is one the kind's scene codec reads (<see cref="LightRecords"/>, <see cref="PropRecords"/>, <see cref="CameraRecords"/>), with
-    /// no anchor (positions the world's) and, for a camera, no orbit or tracked actor by name.
+    /// Whether the record is one the kind's scene codec reads (<see cref="LightRecords"/>, <see cref="PropRecords"/>, <see cref="CameraRecords"/>,
+    /// <see cref="ActorRecords"/>), with no anchor (positions the world's) and, for a camera, no orbit or tracked actor by name.
     /// </summary>
     public static bool Valid(SceneKind kind, JsonObject record) => kind switch
     {
         SceneKind.Light => LightRecords.Read(record, out _) is { } light && SceneRecords.LightProblem(light) == null,
         SceneKind.Prop => PropRecords.Read(record, out _) != null,
+        SceneKind.Actor => ActorRecords.Read(record, out _) != null,
         _ => CameraRecords.Read(record, out _) is { Anchor: CameraAnchor.None, Orbit: null, Track: null },
     };
 

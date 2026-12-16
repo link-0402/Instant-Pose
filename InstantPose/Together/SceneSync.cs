@@ -3,12 +3,16 @@ using System.Text.Json.Nodes;
 
 namespace InstantPose.Together;
 
-/// <summary>The scene objects GPose Together syncs one by one (gpose-together-map section 3.10): Instant Pose's lights, props and camera list entries.</summary>
+/// <summary>
+/// The scene objects GPose Together syncs one by one (gpose-together-map section 3.10): Instant Pose's lights, props and camera list entries, and
+/// each member's own spawned actors (G4b, <see cref="RemoteActors"/>).
+/// </summary>
 internal enum SceneKind
 {
     Light,
     Prop,
     Camera,
+    Actor,
 }
 
 /// <summary>The synced kinds' payload names, and the controller's whole-state kinds.</summary>
@@ -21,6 +25,7 @@ internal static class SceneKinds
     {
         SceneKind.Light => "light",
         SceneKind.Prop => "prop",
+        SceneKind.Actor => "actor",
         _ => "camera",
     };
 
@@ -29,6 +34,7 @@ internal static class SceneKinds
         "light" => SceneKind.Light,
         "prop" => SceneKind.Prop,
         "camera" => SceneKind.Camera,
+        "actor" => SceneKind.Actor,
         _ => null,
     };
 }
@@ -56,6 +62,18 @@ internal interface ISceneGame
     /// id after (a new one when it had to be made again). Deferred while the game can't take it yet.
     /// </summary>
     ApplyResult Apply(SceneKind kind, int? local, JsonObject record, out int made);
+
+    /// <summary>
+    /// <see cref="Apply(SceneKind, int?, JsonObject, out int)"/> with the object's sync id and owner, which an actor made here is bound to (its
+    /// pose and model payloads carry the id); the other kinds don't need them.
+    /// </summary>
+    ApplyResult Apply(SceneKind kind, Guid id, int owner, int? local, JsonObject record, out int made) => Apply(kind, local, record, out made);
+
+    /// <summary>
+    /// The sync id an object of yours already goes by (an actor: its <see cref="SyncIds.IdOf"/>, which its pose and model payloads carry); null
+    /// for the kinds that take a new one.
+    /// </summary>
+    Guid? Id(SceneKind kind, int local) => null;
 
     /// <summary>Deletes the object; deferred while it can't go yet (the camera you look through), failed when the list refuses.</summary>
     ApplyResult Delete(SceneKind kind, int local);
@@ -106,7 +124,12 @@ internal readonly record struct Outgoing(TogetherPayload Payload, int? To = null
 /// <see cref="RemoteApply.Attempts"/> refusals (an object to make again keeps being tried, said once). The table outlives a lost connection or a
 /// leave: joining the same lobby again keeps every object's sync id and seq, the snapshot settles them by seq (deletes included), and only
 /// objects the lobby doesn't have go out; another lobby starts a fresh table. The controller's role taken with Follow off makes your own states
-/// the lobby's. Framework thread only. No game access: the offline tests compile this file.
+/// the lobby's. An actor (G4b) is one of your own spawns, its sync id the one its pose and model payloads carry (<see cref="ISceneGame.Id"/>):
+/// it takes no soft lock (its gestures hold that id's lock), another player's value or delete of it is never taken, and its spawn going, GPose's
+/// end too, is its delete; an id it goes by anew (its slot reused, the ids renewed by a rejoin) deletes the old entry and sends it as a new one.
+/// Another member's actor made here is bound to the game's handle for it, which the game keeps through GPose's end and makes again itself
+/// (<see cref="RemoteActors"/>), so it never reads as gone; leaving the lobby forgets them. Framework thread only. No game access: the offline
+/// tests compile this file.
 /// </summary>
 internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>? clockMilliseconds = null, Action<string>? log = null)
 {
@@ -195,6 +218,12 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
 
         /// <summary>Your delete of it was refused for now (rate-limited): sent again.</summary>
         public bool RedoDelete;
+
+        /// <summary>An actor of yours (your own spawn): another player's value or delete of it is never taken.</summary>
+        public bool Own;
+
+        /// <summary>Another member's actor: the character of its maker (<see cref="ActorRecords.MakerOf"/>), who alone changes it, whatever their member id.</summary>
+        public Guid? Maker;
     }
 
     private sealed class State
@@ -309,12 +338,15 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
 
     /// <summary>
     /// The lobby left (or the connection lost): the table stays for a join of the same lobby, your locks given back and a change the relay never
-    /// answered sent again then; whatever was applied stays in the game; what the game held for the lobby alone goes.
+    /// answered sent again then; whatever was applied stays in the game; what the game held for the lobby alone goes, other members' actors
+    /// with it (their game side deletes them once you are out of the lobby).
     /// </summary>
     public void Leave()
     {
         if (you != 0)
             lastYou = you;
+        foreach (var remote in entries.Values.Where(entry => entry is { Kind: SceneKind.Actor, Own: false }).ToArray())
+            entries.Remove(remote.Id);
         foreach (var entry in entries.Values)
         {
             entry.Locked = false;
@@ -389,6 +421,16 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         foreach (var (kind, local) in game.Objects.ToArray())
         {
             bound.TryGetValue((kind, local), out var entry);
+            var actorId = kind == SceneKind.Actor ? game.Id(kind, local) : null;
+            // An actor of yours that goes by another id now (its slot reused, the ids renewed by a rejoin): the old one deleted, this one new.
+            if (entry is { Own: true } && actorId != entry.Id)
+            {
+                Retire(entry, due);
+                entry = null;
+            }
+            // Another member's actor the table doesn't hold (any more): never yours to send.
+            if (entry == null && kind == SceneKind.Actor && actorId == null)
+                continue;
             if (entry != null)
             {
                 seen.Add(entry.Id);
@@ -401,7 +443,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             var key = Compare(record);
             if (entry == null)
             {
-                entry = new Entry(Guid.NewGuid(), kind, you) { Local = local };
+                entry = new Entry(actorId ?? Guid.NewGuid(), kind, you) { Local = local, Own = kind == SceneKind.Actor };
                 entries[entry.Id] = entry;
                 seen.Add(entry.Id);
                 Changed(entry, record, key, now, due);
@@ -412,12 +454,14 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         // Gone from its list while the game is ready: deleted here (GPose's end is no delete: the game isn't ready then).
         foreach (var entry in entries.Values.Where(entry => entry.Local != null && !seen.Contains(entry.Id)).ToArray())
         {
-            entry.Local = null;
-            entry.Gone = true;
-            entry.Remake = false;
-            // The delete frees the lock on every side.
-            entry.Locked = false;
-            Deleted(entry, due);
+            // Another member's actor the game no longer holds is no delete of yours: made again from its record.
+            if (entry is { Kind: SceneKind.Actor, Own: false })
+            {
+                entry.Local = null;
+                entry.Remake = entry.Record != null;
+                continue;
+            }
+            Retire(entry, due);
         }
         foreach (var entry in entries.Values.Where(entry => entry is { RedoDelete: true, Gone: true, Local: null }).ToArray())
             Deleted(entry, due);
@@ -515,13 +559,28 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         }
     }
 
-    /// <summary>Another player's value or delete of an object, stamped by the relay with its sender and seq.</summary>
-    public void Receive(ScenePayload payload, int from, long seq, ICollection<int> members)
+    /// <summary>
+    /// Another player's value or delete of an object, stamped by the relay with its sender and seq; <paramref name="fromCharacter"/> is the
+    /// character the sender's hello names (null when it is in conflict).
+    /// </summary>
+    public void Receive(ScenePayload payload, int from, long seq, ICollection<int> members, Guid? fromCharacter = null)
     {
+        // An actor changes only on its maker's side (G4b ownership v1): the member whose hello names its maker's character, whatever their member
+        // id (a maker back after a lost connection owns it again, over the controller it passed to); without a maker, its owner.
+        if (payload.Object == SceneKind.Actor)
+        {
+            entries.TryGetValue(payload.Id, out var known);
+            var maker = known != null ? known.Maker : ActorRecords.MakerOf(payload.Record)?.Character;
+            if (maker != null ? fromCharacter != maker : from != (known?.Owner ?? payload.Owner))
+                return;
+            if (known is { Own: false } && known.Owner != from && members.Contains(from))
+                known.Owner = from;
+        }
         if (!entries.TryGetValue(payload.Id, out var entry))
             // Nothing here yet: a tombstone the value lands on. An owner who has left hands it to the controller, as Adopt does.
             entries[payload.Id] = entry = new Entry(payload.Id, payload.Object, members.Contains(payload.Owner) ? payload.Owner : controller) { Gone = true };
-        else if (entry.Kind != payload.Object)
+        // An actor of yours changes only here.
+        else if (entry.Kind != payload.Object || entry.Own)
             return;
         Offer(entry, payload.Delete ? null : payload.Record, seq);
     }
@@ -678,7 +737,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
 
     /// <summary>
     /// GPose ended since the last call: the game's objects went with it, so each one's list id is forgotten and it waits to be made again, its lock
-    /// given back; the states wait to be applied again.
+    /// given back; the states wait to be applied again. An actor of yours went for good (your spawns aren't made again): its delete goes out.
+    /// Another member's stays bound: its game side makes it again once GPose is back.
     /// </summary>
     private void Watch()
     {
@@ -689,8 +749,13 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             {
                 if (entry.Locked)
                     Release(entry, waiting);
-                if (entry.Local == null)
+                if (entry.Local == null || entry.Kind == SceneKind.Actor && !entry.Own)
                     continue;
+                if (entry.Own)
+                {
+                    Retire(entry, waiting);
+                    continue;
+                }
                 entry.Local = null;
                 entry.Remake = entry.Record != null;
             }
@@ -701,14 +766,16 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         wasInGPose = inGPose;
     }
 
-    /// <summary>A change of yours goes out whole, its lock taken first; its seq comes with the relay's ack.</summary>
+    /// <summary>
+    /// A change of yours goes out whole, its lock taken first (not an actor's: its id's lock is its gestures'); its seq comes with the relay's ack.
+    /// </summary>
     private static void Changed(Entry entry, JsonObject record, string key, long now, List<Outgoing> due)
     {
         entry.Record = record;
         entry.Key = key;
         entry.ChangedAt = now;
         entry.Gone = false;
-        if (!entry.Locked)
+        if (!entry.Locked && entry.Kind != SceneKind.Actor)
         {
             entry.Locked = true;
             due.Add(new Outgoing(new LockPayload(entry.Id.ToString("D"), true)));
@@ -739,6 +806,16 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             state.HeldSeq = Math.Max(state.HeldSeq, seq);
         else if (seq < 0)
             state.Sent = null;
+    }
+
+    /// <summary>The object went here: its delete goes out, which frees its lock on every side.</summary>
+    private static void Retire(Entry entry, List<Outgoing> due)
+    {
+        entry.Local = null;
+        entry.Gone = true;
+        entry.Remake = false;
+        entry.Locked = false;
+        Deleted(entry, due);
     }
 
     /// <summary>Your delete of the object goes out; its seq comes with the relay's ack.</summary>
@@ -778,6 +855,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>Another player's value (null: a delete) waits for the object, unless it is no newer than what is held or already waits.</summary>
     private static void Offer(Entry entry, JsonObject? record, long seq)
     {
+        if (entry.Kind == SceneKind.Actor)
+            entry.Maker ??= ActorRecords.MakerOf(record)?.Character;
         if (seq <= entry.HeldSeq || (entry.HasPending && seq <= entry.PendingSeq))
             return;
         entry.HasPending = true;
@@ -850,7 +929,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         var remake = !entry.HasPending;
         var record = remake ? entry.Record! : entry.Pending!;
         var made = 0;
-        var result = Run(() => game.Apply(entry.Kind, entry.Gone ? null : entry.Local, record, out made));
+        var result = Run(() => game.Apply(entry.Kind, entry.Id, entry.Owner, entry.Gone ? null : entry.Local, record, out made));
         if (result == ApplyResult.Deferred)
             return;
         if (result == ApplyResult.Applied)
@@ -929,6 +1008,12 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 entries[id] = entry = new Entry(id, kind, members.Contains(owner) ? owner : controller) { Gone = true, HeldSeq = deleted ? seq : 0 };
             else if (entry.Kind != kind)
                 continue;
+            else if (entry.Own)
+            {
+                // An actor of yours: the lobby's value of it is never taken (an id renewed since deletes it on the next read).
+                mentioned.Add(id);
+                continue;
+            }
             else if (members.Contains(owner))
                 entry.Owner = owner;
             mentioned.Add(id);

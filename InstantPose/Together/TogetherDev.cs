@@ -4,6 +4,7 @@ using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
 using InstantPose.Game;
 using InstantPose.Posing;
+using InstantPose.Windows;
 
 namespace InstantPose.Together;
 
@@ -12,9 +13,11 @@ namespace InstantPose.Together;
 /// 3.11): the stand-ins' manual map, and the ghost member for testing them on one client. A ghost lobby runs on a <see cref="LoopbackRelay"/> of
 /// its own: while one is open the session connects there (<see cref="Connect"/>), and any real create or join ends it first
 /// (<see cref="EndGhost"/>), so a real lobby never lands on it. The ghost claims a player character from the world, picked by its object index
-/// (1 to 199) or its name; you join as <paramref name="identity"/> says (null before login). Framework thread only.
+/// (1 to 199) or its name; you join as <paramref name="identity"/> says (null before login). The ghost also makes spawns of its own (G4b), each
+/// with a look read from a <c>.chara</c> file or from a GPose actor here (<paramref name="charas"/>), and poses or deletes them. Framework thread only.
 /// </summary>
-internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IObjectTable objects, Func<TogetherIdentity?> identity) : IDisposable
+internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IObjectTable objects, Func<TogetherIdentity?> identity, CharaFileActions charas)
+    : IDisposable
 {
     private LoopbackRelay? relay;
 
@@ -25,6 +28,9 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
     public StandInGame Game => standInGame;
 
     public TogetherGhost? Ghost { get; private set; }
+
+    /// <summary>Other members' spawns made here (G4b).</summary>
+    public RemoteActors? Actors { get; set; }
 
     /// <summary>Whether the session's lobby is a ghost lobby, on the loopback relay.</summary>
     public bool GhostLobby => relay != null;
@@ -50,11 +56,16 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
         return $"Ghost lobby {Session.Code} made: a ghost member claims {claimed.Name} ({claimed.World}) from object {claimed.Index}. Enter GPose for its stand-in.";
     }
 
-    /// <summary>The ghost sends a pose: <paramref name="text"/> is a pose file's JSON, or its full path. The reply line.</summary>
-    public string GhostPose(string text)
+    /// <summary>
+    /// The ghost sends a pose, for its character or its spawn <paramref name="actor"/>: <paramref name="text"/> is a pose file's JSON, or its
+    /// full path. The reply line.
+    /// </summary>
+    public string GhostPose(string text, Guid? actor = null)
     {
         if (Ghost == null)
             return "No ghost: start one with /ipose together ghost start <index or name>.";
+        if (NotGhostActor(actor) is { } refused)
+            return refused;
         PoseFile pose;
         try
         {
@@ -66,17 +77,56 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
         {
             return $"The pose couldn't be read: {error.Message}";
         }
-        var bones = Ghost.Pose(pose);
-        return bones > 0 ? $"The ghost sent a pose of {bones} bones as {Ghost.Hello.Name}." : "The pose holds no bones: nothing sent.";
+        var bones = Ghost.Pose(pose, actor);
+        return bones > 0 ? $"The ghost sent a pose of {bones} bones {(actor is { } spawn ? $"for its spawn {spawn:D}" : $"as {Ghost.Hello.Name}")}." : "The pose holds no bones: nothing sent.";
     }
 
-    /// <summary>The ghost sends a model transform: world position and yaw in degrees. The reply line.</summary>
-    public string GhostModel(Vector3 position, float yawDegrees)
+    /// <summary>The ghost sends a model transform, for its character or its spawn <paramref name="actor"/>: world position and yaw in degrees. The reply line.</summary>
+    public string GhostModel(Vector3 position, float yawDegrees, Guid? actor = null)
     {
         if (Ghost == null)
             return "No ghost: start one with /ipose together ghost start <index or name>.";
-        Ghost.Model(position, yawDegrees);
+        if (NotGhostActor(actor) is { } refused)
+            return refused;
+        Ghost.Model(position, yawDegrees, actor);
         return $"The ghost sent a model transform: {position.X:0.###}, {position.Y:0.###}, {position.Z:0.###}, yaw {yawDegrees:0.#}°.";
+    }
+
+    // Only the ghost's own spawns: an id it didn't make is refused rather than sent.
+    private string? NotGhostActor(Guid? actor) =>
+        actor is { } id && !Ghost!.Actors.Contains(id) ? $"The ghost made no spawn {id:D}: nothing sent." : null;
+
+    /// <summary>
+    /// The ghost makes a spawn (or changes its spawn <paramref name="actor"/>) named <paramref name="name"/>, a player's name when
+    /// <paramref name="player"/>, its look the <c>.chara</c> file at <paramref name="path"/> or the drawn look of the GPose actor at
+    /// <paramref name="objectIndex"/>. The spawn's id, or null with why not.
+    /// </summary>
+    public (Guid? Id, string Message) GhostActor(string name, string? path, int? objectIndex, bool player, Guid? actor = null)
+    {
+        if (Ghost == null)
+            return (null, "No ghost: start one with /ipose together ghost start <index or name>.");
+        if (Ghost.Member == 0)
+            return (null, "The ghost hasn't been welcomed into the lobby yet: try again in a moment.");
+        string? problem;
+        var look = path != null ? CharaFileActions.Load(path.Trim().Trim('"'), out problem)
+            : objectIndex is { } index ? charas.Build(index, out problem, standIns: true)
+            : throw new ArgumentException("Give a .chara path or an object index for the look.");
+        if (look == null)
+            return (null, problem ?? "The look couldn't be read.");
+        if (ActorRecords.Write(name, player, look) is not { } record || ActorRecords.Read(record, out problem) == null)
+            return (null, $"The spawn's record couldn't be made: {problem ?? "its look can't be written"}.");
+        if (actor is { } known && !Ghost.Actors.Contains(known))
+            return (null, $"The ghost made no spawn {known:D}.");
+        var id = Ghost.Actor(record, actor);
+        return (id, $"The ghost {(actor == null ? "made" : "changed")} its spawn {id:D} ({name}).");
+    }
+
+    /// <summary>The ghost deletes its spawn. The reply line.</summary>
+    public string GhostActorDelete(Guid actor)
+    {
+        if (Ghost == null)
+            return "No ghost: start one with /ipose together ghost start <index or name>.";
+        return Ghost.ActorDelete(actor) ? $"The ghost deleted its spawn {actor:D}." : $"The ghost made no spawn {actor:D}.";
     }
 
     /// <summary>The ghost leaves the lobby (you stay in it, alone). The reply line.</summary>
@@ -118,6 +168,8 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
         var line = statuses.Count > 0 ? $" Stand-ins: {string.Join(", ", statuses.Select(status => $"{status.Member} {status.Name}: {status.Text}"))}." : "";
         if (standInGame.HiddenCount > 0)
             line += $" {standInGame.HiddenCount} hidden.";
+        if (Actors is { Count: > 0 } actors)
+            line += $" Members' spawns: {string.Join(", ", actors.Statuses.Select(actor => $"{actor.Creator} {actor.Name}: {actor.Stage}{(actor.ObjectIndex is { } index ? $" at {index}" : "")}"))}.";
         if (Ghost != null)
             line += $" Ghost: {Ghost.Hello.Name} ({Ghost.Hello.World}){(Ghost.Joined ? "" : ", gone")}.";
         return line;

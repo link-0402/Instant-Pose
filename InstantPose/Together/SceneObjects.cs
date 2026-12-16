@@ -5,6 +5,30 @@ using InstantPose.Game;
 namespace InstantPose.Together;
 
 /// <summary>
+/// The synced actors (G4b) as the scene sync sees them (<see cref="RemoteActors"/>): your own spawns by object index, each under its actor sync
+/// id, and other members' spawns made here by a handle of their own that outlives the spawn (a Replace or GPose's end takes it, the handle stays
+/// and the spawn is made again), each read as the record it was made from.
+/// </summary>
+internal interface ISceneActors
+{
+    /// <summary>Your spawns that sync, by object index, and other members' spawns made here, by handle.</summary>
+    IEnumerable<int> Locals { get; }
+
+    /// <summary>The sync id of your spawn at the index (its pose and model payloads'), or null for a handle.</summary>
+    Guid? Id(int local);
+
+    JsonObject? Read(int local);
+
+    /// <summary>Another member's spawn of id <paramref name="id"/>, made by <paramref name="owner"/>, held (made in the next ticks) or changed; its handle.</summary>
+    ApplyResult Apply(Guid id, int owner, int? local, JsonObject record, out int made);
+
+    ApplyResult Delete(int local);
+
+    /// <summary>Whether the id is another member's spawn held here, made or waiting to be made again.</summary>
+    bool Held(Guid id);
+}
+
+/// <summary>
 /// GPose Together's scene objects on Instant Pose's own lists (<see cref="ISceneGame"/>), through the calls a scene load makes
 /// (<c>SceneLoading</c>): a light as <see cref="LightRecords"/> writes it (its label, values, on or off, texture), made with
 /// <see cref="LightList.Load"/> and changed with its setters; a prop as <see cref="PropRecords"/> writes it, made with <see cref="PropSpawns.Add"/>
@@ -13,12 +37,15 @@ namespace InstantPose.Together;
 /// changes and its delete wait until you switch away: its values are the view). A delete the list refuses is said (failed). A label, model or camera kind changed makes the object again. A light's or prop's bone
 /// link carries its actor's sync id (<paramref name="linkId"/>); one whose actor this client can't find (<paramref name="linkActor"/>) isn't
 /// followed here, but stays in the record read back, so a change made here doesn't take it off for everyone. Studio set and stage lights and the
-/// default camera aren't synced. No game access: the offline tests compile this file. Framework thread only.
+/// default camera aren't synced. Actors go to <paramref name="actors"/> (none synced without it). No game access: the offline tests compile this
+/// file. Framework thread only.
 /// </summary>
 internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraList cameras, BoneLinkList links, Func<bool> inGPose, Func<bool> busy,
-    Func<ActorId, Guid?> linkId, Func<Guid, ActorId?> linkActor) : ISceneGame
+    Func<ActorId, Guid?> linkId, Func<Guid, ActorId?> linkActor, ISceneActors? actors = null) : ISceneGame
 {
     private readonly Dictionary<BoneLinkTarget, BoneLinkRecord> carried = [];
+    // Each followed link as last read, kept while its actor has no sync id for a moment (another member's spawn made again).
+    private readonly Dictionary<BoneLinkTarget, BoneLinkRecord> followed = [];
 
     public bool InGPose => inGPose();
 
@@ -29,12 +56,17 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
     public IEnumerable<(SceneKind Kind, int Local)> Objects =>
         lights.Views.Where(view => !view.Unsaved).Select(view => (SceneKind.Light, view.Id))
             .Concat(props.Views.Select(view => (SceneKind.Prop, view.Id)))
-            .Concat(cameras.Cameras.Where(camera => camera.Kind is CameraKind.Game or CameraKind.Free).Select(camera => (SceneKind.Camera, camera.Id)));
+            .Concat(cameras.Cameras.Where(camera => camera.Kind is CameraKind.Game or CameraKind.Free).Select(camera => (SceneKind.Camera, camera.Id)))
+            .Concat(actors?.Locals.Select(local => (SceneKind.Actor, local)) ?? []);
+
+    public Guid? Id(SceneKind kind, int local) => kind == SceneKind.Actor ? actors?.Id(local) : null;
 
     public JsonObject? Read(SceneKind kind, int local)
     {
         switch (kind)
         {
+            case SceneKind.Actor:
+                return actors?.Read(local);
             case SceneKind.Light:
                 if (lights.Find(local) is not { } light || lights.Read(local) is not { } read)
                     return null;
@@ -56,6 +88,16 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
         }
     }
 
+    public ApplyResult Apply(SceneKind kind, Guid id, int owner, int? local, JsonObject record, out int made)
+    {
+        if (kind != SceneKind.Actor)
+            return Apply(kind, local, record, out made);
+        made = local ?? 0;
+        if (!inGPose())
+            return ApplyResult.Deferred;
+        return actors?.Apply(id, owner, local, record, out made) ?? ApplyResult.Failed;
+    }
+
     public ApplyResult Apply(SceneKind kind, int? local, JsonObject record, out int made)
     {
         made = local ?? 0;
@@ -65,6 +107,8 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
         {
             SceneKind.Light => ApplyLight(local, record, ref made),
             SceneKind.Prop => ApplyProp(local, record, ref made),
+            // An actor is made under its sync id only.
+            SceneKind.Actor => ApplyResult.Failed,
             _ => ApplyCamera(local, record, ref made),
         };
     }
@@ -75,13 +119,17 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             return ApplyResult.Deferred;
         switch (kind)
         {
+            case SceneKind.Actor:
+                return actors?.Delete(local) ?? ApplyResult.Applied;
             case SceneKind.Light:
                 links.Detach(BoneLinkTarget.Light(local));
                 carried.Remove(BoneLinkTarget.Light(local));
+                followed.Remove(BoneLinkTarget.Light(local));
                 return lights.Find(local) == null || lights.Delete(local) == null ? ApplyResult.Applied : ApplyResult.Failed;
             case SceneKind.Prop:
                 links.Detach(BoneLinkTarget.Prop(local));
                 carried.Remove(BoneLinkTarget.Prop(local));
+                followed.Remove(BoneLinkTarget.Prop(local));
                 return props.Find(local) == null || props.Delete(local) == null ? ApplyResult.Applied : ApplyResult.Failed;
             default:
                 // The camera you look through goes once you switch away, as its changes wait.
@@ -176,21 +224,40 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
         return ApplyResult.Applied;
     }
 
-    /// <summary>The light's or prop's bone link for its record: followed here, by its actor's sync id; else one carried from another player's record.</summary>
+    /// <summary>
+    /// The light's or prop's bone link for its record (read every scene tick): followed here, by its actor's sync id; else one carried, put on
+    /// once its actor is here (another member's spawn ready); a link followed on another member's spawn that isn't here for now (made again
+    /// after a Replace, which drops the link here) is carried as it was last read, so a read meanwhile doesn't take it off for everyone.
+    /// </summary>
     private BoneLinkRecord? Link(BoneLinkTarget target)
     {
-        if (links.Find(target) is { } view && linkId(view.Link.Actor) is { } actor)
+        var view = links.Find(target);
+        if (view != null && linkId(view.Link.Actor) is { } actor)
         {
             carried.Remove(target);
-            return new BoneLinkRecord(actor, view.Link.Bone, view.Link.Offset, view.Link.Turn);
+            return followed[target] = new BoneLinkRecord(actor, view.Link.Bone, view.Link.Offset, view.Link.Turn);
         }
-        return carried.GetValueOrDefault(target);
+        if (carried.TryGetValue(target, out var waiting))
+        {
+            // Not over a link put on here since (to an actor without a sync id): that one stays.
+            if (view == null && linkActor(waiting.Actor) is { } found && links.Restore(target, found, waiting.Bone, waiting.Offset, waiting.Turn) == null)
+            {
+                carried.Remove(target);
+                followed[target] = waiting;
+            }
+            return waiting;
+        }
+        if (followed.TryGetValue(target, out var last) && actors?.Held(last.Actor) == true && linkActor(last.Actor) == null)
+            return carried[target] = last;
+        followed.Remove(target);
+        return null;
     }
 
     /// <summary>The record's link put on the light or prop (it follows the bone from the links' next step), or taken off; one whose actor isn't here is only carried.</summary>
     private void Link(BoneLinkTarget target, BoneLinkRecord? link)
     {
         carried.Remove(target);
+        followed.Remove(target);
         if (link == null)
         {
             links.Detach(target);

@@ -178,7 +178,12 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
     }
 
     /// <summary>Leaves the lobby, if in one.</summary>
-    public void Leave() => Close(null);
+    public void Leave()
+    {
+        Close(null);
+        // Left for good: your spawns get new ids on the next join (a lost connection keeps them for a join of the same lobby).
+        ids.ForgetSpawns();
+    }
 
     /// <summary>
     /// Whether you asked for the controller role and no answer came yet: a decline, or any move of the role (the relay drops every open request
@@ -301,7 +306,7 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         Code = LobbyCode.Display(code);
         LobbyId = keys.LobbyId;
         crypto = new PayloadCrypto(keys.PayloadKey);
-        ids.Start(identity.Name, identity.World);
+        ids.Start(identity.Name, identity.World, keys.LobbyId);
         Problem = Note = null;
         drops.Clear();
         Ignored = 0;
@@ -511,7 +516,7 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
                 // A delete gives the object's lock back, whoever held it.
                 if (change.Delete)
                     locks.Remove(change.Id.ToString("D"));
-                scene.Receive(change, from, seq, members.Keys);
+                scene.Receive(change, from, seq, members.Keys, members.TryGetValue(from, out var sender) && sender is { Hello: { } named, Conflict: false } ? SyncIds.CharacterId(named.Name, named.World) : null);
                 break;
             case StatePayload state when scene != null:
                 scene.Receive(state, seq);

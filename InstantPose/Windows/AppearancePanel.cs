@@ -101,9 +101,11 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         var changed = baseline != null && baseline.Actor == new LookActor(index, actor.Address);
         var held = session.Holds.HeldOn(index, actor.Address);
         ImGui.SameLine();
+        // Off on an actor whose look isn't ours to change (a stand-in, another GPose Together member's spawn): nothing is released either.
+        var refused = appearances.Resolve(index).Problem;
         if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Revert",
-                "Restore this actor's look from before your first change in this GPose, and release its held tints, wetness and colours.",
-                enabled: (changed || held != HeldFields.None) && appearances.Redrawing(index) == null))
+                refused ?? "Restore this actor's look from before your first change in this GPose, and release its held tints, wetness and colours.",
+                enabled: refused == null && (changed || held != HeldFields.None) && appearances.Redrawing(index) == null))
         {
             // The held values first, on the draw objects as they are before a revert redraws.
             problem = held != HeldFields.None ? session.Holds.Release(index, HeldFields.All) : null;

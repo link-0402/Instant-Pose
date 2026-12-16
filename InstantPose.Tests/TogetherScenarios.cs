@@ -46,6 +46,7 @@ internal static partial class TogetherScenarios
         RunScene();
         RunStandIns();
         RunLive();
+        RunActors();
     }
 
     // Worked out with Node's crypto (hkdfSync, aes-256-gcm), not with this code: the code 00 01 .. 0f.
@@ -517,21 +518,23 @@ internal static partial class TogetherScenarios
         public readonly TogetherIdentity Me;
         public readonly SceneRig? Scene;
         public readonly StandIns? StandIns;
+        public readonly RemoteActors? Actors;
         public Counting? Wire;
 
         public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, bool scene = false,
-            IStandInGame? standIns = null)
-            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns)
+            IStandInGame? standIns = null, IRemoteActorGame? actors = null)
+            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns, actors: actors)
         {
         }
 
         /// <summary>
         /// A player on any relay; <paramref name="clock"/> for the session and the feed instead of <see cref="Now"/> (the live relay's real time);
         /// with <paramref name="scene"/>, a scene sync on its own lists (<see cref="SceneRig"/>); with <paramref name="standIns"/>, the other
-        /// members' characters resolve to stand-ins on that game (G3), reconciled before each session tick, never owned.
+        /// members' characters resolve to stand-ins on that game (G3), reconciled before each session tick, never owned; with <paramref name="actors"/>
+        /// (and a scene), the members' spawns are made on that game and yours sync (G4b), stepped before each session tick, never owned.
         /// </summary>
         public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null,
-            bool scene = false, IStandInGame? standIns = null)
+            bool scene = false, IStandInGame? standIns = null, IRemoteActorGame? actors = null)
         {
             clock ??= () => Now;
             Me = new TogetherIdentity(plugin, name, 40);
@@ -548,6 +551,13 @@ internal static partial class TogetherScenarios
                 Game.StandIn = StandIns.IsStandIn;
             }
             Ids = new SyncIds(StandIns ?? (IActorResolver)Resolver);
+            if (actors != null)
+            {
+                var remote = Actors = new RemoteActors(actors, Ids.IdOf, clock, Logs.Add, () => Ids.Character is { } me ? new ActorMaker(me.Name, me.World) : null);
+                Ids.Remote = remote;
+                var stands = StandIns;
+                Game.StandIn = index => stands?.IsStandIn(index) == true || remote.IsRemote(index);
+            }
             Feed = new ChangeFeed(Gestures, Transforms, Captures, Game, Ids, clock);
             if (realApply)
                 PoseGame = new PoseGame(this);
@@ -555,7 +565,7 @@ internal static partial class TogetherScenarios
             if (StandIns != null)
                 StandIns.FrozeLate += (name, world) => Apply.Reapply(SyncIds.CharacterId(name, world));
             if (scene)
-                Scene = new SceneRig(Ids, clock, Logs.Add);
+                Scene = new SceneRig(Ids, clock, Logs.Add, Actors, Game.Owned);
             Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync);
         }
 
@@ -608,6 +618,7 @@ internal static partial class TogetherScenarios
             {
                 player.Now += 100;
                 player.StandIns?.Tick(player.Session);
+                player.Actors?.Tick(player.Session.State == TogetherState.Joined);
                 player.Session.Tick();
                 player.Scene?.Links.Step();
                 player.Frame();

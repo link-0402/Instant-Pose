@@ -11,10 +11,11 @@ internal readonly record struct ActorPlace(Vector3 Drawn, Vector3 DrawOffset, fl
 /// the file), the list's rename, where the game draws it (null without a draw object), its model transform edit, whether it is hidden, and for
 /// a spawn of ours the spawn as <see cref="ActorSpawns"/> shows it, its face expression weights (P9.8b), and the player character's name it is
 /// saved under: for a GPose Together stand-in (<see cref="ActorKind.Together"/>) the member's it stands in for, for a spawn the one a scene load
-/// gave it as such (<see cref="ActorNames.Player"/>); saved marked <see cref="SceneActor.Player"/>.
+/// gave it as such (<see cref="ActorNames.Player"/>); saved marked <see cref="SceneActor.Player"/>. <paramref name="Creator"/> is set on another
+/// GPose Together member's spawn made here (G4b, also <see cref="ActorKind.Together"/>): who made it.
 /// </summary>
 internal sealed record CaptureActor(ActorId Id, ActorKind Kind, string GameName, string? Rename, ActorPlace? Place, ModelPose? Model, bool Hidden,
-    SpawnView? Spawn = null, ExpressionWeights? Expressions = null, string? Member = null);
+    SpawnView? Spawn = null, ExpressionWeights? Expressions = null, string? Member = null, string? Creator = null);
 
 /// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id and its texture path.</summary>
 internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null);
@@ -84,7 +85,8 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
 /// placed by a zero origin (Brio's fallback). GPose Together's stand-ins (G4a: our clone of a member's character or their GPose copy the game
 /// made) are taken as plain spawns: pose, look and model transform, saved under the member's character name (the user's own file; the one
 /// exception to "no game name"), with no plugin links (their mods are the member's, synced through Penumbra) and one note saying so; a scene
-/// load brings them back as ordinary spawns. Nothing is written to the game or a plugin. No game access: the offline tests compile this file.
+/// load brings them back as ordinary spawns. Another member's spawn made here (G4b) is saved the same way, under its list name (marked a player's
+/// when its record says so), with a note of its own. Nothing is written to the game or a plugin. No game access: the offline tests compile this file.
 /// </summary>
 internal static class SceneCapture
 {
@@ -94,6 +96,9 @@ internal static class SceneCapture
     /// <summary>What a stand-in is called in what a capture leaves out: never the member's name, which the screen may hide.</summary>
     public const string StandInLabel = "GPose Together stand-in";
 
+    /// <summary>What another member's spawn is called in what a capture leaves out: never its maker's name.</summary>
+    public const string RemoteSpawnLabel = "Another GPose Together member's spawn";
+
     /// <summary>Whether actors of this kind are saved in a scene: you, our spawns (decision 2) and GPose Together's stand-ins (G4a).</summary>
     public static bool Takes(ActorKind kind) => kind is ActorKind.Yours or ActorKind.Ours or ActorKind.Together;
 
@@ -101,6 +106,11 @@ internal static class SceneCapture
     public static string StandInsNote(int count) => count == 1
         ? "1 GPose Together stand-in was saved with its plain look, without the member's synced mods (it loads as an ordinary spawn)."
         : $"{count} GPose Together stand-ins were saved with their plain look, without the members' synced mods (they load as ordinary spawns).";
+
+    /// <summary>The capture's one note on the <paramref name="count"/> other members' spawns it saved.</summary>
+    public static string RemoteSpawnsNote(int count) => count == 1
+        ? "1 other GPose Together member's spawn was saved with its plain look, as your own spawn (it loads as an ordinary spawn)."
+        : $"{count} other GPose Together members' spawns were saved with their plain look, as your own spawns (they load as ordinary spawns).";
 
     /// <summary>The scene's origin from your GPose character: its grounded drawn spot (the original when it has a model transform edit) and its yaw.</summary>
     public static SceneOrigin Origin(CaptureActor you, ActorPlace place) =>
@@ -132,17 +142,21 @@ internal static class SceneCapture
         // Each part kept, by its live identity: the folders name their children by these.
         var items = new Dictionary<SceneItem, Guid>();
         var standIns = 0;
+        var remoteSpawns = 0;
         foreach (var actor in input.Actors.OrderBy(actor => actor == you ? 0 : 1))
         {
             var index = actor.Id.ObjectIndex;
-            var standIn = actor.Kind == ActorKind.Together;
+            // A Together row is a stand-in, or another member's spawn made here (G4b).
+            var together = actor.Kind == ActorKind.Together;
+            var remoteSpawn = together && actor.Creator != null;
+            var standIn = together && !remoteSpawn;
             if (!Takes(actor.Kind) || actor.Kind == ActorKind.Yours && actor != you)
             {
                 left.Add("Skipped an actor that isn't a spawned actor. Scenes keep only your character and spawned actors.");
                 continue;
             }
             // A stand-in is our clone (a spawn) or the member's GPose copy (none).
-            if (standIn ? actor.Spawn is { Settled: false } : actor.Kind == ActorKind.Ours && actor.Spawn is not { Settled: true })
+            if (together ? actor.Spawn is { Settled: false } : actor.Kind == ActorKind.Ours && actor.Spawn is not { Settled: true })
             {
                 left.Add("Skipped an actor that's still loading.");
                 continue;
@@ -154,7 +168,7 @@ internal static class SceneCapture
             }
             var name = Name(actor, actors.Count + 1, gameNames);
             // What is left out never names a player: a stand-in by what it is, a spawn named after one as "Actor N".
-            var label = standIn ? StandInLabel : actor.Member != null ? SceneNames.Fallback(actors.Count + 1) : name;
+            var label = standIn ? StandInLabel : remoteSpawn ? RemoteSpawnLabel : actor.Member != null ? SceneNames.Fallback(actors.Count + 1) : name;
             var pose = reads.Pose(index, out var poseProblem);
             if (pose == null)
                 left.Add($"{label}: its pose wasn't saved ({poseProblem ?? "couldn't read it"}).");
@@ -178,9 +192,13 @@ internal static class SceneCapture
             items[SceneItem.Actor(actor.Id, actor == you)] = scene.Id;
             if (standIn)
                 standIns++;
+            if (remoteSpawn)
+                remoteSpawns++;
         }
         if (standIns > 0)
             left.Add(StandInsNote(standIns));
+        if (remoteSpawns > 0)
+            left.Add(RemoteSpawnsNote(remoteSpawns));
 
         var props = new List<ScenePropEntry>();
         foreach (var view in input.Props)

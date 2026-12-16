@@ -892,8 +892,9 @@ internal sealed class SceneWindow : ToolWindow
 
     private string ActorTip(ActorRow row)
     {
-        // A stand-in: the member it stands in for, under the name the list shows.
-        var tip = row.Kind == ActorKind.Together ? ActorRules.StandInTip(row.Shown)
+        // A stand-in: the member it stands in for, under the name the list shows; another member's spawn: who made it.
+        var tip = row.Creator is { } creator ? $"{row.Shown}\n{ActorRules.RemoteSpawnTip(creator)}"
+            : row.Kind == ActorKind.Together ? ActorRules.StandInTip(row.Shown)
             : row.GameShown != row.Shown ? $"{row.GameShown} in the game" : row.Shown;
         if (row.Kind == ActorKind.Together ? row.Shown != row.Name : row.GameShown != row.GameName)
             tip += "\nA player's name, hidden in Settings.";

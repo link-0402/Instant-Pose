@@ -207,7 +207,7 @@ internal static partial class TogetherScenarios
         public readonly SceneSync Sync;
         public bool Busy;
 
-        public SceneRig(SyncIds ids, Func<long> clock, Action<string> log)
+        public SceneRig(SyncIds ids, Func<long> clock, Action<string> log, ISceneActors? actors = null, Func<int, bool>? owned = null)
         {
             Lights = new LightList(LightGame, Warnings.Add);
             Props = new PropSpawns(PropGame, Warnings.Add);
@@ -216,8 +216,8 @@ internal static partial class TogetherScenarios
             baseline.Take();
             Cameras = new CameraList(new CameraControl(CameraGame, baseline, new NoSwitches()));
             Objects = new SceneObjects(Lights, Props, Cameras, Links, () => InGPose, () => Busy,
-                actor => ids.LinkId(actor.ObjectIndex, actor.ObjectIndex == You),
-                id => ids.LinkActor(id) is { } index && BoneGame.Tracked(Actor(index)) ? Actor(index) : null);
+                actor => ids.LinkId(actor.ObjectIndex, actor.ObjectIndex == You || owned?.Invoke(actor.ObjectIndex) == true),
+                id => ids.LinkActor(id) is { } index && BoneGame.Tracked(Actor(index)) ? Actor(index) : null, actors);
             Sync = new SceneSync(Objects, States, clock, log);
         }
 

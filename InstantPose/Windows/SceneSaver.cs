@@ -165,7 +165,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         var actors = roster.Rows().Select(row => new CaptureActor(row.Id, row.Kind, row.GameName, session.Names.Get(row.Id), session.Actions.Place(row.Index),
             session.Transforms.Get(row.Index), row.Hidden, row.Spawn, session.Expressions.Get(row.Index),
             // A player character's name: a stand-in's member's, or one a scene load gave a spawn (saved marked so again).
-            row.Member ?? (session.Names.Player(row.Id) ? session.Names.Get(row.Id) : null))).ToList();
+            row.Member ?? (session.Names.Player(row.Id) ? session.Names.Get(row.Id) : null), row.Creator)).ToList();
         var lightList = session.Lights;
         // A studio set's matching lights belong to the set, a duty stage's lights to the stage, not the scene.
         var lights = lightList.Views.Where(view => !view.Unsaved).Select(view =>new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo)).ToList();

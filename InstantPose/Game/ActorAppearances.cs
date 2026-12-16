@@ -158,6 +158,12 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// <summary>The redraws under way, by object index.</summary>
     public IReadOnlyCollection<LookRedraw> Redraws => redraws.Values;
 
+    /// <summary>
+    /// Why the look of the actor at the index is someone else's to change, or null: another GPose Together member's spawn made here (G4b,
+    /// <c>RemoteActors.LookRefusal</c>, which lets its own look through), while Together runs. The guard refuses it as it refuses a stand-in.
+    /// </summary>
+    public Func<int, string?>? Refusal { get; set; }
+
     /// <summary>The last set's outcome, for the reports.</summary>
     public LookOutcome? Last { get; private set; }
 
@@ -183,6 +189,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         var resolved = ResolveRead(objectIndex);
         if (resolved.Actor != null && standIn?.Invoke(objectIndex) == true)
             return (null, StandInLook);
+        if (resolved.Actor != null && Refusal?.Invoke(objectIndex) is { } refused)
+            return (null, refused);
         return resolved;
     }
 

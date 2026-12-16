@@ -73,6 +73,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private Together.TogetherSession? together;
     private Together.StandIns? standIns;
     private Together.StandInGame? standInGame;
+    private Together.RemoteActors? remoteActors;
     private Together.TogetherDev? togetherDev;
     private OtherPlugins? otherPlugins;
     private readonly IKeyState keyState;
@@ -431,20 +432,35 @@ public sealed class Plugin : IAsyncDalamudPlugin
     /// GPose Together (G1a and G1b, gpose-together-map section 4): the session, its change feed on the posing core's gestures and model transforms,
     /// its applies through the IPC's game side, and its scene sync on the lights, props, cameras and bone links (waiting while a scene loads or
     /// your character isn't there) and the World editor's states, ticked after the session. The other members' characters resolve to their
-    /// stand-ins (G3, section 3.11), reconciled before the session's tick and never sent as yours. Nothing connects until <c>/ipose together create</c>
+    /// stand-ins (G3, section 3.11), reconciled before the session's tick and never sent as yours. Your spawns sync as scene actors, and the other
+/// members' are made here (G4b, section 3.12), stepped before the session's tick, never sent as yours, their look, delete and rename refused.
+/// Nothing connects until <c>/ipose together create</c>
     /// or <c>join</c> (or a ghost lobby, on a relay in process).
     /// </summary>
     private void StartTogether()
     {
         standInGame = new Together.StandInGame(session!, this.objects, () => sceneLoad?.Loader.Running == true, log);
         standIns = new Together.StandIns(standInGame, log: message => log.Information("{Message}", message));
-        if (editor != null)
-            editor.StandIn = standIns.IsStandIn;
-        // The actor list shows each stand-in under its member's name, never deleted nor renamed; a scene saves it so.
-        if (roster != null)
-            roster.StandIn = standIns.MemberOf;
         var ids = new Together.SyncIds(standIns, () => session!.YourCopy.Index);
-        var game = new Together.TogetherGame(session!, ipc!, standIns.IsStandIn);
+        var remote = remoteActors = new Together.RemoteActors(new Together.RemoteActorGame(session!, standInGame, posingWindow.Charas!, standIns.IsStandIn), ids.IdOf,
+            log: message => log.Information("{Message}", message), me: () => ids.Character is { } me ? new Together.ActorMaker(me.Name, me.World) : null);
+        ids.Remote = remote;
+        // Stand-ins and the other members' spawns: never yours to send, left out of freeze-all.
+        var stands = standIns;
+        Func<int, bool> theirs = index => stands.IsStandIn(index) || remote.IsRemote(index);
+        if (editor != null)
+            editor.StandIn = theirs;
+        // The actor list shows each stand-in under its member's name and each member's spawn as theirs, never deleted nor renamed; a scene saves them so.
+        if (roster != null)
+        {
+            roster.StandIn = standIns.MemberOf;
+            // Its maker as its record names them: still them after they left, or came back under another member id.
+            roster.RemoteSpawn = index => remote.MakerAt(index) is { } made ? made.Name
+                : remote.CreatorAt(index) is { } maker ? together?.Members.FirstOrDefault(member => member.Id == maker)?.Hello?.Name ?? $"Member {maker}"
+                : null;
+        }
+        session!.Appearances.Refusal = remote.LookRefusal;
+        var game = new Together.TogetherGame(session!, ipc!, theirs);
         var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, game, ids);
         var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message));
         // A stand-in that froze only after the member's pose landed on it: applied again on the frozen frame.
@@ -452,9 +468,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
             () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
-            id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null);
+            id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null, remote);
         var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message));
-        var dev = togetherDev = new Together.TogetherDev(standIns, standInGame, this.objects, TogetherIdentity);
+        var dev = togetherDev = new Together.TogetherDev(standIns, standInGame, this.objects, TogetherIdentity, posingWindow.Charas!) { Actors = remote };
         together = new Together.TogetherSession(lobbyId => dev.Connect(lobbyId) ?? (Together.WebSocketTransport.LobbyUri(configuration.TogetherRelay, lobbyId) is { } uri
             ? new Together.WebSocketTransport(uri)
             : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}")), ids, feed, apply, scene: scene);
@@ -483,6 +499,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             log.Warning(error, "GPose Together's stand-ins failed to update.");
         }
+        // The members' spawns too: made, dressed and frozen before their poses land; deleted once you are out of the lobby.
+        try
+        {
+            remoteActors?.Tick(together.State == Together.TogetherState.Joined);
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "GPose Together's members' spawns failed to update.");
+        }
         try
         {
             together.Tick();
@@ -508,7 +533,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (editor != null)
             editor.StandIn = null;
         if (roster != null)
+        {
             roster.StandIn = null;
+            roster.RemoteSpawn = null;
+        }
+        if (session != null)
+            session.Appearances.Refusal = null;
         try
         {
             if (session != null)
@@ -517,7 +547,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
             togetherDev?.Dispose();
             // Not while the game shuts down, like the show below: the session's dispose deletes the spawns, and no adopted copy is put back.
             if (!framework.IsFrameworkUnloading)
+            {
                 standIns?.Clear();
+                remoteActors?.Clear();
+            }
         }
         finally
         {
@@ -527,6 +560,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             together = null;
             togetherDev = null;
             standIns = null;
+            remoteActors = null;
             standInGame = null;
         }
     }
@@ -598,7 +632,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 var members = string.Join(", ", together.Members.Select(member =>
                     $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));
                 var synced = together.Scene is { } sync
-                    ? $" Scene: {sync.Count(Together.SceneKind.Light)} lights, {sync.Count(Together.SceneKind.Prop)} props, {sync.Count(Together.SceneKind.Camera)} cameras; " +
+                    ? $" Scene: {sync.Count(Together.SceneKind.Light)} lights, {sync.Count(Together.SceneKind.Prop)} props, {sync.Count(Together.SceneKind.Camera)} cameras, {sync.Count(Together.SceneKind.Actor)} actors; " +
                       $"{together.Locks.Count} locks ({sync.Locked} yours); Follow {(sync.Follow ? "on" : "off")}; {sync.Pending} waiting to apply." +
                       $"{(sync.Problem is { } sceneProblem ? $" {sceneProblem}" : "")}"
                     : "";

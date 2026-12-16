@@ -17,27 +17,52 @@ internal sealed class NoActorResolver : IActorResolver
     public int? Resolve(string name, uint world) => null;
 }
 
+/// <summary>Other members' spawns made here (G4b, <see cref="RemoteActors"/>): each one's id, who made it, and its actor once it is ready.</summary>
+internal interface IRemoteSpawns
+{
+    /// <summary>The local actor showing another member's spawn once it is ready (made, dressed, frozen); null before, and for any other id.</summary>
+    int? Resolve(Guid id);
+
+    /// <summary>The member who made the spawn of the id held here (made or waiting to be), or null for an id that isn't one.</summary>
+    int? Creator(Guid id);
+
+    /// <summary>The character of the member who made the spawn of the id (<see cref="ActorMaker.Character"/>), or null when its record names none.</summary>
+    Guid? Maker(Guid id);
+
+    /// <summary>The id of the ready spawn of another member's at the index, or null.</summary>
+    Guid? IdAt(int objectIndex);
+}
+
 /// <summary>
 /// GPose Together's ids for synced actors (gpose-together-map sections 3.2 and 3.8). Object indices are this client's own, so every synced actor
 /// has a <see cref="Guid"/>: a player's own character has one worked out from its name and home world (<see cref="CharacterId"/>), so every client
 /// knows whose character an id is from the members' hellos alone; any other actor this player owns (a spawn) gets a random one the first time it
 /// is sent, kept until it stops being tracked. Another member's id is theirs once their hello names the character, or, for any other id, once
 /// they are the first to send it (the relay stamps the sender); a payload on that id from anyone else is not theirs to send. Two hellos naming
-/// one character put its id in conflict: no one's until one of them leaves. Framework thread
-/// only. No game access: the offline tests compile this file.
+/// one character put its id in conflict: no one's until one of them leaves. Another member's spawn made here (<see cref="Remote"/>, G4b) is
+/// theirs alone, whoever sent first: it resolves once ready, and it stays theirs after they leave (nothing for it is taken from anyone then, and
+/// what was applied to it is kept). It is never one of yours. Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = null)
 {
+    /// <summary>Other members' spawns made here, or null while none are synced.</summary>
+    public IRemoteSpawns? Remote { get; set; }
+
     // Your GPose copy's object index (YourCopy); 201 without one given.
     private readonly Func<int> yourIndex = yourCopy ?? (() => GPoseIndices.First);
 
     private readonly Dictionary<int, Guid> spawns = [];
+    // The lobby and character the spawns' ids were given in: a join of the same lobby as the same character keeps them.
+    private (string? Lobby, Guid Character) spawnsFor;
     private readonly Dictionary<Guid, int> owners = [];
     private readonly Dictionary<int, (string Name, uint World)> members = [];
     private readonly HashSet<Guid> conflicts = [];
 
     /// <summary>Your own character's id, null before a lobby is joined.</summary>
     public Guid? Self { get; private set; }
+
+    /// <summary>Your character's name and home world id in the lobby, or null outside one.</summary>
+    public (string Name, uint World)? Character { get; private set; }
 
     /// <summary>The id of the character <paramref name="name"/> on home world <paramref name="world"/>: the same on every client.</summary>
     public static Guid CharacterId(string name, uint world)
@@ -46,20 +71,36 @@ internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = nul
         return new Guid(hash.AsSpan(0, 16));
     }
 
-    /// <summary>A new lobby: you are <paramref name="name"/> of <paramref name="world"/>, and every id from the last lobby is forgotten.</summary>
-    public void Start(string name, uint world)
+    /// <summary>
+    /// A lobby joined as <paramref name="name"/> of <paramref name="world"/>: every other member's id is forgotten; your spawns' ids are kept for a
+    /// join of the same lobby (<paramref name="lobbyId"/>) as the same character, so a spawn keeps its id over a lost connection, and forgotten
+    /// for any other.
+    /// </summary>
+    public void Start(string name, uint world, string? lobbyId = null)
     {
         Clear();
         Self = CharacterId(name, world);
+        Character = (name, world);
+        if (lobbyId == null || spawnsFor != (lobbyId, Self.Value))
+            spawns.Clear();
+        spawnsFor = (lobbyId, Self.Value);
     }
 
+    /// <summary>Out of the lobby: every id forgotten but your spawns' (<see cref="Start"/>).</summary>
     public void Clear()
     {
         Self = null;
-        spawns.Clear();
+        Character = null;
         owners.Clear();
         members.Clear();
         conflicts.Clear();
+    }
+
+    /// <summary>The lobby left for good (your own leave): your spawns' ids go too, so a join after gives them new ones.</summary>
+    public void ForgetSpawns()
+    {
+        spawns.Clear();
+        spawnsFor = default;
     }
 
     /// <summary>The id of an actor you own: your GPose character (201) is <see cref="Self"/>, any other gets its own the first time.</summary>
@@ -108,7 +149,8 @@ internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = nul
     public List<Guid> RemoveMember(int member)
     {
         members.Remove(member);
-        var gone = owners.Where(owner => owner.Value == member).Select(owner => owner.Key).ToList();
+        // Their spawns made here stay, unposable: still theirs, with what was applied to them.
+        var gone = owners.Where(owner => owner.Value == member && Remote?.Creator(owner.Key) == null).Select(owner => owner.Key).ToList();
         foreach (var id in gone)
             owners.Remove(id);
         foreach (var id in conflicts.ToArray())
@@ -148,6 +190,17 @@ internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = nul
     {
         if (IsLocal(id) || conflicts.Contains(id))
             return false;
+        // Another member's spawn is its maker's, over any first sender: the member whose hello names its maker's character now (after a lost
+        // connection too), no one while none does; the member who made it when its record names no maker.
+        if (Remote?.Creator(id) is { } creator)
+        {
+            int? maker = Remote.Maker(id) is not { } character ? creator
+                : conflicts.Contains(character) ? null
+                : members.Where(named => CharacterId(named.Value.Name, named.Value.World) == character).Select(named => (int?)named.Key).FirstOrDefault();
+            if (maker is { } now)
+                owners[id] = now;
+            return maker == member;
+        }
         if (owners.TryGetValue(id, out var owner))
             return owner == member;
         owners[id] = member;
@@ -155,13 +208,15 @@ internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = nul
     }
 
     /// <summary>
-    /// The id a bone link names the actor by (gpose-together-map section 3.10): one you own by its id (<see cref="IdOf"/>), else the character of
-    /// the member the resolver shows there; null for any other actor.
+    /// The id a bone link names the actor by (gpose-together-map section 3.10): one you own by its id (<see cref="IdOf"/>), another member's
+    /// spawn by its own, else the character of the member the resolver shows there; null for any other actor.
     /// </summary>
     public Guid? LinkId(int objectIndex, bool owned)
     {
         if (owned)
             return IdOf(objectIndex);
+        if (Remote?.IdAt(objectIndex) is { } spawn)
+            return spawn;
         foreach (var (member, character) in members)
             if (owners.TryGetValue(CharacterId(character.Name, character.World), out var owner) && owner == member &&
                 resolver.Resolve(character.Name, character.World) == objectIndex)
@@ -181,11 +236,13 @@ internal sealed class SyncIds(IActorResolver resolver, Func<int>? yourCopy = nul
     }
 
     /// <summary>
-    /// The local actor a remote id shows, or null: a member's character through the resolver; another member's spawn has none yet (the shared
-    /// scene's spawns come with G4).
+    /// The local actor a remote id shows, or null: another member's spawn once it is ready here (<see cref="Remote"/>), a member's character
+    /// through the resolver.
     /// </summary>
     public int? Resolve(Guid id)
     {
+        if (Remote is { } remote && remote.Creator(id) != null)
+            return remote.Resolve(id);
         if (!owners.TryGetValue(id, out var member) || !members.TryGetValue(member, out var character) || CharacterId(character.Name, character.World) != id)
             return null;
         return resolver.Resolve(character.Name, character.World);

@@ -241,6 +241,8 @@
     <Compile Include="..\InstantPose\Together\StandIns.cs" Link="Plugin\Together\StandIns.cs" />
     <Compile Include="..\InstantPose\Together\StandInFreeze.cs" Link="Plugin\Together\StandInFreeze.cs" />
     <Compile Include="..\InstantPose\Together\TogetherGhost.cs" Link="Plugin\Together\TogetherGhost.cs" />
+    <!-- G4b's synced actors (TogetherScenarios.Actors.cs); RemoteActorGame.cs is the game side and stays out. -->
+    <Compile Include="..\InstantPose\Together\RemoteActors.cs" Link="Plugin\Together\RemoteActors.cs" />
     <!-- Dalamud's IPluginConfiguration is stood in for by Support\PluginConfiguration.cs. -->
     <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
   </ItemGroup>
