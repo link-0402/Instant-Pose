@@ -115,12 +115,13 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
 
     public ApplyResult Delete(SceneKind kind, int local)
     {
+        // Another member's spawn goes at once, in GPose or not: out of it only its handle is left, which would make it again in the next GPose.
+        if (kind == SceneKind.Actor)
+            return actors?.Delete(local) ?? ApplyResult.Applied;
         if (!inGPose())
             return ApplyResult.Deferred;
         switch (kind)
         {
-            case SceneKind.Actor:
-                return actors?.Delete(local) ?? ApplyResult.Applied;
             case SceneKind.Light:
                 links.Detach(BoneLinkTarget.Light(local));
                 carried.Remove(BoneLinkTarget.Light(local));

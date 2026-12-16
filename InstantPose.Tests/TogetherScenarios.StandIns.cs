@@ -1142,7 +1142,11 @@ internal static partial class TogetherScenarios
         Assertions.Check(a.Game.Owned(230) && !aWorld.Deleted.Contains(mine) && aWorld.Live.Count == 1, "back to auto: the spawn is Ada's again, never deleted; a clone again");
         b.Session.Leave();
         Tick([a], 2);
-        Assertions.Check(aWorld.Live.Count == 0 && aWorld.Hidden.Count == 0 && a.StandIns.Statuses.Count == 0, "Bea leaves: Ada's stand-in of her goes, the source shown");
+        Assertions.Check(aWorld.Live.Count == 1 && aWorld.Hidden.Count == 1 && a.StandIns.Statuses is [{ Held: true }],
+            "Bea leaves: Ada's stand-in of her is held for her return");
+        a.Now += StandIns.HoldMilliseconds;
+        Tick([a], 2);
+        Assertions.Check(aWorld.Live.Count == 0 && aWorld.Hidden.Count == 0 && a.StandIns.Statuses.Count == 0, "30 s on: Ada's stand-in of her goes, the source shown");
         var c = WithStandIns(relay, "Cid", 3);
         c.Player.Session.Join(a.Session.Code!, c.Player.Me);
         aWorld.Sources[("Cid", 40)] = new StandInActor(15, 0x800);
@@ -1182,7 +1186,11 @@ internal static partial class TogetherScenarios
             "the model transform reaches it: the place, turned 90 degrees about up");
         ghost.Leave();
         Tick([a], 2);
-        Assertions.Check(!ghost.Joined && a.Session.Members.Count == 1 && world.Deleted.Count == 1 && world.Hidden.Count == 0, "the ghost leaves: its stand-in goes, the source shown");
+        Assertions.Check(!ghost.Joined && a.Session.Members.Count == 1 && world.Deleted.Count == 0 && a.StandIns!.Statuses is [{ Held: true }],
+            "the ghost leaves: its stand-in is held for its return");
+        a.Now += StandIns.HoldMilliseconds;
+        Tick([a], 2);
+        Assertions.Check(world.Deleted.Count == 1 && world.Hidden.Count == 0, "30 s on: its stand-in goes, the source shown");
         a.Session.Dispose();
     }
 

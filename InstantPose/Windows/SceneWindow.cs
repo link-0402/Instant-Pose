@@ -187,8 +187,8 @@ internal sealed class SceneWindow : ToolWindow
     }
 
     /// <summary>
-    /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library), Animation, Appearance (the look editor) and the
-    /// Scene menu (Save, Save as, Load, the scene library), wrapping at the window's width; then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
+    /// The toolbar: Posing (the bone window, pressed while it is open), Library (the pose library), Animation, Appearance (the look editor),
+    /// Together (the GPose Together window) and the Scene menu (Save, Save as, Load, the scene library), wrapping at the window's width; then, on a line of its own while there is something to show, a save under way or the scene's file, and what the last
     /// save did.
     /// </summary>
     private void DrawToolbar()
@@ -212,6 +212,14 @@ internal sealed class SceneWindow : ToolWindow
         if (Ui.ToggleButton("Appearance##appearance-window", ref appearance) && posing.AppearanceWindow is { } appearanceWindow)
             appearanceWindow.IsOpen = appearance;
         Ui.Tooltip("Show or hide the Appearance window, where you change an actor's look.");
+        if (posing.TogetherWindow is { } togetherWindow)
+        {
+            UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Together"));
+            var together = togetherWindow.IsOpen;
+            if (Ui.ToggleButton("Together##together-window", ref together))
+                togetherWindow.IsOpen = together;
+            Ui.Tooltip("Show or hide the GPose Together window, where you pose with other players in a shared lobby.");
+        }
         UiHelpers.SameLineIfFits(UiHelpers.MenuButtonWidth("Scene"));
         if (UiHelpers.MenuButton("Scene##scene-menu-open", posing.Scene != null))
             ImGui.OpenPopup(SceneMenu);
@@ -797,6 +805,10 @@ internal sealed class SceneWindow : ToolWindow
             CameraKind.Free => camera.Locked ? "free, locked" : "free",
             _ => camera.Locked ? "locked" : null,
         };
+        // Another GPose Together member editing it: said on the row, its edits refused.
+        var held = session.HeldBy(Together.SceneKind.Camera, camera.Id);
+        if (session.TogetherLocks?.Mark(Together.SceneKind.Camera, camera.Id) is { } editing)
+            mark = mark == null ? editing : $"{mark}, {editing}";
         // A game camera flying (Fly) shows the plane too.
         var flies = camera.Kind == CameraKind.Free || current && list.Flying;
         if (Row(flies ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, camera.Name, mark, posing.Pick == ScenePick.Camera && current, current))
@@ -811,16 +823,16 @@ internal sealed class SceneWindow : ToolWindow
         if (saved && ImGui.BeginPopupContextItem("menu"))
         {
             posing.CloseOnEscape();
-            if (UiHelpers.MenuItem("Rename"))
+            if (UiHelpers.MenuItem("Rename", held))
             {
-                renaming = new Renaming($"Camera {camera.Id}", CameraList.MaxName, text => list.Rename(camera.Id, text));
+                renaming = new Renaming($"Camera {camera.Id}", CameraList.MaxName, text => session.HeldBy(Together.SceneKind.Camera, camera.Id) ?? list.Rename(camera.Id, text));
                 renameText = camera.Name;
                 opening = RenamePopup;
             }
             if (UiHelpers.MenuItem("Clone", null, "Duplicate this camera and switch to it."))
                 Made(list.Clone(camera.Id));
             ImGui.Separator();
-            if (UiHelpers.MenuItem("Delete...", null, current ? "The default camera takes over." : null))
+            if (UiHelpers.MenuItem("Delete...", held, current ? "The default camera takes over." : null))
                 Confirm($"Delete {camera.Name}?", "Delete", () => actions.Delete(item));
             ImGui.EndPopup();
         }
@@ -829,7 +841,7 @@ internal sealed class SceneWindow : ToolWindow
         {
             var locked = camera.Locked;
             if (UiHelpers.IconToggle("lock", locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen, ref locked,
-                    locked ? "Camera is locked and ignores edits. Unlock to edit." : "Lock the camera at its current view.", ghost: true))
+                    held ?? (locked ? "Camera is locked and ignores edits. Unlock to edit." : "Lock the camera at its current view."), enabled: held == null, ghost: true))
                 problem = list.SetLocked(camera.Id, locked);
         }
         ImGui.PopID();
@@ -1014,7 +1026,9 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.PushID($"prop-{prop.Id}");
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        if (Row(FontAwesomeIcon.Cube, prop.Label, prop.Reloading ? "loading" : null, posing.Pick == ScenePick.Prop && posing.Props?.Picked == prop.Id))
+        var held = session.HeldBy(Together.SceneKind.Prop, prop.Id);
+        if (Row(FontAwesomeIcon.Cube, prop.Label, prop.Reloading ? "loading" : session.TogetherLocks?.Mark(Together.SceneKind.Prop, prop.Id),
+                posing.Pick == ScenePick.Prop && posing.Props?.Picked == prop.Id))
         {
             if (posing.Props != null)
                 posing.Props.Picked = prop.Id;
@@ -1036,19 +1050,19 @@ internal sealed class SceneWindow : ToolWindow
                     Show(ScenePick.Prop);
                 }
             }
-            if (UiHelpers.MenuItem("Move to you", null, "Move it to your character. Rotation and scale stay."))
+            if (UiHelpers.MenuItem("Move to you", held, "Move it to your character. Rotation and scale stay."))
                 problem = props.MoveToYou(prop.Id);
-            if (UiHelpers.MenuItem("Move to camera", null, "Move it under the camera at its own height. Rotation and scale stay."))
+            if (UiHelpers.MenuItem("Move to camera", held, "Move it under the camera at its own height. Rotation and scale stay."))
                 problem = props.MoveToCamera(prop.Id);
             ImGui.Separator();
-            if (UiHelpers.MenuItem("Delete..."))
+            if (UiHelpers.MenuItem("Delete...", held))
                 Confirm($"Delete {prop.Label}?", "Delete", () => actions.Delete(item));
             ImGui.EndPopup();
         }
         ImGui.TableNextColumn();
         var hidden = prop.Hidden;
-        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden, hidden ? "Show the prop." : "Hide the prop.",
-                ghost: true))
+        if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden, held ?? (hidden ? "Show the prop." : "Hide the prop."),
+                enabled: held == null, ghost: true))
             problem = props.SetHidden(prop.Id, hidden);
         ImGui.PopID();
     }
@@ -1061,7 +1075,10 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.PushID($"light-{light.Id}");
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        if (Row(FontAwesomeIcon.Lightbulb, light.Label, light.Imported ? "world copy" : light.Studio ? "studio set" : light.Stage ? "stage" : null, posing.Pick == ScenePick.Light && posing.Lights.Picked == pick))
+        var held = session.HeldBy(Together.SceneKind.Light, light.Id);
+        if (Row(FontAwesomeIcon.Lightbulb, light.Label,
+                session.TogetherLocks?.Mark(Together.SceneKind.Light, light.Id) ?? (light.Imported ? "world copy" : light.Studio ? "studio set" : light.Stage ? "stage" : null),
+                posing.Pick == ScenePick.Light && posing.Lights.Picked == pick))
         {
             posing.Lights.Picked = pick;
             Show(ScenePick.Light);
@@ -1075,17 +1092,17 @@ internal sealed class SceneWindow : ToolWindow
             posing.CloseOnEscape();
             if (UiHelpers.MenuItem("Clone", null, "Duplicate this light, switched on."))
                 Picked(lights.Clone(light.Id));
-            if (UiHelpers.MenuItem("Move to camera", null, "Move it to the camera, facing where it faces."))
+            if (UiHelpers.MenuItem("Move to camera", held, "Move it to the camera, facing where it faces."))
                 problem = lights.MoveToCamera(light.Id);
             ImGui.Separator();
-            if (UiHelpers.MenuItem("Delete...", null, light.Import != null ? "The original world light shows again." : null))
+            if (UiHelpers.MenuItem("Delete...", held, light.Import != null ? "The original world light shows again." : null))
                 Confirm($"Delete {light.Label}?", "Delete", () => actions.Delete(item));
             ImGui.EndPopup();
         }
         ImGui.TableNextColumn();
         var off = light.Hidden;
-        if (UiHelpers.IconToggle("hide", off ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref off, off ? "Turn the light on." : "Turn the light off. Its values stay.",
-                ghost: true))
+        if (UiHelpers.IconToggle("hide", off ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref off, held ?? (off ? "Turn the light on." : "Turn the light off. Its values stay."),
+                enabled: held == null, ghost: true))
             problem = lights.SetVisible(light.Id, !off);
         ImGui.PopID();
     }

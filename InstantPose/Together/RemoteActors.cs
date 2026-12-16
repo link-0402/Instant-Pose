@@ -160,8 +160,9 @@ internal sealed record RemoteActorStatus(Guid Id, int Creator, string Name, Remo
 /// (<see cref="IRemoteSpawns"/>), so a pose that came first waits for it, and a pose sent on it by anyone but its maker is not taken. A spawn that
 /// goes (a Replace, GPose's end) is made again in the next GPose tick, a second after a refused try at the most; its id resolves to nothing
 /// meanwhile, so what was applied to it lands again on the new one (<see cref="RemoteApply"/>). A changed look is put on again the same way. Out
-/// of the lobby every one of them is deleted; one whose delete threw stays another member's (never sent as yours) and is deleted again each tick.
-/// Your records name you as their maker (<paramref name="me"/>). The log never names a spawn (its name may be a player's): its handle only.
+/// of the lobby every one of them is deleted (not while its connection is being made again: <see cref="Tick"/>'s joined is then true); one whose
+/// delete threw stays another member's (never sent as yours) and is deleted again each tick. Your records name you as their maker
+/// (<paramref name="me"/>), and a record naming you is never made here. The log never names a spawn (its name may be a player's): its handle only.
 /// Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class RemoteActors(IRemoteActorGame game, Func<int, Guid> idOf, Func<long>? clockMilliseconds = null, Action<string>? log = null,
@@ -282,6 +283,12 @@ internal sealed class RemoteActors(IRemoteActorGame game, Func<int, Guid> idOf, 
                 remote.Stage = RemoteActorStage.Spawning;
             made = remote.Handle;
             return ApplyResult.Applied;
+        }
+        // A spawn of yours from before a reload (SceneSync sweeps those first): never made here as another member's.
+        if (read.Maker is { } maker && me?.Invoke() is { } mine && maker.Character == mine.Character)
+        {
+            log?.Invoke($"GPose Together: a spawn of yours from an earlier session ({id:D}) isn't made here.");
+            return ApplyResult.Failed;
         }
         remote = new Remote(id, owner, nextHandle++, record, read);
         handles[remote.Handle] = remote;

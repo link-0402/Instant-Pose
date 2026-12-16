@@ -523,6 +523,15 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The Hide player names setting, read live (a Bridge test's settings release puts it back in place).</summary>
     public bool HidePlayerNames => hidePlayerNames();
 
+    /// <summary>
+    /// GPose Together's soft locks as the editors read them (who else is editing a light, prop or camera; G5b), while Together runs; null
+    /// otherwise. Every edit of a light, prop or camera from the UI, the overlay and the Bridge refuses on it.
+    /// </summary>
+    public Together.TogetherLocks? TogetherLocks { get; set; }
+
+    /// <summary>Why the light, prop or camera at the list id can't be edited now (another GPose Together member is editing it), or null.</summary>
+    public string? HeldBy(Together.SceneKind kind, int local) => TogetherLocks?.Refusal(kind, local);
+
     /// <summary>The name every list and picker shows for the tracked actor (<see cref="ShownNames.Of"/>): its rename, else hidden or the game's.</summary>
     public string ShownName(ActorPose actor) =>
         ShownNames.Of(Names.Get(new ActorId(actor.ObjectIndex, actor.Address), hidePlayerNames()), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);

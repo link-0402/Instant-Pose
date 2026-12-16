@@ -47,6 +47,8 @@ internal static partial class TogetherScenarios
         RunStandIns();
         RunLive();
         RunActors();
+        RunReconnect();
+        RunLocks();
     }
 
     // Worked out with Node's crypto (hkdfSync, aes-256-gcm), not with this code: the code 00 01 .. 0f.
@@ -162,6 +164,10 @@ internal static partial class TogetherScenarios
             "the lobby's address: wss, https read as wss, a local http relay as ws, a base path kept");
         Assertions.Check(WebSocketTransport.LobbyUri("ftp://host", id) == null && WebSocketTransport.LobbyUri("relay", id) == null && WebSocketTransport.LobbyUri("", id) == null,
             "not a relay address: null");
+        Assertions.Check(WebSocketTransport.LobbyUri("ws://127.0.0.1:8787", id) != null && WebSocketTransport.LobbyUri("ws://127.4.5.6", id) != null &&
+                         WebSocketTransport.LobbyUri("ws://[::1]:8787", id) != null && WebSocketTransport.LobbyUri("ws://relay.example.net", id) == null &&
+                         WebSocketTransport.LobbyUri("http://192.168.1.20:8787", id) == null,
+            "ws and http only to a relay on this machine (localhost, 127.0.0.0/8, ::1), never across the network");
         Assertions.Check(WebSocketTransport.LobbyUri(Configuration.DefaultTogetherRelay, id) != null && new Configuration().TogetherRelay == Configuration.DefaultTogetherRelay,
             "the configuration's placeholder relay is an address");
     }
@@ -342,6 +348,9 @@ internal static partial class TogetherScenarios
     sealed class Counting(ITransport inner) : ITransport
     {
         public int Data;
+
+        /// <summary>The relay's transport under it (for <see cref="LoopbackRelay.Drop"/>).</summary>
+        public ITransport Inner => inner;
 
         public event Action<RelayFrame>? Received
         {
@@ -620,7 +629,7 @@ internal static partial class TogetherScenarios
             {
                 player.Now += 100;
                 player.StandIns?.Tick(player.Session);
-                player.Actors?.Tick(player.Session.State == TogetherState.Joined);
+                player.Actors?.Tick(player.Session.InLobby);
                 player.Session.Tick();
                 player.Scene?.Links.Step();
                 player.Frame();
@@ -1095,23 +1104,28 @@ internal static partial class TogetherScenarios
         var relay = new LoopbackRelay(() => Epoch);
         var (a, b, c) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2), new Player(relay, "Ada", 3));
         b.Sees(a);
-        var players = Lobby(relay, a, b, c);
-        Assertions.Check(b.Session.Member(a.Session.You)!.Conflict && b.Session.Member(c.Session.You)!.Conflict && !b.Session.Member(b.Session.You)!.Conflict &&
-                         b.Session.Ids.Owner(a.Character) == null && b.Session.Problem is { } problem && problem.Contains("Ada"),
-            "two members' hellos name one character: both show the conflict, the id is no one's, the problem is said");
-        Assertions.Check(a.Session.Member(a.Session.You)!.Conflict && a.Session.Member(c.Session.You)!.Conflict, "the first one sees it too, on herself");
-        Assertions.Check(b.Recorder.Poses.Count == 1 && b.Session.Dropped(DropReason.Conflict) >= 2,
-            "the poses both send for it from then on are dropped; only the one from before the conflict landed");
-        c.Session.Leave();
-        Tick([a, b]);
-        Assertions.Check(!b.Session.Member(a.Session.You)!.Conflict && b.Session.Ids.Owner(a.Character) == a.Session.You, "one of them gone: the character is the other's");
-        a.Gestures.Begin(Key(You));
-        a.TurnHand(0.5f);
-        a.Gestures.End();
-        Tick([a, b]);
-        Assertions.Check(b.Recorder.Poses.Count > 1, "and her changes land again");
+        Lobby(relay, a, b);
+        var was = a.Session.You;
+        c.Session.Join(a.Session.Code!, c.Me);
+        Tick([a, b, c], 5);
+        // G5a: the newer hello naming one character supersedes the older member (a connection left behind by a drop), never a conflict.
+        // Naming yours, never a kick: the older session goes on and says it; the newer one is ignored here.
+        Assertions.Check(a.Session.State == TogetherState.Joined && a.Session.Problem is { } problem && problem.Contains("claims your character") &&
+                         a.Session.Member(c.Session.You) == null && a.Session.Member(b.Session.You) != null,
+            $"the older Ada hears the newer one's hello naming her: she stays, said, the newer one ignored on her side ({a.Session.Problem})");
+        Assertions.Check(b.Session.Member(was) == null && b.Session.Member(c.Session.You) is { Conflict: false } && b.Session.Ids.Owner(c.Character) == c.Session.You &&
+                         b.Session.Problem == null && c.Session.Member(was) == null && c.Session.State == TogetherState.Joined,
+            "Bea and the newer Ada: the older one gone at once, the character the newer one's, no conflict");
+        var landed = b.Recorder.Poses.Count;
+        c.Frame();
+        c.Gestures.Begin(Key(You));
+        c.TurnHand(0.5f);
+        c.Gestures.End();
+        Tick([b, c]);
+        Assertions.Check(b.Recorder.Poses.Count > landed && b.Session.Dropped(DropReason.Conflict) == 0, "the newer Ada's changes land on Bea's side");
         a.Session.Dispose();
         b.Session.Dispose();
+        c.Session.Dispose();
     }
 
     static void ClaimMovesDropQueued()

@@ -128,7 +128,11 @@ internal readonly record struct Outgoing(TogetherPayload Payload, int? To = null
 /// it takes no soft lock (its gestures hold that id's lock), another player's value or delete of it is never taken, and its spawn going, GPose's
 /// end too, is its delete; an id it goes by anew (its slot reused, the ids renewed by a rejoin) deletes the old entry and sends it as a new one.
 /// Another member's actor made here is bound to the game's handle for it, which the game keeps through GPose's end and makes again itself
-/// (<see cref="RemoteActors"/>), so it never reads as gone; leaving the lobby forgets them. Framework thread only. No game access: the offline
+/// (<see cref="RemoteActors"/>), so it never reads as gone; leaving the lobby forgets them. A lost connection (<see cref="Leave"/> holding) keeps
+/// them, each to be confirmed once back: by the snapshot naming it or a change from its maker, within <see cref="ConfirmGrace"/> of the snapshot
+/// settling (of the join when none is owed, at most <see cref="SnapshotLimit"/> after it while one is), else it goes here as on a leave. A
+/// snapshot naming you (<see cref="Start"/>'s character) as the maker of an actor that isn't one of yours brings a spawn of yours from before a
+/// reload: never made here, its delete sent, so it goes on every client (<see cref="Swept"/>). Framework thread only. No game access: the offline
 /// tests compile this file.
 /// </summary>
 internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>? clockMilliseconds = null, Action<string>? log = null)
@@ -151,6 +155,12 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>How soon after a snapshot sent to a member another request of theirs is ignored.</summary>
     public const long SnapAgain = 1000;
 
+    /// <summary>
+    /// How long other members' spawns held over a lost connection wait to be confirmed after the snapshot settled, and the longest they wait for
+    /// a snapshot that doesn't come, in milliseconds.
+    /// </summary>
+    public const long ConfirmGrace = 10_000, SnapshotLimit = 30_000;
+
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Dictionary<Guid, Entry> entries = [];
     private readonly Dictionary<string, State> stateTable = SceneKinds.States.ToDictionary(kind => kind, _ => new State(), StringComparer.Ordinal);
@@ -170,6 +180,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     // The lobby the table belongs to, and your member id when you were last in it (the table outlives a leave, for a join of the same lobby).
     private string? lobby;
     private int lastYou;
+    // Your character in the lobby (an actor record naming it is yours), and when the held actors not confirmed since go.
+    private Guid? self;
+    private long? confirmBy;
 
     private sealed class Entry(Guid id, SceneKind kind, int owner)
     {
@@ -224,6 +237,12 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
 
         /// <summary>Another member's actor: the character of its maker (<see cref="ActorRecords.MakerOf"/>), who alone changes it, whatever their member id.</summary>
         public Guid? Maker;
+
+        /// <summary>Another member's actor kept over a lost connection, not confirmed since (by the snapshot or its maker).</summary>
+        public bool Held;
+
+        /// <summary>Held and never confirmed: deleted here alone (nothing sent), then forgotten.</summary>
+        public bool Expired;
     }
 
     private sealed class State
@@ -274,6 +293,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>The sync id of the object at the list id, or null.</summary>
     public Guid? IdOf(SceneKind kind, int local) => entries.Values.FirstOrDefault(entry => entry.Kind == kind && entry.Local == local)?.Id;
 
+    /// <summary>The kind of the object with the sync id, or null for one not in the table (an actor's pose lock names its actor, not an object here).</summary>
+    public SceneKind? KindOf(Guid id) => entries.TryGetValue(id, out var entry) ? entry.Kind : null;
+
     /// <summary>The relay seq of the value held for the object, or null for an object not in the table.</summary>
     public long? SeqOf(Guid id) => entries.TryGetValue(id, out var entry) ? entry.HeldSeq : null;
 
@@ -307,15 +329,23 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>Whether this client still waits for the controller's snapshot.</summary>
     public bool AwaitingSnapshot => snapshotDue;
 
+    /// <summary>Other members' spawns kept over a lost connection and not confirmed yet.</summary>
+    public int HeldActors => entries.Values.Count(entry => entry.Held);
+
+    /// <summary>Spawns of yours from before a reload that a snapshot brought, deleted everywhere, since the lobby was joined.</summary>
+    public int Swept { get; private set; }
+
     /// <summary>The last change given up on, or a snapshot that couldn't be read, said in words; null when none.</summary>
     public string? Problem { get; private set; }
 
     /// <summary>
     /// A lobby (<paramref name="lobbyId"/>) joined as member <paramref name="member"/>, <paramref name="controllerNow"/> holding the role; a snapshot
     /// comes from it when <paramref name="snapshot"/> (others were there first). The same lobby as last time keeps the table: your objects are yours
-    /// under your new member id, and what was kept waits for the snapshot to settle it; another lobby starts a fresh one.
+    /// under your new member id, and what was kept waits for the snapshot to settle it; another lobby starts a fresh one. <paramref name="character"/>
+    /// is yours (<see cref="SyncIds.Self"/>): an actor record naming it as its maker is yours. With <paramref name="confirmLater"/> (the role held
+    /// by your own connection from before a drop, which sends nothing) the spawns held over the drop wait, untimed, for <see cref="Resettle"/>.
     /// </summary>
-    public void Start(int member, int controllerNow, bool snapshot, string lobbyId = "")
+    public void Start(int member, int controllerNow, bool snapshot, string lobbyId = "", Guid? character = null, bool confirmLater = false)
     {
         if (lobbyId != lobby)
             Clear();
@@ -327,26 +357,66 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 entry.Kept = snapshot;
             }
         lobby = lobbyId;
+        self = character;
         you = member;
         controller = askedController = controllerNow;
         snapshotDue = snapshot;
         waitingSince = clock();
         wasInGPose = game.InGPose;
-        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = 0;
+        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = Swept = 0;
         Problem = null;
+        // Other members' spawns held over the lost connection: confirmed by the snapshot, or they go; with no snapshot due (the role yours, or
+        // alone in the lobby) this table is the lobby's, and they are confirmed now.
+        if (!snapshot && !confirmLater)
+            ConfirmHeld();
+        confirmBy = HeldActors == 0 || confirmLater ? null : waitingSince + SnapshotLimit;
+    }
+
+    /// <summary>Every spawn held over a lost connection kept: this table is the lobby's (the role is yours, or nobody else is there).</summary>
+    private void ConfirmHeld()
+    {
+        foreach (var entry in entries.Values.Where(entry => entry.Held))
+            entry.Held = false;
+        confirmBy = null;
     }
 
     /// <summary>
-    /// The lobby left (or the connection lost): the table stays for a join of the same lobby, your locks given back and a change the relay never
-    /// answered sent again then; whatever was applied stays in the game; what the game held for the lobby alone goes, other members' actors
-    /// with it (their game side deletes them once you are out of the lobby).
+    /// The role moved off your own connection from before a drop (<see cref="Start"/>'s confirmLater): a snapshot is asked of the new controller
+    /// now, for what changed in the lobby while you were away, and settles what this table kept as a join's snapshot does (the spawns held over
+    /// the drop with it); when the role came to you, this table is the lobby's and everything held is confirmed.
     /// </summary>
-    public void Leave()
+    public void Resettle()
+    {
+        snapshotDue = true;
+        askedController = 0;
+        askedAgain = false;
+        foreach (var entry in entries.Values)
+            entry.Kept = true;
+        confirmBy = HeldActors == 0 ? null : clock() + SnapshotLimit;
+    }
+
+    /// <summary>
+    /// The lobby left (or, with <paramref name="hold"/>, the connection lost and being made again): the table stays for a join of the same lobby,
+    /// your locks given back and a change the relay never answered sent again then; whatever was applied stays in the game. Left, what the game
+    /// held for the lobby alone goes, other members' actors with it (their game side deletes them once you are out of the lobby); held, they stay
+    /// (their game side keeps them), each to be confirmed once back, and so does what the game holds for the lobby.
+    /// </summary>
+    public void Leave(bool hold = false)
     {
         if (you != 0)
             lastYou = you;
-        foreach (var remote in entries.Values.Where(entry => entry is { Kind: SceneKind.Actor, Own: false }).ToArray())
-            entries.Remove(remote.Id);
+        foreach (var remote in entries.Values.Where(entry => entry is { Kind: SceneKind.Actor, Own: false, Expired: false }).ToArray())
+        {
+            // A delete's tombstone is no spawn to confirm: it stays as it is.
+            if (hold)
+                remote.Held = !remote.Gone || remote.Held;
+            else
+                entries.Remove(remote.Id);
+        }
+        // Left, one waiting to be deleted here goes now with the rest (its game side deletes it).
+        if (!hold)
+            foreach (var expired in entries.Values.Where(entry => entry.Expired).ToArray())
+                entries.Remove(expired.Id);
         foreach (var entry in entries.Values)
         {
             entry.Locked = false;
@@ -368,10 +438,18 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         answered.Clear();
         waiting.Clear();
         snapshotDue = askedAgain = false;
+        confirmBy = null;
         scannedAt = long.MinValue / 2;
         you = controller = askedController = 0;
-        states.Forget();
+        if (!hold)
+            states.Forget();
     }
+
+    /// <summary>
+    /// Once a tick while the connection is being made again: GPose's end is still seen (the objects it took down wait to be made again, your
+    /// actors' deletes wait to go), so nothing kept is taken for deleted once back.
+    /// </summary>
+    public void Away() => Watch();
 
     /// <summary>A fresh table (another lobby): every object's sync id and seq forgotten, whatever was applied stays in the game.</summary>
     public void Clear()
@@ -499,6 +577,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                     Hold(state, pending, state.PendingSeq);
                 state.Pending = null;
             }
+        Unhold(now);
         if (!game.InGPose || game.Busy)
             return;
         foreach (var entry in entries.Values.Where(entry => entry.HasPending || entry.Remake).ToArray())
@@ -575,6 +654,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 return;
             if (known is { Own: false } && known.Owner != from && members.Contains(from))
                 known.Owner = from;
+            // Held over a lost connection: its maker's word confirms it (one going here for want of it stays).
+            if (known != null)
+                known.Held = known.Expired = false;
         }
         if (!entries.TryGetValue(payload.Id, out var entry))
             // Nothing here yet: a tombstone the value lands on. An owner who has left hands it to the controller, as Adopt does.
@@ -627,6 +709,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         var objects = new JsonArray();
         foreach (var entry in entries.Values)
         {
+            // One never confirmed after a lost connection is going here: not the lobby's to hand on.
+            if (entry.Expired)
+                continue;
             var newer = entry.HasPending && entry.PendingSeq > entry.HeldSeq;
             var (record, seq) = newer ? (entry.PendingDelete ? null : entry.Pending, entry.PendingSeq) : (entry.Gone ? null : entry.Record, entry.HeldSeq);
             if (record == null)
@@ -719,10 +804,15 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             snapshotDue = false;
             foreach (var entry in entries.Values)
                 entry.Kept = false;
+            // This table is the lobby's now: what was held over a lost connection stays.
+            ConfirmHeld();
             return;
         }
         if (controller != askedController)
         {
+            // A new controller to ask: the spawns held over a lost connection wait for its answer afresh.
+            if (askedController != 0 && confirmBy != null)
+                confirmBy = now + SnapshotLimit;
             askedController = controller;
             waitingSince = now;
             askedAgain = false;
@@ -733,6 +823,44 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             askedAgain = true;
         SnapshotRequests++;
         due.Add(new Outgoing(new SnapRequestPayload(), controller));
+    }
+
+    /// <summary>The snapshot settled (or none is owed any more): the spawns held over a lost connection and not confirmed by it go after <see cref="ConfirmGrace"/>.</summary>
+    private void Settled(long now) => confirmBy = HeldActors == 0 ? null : now + ConfirmGrace;
+
+    /// <summary>
+    /// The held spawns past their wait are to go; each one to go deleted here alone (its game side's handle; nothing is sent, it was never
+    /// yours) and forgotten, a refused delete tried again a second later.
+    /// </summary>
+    private void Unhold(long now)
+    {
+        if (confirmBy is { } by && now >= by)
+        {
+            confirmBy = null;
+            foreach (var entry in entries.Values.Where(entry => entry.Held))
+            {
+                entry.Held = false;
+                entry.Expired = true;
+                log?.Invoke($"GPose Together: another member's spawn {entry.Id:D} wasn't confirmed after the connection came back; it goes here.");
+            }
+        }
+        if (game.Busy)
+            return;
+        foreach (var entry in entries.Values.Where(entry => entry.Expired && now >= entry.RetryAt).ToArray())
+        {
+            if (entry.Local is { } local)
+            {
+                var result = Run(() => game.Delete(entry.Kind, local));
+                if (result == ApplyResult.Deferred)
+                    continue;
+                if (result == ApplyResult.Failed)
+                {
+                    entry.RetryAt = now + RetryWait;
+                    continue;
+                }
+            }
+            entries.Remove(entry.Id);
+        }
     }
 
     /// <summary>
@@ -1003,6 +1131,14 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             if (!deleted && (record == null || !TogetherCodec.Valid(kind, record)))
                 continue;
             var owner = item["owner"]?.GetValueKind() == JsonValueKind.Number && item["owner"]!.GetValue<double>() is var number && number == (int)number ? (int)number : 0;
+            // A spawn of yours the lobby still holds though this client doesn't (its id lost with a reload): deleted everywhere, never made here.
+            if (kind == SceneKind.Actor && !deleted && self is { } mine && ActorRecords.MakerOf(record)?.Character == mine &&
+                !(entries.TryGetValue(id, out var known) && (known.Own || known.Kind != kind)))
+            {
+                Sweep(id, owner, seq, members);
+                mentioned.Add(id);
+                continue;
+            }
             if (!entries.TryGetValue(id, out var entry))
                 // A delete of an object never seen here is a tombstone at its seq: an older value of it can't bring it back.
                 entries[id] = entry = new Entry(id, kind, members.Contains(owner) ? owner : controller) { Gone = true, HeldSeq = deleted ? seq : 0 };
@@ -1017,11 +1153,16 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             else if (members.Contains(owner))
                 entry.Owner = owner;
             mentioned.Add(id);
+            // Another member's spawn held over a lost connection: the lobby still has it (a delete of it goes as any delete).
+            entry.Held = entry.Expired = false;
             Offer(entry, deleted ? null : (JsonObject)record!.DeepClone(), seq);
         }
         foreach (var entry in entries.Values.Where(entry => entry.Kept))
         {
             entry.Kept = false;
+            // Another member's spawn the snapshot didn't name is never yours to send: it waits for its maker, or goes (Settled).
+            if (entry is { Kind: SceneKind.Actor, Own: false })
+                continue;
             if (!mentioned.Contains(entry.Id))
             {
                 if (entry is { Gone: false, Local: not null })
@@ -1035,6 +1176,28 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 Offer(stateTable[kind], (JsonObject)state.DeepClone(), seq);
         snapshotDue = false;
         Snapshots++;
+        Settled(clock());
+    }
+
+    /// <summary>
+    /// A spawn of yours from before a reload, named by the snapshot (its maker your character, its id none of yours here): its delete goes out,
+    /// which every client takes from you as its maker, and it is kept here as a tombstone, never made.
+    /// </summary>
+    private void Sweep(Guid id, int owner, long seq, ICollection<int> members)
+    {
+        if (!entries.TryGetValue(id, out var entry))
+            entries[id] = entry = new Entry(id, SceneKind.Actor, members.Contains(owner) ? owner : controller);
+        if (entry.Local is { } local)
+            Run(() => game.Delete(SceneKind.Actor, local));
+        entry.Local = null;
+        entry.Gone = true;
+        entry.Remake = entry.Held = entry.Expired = entry.Kept = false;
+        entry.Maker = self;
+        entry.HeldSeq = Math.Max(entry.HeldSeq, seq);
+        DropPending(entry);
+        Swept++;
+        Deleted(entry, waiting);
+        log?.Invoke($"GPose Together: a spawn of yours from an earlier session ({id:D}) was still in the lobby; it is deleted everywhere.");
     }
 
     private static long? Seq(JsonObject item) =>

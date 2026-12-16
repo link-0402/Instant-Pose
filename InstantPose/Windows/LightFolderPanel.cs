@@ -64,9 +64,13 @@ internal sealed class LightFolderPanel(LightSetupActions actions)
             (problem, note) = actions.SetCentre(id, subject);
         }
         var off = groups.ControlsOff(id);
+        // Another GPose Together member editing one of its lights: the controls would move theirs too.
+        var held = groups.Held(id);
         if (off != null)
             Ui.HintWrapped("Set a centre to use the controls below.");
-        using (Ui.Disabled(off != null))
+        else if (held != null)
+            Ui.HintWrapped(held);
+        using (Ui.Disabled(off != null || held != null))
             DrawControls(groups, id, subject);
         DrawDarken(session);
         using (Ui.Disabled(off != null))

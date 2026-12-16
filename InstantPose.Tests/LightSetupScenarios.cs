@@ -42,6 +42,7 @@ internal static class LightSetupScenarios
         Scenarios.Run(PickAndPanelState);
         Scenarios.Run(NestedCentresFollow);
         Scenarios.Run(RestoreGivesTheCentre);
+        Scenarios.Run(HeldLightsSkipped);
     }
 
     private const float Near = 1e-4f;
@@ -463,6 +464,24 @@ internal static class LightSetupScenarios
         f.Groups.SetSize(folder, 1);
         f.Groups.SetTurn(folder, 0);
         Assertions.Check(f.Groups.Lights(folder).Select(f.Read).Zip(before).All(pair => Alike(pair.Second, pair.First)), "controls: from the limits back to the start, every light as it was");
+    }
+
+    /// <summary>GPose Together (gpose-together-map 3.14): a light another member is editing is skipped by the folder's controls and named; the folder says it is held.</summary>
+    static void HeldLightsSkipped()
+    {
+        var f = new Fixture();
+        var folder = f.Groups.Place(ThreePoint, Centre, 0, Alice).Folder!.Value;
+        var ids = f.Groups.Lights(folder);
+        Assertions.Check(f.Groups.Held(folder) == null, "held: without Together nothing is held");
+        f.Groups.HeldBy = id => id == ids[1] ? "Ada is editing this light." : null;
+        Assertions.Check(f.Groups.Held(folder) == "Ada is editing this light.", $"held: the folder says why its controls are off ({f.Groups.Held(folder)})");
+        var before = ids.Select(f.Read).ToList();
+        var why = f.Groups.SetStrength(folder, 2);
+        var after = ids.Select(f.Read).ToList();
+        Assertions.Check(why == "Fill was skipped: Ada is editing this light." && Same(after[0].Intensity, before[0].Intensity * 2) && after[1] == before[1],
+            $"held: Strength changes the others and skips the held light, named ({why})");
+        f.Groups.HeldBy = null;
+        Assertions.Check(f.Groups.SetStrength(folder, 1) == null && f.Groups.Held(folder) == null, "held: let go, the controls reach every light again");
     }
 
     static void SizeScalesRangeAndIntensity()

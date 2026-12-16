@@ -59,6 +59,7 @@ internal sealed partial class BridgeTools
                 {
                     var props = session.Props;
                     var prop = props.Find(id) ?? throw new ArgumentException($"There is no prop {id}.");
+                    Refused(session.HeldBy(InstantPose.Together.SceneKind.Prop, id));
                     var done = new List<string>();
                     switch (String(arguments, "move"))
                     {
@@ -104,7 +105,7 @@ internal sealed partial class BridgeTools
             case "delete":
             {
                 var id = PropIdArgument(arguments);
-                var message = OnFramework(() => session.Props.Delete(id) is { } why ? throw new ArgumentException(why) : $"Deleted prop {id}.");
+                var message = OnFramework(() => (session.HeldBy(InstantPose.Together.SceneKind.Prop, id) ?? session.Props.Delete(id)) is { } why ? throw new ArgumentException(why) : $"Deleted prop {id}.");
                 framework.DelayTicks(2).GetAwaiter().GetResult();
                 return OnFramework(() => PropsNode(message));
             }

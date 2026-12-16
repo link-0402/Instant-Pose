@@ -17,6 +17,9 @@ internal sealed partial class BridgeTools
     /// </summary>
     private string BoneLinkChange(JsonObject arguments, BoneLinkTarget target, bool attach)
     {
+        // Another GPose Together member editing the light or prop: refused as its editor greys.
+        if (session.HeldBy(target.Kind == BoneLinkKind.Light ? InstantPose.Together.SceneKind.Light : InstantPose.Together.SceneKind.Prop, target.Id) is { } held)
+            throw new ArgumentException(held);
         var links = session.BoneLinks;
         if (!attach)
             return links.Detach(target) ? $"Detached {target}." : throw new ArgumentException($"{Capital(target)} isn't attached to a bone.");

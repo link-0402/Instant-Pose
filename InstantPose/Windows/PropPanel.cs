@@ -114,6 +114,11 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
     private void DrawEditor(PoseSession session, PropView prop, PoseEditor? editor)
     {
         Ui.Hint($"Model {prop.Model}");
+        // Another GPose Together member editing it: said, and greyed until they let go.
+        var held = session.HeldBy(Together.SceneKind.Prop, prop.Id);
+        if (held != null)
+            Ui.HintWrapped(held);
+        using var disabled = Ui.Disabled(held != null);
         Ui.SectionHeader("Transform");
         if (!fieldsHeld || fieldsFor != prop.Id)
         {
@@ -154,14 +159,14 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         }
         fieldsHeld = taken;
         if (changed)
-            problem = session.Props.SetTransform(prop.Id, new ActorTransform(position, BoneOffset.FromEuler(euler), scale));
+            problem = session.HeldBy(Together.SceneKind.Prop, prop.Id) ?? session.Props.SetTransform(prop.Id, new ActorTransform(position, BoneOffset.FromEuler(euler), scale));
 
         // The row wraps in the main window's 340 px.
         if (Ui.IconTextButton(FontAwesomeIcon.Magnet, "Move to you", "Rotation and scale stay as they are."))
-            problem = session.Props.MoveToYou(prop.Id);
+            problem = session.HeldBy(Together.SceneKind.Prop, prop.Id) ?? session.Props.MoveToYou(prop.Id);
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Video, "Move to camera"));
         if (Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Moves it under the camera at its own height. Rotation and scale stay."))
-            problem = session.Props.MoveToCamera(prop.Id);
+            problem = session.HeldBy(Together.SceneKind.Prop, prop.Id) ?? session.Props.MoveToCamera(prop.Id);
         if (places != null)
         {
             UiHelpers.SameLineIfFits(ImGui.GetFrameHeight());
@@ -171,9 +176,11 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
                 Id = $"prop:{id}",
                 Turns = true,
                 Read = () => session.Props.Views.FirstOrDefault(view => view.Id == id) is { } now ? (now.Transform.Position, now.Transform.Rotation) : null,
-                Write = (position, rotation) => session.Props.Views.FirstOrDefault(view => view.Id == id) is { } now
+                Write = (position, rotation) => session.HeldBy(Together.SceneKind.Prop, id) ?? (session.Props.Views.FirstOrDefault(view => view.Id == id) is { } now
                     ? session.Props.SetTransform(id, now.Transform with { Position = position, Rotation = rotation })
-                    : "The prop is gone.",
+                    : "The prop is gone."),
+                // Another GPose Together member editing it: no drag begins.
+                Begin = () => session.HeldBy(Together.SceneKind.Prop, id) == null,
                 Live = () => picked == id && session.Props.Views.Any(view => view.Id == id),
             }, turns: true);
             if (places.Shows($"prop:{id}") && places.Problem is { } placeProblem)
@@ -225,7 +232,8 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
                 ImGui.SameLine();
                 if (ImGui.Selectable($"{stain.Name}##stain-pick-{stain.Id}", stain.Id == now))
                 {
-                    problem = stainChannel == 0 ? session.Props.Restain(prop.Id, stain.Id, prop.Stain1) : session.Props.Restain(prop.Id, prop.Stain0, stain.Id);
+                    problem = session.HeldBy(Together.SceneKind.Prop, prop.Id) ??
+                          (stainChannel == 0 ? session.Props.Restain(prop.Id, stain.Id, prop.Stain1) : session.Props.Restain(prop.Id, prop.Stain0, stain.Id));
                     ImGui.CloseCurrentPopup();
                 }
             }

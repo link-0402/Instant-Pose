@@ -14,12 +14,20 @@ namespace InstantPose.Together;
 /// its own: while one is open the session connects there (<see cref="Connect"/>), and any real create or join ends it first
 /// (<see cref="EndGhost"/>), so a real lobby never lands on it. The ghost claims a player character from the world, picked by its object index
 /// (1 to 199) or its name; you join as <paramref name="identity"/> says (null before login). The ghost also makes spawns of its own (G4b), each
-/// with a look read from a <c>.chara</c> file or from a GPose actor here (<paramref name="charas"/>), and poses or deletes them. Framework thread only.
+/// with a look read from a <c>.chara</c> file or from a GPose actor here (<paramref name="charas"/>), and poses or deletes them. For G5a (section
+/// 3.13) the ghost holds locks (sent again every beat, or gone silent), its connection drops (half-open, the relay still listing it, or closed)
+/// and it comes back as a new member with the same character; and your own connection to the ghost lobby drops with a relay close code, so the
+/// session reconnects over the loopback relay. Framework thread only.
 /// </summary>
 internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IObjectTable objects, Func<TogetherIdentity?> identity, CharaFileActions charas)
     : IDisposable
 {
     private LoopbackRelay? relay;
+    private byte[]? ghostCode;
+    // The session's connection to the ghost lobby (the last one made), and the ghost's.
+    private ITransport? selfTransport, ghostTransport;
+    // The ghost whose connection dropped: its hello and spawns, for it to come back.
+    private (HelloPayload Hello, IReadOnlyDictionary<Guid, System.Text.Json.Nodes.JsonObject> Actors)? dropped;
 
     public TogetherSession Session { get; set; } = null!;
 
@@ -36,7 +44,7 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
     public bool GhostLobby => relay != null;
 
     /// <summary>The session's transport to a ghost lobby, or null for the real relay.</summary>
-    public ITransport? Connect(string lobbyId) => relay?.Connect(lobbyId);
+    public ITransport? Connect(string lobbyId) => relay == null ? null : selfTransport = relay.Connect(lobbyId);
 
     /// <summary>
     /// A ghost lobby made with you in it (any lobby you are in is left first), and a ghost member claiming the player character at
@@ -52,8 +60,67 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
         Session.Leave();
         relay = new LoopbackRelay();
         Session.Create(me);
-        Ghost = new TogetherGhost(relay.Connect(Session.LobbyId!), LobbyCode.Parse(Session.Code)!, new HelloPayload(me.Plugin, claimed.Name, claimed.World));
+        ghostCode = LobbyCode.Parse(Session.Code)!;
+        ghostTransport = relay.Connect(Session.LobbyId!);
+        Ghost = new TogetherGhost(ghostTransport, ghostCode, new HelloPayload(me.Plugin, claimed.Name, claimed.World));
         return $"Ghost lobby {Session.Code} made: a ghost member claims {claimed.Name} ({claimed.World}) from object {claimed.Index}. Enter GPose for its stand-in.";
+    }
+
+    /// <summary>
+    /// The ghost takes or gives back the soft lock on <paramref name="obj"/> (an actor's sync id, or <c>env</c>), sent again every beat unless
+    /// <paramref name="heartbeat"/> is false. The reply line.
+    /// </summary>
+    public string GhostLock(string obj, bool on, bool heartbeat)
+    {
+        if (Ghost == null)
+            return "No ghost: start one with /ipose together ghost start <index or name>.";
+        if (obj != "env" && !Guid.TryParse(obj, out _))
+            return $"'{obj}' is neither an actor id nor env.";
+        Ghost.Lock(obj, on, heartbeat);
+        return on ? $"The ghost holds the lock on {obj}{(heartbeat ? ", sent again every beat" : ", silent from now")}." : $"The ghost gave back the lock on {obj}.";
+    }
+
+    /// <summary>
+    /// The ghost's connection drops without a close: with <paramref name="linger"/> the relay still lists it (half-open), else the relay tells
+    /// the others it left; with <paramref name="rejoin"/> it comes back at once as a new member with the same character. The reply line.
+    /// </summary>
+    public string GhostDrop(bool linger, bool rejoin)
+    {
+        if (Ghost == null || relay == null || ghostTransport == null)
+            return "No ghost: start one with /ipose together ghost start <index or name>.";
+        relay.Drop(ghostTransport, null, linger);
+        dropped = (Ghost.Hello, new Dictionary<Guid, System.Text.Json.Nodes.JsonObject>(Ghost.Records));
+        Ghost.Dispose();
+        Ghost = null;
+        ghostTransport = null;
+        var line = linger ? "The ghost's connection dropped half-open: the relay still lists it." : "The ghost's connection dropped: the relay told the others it left.";
+        return rejoin ? $"{line} {GhostRejoin()}" : $"{line} ghost_rejoin brings it back as a new member.";
+    }
+
+    /// <summary>The ghost whose connection dropped comes back as a new member with the same character, its spawns its own still. The reply line.</summary>
+    public string GhostRejoin()
+    {
+        if (Ghost != null)
+            return "The ghost is still here: drop it first.";
+        if (dropped is not { } back || relay == null || ghostCode == null || Session.LobbyId == null)
+            return "No dropped ghost to bring back.";
+        ghostTransport = relay.Connect(Session.LobbyId);
+        Ghost = new TogetherGhost(ghostTransport, ghostCode, back.Hello, actors: back.Actors);
+        dropped = null;
+        return $"The ghost came back as {back.Hello.Name} ({back.Hello.World}), a new member.";
+    }
+
+    /// <summary>
+    /// Your own connection to the ghost lobby drops with the relay's close <paramref name="code"/> (1006: lost without a close), so the session
+    /// reconnects (or closes, for a code that ends it); with <paramref name="linger"/> the relay still lists your old member. The reply line.
+    /// </summary>
+    public string DropSelf(int code, bool linger)
+    {
+        if (relay == null || selfTransport == null)
+            return "Your connection can be dropped in a ghost lobby only: start one with /ipose together ghost start <index or name>.";
+        var reason = code == 1006 ? "The relay couldn't be reached: the connection was lost without a close." : LoopbackRelay.CloseReason(code);
+        relay.Drop(selfTransport, reason, linger);
+        return $"Your connection dropped ({reason}){(linger ? ", the relay still listing your old member" : "")}.";
     }
 
     /// <summary>
@@ -149,6 +216,9 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
         Ghost?.Dispose();
         Ghost = null;
         relay = null;
+        ghostCode = null;
+        selfTransport = ghostTransport = null;
+        dropped = null;
     }
 
     /// <summary><c>map &lt;member&gt; &lt;index&gt;</c> or <c>map &lt;member&gt; auto</c>. The reply line.</summary>

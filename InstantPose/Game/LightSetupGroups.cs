@@ -65,6 +65,15 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         return null;
     }
 
+    /// <summary>
+    /// Why a light, by its id, is another GPose Together member's to edit now (their soft lock), or null; null while Together isn't running.
+    /// The controls skip such a light and say so.
+    /// </summary>
+    public Func<int, string?>? HeldBy { get; set; }
+
+    /// <summary>Why the folder's controls are off for you now: another GPose Together member editing one of its lights (the first one's refusal), or null.</summary>
+    public string? Held(Guid folder) => HeldBy is { } held ? Lights(folder).Select(held).FirstOrDefault(why => why != null) : null;
+
     /// <summary>The ids of the lights the folder holds now, through the folders in it.</summary>
     public IReadOnlyList<int> Lights(Guid folder) => [.. tree.ItemsIn(folder).Where(item => item.Kind == SceneItemKind.Light).Select(item => item.Id)];
 
@@ -269,7 +278,8 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
 
     /// <summary>
     /// Writes <paramref name="change"/> of each light the folder holds now, read as it is: its position, turn, intensity and (but a world
-    /// light's) range. A light gone is skipped. The problems joined, or null.
+    /// light's) range. A light gone is skipped, and one another GPose Together member is editing (<see cref="HeldBy"/>), said. The problems
+    /// joined, or null.
     /// </summary>
     private string? Apply(Guid folder, Func<LightValues, LightValues> change)
     {
@@ -278,6 +288,11 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         {
             if (lights.Read(id) is not { } read)
                 continue;
+            if (HeldBy?.Invoke(id) is { } held)
+            {
+                problems.Add($"{lights.Find(id)?.Label ?? $"Light {id}"} was skipped: {held}");
+                continue;
+            }
             var fields = LightFields.Position | LightFields.Rotation | LightFields.Intensity;
             if (LightSetupMath.Ranged(read.Values.LightShape))
                 fields |= LightFields.Range;

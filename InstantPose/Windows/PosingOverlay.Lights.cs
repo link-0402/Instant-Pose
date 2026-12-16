@@ -195,11 +195,14 @@ internal sealed partial class PosingOverlay
     /// Ctrl snaps the move to steps (<see cref="GizmoSnap"/>); Shift (not Ctrl+Shift with the hold snap on, <see cref="GizmoSnap.Drops"/>) on a
     /// frame whose change is a move alone drops the light onto the world surface
     /// under the mouse, so a turn, or a frame the mouse stood still, never jumps it there. Where the ray hits nothing the light stays as dragged.
+    /// No gizmo either on a light another GPose Together member is editing.
     /// </summary>
     private void DrawLightGizmo(LightList lights, LightPanel panel, LightTarget? target, Matrix4x4 view, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
     {
         lightGizmoOver = false;
-        if (target is not { } light || !PoseGizmo.Project(light.Values.Position, toClip, viewport.Pos, viewport.Size, out _))
+        // No gizmo on a light another GPose Together member is editing (its editor says who); a drag going on ends.
+        if (target is not { } light || !PoseGizmo.Project(light.Values.Position, toClip, viewport.Pos, viewport.Size, out _) ||
+            light.Pick.Id is { } shared && editor.Session.HeldBy(Together.SceneKind.Light, shared) != null)
         {
             EndLightDrag();
             return;

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace InstantPose.Together;
 
@@ -12,6 +13,12 @@ internal enum TogetherState
     Connecting,
 
     Joined,
+
+    /// <summary>
+    /// The connection was lost for a reason that doesn't end the session: it is made again, the lobby and what came from it held meanwhile
+    /// (<see cref="TogetherSession.StateText"/> says which try is next).
+    /// </summary>
+    Reconnecting,
 
     /// <summary>The lobby was left for a reason other than your own leave (<see cref="TogetherSession.Problem"/> says which).</summary>
     Closed,
@@ -36,6 +43,9 @@ internal sealed class TogetherMember(int id, long order)
     public bool Conflict { get; set; }
 }
 
+/// <summary>A soft lock as the UI shows it: the object, the member holding it, how long it has been held and how long since its holder was last heard on it, in milliseconds.</summary>
+internal sealed record TogetherLock(string Object, int Holder, long Age, long Silent);
+
 /// <summary>Why a received payload was dropped.</summary>
 internal enum DropReason
 {
@@ -59,25 +69,34 @@ internal enum DropReason
 
     /// <summary>It changes a character two members' hellos name.</summary>
     Conflict,
+
+    /// <summary>Its sender is a connection left behind: its character came back as a newer member.</summary>
+    Superseded,
 }
 
 /// <summary>
-/// One player's GPose Together session (gpose-together-map sections 3.2, 3.8 and 3.9): create or join a lobby by its code, leave it; the members
-/// and their hellos (Instant Pose's version, the character, the protocol), a different version refused here with a clear message (the newcomer
-/// leaves); the scene controller role as the relay's <c>controller</c> frames say, asked for, answered and given; the soft locks each member's
-/// gestures hold, yours included; and the pose and model transform changes of the actors each member owns, sent from the
+/// One player's GPose Together session (gpose-together-map sections 3.2, 3.8, 3.9 and 3.13): create or join a lobby by its code, leave it; the
+/// members and their hellos (Instant Pose's version, the character, the protocol), a different version refused here with a clear message (the
+/// newcomer leaves); a hello naming a character an older member names too supersedes that one (a connection left behind by a drop, which the
+/// relay notices only later): it is treated as left here at once and what it still sends is dropped; an older session of yours hearing it
+/// says so and goes on (never kicked by a hello); the scene controller role as the relay's <c>controller</c> frames say, asked for, answered and given; the soft locks each member's
+/// gestures hold, yours included, yours sent again every <see cref="LockBeat"/> and another member's dropped after <see cref="LockExpiry"/>
+/// without a word from its holder on it; and the pose and model transform changes of the actors each member owns, sent from the
 /// <see cref="ChangeFeed"/> and applied through <see cref="RemoteApply"/>. A change of an actor you own, or of one another member owns, is
 /// dropped; a kind only the controller sends is dropped from anyone else; a kind this version doesn't apply is ignored. What a member sends before
 /// their hello comes is held (at most <see cref="EarlyFrames"/> payloads and <see cref="EarlyBytes"/>, the oldest dropped past that) and taken in
 /// order once it does; it goes if they leave or are refused. Every payload is sealed
 /// with the lobby's key. Frames go out under the relay's rate limit (<see cref="SendRate"/> a second, bursts of <see cref="SendBurst"/>, a little
 /// under the relay's 60 and 120): one that can't go yet is held and sent on a later tick, in order, never dropped, and the feed isn't asked for
-/// more while any is held (what it holds is absolute, so it only merges). Everything happens on the framework thread in <see cref="Tick"/>: the
-/// transport's frames, the feed's payloads and the applies. Owns the feed. With a <see cref="SceneSync"/> (G1b, section 3.10) it also carries the
+/// more while any is held (what it holds is absolute, so it only merges). A connection lost after the welcome for a reason that isn't
+/// <see cref="Terminal"/> is made again (<see cref="TogetherState.Reconnecting"/>): a try after 1, 2, 4, 8, 15 and 30 s, then every 30 s, for
+/// <see cref="ReconnectFor"/>, then the session closes; meanwhile the lobby's code, your spawns' ids and the scene's table (other members' spawns
+/// too) are kept, and the join goes as any join does. Everything happens on the framework thread in <see cref="Tick"/>: the transport's frames,
+/// the feed's payloads and the applies. Owns the feed. With a <see cref="SceneSync"/> (G1b, section 3.10) it also carries the
 /// scene: the lights, props and cameras anyone changes, the controller's environment, studio set, stage and void mode, and a snapshot from the
 /// controller to each newcomer; without one those kinds are ignored. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
+internal sealed partial class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
     SceneSync? scene = null)
     : IDisposable
 {
@@ -87,6 +106,15 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
     /// <summary>What is held per member before their hello: payloads, and their sealed size in all.</summary>
     public const int EarlyFrames = 256, EarlyBytes = 1 << 20;
 
+    /// <summary>How often each lock you hold is sent again, and how long another member's lock lasts here with no word from them on it, in milliseconds.</summary>
+    public const long LockBeat = 2000, LockExpiry = 5000;
+
+    /// <summary>How long a lost connection is tried again before the session closes, and how long one try may go without a welcome, in milliseconds.</summary>
+    public const long ReconnectFor = 300_000, AttemptWait = 15_000;
+
+    /// <summary>The waits before each try to connect again, the last repeated.</summary>
+    public static readonly long[] RetryDelays = [1000, 2000, 4000, 8000, 15_000, 30_000];
+
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Queue<Action<ITransport>> outbox = [];
     private double tokens = SendBurst;
@@ -94,29 +122,54 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
     private readonly Dictionary<int, TogetherMember> members = [];
     private readonly List<int> requests = [];
     private readonly Dictionary<string, int> locks = new(StringComparer.Ordinal);
+    // When each lock was taken by its holder, and when its holder was last heard on it (yours: last sent).
+    private readonly Dictionary<string, (long Since, long Heard)> lockTimes = new(StringComparer.Ordinal);
+    // The relay seq of the lock-on that began each hold (yours: its ack's; 0 until that comes): of two grabs crossing, the earlier wins.
+    private readonly Dictionary<string, long> lockSeqs = new(StringComparer.Ordinal);
     private readonly Dictionary<DropReason, int> drops = [];
     // Each member's payloads that came before their hello, in order, with their seq and sealed size, and that size in all.
     private readonly Dictionary<int, (Queue<(TogetherPayload Payload, long Seq, int Bytes)> Frames, int Bytes)> early = [];
     // Each data frame sent and not yet answered, by its ref (from 1, increasing per connection), with what hears the relay's answer: the relay's
     // ack and any error it sends for a data frame carry the frame's ref; errors to control frames carry none and answer nothing here.
     private readonly Dictionary<long, Action<long>?> unacked = [];
+    // Members superseded by a newer one naming the same character (your own connection from before a drop too): dropped until the relay says left.
+    private readonly HashSet<int> superseded = [];
+    // Every name and world a hello brought since the lobby was opened, with the member id that sent it last: what a problem or note may name.
+    private readonly Dictionary<(string Name, uint World), int> named = [];
     private long lastRef;
     private ITransport? transport;
     private PayloadCrypto? crypto;
     private TogetherIdentity? me;
+    // Welcomed into this lobby since it was opened: a connection lost after that is made again.
+    private bool welcomed;
+    // Your member ids from before each drop in this lobby (cleared when it closes), the drop's time, when the next try may go, and when the
+    // try now running went.
+    private readonly HashSet<int> pastYou = [];
+    // The welcome's members taken for your own past connections by their id alone, with their join order: an id the relay gave out again
+    // (member ids start over once a lobby empties) shows itself by a hello naming another character, and is a member again then.
+    private readonly Dictionary<int, long> pastListed = [];
+    private long reconnectSince, retryAt, attemptAt;
+    // Back after a drop with the role still on your old connection: the scene's held spawns wait for it to move.
+    private bool awaitingRole;
 
     public TogetherState State { get; private set; }
 
     /// <summary>Why the session can't go on, or why the last action failed; null when all is well.</summary>
     public string? Problem { get; private set; }
 
+    /// <summary>
+    /// Every character a hello named since the lobby was opened (refused ones too), with the member id that named it last, kept past a close:
+    /// what <see cref="Problem"/> and <see cref="Note"/> may name, so the UI can mask them under Hide player names.
+    /// </summary>
+    public IReadOnlyDictionary<(string Name, uint World), int> Named => named;
+
     /// <summary>Something to tell the player that isn't a problem (a request declined), or null.</summary>
     public string? Note { get; private set; }
 
-    /// <summary>The lobby's code as shown, while in one.</summary>
+    /// <summary>The lobby's code as shown, while in one, and after it closed for a reason other than your own leave.</summary>
     public string? Code { get; private set; }
 
-    /// <summary>The id the relay knows the lobby by, while in one.</summary>
+    /// <summary>The id the relay knows the lobby by, as long as <see cref="Code"/>.</summary>
     public string? LobbyId { get; private set; }
 
     /// <summary>Your member id, 0 before the welcome.</summary>
@@ -126,6 +179,29 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
     public int Controller { get; private set; }
 
     public bool IsController => State == TogetherState.Joined && You == Controller;
+
+    /// <summary>Whether the session is in a lobby: joined, or its connection being made again (what came from the lobby is held).</summary>
+    public bool InLobby => State is TogetherState.Joined or TogetherState.Reconnecting;
+
+    /// <summary>The tries to connect again made since the connection was lost (the one running included); 0 when not reconnecting.</summary>
+    public int Tries { get; private set; }
+
+    /// <summary>Why the connection was lost, while it is made again; null otherwise.</summary>
+    public string? Lost { get; private set; }
+
+    /// <summary>How long until the next try, in milliseconds, while reconnecting with none running; null otherwise.</summary>
+    public long? NextTry => State == TogetherState.Reconnecting && transport == null ? Math.Max(0, retryAt - clock()) : null;
+
+    /// <summary>How long the connection has been lost, in milliseconds, while reconnecting; 0 otherwise.</summary>
+    public long ReconnectingFor => State == TogetherState.Reconnecting ? clock() - reconnectSince : 0;
+
+    /// <summary>The state in words, reconnecting with its try: "reconnecting (try 2, next in 4s)", or "(try 2)" while it runs.</summary>
+    public string StateText => State switch
+    {
+        TogetherState.Reconnecting when NextTry is { } next => $"reconnecting (try {Tries + 1}, next in {(next + 999) / 1000}s)",
+        TogetherState.Reconnecting => $"reconnecting (try {Tries})",
+        _ => State.ToString().ToLowerInvariant(),
+    };
 
     /// <summary>The members, you included, by join order.</summary>
     public IReadOnlyList<TogetherMember> Members => [.. members.Values.OrderBy(member => member.Order)];
@@ -140,6 +216,19 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
 
     /// <summary>Who holds the lock on <paramref name="obj"/>, or null.</summary>
     public int? LockOwner(string obj) => locks.TryGetValue(obj, out var member) ? member : null;
+
+    /// <summary>The soft locks held now with their holders and ages, for the UI.</summary>
+    public IReadOnlyList<TogetherLock> LockList => [.. locks.Keys.Select(LockOf).OfType<TogetherLock>()];
+
+    /// <summary>The lock on <paramref name="obj"/>: its holder, how long it has been held and how long since its holder was heard on it; null when free.</summary>
+    public TogetherLock? LockOf(string obj)
+    {
+        if (!locks.TryGetValue(obj, out var holder))
+            return null;
+        var now = clock();
+        var (since, heard) = lockTimes.GetValueOrDefault(obj, (now, now));
+        return new TogetherLock(obj, holder, now - since, now - heard);
+    }
 
     /// <summary>Payloads dropped for <paramref name="reason"/> since the lobby was joined.</summary>
     public int Dropped(DropReason reason) => drops.GetValueOrDefault(reason);
@@ -165,7 +254,10 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         return Code!;
     }
 
-    /// <summary>Joins the lobby of <paramref name="code"/> as typed; false, with <see cref="Problem"/> saying why, when it isn't a code.</summary>
+    /// <summary>
+    /// Joins the lobby of <paramref name="code"/> as typed; false, with <see cref="Problem"/> saying why, when it isn't a code. The lobby being
+    /// reconnected to, as the same character: its next try goes now.
+    /// </summary>
     public bool Join(string code, TogetherIdentity identity)
     {
         if (LobbyCode.Parse(code) is not { } bytes)
@@ -173,11 +265,16 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
             Problem = $"That isn't a lobby code: a code is {LobbyCode.Characters} letters and digits, such as XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX.";
             return false;
         }
+        if (State == TogetherState.Reconnecting && LobbyCode.Keys(bytes).LobbyId == LobbyId && identity == me)
+        {
+            retryAt = clock();
+            return true;
+        }
         Open(bytes, identity);
         return true;
     }
 
-    /// <summary>Leaves the lobby, if in one.</summary>
+    /// <summary>Leaves the lobby, if in one, or stops reconnecting to it; its code is forgotten.</summary>
     public void Leave()
     {
         Close(null);
@@ -226,14 +323,24 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
     }
 
     /// <summary>
-    /// Once a tick on the framework thread: the relay's frames, then the frames held back, then your changes out (only once nothing is held),
-    /// then the others' applied.
+    /// Once a tick on the framework thread: the relay's frames, then, while reconnecting, the next try when it is due; joined, the locks gone
+    /// silent dropped, the frames held back, then your changes out (only once nothing is held), your locks sent again when due, then the
+    /// others' applied.
     /// </summary>
     public void Tick()
     {
         transport?.Pump();
+        if (State == TogetherState.Reconnecting)
+        {
+            Reconnect();
+            // GPose may end meanwhile: the scene still sees it, so nothing kept is taken for deleted once back.
+            scene?.Away();
+            return;
+        }
         if (State != TogetherState.Joined)
             return;
+        var now = clock();
+        ExpireLocks(now);
         Flush();
         if (outbox.Count == 0)
         {
@@ -242,6 +349,9 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
             foreach (var due in scene?.Take(Controller) ?? [])
                 Send(due.Payload, due.To, due.Sent);
         }
+        // Not while frames are held: a backlog holds the locks' own gives back too, and beats would only add to it.
+        if (outbox.Count == 0)
+            Beat(now);
         apply.Tick();
         scene?.Tick(Controller);
     }
@@ -268,9 +378,23 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
             return;
         }
         if (payload is LockPayload held && to == null)
-            Lock(held, You);
+        {
+            var fresh = held.On && LockOwner(held.Object) != You;
+            Lock(held, You, 0);
+            // A hold of yours begun: its seq is the relay's ack of this frame.
+            if (fresh)
+            {
+                var answer = sent;
+                sent = seq =>
+                {
+                    if (seq > 0 && LockOwner(held.Object) == You && lockSeqs.GetValueOrDefault(held.Object) == 0)
+                        lockSeqs[held.Object] = seq;
+                    answer?.Invoke(seq);
+                };
+            }
+        }
         if (payload is ScenePayload { Delete: true } gone && to == null)
-            locks.Remove(gone.Id.ToString("D"));
+            Unlock(gone.Id.ToString("D"));
         Queue(wire =>
         {
             unacked[reference] = sent;
@@ -308,56 +432,163 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         crypto = new PayloadCrypto(keys.PayloadKey);
         ids.Start(identity.Name, identity.World, keys.LobbyId);
         Problem = Note = null;
+        named.Clear();
         drops.Clear();
         Ignored = 0;
         tokens = SendBurst;
         tokensAt = clock();
         State = TogetherState.Connecting;
-        transport = connect(keys.LobbyId);
+        Connect();
+    }
+
+    /// <summary>A connection to the lobby, its frames heard from the next pump.</summary>
+    private void Connect()
+    {
+        transport = connect(LobbyId!);
         transport.Received += OnFrame;
         transport.Closed += OnClosed;
         transport.Connect();
     }
 
-    /// <summary>Leaves the lobby: <paramref name="why"/> null for your own leave (back to idle), else the reason it closed.</summary>
+    /// <summary>The connection let go, its events with it.</summary>
+    private void Disconnect()
+    {
+        if (transport == null)
+            return;
+        transport.Received -= OnFrame;
+        transport.Closed -= OnClosed;
+        transport.Dispose();
+        transport = null;
+    }
+
+    /// <summary>
+    /// Leaves the lobby: <paramref name="why"/> null for your own leave (back to idle, the code forgotten), else the reason it closed (the code
+    /// kept to show).
+    /// </summary>
     private void Close(string? why)
     {
-        if (transport != null)
-        {
-            transport.Received -= OnFrame;
-            transport.Closed -= OnClosed;
-            transport.Dispose();
-            transport = null;
-        }
+        Disconnect();
         crypto?.Dispose();
         crypto = null;
-        feed.Active = false;
         apply.Clear();
         // The scene's table stays for a join of the same lobby: what came from it keeps its ids.
         scene?.Leave();
-        unacked.Clear();
-        early.Clear();
-        lastRef = 0;
+        Reset();
         ids.Clear();
-        members.Clear();
-        requests.Clear();
-        locks.Clear();
-        outbox.Clear();
-        Asking = false;
-        You = Controller = 0;
-        Code = LobbyId = null;
-        if (why != null)
+        welcomed = false;
+        pastYou.Clear();
+        pastListed.Clear();
+        Tries = 0;
+        Lost = null;
+        if (why == null)
+            Code = LobbyId = null;
+        else
             Problem = why;
         if (State != TogetherState.Idle)
             State = why == null ? TogetherState.Idle : TogetherState.Closed;
     }
 
+    /// <summary>What belongs to one connection: the members, the locks, the frames in flight and held, the feed's interest.</summary>
+    private void Reset()
+    {
+        feed.Active = false;
+        unacked.Clear();
+        early.Clear();
+        lastRef = 0;
+        members.Clear();
+        requests.Clear();
+        locks.Clear();
+        lockTimes.Clear();
+        lockSeqs.Clear();
+        outbox.Clear();
+        superseded.Clear();
+        pastListed.Clear();
+        awaitingRole = false;
+        Asking = false;
+        You = Controller = 0;
+    }
+
+    /// <summary>
+    /// The connection was lost and will be made again: what belonged to it goes, the lobby's code and key, your spawns' ids, what was applied and
+    /// the scene's table (other members' spawns held) stay; the next try waits its turn. A try that failed comes here too.
+    /// </summary>
+    private void Suspend(string why)
+    {
+        var now = clock();
+        if (State != TogetherState.Reconnecting)
+        {
+            reconnectSince = now;
+            Tries = 0;
+        }
+        // Each connection of yours the relay may still list (a second drop within its liveness check leaves two).
+        if (You != 0)
+            pastYou.Add(You);
+        Disconnect();
+        scene?.Leave(hold: true);
+        Reset();
+        Lost = why;
+        State = TogetherState.Reconnecting;
+        retryAt = now + Delay();
+    }
+
+    private long Delay() => RetryDelays[Math.Min(Tries, RetryDelays.Length - 1)];
+
+    /// <summary>While reconnecting: given up past <see cref="ReconnectFor"/>; a try with no welcome past <see cref="AttemptWait"/> dropped; the next try once due.</summary>
+    private void Reconnect()
+    {
+        var now = clock();
+        if (now - reconnectSince >= ReconnectFor)
+        {
+            Close($"The connection to the lobby was lost and couldn't be made again within {ReconnectFor / 60_000} minutes: {Lost}");
+            return;
+        }
+        if (transport != null)
+        {
+            if (now - attemptAt < AttemptWait)
+                return;
+            Disconnect();
+            retryAt = now + Delay();
+            return;
+        }
+        if (now < retryAt)
+            return;
+        Tries++;
+        attemptAt = now;
+        // Every other member's id is forgotten; your spawns keep theirs (the same lobby, the same character).
+        ids.Start(me!.Name, me.World, LobbyId);
+        tokens = SendBurst;
+        tokensAt = now;
+        Connect();
+    }
+
+    /// <summary>
+    /// Whether a lost connection ends the session rather than being made again: the lobby full (4001), the relay's rate limit (4003: what
+    /// overran it would again), the transport closed by its own leave, a frame from the relay over the protocol's limit, and a relay refusing
+    /// the address (HTTP 400, 404 or 426). A close before the first welcome ends it too (<see cref="OnClosed"/>).
+    /// </summary>
+    public static bool Terminal(string reason) =>
+        reason.Contains($": {LoopbackRelay.LobbyFull}", StringComparison.Ordinal) || reason.Contains($": {LoopbackRelay.RateLimited}", StringComparison.Ordinal) ||
+        reason == QueuedTransport.LeftReason || reason.Contains("sent a frame over", StringComparison.Ordinal) || RefusedStatus().IsMatch(reason);
+
+    [GeneratedRegex("status code '(400|404|426)'")]
+    private static partial Regex RefusedStatus();
+
     // The relay's close codes said in words: 4001 a ninth member, 4003 too many frames, 4004 nothing heard for 75 s.
-    private void OnClosed(string reason) =>
-        Close(reason.Contains($": {LoopbackRelay.LobbyFull}", StringComparison.Ordinal) ? $"The lobby is full: at most {LoopbackRelay.MaxMembers} players."
+    private static string Words(string reason) =>
+        reason.Contains($": {LoopbackRelay.LobbyFull}", StringComparison.Ordinal) ? $"The lobby is full: at most {LoopbackRelay.MaxMembers} players."
             : reason.Contains($": {LoopbackRelay.RateLimited}", StringComparison.Ordinal) ? "The relay closed the connection: too many changes were sent too fast."
             : reason.Contains($": {LoopbackRelay.TimedOut}", StringComparison.Ordinal) ? "The relay closed the connection: it heard nothing from you for over a minute."
-            : reason);
+            : reason;
+
+    // Lost after a welcome for a reason that isn't terminal: made again; else closed. A full lobby while reconnecting is tried again too: your
+    // own connection from before the drop may hold the slot until the relay's liveness check frees it.
+    private void OnClosed(string reason)
+    {
+        if (welcomed && (!Terminal(reason) || State == TogetherState.Reconnecting && reason.Contains($": {LoopbackRelay.LobbyFull}", StringComparison.Ordinal)))
+            Suspend(Words(reason));
+        else
+            Close(Words(reason));
+    }
 
     private void OnFrame(RelayFrame frame)
     {
@@ -372,7 +603,10 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
                 Send(Hello(), frame.Id);
                 break;
             case RelayFrameKind.Left:
-                Left(frame.Id);
+                // A member superseded here already went; the relay's word of it only ends dropping what it sends.
+                pastListed.Remove(frame.Id);
+                if (!superseded.Remove(frame.Id))
+                    Left(frame.Id);
                 break;
             case RelayFrameKind.Controller:
                 // The relay drops every open request when the role moves.
@@ -381,6 +615,12 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
                 Asking = false;
                 // A controller who left hands its objects on here: the left frame came before this one.
                 scene?.Adopt(Controller, members.Keys);
+                // The role moved off your own connections from before a drop: the scene asks the new controller for the snapshot now.
+                if (awaitingRole && !pastYou.Contains(Controller))
+                {
+                    awaitingRole = false;
+                    scene?.Resettle();
+                }
                 break;
             case RelayFrameKind.ControlRequest:
                 // A repeated request is sent again by the relay: listed once.
@@ -410,21 +650,58 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
 
     private void Welcome(RelayFrame frame)
     {
+        var back = State == TogetherState.Reconnecting;
         You = frame.Id;
         Controller = frame.Controller;
         members.Clear();
         foreach (var member in frame.Members ?? [])
             members[member.Id] = new TogetherMember(member.Id, member.Order);
+        // Your connections from before a drop, still listed (the relay hasn't noticed they went): gone here, what they send never yours. By id
+        // alone: one whose hello names another character is someone else with that id given out again (Reclaim).
+        foreach (var past in pastYou)
+            if (past != You && members.Remove(past, out var listed))
+            {
+                superseded.Add(past);
+                pastListed[past] = listed.Order;
+            }
         // The relay lists you too; should it not, you are the newest.
         if (!members.ContainsKey(You))
             members[You] = new TogetherMember(You, members.Count == 0 ? 0 : members.Values.Max(member => member.Order) + 1);
         members[You].Hello = Hello();
         State = TogetherState.Joined;
+        welcomed = true;
+        if (back)
+        {
+            Note = $"Back in the lobby after {Tries} {(Tries == 1 ? "try" : "tries")}.";
+            Lost = null;
+            Tries = 0;
+        }
         feed.Active = true;
-        // Members there before you: the controller sends you the scene.
-        scene?.Start(You, Controller, members.Count > 1 && Controller != You, LobbyId!);
+        // Members there before you: the controller sends you the scene. Not a controller left behind by your own drop, who never will: what was
+        // held over the drop then waits for the role to move (the relay's liveness check), and a snapshot is asked of the next controller.
+        awaitingRole = Controller != You && pastYou.Contains(Controller);
+        scene?.Start(You, Controller, members.Count > 1 && Controller != You && !awaitingRole, LobbyId!, ids.Self, awaitingRole);
         scene?.Adopt(Controller, members.Keys);
         Send(Hello());
+    }
+
+    /// <summary>
+    /// A member the welcome took for your own past connection by its id, whose hello names another character: the relay gave the id out again
+    /// (ids start over once a lobby empties). A member again, its hello taken next; when it holds the role, the scene's snapshot is asked of it
+    /// now instead of waiting for the role to move.
+    /// </summary>
+    private void Reclaim(int id, long order)
+    {
+        pastListed.Remove(id);
+        superseded.Remove(id);
+        pastYou.Remove(id);
+        members[id] = new TogetherMember(id, order);
+        scene?.Adopt(Controller, members.Keys);
+        if (awaitingRole && Controller == id)
+        {
+            awaitingRole = false;
+            scene?.Resettle();
+        }
     }
 
     private void Left(int id)
@@ -433,11 +710,27 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         early.Remove(id);
         requests.Remove(id);
         foreach (var obj in locks.Where(held => held.Value == id).Select(held => held.Key).ToArray())
-            locks.Remove(obj);
+            Unlock(obj);
         apply.Drop(ids.RemoveMember(id));
         scene?.Adopt(Controller, members.Keys);
         Conflicts();
     }
+
+    /// <summary>
+    /// A member whose character came back as a newer member (or is yours, from before a drop): treated as left here at once (its locks, what it
+    /// sent before its hello and what waited for it go, its objects pass on), and what it still sends dropped until the relay says it left.
+    /// </summary>
+    private void Supersede(int id)
+    {
+        superseded.Add(id);
+        if (early.Remove(id, out var held))
+            for (var i = 0; i < held.Frames.Count; i++)
+                Drop(DropReason.Superseded);
+        Left(id);
+    }
+
+    // Which of two members naming one character joined later: the relay's order, then its id.
+    private static bool Newer(TogetherMember member, TogetherMember than) => member.Order != than.Order ? member.Order > than.Order : member.Id > than.Id;
 
     /// <summary>Who names a character someone else names too, as the ids say now; told once when a conflict comes.</summary>
     private void Conflicts()
@@ -453,10 +746,28 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
 
     private void Data(int from, string sealedPayload, long seq)
     {
+        // A past id of yours may be someone else's now: its hello is read to tell.
+        if (superseded.Contains(from) && !pastListed.ContainsKey(from))
+        {
+            Drop(DropReason.Superseded);
+            return;
+        }
         if (crypto!.Open(sealedPayload) is not { } plaintext || TogetherCodec.Decode(plaintext) is not { } payload)
         {
             Drop(DropReason.Unreadable);
             return;
+        }
+        if (pastListed.TryGetValue(from, out var order))
+        {
+            if (payload is not HelloPayload claim || SyncIds.CharacterId(claim.Name, claim.World) == ids.Self)
+            {
+                // Yours after all (or nothing to tell by yet): dropped as before; a hello naming you settles it.
+                if (payload is HelloPayload)
+                    pastListed.Remove(from);
+                Drop(DropReason.Superseded);
+                return;
+            }
+            Reclaim(from, order);
         }
         if (!members.TryGetValue(from, out var member))
             members[from] = member = new TogetherMember(from, long.MaxValue);
@@ -493,9 +804,18 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         early[member.Id] = (frames, held);
     }
 
-    /// <summary>A payload from a member whose hello came: applied, routed or dropped by its kind.</summary>
+    /// <summary>A payload from a member whose hello came: applied, routed or dropped by its kind; its holder heard on the object it names.</summary>
     private void Take(int from, TogetherPayload payload, long seq)
     {
+        if (locks.Count > 0 && payload switch
+            {
+                PosePayload pose => pose.Actor.ToString("D"),
+                ModelPayload model => model.Actor.ToString("D"),
+                ScenePayload change => change.Id.ToString("D"),
+                StatePayload state => state.StateKind,
+                _ => null,
+            } is { } obj)
+            Heard(from, obj);
         switch (payload)
         {
             case PosePayload pose when Owns(from, pose.Actor):
@@ -507,7 +827,7 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
             case PosePayload or ModelPayload:
                 break;
             case LockPayload held:
-                Lock(held, from);
+                Lock(held, from, seq);
                 break;
             case { } when TogetherCodec.ControllerOnly.Contains(payload.Kind) && from != Controller:
                 Drop(DropReason.ControllerOnly);
@@ -515,7 +835,7 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
             case ScenePayload change when scene != null:
                 // A delete gives the object's lock back, whoever held it.
                 if (change.Delete)
-                    locks.Remove(change.Id.ToString("D"));
+                    Unlock(change.Id.ToString("D"));
                 scene.Receive(change, from, seq, members.Keys, members.TryGetValue(from, out var sender) && sender is { Hello: { } named, Conflict: false } ? SyncIds.CharacterId(named.Name, named.World) : null);
                 break;
             case StatePayload state when scene != null:
@@ -536,11 +856,17 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         }
     }
 
-    /// <summary>A member's hello: a version that differs is refused (and you leave when they were here first); a first good one gets them your actors' poses and your locks.</summary>
+    /// <summary>
+    /// A member's hello: a version that differs is refused (and you leave when they were here first); one naming a character an older member
+    /// names supersedes that member (one naming yours is ignored here and said when it is newer), one older than such a member is
+    /// superseded itself; a first good one gets them your actors' poses and your locks.
+    /// </summary>
     private void Hello(TogetherMember member, HelloPayload hello)
     {
         if (member.Hello != null || member.Refused)
             return;
+        // Before anything could name them (a refusal, a supersede): the UI masks what does.
+        named[(hello.Name, hello.World)] = member.Id;
         if (hello.Plugin != me!.Plugin || hello.Protocol != TogetherCodec.Protocol)
         {
             member.Refused = true;
@@ -556,6 +882,8 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
                 Problem = problem;
             return;
         }
+        if (member.Id != You && Superseding(member, hello))
+            return;
         member.Hello = hello;
         // What another member sent on this character's id before the hello came isn't theirs to land.
         apply.Drop(ids.AddMember(member.Id, hello.Name, hello.World));
@@ -572,6 +900,36 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         if (early.Remove(member.Id, out var held))
             foreach (var (payload, seq, _) in held.Frames)
                 Take(member.Id, payload, seq);
+    }
+
+    /// <summary>
+    /// The hello names a character another member names too (a connection left behind by a drop): the older of the two is superseded. Naming
+    /// yours, it is never taken here: an older one is your own connection from before a drop; a newer one is said (the others take it as you
+    /// now) and ignored, but this session goes on (a hello could kick anyone otherwise, and a character can't be logged in twice). Whether the
+    /// hello's own member went (superseded here).
+    /// </summary>
+    private bool Superseding(TogetherMember member, HelloPayload hello)
+    {
+        var character = SyncIds.CharacterId(hello.Name, hello.World);
+        if (character == ids.Self && members.TryGetValue(You, out var self))
+        {
+            if (Newer(member, self))
+                Problem = $"Another connection in this lobby claims your character, {hello.Name} ({hello.World}): the others take that one as you now, so your " +
+                          "changes don't reach them. If that isn't you, leave and join again.";
+            Supersede(member.Id);
+            return true;
+        }
+        foreach (var other in members.Values.Where(other => other.Id != You && other.Id != member.Id && other.Hello is { } named &&
+                                                            SyncIds.CharacterId(named.Name, named.World) == character).ToArray())
+        {
+            if (!Newer(member, other))
+            {
+                Supersede(member.Id);
+                return true;
+            }
+            Supersede(other.Id);
+        }
+        return false;
     }
 
     /// <summary>Whether <paramref name="from"/> may change the actor; the drop counted when not.</summary>
@@ -593,12 +951,57 @@ internal sealed class TogetherSession(Func<string, ITransport> connect, SyncIds 
         return false;
     }
 
-    private void Lock(LockPayload held, int member)
+    /// <summary>
+    /// A lock taken (its holder heard, its age and seq kept while the same holder holds it) or given back by its holder. A lock-on from another
+    /// member while someone holds it takes it only when it went through the relay first (its <paramref name="seq"/> below the hold's), so two
+    /// grabs crossing end with the same holder on every client: your own hold not yet acked came later than any lock-on heard before its ack.
+    /// </summary>
+    private void Lock(LockPayload held, int member, long seq)
     {
         if (held.On)
+        {
+            var now = clock();
+            var same = locks.TryGetValue(held.Object, out var was) && was == member;
+            if (!same && locks.ContainsKey(held.Object) && member != You && lockSeqs.GetValueOrDefault(held.Object) is > 0 and var holding && holding < seq)
+                return;
+            var since = same && lockTimes.TryGetValue(held.Object, out var times) ? times.Since : now;
+            if (!same)
+                lockSeqs[held.Object] = seq;
             locks[held.Object] = member;
+            lockTimes[held.Object] = (since, now);
+        }
         else if (locks.TryGetValue(held.Object, out var holder) && holder == member)
-            locks.Remove(held.Object);
+            Unlock(held.Object);
+    }
+
+    private void Unlock(string obj)
+    {
+        locks.Remove(obj);
+        lockTimes.Remove(obj);
+        lockSeqs.Remove(obj);
+    }
+
+    /// <summary>A frame on the object from the member holding its lock: the lock is still theirs.</summary>
+    private void Heard(int from, string obj)
+    {
+        if (locks.TryGetValue(obj, out var holder) && holder == from && lockTimes.TryGetValue(obj, out var times))
+            lockTimes[obj] = (times.Since, clock());
+    }
+
+    /// <summary>Another member's locks with no word from them on it for <see cref="LockExpiry"/> go (a holder gone without giving them back); yours never do.</summary>
+    private void ExpireLocks(long now)
+    {
+        foreach (var (obj, holder) in locks.ToArray())
+            if (holder != You && lockTimes.TryGetValue(obj, out var times) && now - times.Heard >= LockExpiry)
+                Unlock(obj);
+    }
+
+    /// <summary>Each lock you hold is sent again <see cref="LockBeat"/> after it last went, so the others keep it (a gesture's short lock never is).</summary>
+    private void Beat(long now)
+    {
+        foreach (var (obj, holder) in locks.ToArray())
+            if (holder == You && lockTimes.TryGetValue(obj, out var times) && now - times.Heard >= LockBeat)
+                Send(new LockPayload(obj, true));
     }
 
     private HelloPayload Hello() => new(me!.Plugin, me.Name, me.World);

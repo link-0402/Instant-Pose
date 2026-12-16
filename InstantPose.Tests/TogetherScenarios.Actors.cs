@@ -503,8 +503,9 @@ internal static partial class TogetherScenarios
         a.Session.Join(b.Session.Code!, a.Me);
         Tick(players, 40);
         Assertions.Check(a.Session.You != was && a.Ids.IdOf(Spawn) == id && bWorld.Live.SequenceEqual([clone]) && bWorld.Clones == 1 && cWorld.Clones == 1 &&
-                         b.Actors!.Count == 1 && c.Actors!.Count == 1 && b.Rig().Sync.Count(SceneKind.Actor) == 1 && a.Rig().Sync.Count(SceneKind.Actor) == 1,
-            $"Ada back as member {a.Session.You} (was {was}): her spawn keeps its id, no second one anywhere");
+                         b.Actors!.Count == 1 && c.Actors!.Count == 1 && b.Rig().Sync.Count(SceneKind.Actor) == 1 && a.Rig().Sync.Count(SceneKind.Actor) == 1 &&
+                         a.Rig().Sync.Swept == 0,
+            $"Ada back as member {a.Session.You} (was {was}): her spawn keeps its id, no second one anywhere, nothing swept (the same instance)");
         var (poses, drops) = (PosesAt(b, clone.ObjectIndex), b.Session.Dropped(DropReason.NotOwner));
         TurnSpawn(a, Spawn, 0.9f);
         Tick(players, 3);

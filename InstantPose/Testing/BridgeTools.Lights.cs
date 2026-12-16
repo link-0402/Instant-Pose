@@ -57,7 +57,7 @@ internal sealed partial class BridgeTools
                 var (id, camera) = LightTarget(arguments);
                 var message = OnFramework(() =>
                 {
-                    Refuse(camera is { } index ? session.Lights.SetCamera(index, values, fields) : session.Lights.Set(id!.Value, values, fields));
+                    Refuse(camera is { } index ? session.Lights.SetCamera(index, values, fields) : session.HeldBy(InstantPose.Together.SceneKind.Light, id!.Value) ?? session.Lights.Set(id.Value, values, fields));
                     return $"{(camera is { } slot ? LightList.CameraLabel(slot) : $"Light {id}")}: set {fields}.";
                 });
                 return LightsChange(arguments, message, id, camera);
@@ -78,7 +78,7 @@ internal sealed partial class BridgeTools
                 var id = Int(arguments, "id") ?? throw new ArgumentException("move_to_camera: give the light's id.");
                 var message = OnFramework(() =>
                 {
-                    Refuse(session.Lights.MoveToCamera(id));
+                    Refuse(session.HeldBy(InstantPose.Together.SceneKind.Light, id) ?? session.Lights.MoveToCamera(id));
                     return $"Light {id}: moved to the camera.";
                 });
                 return LightsChange(arguments, message, id, null);
@@ -91,7 +91,7 @@ internal sealed partial class BridgeTools
                     : throw new ArgumentException("visible: give visible, true (on) or false (off).");
                 var message = OnFramework(() =>
                 {
-                    Refuse(session.Lights.SetVisible(id, visible));
+                    Refuse(session.HeldBy(InstantPose.Together.SceneKind.Light, id) ?? session.Lights.SetVisible(id, visible));
                     return $"Light {id}: turned {(visible ? "on" : "off")}.";
                 });
                 return LightsChange(arguments, message, id, null);
@@ -101,7 +101,7 @@ internal sealed partial class BridgeTools
                 var id = Int(arguments, "id") ?? throw new ArgumentException("delete: give the light's id (a camera light is turned off with camera_light).");
                 var message = OnFramework(() =>
                 {
-                    Refuse(session.Lights.Delete(id));
+                    Refuse(session.HeldBy(InstantPose.Together.SceneKind.Light, id) ?? session.Lights.Delete(id));
                     return $"Deleted light {id}.";
                 });
                 return LightsChange(arguments, message, null, null);
@@ -242,7 +242,7 @@ internal sealed partial class BridgeTools
                     game.UpdateRenderAfterTexture = updateRender;
                     try
                     {
-                        Refuse(session.Lights.SetGobo(id, path, updateRender));
+                        Refuse(session.HeldBy(InstantPose.Together.SceneKind.Light, id) ?? session.Lights.SetGobo(id, path, updateRender));
                     }
                     finally
                     {
@@ -257,7 +257,7 @@ internal sealed partial class BridgeTools
                 var id = Int(arguments, "id") ?? throw new ArgumentException("gobo_clear: give the light's id.");
                 var message = OnFramework(() =>
                 {
-                    Refuse(session.Lights.ClearGobo(id));
+                    Refuse(session.HeldBy(InstantPose.Together.SceneKind.Light, id) ?? session.Lights.ClearGobo(id));
                     return $"Light {id}: texture released.";
                 });
                 return LightsChange(arguments, message, id, null);

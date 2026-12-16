@@ -89,17 +89,28 @@ internal sealed class ChangeFeed : IDisposable
         transforms.Changed += OnModel;
     }
 
-    /// <summary>Whether the feed hears changes (a lobby joined); switched off, it forgets what waited.</summary>
+    /// <summary>
+    /// Whether the feed hears changes (a lobby joined); switched off, it forgets what waited. Switched on with a gesture open on one of your
+    /// actors (one that went on over a lost connection), that actor's lock is taken again, so its end gives it back.
+    /// </summary>
     public bool Active
     {
         get => active;
         set
         {
+            var was = active;
             active = value;
             if (!value)
             {
                 actors.Clear();
                 locks.Clear();
+            }
+            else if (!was && (gestures.Active?.Key.ObjectIndex ?? gestures.Group?.ObjectIndex) is { } open && game.Owned(open))
+            {
+                var actor = Feed(open);
+                actor.Open = true;
+                actor.KeyframeAt = clock();
+                locks.Add(new LockPayload(ids.IdOf(open).ToString("D"), true));
             }
         }
     }

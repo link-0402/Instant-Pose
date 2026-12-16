@@ -189,6 +189,9 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The Appearance window, set with the plugin.</summary>
     public AppearanceWindow? AppearanceWindow { get; set; }
 
+    /// <summary>The GPose Together window, set with the plugin.</summary>
+    public TogetherWindow? TogetherWindow { get; set; }
+
     /// <summary>Whether the main window is open: "the plugin is on" for the overlay, the reopen button, the roster, the library and the Bridge.</summary>
     public bool MainOpen => MainWindow?.IsOpen == true;
 

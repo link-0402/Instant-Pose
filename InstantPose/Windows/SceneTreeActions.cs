@@ -50,8 +50,8 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         _ => Actor(item) == null && session.Actions.Visible(item.Id) != null ? session.Actions.Hidden(item.Id) : null,
     };
 
-    /// <summary>Hides or shows the item through its own list's action. Why not, or null.</summary>
-    public string? SetHidden(SceneItem item, bool hidden) => item.Kind switch
+    /// <summary>Hides or shows the item through its own list's action. Why not (another GPose Together member editing it too), or null.</summary>
+    public string? SetHidden(SceneItem item, bool hidden) => Held(item) ?? item.Kind switch
     {
         SceneItemKind.Prop => session.Props.SetHidden(item.Id, hidden),
         SceneItemKind.Light => session.Lights.SetVisible(item.Id, !hidden),
@@ -64,6 +64,8 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
     {
         if (!item.Deletable)
             return item.Kind == SceneItemKind.You ? "Your character can't be deleted." : "The default camera can't be deleted.";
+        if (Held(item) is { } held)
+            return held;
         return item.Kind switch
         {
             SceneItemKind.Prop => session.Props.Delete(item.Id),
@@ -105,6 +107,15 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         SceneItemKind.Light => session.Lights.Find(item.Id)?.Label ?? $"Light {item.Id}",
         SceneItemKind.Camera => session.Cameras.Find(item.Id)?.Name ?? $"Camera {item.Id}",
         _ => roster.Row(item.Id)?.Shown ?? $"Actor {item.Id}",
+    };
+
+    /// <summary>Why another GPose Together member's edit of the prop, light or camera keeps yours off it (<see cref="PoseSession.HeldBy"/>), or null.</summary>
+    private string? Held(SceneItem item) => item.Kind switch
+    {
+        SceneItemKind.Prop => session.HeldBy(Together.SceneKind.Prop, item.Id),
+        SceneItemKind.Light => session.HeldBy(Together.SceneKind.Light, item.Id),
+        SceneItemKind.Camera => session.HeldBy(Together.SceneKind.Camera, item.Id),
+        _ => null,
     };
 
     /// <summary>Why the actor isn't the one at its index and address any more, or null.</summary>

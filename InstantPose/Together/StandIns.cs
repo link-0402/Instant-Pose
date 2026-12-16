@@ -140,7 +140,10 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
     /// <summary>Ready or Adopted: resolved on a freeze given up on, still not frozen (a pose on it rides its animation).</summary>
     public bool NotFrozen { get; init; }
 
-    public string Text => State switch
+    /// <summary>Its member left (or isn't back after a lost connection): kept as it is for <see cref="StandIns.HoldMilliseconds"/>, for them to come back.</summary>
+    public bool Held { get; init; }
+
+    public string Text => (State switch
     {
         StandInState.WaitingForGPose => "waiting for GPose",
         StandInState.NotInView => "not in view",
@@ -150,7 +153,7 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
         StandInState.Adopted => $"copy ({ObjectIndex})" + (!Settled ? ", freezing" : NotFrozen ? ", not frozen" : ""),
         StandInState.Conflict => "conflict",
         _ => $"couldn't clone: {Problem}",
-    } + (Error != null ? $" (failed: {Error})" : "");
+    } + (Error != null ? $" (failed: {Error})" : "")) + (Held ? ", held for their return" : "");
 }
 
 /// <summary>
@@ -171,13 +174,18 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// (<see cref="IStandInGame.Copies"/>, looked for before every clone try and each second while a clone stands) is adopted as an automatic
 /// mapping, their clone deleted first. It resolves, like a clone, only once its freeze settled (a copy made at GPose entry misses the first
 /// toggle, and a pose applied before drifts); it goes back to the clone once gone, and when it stops standing in while still there (the member
-/// leaves or isn't wanted, Together stops, a hand map replaces it) it is put back as it was (<see cref="IStandInGame.Restore"/>). Framework
-/// thread only. No game access: the offline tests compile this file.
+/// leaves or isn't wanted, Together stops, a hand map replaces it) it is put back as it was (<see cref="IStandInGame.Restore"/>). In a lobby
+/// (G5a, section 3.13), a member who leaves keeps their stand-in as it is for <see cref="HoldMilliseconds"/>, and while the session's connection is
+/// being made again every stand-in is kept so; a hello naming the same character under another member id meanwhile takes the stand-in over as
+/// it is (no clone again, no freeze again). Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds = null, Action<string>? log = null) : IActorResolver
 {
     /// <summary>How long after a try that found no source or was refused the next comes.</summary>
     public const long RetryMilliseconds = 1000;
+
+    /// <summary>How long a stand-in is kept after its member left, for them to come back under another member id.</summary>
+    public const long HoldMilliseconds = 30_000;
 
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Dictionary<int, Entry> entries = [];
@@ -185,7 +193,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
 
     private sealed class Entry(int member, string name, uint world)
     {
-        public readonly int Member = member;
+        // The member it stands in for: another id once the character comes back under one.
+        public int Member = member;
         public readonly string Name = name;
         public readonly uint World = world;
         public bool Conflict;
@@ -212,6 +221,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public bool Missing;
         // What the last update threw, logged once, until one succeeds; the next try waits for Due.
         public string? Error;
+        // The clock's time its member was last missing from: held as it is until HoldMilliseconds after; null while they are there.
+        public long? LeftAt;
     }
 
     /// <summary>
@@ -260,22 +271,64 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         return null;
     }
 
-    /// <summary>Once a tick on the framework thread, before the session's: the stand-ins made to match its members (none while it isn't joined).</summary>
-    public void Tick(TogetherSession session) =>
-        Reconcile(session.State == TogetherState.Joined ? [.. session.Members.Where(member => member.Id != session.You)] : []);
+    /// <summary>
+    /// Once a tick on the framework thread, before the session's: joined, the stand-ins made to match its members, one whose member left held
+    /// for <see cref="HoldMilliseconds"/>; reconnecting, every one held as it is; out of a lobby, none.
+    /// </summary>
+    public void Tick(TogetherSession session)
+    {
+        switch (session.State)
+        {
+            case TogetherState.Joined:
+                Reconcile([.. session.Members.Where(member => member.Id != session.You)], hold: true);
+                break;
+            case TogetherState.Reconnecting:
+                Hold();
+                break;
+            default:
+                Reconcile([]);
+                break;
+        }
+    }
 
-    /// <summary>The stand-ins made to match <paramref name="members"/> (the others in the lobby).</summary>
-    public void Reconcile(IReadOnlyList<TogetherMember> members)
+    /// <summary>
+    /// The stand-ins made to match <paramref name="members"/> (the others in the lobby). A stand-in whose member is gone goes over to a member
+    /// whose hello names the same character, as it is; with <paramref name="hold"/>, one with no such member is kept for
+    /// <see cref="HoldMilliseconds"/>, else it goes at once.
+    /// </summary>
+    public void Reconcile(IReadOnlyList<TogetherMember> members, bool hold = false)
     {
         gposing = game.InGPose;
+        var now = clock();
         foreach (var entry in entries.Values.ToArray())
-            if (!members.Any(member => member.Id == entry.Member && member.Hello is { } hello && hello.Name == entry.Name && hello.World == entry.World) &&
-                Guarded(entry, () =>
+        {
+            if (members.Any(member => member.Id == entry.Member && Names(member, entry)))
+            {
+                entry.LeftAt = null;
+                continue;
+            }
+            // The character back under another member id (a lost connection, a reload): the stand-in carries over, nothing made again.
+            if (members.FirstOrDefault(member => member.Id != entry.Member && !member.Refused && Names(member, entry) && !entries.ContainsKey(member.Id)) is { } heir)
+            {
+                entries.Remove(entry.Member);
+                log?.Invoke($"GPose Together: member {entry.Member}'s stand-in goes over to member {heir.Id} (the same character).");
+                entry.Member = heir.Id;
+                entry.LeftAt = null;
+                entries[heir.Id] = entry;
+                continue;
+            }
+            if (hold && now - (entry.LeftAt ??= now) < HoldMilliseconds)
+            {
+                Guarded(entry, () => Step(entry, gposing && !entry.Conflict));
+                continue;
+            }
+            if (Guarded(entry, () =>
                 {
                     Remove(entry);
                     Unmap(entry);
                 }))
                 entries.Remove(entry.Member);
+        }
         foreach (var member in members)
         {
             if (member.Hello is not { } hello || member.Refused)
@@ -286,6 +339,19 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             Guarded(entry, () => Step(entry, gposing && !member.Conflict));
         }
     }
+
+    /// <summary>
+    /// While the session's connection is being made again: every stand-in kept as it is (still frozen, its source still hidden, made again if
+    /// GPose's end took it), none deleted, not even one whose member left before the drop (its 30 s run on, and it goes once back if they are up).
+    /// </summary>
+    public void Hold()
+    {
+        gposing = game.InGPose;
+        foreach (var entry in entries.Values.ToArray())
+            Guarded(entry, () => Step(entry, gposing && !entry.Conflict));
+    }
+
+    private static bool Names(TogetherMember member, Entry entry) => member.Hello is { } hello && hello.Name == entry.Name && hello.World == entry.World;
 
     // One member's update, whose failure (a delete that throws, say) never holds up the others': logged once until an update of theirs
     // succeeds, shown in their status, and tried again a second later rather than every tick. Whether it ran and succeeded.
@@ -646,6 +712,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             Error = entry.Error,
             Settled = entry.Adopted && entry.Ready,
             NotFrozen = entry.NotFrozen,
+            Held = entry.LeftAt != null,
         };
     }
 }

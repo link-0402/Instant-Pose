@@ -48,6 +48,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly PresetsWindow presetsWindow;
     private readonly AnimationWindow animationWindow;
     private readonly AppearanceWindow appearanceWindow;
+    private readonly TogetherWindow togetherWindow;
     private readonly ExportDetailsWindow detailsWindow;
     private readonly PoseBrowserWindow browserWindow;
     private readonly SettingsWindow settingsWindow;
@@ -133,6 +134,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
         appearanceWindow = new AppearanceWindow(posingWindow, configuration, settings.Save, textures, keys);
         windowSystem.AddWindow(appearanceWindow);
         posingWindow.AppearanceWindow = appearanceWindow;
+        // GPose Together's lobby (G5b): reads the session once the posing core started it; its Create, Join and Leave end a dev ghost lobby.
+        togetherWindow = new TogetherWindow(posingWindow, configuration, settings.Save, keys, () => together, () => session?.TogetherLocks, () => standIns,
+            TogetherIdentity, () => togetherDev?.EndGhost());
+        windowSystem.AddWindow(togetherWindow);
+        posingWindow.TogetherWindow = togetherWindow;
         // Dalamud's settings button and the main window's cog open the settings.
         settingsWindow = new SettingsWindow(posingWindow);
         windowSystem.AddWindow(settingsWindow);
@@ -157,7 +163,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose size Window size, /ipose setup the first-time setup, " +
+            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose together GPose Together, /ipose size Window size, /ipose setup the first-time setup, " +
                           "/ipose hdr Native HDR settings, /ipose hdrshot saves an HDR10 PNG screenshot. " +
                           "/ipose fps shows the FPS limit, /ipose fps <5 to 360> sets and turns it on, /ipose fps on or off (or 0) switches it.",
         });
@@ -487,6 +493,19 @@ public sealed class Plugin : IAsyncDalamudPlugin
             ? new Together.WebSocketTransport(uri)
             : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}")), ids, feed, apply, scene: scene);
         dev.Session = together;
+        // The soft locks as the editors read them (G5b): another member's lock greys a light, prop or camera here and refuses its edits.
+        var lobby = together;
+        var posed = session;
+        var locks = new Together.TogetherLocks(() => lobby, () => posed.HidePlayerNames, (kind, local) => kind switch
+        {
+            Together.SceneKind.Light => posed.Lights.Find(local)?.Label,
+            Together.SceneKind.Prop => posed.Props.Find(local)?.Label,
+            Together.SceneKind.Camera => posed.Cameras.Find(local)?.Name,
+            _ => null,
+        });
+        session.TogetherLocks = locks;
+        session.Cameras.HeldBy = id => locks.Refusal(Together.SceneKind.Camera, id);
+        session.LightGroups.HeldBy = id => locks.Refusal(Together.SceneKind.Light, id);
         if (bridgeTools != null)
             bridgeTools.Together = dev;
         framework.Update += TogetherTick;
@@ -511,10 +530,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             log.Warning(error, "GPose Together's stand-ins failed to update.");
         }
-        // The members' spawns too: made, dressed and frozen before their poses land; deleted once you are out of the lobby.
+        // The members' spawns too: made, dressed and frozen before their poses land; deleted once you are out of the lobby (held while reconnecting).
         try
         {
-            remoteActors?.Tick(together.State == Together.TogetherState.Joined);
+            remoteActors?.Tick(together.InLobby);
         }
         catch (Exception error)
         {
@@ -550,7 +569,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
             roster.RemoteSpawn = null;
         }
         if (session != null)
+        {
             session.Appearances.Refusal = null;
+            session.TogetherLocks = null;
+            session.Cameras.HeldBy = null;
+            session.LightGroups.HeldBy = null;
+        }
         try
         {
             if (session != null)
@@ -578,11 +602,13 @@ public sealed class Plugin : IAsyncDalamudPlugin
     }
 
     /// <summary>
-    /// <c>/ipose together</c>, a dev entry until the lobby UI (G2): <c>create</c>, <c>join &lt;code&gt;</c>, <c>leave</c>, <c>request</c>,
+    /// <c>/ipose together</c>'s sub-commands, a dev entry beside the GPose Together window (G5b): <c>create</c>, <c>join &lt;code&gt;</c>, <c>leave</c>, <c>request</c>,
     /// <c>give &lt;member&gt;</c>, <c>accept</c> or <c>decline &lt;member&gt;</c>, <c>follow on|off</c>, <c>map &lt;member&gt; &lt;index&gt;|auto</c>
     /// (a member's stand-in by hand), <c>ghost start &lt;index|name&gt;</c>, <c>ghost pose &lt;path|json&gt;</c>, <c>ghost model &lt;x y z yaw&gt;</c>
-    /// and <c>ghost leave</c> (a made-up member in a lobby on a relay in process, <see cref="Together.TogetherDev"/>), and with nothing the status
-    /// (the scene's synced objects, locks, Follow, changes waiting and each member's stand-in too). Returns the chat line.
+    /// and <c>ghost leave</c> (a made-up member in a lobby on a relay in process, <see cref="Together.TogetherDev"/>), for G5a
+    /// <c>ghost lock &lt;actor id|env&gt; on|off [silent]</c>, <c>ghost drop [close] [rejoin]</c>, <c>ghost rejoin</c> and <c>drop [code] [linger]</c>
+    /// (your own connection to a ghost lobby), and <c>status</c> (reconnecting with its try, the scene's synced objects, locks, Follow, changes
+    /// waiting and each member's stand-in too). With nothing the command opens the window instead (<see cref="OnCommand"/>). Returns the chat line.
     /// </summary>
     private string TogetherCommand(string[] words)
     {
@@ -625,9 +651,19 @@ public sealed class Plugin : IAsyncDalamudPlugin
                         return dev.GhostModel(new Vector3(x, y, z), yaw);
                     case "leave":
                         return dev.GhostLeave();
+                    case "lock" when words.Length >= 5 && words[4].ToLowerInvariant() is "on" or "off":
+                        return dev.GhostLock(words[3], words[4].Equals("on", StringComparison.OrdinalIgnoreCase), !words.Skip(5).Any(word => word.Equals("silent", StringComparison.OrdinalIgnoreCase)));
+                    case "drop":
+                        return dev.GhostDrop(!words.Skip(3).Any(word => word.Equals("close", StringComparison.OrdinalIgnoreCase)),
+                            words.Skip(3).Any(word => word.Equals("rejoin", StringComparison.OrdinalIgnoreCase)));
+                    case "rejoin":
+                        return dev.GhostRejoin();
                     default:
-                        return "Use /ipose together ghost start <object index or name>, ghost pose <path or JSON>, ghost model <x> <y> <z> <yaw degrees> or ghost leave.";
+                        return "Use /ipose together ghost start <object index or name>, ghost pose <path or JSON>, ghost model <x> <y> <z> <yaw degrees>, " +
+                               "ghost lock <actor id|env> on|off [silent], ghost drop [close] [rejoin], ghost rejoin or ghost leave.";
                 }
+            case "drop":
+                return dev.DropSelf(Member() ?? Together.LoopbackRelay.TimedOut, words.Skip(2).Any(word => word.Equals("linger", StringComparison.OrdinalIgnoreCase)));
             case "request":
                 together.RequestControl();
                 return "Asked the controller for the role.";
@@ -640,7 +676,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "follow" when together.Scene is { } followed && words.ElementAtOrDefault(2)?.ToLowerInvariant() is "on" or "off":
                 followed.Follow = words[2].Equals("on", StringComparison.OrdinalIgnoreCase);
                 return followed.Follow ? "Following the controller's environment, studio set, stage and void mode." : "Keeping your own environment, studio set, stage and void mode.";
-            case null or "status":
+            case "status":
                 var members = string.Join(", ", together.Members.Select(member =>
                     $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));
                 var synced = together.Scene is { } sync
@@ -648,14 +684,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
                       $"{together.Locks.Count} locks ({sync.Locked} yours); Follow {(sync.Follow ? "on" : "off")}; {sync.Pending} waiting to apply." +
                       $"{(sync.Problem is { } sceneProblem ? $" {sceneProblem}" : "")}"
                     : "";
-                return $"{together.State}{(together.Code is { } code ? $" {code}" : "")}. Members: {(members.Length > 0 ? members : "none")}." +
+                return $"{together.StateText}{(together.Code is { } code ? $" {code}" : "")}{(together.Lost is { } lost ? $" ({lost})" : "")}. Members: {(members.Length > 0 ? members : "none")}." +
                        $"{(together.ControlRequests.Count > 0 ? $" Asking for control: {string.Join(", ", together.ControlRequests)}." : "")}" +
                        $"{(together.Held > 0 ? $" {together.Held} frames held by the rate limit." : "")}{synced}{dev.StandInLine()}" +
                        $"{(together.Problem is { } problem ? $" Problem: {problem}" : "")}{(together.Apply.Problem is { } applyProblem ? $" {applyProblem}" : "")}" +
                        $"{(together.Note is { } note ? $" {note}" : "")}";
             default:
                 return "Use /ipose together create, join <code>, leave, request, give <member>, accept <member>, decline <member>, follow on|off, " +
-                       "map <member> <index>|auto, ghost start|pose|model|leave or status.";
+                       "map <member> <index>|auto, ghost start|pose|model|lock|drop|rejoin|leave, drop [code] [linger] (a ghost lobby only) or status. " +
+                       "/ipose together alone opens the window.";
         }
     }
 
@@ -800,7 +837,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private string? GameVersion() => data.GameData.Repositories.TryGetValue("ffxiv", out var repository) ? repository.Version : null;
 
     /// <summary>
-    /// <c>/ipose</c> toggles the main window, <c>/ipose anim</c> the Animation window, <c>/ipose size</c> the Window size window, <c>/ipose setup</c>
+    /// <c>/ipose</c> toggles the main window, <c>/ipose anim</c> the Animation window, <c>/ipose together</c> the GPose Together window (its
+    /// sub-commands in dev builds, <see cref="TogetherCommand"/>), <c>/ipose size</c> the Window size window, <c>/ipose setup</c>
     /// opens the setup, <c>/ipose fps [n|on|off]</c> shows or sets the general FPS limit (<see cref="FpsCommand"/>).
     /// </summary>
     private void OnCommand(string command, string args)
@@ -836,7 +874,17 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "fps":
                 chat.Print($"[Instant Pose] {FpsCommand(words.ElementAtOrDefault(1))}");
                 break;
-            // GPose Together's dev entry, in dev builds only until its lobby UI comes (G2).
+            // GPose Together's window (G5b), drawn with the main window as the Animation window; its sub-commands are a dev entry, in dev builds only.
+            case "together" when words.Length == 1:
+                if (togetherWindow.IsOpen && !sceneWindow.IsOpen)
+                    sceneWindow.IsOpen = true;
+                else
+                {
+                    togetherWindow.Toggle();
+                    if (togetherWindow.IsOpen)
+                        sceneWindow.IsOpen = true;
+                }
+                break;
             case "together" when pluginInterface.IsDev:
                 chat.Print($"[Instant Pose] {TogetherCommand(words)}");
                 break;
@@ -852,7 +900,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 }
                 break;
             default:
-                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose size, /ipose setup, /ipose hdr, /ipose hdrshot or /ipose fps.");
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose together, /ipose size, /ipose setup, /ipose hdr, /ipose hdrshot or /ipose fps.");
                 break;
         }
     }

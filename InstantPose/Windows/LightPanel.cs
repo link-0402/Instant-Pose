@@ -111,6 +111,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             return;
         }
         var lights = session.Lights;
+        heldBy = id => session.HeldBy(Together.SceneKind.Light, id);
         if (problem != null)
             Ui.Banner("lights-problem", Severity.Warning, problem);
         // The pick before the presets, so Save offers the light picked now.
@@ -152,6 +153,10 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
 
     // The frame the world lights' list was last drawn, to walk again when it opens.
     private int worldDrawnFrame = -2;
+
+    // Why a light made, by its id, is another GPose Together member's to edit now (PoseSession.HeldBy), set as the editor draws: every write
+    // here checks it, not only the greyed controls.
+    private Func<int, string?> heldBy = _ => null;
 
     /// <summary>A light made here or by the overlay (cloned or imported): picked, or the problem shown.</summary>
     internal void Made((LightView? Light, string? Problem) result)
@@ -361,6 +366,11 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         touched = camera?.Touched ?? LightFields.None;
         var shape = live.LightShape;
         var scope = pick.Id is { } key ? $"light-{key}" : $"camera-light-{pick.Camera}";
+        // Another GPose Together member editing it: said, and greyed until they let go (a camera light isn't shared).
+        var held = pick.Id is { } shared ? session.HeldBy(Together.SceneKind.Light, shared) : null;
+        if (held != null)
+            Ui.HintWrapped(held);
+        using var disabled = Ui.Disabled(held != null);
         ImGui.PushID(scope);
         switch (tab)
         {
@@ -461,9 +471,9 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         Ui.Label("Texture", "An image the light shines through, like a projector slide. Spot and flat lights only.");
         var (picked, cleared) = gobos.Draw("gobo", gobo, takes, session.GoboSheet, session.GameFileExists);
         if (picked != null)
-            problem = lights.SetGobo(id, picked);
+            problem = heldBy(id) ?? lights.SetGobo(id, picked);
         else if (cleared)
-            problem = lights.ClearGobo(id);
+            problem = heldBy(id) ?? lights.ClearGobo(id);
         if (!takes)
         {
             Ui.Hint(GoboPaths.ShapeRefused);
@@ -531,7 +541,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
             Write(lights, live with { Rotation = BoneOffset.FromEuler(euler) }, LightFields.Rotation);
         placeHeld = taken;
         if (pick.Id is { } id && Ui.IconTextButton(FontAwesomeIcon.Video, "Move to camera", "Put the light at the camera, facing where the camera looks."))
-            problem = lights.MoveToCamera(id);
+            problem = heldBy(id) ?? lights.MoveToCamera(id);
     }
 
     /// <summary>The flags as checkboxes by readable names, beside each other while they fit, else a line each; a click flips that bit alone.</summary>
@@ -580,15 +590,15 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     }
 
     private void Reset(LightList lights, LightFields field) =>
-        problem = editing.Id is { } id ? lights.Reset(id, field) : lights.RestoreCamera(editing.Camera!.Value, field);
+        problem = editing.Id is { } id ? heldBy(id) ?? lights.Reset(id, field) : lights.RestoreCamera(editing.Camera!.Value, field);
 
     /// <summary>The overlay gizmo's place and turn written to the light, as the Place fields write them; a refusal shows as the editor's problem.</summary>
     internal void WritePlace(LightList lights, Pick pick, LightValues values, LightFields fields) =>
-        problem = pick.Id is { } id ? lights.Set(id, values, fields) : lights.SetCamera(pick.Camera!.Value, values, fields);
+        problem = pick.Id is { } id ? heldBy(id) ?? lights.Set(id, values, fields) : lights.SetCamera(pick.Camera!.Value, values, fields);
 
     /// <summary>One field written: to a light made, or to the camera light (which keeps its values as found first).</summary>
     private void Write(LightList lights, LightValues values, LightFields field) =>
-        problem = editing.Id is { } id ? lights.Set(id, values, field) : lights.SetCamera(editing.Camera!.Value, values, field);
+        problem = editing.Id is { } id ? heldBy(id) ?? lights.Set(id, values, field) : lights.SetCamera(editing.Camera!.Value, values, field);
 
     /// <summary>A combo of the names; the index picked, or null.</summary>
     private int? Choice(string id, string preview, string[] names, int current)

@@ -131,8 +131,14 @@ internal sealed class CameraList
     /// </summary>
     public string? Note { get; private set; }
 
-    /// <summary>Why the current camera can't be edited now (locked, or settling back after a flight), or null.</summary>
-    public string? EditRefusal => Current.Locked ? LockedRefused : Current.PlaceAt != null ? SettlingRefused : null;
+    /// <summary>Why the current camera can't be edited now (locked, settling back after a flight, or another GPose Together member editing it), or null.</summary>
+    public string? EditRefusal => Current.Locked ? LockedRefused : Current.PlaceAt != null ? SettlingRefused : HeldBy?.Invoke(Current.Id);
+
+    /// <summary>
+    /// Why a camera by its id is being edited by someone else (GPose Together's soft lock, <c>TogetherLocks.Refusal</c>), or null; null while
+    /// Together isn't running. Only edits refuse on it (<see cref="EditRefusal"/>): a lobby's own changes of the camera never go through them.
+    /// </summary>
+    public Func<int, string?>? HeldBy { get; set; }
 
     public VirtualCamera? Find(int id) => cameras.FirstOrDefault(camera => camera.Id == id);
 

@@ -46,6 +46,9 @@ internal interface ITransport : IDisposable
 /// </summary>
 internal abstract class QueuedTransport : ITransport
 {
+    /// <summary>Why a connection closed by its own <see cref="Close"/> ended.</summary>
+    public const string LeftReason = "You left the lobby.";
+
     private readonly ConcurrentQueue<(string? Text, string? Reason)> incoming = new();
     private volatile bool open;
     private bool closedRaised;
@@ -104,6 +107,9 @@ internal abstract class QueuedTransport : ITransport
         open = false;
         incoming.Enqueue((null, reason));
     }
+
+    /// <summary>The connection is gone with nothing raised: a client that went away without a word.</summary>
+    protected void Gone() => open = false;
 }
 
 /// <summary>A connection that can't be made (the relay's address isn't one): it closes as it connects, with why.</summary>
@@ -133,8 +139,9 @@ internal sealed class ClosedTransport(string reason) : QueuedTransport
 /// the lobby forgotten when its last member leaves, as relay/src/lobby.ts has them (a <c>to</c> that isn't a member id from 1 is bad-frame, a
 /// request reads nothing but its op and records nothing while the controller is gone). Every frame goes through <see cref="RelayFrames"/> as
 /// JSON text both ways, as on the wire. The rate limit is kept only when asked for (<paramref name="rateLimit"/>; with a clock standing still it
-/// would never refill), and liveness (4004) not at all. Delivery is synchronous into the transports' queues; nothing is raised until each client
-/// pumps. No game access: the offline tests compile this file.
+/// would never refill), and liveness (4004) not at all; a dropped connection is made by hand (<see cref="Drop"/>: half-open, or closed by the
+/// relay with a code). Delivery is synchronous into the transports' queues; nothing is raised until each client pumps. No game access: the
+/// offline tests compile this file.
 /// </summary>
 internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null, bool rateLimit = false)
 {
@@ -171,6 +178,30 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
 
     /// <summary>A transport to the lobby, not yet connected.</summary>
     public ITransport Connect(string lobbyId) => new LoopbackTransport(this, lobbyId);
+
+    /// <summary>What a client hears when the relay closes its connection with <paramref name="code"/>, as the WebSocket transport says it.</summary>
+    public static string CloseReason(int code) => $"The relay closed the connection: {code} " + code switch
+    {
+        LobbyFull => "lobby-full",
+        RateLimited => "rate-limited",
+        TimedOut => "timed-out",
+        _ => "closed",
+    };
+
+    /// <summary>
+    /// The connection drops (dev and tests). With <paramref name="linger"/> it is half-open: the relay keeps the member, as it keeps a socket
+    /// dropped without a close until its liveness check, and what it sends goes nowhere; else the relay closes it and the others hear it left.
+    /// The client hears <paramref name="reason"/> as its close, or nothing when null (a client gone without a word). Closing the transport after
+    /// tells the relay nothing more.
+    /// </summary>
+    public void Drop(ITransport transport, string? reason, bool linger)
+    {
+        if (transport is not LoopbackTransport loopback)
+            return;
+        if (!linger)
+            Leave(loopback);
+        loopback.Sever(reason);
+    }
 
     [GeneratedRegex("^[0-9a-f]{32}$")]
     private static partial Regex LobbyIdPattern();
@@ -362,6 +393,8 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
     private sealed class LoopbackTransport(LoopbackRelay relay, string lobbyId) : QueuedTransport
     {
         private bool joined;
+        // Dropped (Drop): nothing it sends reaches the relay, nothing the relay sends reaches it.
+        private bool severed;
 
         public string LobbyId { get; } = lobbyId;
 
@@ -392,7 +425,7 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
                 return;
             joined = false;
             relay.Leave(this);
-            Lost("You left the lobby.");
+            Lost(LeftReason);
         }
 
         /// <summary>The relay closed the connection (the member already gone from its lobby).</summary>
@@ -402,7 +435,22 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
             Lost(reason);
         }
 
-        public new void Deliver(string text) => base.Deliver(text);
+        /// <summary>Dropped (<see cref="LoopbackRelay.Drop"/>): cut off both ways, the close heard as <paramref name="reason"/>, or nothing.</summary>
+        public void Sever(string? reason)
+        {
+            joined = false;
+            severed = true;
+            if (reason != null)
+                Lost(reason);
+            else
+                Gone();
+        }
+
+        public new void Deliver(string text)
+        {
+            if (!severed)
+                base.Deliver(text);
+        }
     }
 }
 
@@ -431,8 +479,8 @@ internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
     public Uri Uri { get; } = uri;
 
     /// <summary>
-    /// The lobby's address on <paramref name="relay"/> (<c>wss://</c>, <c>https://</c> read as <c>wss://</c>, <c>ws://</c> or <c>http://</c> for a
-    /// relay on this machine): its path with <c>/v1/lobby/&lt;lobbyId&gt;</c> added. Null when the relay isn't such an address.
+    /// The lobby's address on <paramref name="relay"/> (<c>wss://</c>, <c>https://</c> read as <c>wss://</c>, <c>ws://</c> or <c>http://</c> only for a
+    /// relay on this machine: localhost, 127.0.0.0/8 or ::1): its path with <c>/v1/lobby/&lt;lobbyId&gt;</c> added. Null when the relay isn't such an address.
     /// </summary>
     public static Uri? LobbyUri(string relay, string lobbyId)
     {
@@ -441,7 +489,8 @@ internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
         var scheme = parsed.Scheme switch
         {
             "wss" or "https" => "wss",
-            "ws" or "http" => "ws",
+            // Unencrypted only to a relay on this machine (a dev relay): anywhere else the lobby's traffic would cross the network bare.
+            "ws" or "http" when parsed.IsLoopback => "ws",
             _ => null,
         };
         if (scheme == null || parsed.Host.Length == 0)
@@ -494,12 +543,12 @@ internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
             await sending.ConfigureAwait(false);
             if (socket.State == WebSocketState.Open)
                 await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "leave", stop.Token).ConfigureAwait(false);
-            Lost("You left the lobby.");
+            Lost(LeftReason);
             await pinging.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            Lost("You left the lobby.");
+            Lost(LeftReason);
         }
         catch (Exception error) when (error is WebSocketException or IOException or InvalidOperationException or ArgumentException or UriFormatException)
         {

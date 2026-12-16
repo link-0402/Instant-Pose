@@ -10,7 +10,12 @@ namespace InstantPose.Testing;
 /// auto); ghost_start, ghost_pose, ghost_model and ghost_leave drive the ghost member (<see cref="TogetherDev"/>), and leave leaves the lobby
 /// (a ghost lobby with its ghost). For G4b's synced actors, ghost_actor makes (or, given actor, changes) a spawn of the ghost's with a look from a
 /// .chara path or a GPose actor's index and a name, replying with its id; ghost_pose and ghost_model pose it given actor; ghost_actor_delete
-/// deletes it; and status lists the members' spawns made here. Every action replies as status, with the action's message. Nothing here touches the user's settings.
+/// deletes it; and status lists the members' spawns made here. For G5a (section 3.13): ghost_lock (obj, an actor id or env; on, default true;
+/// heartbeat, default true: false leaves the lock silent so it expires), ghost_drop (the ghost's connection drops without a close; linger,
+/// default true: the relay still lists it; rejoin, default false: back at once as a new member with the same character), ghost_rejoin, and drop
+/// (your own connection to the ghost lobby drops with the relay's close code, default 4004; 1006 for one lost without a close; linger, default
+/// false). The status adds the reconnect state and tries, each lock's holder and age, and whether a stand-in is held for its member's return.
+/// Every action replies as status, with the action's message. Nothing here touches the user's settings.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -41,6 +46,11 @@ internal sealed partial class BridgeTools
                 "ghost_actor" => GhostActor(dev, arguments, out actorId),
                 "ghost_actor_delete" => dev.GhostActorDelete(ActorId(arguments) ?? throw new ArgumentException("Give actor (the spawn's id).")),
                 "ghost_leave" => dev.GhostLeave(),
+                "ghost_lock" => dev.GhostLock(String(arguments, "obj") ?? throw new ArgumentException("Give obj (an actor id, or env)."),
+                    Flag(arguments, "on", true), Flag(arguments, "heartbeat", true)),
+                "ghost_drop" => dev.GhostDrop(Flag(arguments, "linger", true), Flag(arguments, "rejoin", false)),
+                "ghost_rejoin" => dev.GhostRejoin(),
+                "drop" => dev.DropSelf(Int(arguments, "code") ?? LoopbackRelay.TimedOut, Flag(arguments, "linger", false)),
                 "leave" => Leave(dev),
                 _ => throw new ArgumentException($"Unknown action '{action}'."),
             };
@@ -64,6 +74,9 @@ internal sealed partial class BridgeTools
         return message;
     }
 
+    /// <summary>A true or false argument, or <paramref name="otherwise"/> when it isn't given.</summary>
+    private static bool Flag(JsonObject arguments, string name, bool otherwise) => arguments[name]?.GetValue<bool>() ?? otherwise;
+
     /// <summary>The <c>actor</c> argument: a spawn's sync id.</summary>
     private static Guid? ActorId(JsonObject arguments) =>
         String(arguments, "actor") is not { } text ? null : Guid.TryParse(text, out var id) ? id : throw new ArgumentException($"'{text}' isn't an actor id.");
@@ -81,11 +94,23 @@ internal sealed partial class BridgeTools
         return new JsonObject
         {
             ["state"] = session.State.ToString(),
+            ["stateText"] = session.StateText,
             ["code"] = session.Code,
             ["ghostLobby"] = dev.GhostLobby,
             ["you"] = session.You,
             ["controller"] = session.Controller,
             ["problem"] = session.Problem,
+            ["note"] = session.Note,
+            ["reconnect"] = session.State == TogetherState.Reconnecting
+                ? new JsonObject { ["tries"] = session.Tries, ["nextInMs"] = session.NextTry, ["forMs"] = session.ReconnectingFor, ["lost"] = session.Lost }
+                : null,
+            ["locks"] = new JsonArray([.. session.LockList.Select(held => (JsonNode)new JsonObject
+            {
+                ["obj"] = held.Object, ["holder"] = held.Holder, ["you"] = held.Holder == session.You, ["ageMs"] = held.Age, ["silentMs"] = held.Silent,
+            })]),
+            ["heldActors"] = session.Scene?.HeldActors,
+            ["swept"] = session.Scene?.Swept,
+            ["superseded"] = session.Dropped(DropReason.Superseded),
             ["members"] = new JsonArray(session.Members.Select(member => (JsonNode)new JsonObject
             {
                 ["id"] = member.Id,
@@ -94,10 +119,11 @@ internal sealed partial class BridgeTools
                 ["world"] = member.Hello?.World,
                 ["refused"] = member.Refused,
                 ["conflict"] = member.Conflict,
-                ["standIn"] = dev.StandIns.StatusOf(member.Id) is { } standIn
-                    ? new JsonObject { ["state"] = standIn.State.ToString(), ["text"] = standIn.Text, ["index"] = standIn.ObjectIndex, ["problem"] = standIn.Problem, ["error"] = standIn.Error }
-                    : null,
+                ["standIn"] = dev.StandIns.StatusOf(member.Id) is { } standIn ? StandInJson(standIn) : null,
             }).ToArray()),
+            // Stand-ins whose member isn't in the lobby now: held for their return.
+            ["heldStandIns"] = new JsonArray([.. dev.StandIns.Statuses.Where(standIn => session.Member(standIn.Member) == null)
+                .Select(standIn => (JsonNode)StandInJson(standIn))]),
             ["hiddenSources"] = dev.Game.HiddenCount,
             // Other members' spawns made here (G4b): never masked here, the Bridge's own reply.
             ["remoteActors"] = new JsonArray([.. (dev.Actors?.Statuses ?? []).Select(actor => (JsonNode)new JsonObject
@@ -115,6 +141,7 @@ internal sealed partial class BridgeTools
                 {
                     ["name"] = ghost.Hello.Name, ["world"] = ghost.Hello.World, ["character"] = ghost.Character.ToString("D"), ["joined"] = ghost.Joined,
                     ["member"] = ghost.Member, ["actors"] = new JsonArray([.. ghost.Actors.Select(actor => (JsonNode)actor.ToString("D"))]),
+                    ["locks"] = new JsonArray([.. ghost.Locks.Select(held => (JsonNode)new JsonObject { ["obj"] = held.Key, ["heartbeat"] = held.Value })]),
                 }
                 : null,
             ["apply"] = new JsonObject
@@ -126,4 +153,10 @@ internal sealed partial class BridgeTools
             },
         };
     }
+
+    private static JsonObject StandInJson(StandInStatus standIn) => new()
+    {
+        ["member"] = standIn.Member, ["state"] = standIn.State.ToString(), ["text"] = standIn.Text, ["index"] = standIn.ObjectIndex, ["problem"] = standIn.Problem,
+        ["error"] = standIn.Error, ["held"] = standIn.Held,
+    };
 }

@@ -276,9 +276,9 @@ internal sealed partial class BridgeTools
             "create_free" => list.CreateFree(freeKeys.Speed, freeKeys.Moves),
             "clone" => list.Clone(camera.Id),
             "select" => list.Select(camera.Id),
-            "delete" => list.Delete(camera.Id),
-            "rename" => list.Rename(camera.Id, String(arguments, "name")),
-            "lock" => list.SetLocked(camera.Id, arguments["locked"] is JsonValue flag && flag.TryGetValue<bool>(out var locked) ? locked : !camera.Locked),
+            "delete" => session.HeldBy(InstantPose.Together.SceneKind.Camera, camera.Id) ?? list.Delete(camera.Id),
+            "rename" => session.HeldBy(InstantPose.Together.SceneKind.Camera, camera.Id) ?? list.Rename(camera.Id, String(arguments, "name")),
+            "lock" => session.HeldBy(InstantPose.Together.SceneKind.Camera, camera.Id) ?? list.SetLocked(camera.Id, arguments["locked"] is JsonValue flag && flag.TryGetValue<bool>(out var locked) ? locked : !camera.Locked),
             "cycle" => list.Cycle(String(arguments, "direction") switch
             {
                 null or "next" => 1,

@@ -58,6 +58,7 @@ internal sealed partial class BridgeTools
                 var (folder, message) = OnFramework(() =>
                 {
                     var id = FolderArgument(arguments);
+                    Refuse(session.LightGroups.Held(id));
                     Refuse(action switch
                     {
                         "size" => session.LightGroups.SetSize(id, value),
@@ -73,6 +74,7 @@ internal sealed partial class BridgeTools
                 var (folder, message) = OnFramework(() =>
                 {
                     var id = FolderArgument(arguments);
+                    Refuse(session.LightGroups.Held(id));
                     var (problem, note) = LightSetupGlue.TurnToCamera(id);
                     Refuse(problem);
                     return (id, "Turned to the camera." + (note != null ? $" Note: {note}" : string.Empty));
@@ -84,6 +86,7 @@ internal sealed partial class BridgeTools
                 var (folder, message) = OnFramework(() =>
                 {
                     var id = FolderArgument(arguments);
+                    Refuse(session.LightGroups.Held(id));
                     Refuse(LightSetupGlue.MoveToActor(id, Int(arguments, "index")));
                     return (id, "Moved to the actor's head.");
                 });
