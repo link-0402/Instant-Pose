@@ -32,8 +32,12 @@ internal struct PostFxFrameData
     public string? BackdropImagePath { get; set; }
     public BackdropFitMode BackdropFit { get; set; }
     public float BackdropImageScale { get; set; }
+    public bool HeightFogActive { get; set; }
+    public HeightFogFrameParams HeightFog { get; set; }
     public bool GodRaysActive { get; set; }
     public GodRayFrameParams GodRays { get; set; }
+    public bool BloomFlareActive { get; set; }
+    public BloomFlareFrameParams BloomFlare { get; set; }
     public bool DofActive { get; set; }
     public DofFrameParams Dof { get; set; }
     public bool ColorGradeActive { get; set; }

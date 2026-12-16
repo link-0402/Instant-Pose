@@ -31,17 +31,25 @@ internal sealed class PostFxController(IPostFxHost host)
     public const string NotInGPose = "Enter GPose to use post-processing effects.";
 
     public BackdropSettings Backdrop { get; private set; } = BackdropSettings.Default;
+    public HeightFogSettings HeightFog { get; private set; } = HeightFogSettings.Default;
     public GodRaySettings GodRays { get; private set; } = GodRaySettings.Default;
+    public BloomFlareSettings BloomFlare { get; private set; } = BloomFlareSettings.Default;
     public DofSettings BokehDof { get; private set; } = DofSettings.Default;
     public ColorGradeSettings ColorGrade { get; private set; } = ColorGradeSettings.Default;
     public bool Bypass { get; private set; }
 
-    public bool AnyEnabled => Backdrop.Enabled || GodRays.Enabled || BokehDof.Enabled || ColorGrade.Enabled;
+    public bool AnyEnabled =>
+        Backdrop.Enabled || HeightFog.Enabled || GodRays.Enabled ||
+        BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled;
+
     public int ActiveCount =>
         (Backdrop.Enabled ? 1 : 0) +
+        (HeightFog.Enabled ? 1 : 0) +
         (GodRays.Enabled ? 1 : 0) +
+        (BloomFlare.Enabled ? 1 : 0) +
         (BokehDof.Enabled ? 1 : 0) +
         (ColorGrade.Enabled ? 1 : 0);
+
     public PostFxStatus Status => host.Status;
 
     public string? SetBackdrop(BackdropSettings next)
@@ -62,6 +70,24 @@ internal sealed class PostFxController(IPostFxHost host)
         return SetBackdrop(next);
     }
 
+    public string? SetHeightFog(HeightFogSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        HeightFog = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplyHeightFogPreset(string name)
+    {
+        if (HeightFogPresets.Apply(HeightFog, name) is not { } next)
+            return $"Unknown height fog preset '{name}'.";
+        return SetHeightFog(next);
+    }
+
     public string? SetGodRays(GodRaySettings next)
     {
         var clean = next.Sanitize();
@@ -78,6 +104,24 @@ internal sealed class PostFxController(IPostFxHost host)
         if (GodRayPresets.Apply(GodRays, name) is not { } next)
             return $"Unknown god ray preset '{name}'.";
         return SetGodRays(next);
+    }
+
+    public string? SetBloomFlare(BloomFlareSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        BloomFlare = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplyBloomFlarePreset(string name)
+    {
+        if (BloomFlarePresets.Apply(BloomFlare, name) is not { } next)
+            return $"Unknown bloom preset '{name}'.";
+        return SetBloomFlare(next);
     }
 
     public string? SetDof(DofSettings next)
@@ -128,7 +172,9 @@ internal sealed class PostFxController(IPostFxHost host)
             GodRays.Enabled ? GodRays : null,
             BokehDof.Enabled ? BokehDof : null,
             Backdrop.Enabled ? Backdrop : null,
-            ColorGrade.Enabled ? ColorGrade : null);
+            ColorGrade.Enabled ? ColorGrade : null,
+            HeightFog.Enabled ? HeightFog : null,
+            BloomFlare.Enabled ? BloomFlare : null);
         return record.HoldsAnything ? record : null;
     }
 
@@ -140,7 +186,9 @@ internal sealed class PostFxController(IPostFxHost host)
             return $"Couldn't apply effects: {invalid}";
 
         Backdrop = record.Backdrop is { Enabled: true } bd ? bd.Sanitize() : BackdropSettings.Default;
+        HeightFog = record.HeightFog is { Enabled: true } fog ? fog.Sanitize() : HeightFogSettings.Default;
         GodRays = record.GodRays is { Enabled: true } gr ? gr.Sanitize() : GodRaySettings.Default;
+        BloomFlare = record.BloomFlare is { Enabled: true } bf ? bf.Sanitize() : BloomFlareSettings.Default;
         BokehDof = record.BokehDof is { Enabled: true } dof ? dof.Sanitize() : DofSettings.Default;
         ColorGrade = record.ColorGrade is { Enabled: true } cg ? cg.Sanitize() : ColorGradeSettings.Default;
         Bypass = false;
@@ -151,7 +199,9 @@ internal sealed class PostFxController(IPostFxHost host)
     public void ResetAll()
     {
         Backdrop = BackdropSettings.Default;
+        HeightFog = HeightFogSettings.Default;
         GodRays = GodRaySettings.Default;
+        BloomFlare = BloomFlareSettings.Default;
         BokehDof = DofSettings.Default;
         ColorGrade = ColorGradeSettings.Default;
         Bypass = false;

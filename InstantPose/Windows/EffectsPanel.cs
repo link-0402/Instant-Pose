@@ -16,6 +16,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
     private static readonly string[] BackdropFitNames = ["Cover", "Contain", "Stretch"];
     private static readonly string[] BackdropDebugNames = ["Final", "Matte only"];
+    private static readonly string[] FogDebugNames = ["Final", "Fog only"];
+    private static readonly string[] BloomDebugNames = ["Final", "Bloom & flares only"];
     private static readonly string[] GodRaySourceNames = ["Directional", "Screen", "World spot", "Light"];
     private static readonly string[] GodRayDebugNames = ["Final", "Bright mask", "Rays only"];
     private static readonly string[] DofFocusNames = ["Eye AF (bone-locked)", "World spot", "Screen point", "Manual"];
@@ -62,7 +64,9 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         DrawPresets(session, fx);
         DrawDepthBackdrop(session, fx);
+        DrawHeightFog(session, fx);
         DrawGodRays(session, fx, places);
+        DrawBloomFlare(fx);
         DrawBokehDof(session, fx, places);
         DrawColorGrade(session, fx);
     }
@@ -379,6 +383,423 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (changed)
             problem = fx.SetBackdrop(next);
+    }
+
+    private void DrawHeightFog(PoseSession session, PostFxController fx)
+    {
+        var s = fx.HeightFog;
+        Ui.SectionHeader("Height fog & mist", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable height fog##fx-fog-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("World-space distance haze and ground-anchored volumetric mist with Instant Pose light scattering.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetHeightFog(next);
+            return;
+        }
+
+        var firstPreset = true;
+        foreach (var name in HeightFogPresets.Names)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-fog-preset-{shortName}"))
+                problem = fx.ApplyHeightFogPreset(name);
+            Ui.Tooltip($"Apply the {name} mist preset while keeping floor Y.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+        if (ImGui.SmallButton("Reset##fx-fog-reset"))
+        {
+            next = HeightFogSettings.Default with { Enabled = true };
+            changed = true;
+        }
+
+        var density = next.Density;
+        Ui.Label("Distance density");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-fog-density", ref density, 0f, 0.30f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Density = density };
+            changed = true;
+        }
+
+        var heightDens = next.HeightDensity;
+        Ui.Label("Ground mist density");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-fog-hdensity", ref heightDens, 0f, 2.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { HeightDensity = heightDens };
+            changed = true;
+        }
+
+        var floorY = next.FloorY;
+        Ui.Label("Mist floor Y");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.DragFloat("##fx-fog-floory", ref floorY, 0.05f, -5000f, 5000f, "%.2f m"))
+        {
+            next = next with { FloorY = floorY };
+            changed = true;
+        }
+
+        var feetY = session.SnapFogFloorY();
+        if (Ui.IconTextButton(FontAwesomeIcon.ShoePrints, "Snap floor to actor feet##fx-fog-snap",
+                feetY is { } fy ? $"Place the mist floor at the actor's grounded feet ({fy:F2} m)." : "No actor found.",
+                enabled: feetY != null) && feetY is { } snappedY)
+        {
+            next = next with { FloorY = snappedY };
+            changed = true;
+        }
+
+        var falloff = next.HeightFalloff;
+        Ui.Label("Height falloff");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-fog-falloff", ref falloff, 0.05f, 5.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { HeightFalloff = falloff };
+            changed = true;
+        }
+
+        var fogCol = next.FogColor;
+        Ui.Label("Fog colour");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.ColorEdit3("##fx-fog-col", ref fogCol))
+        {
+            next = next with { FogColor = fogCol };
+            changed = true;
+        }
+
+        var scatterStr = next.LightScatterStrength;
+        Ui.Label("Light scatter boost");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-fog-scatter", ref scatterStr, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { LightScatterStrength = scatterStr };
+            changed = true;
+        }
+
+        var linkLights = next.LinkLights;
+        if (Ui.Checkbox("Link placed Instant Pose lights##fx-fog-lights", ref linkLights))
+        {
+            next = next with { LinkLights = linkLights };
+            changed = true;
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-fog-advanced"))
+        {
+            var startDist = next.StartDistance;
+            Ui.Label("Start distance (m)");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-fog-start", ref startDist, 0f, 50f, "%.1f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { StartDistance = startDist };
+                changed = true;
+            }
+
+            var farCap = next.FarFogCap;
+            Ui.Label("Far sky distance cap (m)");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-fog-cap", ref farCap, 10f, 500f, "%.0f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FarFogCap = farCap };
+                changed = true;
+            }
+
+            var maxOp = next.MaxOpacity;
+            Ui.Label("Max opacity");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-fog-maxop", ref maxOp, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { MaxOpacity = maxOp };
+                changed = true;
+            }
+
+            var scCol = next.ScatterColor;
+            Ui.Label("Scatter tint");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-fog-sccol", ref scCol))
+            {
+                next = next with { ScatterColor = scCol };
+                changed = true;
+            }
+
+            var aniso = next.Anisotropy;
+            Ui.Label("Anisotropy (H-G g)");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-fog-aniso", ref aniso, -0.8f, 0.92f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Anisotropy = aniso };
+                changed = true;
+            }
+
+            var noiseAmt = next.NoiseAmount;
+            Ui.Label("Mist turbulence");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-fog-noise", ref noiseAmt, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { NoiseAmount = noiseAmt };
+                changed = true;
+            }
+
+            var noiseScale = next.NoiseScale;
+            Ui.Label("Mist noise scale");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-fog-nscale", ref noiseScale, 0.05f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { NoiseScale = noiseScale };
+                changed = true;
+            }
+
+            var freeze = next.FreezeNoise;
+            if (Ui.Checkbox("Freeze mist drift##fx-fog-freeze", ref freeze))
+            {
+                next = next with { FreezeNoise = freeze };
+                changed = true;
+            }
+
+            var phase = next.NoisePhase;
+            Ui.Label("Mist phase");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-fog-phase", ref phase, 0f, 20f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { NoisePhase = phase };
+                changed = true;
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-fog-debug", FogDebugNames[Math.Clamp(dbgIdx, 0, FogDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < FogDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{FogDebugNames[i]}##fx-fog-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (HeightFogDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetHeightFog(next);
+    }
+
+    private void DrawBloomFlare(PostFxController fx)
+    {
+        var s = fx.BloomFlare;
+        Ui.SectionHeader("Bloom & anamorphic flares", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable bloom & flares##fx-bloom-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("6-mip Karis dual-filter bloom, 35mm halation, Pro-Mist diffusion, and depth-occluded anamorphic streaks from placed Instant Pose lights.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetBloomFlare(next);
+            return;
+        }
+
+        var firstPreset = true;
+        foreach (var name in BloomFlarePresets.Names)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-bloom-preset-{shortName}"))
+                problem = fx.ApplyBloomFlarePreset(name);
+            Ui.Tooltip($"Apply the {name} bloom and flare look.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+        if (ImGui.SmallButton("Reset##fx-bloom-reset"))
+        {
+            next = BloomFlareSettings.Default with { Enabled = true };
+            changed = true;
+        }
+
+        var intensity = next.Intensity;
+        Ui.Label("Bloom intensity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bloom-int", ref intensity, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Intensity = intensity };
+            changed = true;
+        }
+
+        var threshold = next.Threshold;
+        Ui.Label("Threshold");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bloom-thresh", ref threshold, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Threshold = threshold };
+            changed = true;
+        }
+
+        var radius = next.Radius;
+        Ui.Label("Spread radius");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bloom-radius", ref radius, 0.25f, 2.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Radius = radius };
+            changed = true;
+        }
+
+        var halation = next.Halation;
+        Ui.Label("35mm warm halation");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bloom-hal", ref halation, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Halation = halation };
+            changed = true;
+        }
+
+        var proMist = next.ProMist;
+        Ui.Label("Pro-Mist glow");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-bloom-promist", ref proMist, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { ProMist = proMist };
+            changed = true;
+        }
+
+        var flares = next.EnableFlares;
+        if (Ui.Checkbox("Light-linked anamorphic streaks##fx-bloom-flares", ref flares))
+        {
+            next = next with { EnableFlares = flares };
+            changed = true;
+        }
+
+        if (next.EnableFlares)
+        {
+            var flareInt = next.FlareIntensity;
+            Ui.Label("Streak intensity");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bloom-fint", ref flareInt, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FlareIntensity = flareInt };
+                changed = true;
+            }
+
+            var flareLen = next.FlareLength;
+            Ui.Label("Streak length");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bloom-flen", ref flareLen, 0.05f, 1.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FlareLength = flareLen };
+                changed = true;
+            }
+
+            var ghosts = next.FlareGhosts;
+            Ui.Label("Lens ghosts");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bloom-ghosts", ref ghosts, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FlareGhosts = ghosts };
+                changed = true;
+            }
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-bloom-advanced"))
+        {
+            var knee = next.SoftKnee;
+            Ui.Label("Soft threshold knee");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bloom-knee", ref knee, 0.05f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { SoftKnee = knee };
+                changed = true;
+            }
+
+            var thick = next.FlareThickness;
+            Ui.Label("Streak thickness");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bloom-fthick", ref thick, 0.003f, 0.08f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FlareThickness = thick };
+                changed = true;
+            }
+
+            var ang = next.FlareAngleDegrees;
+            Ui.Label("Streak angle");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bloom-fang", ref ang, -90f, 90f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FlareAngleDegrees = ang };
+                changed = true;
+            }
+
+            var useLightCol = next.FlareUseLightColor;
+            if (Ui.Checkbox("Inherit placed light colour##fx-bloom-fcol", ref useLightCol))
+            {
+                next = next with { FlareUseLightColor = useLightCol };
+                changed = true;
+            }
+
+            var fTint = next.FlareTint;
+            Ui.Label("Flare tint");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-bloom-ftint", ref fTint))
+            {
+                next = next with { FlareTint = fTint };
+                changed = true;
+            }
+
+            var tol = next.FlareOcclusionTolerance;
+            Ui.Label("Depth occlusion bias (m)");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-bloom-ftol", ref tol, 0.02f, 2.0f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FlareOcclusionTolerance = tol };
+                changed = true;
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-bloom-debug", BloomDebugNames[Math.Clamp(dbgIdx, 0, BloomDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < BloomDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{BloomDebugNames[i]}##fx-bloom-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (BloomDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetBloomFlare(next);
     }
 
     private void DrawColorGrade(PoseSession session, PostFxController fx)

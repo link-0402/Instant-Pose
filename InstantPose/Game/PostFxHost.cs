@@ -383,6 +383,28 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var lutPath = ResolveAssetPath(cg.LutFile, LutsFolder);
         var builtGrade = ColorGradeMath.Build(cg, width, height, totalSeconds);
 
+        var fog = controller.HeightFog;
+        var bf = controller.BloomFlare;
+        List<FogLightInput>? sceneLights = null;
+        if ((fog.Enabled && fog.LinkLights) || (bf.Enabled && bf.EnableFlares))
+        {
+            sceneLights = [];
+            foreach (var view in lights.Views)
+            {
+                if (view.Hidden)
+                    continue;
+                if (lights.Read(view.Id) is { Values: var lv } && lv.Intensity > 1e-3f)
+                    sceneLights.Add(new FogLightInput(lv.Position, lv.Color, lv.Intensity, lv.Range));
+            }
+        }
+
+        var builtFog = HeightFogMath.Build(
+            fog, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
+            camera: camera, timeSeconds: totalSeconds, lights: sceneLights);
+        var builtBloom = BloomFlareMath.Build(
+            bf, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ,
+            camera: camera, lights: sceneLights);
+
         var frame = new PostFxFrameData
         {
             Width = width,
@@ -404,8 +426,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             BackdropImagePath = bdPath,
             BackdropFit = bd.FitMode,
             BackdropImageScale = bd.ImageScale,
+            HeightFogActive = fog.Enabled,
+            HeightFog = builtFog,
             GodRaysActive = gr.Enabled,
             GodRays = builtGodRays,
+            BloomFlareActive = bf.Enabled,
+            BloomFlare = builtBloom,
             DofActive = dof.Enabled && depthTex != 0 && !isOrtho,
             Dof = builtDof,
             ColorGradeActive = cg.Enabled,
@@ -499,7 +525,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             backdropPass = new DepthBackdropPass();
             colorGradePass = new ColorGradePass();
             pipeline.Register(backdropPass);
+            pipeline.Register(new HeightFogPass());
             pipeline.Register(new GodRayPass());
+            pipeline.Register(new BloomFlarePass());
             pipeline.Register(new BokehDofPass());
             pipeline.Register(colorGradePass);
         }

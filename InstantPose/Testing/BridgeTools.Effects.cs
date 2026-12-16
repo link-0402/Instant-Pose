@@ -24,6 +24,12 @@ internal sealed partial class BridgeTools
                 JsonObject? bdObj = arguments["backdrop"] as JsonObject;
                 var hasBd = bdObj != null;
 
+                JsonObject? fogObj = arguments["fog"] as JsonObject;
+                var hasFog = fogObj != null;
+
+                JsonObject? bloomObj = arguments["bloom"] as JsonObject;
+                var hasBloom = bloomObj != null;
+
                 JsonObject? grObj = arguments["godrays"] as JsonObject;
                 var hasGr = grObj != null || arguments.ContainsKey("enabled") || arguments.ContainsKey("sourceMode") ||
                             arguments.ContainsKey("angleDegrees") || arguments.ContainsKey("screenPos") ||
@@ -51,10 +57,23 @@ internal sealed partial class BridgeTools
                             nextBd = nextBd with { CutoffMeters = snapped };
                         Refuse(session.PostFx.SetBackdrop(nextBd));
                     }
+                    if (hasFog)
+                    {
+                        var nextFog = ReadHeightFogSettings(fogObj!, session.PostFx.HeightFog);
+                        if (fogObj!["snapFloorToFeet"] is JsonValue snapF && snapF.TryGetValue<bool>(out var sf) && sf &&
+                            session.SnapFogFloorY() is { } floorY)
+                            nextFog = nextFog with { FloorY = floorY };
+                        Refuse(session.PostFx.SetHeightFog(nextFog));
+                    }
                     if (hasGr)
                     {
                         var next = ReadGodRaySettings(grObj ?? arguments, session.PostFx.GodRays);
                         Refuse(session.PostFx.SetGodRays(next));
+                    }
+                    if (hasBloom)
+                    {
+                        var nextBloom = ReadBloomFlareSettings(bloomObj!, session.PostFx.BloomFlare);
+                        Refuse(session.PostFx.SetBloomFlare(nextBloom));
                     }
                     if (hasDof)
                     {
@@ -133,7 +152,9 @@ internal sealed partial class BridgeTools
     {
         var fx = session.PostFx;
         var bd = fx.Backdrop;
+        var fog = fx.HeightFog;
         var s = fx.GodRays;
+        var bf = fx.BloomFlare;
         var dof = fx.BokehDof;
         var cg = fx.ColorGrade;
         var st = fx.Status;
@@ -156,6 +177,18 @@ internal sealed partial class BridgeTools
                 ["problem"] = host.LastBackdropProblem,
                 ["debugView"] = bd.DebugView.ToString(),
             },
+            ["fog"] = new JsonObject
+            {
+                ["enabled"] = fog.Enabled,
+                ["density"] = Finite(fog.Density),
+                ["heightDensity"] = Finite(fog.HeightDensity),
+                ["floorY"] = Finite(fog.FloorY),
+                ["heightFalloff"] = Finite(fog.HeightFalloff),
+                ["maxOpacity"] = Finite(fog.MaxOpacity),
+                ["lightScatterStrength"] = Finite(fog.LightScatterStrength),
+                ["linkLights"] = fog.LinkLights,
+                ["debugView"] = fog.DebugView.ToString(),
+            },
             ["godrays"] = new JsonObject
             {
                 ["enabled"] = s.Enabled,
@@ -174,6 +207,20 @@ internal sealed partial class BridgeTools
                 ["useDepth"] = s.UseDepth,
                 ["foregroundOcclusion"] = Finite(s.ForegroundOcclusion),
                 ["debugView"] = s.DebugView.ToString(),
+            },
+            ["bloom"] = new JsonObject
+            {
+                ["enabled"] = bf.Enabled,
+                ["intensity"] = Finite(bf.Intensity),
+                ["threshold"] = Finite(bf.Threshold),
+                ["radius"] = Finite(bf.Radius),
+                ["halation"] = Finite(bf.Halation),
+                ["proMist"] = Finite(bf.ProMist),
+                ["enableFlares"] = bf.EnableFlares,
+                ["flareIntensity"] = Finite(bf.FlareIntensity),
+                ["flareLength"] = Finite(bf.FlareLength),
+                ["flareGhosts"] = Finite(bf.FlareGhosts),
+                ["debugView"] = bf.DebugView.ToString(),
             },
             ["dof"] = new JsonObject
             {
@@ -444,6 +491,72 @@ internal sealed partial class BridgeTools
             GrainColored = BoolArg("grainColored", current.GrainColored),
             GrainFreeze = BoolArg("grainFreeze", current.GrainFreeze),
             VignetteAmount = FloatArg("vignetteAmount", current.VignetteAmount),
+            DebugView = dbg,
+        };
+    }
+
+    private static HeightFogSettings ReadHeightFogSettings(JsonObject obj, HeightFogSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = HeightFogPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown height fog preset '{presetName}'.");
+
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown fog.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            Density = FloatArg("density", current.Density),
+            HeightDensity = FloatArg("heightDensity", current.HeightDensity),
+            MaxOpacity = FloatArg("maxOpacity", current.MaxOpacity),
+            FloorY = FloatArg("floorY", current.FloorY),
+            HeightFalloff = FloatArg("heightFalloff", current.HeightFalloff),
+            StartDistance = FloatArg("startDistance", current.StartDistance),
+            FarFogCap = FloatArg("farFogCap", current.FarFogCap),
+            LightScatterStrength = FloatArg("lightScatterStrength", current.LightScatterStrength),
+            Anisotropy = FloatArg("anisotropy", current.Anisotropy),
+            LinkLights = BoolArg("linkLights", current.LinkLights),
+            NoiseAmount = FloatArg("noiseAmount", current.NoiseAmount),
+            NoiseScale = FloatArg("noiseScale", current.NoiseScale),
+            FreezeNoise = BoolArg("freezeNoise", current.FreezeNoise),
+            NoisePhase = FloatArg("noisePhase", current.NoisePhase),
+            DebugView = dbg,
+        };
+    }
+
+    private static BloomFlareSettings ReadBloomFlareSettings(JsonObject obj, BloomFlareSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = BloomFlarePresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown bloom preset '{presetName}'.");
+
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown bloom.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            Intensity = FloatArg("intensity", current.Intensity),
+            Threshold = FloatArg("threshold", current.Threshold),
+            SoftKnee = FloatArg("softKnee", current.SoftKnee),
+            Radius = FloatArg("radius", current.Radius),
+            Halation = FloatArg("halation", current.Halation),
+            ProMist = FloatArg("proMist", current.ProMist),
+            EnableFlares = BoolArg("enableFlares", current.EnableFlares),
+            FlareIntensity = FloatArg("flareIntensity", current.FlareIntensity),
+            FlareLength = FloatArg("flareLength", current.FlareLength),
+            FlareThickness = FloatArg("flareThickness", current.FlareThickness),
+            FlareAngleDegrees = FloatArg("flareAngleDegrees", current.FlareAngleDegrees),
+            FlareGhosts = FloatArg("flareGhosts", current.FlareGhosts),
+            FlareUseLightColor = BoolArg("flareUseLightColor", current.FlareUseLightColor),
+            FlareOcclusionTolerance = FloatArg("flareOcclusionTolerance", current.FlareOcclusionTolerance),
             DebugView = dbg,
         };
     }

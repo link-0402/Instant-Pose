@@ -13,13 +13,17 @@ internal sealed record PostFxRecord(
     GodRaySettings? GodRays = null,
     DofSettings? BokehDof = null,
     BackdropSettings? Backdrop = null,
-    ColorGradeSettings? ColorGrade = null)
+    ColorGradeSettings? ColorGrade = null,
+    HeightFogSettings? HeightFog = null,
+    BloomFlareSettings? BloomFlare = null)
 {
     public bool HoldsAnything =>
         GodRays is { Enabled: true } ||
         BokehDof is { Enabled: true } ||
         Backdrop is { Enabled: true } ||
-        ColorGrade is { Enabled: true };
+        ColorGrade is { Enabled: true } ||
+        HeightFog is { Enabled: true } ||
+        BloomFlare is { Enabled: true };
 }
 
 internal static class PostFxRecords
@@ -32,12 +36,42 @@ internal static class PostFxRecords
     {
         if (record.Backdrop is { } bd && BackdropProblem(bd) is { } bdWhy)
             return $"Depth backdrop: {bdWhy}";
+        if (record.HeightFog is { } fog && HeightFogProblem(fog) is { } fogWhy)
+            return $"Height fog: {fogWhy}";
         if (record.GodRays is { } gr && GodRayProblem(gr) is { } why)
             return $"God rays: {why}";
+        if (record.BloomFlare is { } bloom && BloomFlareProblem(bloom) is { } bloomWhy)
+            return $"Bloom & flares: {bloomWhy}";
         if (record.BokehDof is { } dof && DofProblem(dof) is { } dofWhy)
             return $"Bokeh DoF: {dofWhy}";
         if (record.ColorGrade is { } cg && ColorGradeProblem(cg) is { } cgWhy)
             return $"Color grading: {cgWhy}";
+        return null;
+    }
+
+    private static string? HeightFogProblem(HeightFogSettings s)
+    {
+        if (!Finite(s.Density) || !Finite(s.HeightDensity) || !Finite(s.MaxOpacity) ||
+            !Finite(s.FloorY) || !Finite(s.HeightFalloff) || !Finite(s.StartDistance) ||
+            !Finite(s.FarFogCap) || !Finite(s.FogColor) || !Finite(s.ScatterColor) ||
+            !Finite(s.LightScatterStrength) || !Finite(s.Anisotropy) || !Finite(s.NoiseAmount) ||
+            !Finite(s.NoiseScale) || !Finite(s.NoiseSpeed) || !Finite(s.NoisePhase))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
+        return null;
+    }
+
+    private static string? BloomFlareProblem(BloomFlareSettings s)
+    {
+        if (!Finite(s.Intensity) || !Finite(s.Threshold) || !Finite(s.SoftKnee) ||
+            !Finite(s.Radius) || !Finite(s.Halation) || !Finite(s.ProMist) ||
+            !Finite(s.FlareIntensity) || !Finite(s.FlareLength) || !Finite(s.FlareThickness) ||
+            !Finite(s.FlareAngleDegrees) || !Finite(s.FlareGhosts) || !Finite(s.FlareTint) ||
+            !Finite(s.FlareOcclusionTolerance))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
         return null;
     }
 
@@ -147,6 +181,56 @@ internal static class PostFxRecords
                 ["BgSaturation"] = clean.BgSaturation,
                 ["BgTemperature"] = clean.BgTemperature,
                 ["BgTint"] = clean.BgTint,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
+        if (record.HeightFog is { Enabled: true } fog)
+        {
+            var clean = fog.Sanitize();
+            root["HeightFog"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["Density"] = clean.Density,
+                ["HeightDensity"] = clean.HeightDensity,
+                ["MaxOpacity"] = clean.MaxOpacity,
+                ["FloorY"] = clean.FloorY,
+                ["HeightFalloff"] = clean.HeightFalloff,
+                ["StartDistance"] = clean.StartDistance,
+                ["FarFogCap"] = clean.FarFogCap,
+                ["FogColor"] = new JsonArray(clean.FogColor.X, clean.FogColor.Y, clean.FogColor.Z),
+                ["ScatterColor"] = new JsonArray(clean.ScatterColor.X, clean.ScatterColor.Y, clean.ScatterColor.Z),
+                ["LightScatterStrength"] = clean.LightScatterStrength,
+                ["Anisotropy"] = clean.Anisotropy,
+                ["LinkLights"] = clean.LinkLights,
+                ["NoiseAmount"] = clean.NoiseAmount,
+                ["NoiseScale"] = clean.NoiseScale,
+                ["NoiseSpeed"] = clean.NoiseSpeed,
+                ["FreezeNoise"] = clean.FreezeNoise,
+                ["NoisePhase"] = clean.NoisePhase,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
+        if (record.BloomFlare is { Enabled: true } bf)
+        {
+            var clean = bf.Sanitize();
+            root["BloomFlare"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["Intensity"] = clean.Intensity,
+                ["Threshold"] = clean.Threshold,
+                ["SoftKnee"] = clean.SoftKnee,
+                ["Radius"] = clean.Radius,
+                ["Halation"] = clean.Halation,
+                ["ProMist"] = clean.ProMist,
+                ["EnableFlares"] = clean.EnableFlares,
+                ["FlareIntensity"] = clean.FlareIntensity,
+                ["FlareLength"] = clean.FlareLength,
+                ["FlareThickness"] = clean.FlareThickness,
+                ["FlareAngleDegrees"] = clean.FlareAngleDegrees,
+                ["FlareGhosts"] = clean.FlareGhosts,
+                ["FlareTint"] = new JsonArray(clean.FlareTint.X, clean.FlareTint.Y, clean.FlareTint.Z),
+                ["FlareUseLightColor"] = clean.FlareUseLightColor,
+                ["FlareOcclusionTolerance"] = clean.FlareOcclusionTolerance,
                 ["DebugView"] = clean.DebugView.ToString(),
             };
         }
@@ -332,7 +416,39 @@ internal static class PostFxRecords
             }
         }
 
-        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade);
+        HeightFogSettings? heightFog = null;
+        if (root["HeightFog"] is { } fogNode)
+        {
+            if (fogNode is not JsonObject f)
+            {
+                problem = "HeightFog must be an object";
+                return null;
+            }
+            heightFog = ReadHeightFog(f, out var fogProblem);
+            if (heightFog == null)
+            {
+                problem = $"HeightFog: {fogProblem}";
+                return null;
+            }
+        }
+
+        BloomFlareSettings? bloomFlare = null;
+        if (root["BloomFlare"] is { } bfNode)
+        {
+            if (bfNode is not JsonObject bfObj)
+            {
+                problem = "BloomFlare must be an object";
+                return null;
+            }
+            bloomFlare = ReadBloomFlare(bfObj, out var bfProblem);
+            if (bloomFlare == null)
+            {
+                problem = $"BloomFlare: {bfProblem}";
+                return null;
+            }
+        }
+
+        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -563,6 +679,119 @@ internal static class PostFxRecords
             VignetteAmount = vigAmt,
             VignetteRoundness = vigRound,
             VignetteFeather = vigFeather,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static HeightFogSettings? ReadHeightFog(JsonObject f, out string? problem)
+    {
+        var def = HeightFogSettings.Default;
+        var dbg = def.DebugView;
+        if (f["DebugView"] is JsonValue dvNode && dvNode.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var fogCol = def.FogColor;
+        if (f["FogColor"] is { } fcNode && !ReadVec3(fcNode, out fogCol)) { problem = "invalid FogColor"; return null; }
+        var scCol = def.ScatterColor;
+        if (f["ScatterColor"] is { } scNode && !ReadVec3(scNode, out scCol)) { problem = "invalid ScatterColor"; return null; }
+
+        if (ReadJsonFloat(f, "Density", def.Density) is not { } density ||
+            ReadJsonFloat(f, "HeightDensity", def.HeightDensity) is not { } hDensity ||
+            ReadJsonFloat(f, "MaxOpacity", def.MaxOpacity) is not { } maxOp ||
+            ReadJsonFloat(f, "FloorY", def.FloorY) is not { } floorY ||
+            ReadJsonFloat(f, "HeightFalloff", def.HeightFalloff) is not { } falloff ||
+            ReadJsonFloat(f, "StartDistance", def.StartDistance) is not { } startDist ||
+            ReadJsonFloat(f, "FarFogCap", def.FarFogCap) is not { } farCap ||
+            ReadJsonFloat(f, "LightScatterStrength", def.LightScatterStrength) is not { } scatter ||
+            ReadJsonFloat(f, "Anisotropy", def.Anisotropy) is not { } g ||
+            ReadJsonFloat(f, "NoiseAmount", def.NoiseAmount) is not { } nAmt ||
+            ReadJsonFloat(f, "NoiseScale", def.NoiseScale) is not { } nScale ||
+            ReadJsonFloat(f, "NoiseSpeed", def.NoiseSpeed) is not { } nSpeed ||
+            ReadJsonFloat(f, "NoisePhase", def.NoisePhase) is not { } nPhase)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        problem = null;
+        return new HeightFogSettings
+        {
+            Enabled = ReadJsonBool(f, "Enabled", false),
+            Density = density,
+            HeightDensity = hDensity,
+            MaxOpacity = maxOp,
+            FloorY = floorY,
+            HeightFalloff = falloff,
+            StartDistance = startDist,
+            FarFogCap = farCap,
+            FogColor = fogCol,
+            ScatterColor = scCol,
+            LightScatterStrength = scatter,
+            Anisotropy = g,
+            LinkLights = ReadJsonBool(f, "LinkLights", def.LinkLights),
+            NoiseAmount = nAmt,
+            NoiseScale = nScale,
+            NoiseSpeed = nSpeed,
+            FreezeNoise = ReadJsonBool(f, "FreezeNoise", def.FreezeNoise),
+            NoisePhase = nPhase,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static BloomFlareSettings? ReadBloomFlare(JsonObject bf, out string? problem)
+    {
+        var def = BloomFlareSettings.Default;
+        var dbg = def.DebugView;
+        if (bf["DebugView"] is JsonValue dvNode && dvNode.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var tint = def.FlareTint;
+        if (bf["FlareTint"] is { } ftNode && !ReadVec3(ftNode, out tint)) { problem = "invalid FlareTint"; return null; }
+
+        if (ReadJsonFloat(bf, "Intensity", def.Intensity) is not { } intensity ||
+            ReadJsonFloat(bf, "Threshold", def.Threshold) is not { } threshold ||
+            ReadJsonFloat(bf, "SoftKnee", def.SoftKnee) is not { } knee ||
+            ReadJsonFloat(bf, "Radius", def.Radius) is not { } radius ||
+            ReadJsonFloat(bf, "Halation", def.Halation) is not { } hal ||
+            ReadJsonFloat(bf, "ProMist", def.ProMist) is not { } proMist ||
+            ReadJsonFloat(bf, "FlareIntensity", def.FlareIntensity) is not { } fInt ||
+            ReadJsonFloat(bf, "FlareLength", def.FlareLength) is not { } fLen ||
+            ReadJsonFloat(bf, "FlareThickness", def.FlareThickness) is not { } fThick ||
+            ReadJsonFloat(bf, "FlareAngleDegrees", def.FlareAngleDegrees) is not { } fAng ||
+            ReadJsonFloat(bf, "FlareGhosts", def.FlareGhosts) is not { } fGhosts ||
+            ReadJsonFloat(bf, "FlareOcclusionTolerance", def.FlareOcclusionTolerance) is not { } fTol)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        problem = null;
+        return new BloomFlareSettings
+        {
+            Enabled = ReadJsonBool(bf, "Enabled", false),
+            Intensity = intensity,
+            Threshold = threshold,
+            SoftKnee = knee,
+            Radius = radius,
+            Halation = hal,
+            ProMist = proMist,
+            EnableFlares = ReadJsonBool(bf, "EnableFlares", def.EnableFlares),
+            FlareIntensity = fInt,
+            FlareLength = fLen,
+            FlareThickness = fThick,
+            FlareAngleDegrees = fAng,
+            FlareGhosts = fGhosts,
+            FlareTint = tint,
+            FlareUseLightColor = ReadJsonBool(bf, "FlareUseLightColor", def.FlareUseLightColor),
+            FlareOcclusionTolerance = fTol,
             DebugView = dbg,
         }.Sanitize();
     }

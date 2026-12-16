@@ -458,6 +458,20 @@ internal sealed class PoseSession : IDisposable
         return BackdropMath.SnapBehindActor(actorWorld, view, marginMeters);
     }
 
+    /// <summary>Reads the active/selected actor's grounded floor Y altitude for Height Fog.</summary>
+    public float? SnapFogFloorY()
+    {
+        var idx = Picks.Picked.Count > 0 ? Picks.Picked[0].ObjectIndex
+            : PosedActor?.Invoke() is { } posedIdx and >= 0 ? posedIdx
+            : StageGame.GPoseTargetIndex is var targetIdx and >= 0 ? targetIdx
+            : YourCopy.Index;
+        if (idx >= 0 && Actions.Place(idx) is { } place)
+            return ScenePlacement.Grounded(place.Drawn, place.DrawOffset).Y;
+        if (ResolveFocusEyeWorld(null) is { } headWorld)
+            return headWorld.Y - 1.45f;
+        return null;
+    }
+
     /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>
     public WeatherCatalog WeatherSheet { get; } = null!;
 
