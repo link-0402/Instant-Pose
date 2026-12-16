@@ -12,7 +12,10 @@ namespace InstantPose.Tests;
 /// unloads cut and made again where it comes back, nothing resolved before Ready and Settled
 /// and frozen (or the freeze given up on), never un-resolved by a thaw, the freeze every tick, the source hidden while a clone stands and shown on every way it goes, conflicted and refused members left out, the
 /// manual map, and over the loopback relay: a member's pose and model reaching the stand-in, kept and
-/// applied again on a clone made again at the same index, never sent back; and the ghost member's payloads reaching it.
+/// applied again on a clone made again at the same index, never sent back; and the ghost member's payloads reaching it. The member's GPose copy
+/// the game makes at a crowded spot: adopted at entry with no clone, or in place of a clone standing, never our own clone, resolved once its
+/// freeze settles, put back as it was on every way it stops standing in while there, back to the clone once gone, and refused to another
+/// member's map.
 /// </summary>
 internal static partial class TogetherScenarios
 {
@@ -36,6 +39,11 @@ internal static partial class TogetherScenarios
         Scenarios.Run(StandInMadeAgainReapplies);
         Scenarios.Run(StandInEndToEnd);
         Scenarios.Run(StandInGhost);
+        Scenarios.Run(StandInCopyAtEntry);
+        Scenarios.Run(StandInCopyReplacesClone);
+        Scenarios.Run(StandInOwnCloneNoCopy);
+        Scenarios.Run(StandInCopyPutBack);
+        Scenarios.Run(StandInCopyGone);
     }
 
     /// <summary>
@@ -69,10 +77,16 @@ internal static partial class TogetherScenarios
         public int Finds, Clones, DeleteCalls;
         private nint nextAddress = 0x10000;
 
+        /// <summary>Sources whose draw object went to a GPose copy the game made of them: not found to clone, still there for a copy's parent.</summary>
+        public readonly HashSet<StandInActor> Undrawn = [];
+        /// <summary>Penumbra's cutscene parent by object index: the game's copies of players, and each clone's (it follows its source).</summary>
+        public readonly Dictionary<int, int> Parents = [];
+        public int CopySearches;
+
         public StandInActor? FindSource(string name, uint world)
         {
             Finds++;
-            return Sources.TryGetValue((name, world), out var source) && !Hidden.Contains(source) ? source : null;
+            return Sources.TryGetValue((name, world), out var source) && !Hidden.Contains(source) && !Undrawn.Contains(source) ? source : null;
         }
 
         public (StandInActor? Spawned, string? Problem) Clone(StandInActor source)
@@ -82,7 +96,53 @@ internal static partial class TogetherScenarios
             Clones++;
             var spawn = new StandInActor(NextIndex, nextAddress += 0x100);
             Live.Add(spawn);
+            Parents[spawn.ObjectIndex] = source.ObjectIndex;
             return (spawn, null);
+        }
+
+        /// <summary>Every tracked actor and clone whose parent is the member's source, ours included: the stand-ins must skip their own.</summary>
+        public IEnumerable<(StandInActor Copy, int Source)> Copies(string name, uint world)
+        {
+            CopySearches++;
+            if (!Sources.TryGetValue((name, world), out var source))
+                return [];
+            return TrackedActors.Values.Concat(Live).Where(actor => Parents.TryGetValue(actor.ObjectIndex, out var parent) && parent == source.ObjectIndex)
+                .OrderBy(actor => actor.ObjectIndex).Select(actor => (actor, source.ObjectIndex)).ToArray();
+        }
+
+        /// <summary>
+        /// What adopting and putting back did, as the game side does it: the copies frozen before adoption (<see cref="PreFrozen"/>) never thawed, the
+        /// copies' edits (<see cref="Edited"/>) forgotten, their model transforms (the real store) back to what they had at adoption.
+        /// </summary>
+        public readonly List<StandInActor> Adopted = [];
+        public readonly List<StandInActor> Restored = [];
+        public readonly List<StandInActor> Thawed = [];
+        public readonly HashSet<StandInActor> PreFrozen = [];
+        public readonly HashSet<int> Edited = [];
+        public readonly ActorTransforms Transforms = new();
+        private readonly Dictionary<StandInActor, (bool Frozen, ModelPose? Model)> kept = [];
+
+        /// <summary>Adopted copies whose slot the game handed to another actor at the same index and address (the tracker's entry a new one).</summary>
+        public readonly HashSet<StandInActor> Replaced = [];
+
+        public bool StillThere(StandInActor copy) => Tracked(copy.ObjectIndex) == copy && !Replaced.Contains(copy);
+
+        public void Adopt(StandInActor copy)
+        {
+            Adopted.Add(copy);
+            kept[copy] = (PreFrozen.Contains(copy), Transforms.Get(copy.ObjectIndex));
+        }
+
+        public void Restore(StandInActor copy)
+        {
+            Restored.Add(copy);
+            if (!kept.Remove(copy, out var was))
+                return;
+            Edited.Remove(copy.ObjectIndex);
+            if (!ActorTransforms.SameValue(Transforms.Get(copy.ObjectIndex), was.Model))
+                Transforms.Restore(copy.ObjectIndex, was.Model);
+            if (!was.Frozen)
+                Thawed.Add(copy);
         }
 
         public bool Alive(StandInActor spawn) => Live.Contains(spawn);
@@ -102,7 +162,11 @@ internal static partial class TogetherScenarios
 
         public bool FreezeSettled(StandInActor actor) => !FreezeOff || GivenUp.Contains(actor);
 
-        public void Release(StandInActor actor) => Released.Add(actor);
+        public void Release(StandInActor actor)
+        {
+            Released.Add(actor);
+            kept.Remove(actor);
+        }
 
         public bool Hide(StandInActor source, string name, uint world)
         {
@@ -809,5 +873,220 @@ internal static partial class TogetherScenarios
         Tick([a], 2);
         Assertions.Check(!ghost.Joined && a.Session.Members.Count == 1 && world.Deleted.Count == 1 && world.Hidden.Count == 0, "the ghost leaves: its stand-in goes, the source shown");
         a.Session.Dispose();
+    }
+
+    static readonly StandInActor BeaCopy = new(204, 0x9400);
+
+    /// <summary>In GPose, with the game's copy of Bea at 204 (Penumbra's parent: her overworld index 12), whose draw object her overworld character lost.</summary>
+    static StandInWorld WithBeaCopy()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        world.Undrawn.Add(BeaSource);
+        world.TrackedActors[BeaCopy.ObjectIndex] = BeaCopy;
+        world.Parents[BeaCopy.ObjectIndex] = BeaSource.ObjectIndex;
+        return world;
+    }
+
+    static void StandInCopyAtEntry()
+    {
+        // GPose's own actors read as not there yet (Busy): that holds a clone up, not an adoption, which spawns nothing.
+        var world = WithBeaCopy();
+        world.Busy = true;
+        var logged = new List<string>();
+        var standIns = new StandIns(world, () => 0, logged.Add);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Adopted.SequenceEqual([BeaCopy]) && world.Clones == 0 && world.Finds == 0 && world.Hidden.Count == 0 && standIns.IsStandIn(BeaCopy.ObjectIndex) &&
+                         standIns.Resolve("Bea", 40) == null && standIns.StatusOf(2) is { State: StandInState.Adopted, ObjectIndex: 204, Text: "copy (204), freezing" } &&
+                         logged.Contains("GPose Together: Bea's GPose copy at 204 stands in (from overworld 12)."),
+            "Bea's GPose copy there at entry: adopted and logged, no clone, nothing searched or hidden, a stand-in at once, not resolved before its freeze");
+        world.Busy = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204 && world.Frozen.SequenceEqual([BeaCopy]) && world.Clones == 0 && world.Adopted.Count == 1 &&
+                         standIns.StatusOf(2) is { State: StandInState.Adopted, Text: "copy (204)" }, "the next tick: frozen and settled, it resolves; no clone, adopted once");
+        Assertions.Check(StandIns.FreezeAllToggles([(201, false), (204, true)], standIns.IsStandIn).SequenceEqual([201]), "freeze-all leaves the adopted copy alone");
+    }
+
+    static void StandInCopyReplacesClone()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        long now = 0;
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        var clone = world.Live.Single();
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Hidden.SetEquals([BeaSource]), "copy later: Bea's clone stands, resolved, her overworld character hidden");
+        // The game copies her into GPose, her overworld character's draw object going to the copy; its freeze doesn't take at first.
+        world.TrackedActors[BeaCopy.ObjectIndex] = BeaCopy;
+        world.Parents[BeaCopy.ObjectIndex] = BeaSource.ObjectIndex;
+        world.Undrawn.Add(BeaSource);
+        world.FreezeOff = true;
+        now += StandIns.RetryMilliseconds - 1;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Adopted.Count == 0 && world.Live.Contains(clone) && standIns.Resolve("Bea", 40) == Other, "within the second: no copy looked for, the clone stands");
+        now += 1;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Deleted.SequenceEqual([clone]) && world.Released.SequenceEqual([clone]) && world.Shown.SequenceEqual([BeaSource]) && world.Hidden.Count == 0 &&
+                         world.Adopted.SequenceEqual([BeaCopy]) && standIns.IsStandIn(BeaCopy.ObjectIndex) && !standIns.IsStandIn(Other) && standIns.Resolve("Bea", 40) == null,
+            "a second on, the copy found: the clone deleted and released, her overworld character shown, the copy adopted, not resolved yet");
+        for (var tick = 0; tick < 3; tick++)
+            standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == null && world.Frozen.Count(frozen => frozen == BeaCopy) == 3 && world.Clones == 1 &&
+                         standIns.StatusOf(2) is { State: StandInState.Adopted, Text: "copy (204), freezing" },
+            "its freeze not taking: not resolved (the clone's settled freeze isn't carried over), the freeze asked every tick, no clone again");
+        world.FreezeOff = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204, "the freeze takes: the copy resolves");
+        world.FreezeOff = true;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204, "a thaw later (a status add): still resolved");
+    }
+
+    static void StandInOwnCloneNoCopy()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        world.Sources[("Cid", 40)] = new StandInActor(13, 0x600);
+        long now = 0;
+        var standIns = new StandIns(world, () => now);
+        var members = new[] { Member(2, "Bea"), Member(3, "Cid") };
+        world.NextIndex = Other;
+        standIns.Reconcile([members[0]]);
+        world.NextIndex = 203;
+        standIns.Reconcile(members);
+        var clone = world.Live.Single(spawn => spawn.ObjectIndex == Other);
+        // A copy of Bea's that Cid is mapped to by hand.
+        world.TrackedActors[230] = new StandInActor(230, 0x9000);
+        world.Parents[230] = BeaSource.ObjectIndex;
+        Assertions.Check(standIns.Map(3, 230) == null, "Cid mapped by hand to a copy of Bea's at 230");
+        var searches = world.CopySearches;
+        for (var tick = 0; tick < 5; tick++)
+        {
+            now += StandIns.RetryMilliseconds;
+            standIns.Reconcile(members);
+        }
+        Assertions.Check(world.CopySearches >= searches + 5 && world.Adopted.Count == 0 && world.Live.Contains(clone) && !world.Deleted.Contains(clone) &&
+                         standIns.Resolve("Bea", 40) == Other && standIns.Resolve("Cid", 40) == 230,
+            "Bea's own clone (its parent her overworld index) and the actor mapped to Cid: looked for each second, neither taken for her copy");
+    }
+
+    static void StandInCopyPutBack()
+    {
+        long now = 0;
+        var bea = new[] { Member(2, "Bea") };
+        var start = new ActorTransform(new Vector3(1, 0, 2), Quaternion.Identity, Vector3.One);
+        var moved = new ActorTransform(new Vector3(5, 0, 7), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1f), Vector3.One);
+        // Bea's copy adopted and settled, then her pose and model transform landed on it.
+        (StandIns StandIns, StandInWorld World, List<string> Logged) Standing(bool frozenBefore = false)
+        {
+            var world = WithBeaCopy();
+            if (frozenBefore)
+                world.PreFrozen.Add(BeaCopy);
+            var logged = new List<string>();
+            var standIns = new StandIns(world, () => now, logged.Add);
+            standIns.Reconcile(bea);
+            standIns.Reconcile(bea);
+            world.Edited.Add(BeaCopy.ObjectIndex);
+            world.Transforms.Set(BeaCopy.ObjectIndex, start, moved);
+            return (standIns, world, logged);
+        }
+        // Put back once (the model store's restores are taken).
+        static bool PutBack(StandInWorld world, ActorTransform start) =>
+            world.Restored.SequenceEqual([BeaCopy]) && world.Released.Contains(BeaCopy) && world.Edited.Count == 0 && world.Transforms.Get(BeaCopy.ObjectIndex) == null &&
+            world.Transforms.TakeRestores() is [(204, var original)] && original == start;
+
+        var left = Standing();
+        left.StandIns.Reconcile([]);
+        Assertions.Check(PutBack(left.World, start) && left.World.Thawed.SequenceEqual([BeaCopy]) && !left.StandIns.IsStandIn(204) && left.StandIns.Statuses.Count == 0 &&
+                         left.Logged.Contains("GPose Together: Bea's GPose copy at 204 no longer stands in; put back as it was."),
+            "Bea leaves: her copy's edits forgotten, its model transform back where it stood, the freeze we put on taken off, released, logged");
+        var frozen = Standing(frozenBefore: true);
+        frozen.StandIns.Reconcile([]);
+        Assertions.Check(PutBack(frozen.World, start) && frozen.World.Thawed.Count == 0, "a copy frozen before adoption: put back the same, its freeze left on");
+        var stopped = Standing();
+        stopped.StandIns.Clear();
+        Assertions.Check(PutBack(stopped.World, start) && stopped.World.Thawed.SequenceEqual([BeaCopy]) && stopped.StandIns.Statuses.Count == 0, "Together stops: put back");
+        var conflicted = Standing();
+        conflicted.StandIns.Reconcile([Member(2, "Bea", conflict: true)]);
+        Assertions.Check(PutBack(conflicted.World, start) && conflicted.StandIns.StatusOf(2)!.State == StandInState.Conflict && conflicted.World.Clones == 0,
+            "a conflict: put back, no clone");
+
+        var (standIns, world, _) = Standing();
+        var mine = new StandInActor(230, 0x9000);
+        world.TrackedActors[230] = mine;
+        world.Sources[("Cid", 40)] = new StandInActor(13, 0x600);
+        var both = new[] { Member(2, "Bea"), Member(3, "Cid") };
+        standIns.Reconcile(both);
+        Assertions.Check(standIns.Map(3, 204) is { } taken && taken.Contains("stands in for Bea") && standIns.Map(2, 204) is { } own && own.Contains("own GPose copy") &&
+                         world.Restored.Count == 0, "a map onto Bea's adopted copy: refused for Cid, and for Bea (it stands in already)");
+        Assertions.Check(standIns.Auto(2) == null && world.Restored.Count == 0 && standIns.StatusOf(2)!.State == StandInState.Adopted, "auto on the adopted copy: it stays, nothing put back");
+        Assertions.Check(standIns.Map(2, 230) == null && PutBack(world, start) && world.Thawed.SequenceEqual([BeaCopy]), "Bea mapped by hand elsewhere: her copy put back at once");
+        standIns.Reconcile(both);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 230 && standIns.StatusOf(2)!.State == StandInState.Mapped && !standIns.IsStandIn(204) && world.Adopted.Count == 1,
+            "the hand map stands in; the copy isn't adopted again meanwhile");
+        standIns.Auto(2);
+        standIns.Reconcile(both);
+        Assertions.Check(world.Adopted.SequenceEqual([BeaCopy, BeaCopy]) && world.Restored.Count == 1 && !world.Deleted.Contains(mine) && world.Thawed.Count == 1 &&
+                         standIns.StatusOf(2)!.State == StandInState.Adopted, "back to auto: the copy adopted again at once, the actor mapped by hand left as it is");
+    }
+
+    static void StandInCopyGone()
+    {
+        var world = WithBeaCopy();
+        long now = 0;
+        var logged = new List<string>();
+        var standIns = new StandIns(world, () => now, logged.Add);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        // The copy deleted in GPose (by the plugin that made it, say): Bea's overworld character drawn again.
+        world.TrackedActors.Remove(BeaCopy.ObjectIndex);
+        world.Undrawn.Clear();
+        now += 100;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Restored.Count == 0 && world.Released.SequenceEqual([BeaCopy]) && !standIns.IsStandIn(204) && world.Clones == 1 && world.Hidden.SetEquals([BeaSource]) &&
+                         standIns.StatusOf(2)!.State == StandInState.Cloning && logged.Contains("GPose Together: Bea's GPose copy at 204 went; back to the clone."),
+            "the copy gone: released with nothing put back, logged, and back on the clone at once");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "the clone resolves");
+
+        // GPose ends: the copy goes with GPose's actors.
+        var ended = WithBeaCopy();
+        var gone = new StandIns(ended, () => now);
+        gone.Reconcile(bea);
+        gone.Reconcile(bea);
+        ended.EndGPose();
+        ended.TrackedActors.Clear();
+        gone.Reconcile(bea);
+        Assertions.Check(ended.Restored.Count == 0 && ended.Released.SequenceEqual([BeaCopy]) && !gone.IsStandIn(204) && ended.Clones == 0 &&
+                         gone.StatusOf(2)!.State == StandInState.WaitingForGPose, "GPose ends: the copy released with nothing put back, waiting for GPose");
+
+        // The copy's slot handed to another actor at the same index and address (no copy of Bea's): the copy gone, its successor never put back.
+        StandInWorld Replaced(out StandIns standing)
+        {
+            var world = WithBeaCopy();
+            standing = new StandIns(world, () => now);
+            standing.Reconcile(bea);
+            standing.Reconcile(bea);
+            world.Replaced.Add(BeaCopy);
+            world.Parents.Remove(BeaCopy.ObjectIndex);
+            world.Undrawn.Clear();
+            return world;
+        }
+        var reused = Replaced(out var replacedStandIns);
+        replacedStandIns.Reconcile(bea);
+        Assertions.Check(reused.Restored.Count == 0 && reused.Released.SequenceEqual([BeaCopy]) && !replacedStandIns.IsStandIn(204) && reused.Clones == 1 &&
+                         replacedStandIns.StatusOf(2)!.State == StandInState.Cloning, "the copy's slot reused at its address: released, nothing put back on the new occupant, back on the clone");
+        var reusedLeft = Replaced(out var leftStandIns);
+        leftStandIns.Reconcile([]);
+        Assertions.Check(reusedLeft.Restored.Count == 0 && reusedLeft.Released.SequenceEqual([BeaCopy]) && leftStandIns.Statuses.Count == 0,
+            "Bea leaves the tick her copy's slot was reused: released, nothing put back");
+        var reusedMapped = Replaced(out var mappedStandIns);
+        reusedMapped.TrackedActors[230] = new StandInActor(230, 0x9000);
+        Assertions.Check(mappedStandIns.Map(2, 230) == null && reusedMapped.Restored.Count == 0 && reusedMapped.Released.SequenceEqual([BeaCopy]),
+            "a map by hand elsewhere after the slot was reused: released, nothing put back");
     }
 }

@@ -2,6 +2,7 @@ using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using InstantPose.Game;
+using InstantPose.Posing;
 
 namespace InstantPose.Together;
 
@@ -17,9 +18,14 @@ namespace InstantPose.Together;
 /// when the body is hidden) is hidden by its
 /// draw object's visible flag (<see cref="ActorActions.HideOrnament"/>). It is touched only while the index still holds the character of that name
 /// and world, and its body and ornament shown again only on the draw objects hidden here. A player character's object address is fixed per index, so the name and
-/// world tell another player at the index apart. <see cref="ShowAll"/> shows every source still hidden, whatever the stand-ins' state (stop and
-/// unload). <paramref name="busy"/>: whether a scene load runs; <see cref="Busy"/> also holds while GPose's own actors aren't there yet. Framework
-/// thread only.
+/// world tell another player at the index apart. A member's GPose copy (<see cref="Copies"/>) is told by Penumbra's cutscene parent (the wrapper
+/// <see cref="ActorSpawns"/> and <see cref="YourCopy"/> use), never by its name; an adopted copy is known by the tracker's own entry for it,
+/// so a slot handed to another actor at the same address counts as the copy gone (<see cref="StillThere"/>). It is put back
+/// (<see cref="Restore"/>) through the session's own stores: the remote pose dropped (its edits forgotten, those made on it while adopted too,
+/// its stash kept: the copy returns to its own animation frame), its model transform's override as it was at adoption (an original goes back at
+/// the next model tick), and its motion freeze taken off only when it was off at adoption. <see cref="ShowAll"/> shows every source still hidden and puts back every
+/// copy still adopted, whatever the stand-ins' state (stop and unload). <paramref name="busy"/>: whether a scene load runs; <see cref="Busy"/>
+/// also holds while GPose's own actors aren't there yet. Framework thread only.
 /// </summary>
 internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objects, Func<bool> busy, IPluginLog log) : IStandInGame
 {
@@ -33,6 +39,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     private const long FreezeRetryMilliseconds = 1000;
     private readonly Dictionary<StandInActor, (int Tries, long Next)> freezeTries = [];
     private readonly HashSet<StandInActor> unfreezable = [];
+    // Each adopted copy: the tracker's entry for it, whether its motion was frozen at adoption and its model transform's override then (null for none).
+    private readonly Dictionary<StandInActor, (ActorPose? Pose, bool Frozen, ModelPose? Model)> adopted = [];
 
     public bool InGPose => session.GPose.IsGPosing;
 
@@ -132,6 +140,86 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     {
         unfreezable.Remove(actor);
         freezeTries.Remove(actor);
+        adopted.Remove(actor);
+    }
+
+    // Read whole before the stand-ins act on it: an adoption deletes a clone. One Penumbra call per tracked player character, each second at most.
+    public IEnumerable<(StandInActor Copy, int Source)> Copies(string name, uint world)
+    {
+        var copies = new List<(StandInActor, int)>();
+        if (!InGPose || !session.Collections.Available)
+            return copies;
+        foreach (var actor in session.Tracker.Actors.Where(actor => actor.IsPlayer).OrderBy(actor => actor.ObjectIndex))
+        {
+            if (session.Spawns.Owns(actor.ObjectIndex) || Tracked(actor.ObjectIndex) is not { } copy)
+                continue;
+            var parent = session.Collections.ParentOf(actor.ObjectIndex);
+            if (parent is > 0 and < GPoseIndices.First - 1 && objects[parent] is IPlayerCharacter pc && Is(parent, pc.Address, name, world))
+                copies.Add((copy, parent));
+        }
+        return copies;
+    }
+
+    public void Adopt(StandInActor copy)
+    {
+        // Unread (not tracked there, or its marker cleared by a status add): taken as frozen, so its freeze is never taken off.
+        var frozen = true;
+        var pose = session.Tracker.Find(copy.ObjectIndex) is { } found && found.Address == copy.Address ? found : null;
+        if (pose != null && !session.StatusGame.Thawing(new ActorId(copy.ObjectIndex, copy.Address)))
+        {
+            var character = session.Tracker.Validate(pose);
+            if (character != null)
+                frozen = GPoseService.MotionFrozen(character);
+        }
+        adopted[copy] = (pose, frozen, session.Transforms.Get(copy.ObjectIndex));
+    }
+
+    // The tracker makes a new entry for each actor it starts tracking: the same entry means the same actor, whatever the slot's address.
+    public bool StillThere(StandInActor copy) =>
+        Tracked(copy.ObjectIndex) == copy && adopted.TryGetValue(copy, out var was) && was.Pose != null && ReferenceEquals(session.Tracker.Find(copy.ObjectIndex), was.Pose);
+
+    // Each part on its own, so one that throws doesn't keep the others from running; never throws.
+    public void Restore(StandInActor copy)
+    {
+        if (!StillThere(copy) || !adopted.Remove(copy, out var was))
+        {
+            adopted.Remove(copy);
+            return;
+        }
+        var index = copy.ObjectIndex;
+        try
+        {
+            // The user's stash on it stays theirs.
+            session.ForgetEdits(index, keepStash: true);
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"GPose Together: couldn't forget the edits on the GPose copy at {index}.");
+        }
+        try
+        {
+            // Through the store, never written here: an override taken away has its original written back at the next model tick, only to the
+            // draw object it was taken from.
+            if (!ActorTransforms.SameValue(session.Transforms.Get(index), was.Model))
+                session.Transforms.Restore(index, was.Model);
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"GPose Together: couldn't put the model transform of the GPose copy at {index} back.");
+        }
+        try
+        {
+            if (!was.Frozen && InGPose && session.Tracker.Find(index) is { } pose && pose.Address == copy.Address)
+            {
+                var character = session.Tracker.Validate(pose);
+                if (character != null && GPoseService.MotionFrozen(character))
+                    GPoseService.ToggleMotionFreeze(character);
+            }
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, $"GPose Together: couldn't take the motion freeze off the GPose copy at {index}.");
+        }
     }
 
     public bool Hide(StandInActor source, string name, uint world)
@@ -177,11 +265,13 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         }
     }
 
-    /// <summary>Every source still hidden shown again and forgotten; never throws.</summary>
+    /// <summary>Every source still hidden shown again and every copy still adopted put back, all forgotten; never throws.</summary>
     public void ShowAll()
     {
         foreach (var source in hidden.Keys.ToArray())
             Show(source);
+        foreach (var copy in adopted.Keys.ToArray())
+            Restore(copy);
         unfreezable.Clear();
         freezeTries.Clear();
     }

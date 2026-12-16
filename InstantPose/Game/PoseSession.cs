@@ -952,18 +952,30 @@ internal sealed class PoseSession : IDisposable
         // What we added to it is forgotten, with no game call.
         Statuses.ForgetActor(objectIndex);
         Models.Forget(objectIndex);
-        var dropped = Edits.ClearActor(objectIndex);
-        Gestures.Drop(objectIndex);
-        History.Clear(objectIndex);
-        Expressions.Clear(objectIndex);
+        var dropped = ForgetEdits(objectIndex);
         Captures.ClearActor(objectIndex);
-        Stash.Remove(objectIndex);
         LastImports.Remove(objectIndex);
         // A Bridge probe on the actor would go on measuring the next one at its index.
         if (Writer.Probe?.ObjectIndex == objectIndex)
             Writer.SetProbe(null);
         if (dropped > 0)
             log.Information($"Dropped {dropped} edits of actor {objectIndex}.");
+    }
+
+    /// <summary>
+    /// Forgets the actor's edits with their gestures, undo steps, expression weights and, unless <paramref name="keepStash"/>, its stash, with no
+    /// undo step and no game call (the writer stops writing them): as when the actor goes, or (the stash kept: it is the user's) when GPose
+    /// Together's adopted copy of another player stops standing in. The number of edits dropped.
+    /// </summary>
+    public int ForgetEdits(int objectIndex, bool keepStash = false)
+    {
+        var dropped = Edits.ClearActor(objectIndex);
+        Gestures.Drop(objectIndex);
+        History.Clear(objectIndex);
+        Expressions.Clear(objectIndex);
+        if (!keepStash)
+            Stash.Remove(objectIndex);
+        return dropped;
     }
 
     /// <summary>Whether the Scene window's part is still there: its actor tracked at its index and address, its prop, light or camera still in its list.</summary>

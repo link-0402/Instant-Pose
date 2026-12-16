@@ -508,7 +508,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 session.Tracker.ActorRemoved -= together.ActorRemoved;
             together.Dispose();
             togetherDev?.Dispose();
-            standIns?.Clear();
+            // Not while the game shuts down, like the show below: the session's dispose deletes the spawns, and no adopted copy is put back.
+            if (!framework.IsFrameworkUnloading)
+                standIns?.Clear();
         }
         finally
         {

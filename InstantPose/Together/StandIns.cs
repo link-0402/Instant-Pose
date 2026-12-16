@@ -64,6 +64,31 @@ internal interface IStandInGame
 
     /// <summary>The tracked GPose actor at the index (200 to 439), but for your GPose copy, or null.</summary>
     StandInActor? Tracked(int objectIndex);
+
+    /// <summary>
+    /// The member's GPose copies the game (or another plugin) made at a crowded spot, lowest index first: tracked GPose actors (not your copy, never
+    /// a spawn of ours, whose clones follow their source too) whose Penumbra cutscene parent is an overworld index 1 to 199 holding the character
+    /// <paramref name="name"/> of home world <paramref name="world"/>, drawn or not (the copy takes the character's draw object), with that index.
+    /// None without Penumbra, and never by the copy's name alone.
+    /// </summary>
+    IEnumerable<(StandInActor Copy, int Source)> Copies(string name, uint world);
+
+    /// <summary>A copy starts standing in: what it has now (its model transform, whether its motion is frozen) is kept to be put back (<see cref="Restore"/>).</summary>
+    void Adopt(StandInActor copy);
+
+    /// <summary>
+    /// Whether the adopted copy is still the actor the tracker had at its index at adoption: the same tracked actor, not only the same index
+    /// and address (a slot handed to another actor at the same address is the copy gone).
+    /// </summary>
+    bool StillThere(StandInActor copy);
+
+    /// <summary>
+    /// The adopted copy stops standing in, still there (<see cref="StillThere"/>): put back, meaning the remote pose is dropped (the Instant Pose
+    /// edits on it forgotten with no undo step, those made on it while adopted too, its stash kept; the copy returns to its own animation frame),
+    /// its model transform put back as at adoption and its motion freeze taken off only when it wasn't on at adoption. What was kept for it goes
+    /// either way.
+    /// </summary>
+    void Restore(StandInActor copy);
 }
 
 /// <summary>Where a member's stand-in stands, for the status.</summary>
@@ -78,13 +103,19 @@ internal enum StandInState
 
     /// <summary>The last clone was refused (<see cref="StandInStatus.Problem"/> says why); tried again a second later.</summary>
     Failed,
+
+    /// <summary>The member's GPose copy the game made at a crowded spot stands in (<see cref="StandInStatus.Settled"/> once its freeze settled).</summary>
+    Adopted,
 }
 
-/// <summary>One member's stand-in as the status shows it: the object index for Cloning, Ready and Mapped.</summary>
+/// <summary>One member's stand-in as the status shows it: the object index for Cloning, Ready, Mapped and Adopted.</summary>
 internal sealed record StandInStatus(int Member, string Name, uint World, StandInState State, int? ObjectIndex, string? Problem)
 {
     /// <summary>What the member's last update threw (a delete that failed, say), until one succeeds; tried again a second later.</summary>
     public string? Error { get; init; }
+
+    /// <summary>Adopted: whether the copy's freeze settled, so it resolves.</summary>
+    public bool Settled { get; init; }
 
     public string Text => State switch
     {
@@ -93,6 +124,7 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
         StandInState.Cloning => "cloning",
         StandInState.Ready => $"ready ({ObjectIndex})",
         StandInState.Mapped => $"mapped ({ObjectIndex})",
+        StandInState.Adopted => $"copy ({ObjectIndex})" + (Settled ? "" : ", freezing"),
         StandInState.Conflict => "conflict",
         _ => $"couldn't clone: {Problem}",
     } + (Error != null ? $" (failed: {Error})" : "");
@@ -108,8 +140,13 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
 /// applied before the freeze takes is dragged by the animation until the freeze locks it in; once resolved, a thaw (a status add) never un-resolves
 /// it. Its motion freeze is kept on every tick from Ready. A member mapped by hand
-/// (<see cref="Map"/>) resolves to that actor instead, kept frozen too, never deleted here. Framework thread only. No game access: the offline
-/// tests compile this file.
+/// (<see cref="Map"/>) resolves to that actor instead, kept frozen too, never deleted here. At a crowded spot the game copies nearby players
+/// into GPose itself, and the overworld character copied loses its draw object, so no clone can be made of it: a member's copy found there
+/// (<see cref="IStandInGame.Copies"/>, looked for before every clone try and each second while a clone stands) is adopted as an automatic
+/// mapping, their clone deleted first. It resolves, like a clone, only once its freeze settled (a copy made at GPose entry misses the first
+/// toggle, and a pose applied before drifts); it goes back to the clone once gone, and when it stops standing in while still there (the member
+/// leaves or isn't wanted, Together stops, a hand map replaces it) it is put back as it was (<see cref="IStandInGame.Restore"/>). Framework
+/// thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds = null, Action<string>? log = null) : IActorResolver
 {
@@ -132,12 +169,14 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public bool Ready;
         public bool Frozen;
         public StandInActor? Source;
-        // The actor mapped by hand, which stands in instead.
+        // The actor mapped by hand, which stands in instead; or, Adopted, the member's GPose copy, mapped automatically (resolved once Frozen).
         public StandInActor? Mapped;
+        public bool Adopted;
         // The clock's time from which the next try may come; why the last was refused, or whether it found no source.
         public long Due;
-        // The clock's time from which the clone's link to its source is checked again.
+        // The clock's time from which the clone's link to its source is checked again, and the member's GPose copy looked for again.
         public long LinkDue;
+        public long CopyDue;
         public string? Problem;
         public bool Missing;
         // What the last update threw, logged once, until one succeeds; the next try waits for Due.
@@ -149,16 +188,23 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
 
     public StandInStatus? StatusOf(int member) => entries.TryGetValue(member, out var entry) ? Status(entry) : null;
 
-    /// <summary>The stand-in of the character, once it is Ready and Settled and frozen (or its freeze given up on), or the actor it is mapped to; null otherwise.</summary>
+    /// <summary>
+    /// The stand-in of the character, once it is Ready and Settled and frozen (or its freeze given up on), its adopted GPose copy once frozen, or
+    /// the actor it is mapped to; null otherwise.
+    /// </summary>
     public int? Resolve(string name, uint world)
     {
         foreach (var entry in entries.Values)
             if (!entry.Conflict && entry.Name == name && entry.World == world)
-                return entry.Mapped?.ObjectIndex ?? (entry.Ready ? entry.Spawn?.ObjectIndex : null);
+                return entry.Adopted ? entry.Ready ? entry.Mapped?.ObjectIndex : null
+                    : entry.Mapped?.ObjectIndex ?? (entry.Ready ? entry.Spawn?.ObjectIndex : null);
         return null;
     }
 
-    /// <summary>Whether the actor at the index stands in for a member (a clone from the moment it is made, or an actor mapped by hand): never yours to send.</summary>
+    /// <summary>
+    /// Whether the actor at the index stands in for a member (a clone from the moment it is made, an adopted GPose copy, or an actor mapped by
+    /// hand): never yours to send.
+    /// </summary>
     public bool IsStandIn(int objectIndex) =>
         entries.Values.Any(entry => entry.Spawn?.ObjectIndex == objectIndex || entry.Mapped?.ObjectIndex == objectIndex);
 
@@ -221,27 +267,47 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             log?.Invoke($"GPose Together: {entry.Name}'s stand-in at {spawn.ObjectIndex} went.");
             entry.Spawn = null;
             died = true;
+            entry.CopyDue = 0;
             game.Release(spawn);
             ShowSource(entry);
         }
         entry.Ready = false;
-        // The actor mapped by hand gone (or GPose ended): the member is back on the automatic clone.
-        if (entry.Mapped is { } mapped && game.Tracked(mapped.ObjectIndex) != mapped)
+        // The actor mapped by hand or the adopted copy gone (or GPose ended, or the copy's slot handed to another actor): the member is back on
+        // the automatic clone, nothing put back.
+        if (entry.Mapped is { } mapped && !Holds(entry, mapped))
         {
+            log?.Invoke(entry.Adopted
+                ? $"GPose Together: {entry.Name}'s GPose copy at {mapped.ObjectIndex} went; back to the clone."
+                : $"GPose Together: the actor {entry.Name} was mapped to at {mapped.ObjectIndex} went; back to automatic.");
             Unmap(entry);
-            log?.Invoke($"GPose Together: the actor {entry.Name} was mapped to at {mapped.ObjectIndex} went; back to automatic.");
         }
+        // The adopted copy no longer wanted while still there (a conflict, GPose ending): put back as it was.
+        if (!wanted && entry.Adopted)
+            Unmap(entry);
         if (!wanted || entry.Mapped != null)
         {
             Remove(entry);
             if (wanted && entry.Mapped is { } hand)
+            {
                 game.KeepFrozen(hand);
+                // An adopted copy resolves once its freeze settles too, as a clone does (one made at GPose entry misses the first toggle), read
+                // after this tick's toggle and kept for it.
+                if (entry.Adopted)
+                {
+                    entry.Frozen |= game.FreezeSettled(hand);
+                    entry.Ready = entry.Frozen;
+                }
+            }
             return;
         }
         if (entry.Spawn is { } live)
         {
             // Left by a delete that threw: tried again, its source not hidden behind it.
             if (Stray(entry, live))
+                return;
+            // The game copied the member into GPose after the clone was made: the copy stands in instead, looked for each second.
+            var at = clock();
+            if (at >= entry.CopyDue && Adopt(entry, at))
                 return;
             // The source unloaded or its index was taken: forgotten, the clone's link to it cut, and the character looked for again each second
             // (back in view, it is linked and hidden again).
@@ -250,7 +316,6 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                 entry.Source = null;
                 game.Unfollow(live);
             }
-            var at = clock();
             if (entry.Source == null && at >= entry.Due)
             {
                 entry.Due = at + RetryMilliseconds;
@@ -279,7 +344,12 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             return;
         }
         var now = clock();
-        if (died || game.Busy || now < entry.Due)
+        // No stand-in: the member's GPose copy is looked for before every clone try, so none is cloned beside it, and at once once a stand-in
+        // went; each second otherwise (a scene load or GPose's own actors not there yet hold the clone up, not the copy).
+        var cloneDue = !died && !game.Busy && now >= entry.Due;
+        if ((cloneDue || now >= entry.CopyDue) && Adopt(entry, now))
+            return;
+        if (!cloneDue)
             return;
         entry.Due = now + RetryMilliseconds;
         if (game.FindSource(entry.Name, entry.World) is not { } found)
@@ -323,9 +393,35 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         return true;
     }
 
+    // The member's GPose copy, the first that stands in for no one yet (never our clone, nor an actor mapped to another member), adopted: their
+    // clone deleted first (its source shown, its link going with it; a delete that throws leaves the clone standing in), what the copy has now
+    // kept to be put back, its freeze kept on from the next tick. Looked for again a second later when there is none. Whether it was.
+    private bool Adopt(Entry entry, long now)
+    {
+        entry.CopyDue = now + RetryMilliseconds;
+        (StandInActor Copy, int Source)? found = null;
+        foreach (var candidate in game.Copies(entry.Name, entry.World))
+            if (!IsStandIn(candidate.Copy.ObjectIndex))
+            {
+                found = candidate;
+                break;
+            }
+        if (found is not { } pick)
+            return false;
+        Remove(entry);
+        entry.Mapped = pick.Copy;
+        entry.Adopted = true;
+        entry.Frozen = false;
+        entry.Problem = null;
+        entry.Missing = false;
+        game.Adopt(pick.Copy);
+        log?.Invoke($"GPose Together: {entry.Name}'s GPose copy at {pick.Copy.ObjectIndex} stands in (from overworld {pick.Source}).");
+        return true;
+    }
+
     /// <summary>
     /// Maps the member to the tracked GPose actor at the index (200 to 439, not your copy) in place of the automatic clone, which goes at the
-    /// next tick. Why not, or null.
+    /// next tick, or of their adopted GPose copy, put back as it was at once. Why not, or null.
     /// </summary>
     public string? Map(int member, int objectIndex)
     {
@@ -335,6 +431,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             return $"No tracked GPose actor is at {objectIndex}: give one at {GPoseIndices.Special} to {GPoseIndices.Last}, not your copy.";
         if (entry.Spawn?.ObjectIndex == objectIndex)
             return $"That is {entry.Name}'s own stand-in already.";
+        if (entry.Adopted && entry.Mapped?.ObjectIndex == objectIndex)
+            return $"That is {entry.Name}'s own GPose copy, standing in already.";
         if (entries.Values.FirstOrDefault(other => other != entry && (other.Spawn?.ObjectIndex == objectIndex || other.Mapped?.ObjectIndex == objectIndex)) is { } taken)
             return $"That actor stands in for {taken.Name}.";
         if (entry.Mapped != actor)
@@ -343,16 +441,20 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         return null;
     }
 
-    /// <summary>The member back on the automatic clone; the actor they were mapped to stays. Why not, or null.</summary>
+    /// <summary>
+    /// The member back on the automatic clone; the actor they were mapped to stays. An adopted GPose copy is automatic already and stays
+    /// (released, it would be adopted again with its pose wiped). Why not, or null.
+    /// </summary>
     public string? Auto(int member)
     {
         if (!entries.TryGetValue(member, out var entry))
             return $"No other member {member} with a hello is in the lobby.";
-        Unmap(entry);
+        if (!entry.Adopted)
+            Unmap(entry);
         return null;
     }
 
-    /// <summary>Every clone deleted and every source shown (Together stops); the mapped actors stay.</summary>
+    /// <summary>Every clone deleted, every source shown and every adopted copy put back as it was (Together stops); the actors mapped by hand stay.</summary>
     public void Clear()
     {
         foreach (var entry in entries.Values)
@@ -363,7 +465,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         entries.Clear();
     }
 
-    // The member went, isn't wanted or is mapped by hand: their clone goes, and its source is shown even when the delete throws. The clone stays
+    // The member went, isn't wanted or is mapped (by hand, or to their adopted copy): their clone goes, and its source is shown even when the delete throws. The clone stays
     // a stand-in until its delete returns, so one whose delete threw is never sent as yours nor cloned again.
     private void Remove(Entry entry)
     {
@@ -395,15 +497,39 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         return [.. others.Where(actor => actor.Frozen != freeze).Select(actor => actor.ObjectIndex)];
     }
 
-    // The mapping by hand ends (the actor stays, yours); the clone may come again at once.
+    // The mapping ends: one by hand leaves the actor as it is (yours); an adopted copy still there at its address is put back as it was, one gone
+    // is just released. The clone (or a copy) may come again at once.
     private void Unmap(Entry entry)
     {
         if (entry.Mapped is not { } mapped)
             return;
+        var adopted = entry.Adopted;
         entry.Mapped = null;
+        entry.Adopted = false;
         entry.Due = 0;
-        game.Release(mapped);
+        entry.CopyDue = 0;
+        if (adopted)
+        {
+            entry.Ready = false;
+            entry.Frozen = false;
+        }
+        try
+        {
+            if (adopted && game.StillThere(mapped))
+            {
+                game.Restore(mapped);
+                log?.Invoke($"GPose Together: {entry.Name}'s GPose copy at {mapped.ObjectIndex} no longer stands in; put back as it was.");
+            }
+        }
+        finally
+        {
+            game.Release(mapped);
+        }
     }
+
+    // Whether the mapped actor is still there: an actor mapped by hand at its index and address, an adopted copy the same tracked actor too.
+    private bool Holds(Entry entry, StandInActor mapped) =>
+        entry.Adopted ? game.StillThere(mapped) : game.Tracked(mapped.ObjectIndex) == mapped;
 
     private void ShowSource(Entry entry)
     {
@@ -416,11 +542,15 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     private StandInStatus Status(Entry entry)
     {
         var state = entry.Conflict ? StandInState.Conflict
-            : entry.Mapped != null ? StandInState.Mapped
+            : entry.Mapped != null ? entry.Adopted ? StandInState.Adopted : StandInState.Mapped
             : !gposing ? StandInState.WaitingForGPose
             : entry.Spawn != null ? entry.Ready ? StandInState.Ready : StandInState.Cloning
             : entry.Problem != null ? StandInState.Failed
             : StandInState.NotInView;
-        return new StandInStatus(entry.Member, entry.Name, entry.World, state, entry.Mapped?.ObjectIndex ?? entry.Spawn?.ObjectIndex, entry.Problem) { Error = entry.Error };
+        return new StandInStatus(entry.Member, entry.Name, entry.World, state, entry.Mapped?.ObjectIndex ?? entry.Spawn?.ObjectIndex, entry.Problem)
+        {
+            Error = entry.Error,
+            Settled = entry.Adopted && entry.Ready,
+        };
     }
 }
