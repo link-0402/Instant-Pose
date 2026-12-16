@@ -19,19 +19,24 @@ cbuffer DepthLightingConstants : register(b0)
     float4 RimCol0; // RimColorLin.rgb, ReservedF
     float4 RimDir0; // RimDirView.rgb, ReservedF2
     uint4  Flags0;  // Directions, Steps, Flags, DebugView
+    float4 BasisR;  // CamRight.xyz, GBufScaleX
+    float4 BasisU;  // CamUp.xyz, GBufScaleY
+    float4 BasisF;  // CamForward.xyz, ReservedF3
 };
 
-Texture2D<float4> InputTex : register(t0);
-Texture2D<float>  DepthTex : register(t1);
-Texture2D<float>  AoTex    : register(t2);
+Texture2D<float4> InputTex      : register(t0);
+Texture2D<float>  DepthTex      : register(t1);
+Texture2D<float>  AoTex         : register(t2);
+Texture2D<float4> GBufNormalTex : register(t3);
 
 SamplerState LinearClamp : register(s0);
 SamplerState PointClamp  : register(s1);
 
-static const uint FLAG_REVERSED_Z  = 1u << 0;
-static const uint FLAG_HAS_DEPTH   = 1u << 1;
-static const uint FLAG_IS_ORTHO    = 1u << 2;
-static const uint FLAG_RIM_ENABLED = 1u << 3;
+static const uint FLAG_REVERSED_Z       = 1u << 0;
+static const uint FLAG_HAS_DEPTH        = 1u << 1;
+static const uint FLAG_IS_ORTHO         = 1u << 2;
+static const uint FLAG_RIM_ENABLED      = 1u << 3;
+static const uint FLAG_USE_GBUF_NORMALS = 1u << 4;
 
 struct VSOut
 {
@@ -109,6 +114,31 @@ float3 ReconstructViewNormal(float2 uv, float zC)
     return len2 > 1e-12 ? c * rsqrt(len2) : float3(0.0, 0.0, 1.0);
 }
 
+float3 SampleViewNormal(float2 uv, float zC)
+{
+    if ((Flags0.z & FLAG_USE_GBUF_NORMALS) != 0u)
+    {
+        uint gw = 1u, gh = 1u;
+        GBufNormalTex.GetDimensions(gw, gh);
+        float2 gSize = max(float2(gw, gh), float2(1.0, 1.0));
+        float2 gScale = max(float2(BasisR.w, BasisU.w), float2(0.05, 0.05));
+        float2 halfTexel = 0.5 / gSize;
+        float2 gUv = clamp(uv * gScale, halfTexel, max(gScale - halfTexel, halfTexel));
+        float3 enc = GBufNormalTex.SampleLevel(PointClamp, gUv, 0).rgb;
+        float3 nW = enc * 2.0 - 1.0;
+        float len2 = dot(nW, nW);
+        if (len2 > 0.05)
+        {
+            nW *= rsqrt(len2);
+            float3 nV = float3(dot(nW, BasisR.xyz), dot(nW, BasisU.xyz), -dot(nW, BasisF.xyz));
+            float vLen2 = dot(nV, nV);
+            if (vLen2 > 1e-6)
+                return nV * rsqrt(vLen2);
+        }
+    }
+    return ReconstructViewNormal(uv, zC);
+}
+
 float IGN(float2 pixelPos)
 {
     return frac(52.9829189 * frac(dot(pixelPos, float2(0.06711056, 0.00583715))));
@@ -124,7 +154,7 @@ float PS_Gtao(VSOut i) : SV_Target
         return 1.0;
 
     float3 pC = ViewPosAt(i.Uv, zC);
-    float3 nC = ReconstructViewNormal(i.Uv, zC);
+    float3 nC = SampleViewNormal(i.Uv, zC);
 
     float aspect = Screen0.x * Screen0.w;
     float radiusUvX = clamp((Ao0.y * abs(Plane0.z)) / (2.0 * max(zC, 0.20)), Screen0.z * 2.0, 0.22);
@@ -222,7 +252,7 @@ float4 PS_DepthLightCombine(VSOut i) : SV_Target
     float zC = SampleLinearViewZ(i.Uv);
     bool isSky = zC >= Plane0.y * 0.95;
 
-    float3 nC = isSky ? float3(0.0, 0.0, 1.0) : ReconstructViewNormal(i.Uv, zC);
+    float3 nC = isSky ? float3(0.0, 0.0, 1.0) : SampleViewNormal(i.Uv, zC);
     if (Flags0.w == 1u) // NormalsOnly
         return float4(nC * 0.5 + 0.5, src.a);
 

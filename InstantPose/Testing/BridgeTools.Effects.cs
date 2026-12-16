@@ -57,6 +57,15 @@ internal sealed partial class BridgeTools
                 JsonObject? gbufObj = arguments["gbuffer"] as JsonObject;
                 var hasEngineHooks = hdrObj != null || gbufObj != null;
 
+                JsonObject? slObj = arguments["shaderLights"] as JsonObject;
+                var hasShaderLights = slObj != null;
+
+                JsonObject? ssgiObj = arguments["ssgi"] as JsonObject;
+                var hasSsgi = ssgiObj != null;
+
+                JsonObject? ssrObj = arguments["ssr"] as JsonObject;
+                var hasSsr = ssrObj != null;
+
                 return OnFramework(() =>
                 {
                     if (hasDl)
@@ -104,6 +113,12 @@ internal sealed partial class BridgeTools
                         var nextHooks = ReadEngineHooksSettings(hdrObj, gbufObj, session.PostFx.EngineHooks);
                         Refuse(session.PostFx.SetEngineHooks(nextHooks));
                     }
+                    if (hasShaderLights)
+                        Refuse(session.PostFx.SetShaderLights(ReadShaderLightsSettings(slObj!, session.PostFx.ShaderLights)));
+                    if (hasSsgi)
+                        Refuse(session.PostFx.SetSsgi(ReadSsgiSettings(ssgiObj!, session.PostFx.Ssgi)));
+                    if (hasSsr)
+                        Refuse(session.PostFx.SetSsr(ReadSsrSettings(ssrObj!, session.PostFx.Ssr)));
                     if (hasBypass)
                         session.PostFx.SetBypass(bypassFlag);
                     if (session.PostFx.AnyEnabled)
@@ -179,6 +194,9 @@ internal sealed partial class BridgeTools
         var dof = fx.BokehDof;
         var cg = fx.ColorGrade;
         var eh = fx.EngineHooks;
+        var sl = fx.ShaderLights;
+        var gi = fx.Ssgi;
+        var sr = fx.Ssr;
         var st = fx.Status;
         var host = session.PostFxHost;
         return new JsonObject
@@ -319,6 +337,31 @@ internal sealed partial class BridgeTools
                 ["width"] = st.GBufferWidth,
                 ["height"] = st.GBufferHeight,
             },
+            ["shaderLights"] = new JsonObject
+            {
+                ["enabled"] = sl.Enabled,
+                ["includeNativeLights"] = sl.IncludeNativeLights,
+                ["globalIntensity"] = Finite(sl.GlobalIntensity),
+                ["lightCount"] = sl.Lights.Length,
+                ["activeLightCount"] = sl.Lights.Count(l => l.Enabled),
+                ["debugView"] = sl.DebugView.ToString(),
+            },
+            ["ssgi"] = new JsonObject
+            {
+                ["enabled"] = gi.Enabled,
+                ["intensity"] = Finite(gi.Intensity),
+                ["radiusMeters"] = Finite(gi.RadiusMeters),
+                ["saturation"] = Finite(gi.Saturation),
+                ["debugView"] = gi.DebugView.ToString(),
+            },
+            ["ssr"] = new JsonObject
+            {
+                ["enabled"] = sr.Enabled,
+                ["intensity"] = Finite(sr.Intensity),
+                ["maxRoughness"] = Finite(sr.MaxRoughness),
+                ["floorBoost"] = Finite(sr.FloorBoost),
+                ["debugView"] = sr.DebugView.ToString(),
+            },
             ["status"] = new JsonObject
             {
                 ["hooked"] = st.Hooked,
@@ -413,6 +456,111 @@ internal sealed partial class BridgeTools
             next = next with { CaptureGBuffer = capGbuf, GBufferDebugView = gbufDbg };
         }
         return next;
+    }
+
+    private static ShaderLightsSettings ReadShaderLightsSettings(JsonObject obj, ShaderLightsSettings current)
+    {
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown shaderLights.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        var lights = current.Lights;
+        if (obj["lights"] is JsonArray arr)
+        {
+            var parsed = new List<ShaderLightItem>();
+            foreach (var elem in arr)
+            {
+                if (elem is not JsonObject lo || parsed.Count >= ShaderLightsSettings.MaxLights)
+                    continue;
+                var ltype = ShaderLightType.Point;
+                if (String(lo, "type") is { } tStr && !Enum.TryParse(tStr, ignoreCase: true, out ltype))
+                    throw new ArgumentException($"Unknown shaderLights light type '{tStr}'.");
+
+                var pos = System.Numerics.Vector3.Zero;
+                if (lo["position"] is JsonArray pa && pa.Count >= 3 &&
+                    pa[0] is JsonValue p0 && p0.TryGetValue<double>(out var px) &&
+                    pa[1] is JsonValue p1 && p1.TryGetValue<double>(out var py) &&
+                    pa[2] is JsonValue p2 && p2.TryGetValue<double>(out var pz))
+                    pos = new((float)px, (float)py, (float)pz);
+
+                var col = System.Numerics.Vector3.One;
+                if (lo["color"] is JsonArray ca && ca.Count >= 3 &&
+                    ca[0] is JsonValue c0 && c0.TryGetValue<double>(out var cr) &&
+                    ca[1] is JsonValue c1 && c1.TryGetValue<double>(out var cg) &&
+                    ca[2] is JsonValue c2 && c2.TryGetValue<double>(out var cb))
+                    col = new((float)cr, (float)cg, (float)cb);
+
+                parsed.Add(new ShaderLightItem
+                {
+                    Id = String(lo, "id") ?? Guid.NewGuid().ToString("N")[..6],
+                    Name = String(lo, "name") ?? $"Light {parsed.Count + 1}",
+                    Enabled = lo["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) ? eb : true,
+                    Type = ltype,
+                    Position = pos,
+                    Color = col,
+                    Intensity = lo["intensity"] is JsonValue iv && iv.TryGetValue<double>(out var ivd) ? (float)ivd : 3f,
+                    Range = lo["range"] is JsonValue rv && rv.TryGetValue<double>(out var rvd) ? (float)rvd : 8f,
+                    CastShadows = lo["castShadows"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) ? sb : true,
+                });
+            }
+            lights = parsed.ToArray();
+        }
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            IncludeNativeLights = BoolArg("includeNativeLights", current.IncludeNativeLights),
+            GlobalIntensity = FloatArg("globalIntensity", current.GlobalIntensity),
+            ShadowStrength = FloatArg("shadowStrength", current.ShadowStrength),
+            SssWrap = FloatArg("sssWrap", current.SssWrap),
+            DebugView = dbg,
+            Lights = lights,
+        };
+    }
+
+    private static SsgiSettings ReadSsgiSettings(JsonObject obj, SsgiSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = SsgiPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown SSGI preset '{presetName}'.");
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown ssgi.debugView '{dbgText}'.");
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            Intensity = FloatArg("intensity", current.Intensity),
+            RadiusMeters = FloatArg("radiusMeters", current.RadiusMeters),
+            Saturation = FloatArg("saturation", current.Saturation),
+            Directions = Int(obj, "directions") ?? current.Directions,
+            Steps = Int(obj, "steps") ?? current.Steps,
+            DebugView = dbg,
+        };
+    }
+
+    private static SsrSettings ReadSsrSettings(JsonObject obj, SsrSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = SsrPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown SSR preset '{presetName}'.");
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown ssr.debugView '{dbgText}'.");
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            Intensity = FloatArg("intensity", current.Intensity),
+            MaxRoughness = FloatArg("maxRoughness", current.MaxRoughness),
+            FloorBoost = FloatArg("floorBoost", current.FloorBoost),
+            MaxDistance = FloatArg("maxDistance", current.MaxDistance),
+            Steps = Int(obj, "steps") ?? current.Steps,
+            DebugView = dbg,
+        };
     }
 
     private JsonObject EffectsPresetsNode(string message) => new()

@@ -31,6 +31,10 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private static readonly string[] GradeDebugNames = ["Final", "Before / After split"];
     private static readonly string[] HdrDebugNames = ["Final", "HDR heatmap (>1.0)", "HDR raw"];
     private static readonly string[] GBufferDebugNames = ["Final", "Normals (RT0)", "Material/ORM (RT1)", "Albedo (RT2)"];
+    private static readonly string[] ShaderLightTypeNames = ["Point", "Spot", "Area softbox"];
+    private static readonly string[] ShaderLightDebugNames = ["Final", "Lighting only", "Shadows only"];
+    private static readonly string[] SsgiDebugNames = ["Final", "Bounce only", "Raw bounce"];
+    private static readonly string[] SsrDebugNames = ["Final", "Reflection only", "Hit mask"];
 
     private string? problem;
     private string presetName = string.Empty;
@@ -78,6 +82,456 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         DrawBokehDof(session, fx, places);
         DrawColorGrade(session, fx);
         DrawEngineHooks(fx);
+        DrawShaderLights(session, fx, places);
+        DrawSsgi(fx);
+        DrawSsr(fx);
+    }
+
+    private void DrawShaderLights(PoseSession session, PostFxController fx, PlaceGizmos? places)
+    {
+        var s = fx.ShaderLights;
+        Ui.SectionHeader("Shader PBR lights (G-Buffer)", s.Enabled ? $"{s.Lights.Count(l => l.Enabled)} on" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable shader PBR lights##fx-sl-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Unlimited (up to 24) GGX PBR lights using captured G-Buffer normals, albedo, roughness & depth contact shadows. Auto-enables G-Buffer capture.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetShaderLights(next);
+            return;
+        }
+
+        var (anchor, camFwd) = ResolveLightAnchor(session);
+        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add light##fx-sl-add", "Add a shader PBR light in front of the camera.",
+                enabled: next.Lights.Length < ShaderLightsSettings.MaxLights))
+        {
+            var camPos = anchor + (-camFwd) * 1.2f + Vector3.UnitY * 1.4f;
+            var newItem = new ShaderLightItem
+            {
+                Id = Guid.NewGuid().ToString("N")[..6],
+                Name = $"Shader Light {next.Lights.Length + 1}",
+                Type = ShaderLightType.Point,
+                Position = camPos,
+                Direction = camFwd,
+            };
+            next = next with { Lights = [.. next.Lights, newItem] };
+            changed = true;
+        }
+
+        var firstPreset = true;
+        foreach (var preset in ShaderLightsPresets.Names)
+        {
+            var shortName = preset.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-sl-preset-{shortName}") &&
+                ShaderLightsPresets.Apply(next, preset, anchor, camFwd) is { } applied)
+            {
+                next = applied;
+                changed = true;
+            }
+            Ui.Tooltip($"Apply {preset} around the selected actor/camera.");
+        }
+
+        var includeNative = next.IncludeNativeLights;
+        if (Ui.Checkbox("Mirror placed native lights##fx-sl-native", ref includeNative))
+        {
+            next = next with { IncludeNativeLights = includeNative };
+            changed = true;
+        }
+
+        var gInt = next.GlobalIntensity;
+        Ui.Label("Master intensity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-sl-global", ref gInt, 0f, 3.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { GlobalIntensity = gInt };
+            changed = true;
+        }
+
+        if (ImGui.TreeNode($"Shader lights ({next.Lights.Length}/{ShaderLightsSettings.MaxLights})###fx-sl-list"))
+        {
+            var list = next.Lights.ToList();
+            var listDirty = false;
+            for (var idx = 0; idx < list.Count; idx++)
+            {
+                var l = list[idx];
+                ImGui.PushID($"fx-sl-item-{l.Id}");
+                var lOn = l.Enabled;
+                if (ImGui.Checkbox($"##on", ref lOn))
+                {
+                    list[idx] = l with { Enabled = lOn };
+                    listDirty = true;
+                }
+                ImGui.SameLine();
+                var open = ImGui.TreeNode($"{l.Name} ({ShaderLightTypeNames[(int)l.Type]})###hdr");
+                if (places != null)
+                {
+                    ImGui.SameLine();
+                    var lightId = l.Id;
+                    places.Toggle(
+                        $"fx-sl-{lightId}",
+                        () => new PlaceTarget
+                        {
+                            Id = $"fx-sl-{lightId}",
+                            Turns = l.Type != ShaderLightType.Point,
+                            Read = () =>
+                            {
+                                var cur = fx.ShaderLights.Lights.FirstOrDefault(x => x.Id == lightId);
+                                return cur == null ? null : (cur.Position, RotationFromDirection(cur.Direction));
+                            },
+                            Write = (pos, rot) =>
+                            {
+                                var arr = fx.ShaderLights.Lights.ToArray();
+                                var find = Array.FindIndex(arr, x => x.Id == lightId);
+                                if (find < 0) return null;
+                                var dir = Vector3.Transform(-Vector3.UnitZ, rot);
+                                if (dir.LengthSquared() < 1e-5f) dir = arr[find].Direction;
+                                arr[find] = arr[find] with { Position = pos, Direction = Vector3.Normalize(dir) };
+                                return fx.SetShaderLights(fx.ShaderLights with { Lights = arr });
+                            },
+                            Live = () => session.GPose.IsGPosing && fx.ShaderLights.Enabled && fx.ShaderLights.Lights.Any(x => x.Id == lightId),
+                        },
+                        turns: l.Type != ShaderLightType.Point);
+                }
+
+                if (open)
+                {
+                    var cur = list[idx];
+                    var lType = (int)cur.Type;
+                    Ui.Label("Type");
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.BeginCombo("##type", ShaderLightTypeNames[Math.Clamp(lType, 0, ShaderLightTypeNames.Length - 1)]))
+                    {
+                        closeOnEscape();
+                        for (var t = 0; t < ShaderLightTypeNames.Length; t++)
+                        {
+                            if (ImGui.Selectable($"{ShaderLightTypeNames[t]}##t{t}", t == lType))
+                            {
+                                cur = cur with { Type = (ShaderLightType)t };
+                                listDirty = true;
+                            }
+                        }
+                        ImGui.EndCombo();
+                    }
+
+                    var lPos = cur.Position;
+                    Ui.Label("Position");
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.DragFloat3("##pos", ref lPos, 0.02f, -5000f, 5000f, "%.2f"))
+                    {
+                        cur = cur with { Position = lPos };
+                        listDirty = true;
+                    }
+
+                    var lCol = cur.Color;
+                    Ui.Label("Colour");
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.ColorEdit3("##col", ref lCol))
+                    {
+                        cur = cur with { Color = lCol };
+                        listDirty = true;
+                    }
+
+                    var lInt = cur.Intensity;
+                    Ui.Label("Intensity");
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.SliderFloat("##int", ref lInt, 0f, 30f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                    {
+                        cur = cur with { Intensity = lInt };
+                        listDirty = true;
+                    }
+
+                    var lRange = cur.Range;
+                    Ui.Label("Range (m)");
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.SliderFloat("##rng", ref lRange, 0.5f, 40f, "%.1f m", ImGuiSliderFlags.AlwaysClamp))
+                    {
+                        cur = cur with { Range = lRange };
+                        listDirty = true;
+                    }
+
+                    if (cur.Type == ShaderLightType.AreaSoftbox)
+                    {
+                        var rad = cur.SoftboxRadius;
+                        Ui.Label("Softbox radius");
+                        ImGui.SetNextItemWidth(-1);
+                        if (ImGui.SliderFloat("##sbrad", ref rad, 0.05f, 2.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+                        {
+                            cur = cur with { SoftboxRadius = rad };
+                            listDirty = true;
+                        }
+                    }
+
+                    var shOn = cur.CastShadows;
+                    if (Ui.Checkbox("Contact shadows##sh", ref shOn))
+                    {
+                        cur = cur with { CastShadows = shOn };
+                        listDirty = true;
+                    }
+
+                    if (ImGui.SmallButton("Remove light##rm"))
+                    {
+                        list.RemoveAt(idx);
+                        listDirty = true;
+                        ImGui.TreePop();
+                        ImGui.PopID();
+                        break;
+                    }
+
+                    if (listDirty)
+                        list[idx] = cur;
+                    ImGui.TreePop();
+                }
+                ImGui.PopID();
+            }
+
+            if (listDirty)
+            {
+                next = next with { Lights = list.ToArray() };
+                changed = true;
+            }
+            ImGui.TreePop();
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-sl-adv"))
+        {
+            var shStr = next.ShadowStrength;
+            Ui.Label("Shadow strength");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-sl-shstr", ref shStr, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { ShadowStrength = shStr };
+                changed = true;
+            }
+
+            var sss = next.SssWrap;
+            Ui.Label("Skin wrap SSS");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-sl-sss", ref sss, 0f, 0.8f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { SssWrap = sss };
+                changed = true;
+            }
+
+            var dbg = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-sl-dbg", ShaderLightDebugNames[Math.Clamp(dbg, 0, ShaderLightDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < ShaderLightDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{ShaderLightDebugNames[i]}##fx-sl-d{i}", i == dbg))
+                    {
+                        next = next with { DebugView = (ShaderLightDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetShaderLights(next);
+    }
+
+    private void DrawSsgi(PostFxController fx)
+    {
+        var s = fx.Ssgi;
+        Ui.SectionHeader("Bounce lighting (SSGI)", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable screen-space GI##fx-gi-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Half-res horizon indirect bounce lighting from nearby surfaces and colored studio walls. Auto-enables G-Buffer capture.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetSsgi(next);
+            return;
+        }
+
+        var firstPreset = true;
+        foreach (var preset in SsgiPresets.Names)
+        {
+            var shortName = preset.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-gi-preset-{shortName}"))
+                problem = fx.ApplySsgiPreset(preset);
+        }
+
+        var intensity = next.Intensity;
+        Ui.Label("Bounce intensity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-gi-int", ref intensity, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Intensity = intensity };
+            changed = true;
+        }
+
+        var rad = next.RadiusMeters;
+        Ui.Label("Gather radius (m)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-gi-rad", ref rad, 0.2f, 6f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { RadiusMeters = rad };
+            changed = true;
+        }
+
+        var sat = next.Saturation;
+        Ui.Label("Bounce saturation");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-gi-sat", ref sat, 0f, 2.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Saturation = sat };
+            changed = true;
+        }
+
+        var dbg = (int)next.DebugView;
+        Ui.Label("Debug view");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##fx-gi-dbg", SsgiDebugNames[Math.Clamp(dbg, 0, SsgiDebugNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < SsgiDebugNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{SsgiDebugNames[i]}##fx-gi-d{i}", i == dbg))
+                {
+                    next = next with { DebugView = (SsgiDebugView)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        if (changed)
+            problem = fx.SetSsgi(next);
+    }
+
+    private void DrawSsr(PostFxController fx)
+    {
+        var s = fx.Ssr;
+        Ui.SectionHeader("Floor & glossy SSR", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable screen-space reflections##fx-ssr-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Half-res raymarched reflections for smooth surfaces and studio floors. Auto-enables G-Buffer capture.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetSsr(next);
+            return;
+        }
+
+        var firstPreset = true;
+        foreach (var preset in SsrPresets.Names)
+        {
+            var shortName = preset.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-ssr-preset-{shortName}"))
+                problem = fx.ApplySsrPreset(preset);
+        }
+
+        var intensity = next.Intensity;
+        Ui.Label("Reflection intensity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ssr-int", ref intensity, 0f, 2.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Intensity = intensity };
+            changed = true;
+        }
+
+        var maxRough = next.MaxRoughness;
+        Ui.Label("Max roughness");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ssr-rough", ref maxRough, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { MaxRoughness = maxRough };
+            changed = true;
+        }
+
+        var floorBoost = next.FloorBoost;
+        Ui.Label("Studio floor sheen");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ssr-floor", ref floorBoost, 0f, 1.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { FloorBoost = floorBoost };
+            changed = true;
+        }
+
+        var dbg = (int)next.DebugView;
+        Ui.Label("Debug view");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##fx-ssr-dbg", SsrDebugNames[Math.Clamp(dbg, 0, SsrDebugNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < SsrDebugNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{SsrDebugNames[i]}##fx-ssr-d{i}", i == dbg))
+                {
+                    next = next with { DebugView = (SsrDebugView)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        if (changed)
+            problem = fx.SetSsr(next);
+    }
+
+    private static (Vector3 Anchor, Vector3 Forward) ResolveLightAnchor(PoseSession session)
+    {
+        var fwd = -Vector3.UnitZ;
+        var pos = Vector3.Zero;
+        if (Camera.GameCamera.Read() is { View: var v } && Matrix4x4.Invert(v, out var invV))
+        {
+            pos = invV.Translation;
+            fwd = Vector3.Normalize(new Vector3(-invV.M31, -invV.M32, -invV.M33));
+        }
+        var targetPos = session.ResolveFocusEyeWorld(null) ?? (pos + fwd * 2.5f);
+        targetPos.Y = MathF.Max(pos.Y - 1.2f, targetPos.Y - 1.1f);
+        return (targetPos, fwd);
+    }
+
+    private static Quaternion RotationFromDirection(Vector3 dir)
+    {
+        var d = dir.LengthSquared() > 1e-5f ? Vector3.Normalize(dir) : -Vector3.UnitZ;
+        var yaw = MathF.Atan2(-d.X, -d.Z);
+        var pitch = MathF.Asin(Math.Clamp(d.Y, -0.999f, 0.999f));
+        return Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0f);
     }
 
     private void DrawEngineHooks(PostFxController fx)

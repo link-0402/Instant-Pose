@@ -19,6 +19,7 @@ internal enum DepthLightFlags : uint
     HasDepth = 1u << 1,
     IsOrtho = 1u << 2,
     RimEnabled = 1u << 3,
+    UseGBufferNormals = 1u << 4,
 }
 
 /// <summary>
@@ -128,7 +129,7 @@ internal static class DepthLightingPresets
     };
 }
 
-/// <summary>144-byte constant buffer matching HLSL <c>DepthLightingConstants</c> (9 x float4).</summary>
+/// <summary>192-byte constant buffer matching HLSL <c>DepthLightingConstants</c> (12 x float4).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct DepthLightingFrameParams
 {
@@ -167,6 +168,15 @@ internal struct DepthLightingFrameParams
     public uint Steps;
     public uint Flags;
     public uint DebugView;
+
+    public Vector3 CamRight;
+    public float GBufScaleX;
+
+    public Vector3 CamUp;
+    public float GBufScaleY;
+
+    public Vector3 CamForward;
+    public float ReservedF3;
 }
 
 internal static class DepthLightingMath
@@ -242,6 +252,16 @@ internal static class DepthLightingMath
         if (isOrtho) flags |= DepthLightFlags.IsOrtho;
         if (s.RimEnabled && s.RimIntensity > 0f) flags |= DepthLightFlags.RimEnabled;
 
+        var camRight = Vector3.UnitX;
+        var camUp = Vector3.UnitY;
+        var camForward = -Vector3.UnitZ;
+        if (camera is { View: var cv } && Matrix4x4.Invert(cv, out var invCam))
+        {
+            camRight = SafeNorm(new Vector3(invCam.M11, invCam.M12, invCam.M13), Vector3.UnitX);
+            camUp = SafeNorm(new Vector3(invCam.M21, invCam.M22, invCam.M23), Vector3.UnitY);
+            camForward = SafeNorm(new Vector3(-invCam.M31, -invCam.M32, -invCam.M33), -Vector3.UnitZ);
+        }
+
         return new DepthLightingFrameParams
         {
             ScreenSize = new Vector2(w, h),
@@ -269,7 +289,18 @@ internal static class DepthLightingMath
             Steps = (uint)s.Steps,
             Flags = (uint)flags,
             DebugView = (uint)s.DebugView,
+            CamRight = camRight,
+            GBufScaleX = 1f,
+            CamUp = camUp,
+            GBufScaleY = 1f,
+            CamForward = camForward,
         };
+    }
+
+    private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)
+    {
+        var len = v.Length();
+        return float.IsFinite(len) && len > 1e-5f ? v / len : fallback;
     }
 
     private static Vector3 GameCameraPos(Matrix4x4 view) =>

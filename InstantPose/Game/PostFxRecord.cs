@@ -18,7 +18,10 @@ internal sealed record PostFxRecord(
     BloomFlareSettings? BloomFlare = null,
     DepthLightingSettings? DepthLighting = null,
     ParticleSettings? Particles = null,
-    EngineHooksSettings? EngineHooks = null)
+    EngineHooksSettings? EngineHooks = null,
+    ShaderLightsSettings? ShaderLights = null,
+    SsgiSettings? Ssgi = null,
+    SsrSettings? Ssr = null)
 {
     public bool HoldsAnything =>
         GodRays is { Enabled: true } ||
@@ -29,7 +32,10 @@ internal sealed record PostFxRecord(
         BloomFlare is { Enabled: true } ||
         DepthLighting is { Enabled: true } ||
         Particles is { Enabled: true } ||
-        EngineHooks is { AnyEnabled: true };
+        EngineHooks is { AnyEnabled: true } ||
+        ShaderLights is { Enabled: true } ||
+        Ssgi is { Enabled: true } ||
+        Ssr is { Enabled: true };
 }
 
 internal static class PostFxRecords
@@ -58,6 +64,52 @@ internal static class PostFxRecords
             return $"Color grading: {cgWhy}";
         if (record.EngineHooks is { } eh && EngineHooksProblem(eh) is { } ehWhy)
             return $"Engine hooks: {ehWhy}";
+        if (record.ShaderLights is { } sl && ShaderLightsProblem(sl) is { } slWhy)
+            return $"Shader lights: {slWhy}";
+        if (record.Ssgi is { } gi && SsgiProblem(gi) is { } giWhy)
+            return $"SSGI: {giWhy}";
+        if (record.Ssr is { } sr && SsrProblem(sr) is { } srWhy)
+            return $"SSR: {srWhy}";
+        return null;
+    }
+
+    private static string? ShaderLightsProblem(ShaderLightsSettings s)
+    {
+        if (!Finite(s.GlobalIntensity) || !Finite(s.ShadowStrength) || !Finite(s.ShadowDistance) ||
+            !Finite(s.ShadowBias) || !Finite(s.SssWrap) || !Finite(s.RoughnessOverride))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
+        foreach (var l in s.Lights ?? [])
+        {
+            if (l == null) continue;
+            if (!Finite(l.Position) || !Finite(l.Direction) || !Finite(l.Color) ||
+                !Finite(l.Intensity) || !Finite(l.Range) || !Finite(l.SpotInnerDeg) ||
+                !Finite(l.SpotOuterDeg) || !Finite(l.SoftboxRadius) || !Finite(l.SpecularScale))
+                return $"light '{l.Name}' contains a non-finite number.";
+            if (!Enum.IsDefined(l.Type))
+                return $"light '{l.Name}' has unknown type '{l.Type}'.";
+        }
+        return null;
+    }
+
+    private static string? SsgiProblem(SsgiSettings s)
+    {
+        if (!Finite(s.Intensity) || !Finite(s.RadiusMeters) || !Finite(s.ThicknessMeters) ||
+            !Finite(s.Saturation) || !Finite(s.BilateralSharpness) || !Finite(s.MaxLuma))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
+        return null;
+    }
+
+    private static string? SsrProblem(SsrSettings s)
+    {
+        if (!Finite(s.Intensity) || !Finite(s.MaxRoughness) || !Finite(s.FloorBoost) ||
+            !Finite(s.MaxDistance) || !Finite(s.Thickness) || !Finite(s.EdgeFade) || !Finite(s.FresnelBias))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
         return null;
     }
 
@@ -442,6 +494,78 @@ internal static class PostFxRecords
                 ["GBufferDebugView"] = clean.GBufferDebugView.ToString(),
             };
         }
+        if (record.ShaderLights is { Enabled: true } sl)
+        {
+            var clean = sl.Sanitize();
+            var arr = new JsonArray();
+            foreach (var l in clean.Lights)
+            {
+                arr.Add(new JsonObject
+                {
+                    ["Id"] = l.Id,
+                    ["Name"] = l.Name,
+                    ["Enabled"] = l.Enabled,
+                    ["Type"] = l.Type.ToString(),
+                    ["Position"] = new JsonArray(l.Position.X, l.Position.Y, l.Position.Z),
+                    ["Direction"] = new JsonArray(l.Direction.X, l.Direction.Y, l.Direction.Z),
+                    ["Color"] = new JsonArray(l.Color.X, l.Color.Y, l.Color.Z),
+                    ["Intensity"] = l.Intensity,
+                    ["Range"] = l.Range,
+                    ["SpotInnerDeg"] = l.SpotInnerDeg,
+                    ["SpotOuterDeg"] = l.SpotOuterDeg,
+                    ["SoftboxRadius"] = l.SoftboxRadius,
+                    ["SpecularScale"] = l.SpecularScale,
+                    ["CastShadows"] = l.CastShadows,
+                });
+            }
+            root["ShaderLights"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["IncludeNativeLights"] = clean.IncludeNativeLights,
+                ["GlobalIntensity"] = clean.GlobalIntensity,
+                ["ShadowStrength"] = clean.ShadowStrength,
+                ["ShadowDistance"] = clean.ShadowDistance,
+                ["ShadowBias"] = clean.ShadowBias,
+                ["SssWrap"] = clean.SssWrap,
+                ["RoughnessOverride"] = clean.RoughnessOverride,
+                ["DebugView"] = clean.DebugView.ToString(),
+                ["Lights"] = arr,
+            };
+        }
+        if (record.Ssgi is { Enabled: true } gi)
+        {
+            var clean = gi.Sanitize();
+            root["Ssgi"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["Intensity"] = clean.Intensity,
+                ["RadiusMeters"] = clean.RadiusMeters,
+                ["ThicknessMeters"] = clean.ThicknessMeters,
+                ["Directions"] = clean.Directions,
+                ["Steps"] = clean.Steps,
+                ["Saturation"] = clean.Saturation,
+                ["BilateralSharpness"] = clean.BilateralSharpness,
+                ["MaxLuma"] = clean.MaxLuma,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
+        if (record.Ssr is { Enabled: true } sr)
+        {
+            var clean = sr.Sanitize();
+            root["Ssr"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["Intensity"] = clean.Intensity,
+                ["MaxRoughness"] = clean.MaxRoughness,
+                ["FloorBoost"] = clean.FloorBoost,
+                ["MaxDistance"] = clean.MaxDistance,
+                ["Thickness"] = clean.Thickness,
+                ["Steps"] = clean.Steps,
+                ["EdgeFade"] = clean.EdgeFade,
+                ["FresnelBias"] = clean.FresnelBias,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
         return root;
     }
 
@@ -602,7 +726,55 @@ internal static class PostFxRecords
             }
         }
 
-        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles, engineHooks);
+        ShaderLightsSettings? shaderLights = null;
+        if (root["ShaderLights"] is { } slNode)
+        {
+            if (slNode is not JsonObject slObj)
+            {
+                problem = "ShaderLights must be an object";
+                return null;
+            }
+            shaderLights = ReadShaderLights(slObj, out var slProblem);
+            if (shaderLights == null)
+            {
+                problem = $"ShaderLights: {slProblem}";
+                return null;
+            }
+        }
+
+        SsgiSettings? ssgi = null;
+        if (root["Ssgi"] is { } giNode)
+        {
+            if (giNode is not JsonObject giObj)
+            {
+                problem = "Ssgi must be an object";
+                return null;
+            }
+            ssgi = ReadSsgi(giObj, out var giProblem);
+            if (ssgi == null)
+            {
+                problem = $"Ssgi: {giProblem}";
+                return null;
+            }
+        }
+
+        SsrSettings? ssr = null;
+        if (root["Ssr"] is { } srNode)
+        {
+            if (srNode is not JsonObject srObj)
+            {
+                problem = "Ssr must be an object";
+                return null;
+            }
+            ssr = ReadSsr(srObj, out var srProblem);
+            if (ssr == null)
+            {
+                problem = $"Ssr: {srProblem}";
+                return null;
+            }
+        }
+
+        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles, engineHooks, shaderLights, ssgi, ssr);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -1324,6 +1496,181 @@ internal static class PostFxRecords
             HdrDebugView = hdrDbg,
             CaptureGBuffer = ReadJsonBool(eh, "CaptureGBuffer", false),
             GBufferDebugView = gbufDbg,
+        }.Sanitize();
+    }
+
+    private static ShaderLightsSettings? ReadShaderLights(JsonObject o, out string? problem)
+    {
+        var def = ShaderLightsSettings.Default;
+        var dbg = def.DebugView;
+        if (o["DebugView"] is JsonValue dv && dv.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        if (ReadJsonFloat(o, "GlobalIntensity", def.GlobalIntensity) is not { } globInt ||
+            ReadJsonFloat(o, "ShadowStrength", def.ShadowStrength) is not { } shStr ||
+            ReadJsonFloat(o, "ShadowDistance", def.ShadowDistance) is not { } shDist ||
+            ReadJsonFloat(o, "ShadowBias", def.ShadowBias) is not { } shBias ||
+            ReadJsonFloat(o, "SssWrap", def.SssWrap) is not { } sss ||
+            ReadJsonFloat(o, "RoughnessOverride", def.RoughnessOverride) is not { } roughOv)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        var list = new List<ShaderLightItem>();
+        if (o["Lights"] is JsonArray arr)
+        {
+            foreach (var elem in arr)
+            {
+                if (list.Count >= ShaderLightsSettings.MaxLights)
+                    break;
+                if (elem is not JsonObject lo)
+                {
+                    problem = "light entry must be an object";
+                    return null;
+                }
+                var ldef = new ShaderLightItem();
+                var ltype = ldef.Type;
+                if (lo["Type"] is JsonValue tv && tv.TryGetValue<string>(out var tStr) &&
+                    (!Enum.TryParse(tStr, ignoreCase: true, out ltype) || !Enum.IsDefined(ltype)))
+                {
+                    problem = $"unknown light type '{tStr}'";
+                    return null;
+                }
+                var pos = ldef.Position;
+                if (lo["Position"] is { } pn && !ReadVec3(pn, out pos)) { problem = "invalid light Position"; return null; }
+                var dir = ldef.Direction;
+                if (lo["Direction"] is { } dn && !ReadVec3(dn, out dir)) { problem = "invalid light Direction"; return null; }
+                var col = ldef.Color;
+                if (lo["Color"] is { } cn && !ReadVec3(cn, out col)) { problem = "invalid light Color"; return null; }
+
+                if (ReadJsonFloat(lo, "Intensity", ldef.Intensity) is not { } lInt ||
+                    ReadJsonFloat(lo, "Range", ldef.Range) is not { } lRange ||
+                    ReadJsonFloat(lo, "SpotInnerDeg", ldef.SpotInnerDeg) is not { } lIn ||
+                    ReadJsonFloat(lo, "SpotOuterDeg", ldef.SpotOuterDeg) is not { } lOut ||
+                    ReadJsonFloat(lo, "SoftboxRadius", ldef.SoftboxRadius) is not { } lRad ||
+                    ReadJsonFloat(lo, "SpecularScale", ldef.SpecularScale) is not { } lSpec)
+                {
+                    problem = "invalid light float value";
+                    return null;
+                }
+
+                list.Add(new ShaderLightItem
+                {
+                    Id = lo["Id"] is JsonValue idV && idV.TryGetValue<string>(out var idS) ? idS : ldef.Id,
+                    Name = lo["Name"] is JsonValue nmV && nmV.TryGetValue<string>(out var nmS) ? nmS : ldef.Name,
+                    Enabled = ReadJsonBool(lo, "Enabled", ldef.Enabled),
+                    Type = ltype,
+                    Position = pos,
+                    Direction = dir,
+                    Color = col,
+                    Intensity = lInt,
+                    Range = lRange,
+                    SpotInnerDeg = lIn,
+                    SpotOuterDeg = lOut,
+                    SoftboxRadius = lRad,
+                    SpecularScale = lSpec,
+                    CastShadows = ReadJsonBool(lo, "CastShadows", ldef.CastShadows),
+                });
+            }
+        }
+
+        problem = null;
+        return new ShaderLightsSettings
+        {
+            Enabled = ReadJsonBool(o, "Enabled", false),
+            IncludeNativeLights = ReadJsonBool(o, "IncludeNativeLights", def.IncludeNativeLights),
+            GlobalIntensity = globInt,
+            ShadowStrength = shStr,
+            ShadowDistance = shDist,
+            ShadowBias = shBias,
+            SssWrap = sss,
+            RoughnessOverride = roughOv,
+            DebugView = dbg,
+            Lights = list.ToArray(),
+        }.Sanitize();
+    }
+
+    private static SsgiSettings? ReadSsgi(JsonObject o, out string? problem)
+    {
+        var def = SsgiSettings.Default;
+        var dbg = def.DebugView;
+        if (o["DebugView"] is JsonValue dv && dv.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+        int ReadInt(string key, int fb) => o[key] is JsonValue iv && iv.TryGetValue<int>(out var n) ? n : fb;
+
+        if (ReadJsonFloat(o, "Intensity", def.Intensity) is not { } intensity ||
+            ReadJsonFloat(o, "RadiusMeters", def.RadiusMeters) is not { } rad ||
+            ReadJsonFloat(o, "ThicknessMeters", def.ThicknessMeters) is not { } thick ||
+            ReadJsonFloat(o, "Saturation", def.Saturation) is not { } sat ||
+            ReadJsonFloat(o, "BilateralSharpness", def.BilateralSharpness) is not { } sharp ||
+            ReadJsonFloat(o, "MaxLuma", def.MaxLuma) is not { } maxLuma)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        problem = null;
+        return new SsgiSettings
+        {
+            Enabled = ReadJsonBool(o, "Enabled", false),
+            Intensity = intensity,
+            RadiusMeters = rad,
+            ThicknessMeters = thick,
+            Directions = ReadInt("Directions", def.Directions),
+            Steps = ReadInt("Steps", def.Steps),
+            Saturation = sat,
+            BilateralSharpness = sharp,
+            MaxLuma = maxLuma,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static SsrSettings? ReadSsr(JsonObject o, out string? problem)
+    {
+        var def = SsrSettings.Default;
+        var dbg = def.DebugView;
+        if (o["DebugView"] is JsonValue dv && dv.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+        int ReadInt(string key, int fb) => o[key] is JsonValue iv && iv.TryGetValue<int>(out var n) ? n : fb;
+
+        if (ReadJsonFloat(o, "Intensity", def.Intensity) is not { } intensity ||
+            ReadJsonFloat(o, "MaxRoughness", def.MaxRoughness) is not { } maxRough ||
+            ReadJsonFloat(o, "FloorBoost", def.FloorBoost) is not { } floorBoost ||
+            ReadJsonFloat(o, "MaxDistance", def.MaxDistance) is not { } maxDist ||
+            ReadJsonFloat(o, "Thickness", def.Thickness) is not { } thick ||
+            ReadJsonFloat(o, "EdgeFade", def.EdgeFade) is not { } edgeFade ||
+            ReadJsonFloat(o, "FresnelBias", def.FresnelBias) is not { } fresnel)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        problem = null;
+        return new SsrSettings
+        {
+            Enabled = ReadJsonBool(o, "Enabled", false),
+            Intensity = intensity,
+            MaxRoughness = maxRough,
+            FloorBoost = floorBoost,
+            MaxDistance = maxDist,
+            Thickness = thick,
+            Steps = ReadInt("Steps", def.Steps),
+            EdgeFade = edgeFade,
+            FresnelBias = fresnel,
+            DebugView = dbg,
         }.Sanitize();
     }
 

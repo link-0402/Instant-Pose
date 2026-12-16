@@ -467,16 +467,40 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var fog = controller.HeightFog;
         var pt = controller.Particles;
         var bf = controller.BloomFlare;
+        var sl = controller.ShaderLights;
+        var ssgi = controller.Ssgi;
+        var ssr = controller.Ssr;
+        var wantGBuf = eh.CaptureGBuffer || sl.Enabled || ssgi.Enabled || ssr.Enabled;
         List<FogLightInput>? sceneLights = null;
-        if ((fog.Enabled && fog.LinkLights) || (bf.Enabled && bf.EnableFlares) || (dl.Enabled && dl.RimEnabled && dl.RimLinkBrightestLight))
+        List<ShaderLightInput>? nativeShaderLights = null;
+        if ((fog.Enabled && fog.LinkLights) || (bf.Enabled && bf.EnableFlares) || (dl.Enabled && dl.RimEnabled && dl.RimLinkBrightestLight) || (sl.Enabled && sl.IncludeNativeLights))
         {
             sceneLights = [];
+            if (sl.Enabled && sl.IncludeNativeLights)
+                nativeShaderLights = [];
             foreach (var view in lights.Views)
             {
                 if (view.Hidden)
                     continue;
                 if (lights.Read(view.Id) is { Values: var lv } && lv.Intensity > 1e-3f)
+                {
                     sceneLights.Add(new FogLightInput(lv.Position, lv.Color, lv.Intensity, lv.Range));
+                    if (nativeShaderLights != null)
+                    {
+                        var stype = (LightShapeId)lv.LightShape switch
+                        {
+                            LightShapeId.SpotLight => ShaderLightType.Spot,
+                            LightShapeId.FlatLight => ShaderLightType.AreaSoftbox,
+                            _ => ShaderLightType.Point,
+                        };
+                        var ldir = Vector3.Transform(-Vector3.UnitZ, lv.Rotation);
+                        if (ldir.LengthSquared() < 1e-5f) ldir = -Vector3.UnitZ;
+                        nativeShaderLights.Add(new ShaderLightInput(
+                            stype, lv.Position, Vector3.Normalize(ldir), lv.Color, lv.Intensity, lv.Range,
+                            Math.Clamp(lv.SpotLightAngleDegrees * 0.65f, 5f, 80f),
+                            Math.Clamp(lv.SpotLightAngleDegrees, 10f, 88f)));
+                    }
+                }
             }
         }
 
@@ -500,6 +524,15 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var builtBloom = BloomFlareMath.Build(
             bf, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ,
             camera: camera, lights: sceneLights);
+        var builtShaderLights = ShaderLightsMath.Build(
+            sl, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
+            reversedZ: reversedZ, isOrtho: isOrtho, camera: camera, nativeLights: nativeShaderLights);
+        var builtSsgi = SsgiMath.Build(
+            ssgi, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
+            reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
+        var builtSsr = SsrMath.Build(
+            ssr, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
+            reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
 
         var frame = new PostFxFrameData
         {
@@ -540,8 +573,14 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             LutFilePath = lutPath,
             UsePreTonemapHdr = eh.UsePreTonemapHdr,
             HdrDebugView = eh.HdrDebugView,
-            CaptureGBuffer = eh.CaptureGBuffer,
+            CaptureGBuffer = wantGBuf,
             GBufferDebugView = eh.GBufferDebugView,
+            ShaderLightsActive = sl.Enabled && depthTex != 0 && builtShaderLights.LightCount > 0,
+            ShaderLights = builtShaderLights,
+            SsgiActive = ssgi.Enabled && depthTex != 0,
+            Ssgi = builtSsgi,
+            SsrActive = ssr.Enabled && depthTex != 0,
+            Ssr = builtSsr,
         };
 
         lastBackdropImageLoaded = backdropPass?.HasLoadedImage ?? false;
@@ -560,7 +599,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             currentSceneWidth = sceneW;
             currentSceneHeight = sceneH;
             wantHdrCapture = eh.UsePreTonemapHdr;
-            wantGBufCapture = eh.CaptureGBuffer;
+            wantGBufCapture = wantGBuf;
             depthFellBack = depthSel?.FellBack ?? false;
             active = true;
         }
@@ -642,6 +681,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             backdropPass = new DepthBackdropPass();
             particlePass = new ParticlePass();
             colorGradePass = new ColorGradePass();
+            pipeline.Register(new ShaderLightsPass());
+            pipeline.Register(new SsgiPass());
+            pipeline.Register(new SsrPass());
             pipeline.Register(new DepthLightingPass());
             pipeline.Register(backdropPass);
             pipeline.Register(new HeightFogPass());

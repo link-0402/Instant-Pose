@@ -46,12 +46,15 @@ internal sealed class PostFxController(IPostFxHost host)
     public DofSettings BokehDof { get; private set; } = DofSettings.Default;
     public ColorGradeSettings ColorGrade { get; private set; } = ColorGradeSettings.Default;
     public EngineHooksSettings EngineHooks { get; private set; } = EngineHooksSettings.Default;
+    public ShaderLightsSettings ShaderLights { get; private set; } = ShaderLightsSettings.Default;
+    public SsgiSettings Ssgi { get; private set; } = SsgiSettings.Default;
+    public SsrSettings Ssr { get; private set; } = SsrSettings.Default;
     public bool Bypass { get; private set; }
 
     public bool AnyEnabled =>
         DepthLighting.Enabled || Backdrop.Enabled || HeightFog.Enabled || Particles.Enabled ||
         GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled ||
-        EngineHooks.AnyEnabled;
+        EngineHooks.AnyEnabled || ShaderLights.Enabled || Ssgi.Enabled || Ssr.Enabled;
 
     public int ActiveCount =>
         (DepthLighting.Enabled ? 1 : 0) +
@@ -62,7 +65,10 @@ internal sealed class PostFxController(IPostFxHost host)
         (BloomFlare.Enabled ? 1 : 0) +
         (BokehDof.Enabled ? 1 : 0) +
         (ColorGrade.Enabled ? 1 : 0) +
-        (EngineHooks.AnyEnabled ? 1 : 0);
+        (EngineHooks.AnyEnabled ? 1 : 0) +
+        (ShaderLights.Enabled ? 1 : 0) +
+        (Ssgi.Enabled ? 1 : 0) +
+        (Ssr.Enabled ? 1 : 0);
 
     public PostFxStatus Status => host.Status;
 
@@ -221,6 +227,53 @@ internal sealed class PostFxController(IPostFxHost host)
         return host.Status.Problem;
     }
 
+    public string? SetShaderLights(ShaderLightsSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        ShaderLights = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? SetSsgi(SsgiSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        Ssgi = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplySsgiPreset(string name)
+    {
+        if (SsgiPresets.Apply(Ssgi, name) is not { } next)
+            return $"Unknown SSGI preset '{name}'.";
+        return SetSsgi(next);
+    }
+
+    public string? SetSsr(SsrSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        Ssr = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplySsrPreset(string name)
+    {
+        if (SsrPresets.Apply(Ssr, name) is not { } next)
+            return $"Unknown SSR preset '{name}'.";
+        return SetSsr(next);
+    }
+
     public void SetBypass(bool bypass)
     {
         Bypass = bypass;
@@ -238,7 +291,10 @@ internal sealed class PostFxController(IPostFxHost host)
             BloomFlare.Enabled ? BloomFlare : null,
             DepthLighting.Enabled ? DepthLighting : null,
             Particles.Enabled ? Particles : null,
-            EngineHooks.AnyEnabled ? EngineHooks : null);
+            EngineHooks.AnyEnabled ? EngineHooks : null,
+            ShaderLights.Enabled ? ShaderLights : null,
+            Ssgi.Enabled ? Ssgi : null,
+            Ssr.Enabled ? Ssr : null);
         return record.HoldsAnything ? record : null;
     }
 
@@ -258,6 +314,9 @@ internal sealed class PostFxController(IPostFxHost host)
         BokehDof = record.BokehDof is { Enabled: true } dof ? dof.Sanitize() : DofSettings.Default;
         ColorGrade = record.ColorGrade is { Enabled: true } cg ? cg.Sanitize() : ColorGradeSettings.Default;
         EngineHooks = record.EngineHooks is { AnyEnabled: true } eh ? eh.Sanitize() : EngineHooksSettings.Default;
+        ShaderLights = record.ShaderLights is { Enabled: true } sl ? sl.Sanitize() : ShaderLightsSettings.Default;
+        Ssgi = record.Ssgi is { Enabled: true } gi ? gi.Sanitize() : SsgiSettings.Default;
+        Ssr = record.Ssr is { Enabled: true } sr ? sr.Sanitize() : SsrSettings.Default;
         Bypass = false;
         Sync();
         return host.Status.Problem;
@@ -274,6 +333,9 @@ internal sealed class PostFxController(IPostFxHost host)
         BokehDof = DofSettings.Default;
         ColorGrade = ColorGradeSettings.Default;
         EngineHooks = EngineHooksSettings.Default;
+        ShaderLights = ShaderLightsSettings.Default;
+        Ssgi = SsgiSettings.Default;
+        Ssr = SsrSettings.Default;
         Bypass = false;
         host.Disable();
     }

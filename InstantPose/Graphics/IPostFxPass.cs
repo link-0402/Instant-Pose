@@ -52,6 +52,12 @@ internal struct PostFxFrameData
     public HdrDebugView HdrDebugView { get; set; }
     public bool CaptureGBuffer { get; set; }
     public GBufferDebugView GBufferDebugView { get; set; }
+    public bool ShaderLightsActive { get; set; }
+    public ShaderLightsFrameParams ShaderLights { get; set; }
+    public bool SsgiActive { get; set; }
+    public SsgiFrameParams Ssgi { get; set; }
+    public bool SsrActive { get; set; }
+    public SsrFrameParams Ssr { get; set; }
 }
 
 internal readonly struct PostFxCaptureInputs
