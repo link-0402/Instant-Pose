@@ -156,6 +156,8 @@ internal sealed class PoseSession : IDisposable
                 () => WorldHooks.WaterHook.State == HookState.Unavailable ? "Freezing the water is unavailable." : null,
                 () => WorldHooks.SsaoProblem);
             Darken = new DarkenSurroundings(WorldSections, WorldWaterHousing);
+            GodRayGame = new GodRayGame(() => GPose.IsGPosing, hooks, log);
+            GodRays = new GodRayController(GodRayGame);
             EnvironmentPresets = new EnvironmentPresetStore(pluginInterface.GetPluginConfigDirectory(), EnvironmentPresetStore.LoadBuiltIn(message => log.Warning(message)), message => log.Warning(message));
             FestivalSheet = LoadFestivals(log);
             // Brio's area rule reads where the player stands (the overworld character, also in GPose), on the ground: world X and Z.
@@ -164,7 +166,7 @@ internal sealed class PoseSession : IDisposable
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
                 CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook, AppearanceHooks.CreateHook,
-                AppearanceHooks.EnableDrawHook];
+                AppearanceHooks.EnableDrawHook, GodRayGame.OMSetRenderTargetsHook, GodRayGame.PresentHook, GodRayGame.ResizeBuffersHook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -439,6 +441,12 @@ internal sealed class PoseSession : IDisposable
     /// <summary>The lighting setups' Darken surroundings slider, through the Lighting section and indoors the house's brightness; its state goes with them. Framework thread only.</summary>
     public DarkenSurroundings Darken { get; } = null!;
 
+    /// <summary>Native D3D11 pre-UI hooks and renderer for volumetric god rays. Framework thread for setup/ticks; render thread for draws.</summary>
+    public GodRayGame GodRayGame { get; } = null!;
+
+    /// <summary>GPose screen-space volumetric god rays controller. Framework thread only.</summary>
+    public GodRayController GodRays { get; } = null!;
+
     /// <summary>The water freeze and the house's brightness and SSAO, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldWaterHousing WorldWaterHousing { get; } = null!;
 
@@ -577,6 +585,8 @@ internal sealed class PoseSession : IDisposable
             // In GPose while on: scenery the game switched on again or streamed in is hidden again every half second.
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             Models.Tick();
+            if (GPose.IsGPosing && GodRays.Settings.Enabled)
+                GodRayGame.Tick(GodRays.Settings, Lights);
         }
         catch (Exception error)
         {
@@ -605,6 +615,7 @@ internal sealed class PoseSession : IDisposable
         CameraControl.Clear();
         RestoreCamera("GPose ended");
         RestoreWorld(WorldExit.GPoseEnded, "GPose ended");
+        GodRays.Clear();
         // The game has taken the GPose actors down with GPose: the looks' baselines and redraws are forgotten with no game call.
         RestoreLooks(LookExit.GPoseEnded, "GPose ended");
         // The plugin changes on GPose actors go back by the player's name (the actors are gone), before our spawns' delete undoes theirs.
@@ -816,6 +827,7 @@ internal sealed class PoseSession : IDisposable
             // Glamourer and Customize+ keep their states past the actors: the plugin changes still go back, by the player's name.
             ExitLinks(exit == WorldExit.Logout ? LookExit.Logout : LookExit.ZoneChanged, reason);
             RestoreWorld(exit, reason);
+            GodRays?.Clear();
             // Whether a zone change or logout takes the world's children with it isn't measured: the guard destroys each piece the world
             // still holds unchanged and forgets the rest; the lights were forgotten above.
             ClearStudio(reason);
@@ -1033,6 +1045,8 @@ internal sealed class PoseSession : IDisposable
         clientState.Logout -= OnLogout;
         if (WorldBaseline != null && !framework.IsFrameworkUnloading)
             RestoreWorld(WorldExit.Unload, "the plugin unloads");
+        GodRays?.Clear();
+        GodRayGame?.Dispose();
         WorldHooks?.Dispose();
         // The lights the same way: the camera lights' changed fields back, the imported world lights shown again, then ours destroyed (a hot
         // reload leaves none behind).

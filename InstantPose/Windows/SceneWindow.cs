@@ -347,7 +347,7 @@ internal sealed class SceneWindow : ToolWindow
                     posing.Camera.Draw(session, posing.FreeKeys, editor.HotkeyTable, roster, posing.Cutscene, dialogs, editor, posing.Places);
                     break;
                 case ScenePick.World:
-                    posing.World.Draw(session);
+                    posing.World.Draw(session, posing.Places);
                     break;
                 case ScenePick.LightFolder:
                     lightFolders.Draw(session, roster);

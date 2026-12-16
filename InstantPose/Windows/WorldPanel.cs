@@ -54,7 +54,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     private string? presetRenaming;
     private string presetRenameText = string.Empty;
 
-    public void Draw(PoseSession session)
+    public void Draw(PoseSession session, PlaceGizmos? places = null)
     {
         if (!session.GPose.IsGPosing)
         {
@@ -64,11 +64,12 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         var locks = session.WorldLocks;
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all",
                 "Reset the time, weather, water, house, festivals and environment to the game's, show the zone again and remove the studio set.",
-                enabled: session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || session.StudioSets.Layout != null))
+                enabled: session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || session.StudioSets.Layout != null || session.GodRays.Settings.Enabled))
         {
             locks.ReleaseAll(ReleasedHere);
             session.WorldVoid.Restore(ReleasedHere);
             session.StudioSets.Clear(ReleasedHere);
+            session.GodRays.Reset();
             problem = null;
         }
         DrawCopyPaste(session, locks);
@@ -83,6 +84,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawVoid(session.WorldVoid);
         DrawStage(session);
         DrawStudio(session.StudioSets);
+        DrawGodRays(session, places);
         DrawFestivals(session.Festivals);
         DrawSections(session);
     }
@@ -430,6 +432,359 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         if (Ui.Checkbox("Matching lights##world-studio-lights", ref lit))
             problem = studio.SetMatchingLights(lit);
         Ui.Tooltip("Add a spot light at each lit softbox and lamp in the set. They belong to the set and aren't saved with the scene.");
+    }
+
+    private static readonly string[] GodRaySourceNames = ["Directional", "Screen", "World spot", "Light"];
+    private static readonly string[] GodRayDebugNames = ["Final", "Bright mask", "Rays only"];
+
+    /// <summary>Native D3D11 pre-UI volumetric god rays.</summary>
+    private void DrawGodRays(PoseSession session, PlaceGizmos? places)
+    {
+        var godRays = session.GodRays;
+        var s = godRays.Settings;
+        var status = godRays.Status;
+        Ui.SectionHeader("God rays", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable god rays##world-godrays-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Screen-space volumetric light shafts rendered natively in Direct3D 11 before the game's HUD.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = godRays.Set(next);
+            return;
+        }
+
+        if (status.Problem is { } err)
+            Ui.Banner("world-godrays-problem", Severity.Warning, err);
+
+        // Mood presets in a compact wrapping row.
+        var firstPreset = true;
+        foreach (var presetName in GodRayPresets.Names)
+        {
+            var shortName = presetName.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Sun, shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##world-godrays-preset-{shortName}"))
+                problem = godRays.ApplyPreset(presetName);
+            Ui.Tooltip($"Apply the {presetName} mood preset without changing the source position.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.UndoAlt, "Reset"));
+        if (ImGui.SmallButton("Reset##world-godrays-reset"))
+            godRays.Reset();
+
+        // Source mode
+        Ui.Label("Source");
+        ImGui.SetNextItemWidth(-1);
+        var modeIdx = (int)s.SourceMode;
+        if (ImGui.BeginCombo("##world-godrays-mode", GodRaySourceNames[Math.Clamp(modeIdx, 0, GodRaySourceNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < GodRaySourceNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{GodRaySourceNames[i]}##world-godrays-mode-{i}", i == modeIdx))
+                {
+                    next = next with { SourceMode = (GodRaySourceMode)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        switch (next.SourceMode)
+        {
+            case GodRaySourceMode.Directional:
+                var angle = next.AngleDegrees;
+                Ui.Label("Angle", "0° is straight above; 90° is right; 315° is top-left.");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-godrays-angle", ref angle, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { AngleDegrees = angle };
+                    changed = true;
+                }
+                break;
+
+            case GodRaySourceMode.Screen:
+                var screenPos = next.ScreenPos;
+                Ui.Label("Screen X / Y", "Normalised screen coordinates (0.5, 0.15 is top-centre).");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat2("##world-godrays-screen", ref screenPos, -0.5f, 1.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { ScreenPos = screenPos };
+                    changed = true;
+                }
+                break;
+
+            case GodRaySourceMode.WorldSpot:
+                var worldPos = next.WorldPos;
+                if (!next.HasWorldPos && session.CameraControl.ViewPose is { } camStart)
+                {
+                    worldPos = camStart.Position + Vector3.Transform(Vector3.UnitZ * 3f, Camera.PoseGizmo.Rotation(
+                        Matrix4x4.CreateFromYawPitchRoll(camStart.Yaw, -camStart.Pitch, 0f)));
+                    next = next with { WorldPos = worldPos, HasWorldPos = true };
+                    changed = true;
+                }
+                Ui.Label("Spot position");
+                if (places != null)
+                {
+                    ImGui.SameLine();
+                    places.Toggle("world-godrays", () => new PlaceTarget
+                    {
+                        Id = "world-godrays",
+                        Turns = false,
+                        Read = () => godRays.Settings.HasWorldPos ? (godRays.Settings.WorldPos, Quaternion.Identity) : null,
+                        Write = (pos, _) => godRays.Set(godRays.Settings with { WorldPos = pos, HasWorldPos = true }),
+                        Live = () => session.GPose.IsGPosing && godRays.Settings.Enabled && godRays.Settings.SourceMode == GodRaySourceMode.WorldSpot,
+                    }, turns: false);
+                }
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.DragFloat3("##world-godrays-worldpos", ref worldPos, 0.02f, -5000f, 5000f, "%.2f"))
+                {
+                    next = next with { WorldPos = worldPos, HasWorldPos = true };
+                    changed = true;
+                }
+                if (Ui.IconTextButton(FontAwesomeIcon.Video, "At camera##world-godrays-atcam", "Place the god ray spot in front of the camera.",
+                        enabled: session.CameraControl.ViewPose is not null) && session.CameraControl.ViewPose is { } pose)
+                {
+                    next = next with { WorldPos = pose.Position, HasWorldPos = true };
+                    changed = true;
+                }
+                break;
+
+            case GodRaySourceMode.Light:
+                var lights = session.Lights.Views;
+                var pickedLight = lights.FirstOrDefault(l => l.Id == next.LinkedLightId);
+                Ui.Label("Linked light");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.BeginCombo("##world-godrays-light", pickedLight?.Label ?? (lights.Count == 0 ? "No lights" : "Pick a light")))
+                {
+                    closeOnEscape();
+                    foreach (var light in lights)
+                    {
+                        if (ImGui.Selectable($"{light.Label}##world-godrays-light-{light.Id}", light.Id == next.LinkedLightId))
+                        {
+                            next = next with { LinkedLightId = light.Id };
+                            changed = true;
+                        }
+                    }
+                    ImGui.EndCombo();
+                }
+                break;
+        }
+
+        // Core controls
+        var intensity = next.Intensity;
+        Ui.Label("Intensity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##world-godrays-intensity", ref intensity, 0f, 5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Intensity = intensity };
+            changed = true;
+        }
+
+        var tint = next.Tint;
+        Ui.Label("Colour");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.ColorEdit3("##world-godrays-tint", ref tint))
+        {
+            next = next with { Tint = tint };
+            changed = true;
+        }
+
+        var density = next.Density;
+        Ui.Label("Length");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##world-godrays-density", ref density, 0.10f, 1.50f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Density = density };
+            changed = true;
+        }
+
+        var decay = next.Decay;
+        Ui.Label("Decay");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##world-godrays-decay", ref decay, 0.85f, 0.999f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Decay = decay };
+            changed = true;
+        }
+
+        var threshold = next.Threshold;
+        Ui.Label("Threshold");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##world-godrays-threshold", ref threshold, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Threshold = threshold };
+            changed = true;
+        }
+
+        var softness = next.Softness;
+        Ui.Label("Softness");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##world-godrays-softness", ref softness, 0.01f, 0.50f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Softness = softness };
+            changed = true;
+        }
+
+        var useDepth = next.UseDepth;
+        if (Ui.Checkbox("Use depth##world-godrays-depth", ref useDepth))
+        {
+            next = next with { UseDepth = useDepth };
+            changed = true;
+        }
+        Ui.Tooltip("Restrict directional/screen emitters to distant sky depth and apply foreground occlusion.");
+
+        var fgOcc = next.ForegroundOcclusion;
+        Ui.Label("Foreground occlusion");
+        ImGui.SetNextItemWidth(-1);
+        using (Ui.Disabled(!next.UseDepth && next.SourceMode is not (GodRaySourceMode.WorldSpot or GodRaySourceMode.Light)))
+        {
+            if (ImGui.SliderFloat("##world-godrays-fg", ref fgOcc, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { ForegroundOcclusion = fgOcc };
+                changed = true;
+            }
+        }
+
+        if (ImGui.TreeNode("Advanced###world-godrays-advanced"))
+        {
+            var samples = next.Samples;
+            Ui.Label("Samples");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderInt("##world-godrays-samples", ref samples, 16, 128))
+            {
+                next = next with { Samples = samples };
+                changed = true;
+            }
+
+            var jitter = next.UseJitter;
+            if (Ui.Checkbox("Dither jitter##world-godrays-jitter", ref jitter))
+            {
+                next = next with { UseJitter = jitter };
+                changed = true;
+            }
+
+            var radius = next.SourceRadius;
+            Ui.Label("Source radius");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-radius", ref radius, 0.05f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { SourceRadius = radius };
+                changed = true;
+            }
+
+            var falloff = next.Falloff;
+            Ui.Label("Falloff");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-falloff", ref falloff, 0f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Falloff = falloff };
+                changed = true;
+            }
+
+            var weight = next.Weight;
+            Ui.Label("Weight");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-weight", ref weight, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Weight = weight };
+                changed = true;
+            }
+
+            var coreGrad = next.CoreGradient;
+            Ui.Label("Core gradient");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-core", ref coreGrad, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { CoreGradient = coreGrad };
+                changed = true;
+            }
+
+            var screenBlend = next.ScreenBlend;
+            if (Ui.Checkbox("Filmic screen blend##world-godrays-screenblend", ref screenBlend))
+            {
+                next = next with { ScreenBlend = screenBlend };
+                changed = true;
+            }
+
+            var skyDepth = next.SkyDepth;
+            Ui.Label("Sky depth");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-skydepth", ref skyDepth, 0.50f, 1f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { SkyDepth = skyDepth };
+                changed = true;
+            }
+
+            var depthSoft = next.DepthSoftness;
+            Ui.Label("Depth softness");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-depthsoft", ref depthSoft, 0.001f, 0.10f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { DepthSoftness = depthSoft };
+                changed = true;
+            }
+
+            var occRange = next.OcclusionRange;
+            Ui.Label("Occlusion range");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-occrange", ref occRange, 0.01f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { OcclusionRange = occRange };
+                changed = true;
+            }
+
+            var sharp = next.BilateralSharpness;
+            Ui.Label("Edge sharpness");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-godrays-sharp", ref sharp, 0f, 100f, "%.0f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { BilateralSharpness = sharp };
+                changed = true;
+            }
+
+            var autoFade = next.AutoFadeOffScreen;
+            if (Ui.Checkbox("Auto-fade off-screen##world-godrays-autofade", ref autoFade))
+            {
+                next = next with { AutoFadeOffScreen = autoFade };
+                changed = true;
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##world-godrays-debug", GodRayDebugNames[Math.Clamp(dbgIdx, 0, GodRayDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < GodRayDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{GodRayDebugNames[i]}##world-godrays-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (GodRayDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            var passKind = status.PreUiActive ? "Pre-UI" : (status.FramesRendered > 0 ? "Present fallback" : "waiting");
+            var depthText = status.HasDepth ? (status.DepthFellBack ? "solid depth" : "hair depth") : "no depth";
+            Ui.HintWrapped($"Render: {passKind}, {status.Width}x{status.Height}, {depthText} ({status.PreUiFrames} pre-UI / {status.FallbackFrames} fallback).");
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = godRays.Set(next);
     }
 
     /// <summary>A variant group's combo: "As in the set" (each piece's own variant) or one of its options for every piece it holds.</summary>

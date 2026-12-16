@@ -58,6 +58,10 @@
     <Compile Include="..\InstantPose\Game\EnvFields.cs" Link="Plugin\EnvFields.cs" />
     <Compile Include="..\InstantPose\Game\WorldSectionEdits.cs" Link="Plugin\WorldSectionEdits.cs" />
     <Compile Include="..\InstantPose\Game\DarkenSurroundings.cs" Link="Plugin\DarkenSurroundings.cs" />
+    <Compile Include="..\InstantPose\Game\GodRays.cs" Link="Plugin\GodRays.cs" />
+    <Compile Include="..\InstantPose\Graphics\D3D11Interop.cs" Link="Plugin\Graphics\D3D11Interop.cs" />
+    <Compile Include="..\InstantPose\Graphics\GodRayShaderSource.cs" Link="Plugin\Graphics\GodRayShaderSource.cs" />
+    <Compile Include="..\InstantPose\Graphics\GodRayRenderer.cs" Link="Plugin\Graphics\GodRayRenderer.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\WorldVoid.cs" Link="Plugin\WorldVoid.cs" />
     <Compile Include="..\InstantPose\Game\StudioSets.cs" Link="Plugin\StudioSets.cs" />

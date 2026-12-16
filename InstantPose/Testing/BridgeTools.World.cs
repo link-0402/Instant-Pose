@@ -343,10 +343,29 @@ internal sealed partial class BridgeTools
                     ? throw new ArgumentException(why)
                     : EnvironmentPresetsNode($"Deleted the preset {name} (not from the file)."));
             }
+            case "godrays_get":
+                return OnFramework(() => GodRaysNode("God rays."));
+            case "godrays_set":
+            {
+                var next = ReadGodRaySettings(arguments, session.GodRays.Settings);
+                return OnFramework(() =>
+                {
+                    Refuse(session.GodRays.Set(next));
+                    if (session.GodRays.Settings.Enabled)
+                        session.GodRayGame.Tick(session.GodRays.Settings, session.Lights);
+                    return GodRaysNode("Updated god rays.");
+                });
+            }
+            case "godrays_off":
+                return OnFramework(() =>
+                {
+                    session.GodRays.Reset();
+                    return GodRaysNode("God rays off.");
+                });
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record, env_apply, "
                     + "preset_list, preset_save, preset_apply, preset_rename, preset_delete, void_get, void_on, void_off, stage_get, stage_on, stage_off, "
-                    + "stage_floor, stage_move, stage_sky, stage_timeline, stage_set, stage_layout or stage_layers.");
+                    + "stage_floor, stage_move, stage_sky, stage_timeline, stage_set, stage_layout, stage_layers, godrays_get, godrays_set or godrays_off.");
         }
     }
 
@@ -1408,4 +1427,123 @@ internal sealed partial class BridgeTools
     private static JsonArray Floats(Vector3 value) => new(Finite(value.X), Finite(value.Y), Finite(value.Z));
 
     private static JsonArray Floats(Vector4 value) => new(Finite(value.X), Finite(value.Y), Finite(value.Z), Finite(value.W));
+
+    private JsonObject GodRaysNode(string message)
+    {
+        var s = session.GodRays.Settings;
+        var st = session.GodRays.Status;
+        var game = session.GodRayGame;
+        return new JsonObject
+        {
+            ["message"] = message,
+            ["gposing"] = session.GPose.IsGPosing,
+            ["settings"] = new JsonObject
+            {
+                ["enabled"] = s.Enabled,
+                ["sourceMode"] = s.SourceMode.ToString(),
+                ["angleDegrees"] = Finite(s.AngleDegrees),
+                ["screenPos"] = new JsonArray(Finite(s.ScreenPos.X), Finite(s.ScreenPos.Y)),
+                ["worldPos"] = s.HasWorldPos ? Floats(s.WorldPos) : null,
+                ["linkedLightId"] = s.LinkedLightId,
+                ["intensity"] = Finite(s.Intensity),
+                ["tint"] = Floats(s.Tint),
+                ["density"] = Finite(s.Density),
+                ["decay"] = Finite(s.Decay),
+                ["threshold"] = Finite(s.Threshold),
+                ["softness"] = Finite(s.Softness),
+                ["samples"] = s.Samples,
+                ["useDepth"] = s.UseDepth,
+                ["foregroundOcclusion"] = Finite(s.ForegroundOcclusion),
+                ["debugView"] = s.DebugView.ToString(),
+            },
+            ["status"] = new JsonObject
+            {
+                ["hooked"] = st.Hooked,
+                ["preUiActive"] = st.PreUiActive,
+                ["framesRendered"] = st.FramesRendered,
+                ["preUiFrames"] = st.PreUiFrames,
+                ["fallbackFrames"] = st.FallbackFrames,
+                ["width"] = st.Width,
+                ["height"] = st.Height,
+                ["hasDepth"] = st.HasDepth,
+                ["depthFellBack"] = st.DepthFellBack,
+                ["problem"] = st.Problem,
+                ["hooks"] = new JsonArray([.. new[]
+                {
+                    game.OMSetRenderTargetsHook,
+                    game.PresentHook,
+                    game.ResizeBuffersHook,
+                }.Select(h => (JsonNode)new JsonObject
+                {
+                    ["name"] = h.Name,
+                    ["state"] = h.State.ToString(),
+                    ["reason"] = h.Reason,
+                    ["totalCalls"] = h.TotalCalls,
+                    ["errors"] = h.ErrorCount,
+                })]),
+            },
+        };
+    }
+
+    private static GodRaySettings ReadGodRaySettings(JsonObject arguments, GodRaySettings current)
+    {
+        if (String(arguments, "preset") is { } presetName)
+            current = GodRayPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown god ray preset '{presetName}'.");
+
+        var mode = current.SourceMode;
+        if (String(arguments, "sourceMode") is { } modeText && !Enum.TryParse(modeText, ignoreCase: true, out mode))
+            throw new ArgumentException($"Unknown sourceMode '{modeText}'.");
+
+        var debug = current.DebugView;
+        if (String(arguments, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out debug))
+            throw new ArgumentException($"Unknown debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => arguments[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => arguments[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        var screenPos = current.ScreenPos;
+        if (arguments["screenPos"] is JsonArray sp && sp.Count >= 2 &&
+            sp[0] is JsonValue sp0 && sp0.TryGetValue<double>(out var sx) &&
+            sp[1] is JsonValue sp1 && sp1.TryGetValue<double>(out var sy))
+            screenPos = new Vector2((float)sx, (float)sy);
+
+        var worldPos = current.WorldPos;
+        var hasWorld = current.HasWorldPos;
+        if (arguments["worldPos"] is JsonArray wp && wp.Count >= 3 &&
+            wp[0] is JsonValue w0 && w0.TryGetValue<double>(out var wx) &&
+            wp[1] is JsonValue w1 && w1.TryGetValue<double>(out var wy) &&
+            wp[2] is JsonValue w2 && w2.TryGetValue<double>(out var wz))
+        {
+            worldPos = new Vector3((float)wx, (float)wy, (float)wz);
+            hasWorld = true;
+        }
+
+        var tint = current.Tint;
+        if (arguments["tint"] is JsonArray tp && tp.Count >= 3 &&
+            tp[0] is JsonValue t0 && t0.TryGetValue<double>(out var tr) &&
+            tp[1] is JsonValue t1 && t1.TryGetValue<double>(out var tg) &&
+            tp[2] is JsonValue t2 && t2.TryGetValue<double>(out var tb))
+            tint = new Vector3((float)tr, (float)tg, (float)tb);
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            SourceMode = mode,
+            AngleDegrees = FloatArg("angleDegrees", current.AngleDegrees),
+            ScreenPos = screenPos,
+            WorldPos = worldPos,
+            HasWorldPos = hasWorld,
+            LinkedLightId = Int(arguments, "linkedLightId") ?? current.LinkedLightId,
+            Intensity = FloatArg("intensity", current.Intensity),
+            Tint = tint,
+            Density = FloatArg("density", current.Density),
+            Decay = FloatArg("decay", current.Decay),
+            Threshold = FloatArg("threshold", current.Threshold),
+            Softness = FloatArg("softness", current.Softness),
+            Samples = Int(arguments, "samples") ?? current.Samples,
+            UseDepth = BoolArg("useDepth", current.UseDepth),
+            ForegroundOcclusion = FloatArg("foregroundOcclusion", current.ForegroundOcclusion),
+            DebugView = debug,
+        };
+    }
 }
