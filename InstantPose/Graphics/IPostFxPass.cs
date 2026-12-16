@@ -72,6 +72,12 @@ internal readonly struct PostFxCaptureInputs
     public uint GBufferWidth { get; init; }
     public uint GBufferHeight { get; init; }
     public Vector2 GBufferScale { get; init; }
+    public nint HairGBufferNormalSrv { get; init; }
+    public nint HairGBufferMaterialSrv { get; init; }
+    public nint HairGBufferAlbedoSrv { get; init; }
+    public uint HairGBufferWidth { get; init; }
+    public uint HairGBufferHeight { get; init; }
+    public Vector2 HairGBufferScale { get; init; }
 }
 
 /// <summary>
@@ -94,12 +100,17 @@ internal readonly unsafe struct PostFxExecContext
     public nint RasterNone { get; init; }
     public nint SceneCopySrv { get; init; }
     public nint DepthSrv { get; init; }
+    public nint SolidDepthSrv { get; init; }
     public nint HdrSrv { get; init; }
     public Vector2 HdrScale { get; init; }
     public nint GBufNormalSrv { get; init; }
     public nint GBufMaterialSrv { get; init; }
     public nint GBufAlbedoSrv { get; init; }
     public Vector2 GBufferScale { get; init; }
+    public nint HairGBufNormalSrv { get; init; }
+    public nint HairGBufMaterialSrv { get; init; }
+    public nint HairGBufAlbedoSrv { get; init; }
+    public Vector2 HairGBufferScale { get; init; }
     public nint InputSrv { get; init; }
     public nint OutputRtv { get; init; }
     public PostFxFrameData Frame { get; init; }

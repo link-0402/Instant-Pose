@@ -151,10 +151,10 @@ internal static class ParticlePresets
         "Warm Embers" => current with
         {
             Style = ParticleStyle.Embers,
-            Count = 220,
-            Size = 0.032f,
-            Opacity = 0.88f,
-            Speed = 1.20f,
+            Count = 1024,
+            Size = 0.010f,
+            Opacity = 0.25f,
+            Speed = 0.36f,
             Swirl = 0.75f,
             Color = new Vector3(1.0f, 0.48f, 0.14f),
             SecondaryColor = new Vector3(1.0f, 0.82f, 0.30f),
@@ -164,10 +164,10 @@ internal static class ParticlePresets
         "Rain Streaks" => current with
         {
             Style = ParticleStyle.Rain,
-            Count = 420,
-            Size = 0.026f,
-            Opacity = 0.60f,
-            Speed = 3.20f,
+            Count = 1024,
+            Size = 0.008f,
+            Opacity = 0.07f,
+            Speed = 1.00f,
             Swirl = 0.10f,
             Color = new Vector3(0.75f, 0.86f, 0.98f),
             SecondaryColor = new Vector3(0.85f, 0.92f, 1.0f),

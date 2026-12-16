@@ -66,8 +66,10 @@ internal static class GBufferNormalProbe
 /// Pure per-frame matcher for FFXIV's primary opaque solid G-Buffer MRT pass (<c>DepthMode.Solid</c>, <c>views &gt;= 4</c>,
 /// <c>RT0</c>=Normal, <c>RT1</c>=Material/ORM, <c>RT2</c>=Albedo) inside <c>OMSetRenderTargets</c>.
 /// </summary>
-internal sealed class GBufferCaptureTracker
+internal sealed class GBufferCaptureTracker(bool captureLast = false)
 {
+    private readonly bool captureLast = captureLast;
+
     public bool CapturedThisFrame { get; private set; }
     public bool Tracking { get; private set; }
     public nint TrackedRtv0 { get; private set; }
@@ -121,7 +123,8 @@ internal sealed class GBufferCaptureTracker
                 TrackedRtv0 = 0;
                 TrackedRtv1 = 0;
                 TrackedRtv2 = 0;
-                CapturedThisFrame = true;
+                if (!captureLast)
+                    CapturedThisFrame = true;
                 return GBufferBindAction.CopyTracked;
             }
             return GBufferBindAction.None;

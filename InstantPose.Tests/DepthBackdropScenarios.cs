@@ -53,6 +53,9 @@ internal static class DepthBackdropScenarios
 
         var chroma = BackdropPresets.Apply(BackdropSettings.Default with { CutoffMeters = 7.5f }, "Chroma Green");
         Assertions.Check(chroma is { Mode: BackdropMode.ChromaGreen, CutoffMeters: 7.5f }, "Preset preserves user CutoffMeters");
+        Assertions.Check(!BackdropPresets.Names.Contains("Chroma Magenta") &&
+            BackdropPresets.Apply(BackdropSettings.Default, "Chroma Magenta") == null,
+            "Duplicate Chroma Magenta preset removed");
     }
 
     static void SnapBehindActorAndImageUvScaleAreAccurate()

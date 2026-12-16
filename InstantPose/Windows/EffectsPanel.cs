@@ -633,7 +633,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             next = next with { Enabled = enabled };
             changed = true;
         }
-        Ui.Tooltip("Depth-reconstructed GTAO contact shadows under boots, skirts & props plus an editorial silhouette rim light.");
+        Ui.Tooltip("Depth-reconstructed GTAO contact shadows under boots, skirts & props plus an editorial silhouette rim light. Uses smooth G-Buffer normals automatically when available.");
 
         if (!s.Enabled)
         {
@@ -821,7 +821,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             if (!firstPreset)
                 UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
             firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-bd-preset-{shortName}"))
+            if (ImGui.SmallButton($"{shortName}##fx-bd-preset-{name}"))
                 problem = fx.ApplyBackdropPreset(name);
             Ui.Tooltip($"Apply the {name} backdrop preset without changing depth cutoff.");
         }

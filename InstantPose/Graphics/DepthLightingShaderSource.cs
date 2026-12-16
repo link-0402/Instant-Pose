@@ -17,17 +17,19 @@ cbuffer DepthLightingConstants : register(b0)
     float4 Ao0;     // AoStrength, AoRadiusMeters, AoBias, AoPower
     float4 Rim0;    // AoThickness, RimIntensity, RimPower, RimMaxDistance
     float4 RimCol0; // RimColorLin.rgb, ReservedF
-    float4 RimDir0; // RimDirView.rgb, ReservedF2
+    float4 RimDir0; // RimDirView.rgb, HairGBufScaleX
     uint4  Flags0;  // Directions, Steps, Flags, DebugView
     float4 BasisR;  // CamRight.xyz, GBufScaleX
     float4 BasisU;  // CamUp.xyz, GBufScaleY
-    float4 BasisF;  // CamForward.xyz, ReservedF3
+    float4 BasisF;  // CamForward.xyz, HairGBufScaleY
 };
 
 Texture2D<float4> InputTex      : register(t0);
 Texture2D<float>  DepthTex      : register(t1);
 Texture2D<float>  AoTex         : register(t2);
 Texture2D<float4> GBufNormalTex : register(t3);
+Texture2D<float4> HairNormalTex : register(t4);
+Texture2D<float>  SolidDepthTex : register(t5);
 
 SamplerState LinearClamp : register(s0);
 SamplerState PointClamp  : register(s1);
@@ -37,6 +39,8 @@ static const uint FLAG_HAS_DEPTH        = 1u << 1;
 static const uint FLAG_IS_ORTHO         = 1u << 2;
 static const uint FLAG_RIM_ENABLED      = 1u << 3;
 static const uint FLAG_USE_GBUF_NORMALS = 1u << 4;
+static const uint FLAG_USE_HAIR_GBUF    = 1u << 5;
+static const uint FLAG_HAS_SOLID_DEPTH  = 1u << 6;
 
 struct VSOut
 {
@@ -60,18 +64,18 @@ float2 DepthStepUv()
     return max(Screen0.zw, 1.0 / activeDims);
 }
 
-float SampleLinearViewZ(float2 uv)
+float SampleLinearDepth(Texture2D<float> tex, float2 uv)
 {
     if ((Flags0.z & FLAG_HAS_DEPTH) == 0u)
         return Plane0.y;
 
     uint dw = 1u, dh = 1u;
-    DepthTex.GetDimensions(dw, dh);
+    tex.GetDimensions(dw, dh);
     float2 dSize = max(float2(dw, dh), float2(1.0, 1.0));
     float2 halfTexel = 0.5 / dSize;
     float2 maxUv = max(Proj0.xy - halfTexel, halfTexel);
     float2 sampleUv = clamp(uv * Proj0.xy, halfTexel, maxUv);
-    float raw = DepthTex.SampleLevel(PointClamp, sampleUv, 0).x;
+    float raw = tex.SampleLevel(PointClamp, sampleUv, 0).x;
 
     if ((Flags0.z & FLAG_REVERSED_Z) != 0u)
     {
@@ -83,6 +87,11 @@ float SampleLinearViewZ(float2 uv)
     float z = saturate(raw);
     float denom = max(Plane0.y - z * (Plane0.y - Plane0.x), 1e-5);
     return clamp((Plane0.x * Plane0.y) / denom, Plane0.x, Plane0.y);
+}
+
+float SampleLinearViewZ(float2 uv)
+{
+    return SampleLinearDepth(DepthTex, uv);
 }
 
 float3 ViewPosAt(float2 uv, float linearZ)
@@ -114,8 +123,19 @@ float3 ReconstructViewNormal(float2 uv, float zC)
     return len2 > 1e-12 ? c * rsqrt(len2) : float3(0.0, 0.0, 1.0);
 }
 
+float3 WorldToViewNormal(float3 nW)
+{
+    float3 nV = float3(dot(nW, BasisR.xyz), dot(nW, BasisU.xyz), -dot(nW, BasisF.xyz));
+    float vLen2 = dot(nV, nV);
+    return vLen2 > 1e-6 ? nV * rsqrt(vLen2) : float3(0.0, 0.0, 1.0);
+}
+
 float3 SampleViewNormal(float2 uv, float zC)
 {
+    bool hasSolid = false;
+    float3 nSolidView = float3(0.0, 0.0, 1.0);
+    float zSolid = (Flags0.z & FLAG_HAS_SOLID_DEPTH) != 0u ? SampleLinearDepth(SolidDepthTex, uv) : zC;
+
     if ((Flags0.z & FLAG_USE_GBUF_NORMALS) != 0u)
     {
         uint gw = 1u, gh = 1u;
@@ -123,19 +143,110 @@ float3 SampleViewNormal(float2 uv, float zC)
         float2 gSize = max(float2(gw, gh), float2(1.0, 1.0));
         float2 gScale = max(float2(BasisR.w, BasisU.w), float2(0.05, 0.05));
         float2 halfTexel = 0.5 / gSize;
-        float2 gUv = clamp(uv * gScale, halfTexel, max(gScale - halfTexel, halfTexel));
-        float3 enc = GBufNormalTex.SampleLevel(PointClamp, gUv, 0).rgb;
-        float3 nW = enc * 2.0 - 1.0;
+        float2 maxGUv = max(gScale - halfTexel, halfTexel);
+
+        float3 nW = 0.0;
+        if (gScale.x < 0.99 || gScale.y < 0.99)
+        {
+            float2 texCoord = uv * gScale * gSize - 0.5;
+            float2 f = frac(texCoord);
+            float2 baseCoord = floor(texCoord);
+            float2 invG = 1.0 / gSize;
+            float sharp = max(Plane0.w / max(zSolid, 0.5), 1.0);
+            float3 nAccum = 0.0;
+            float wAccum = 0.0;
+            [unroll]
+            for (int oy = 0; oy <= 1; oy++)
+            {
+                [unroll]
+                for (int ox = 0; ox <= 1; ox++)
+                {
+                    float2 tapUv = clamp((baseCoord + float2(ox, oy) + 0.5) * invG, halfTexel, maxGUv);
+                    float3 nwTap = GBufNormalTex.SampleLevel(PointClamp, tapUv, 0).rgb * 2.0 - 1.0;
+                    float tapLen2 = dot(nwTap, nwTap);
+                    if (tapLen2 > 0.05)
+                    {
+                        float2 sceneUvTap = tapUv / gScale;
+                        float zTap = (Flags0.z & FLAG_HAS_SOLID_DEPTH) != 0u
+                            ? SampleLinearDepth(SolidDepthTex, sceneUvTap)
+                            : SampleLinearViewZ(sceneUvTap);
+                        float bw = (ox == 0 ? (1.0 - f.x) : f.x) * (oy == 0 ? (1.0 - f.y) : f.y);
+                        float w = bw * exp(-abs(zTap - zSolid) * sharp);
+                        nAccum += (nwTap * rsqrt(tapLen2)) * w;
+                        wAccum += w;
+                    }
+                }
+            }
+            if (wAccum > 1e-4)
+                nW = nAccum / wAccum;
+        }
+
+        if (dot(nW, nW) <= 0.05)
+        {
+            float2 gUv = clamp(uv * gScale, halfTexel, maxGUv);
+            nW = GBufNormalTex.SampleLevel(PointClamp, gUv, 0).rgb * 2.0 - 1.0;
+        }
+
         float len2 = dot(nW, nW);
         if (len2 > 0.05)
         {
-            nW *= rsqrt(len2);
-            float3 nV = float3(dot(nW, BasisR.xyz), dot(nW, BasisU.xyz), -dot(nW, BasisF.xyz));
-            float vLen2 = dot(nV, nV);
-            if (vLen2 > 1e-6)
-                return nV * rsqrt(vLen2);
+            nSolidView = WorldToViewNormal(nW * rsqrt(len2));
+            hasSolid = true;
         }
     }
+
+    if ((Flags0.z & FLAG_USE_HAIR_GBUF) != 0u)
+    {
+        uint hw = 1u, hh = 1u;
+        HairNormalTex.GetDimensions(hw, hh);
+        float2 hSize = max(float2(hw, hh), float2(1.0, 1.0));
+        float2 hHalf = 0.5 / hSize;
+        float2 hScale = max(float2(RimDir0.w, BasisF.w), float2(0.05, 0.05));
+        float2 maxHUv = max(hScale - hHalf, hHalf);
+        float2 stepUv = 1.0 / (hSize * hScale);
+
+        float covSum = 0.0;
+        float3 hNormSum = 0.0;
+        [unroll]
+        for (int oy = -1; oy <= 1; oy++)
+        {
+            [unroll]
+            for (int ox = -1; ox <= 1; ox++)
+            {
+                float kw = (ox == 0 && oy == 0) ? 4.0 : ((ox == 0 || oy == 0) ? 2.0 : 1.0);
+                float2 tUv = saturate(uv + float2(ox, oy) * stepUv);
+                float tZHair = SampleLinearViewZ(tUv);
+                if (tZHair >= Plane0.y * 0.95)
+                    continue;
+                float tZSolid = (Flags0.z & FLAG_HAS_SOLID_DEPTH) != 0u ? SampleLinearDepth(SolidDepthTex, tUv) : tZHair;
+                if (tZHair >= tZSolid - 0.002 && tZSolid < Plane0.y * 0.95)
+                    continue;
+
+                float2 hUv = clamp(tUv * hScale, hHalf, maxHUv);
+                float4 encH = HairNormalTex.SampleLevel(PointClamp, hUv, 0);
+                float3 hW = encH.rgb * 2.0 - 1.0;
+                float hLen2 = dot(hW, hW);
+                float tCov = saturate((encH.a - 0.008) / 0.992);
+                if (hLen2 > 0.02 && tCov > 0.02)
+                {
+                    float w = kw * tCov;
+                    covSum += w;
+                    hNormSum += (hW * rsqrt(hLen2)) * w;
+                }
+            }
+        }
+
+        float cov = saturate(covSum / 16.0);
+        if (cov > 0.02 && dot(hNormSum, hNormSum) > 1e-6)
+        {
+            float3 nHairView = WorldToViewNormal(normalize(hNormSum));
+            return hasSolid ? normalize(lerp(nSolidView, nHairView, cov)) : nHairView;
+        }
+    }
+
+    if (hasSolid)
+        return nSolidView;
+
     return ReconstructViewNormal(uv, zC);
 }
 
@@ -246,6 +357,34 @@ float PS_BilateralV(VSOut i) : SV_Target
     return BilateralFilter(i.Uv, float2(0.0, 1.0));
 }
 
+float SampleBilateralAo(float2 uv, float zC)
+{
+    float2 texCoord = uv * Half0.xy - 0.5;
+    float2 f = frac(texCoord);
+    float2 baseCoord = floor(texCoord);
+    float sharp = max(Plane0.w / max(zC, 0.5), 1.0);
+    float sum = 0.0;
+    float wSum = 0.0;
+
+    [unroll]
+    for (int oy = 0; oy <= 1; oy++)
+    {
+        [unroll]
+        for (int ox = 0; ox <= 1; ox++)
+        {
+            float2 sUv = clamp((baseCoord + float2(ox, oy) + 0.5) * Half0.zw, 0.001, 0.999);
+            float zS = SampleLinearViewZ(sUv);
+            float aoS = AoTex.SampleLevel(PointClamp, sUv, 0).x;
+            float bw = (ox == 0 ? (1.0 - f.x) : f.x) * (oy == 0 ? (1.0 - f.y) : f.y);
+            float w = bw * exp(-abs(zS - zC) * sharp);
+            sum += aoS * w;
+            wSum += w;
+        }
+    }
+
+    return wSum > 1e-5 ? saturate(sum / wSum) : AoTex.SampleLevel(LinearClamp, uv, 0).x;
+}
+
 float4 PS_DepthLightCombine(VSOut i) : SV_Target
 {
     float4 src = InputTex.SampleLevel(PointClamp, i.Uv, 0);
@@ -256,7 +395,7 @@ float4 PS_DepthLightCombine(VSOut i) : SV_Target
     if (Flags0.w == 1u) // NormalsOnly
         return float4(nC * 0.5 + 0.5, src.a);
 
-    float aoFiltered = isSky ? 1.0 : AoTex.SampleLevel(LinearClamp, i.Uv, 0).x;
+    float aoFiltered = isSky ? 1.0 : SampleBilateralAo(i.Uv, zC);
     float aoVis = saturate(lerp(1.0, aoFiltered, Ao0.x));
 
     if (Flags0.w == 2u) // AOOnly
@@ -267,7 +406,7 @@ float4 PS_DepthLightCombine(VSOut i) : SV_Target
     {
         float3 pC = ViewPosAt(i.Uv, zC);
         float3 viewDir = normalize(-pC);
-        float fresnel = pow(saturate(1.0 - abs(dot(nC, viewDir))), Rim0.z);
+        float fresnel = pow(saturate(1.0 - saturate(dot(nC, viewDir))), Rim0.z);
         float3 rimDir = normalize(RimDir0.xyz);
         float dirMask = saturate(0.35 + 0.65 * dot(nC, rimDir));
         float distFade = 1.0 - smoothstep(Rim0.w * 0.65, Rim0.w, zC);

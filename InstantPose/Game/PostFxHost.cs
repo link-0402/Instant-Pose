@@ -68,10 +68,13 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private bool renderedThisFrame;
     private readonly HdrCaptureTracker hdrTracker = new();
     private readonly GBufferCaptureTracker gbufTracker = new();
+    private readonly GBufferCaptureTracker hairGBufTracker = new(captureLast: true);
     private HdrCaptureResources? hdrCapture;
     private GBufferCaptureResources? gbufCapture;
+    private GBufferCaptureResources? hairGBufCapture;
     private nint hdrTrackedRtv0;
     private nint gbufTrackedRtv0, gbufTrackedRtv1, gbufTrackedRtv2;
+    private nint hairGBufTrackedRtv0, hairGBufTrackedRtv1, hairGBufTrackedRtv2;
 
     // Telemetry
     private long framesRendered;
@@ -319,8 +322,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ReleaseTrackedCapturePointers();
             hdrTracker.BeginFrame();
             gbufTracker.BeginFrame();
+            hairGBufTracker.BeginFrame();
             hdrCapture?.ReleaseTargets();
             gbufCapture?.ReleaseTargets();
+            hairGBufCapture?.ReleaseTargets();
             pipeline?.ReleaseTargets();
         }
     }
@@ -470,7 +475,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var sl = controller.ShaderLights;
         var ssgi = controller.Ssgi;
         var ssr = controller.Ssr;
-        var wantGBuf = eh.CaptureGBuffer || sl.Enabled || ssgi.Enabled || ssr.Enabled;
+        var wantGBuf = eh.CaptureGBuffer || dl.Enabled || sl.Enabled || ssgi.Enabled || ssr.Enabled;
         List<FogLightInput>? sceneLights = null;
         List<ShaderLightInput>? nativeShaderLights = null;
         if ((fog.Enabled && fog.LinkLights) || (bf.Enabled && bf.EnableFlares) || (dl.Enabled && dl.RimEnabled && dl.RimLinkBrightestLight) || (sl.Enabled && sl.IncludeNativeLights))
@@ -635,6 +640,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             hdrCapture = null;
             gbufCapture?.Dispose();
             gbufCapture = null;
+            hairGBufCapture?.Dispose();
+            hairGBufCapture = null;
             pipeline?.Dispose();
             pipeline = null;
             backdropPass = null;
@@ -782,12 +789,15 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                              (hdrTracker.TrackingRtv0 != 0 || (dsvTex == 0 && numViews == 1));
             var gbufInspect = needGBuf && !gbufTracker.CapturedThisFrame && !renderedThisFrame && solidDepthTex != 0 &&
                               (gbufTracker.Tracking || (dsvTex == solidDepthTex && numViews >= 4));
-            var needRtv0 = tracing || hdrInspect || gbufInspect ||
+            var hairGBufInspect = needGBuf && !hairGBufTracker.CapturedThisFrame && !renderedThisFrame &&
+                                  depthTex != 0 && depthTex != solidDepthTex &&
+                                  (hairGBufTracker.Tracking || (dsvTex == depthTex && numViews >= 4));
+            var needRtv0 = tracing || hdrInspect || gbufInspect || hairGBufInspect ||
                            (seen3dThisFrame && !renderedThisFrame && dsvTex == 0 && cachedBackbufferTex != 0);
             if (needRtv0 && ppRenderTargetViews != null && numViews > 0 && ppRenderTargetViews[0] != 0)
             {
                 D3D11Interop.ViewGetResource(ppRenderTargetViews[0], out rtv0Tex);
-                if ((tracing || hdrInspect || gbufInspect) && TryGetTexture2DDesc(rtv0Tex, out var d0))
+                if ((tracing || hdrInspect || gbufInspect || hairGBufInspect) && TryGetTexture2DDesc(rtv0Tex, out var d0))
                 {
                     fmt0 = d0.Format;
                     w0 = d0.Width;
@@ -796,7 +806,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 }
             }
 
-            if ((tracing || gbufInspect) && ppRenderTargetViews != null)
+            if ((tracing || gbufInspect || hairGBufInspect) && ppRenderTargetViews != null)
             {
                 if (numViews > 1 && ppRenderTargetViews[1] != 0)
                 {
@@ -877,6 +887,35 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                         }
                     }
                     ReleaseGBufTrackedPointers();
+                }
+
+                if (depthTex != 0 && depthTex != solidDepthTex)
+                {
+                    var hairAct = hairGBufTracker.OnBind(
+                        numViews, rtv0Tex, rtv1Tex, rtv2Tex, dsvTex, w0, h0, depthTex, minW, minH,
+                        renderedThisFrame, out _, out _, out _);
+                    if (hairAct == GBufferBindAction.TrackCurrent && rtv0Tex != 0 && rtv1Tex != 0 && rtv2Tex != 0)
+                    {
+                        ReleaseHairGBufTrackedPointers();
+                        D3D11Interop.AddRef(rtv0Tex);
+                        D3D11Interop.AddRef(rtv1Tex);
+                        D3D11Interop.AddRef(rtv2Tex);
+                        hairGBufTrackedRtv0 = rtv0Tex;
+                        hairGBufTrackedRtv1 = rtv1Tex;
+                        hairGBufTrackedRtv2 = rtv2Tex;
+                    }
+                    else if (hairAct == GBufferBindAction.CopyTracked && hairGBufTrackedRtv0 != 0 && hairGBufTrackedRtv1 != 0 && hairGBufTrackedRtv2 != 0)
+                    {
+                        lock (renderLock)
+                        {
+                            if (!disposed && targetDevice != 0)
+                            {
+                                hairGBufCapture ??= new GBufferCaptureResources(targetDevice);
+                                hairGBufCapture.CopyFrom(context, hairGBufTrackedRtv0, hairGBufTrackedRtv1, hairGBufTrackedRtv2);
+                            }
+                        }
+                        ReleaseHairGBufTrackedPointers();
+                    }
                 }
             }
 
@@ -1065,8 +1104,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 ReleaseTrackedCapturePointers();
                 hdrTracker.BeginFrame();
                 gbufTracker.BeginFrame();
+                hairGBufTracker.BeginFrame();
                 hdrCapture?.BeginFrame();
                 gbufCapture?.BeginFrame();
+                hairGBufCapture?.BeginFrame();
             }
             catch (Exception ex)
             {
@@ -1096,8 +1137,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     ReleaseTrackedCapturePointers();
                     hdrTracker.BeginFrame();
                     gbufTracker.BeginFrame();
+                    hairGBufTracker.BeginFrame();
                     hdrCapture?.ReleaseTargets();
                     gbufCapture?.ReleaseTargets();
+                    hairGBufCapture?.ReleaseTargets();
                     cachedBackbufferTex = 0;
                     seen3dThisFrame = false;
                     inBackbufferBlit = false;
@@ -1377,10 +1420,18 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         D3D11Interop.SafeRelease(ref gbufTrackedRtv2);
     }
 
+    private void ReleaseHairGBufTrackedPointers()
+    {
+        D3D11Interop.SafeRelease(ref hairGBufTrackedRtv0);
+        D3D11Interop.SafeRelease(ref hairGBufTrackedRtv1);
+        D3D11Interop.SafeRelease(ref hairGBufTrackedRtv2);
+    }
+
     private void ReleaseTrackedCapturePointers()
     {
         D3D11Interop.SafeRelease(ref hdrTrackedRtv0);
         ReleaseGBufTrackedPointers();
+        ReleaseHairGBufTrackedPointers();
     }
 
     private NormalProbeResult? SampleCenterNormalProbe(nint ctx)
@@ -1552,6 +1603,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     {
         PostFxFrameData frame;
         nint depthTex;
+        nint solidDepthTex;
         uint sceneW, sceneH;
         lock (stateLock)
         {
@@ -1559,6 +1611,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 return;
             frame = currentFrame;
             depthTex = currentDepthTex;
+            solidDepthTex = currentSolidDepthTex;
             sceneW = currentSceneWidth;
             sceneH = currentSceneHeight;
         }
@@ -1570,11 +1623,15 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
             var hdrReady = frame.UsePreTonemapHdr && hdrCapture is { HasCaptureThisFrame: true, Srv: not 0 };
             var gbufReady = frame.CaptureGBuffer && gbufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
+            var hairGBufReady = frame.CaptureGBuffer && hairGBufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
             var hdrScale = hdrReady && sceneW > 0 && sceneH > 0 && hdrCapture!.Width > 0 && hdrCapture.Height > 0
                 ? new Vector2(Math.Clamp((float)sceneW / hdrCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / hdrCapture.Height, 0.05f, 1f))
                 : Vector2.One;
             var gbufScale = gbufReady && sceneW > 0 && sceneH > 0 && gbufCapture!.Width > 0 && gbufCapture.Height > 0
                 ? new Vector2(Math.Clamp((float)sceneW / gbufCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / gbufCapture.Height, 0.05f, 1f))
+                : Vector2.One;
+            var hairGBufScale = hairGBufReady && sceneW > 0 && sceneH > 0 && hairGBufCapture!.Width > 0 && hairGBufCapture.Height > 0
+                ? new Vector2(Math.Clamp((float)sceneW / hairGBufCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / hairGBufCapture.Height, 0.05f, 1f))
                 : Vector2.One;
             var captures = new PostFxCaptureInputs
             {
@@ -1588,12 +1645,18 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 GBufferWidth = gbufReady ? gbufCapture!.Width : 0,
                 GBufferHeight = gbufReady ? gbufCapture!.Height : 0,
                 GBufferScale = gbufScale,
+                HairGBufferNormalSrv = hairGBufReady ? hairGBufCapture!.NormalSrv : 0,
+                HairGBufferMaterialSrv = hairGBufReady ? hairGBufCapture!.MaterialSrv : 0,
+                HairGBufferAlbedoSrv = hairGBufReady ? hairGBufCapture!.AlbedoSrv : 0,
+                HairGBufferWidth = hairGBufReady ? hairGBufCapture!.Width : 0,
+                HairGBufferHeight = hairGBufReady ? hairGBufCapture!.Height : 0,
+                HairGBufferScale = hairGBufScale,
             };
 
             inOurRender = true;
             try
             {
-                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures))
+                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex))
                 {
                     Interlocked.Increment(ref framesRendered);
                     if (isPreUi)
@@ -1608,7 +1671,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     lastGBufActive = pipeline.LastRenderHadGBuffer;
                     lastGBufWidth = captures.GBufferWidth;
                     lastGBufHeight = captures.GBufferHeight;
-                    lastProblem = pipeline.Problem ?? hdrCapture?.Problem ?? gbufCapture?.Problem;
+                    lastProblem = pipeline.Problem ?? hdrCapture?.Problem ?? gbufCapture?.Problem ?? hairGBufCapture?.Problem;
                 }
                 else
                 {

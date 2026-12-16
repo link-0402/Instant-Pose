@@ -45,6 +45,20 @@ internal static class ParticleScenarios
         var sakura = ParticlePresets.Apply(dirty, "Sakura Petals");
         Assertions.Check(sakura is { Style: ParticleStyle.Petals, Additive: false },
             "Sakura Petals preset uses alpha-blended petals");
+
+        var rain = ParticlePresets.Apply(ParticleSettings.Default, "Rain Streaks");
+        Assertions.Check(rain is { Style: ParticleStyle.Rain, Count: 1024 } &&
+            MathF.Abs(rain.Size - 0.008f) < 1e-5f &&
+            MathF.Abs(rain.Opacity - 0.07f) < 1e-4f &&
+            MathF.Abs(rain.Speed - 1.00f) < 1e-4f,
+            "Rain Streaks preset matches updated defaults");
+
+        var embers = ParticlePresets.Apply(ParticleSettings.Default, "Warm Embers");
+        Assertions.Check(embers is { Style: ParticleStyle.Embers, Count: 1024 } &&
+            MathF.Abs(embers.Size - 0.010f) < 1e-5f &&
+            MathF.Abs(embers.Opacity - 0.25f) < 1e-4f &&
+            MathF.Abs(embers.Speed - 0.36f) < 1e-4f,
+            "Warm Embers preset matches updated defaults");
     }
 
     static void PostFxRecordRoundtripsParticlesAndStripsSpritePath()

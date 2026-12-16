@@ -141,6 +141,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     private nint cachedBackbufferRtv;
     private nint cachedDepthTex;
     private nint cachedDepthSrv;
+    private nint cachedSolidDepthTex;
+    private nint cachedSolidDepthSrv;
 
     public PostFxPipeline(nint d3d11Device)
     {
@@ -285,7 +287,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         return true;
     }
 
-    public bool Render(nint context, nint backbufferTex, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures = default)
+    public bool Render(nint context, nint backbufferTex, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures = default, nint solidDepthTex = 0)
     {
         if (disposed || device == 0 || context == 0 || backbufferTex == 0)
             return false;
@@ -306,10 +308,14 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             return false;
 
         var depthSrv = EnsureDepthSrv(depthTex);
+        var solidDepthSrv = solidDepthTex == depthTex
+            ? depthSrv
+            : EnsureDepthSrvCore(solidDepthTex, ref cachedSolidDepthTex, ref cachedSolidDepthSrv, recordMetrics: false);
         LastRenderHadDepth = depthSrv != 0;
 
         var hdrAvailable = frame.UsePreTonemapHdr && captures.HdrSrv != 0;
         var gbufAvailable = frame.CaptureGBuffer && captures.GBufferNormalSrv != 0;
+        var hairGBufAvailable = frame.CaptureGBuffer && captures.HairGBufferNormalSrv != 0;
         LastUsedHdrInput = hdrAvailable;
         LastRenderHadGBuffer = gbufAvailable;
 
@@ -355,6 +361,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
         var hdrScale = SanitizeScale(captures.HdrScale);
         var gbufScale = SanitizeScale(captures.GBufferScale);
+        var hairGBufScale = SanitizeScale(captures.HairGBufferScale);
 
         var backup = D3D11StateBackup.Capture(context);
         try
@@ -372,8 +379,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             blendFactor[3] = 0f;
 
             var fullVp = new D3D11Interop.D3D11Viewport { Width = bbDesc.Width, Height = bbDesc.Height, MaxDepth = 1f };
-            var nullSrvs = stackalloc nint[6];
-            for (var i = 0; i < 6; i++) nullSrvs[i] = 0;
+            var nullSrvs = stackalloc nint[9];
+            for (var i = 0; i < 9; i++) nullSrvs[i] = 0;
             var srvs = stackalloc nint[2];
             var cbPtr = pipelineCb;
 
@@ -390,7 +397,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                 D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
                 D3D11Interop.ContextPSSetShader(context, psCaptureDebug, null, 0);
                 D3D11Interop.ContextDraw(context, 3, 0);
-                D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
+                D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
                 Problem = null;
                 return true;
             }
@@ -419,7 +426,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             D3D11Interop.ContextDraw(context, 3, 0);
 
             D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
-            D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
+            D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
 
             var currentSrv = workASrv;
             var currentRtv = workARtv;
@@ -449,12 +456,17 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                     RasterNone = rasterNone,
                     SceneCopySrv = colorCopySrv,
                     DepthSrv = depthSrv,
+                    SolidDepthSrv = solidDepthSrv,
                     HdrSrv = hdrAvailable ? captures.HdrSrv : 0,
                     HdrScale = hdrScale,
                     GBufNormalSrv = gbufAvailable ? captures.GBufferNormalSrv : 0,
                     GBufMaterialSrv = gbufAvailable ? captures.GBufferMaterialSrv : 0,
                     GBufAlbedoSrv = gbufAvailable ? captures.GBufferAlbedoSrv : 0,
                     GBufferScale = gbufScale,
+                    HairGBufNormalSrv = hairGBufAvailable ? captures.HairGBufferNormalSrv : 0,
+                    HairGBufMaterialSrv = hairGBufAvailable ? captures.HairGBufferMaterialSrv : 0,
+                    HairGBufAlbedoSrv = hairGBufAvailable ? captures.HairGBufferAlbedoSrv : 0,
+                    HairGBufferScale = hairGBufScale,
                     InputSrv = currentSrv,
                     OutputRtv = nextRtv,
                     Frame = effectiveFrame,
@@ -471,7 +483,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                 }
 
                 D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
-                D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
+                D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
             }
 
             // Final Linear -> sRGB blit onto swapchain backbuffer
@@ -484,7 +496,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             D3D11Interop.ContextPSSetShader(context, psLinearToSrgb, null, 0);
             D3D11Interop.ContextDraw(context, 3, 0);
 
-            D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
+            D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
             Problem = passProblem;
             return passProblem == null;
         }
@@ -507,6 +519,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
         D3D11Interop.SafeRelease(ref cachedDepthSrv);
         cachedDepthTex = 0;
+        D3D11Interop.SafeRelease(ref cachedSolidDepthSrv);
+        cachedSolidDepthTex = 0;
 
         D3D11Interop.SafeRelease(ref colorCopySrv);
         D3D11Interop.SafeRelease(ref colorCopyTex);
@@ -697,29 +711,35 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         return true;
     }
 
-    private nint EnsureDepthSrv(nint depthTex)
+    private nint EnsureDepthSrv(nint depthTex) =>
+        EnsureDepthSrvCore(depthTex, ref cachedDepthTex, ref cachedDepthSrv, recordMetrics: true);
+
+    private nint EnsureDepthSrvCore(nint depthTex, ref nint cachedTex, ref nint cachedSrv, bool recordMetrics)
     {
         if (depthTex == 0)
         {
-            if (cachedDepthSrv != 0)
+            if (cachedSrv != 0)
             {
-                D3D11Interop.SafeRelease(ref cachedDepthSrv);
-                cachedDepthTex = 0;
+                D3D11Interop.SafeRelease(ref cachedSrv);
+                cachedTex = 0;
             }
             return 0;
         }
 
-        if (cachedDepthTex == depthTex && cachedDepthSrv != 0)
-            return cachedDepthSrv;
+        if (cachedTex == depthTex && cachedSrv != 0)
+            return cachedSrv;
 
-        D3D11Interop.SafeRelease(ref cachedDepthSrv);
-        cachedDepthTex = 0;
+        D3D11Interop.SafeRelease(ref cachedSrv);
+        cachedTex = 0;
 
         D3D11Interop.Texture2DGetDesc(depthTex, out var desc);
-        LastDepthFormat = desc.Format;
-        LastDepthWidth = desc.Width;
-        LastDepthHeight = desc.Height;
-        LastDepthBindFlags = desc.BindFlags;
+        if (recordMetrics)
+        {
+            LastDepthFormat = desc.Format;
+            LastDepthWidth = desc.Width;
+            LastDepthHeight = desc.Height;
+            LastDepthBindFlags = desc.BindFlags;
+        }
         if ((desc.BindFlags & D3D11Interop.D3D11BindShaderResource) == 0 || desc.SampleDesc.Count > 1)
             return 0;
 
@@ -734,15 +754,15 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             MostDetailedMip = 0,
             MipLevels = 1,
         };
-        var hr = D3D11Interop.DeviceCreateShaderResourceView(device, depthTex, &srvDesc, out cachedDepthSrv);
+        var hr = D3D11Interop.DeviceCreateShaderResourceView(device, depthTex, &srvDesc, out cachedSrv);
         if (hr < 0)
         {
-            cachedDepthSrv = 0;
+            cachedSrv = 0;
             return 0;
         }
 
-        cachedDepthTex = depthTex;
-        return cachedDepthSrv;
+        cachedTex = depthTex;
+        return cachedSrv;
     }
 
     private bool CompileVertexShader(string entry, out nint shader)

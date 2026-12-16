@@ -9,6 +9,7 @@ internal static class GBufferCaptureScenarios
     public static void Run()
     {
         Scenarios.Run(GBufferTrackerMatchesOpaqueMrtOncePerFrame);
+        Scenarios.Run(CaptureLastTracksFinalHairGBufferPass);
         Scenarios.Run(NormalProbeClassifiesWorldVsViewSpace);
     }
 
@@ -50,6 +51,33 @@ internal static class GBufferCaptureScenarios
         // Second pass later in frame does nothing
         Assertions.Check(tracker.OnBind(5, rt0, rt1, rt2, solidDsv, 3440, 1440, solidDsv, minW, minH, false, out _, out _, out _) == GBufferBindAction.None,
             "At most one G-Buffer capture occurs per frame");
+    }
+
+    static void CaptureLastTracksFinalHairGBufferPass()
+    {
+        var tracker = new GBufferCaptureTracker(captureLast: true);
+        tracker.BeginFrame();
+
+        nint hairDsv = 0x5100;
+        nint rt0A = 0x3000, rt1A = 0x3001, rt2A = 0x3002;
+        nint rt0B = 0x3100, rt1B = 0x3101, rt2B = 0x3102;
+        uint minW = (uint)(3440 * 0.85f);
+        uint minH = (uint)(1440 * 0.85f);
+
+        // #93 hair pre-pass
+        Assertions.Check(tracker.OnBind(4, rt0A, rt1A, rt2A, hairDsv, 3440, 1440, hairDsv, minW, minH, false, out _, out _, out _) == GBufferBindAction.TrackCurrent,
+            "First 4-view hair pass (#93) starts tracking");
+        Assertions.Check(tracker.OnBind(1, 0x4000, 0, 0, hairDsv, 3440, 1440, hairDsv, minW, minH, false, out var c0, out _, out _) == GBufferBindAction.CopyTracked && c0 == rt0A,
+            "Transition off #93 copies first hair pass");
+        Assertions.Check(!tracker.CapturedThisFrame,
+            "captureLast mode keeps tracker open for later #95 hair pass");
+
+        // #95 final hair pass
+        Assertions.Check(tracker.OnBind(4, rt0B, rt1B, rt2B, hairDsv, 3440, 1440, hairDsv, minW, minH, false, out _, out _, out _) == GBufferBindAction.TrackCurrent,
+            "Second 4-view hair pass (#95) re-tracks");
+        Assertions.Check(tracker.OnBind(1, 0x4000, 0, 0, 0, 3440, 1440, hairDsv, minW, minH, false, out var f0, out var f1, out var f2) == GBufferBindAction.CopyTracked &&
+            f0 == rt0B && f1 == rt1B && f2 == rt2B,
+            "Transition off #95 copies final hair G-Buffer RT0..RT2");
     }
 
     static void NormalProbeClassifiesWorldVsViewSpace()

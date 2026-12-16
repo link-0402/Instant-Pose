@@ -25,6 +25,8 @@ internal enum ShaderLightsFlags : uint
     HasDepth = 1u << 1,
     IsOrtho = 1u << 2,
     HasGBuffer = 1u << 3,
+    HasSolidDepth = 1u << 4,
+    HasHairGBuffer = 1u << 5,
 }
 
 internal readonly record struct ShaderLightInput(

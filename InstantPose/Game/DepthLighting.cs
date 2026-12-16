@@ -20,6 +20,8 @@ internal enum DepthLightFlags : uint
     IsOrtho = 1u << 2,
     RimEnabled = 1u << 3,
     UseGBufferNormals = 1u << 4,
+    UseHairGBuffer = 1u << 5,
+    HasSolidDepth = 1u << 6,
 }
 
 /// <summary>
@@ -294,6 +296,8 @@ internal static class DepthLightingMath
             CamUp = camUp,
             GBufScaleY = 1f,
             CamForward = camForward,
+            ReservedF2 = 1f,
+            ReservedF3 = 1f,
         };
     }
 

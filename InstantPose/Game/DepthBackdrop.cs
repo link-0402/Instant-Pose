@@ -115,7 +115,7 @@ internal sealed record BackdropSettings
 /// <summary>Built-in backdrop presets preserving depth cutoff and feather unless mode/color defines them.</summary>
 internal static class BackdropPresets
 {
-    public static readonly string[] Names = ["Studio Charcoal", "Warm Editorial", "Chroma Green", "Chroma Magenta", "Subtle Split Darken"];
+    public static readonly string[] Names = ["Studio Charcoal", "Warm Editorial", "Chroma Green", "Subtle Split Darken"];
 
     public static BackdropSettings? Apply(BackdropSettings current, string name) => name switch
     {
@@ -142,12 +142,6 @@ internal static class BackdropPresets
         "Chroma Green" => current with
         {
             Mode = BackdropMode.ChromaGreen,
-            Opacity = 1.0f,
-            SpillSuppression = 0.40f,
-        },
-        "Chroma Magenta" => current with
-        {
-            Mode = BackdropMode.ChromaMagenta,
             Opacity = 1.0f,
             SpillSuppression = 0.40f,
         },

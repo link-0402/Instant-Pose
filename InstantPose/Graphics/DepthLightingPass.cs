@@ -46,6 +46,14 @@ internal sealed unsafe class DepthLightingPass : IPostFxPass
             cb.GBufScaleX = ctx.GBufferScale.X > 0.01f ? ctx.GBufferScale.X : 1f;
             cb.GBufScaleY = ctx.GBufferScale.Y > 0.01f ? ctx.GBufferScale.Y : 1f;
         }
+        if (ctx.HairGBufNormalSrv != 0)
+        {
+            cb.Flags |= (uint)DepthLightFlags.UseHairGBuffer;
+            cb.ReservedF2 = ctx.HairGBufferScale.X > 0.01f ? ctx.HairGBufferScale.X : cb.GBufScaleX;
+            cb.ReservedF3 = ctx.HairGBufferScale.Y > 0.01f ? ctx.HairGBufferScale.Y : cb.GBufScaleY;
+        }
+        if (ctx.SolidDepthSrv != 0)
+            cb.Flags |= (uint)DepthLightFlags.HasSolidDepth;
         var context = ctx.Context;
         D3D11Interop.ContextUpdateSubresource(context, cbuffer, 0, 0, (nint)(&cb), 0, 0);
 
@@ -58,9 +66,9 @@ internal sealed unsafe class DepthLightingPass : IPostFxPass
         blendFactor[1] = 0f;
         blendFactor[2] = 0f;
         blendFactor[3] = 0f;
-        var nullSrvs = stackalloc nint[4];
-        for (var k = 0; k < 4; k++) nullSrvs[k] = 0;
-        var srvs = stackalloc nint[4];
+        var nullSrvs = stackalloc nint[6];
+        for (var k = 0; k < 6; k++) nullSrvs[k] = 0;
+        var srvs = stackalloc nint[6];
 
         var halfW = Math.Max(1u, ctx.Width / 2u);
         var halfH = Math.Max(1u, ctx.Height / 2u);
@@ -88,42 +96,44 @@ internal sealed unsafe class DepthLightingPass : IPostFxPass
         srvs[1] = ctx.DepthSrv;
         srvs[2] = 0;
         srvs[3] = ctx.GBufNormalSrv;
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
+        srvs[4] = ctx.HairGBufNormalSrv;
+        srvs[5] = ctx.SolidDepthSrv != 0 ? ctx.SolidDepthSrv : ctx.DepthSrv;
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, srvs);
         D3D11Interop.ContextPSSetShader(context, psGtao, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
 
         // Pass 2a: Bilateral H (aoSrv -> blurTempRtv)
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, nullSrvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
         rt = blurTempRtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         srvs[2] = aoSrv;
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, srvs);
         D3D11Interop.ContextPSSetShader(context, psBlurH, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
 
         // Pass 2b: Bilateral V (blurTempSrv -> aoBlurRtv)
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, nullSrvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
         rt = aoBlurRtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         srvs[2] = blurTempSrv;
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, srvs);
         D3D11Interop.ContextPSSetShader(context, psBlurV, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
 
         // Pass 3: Full-res combine / debug view onto OutputRtv
         D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, nullSrvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
         D3D11Interop.ContextRSSetViewports(context, 1, &fullVp);
         rt = ctx.OutputRtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
         srvs[2] = aoBlurSrv;
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, srvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, srvs);
         D3D11Interop.ContextPSSetShader(context, psCombine, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
 
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 4, nullSrvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 6, nullSrvs);
         return true;
     }
 

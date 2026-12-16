@@ -10,6 +10,7 @@ internal static unsafe class ShaderLightsGpuScenarios
     public static void Run()
     {
         Scenarios.Run(VerifyShaderLightsShadowAndDepthNormalUpgradeWarp);
+        Scenarios.Run(VerifyShaderLightsHairOpacityTwoLayerWarp);
     }
 
     static void VerifyShaderLightsShadowAndDepthNormalUpgradeWarp()
@@ -143,6 +144,161 @@ internal static unsafe class ShaderLightsGpuScenarios
             pipeline.Dispose();
             D3D11Interop.SafeRelease(ref context);
             D3D11Interop.SafeRelease(ref device);
+        }
+    }
+
+    static void VerifyShaderLightsHairOpacityTwoLayerWarp()
+    {
+        var hr = D3D11Interop.D3D11CreateDevice(
+            0, D3D11Interop.D3DDriverTypeWarp, 0, 0, null, 0, D3D11Interop.D3D11SdkVersion,
+            out var device, out _, out var context);
+        Assertions.Check(hr >= 0 && device != 0 && context != 0, $"ShaderLights Hair WARP device created (hr=0x{hr:X8})");
+        if (hr < 0 || device == 0 || context == 0)
+            return;
+
+        using var pipeline = new PostFxPipeline(device);
+        pipeline.Register(new ShaderLightsPass());
+        using var solidGbuf = new GBufferCaptureResources(device);
+        using var hairGbuf = new GBufferCaptureResources(device);
+
+        const int W = 96;
+        const int H = 96;
+        var view = Matrix4x4.CreateLookAt(new Vector3(0f, 0f, 5f), Vector3.Zero, Vector3.UnitY);
+        var proj = new Matrix4x4 { M11 = 2.0f, M22 = 2.0f, M33 = 0f, M34 = -1f, M43 = 0.1f };
+
+        // Solid bright wall at 5.0m (raw=0.02);
+        // - Top band (y < 36, x in [24..72]): 2x2 Bayer-dithered hair strip (alpha=1.0 on even, empty on odd)
+        // - Center band (36 <= y < 60): uncovered bright wall directly facing the light
+        // - Bottom band (y >= 60, x in [24..72]): solid alpha=0.75 dark hair strand at 4.2m
+        var solidDepth = new float[W * H];
+        var hairDepth = new float[W * H];
+        var hairRt0Data = new byte[W * H * 4];
+        var hairRt1Data = new byte[W * H * 4];
+        var hairRt2Data = new byte[W * H * 4];
+
+        for (var y = 0; y < H; y++)
+        {
+            for (var x = 0; x < W; x++)
+            {
+                var idx = y * W + x;
+                solidDepth[idx] = 0.02f;
+                var inDitherHair = y < 36 && x >= 24 && x <= 72 && ((x + y) % 2 == 0);
+                var inSolidHair = y >= 60 && x >= 24 && x <= 72;
+                var isHair = inSolidHair || inDitherHair;
+                byte alpha = inSolidHair ? (byte)191 : (inDitherHair ? (byte)255 : (byte)0);
+                hairDepth[idx] = isHair ? 0.0238f : 0.02f;
+
+                hairRt0Data[idx * 4 + 0] = isHair ? (byte)255 : (byte)128;
+                hairRt0Data[idx * 4 + 1] = 128;
+                hairRt0Data[idx * 4 + 2] = 128;
+                hairRt0Data[idx * 4 + 3] = alpha;
+
+                hairRt1Data[idx * 4 + 0] = 255;
+                hairRt1Data[idx * 4 + 1] = 210;
+                hairRt1Data[idx * 4 + 2] = 0;
+                hairRt1Data[idx * 4 + 3] = alpha;
+
+                // Dark charcoal hair albedo over bright solid wall
+                hairRt2Data[idx * 4 + 0] = 15;
+                hairRt2Data[idx * 4 + 1] = 15;
+                hairRt2Data[idx * 4 + 2] = 15;
+                hairRt2Data[idx * 4 + 3] = alpha;
+            }
+        }
+
+        var solidRt0 = CreateBgra8(device, W, H, 255, 128, 128);
+        var solidRt1 = CreateBgra8(device, W, H, 0, 140, 255);
+        var solidRt2 = CreateBgra8(device, W, H, 235, 235, 235); // Bright white sweater/wall behind hair
+        var hairRt0 = CreateBgra8Bytes(device, W, H, hairRt0Data);
+        var hairRt1 = CreateBgra8Bytes(device, W, H, hairRt1Data);
+        var hairRt2 = CreateBgra8Bytes(device, W, H, hairRt2Data);
+        var solidDepthTex = CreateDepthTexture(device, W, H, solidDepth);
+        var hairDepthTex = CreateDepthTexture(device, W, H, hairDepth);
+        var colorTex = CreateRgba8(device, W, H, 10, 10, 10);
+        var staging = CreateStagingRgba8(device, W, H);
+
+        try
+        {
+            Assertions.Check(solidGbuf.CopyFrom(context, solidRt0, solidRt1, solidRt2), "Solid GBuffer copied");
+            Assertions.Check(hairGbuf.CopyFrom(context, hairRt0, hairRt1, hairRt2), "Hair GBuffer copied");
+
+            var captures = new PostFxCaptureInputs
+            {
+                GBufferNormalSrv = solidGbuf.NormalSrv,
+                GBufferMaterialSrv = solidGbuf.MaterialSrv,
+                GBufferAlbedoSrv = solidGbuf.AlbedoSrv,
+                GBufferWidth = solidGbuf.Width,
+                GBufferHeight = solidGbuf.Height,
+                GBufferScale = Vector2.One,
+                HairGBufferNormalSrv = hairGbuf.NormalSrv,
+                HairGBufferMaterialSrv = hairGbuf.MaterialSrv,
+                HairGBufferAlbedoSrv = hairGbuf.AlbedoSrv,
+                HairGBufferWidth = hairGbuf.Width,
+                HairGBufferHeight = hairGbuf.Height,
+                HairGBufferScale = Vector2.One,
+            };
+
+            var light = new ShaderLightItem
+            {
+                Id = "front", Name = "Front", Type = ShaderLightType.Point,
+                Position = new Vector3(0f, 0f, 2.0f), Color = Vector3.One,
+                Intensity = 12.0f, Range = 8.0f, CastShadows = false,
+            };
+            var sl = ShaderLightsSettings.Default with { Enabled = true, DebugView = ShaderLightDebugView.LightingOnly, Lights = [light] };
+            var built = ShaderLightsMath.Build(sl, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj));
+            var frame = new PostFxFrameData
+            {
+                Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = Vector2.One,
+                HasDepth = true, ReversedZ = true, CaptureGBuffer = true,
+                ShaderLightsActive = true, ShaderLights = built,
+            };
+
+            Assertions.Check(pipeline.Render(context, colorTex, hairDepthTex, frame, captures, solidDepthTex) && pipeline.Problem == null,
+                "ShaderLights two-layer hair opacity renders cleanly");
+            var px = ReadBack(context, colorTex, staging, W, H);
+            var uncoveredWall = Pixel(px, W, W / 2, H / 2);
+            var ditherEven = Pixel(px, W, W / 2, 24);
+            var ditherOdd = Pixel(px, W, W / 2 + 1, 24);
+            var coveredHair = Pixel(px, W, W / 2, 72);
+            Assertions.Check(uncoveredWall.R > 180 && coveredHair.R < uncoveredWall.R - 80,
+                $"Dark semi-transparent hair strand ({coveredHair.R}) suppresses bright underlying solid lighting ({uncoveredWall.R})");
+            Assertions.Check(Math.Abs(ditherEven.R - ditherOdd.R) <= 10 && ditherEven.R < uncoveredWall.R - 50,
+                $"3x3 tent filter smooths Bayer-dithered hair without checkerboard artifacts (even={ditherEven.R}, odd={ditherOdd.R}, wall={uncoveredWall.R})");
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref staging);
+            D3D11Interop.SafeRelease(ref colorTex);
+            D3D11Interop.SafeRelease(ref hairDepthTex);
+            D3D11Interop.SafeRelease(ref solidDepthTex);
+            D3D11Interop.SafeRelease(ref hairRt2);
+            D3D11Interop.SafeRelease(ref hairRt1);
+            D3D11Interop.SafeRelease(ref hairRt0);
+            D3D11Interop.SafeRelease(ref solidRt2);
+            D3D11Interop.SafeRelease(ref solidRt1);
+            D3D11Interop.SafeRelease(ref solidRt0);
+            hairGbuf.Dispose();
+            solidGbuf.Dispose();
+            pipeline.Dispose();
+            D3D11Interop.SafeRelease(ref context);
+            D3D11Interop.SafeRelease(ref device);
+        }
+    }
+
+    private static nint CreateBgra8Bytes(nint device, int w, int h, byte[] data)
+    {
+        var desc = new D3D11Interop.D3D11Texture2DDesc
+        {
+            Width = (uint)w, Height = (uint)h, MipLevels = 1, ArraySize = 1, Format = D3D11Interop.DxgiFormatB8G8R8A8Unorm,
+            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 }, Usage = D3D11Interop.D3D11UsageDefault,
+            BindFlags = D3D11Interop.D3D11BindShaderResource,
+        };
+        fixed (byte* p = data)
+        {
+            var init = new D3D11Interop.D3D11SubresourceData { SysMem = (nint)p, SysMemPitch = (uint)(w * 4) };
+            var hr = D3D11Interop.DeviceCreateTexture2D(device, desc, &init, out var tex);
+            if (hr < 0) throw new InvalidOperationException($"CreateBgra8Bytes failed: 0x{hr:X8}");
+            return tex;
         }
     }
 

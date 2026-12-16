@@ -35,6 +35,11 @@ internal sealed unsafe class ShaderLightsPass : IPostFxPass
             ctx.GBufferScale.X > 0.01f ? ctx.GBufferScale.X : 1f,
             ctx.GBufferScale.Y > 0.01f ? ctx.GBufferScale.Y : 1f);
         cb.Flags |= (uint)ShaderLightsFlags.HasGBuffer;
+        if (ctx.SolidDepthSrv != 0)
+            cb.Flags |= (uint)ShaderLightsFlags.HasSolidDepth;
+        var hasHairGBuf = ctx.HairGBufNormalSrv != 0 && ctx.HairGBufMaterialSrv != 0 && ctx.HairGBufAlbedoSrv != 0;
+        if (hasHairGBuf)
+            cb.Flags |= (uint)ShaderLightsFlags.HasHairGBuffer;
 
         var context = ctx.Context;
         D3D11Interop.ContextUpdateSubresource(context, cbuffer, 0, 0, (nint)(&cb), 0, 0);
@@ -46,12 +51,16 @@ internal sealed unsafe class ShaderLightsPass : IPostFxPass
         var blendFactor = stackalloc float[4];
         blendFactor[0] = 0f; blendFactor[1] = 0f; blendFactor[2] = 0f; blendFactor[3] = 0f;
         var vp = new D3D11Interop.D3D11Viewport { Width = ctx.Width, Height = ctx.Height, MaxDepth = 1f };
-        var srvs = stackalloc nint[5];
+        var srvs = stackalloc nint[9];
         srvs[0] = ctx.InputSrv;
         srvs[1] = ctx.DepthSrv;
         srvs[2] = ctx.GBufNormalSrv;
         srvs[3] = ctx.GBufMaterialSrv;
         srvs[4] = ctx.GBufAlbedoSrv;
+        srvs[5] = ctx.SolidDepthSrv != 0 ? ctx.SolidDepthSrv : ctx.DepthSrv;
+        srvs[6] = ctx.HairGBufNormalSrv;
+        srvs[7] = ctx.HairGBufMaterialSrv;
+        srvs[8] = ctx.HairGBufAlbedoSrv;
 
         D3D11Interop.ContextIASetInputLayout(context, 0);
         D3D11Interop.ContextIASetPrimitiveTopology(context, D3D11Interop.D3D11PrimitiveTopologyTriangleList);
@@ -68,7 +77,7 @@ internal sealed unsafe class ShaderLightsPass : IPostFxPass
         D3D11Interop.ContextRSSetViewports(context, 1, &vp);
         var rtv = ctx.OutputRtv;
         D3D11Interop.ContextOMSetRenderTargets(context, 1, &rtv, 0);
-        D3D11Interop.ContextPSSetShaderResources(context, 0, 5, srvs);
+        D3D11Interop.ContextPSSetShaderResources(context, 0, 9, srvs);
         D3D11Interop.ContextPSSetShader(context, psLights, null, 0);
         D3D11Interop.ContextDraw(context, 3, 0);
 
