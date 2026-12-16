@@ -31,11 +31,18 @@ internal interface IStandInGame
     /// <summary>Deletes our spawn, only while it is still there.</summary>
     void Delete(StandInActor spawn);
 
-    /// <summary>Puts GPose's motion freeze on the actor when it is off (other code may have freed it).</summary>
+    /// <summary>
+    /// Puts GPose's motion freeze on the actor when it is off (other code may have freed it), as <see cref="StandInFreeze"/> decides: tried again
+    /// a second after a toggle that didn't take, given up on 20 s after the first try made on its drawn body or 60 s after the first try, then
+    /// tried again from 2 s apart up to 30 s. An adopted copy is never toggled before its own freeze is read (<see cref="Adopt"/>).
+    /// </summary>
     void KeepFrozen(StandInActor actor);
 
-    /// <summary>Whether the actor's motion freeze is on, or was given up on (it wouldn't hold): a clone resolves only then.</summary>
+    /// <summary>Whether the actor's motion freeze is on, or was given up on (it wouldn't hold): a stand-in resolves only then.</summary>
     bool FreezeSettled(StandInActor actor);
+
+    /// <summary>Whether the actor's motion freeze reads on now, given up on or not.</summary>
+    bool Frozen(StandInActor actor);
 
     /// <summary>The actor no longer stands in (its clone or mapping went): what was kept for it goes, as its slot may hold another actor next.</summary>
     void Release(StandInActor actor);
@@ -73,7 +80,10 @@ internal interface IStandInGame
     /// </summary>
     IEnumerable<(StandInActor Copy, int Source)> Copies(string name, uint world);
 
-    /// <summary>A copy starts standing in: what it has now (its model transform, whether its motion is frozen) is kept to be put back (<see cref="Restore"/>).</summary>
+    /// <summary>
+    /// A copy starts standing in: what it has now (its model transform, whether its motion is frozen) is kept to be put back (<see cref="Restore"/>);
+    /// a freeze that can't be read yet is read before the first toggle.
+    /// </summary>
     void Adopt(StandInActor copy);
 
     /// <summary>
@@ -85,8 +95,8 @@ internal interface IStandInGame
     /// <summary>
     /// The adopted copy stops standing in, still there (<see cref="StillThere"/>): put back, meaning the remote pose is dropped (the Instant Pose
     /// edits on it forgotten with no undo step, those made on it while adopted too, its stash kept; the copy returns to its own animation frame),
-    /// its model transform put back as at adoption and its motion freeze taken off only when it wasn't on at adoption. What was kept for it goes
-    /// either way.
+    /// its model transform put back as at adoption and its motion freeze taken off only when it read off before any toggle of ours. What was
+    /// kept for it goes either way.
     /// </summary>
     void Restore(StandInActor copy);
 }
@@ -117,14 +127,17 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
     /// <summary>Adopted: whether the copy's freeze settled, so it resolves.</summary>
     public bool Settled { get; init; }
 
+    /// <summary>Ready or Adopted: resolved on a freeze given up on, still not frozen (a pose on it rides its animation).</summary>
+    public bool NotFrozen { get; init; }
+
     public string Text => State switch
     {
         StandInState.WaitingForGPose => "waiting for GPose",
         StandInState.NotInView => "not in view",
         StandInState.Cloning => "cloning",
-        StandInState.Ready => $"ready ({ObjectIndex})",
+        StandInState.Ready => $"ready ({ObjectIndex})" + (NotFrozen ? ", not frozen" : ""),
         StandInState.Mapped => $"mapped ({ObjectIndex})",
-        StandInState.Adopted => $"copy ({ObjectIndex})" + (Settled ? "" : ", freezing"),
+        StandInState.Adopted => $"copy ({ObjectIndex})" + (!Settled ? ", freezing" : NotFrozen ? ", not frozen" : ""),
         StandInState.Conflict => "conflict",
         _ => $"couldn't clone: {Problem}",
     } + (Error != null ? $" (failed: {Error})" : "");
@@ -139,7 +152,8 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
 /// applied before the freeze takes is dragged by the animation until the freeze locks it in; once resolved, a thaw (a status add) never un-resolves
-/// it. Its motion freeze is kept on every tick from Ready. A member mapped by hand
+/// it. Its motion freeze is kept on every tick from Ready. One resolved on a freeze given up on that freezes later raises <see cref="FrozeLate"/>,
+/// so the member's kept pose and model transform are applied to it again (what landed meanwhile rode the animation). A member mapped by hand
 /// (<see cref="Map"/>) resolves to that actor instead, kept frozen too, never deleted here. At a crowded spot the game copies nearby players
 /// into GPose itself, and the overworld character copied loses its draw object, so no clone can be made of it: a member's copy found there
 /// (<see cref="IStandInGame.Copies"/>, looked for before every clone try and each second while a clone stands) is adopted as an automatic
@@ -168,6 +182,10 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public StandInActor? Spawn;
         public bool Ready;
         public bool Frozen;
+        // The clone or adopted copy resolved, its freeze given up on and not on at the last tick (the status says so); and whether it was so
+        // at any tick since it resolved, so a later freeze applies the member's pose again (FrozeLate).
+        public bool NotFrozen;
+        public bool RodeAnimation;
         public StandInActor? Source;
         // The actor mapped by hand, which stands in instead; or, Adopted, the member's GPose copy, mapped automatically (resolved once Frozen).
         public StandInActor? Mapped;
@@ -183,13 +201,19 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public string? Error;
     }
 
+    /// <summary>
+    /// A member's stand-in (by their character's name and home world) resolved on a freeze given up on has frozen since: what was applied to it
+    /// rode its animation, so their kept pose and model transform go on it again. Raised in <see cref="Reconcile"/>.
+    /// </summary>
+    public event Action<string, uint>? FrozeLate;
+
     /// <summary>The members with a hello, by member id, as the last tick found them.</summary>
     public IReadOnlyList<StandInStatus> Statuses => [.. entries.Values.OrderBy(entry => entry.Member).Select(Status)];
 
     public StandInStatus? StatusOf(int member) => entries.TryGetValue(member, out var entry) ? Status(entry) : null;
 
     /// <summary>
-    /// The stand-in of the character, once it is Ready and Settled and frozen (or its freeze given up on), its adopted GPose copy once frozen, or
+    /// The stand-in of the character, once it is Ready and Settled and frozen (or its freeze given up on), its adopted GPose copy once frozen (or its freeze given up on), or
     /// the actor it is mapped to; null otherwise.
     /// </summary>
     public int? Resolve(string name, uint world)
@@ -272,13 +296,14 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             ShowSource(entry);
         }
         entry.Ready = false;
+        entry.NotFrozen = false;
         // The actor mapped by hand or the adopted copy gone (or GPose ended, or the copy's slot handed to another actor): the member is back on
         // the automatic clone, nothing put back.
         if (entry.Mapped is { } mapped && !Holds(entry, mapped))
         {
-            log?.Invoke(entry.Adopted
-                ? $"GPose Together: {entry.Name}'s GPose copy at {mapped.ObjectIndex} went; back to the clone."
-                : $"GPose Together: the actor {entry.Name} was mapped to at {mapped.ObjectIndex} went; back to automatic.");
+            log?.Invoke(!entry.Adopted ? $"GPose Together: the actor {entry.Name} was mapped to at {mapped.ObjectIndex} went; back to automatic."
+                : gposing ? $"GPose Together: {entry.Name}'s GPose copy at {mapped.ObjectIndex} went; back to the clone."
+                : $"GPose Together: GPose ended; {entry.Name}'s GPose copy at {mapped.ObjectIndex} no longer stands in.");
             Unmap(entry);
         }
         // The adopted copy no longer wanted while still there (a conflict, GPose ending): put back as it was.
@@ -289,14 +314,13 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             Remove(entry);
             if (wanted && entry.Mapped is { } hand)
             {
-                game.KeepFrozen(hand);
-                // An adopted copy resolves once its freeze settles too, as a clone does (one made at GPose entry misses the first toggle), read
-                // after this tick's toggle and kept for it.
+                // An adopted copy resolves once its freeze settles too, as a clone does (one made at GPose entry takes no toggle until its
+                // body loads).
+                // An actor mapped by hand (dev and Bridge only) resolves at once, frozen or not, and is never re-applied on a late freeze.
                 if (entry.Adopted)
-                {
-                    entry.Frozen |= game.FreezeSettled(hand);
-                    entry.Ready = entry.Frozen;
-                }
+                    Settle(entry, hand);
+                else
+                    game.KeepFrozen(hand);
             }
             return;
         }
@@ -334,13 +358,9 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                 game.Follow(live, kept);
             }
             // Resolved once its freeze settles too (a clone made in GPose's first moments takes it a second later, measured): what lands before
-            // rides the animation. Read after this tick's toggle, and kept for the clone, so a later thaw (a status add) never un-resolves it.
+            // rides the animation.
             if (game.Ready(live))
-            {
-                game.KeepFrozen(live);
-                entry.Frozen |= game.FreezeSettled(live);
-                entry.Ready = entry.Frozen;
-            }
+                Settle(entry, live);
             return;
         }
         var now = clock();
@@ -369,6 +389,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         }
         entry.Spawn = clone;
         entry.Frozen = false;
+        entry.RodeAnimation = false;
         if (Stray(entry, clone))
             return;
         entry.Problem = null;
@@ -393,6 +414,26 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         return true;
     }
 
+    // The clone or adopted copy's freeze kept on, read after this tick's toggle: resolved once it settled, kept so a later thaw (a status add)
+    // never un-resolves it. Resolved on a freeze given up on and frozen since: the member's pose goes on it again, on a frozen frame.
+    private void Settle(Entry entry, StandInActor actor)
+    {
+        game.KeepFrozen(actor);
+        var settled = game.FreezeSettled(actor);
+        var frozen = game.Frozen(actor);
+        entry.Frozen |= settled;
+        entry.Ready = entry.Frozen;
+        entry.NotFrozen = entry.Ready && settled && !frozen;
+        if (entry.NotFrozen)
+            entry.RodeAnimation = true;
+        else if (entry.RodeAnimation && frozen)
+        {
+            entry.RodeAnimation = false;
+            log?.Invoke($"GPose Together: {entry.Name}'s stand-in at {actor.ObjectIndex} froze; their pose goes on it again.");
+            FrozeLate?.Invoke(entry.Name, entry.World);
+        }
+    }
+
     // The member's GPose copy, the first that stands in for no one yet (never our clone, nor an actor mapped to another member), adopted: their
     // clone deleted first (its source shown, its link going with it; a delete that throws leaves the clone standing in), what the copy has now
     // kept to be put back, its freeze kept on from the next tick. Looked for again a second later when there is none. Whether it was.
@@ -412,6 +453,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         entry.Mapped = pick.Copy;
         entry.Adopted = true;
         entry.Frozen = false;
+        entry.RodeAnimation = false;
         entry.Problem = null;
         entry.Missing = false;
         game.Adopt(pick.Copy);
@@ -512,6 +554,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         {
             entry.Ready = false;
             entry.Frozen = false;
+            entry.NotFrozen = false;
+            entry.RodeAnimation = false;
         }
         try
         {
@@ -551,6 +595,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         {
             Error = entry.Error,
             Settled = entry.Adopted && entry.Ready,
+            NotFrozen = entry.NotFrozen,
         };
     }
 }

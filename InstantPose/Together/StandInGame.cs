@@ -23,7 +23,8 @@ namespace InstantPose.Together;
 /// so a slot handed to another actor at the same address counts as the copy gone (<see cref="StillThere"/>). It is put back
 /// (<see cref="Restore"/>) through the session's own stores: the remote pose dropped (its edits forgotten, those made on it while adopted too,
 /// its stash kept: the copy returns to its own animation frame), its model transform's override as it was at adoption (an original goes back at
-/// the next model tick), and its motion freeze taken off only when it was off at adoption. <see cref="ShowAll"/> shows every source still hidden and puts back every
+/// the next model tick), and its motion freeze taken off only when it read off before any toggle of ours (one never read was never toggled).
+/// <see cref="ShowAll"/> shows every source still hidden and puts back every
 /// copy still adopted, whatever the stand-ins' state (stop and unload). <paramref name="busy"/>: whether a scene load runs; <see cref="Busy"/>
 /// also holds while GPose's own actors aren't there yet. Framework thread only.
 /// </summary>
@@ -32,15 +33,12 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
     // Each source hidden here: the character it must still be, the draw object hidden, the character's own weapon slots hidden
     // (ActorActions.WeaponSlotsHidden) and the ornament draw object hidden here, or 0.
     private readonly Dictionary<StandInActor, (string Name, uint World, nint Drawn, byte Weapons, nint Ornament)> hidden = [];
-    // Stand-ins whose freeze toggled but didn't take: tried again a second later (a clone made in GPose's first moments doesn't take the first
-    // toggle, measured 3 of 3 at entry), given up after FreezeTries so a freeze that won't hold isn't flipped every tick; forgotten once the
+    // Stand-ins whose freeze toggled but didn't take, and whether it was given up on (StandInFreeze); forgotten once it reads on, and once the
     // actor stops standing in (Release), as its slot is reused.
-    private const int FreezeTries = 5;
-    private const long FreezeRetryMilliseconds = 1000;
-    private readonly Dictionary<StandInActor, (int Tries, long Next)> freezeTries = [];
-    private readonly HashSet<StandInActor> unfreezable = [];
-    // Each adopted copy: the tracker's entry for it, whether its motion was frozen at adoption and its model transform's override then (null for none).
-    private readonly Dictionary<StandInActor, (ActorPose? Pose, bool Frozen, ModelPose? Model)> adopted = [];
+    private readonly Dictionary<StandInActor, StandInFreeze.Tries> freezeTries = [];
+    // Each adopted copy: the tracker's entry for it, whether its motion was frozen before any toggle of ours (null until first read: a copy
+    // adopted in GPose's first frame may not be readable yet) and its model transform's override at adoption (null for none).
+    private readonly Dictionary<StandInActor, (ActorPose? Pose, bool? Frozen, ModelPose? Model)> adopted = [];
 
     public bool InGPose => session.GPose.IsGPosing;
 
@@ -97,39 +95,41 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 
     public void KeepFrozen(StandInActor actor)
     {
-        if (!InGPose || unfreezable.Contains(actor) || session.Tracker.Find(actor.ObjectIndex) is not { } pose || pose.Address != actor.Address)
+        if (!InGPose || session.Tracker.Find(actor.ObjectIndex) is not { } pose || pose.Address != actor.Address)
             return;
         var character = session.Tracker.Validate(pose);
         // A status add clears the marker of a frozen actor for a couple of ticks: a toggle then would free it.
         if (character == null)
             return;
-        if (GPoseService.MotionFrozen(character))
-        {
-            freezeTries.Remove(actor);
-            return;
-        }
         var now = Environment.TickCount64;
-        if (session.StatusGame.Thawing(new ActorId(actor.ObjectIndex, actor.Address)) || freezeTries.TryGetValue(actor, out var tried) && now < tried.Next)
+        StandInFreeze.Tries? tries = freezeTries.TryGetValue(actor, out var tried) ? tried : null;
+        var unread = adopted.TryGetValue(actor, out var was) && was.Frozen == null;
+        // The draw object read before the toggle: a copy whose body hasn't loaded gives up later.
+        var decision = StandInFreeze.Decide(GPoseService.MotionFrozen(character), session.StatusGame.Thawing(new ActorId(actor.ObjectIndex, actor.Address)),
+            character->GameObject.DrawObject != null, tries, now, unread);
+        // An adopted copy's own freeze, kept before any toggle of ours: Restore puts it back by it.
+        if (unread && decision.Own is { } own)
+            adopted[actor] = was with { Frozen = own };
+        // Not reached (no controller or target system this tick): tried again next tick, nothing counted.
+        if (decision.Toggle && !GPoseService.ToggleMotionFreeze(character))
             return;
-        // Not reached (no controller or target system this tick): tried again next tick.
-        if (!GPoseService.ToggleMotionFreeze(character) || GPoseService.MotionFrozen(character))
-            return;
-        var tries = tried.Tries + 1;
-        if (tries < FreezeTries)
-        {
-            freezeTries[actor] = (tries, now + FreezeRetryMilliseconds);
-            return;
-        }
-        freezeTries.Remove(actor);
-        unfreezable.Add(actor);
-        log.Warning($"GPose Together: the stand-in at {actor.ObjectIndex} couldn't be frozen after {FreezeTries} tries; a pose on it rides its animation.");
+        if (decision.Toggle && GPoseService.MotionFrozen(character))
+            decision = StandInFreeze.Decide(true, false, true, tries, now);
+        if (decision.State is { } state)
+            freezeTries[actor] = state;
+        else
+            freezeTries.Remove(actor);
+        if (decision.GaveUp)
+            log.Warning($"GPose Together: the stand-in at {actor.ObjectIndex} hasn't frozen after {(now - decision.State!.Value.First) / 1000} s; a pose on it rides its animation until it does.");
+        if (decision.FrozeAfterAll)
+            log.Information($"GPose Together: the stand-in at {actor.ObjectIndex} froze after all.");
     }
 
     // Read as KeepFrozen reads it, never toggling: false while the actor isn't tracked at that address or its marker is cleared (a status add).
-    public bool FreezeSettled(StandInActor actor)
+    public bool FreezeSettled(StandInActor actor) => freezeTries.TryGetValue(actor, out var tries) && tries.GivenUp || Frozen(actor);
+
+    public bool Frozen(StandInActor actor)
     {
-        if (unfreezable.Contains(actor))
-            return true;
         if (!InGPose || session.Tracker.Find(actor.ObjectIndex) is not { } pose || pose.Address != actor.Address)
             return false;
         var character = session.Tracker.Validate(pose);
@@ -138,7 +138,6 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 
     public void Release(StandInActor actor)
     {
-        unfreezable.Remove(actor);
         freezeTries.Remove(actor);
         adopted.Remove(actor);
     }
@@ -162,14 +161,14 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 
     public void Adopt(StandInActor copy)
     {
-        // Unread (not tracked there, or its marker cleared by a status add): taken as frozen, so its freeze is never taken off.
-        var frozen = true;
+        // Unread (not tracked there, or its marker cleared by a status add): left unknown, read by KeepFrozen before it toggles anything.
+        bool? frozen = null;
         var pose = session.Tracker.Find(copy.ObjectIndex) is { } found && found.Address == copy.Address ? found : null;
-        if (pose != null && !session.StatusGame.Thawing(new ActorId(copy.ObjectIndex, copy.Address)))
+        if (pose != null)
         {
             var character = session.Tracker.Validate(pose);
-            if (character != null)
-                frozen = GPoseService.MotionFrozen(character);
+            if (character != null && GPoseService.MotionFrozen(character) is var own && (own || !session.StatusGame.Thawing(new ActorId(copy.ObjectIndex, copy.Address))))
+                frozen = own;
         }
         adopted[copy] = (pose, frozen, session.Transforms.Get(copy.ObjectIndex));
     }
@@ -209,7 +208,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         }
         try
         {
-            if (!was.Frozen && InGPose && session.Tracker.Find(index) is { } pose && pose.Address == copy.Address)
+            // Unknown: never read, so never toggled here, nothing to take off.
+            if (was.Frozen == false && InGPose && session.Tracker.Find(index) is { } pose && pose.Address == copy.Address)
             {
                 var character = session.Tracker.Validate(pose);
                 if (character != null && GPoseService.MotionFrozen(character))
@@ -272,7 +272,6 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
             Show(source);
         foreach (var copy in adopted.Keys.ToArray())
             Restore(copy);
-        unfreezable.Clear();
         freezeTries.Clear();
     }
 

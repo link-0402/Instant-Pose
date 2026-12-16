@@ -444,6 +444,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var game = new Together.TogetherGame(session!, ipc!, standIns.IsStandIn);
         var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, game, ids);
         var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message));
+        // A stand-in that froze only after the member's pose landed on it: applied again on the frozen frame.
+        standIns.FrozeLate += (name, world) => apply.Reapply(Together.SyncIds.CharacterId(name, world));
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
             () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),

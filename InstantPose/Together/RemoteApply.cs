@@ -195,6 +195,16 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         return !landed.TryGetValue((id, model), out var at) || at != now;
     }
 
+    /// <summary>
+    /// Where the id's kept pose and model transform landed is forgotten, so the next tick queues them again for the actor it shows on (under
+    /// anything newer waiting): a stand-in that froze only after they landed, which its animation carried away.
+    /// </summary>
+    public void Reapply(Guid id)
+    {
+        landed.Remove((id, false));
+        landed.Remove((id, true));
+    }
+
     /// <summary>What waited for these ids goes (their member left, or the id is someone else's now), and what was kept for them.</summary>
     public void Drop(IEnumerable<Guid> gone)
     {

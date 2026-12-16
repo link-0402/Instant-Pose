@@ -10,12 +10,13 @@ namespace InstantPose.Tests;
 /// GPose Together's stand-ins (G3, gpose-together-map section 3.11) on a fake game: no clone before GPose nor before GPose's own actors, a retry a
 /// second after a source not in view, a clone outside the tracked actors dropped with its source shown, the clone's link to a source that
 /// unloads cut and made again where it comes back, nothing resolved before Ready and Settled
-/// and frozen (or the freeze given up on), never un-resolved by a thaw, the freeze every tick, the source hidden while a clone stands and shown on every way it goes, conflicted and refused members left out, the
+/// and frozen (or the freeze given up on, said "not frozen" until it takes), never un-resolved by a thaw, the freeze every tick, the source hidden while a clone stands and shown on every way it goes, conflicted and refused members left out, the
 /// manual map, and over the loopback relay: a member's pose and model reaching the stand-in, kept and
-/// applied again on a clone made again at the same index, never sent back; and the ghost member's payloads reaching it. The member's GPose copy
-/// the game makes at a crowded spot: adopted at entry with no clone, or in place of a clone standing, never our own clone, resolved once its
-/// freeze settles, put back as it was on every way it stops standing in while there, back to the clone once gone, and refused to another
-/// member's map.
+/// applied again on a clone made again at the same index or on one that froze after the freeze was given up on, never sent back; and the ghost
+/// member's payloads reaching it. The member's GPose copy the game makes at a crowded spot: adopted at entry with no clone, or in place of a
+/// clone standing, never our own clone, resolved once its freeze settles (freezing until then), never toggled before its own freeze is read
+/// and thawed only when read off, put back as it was on every way it stops standing in while there, back to the clone once gone, and refused
+/// to another member's map.
 /// </summary>
 internal static partial class TogetherScenarios
 {
@@ -44,6 +45,82 @@ internal static partial class TogetherScenarios
         Scenarios.Run(StandInOwnCloneNoCopy);
         Scenarios.Run(StandInCopyPutBack);
         Scenarios.Run(StandInCopyGone);
+        Scenarios.Run(StandInCopyFreezeLate);
+        Scenarios.Run(StandInCopyFreezeUnread);
+        Scenarios.Run(StandInFrozenLateReapplies);
+        Scenarios.Run(StandInFreezeWindow);
+    }
+
+    /// <summary>
+    /// StandInGame.KeepFrozen's decision (<see cref="StandInFreeze"/>), ticked every 100 ms on toggles that never take: a try each second, given
+    /// up 20 s after the first try on a drawn body or 60 s after the first try at all, then tried again from 2 s apart doubling to 30 s; a freeze
+    /// read on forgets it all; nothing toggled while a status add clears the marker, nor on an adopted copy before its own freeze is read.
+    /// </summary>
+    static void StandInFreezeWindow()
+    {
+        StandInFreeze.Tries? tries = null;
+        var toggles = new List<long>();
+        var gaveUp = new List<long>();
+        StandInFreeze.Decision Step(long at, bool frozen = false, bool thawing = false, bool drawn = true, bool ownUnknown = false)
+        {
+            var decision = StandInFreeze.Decide(frozen, thawing, drawn, tries, at, ownUnknown);
+            if (decision.Toggle)
+                toggles.Add(at);
+            if (decision.GaveUp)
+                gaveUp.Add(at);
+            tries = decision.State;
+            return decision;
+        }
+        void Run(long from, long to, Func<long, bool> drawn)
+        {
+            for (var at = from; at <= to; at += 100)
+                Step(at, drawn: drawn(at));
+        }
+
+        Run(0, 19900, _ => true);
+        Assertions.Check(toggles.SequenceEqual(Enumerable.Range(0, 20).Select(second => second * 1000L)) && gaveUp.Count == 0 && tries is { GivenUp: false, FirstDrawn: 0 },
+            "freeze window: a drawn body's toggle not taking is tried again each second, not given up within 20 s");
+        Run(20000, 100000, _ => true);
+        Assertions.Check(gaveUp.SequenceEqual([20000L]) && tries is { GivenUp: true } && toggles.Where(at => at > 20000).SequenceEqual([22000L, 26000, 34000, 50000, 80000]),
+            "freeze window: given up 20 s after the first try, once; then tried again after 2, 4, 8, 16 and 30 s (the cap)");
+        var froze = Step(100050, frozen: true);
+        Assertions.Check(!froze.Toggle && froze.FrozeAfterAll && froze.State == null && tries == null, "freeze window: the freeze read on after giving up: frozen after all, the tries forgotten");
+        toggles.Clear();
+        var again = Step(100100);
+        Assertions.Check(again.Toggle && tries is { GivenUp: false, Next: 101100 } && !Step(100200, frozen: true).FrozeAfterAll,
+            "freeze window: freed later, tried again from scratch; frozen then is no freeze after all");
+
+        // Undrawn for the first 30 s: the 20 s count from the first drawn try.
+        tries = null;
+        gaveUp.Clear();
+        Run(0, 70000, at => at >= 30000);
+        Assertions.Check(gaveUp.SequenceEqual([50000L]) && tries is { First: 0, FirstDrawn: 30000 }, "freeze window: a body loading for 30 s gives up 20 s after its first drawn try");
+        // Never drawn: given up 60 s after the first try, so the copy resolves.
+        tries = null;
+        gaveUp.Clear();
+        Run(0, 70000, _ => false);
+        Assertions.Check(gaveUp.SequenceEqual([60000L]) && tries is { GivenUp: true, FirstDrawn: null }, "freeze window: a copy never drawn gives up 60 s after its first try");
+
+        // A status add clears the marker: no toggle meanwhile, the tries kept.
+        tries = null;
+        toggles.Clear();
+        Step(0);
+        var kept = tries;
+        var thawed = Step(1500, thawing: true);
+        Assertions.Check(!thawed.Toggle && tries == kept && Step(1600).Toggle && toggles.SequenceEqual([0L, 1600]), "freeze window: no toggle while thawing, tried at the next tick after");
+        // A toggle reading on at once: asked again frozen, the tries forgotten.
+        Assertions.Check(StandInFreeze.Decide(true, false, true, tries, 1600) is { Toggle: false, State: null, FrozeAfterAll: false }, "freeze window: a toggle that takes at once forgets the tries");
+
+        // An adopted copy whose own freeze isn't read yet: never toggled on a cleared marker, read once it can be trusted.
+        tries = null;
+        toggles.Clear();
+        var unread = Step(0, thawing: true, ownUnknown: true);
+        Assertions.Check(!unread.Toggle && unread.Own == null && tries == null && toggles.Count == 0, "freeze window: an adopted copy off on a cleared marker: not read, not toggled");
+        var readOff = Step(100, ownUnknown: true);
+        Assertions.Check(readOff is { Toggle: true, Own: false } && toggles.SequenceEqual([100L]), "freeze window: read off once trusted, kept, then toggled");
+        tries = null;
+        Assertions.Check(Step(200, frozen: true, thawing: true, ownUnknown: true) is { Toggle: false, Own: true } && Step(300) is { Own: null },
+            "freeze window: read on (trusted even on a cleared marker): kept, nothing toggled; a copy read already keeps nothing more");
     }
 
     /// <summary>
@@ -56,7 +133,10 @@ internal static partial class TogetherScenarios
         public bool InGPose { get; set; }
         public bool Busy { get; set; }
         public bool AutoReady;
-        /// <summary>No freeze takes (a clone in GPose's first moments, or a thaw), but on the actors in <see cref="GivenUp"/>.</summary>
+        /// <summary>
+        /// No freeze takes (a clone in GPose's first moments, or a thaw). The actors in <see cref="GivenUp"/> read settled but not frozen, until
+        /// a freeze takes on them (the mark goes, as the game side's does).
+        /// </summary>
         public bool FreezeOff;
         public readonly HashSet<StandInActor> GivenUp = [];
         /// <summary>A delete that throws (the spawn stays).</summary>
@@ -112,15 +192,18 @@ internal static partial class TogetherScenarios
 
         /// <summary>
         /// What adopting and putting back did, as the game side does it: the copies frozen before adoption (<see cref="PreFrozen"/>) never thawed, the
-        /// copies' edits (<see cref="Edited"/>) forgotten, their model transforms (the real store) back to what they had at adoption.
+        /// copies' edits (<see cref="Edited"/>) forgotten, their model transforms (the real store) back to what they had at adoption. A copy in
+        /// <see cref="Unread"/> (GPose's first frame) is adopted with its freeze unknown, never toggled until it is read (once out of the set),
+        /// and never thawed while still unknown.
         /// </summary>
         public readonly List<StandInActor> Adopted = [];
         public readonly List<StandInActor> Restored = [];
         public readonly List<StandInActor> Thawed = [];
         public readonly HashSet<StandInActor> PreFrozen = [];
+        public readonly HashSet<StandInActor> Unread = [];
         public readonly HashSet<int> Edited = [];
         public readonly ActorTransforms Transforms = new();
-        private readonly Dictionary<StandInActor, (bool Frozen, ModelPose? Model)> kept = [];
+        private readonly Dictionary<StandInActor, (bool? Frozen, ModelPose? Model)> kept = [];
 
         /// <summary>Adopted copies whose slot the game handed to another actor at the same index and address (the tracker's entry a new one).</summary>
         public readonly HashSet<StandInActor> Replaced = [];
@@ -130,7 +213,7 @@ internal static partial class TogetherScenarios
         public void Adopt(StandInActor copy)
         {
             Adopted.Add(copy);
-            kept[copy] = (PreFrozen.Contains(copy), Transforms.Get(copy.ObjectIndex));
+            kept[copy] = (Unread.Contains(copy) ? null : PreFrozen.Contains(copy), Transforms.Get(copy.ObjectIndex));
         }
 
         public void Restore(StandInActor copy)
@@ -141,7 +224,7 @@ internal static partial class TogetherScenarios
             Edited.Remove(copy.ObjectIndex);
             if (!ActorTransforms.SameValue(Transforms.Get(copy.ObjectIndex), was.Model))
                 Transforms.Restore(copy.ObjectIndex, was.Model);
-            if (!was.Frozen)
+            if (was.Frozen == false)
                 Thawed.Add(copy);
         }
 
@@ -158,9 +241,23 @@ internal static partial class TogetherScenarios
                 Deleted.Add(spawn);
         }
 
-        public void KeepFrozen(StandInActor actor) => Frozen.Add(actor);
+        /// <summary>The freeze asked (<see cref="Frozen"/>), but on an adopted copy whose own freeze isn't read yet; it is read first.</summary>
+        public void KeepFrozen(StandInActor actor)
+        {
+            if (kept.TryGetValue(actor, out var was) && was.Frozen == null)
+            {
+                if (Unread.Contains(actor))
+                    return;
+                kept[actor] = was with { Frozen = PreFrozen.Contains(actor) };
+            }
+            Frozen.Add(actor);
+            if (!FreezeOff)
+                GivenUp.Remove(actor);
+        }
 
         public bool FreezeSettled(StandInActor actor) => !FreezeOff || GivenUp.Contains(actor);
+
+        bool IStandInGame.Frozen(StandInActor actor) => !FreezeOff;
 
         public void Release(StandInActor actor)
         {
@@ -305,8 +402,8 @@ internal static partial class TogetherScenarios
             "the freeze taken: resolves that tick");
         world.FreezeOff = true;
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Frozen.Count == 4 && standIns.StatusOf(2)!.State == StandInState.Ready,
-            "a thaw later (a status add): still resolved, the freeze asked again");
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Frozen.Count == 4 && standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" },
+            "a thaw later (a status add): still resolved, the freeze asked again, never said not frozen");
         // A scene's Replace deletes the clone: the one made again waits for its own freeze.
         world.Live.Clear();
         now += StandIns.RetryMilliseconds;
@@ -324,15 +421,30 @@ internal static partial class TogetherScenarios
     {
         var world = new StandInWorld { InGPose = true, AutoReady = true, FreezeOff = true };
         world.Sources[("Bea", 40)] = BeaSource;
-        var standIns = new StandIns(world, () => 0);
+        var logged = new List<string>();
+        var standIns = new StandIns(world, () => 0, logged.Add);
+        var late = new List<(string Name, uint World)>();
+        standIns.FrozeLate += (name, home) => late.Add((name, home));
         var bea = new[] { Member(2, "Bea") };
         standIns.Reconcile(bea);
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == null, "the freeze not taking: not resolved");
-        world.GivenUp.Add(world.Live.Single());
+        Assertions.Check(standIns.Resolve("Bea", 40) == null && standIns.StatusOf(2) is { State: StandInState.Cloning, Text: "cloning" }, "the freeze not taking: not resolved");
+        var clone = world.Live.Single();
+        world.GivenUp.Add(clone);
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2)!.State == StandInState.Ready,
-            "the freeze given up on: resolves anyway, so poses still land (riding the animation)");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2) is { State: StandInState.Ready, NotFrozen: true, Text: "ready (202), not frozen" } && late.Count == 0,
+            "the freeze given up on: resolves anyway, so poses still land (riding the animation), the status says it isn't frozen");
+        world.FreezeOff = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" } && late.SequenceEqual([("Bea", 40u)]) &&
+                         !world.GivenUp.Contains(clone) && logged.Contains("GPose Together: Bea's stand-in at 202 froze; their pose goes on it again."),
+            "a toggle takes later: frozen, the status plain, the member's pose signalled to go on it again, logged");
+        standIns.Reconcile(bea);
+        world.FreezeOff = true;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2)!.Text == "ready (202)" && late.Count == 1,
+            "signalled once; a thaw after (a status add) neither says not frozen nor signals again");
     }
 
     static void StandInSourceShown()
@@ -942,7 +1054,133 @@ internal static partial class TogetherScenarios
         Assertions.Check(standIns.Resolve("Bea", 40) == 204, "the freeze takes: the copy resolves");
         world.FreezeOff = true;
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == 204, "a thaw later (a status add): still resolved");
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204 && standIns.StatusOf(2)!.Text == "copy (204)", "a thaw later (a status add): still resolved, never said not frozen");
+    }
+
+    static void StandInCopyFreezeLate()
+    {
+        // A venue copy adopted at GPose entry takes no toggle until its body loads (some 6 s in, measured), or not at all.
+        var world = WithBeaCopy();
+        world.FreezeOff = true;
+        long now = 0;
+        var logged = new List<string>();
+        var standIns = new StandIns(world, () => now, logged.Add);
+        var late = new List<(string Name, uint World)>();
+        standIns.FrozeLate += (name, home) => late.Add((name, home));
+        var bea = new[] { Member(2, "Bea") };
+        for (var tick = 0; tick < 6; tick++)
+        {
+            now += 100;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(standIns.Resolve("Bea", 40) == null && world.Frozen.Count(frozen => frozen == BeaCopy) == 5 && world.Clones == 0 &&
+                         standIns.StatusOf(2) is { State: StandInState.Adopted, Settled: false, Text: "copy (204), freezing" },
+            "the copy's freeze not settling: not resolved, the freeze asked every tick, the status freezing");
+        world.GivenUp.Add(BeaCopy);
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204 && standIns.StatusOf(2) is { State: StandInState.Adopted, Settled: true, NotFrozen: true, Text: "copy (204), not frozen" } &&
+                         late.Count == 0, "given up on: resolves (poses ride its animation), the status not frozen, no clone");
+        world.FreezeOff = false;
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204 && standIns.StatusOf(2)!.Text == "copy (204)" && late.SequenceEqual([("Bea", 40u)]) &&
+                         logged.Count(line => line == "GPose Together: Bea's stand-in at 204 froze; their pose goes on it again.") == 1,
+            "frozen after all: the status plain, the member's pose signalled once to go on it again");
+        world.FreezeOff = true;
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204 && standIns.StatusOf(2)!.Text == "copy (204)" && late.Count == 1, "a thaw after: still resolved, nothing more");
+
+        // A copy that freezes before it's given up on: resolved once frozen, nothing signalled.
+        var settles = WithBeaCopy();
+        settles.FreezeOff = true;
+        var quiet = new StandIns(settles, () => now);
+        var none = 0;
+        quiet.FrozeLate += (_, _) => none++;
+        quiet.Reconcile(bea);
+        quiet.Reconcile(bea);
+        quiet.Reconcile(bea);
+        Assertions.Check(quiet.Resolve("Bea", 40) == null && quiet.StatusOf(2)!.Text == "copy (204), freezing", "freezing: not resolved");
+        settles.FreezeOff = false;
+        quiet.Reconcile(bea);
+        Assertions.Check(quiet.Resolve("Bea", 40) == 204 && quiet.StatusOf(2)!.Text == "copy (204)" && none == 0, "frozen in time: resolves, plain status, no re-apply signalled");
+    }
+
+    static void StandInCopyFreezeUnread()
+    {
+        var bea = new[] { Member(2, "Bea") };
+        // Adopted in GPose's first frame, its own freeze unreadable: never toggled, so never thawed when put back.
+        var world = WithBeaCopy();
+        world.Unread.Add(BeaCopy);
+        world.FreezeOff = true;
+        var standIns = new StandIns(world, () => 0);
+        for (var tick = 0; tick < 3; tick++)
+            standIns.Reconcile(bea);
+        Assertions.Check(world.Adopted.SequenceEqual([BeaCopy]) && !world.Frozen.Contains(BeaCopy) && standIns.Resolve("Bea", 40) == null &&
+                         standIns.StatusOf(2)!.Text == "copy (204), freezing", "its freeze unread: not toggled, not resolved, freezing");
+        standIns.Reconcile([]);
+        Assertions.Check(world.Restored.SequenceEqual([BeaCopy]) && world.Thawed.Count == 0, "Bea leaves while it is still unread: put back, no thaw");
+
+        // Read later, off: then frozen by us, so thawed when put back.
+        var read = WithBeaCopy();
+        read.Unread.Add(BeaCopy);
+        read.FreezeOff = true;
+        var later = new StandIns(read, () => 0);
+        later.Reconcile(bea);
+        later.Reconcile(bea);
+        read.Unread.Remove(BeaCopy);
+        later.Reconcile(bea);
+        Assertions.Check(read.Frozen.SequenceEqual([BeaCopy]) && later.Resolve("Bea", 40) == null, "readable: its freeze read, then asked");
+        read.FreezeOff = false;
+        later.Reconcile(bea);
+        Assertions.Check(later.Resolve("Bea", 40) == 204, "frozen: resolves");
+        later.Reconcile([]);
+        Assertions.Check(read.Restored.SequenceEqual([BeaCopy]) && read.Thawed.SequenceEqual([BeaCopy]), "Bea leaves: read off before our freeze, so thawed");
+
+        // Read later, already frozen by itself: left frozen.
+        var own = WithBeaCopy();
+        own.Unread.Add(BeaCopy);
+        own.PreFrozen.Add(BeaCopy);
+        var selfFrozen = new StandIns(own, () => 0);
+        selfFrozen.Reconcile(bea);
+        own.Unread.Remove(BeaCopy);
+        selfFrozen.Reconcile(bea);
+        selfFrozen.Reconcile([]);
+        Assertions.Check(selfFrozen.Resolve("Bea", 40) == null && own.Restored.SequenceEqual([BeaCopy]) && own.Thawed.Count == 0, "read on by itself: put back still frozen");
+    }
+
+    static void StandInFrozenLateReapplies()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        var (b, world) = WithStandIns(relay, "Bea", 2, sees: a);
+        world.FreezeOff = true;
+        var players = Lobby(relay, a, b);
+        var clone = world.Live.Single();
+        Assertions.Check(b.StandIns!.Resolve("Ada", 40) == null, "re-apply: the clone's freeze not taking, Ada not resolved");
+        world.GivenUp.Add(clone);
+        var moved = new ActorTransform(new Vector3(4, 0, 6), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.7f), Vector3.One);
+        a.Transforms.Set(You, Origin, moved);
+        a.Frame();
+        a.Gestures.Begin(Key(You));
+        a.TurnHand(0.6f);
+        a.Gestures.End();
+        Tick(players, 3);
+        Assertions.Check(b.StandIns.Resolve("Ada", 40) == Other && b.StandIns.StatusOf(a.Session.You)!.Text == "ready (202), not frozen" &&
+                         b.Recorder.Poses.Count > 0 && b.Recorder.Poses.All(pose => pose.Index == Other) && b.Recorder.Models is [{ Index: Other }],
+            "given up on: resolved, Ada's pose and model transform land on it (riding its animation)");
+        var poses = b.Recorder.Poses.Count;
+        var sent = a.Wire!.Data;
+        world.FreezeOff = false;
+        Tick(players, 1);
+        Assertions.Check(b.Recorder.Poses.Count == poses + 1 && b.Recorder.Poses[^1].Index == Other && b.Recorder.Poses[^1].Pose.Bones.Count > 0 &&
+                         b.Recorder.Models is [{ Index: Other }, { Index: Other, Value: var again }] && again.IsApproximately(moved) &&
+                         b.StandIns.StatusOf(a.Session.You)!.Text == "ready (202)",
+            "frozen later: Ada's kept pose and model transform applied again to the same stand-in, at once");
+        Tick(players, 3);
+        Assertions.Check(b.Recorder.Poses.Count == poses + 1 && b.Recorder.Models.Count == 2 && a.Wire.Data == sent && b.Apply.Pending == 0,
+            "once only, and nothing asked of Ada");
+        a.Session.Dispose();
+        b.Session.Dispose();
     }
 
     static void StandInOwnCloneNoCopy()
@@ -1055,14 +1293,16 @@ internal static partial class TogetherScenarios
 
         // GPose ends: the copy goes with GPose's actors.
         var ended = WithBeaCopy();
-        var gone = new StandIns(ended, () => now);
+        var endLog = new List<string>();
+        var gone = new StandIns(ended, () => now, endLog.Add);
         gone.Reconcile(bea);
         gone.Reconcile(bea);
         ended.EndGPose();
         ended.TrackedActors.Clear();
         gone.Reconcile(bea);
         Assertions.Check(ended.Restored.Count == 0 && ended.Released.SequenceEqual([BeaCopy]) && !gone.IsStandIn(204) && ended.Clones == 0 &&
-                         gone.StatusOf(2)!.State == StandInState.WaitingForGPose, "GPose ends: the copy released with nothing put back, waiting for GPose");
+                         gone.StatusOf(2)!.State == StandInState.WaitingForGPose && endLog.Contains("GPose Together: GPose ended; Bea's GPose copy at 204 no longer stands in.") &&
+                         !endLog.Any(line => line.Contains("back to the clone")), "GPose ends: the copy released with nothing put back, waiting for GPose, logged as GPose's end");
 
         // The copy's slot handed to another actor at the same index and address (no copy of Bea's): the copy gone, its successor never put back.
         StandInWorld Replaced(out StandIns standing)
