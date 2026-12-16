@@ -26,6 +26,10 @@ internal sealed class PoseSession : IDisposable
     private readonly HookStatus tickErrors = new("Pose session tick", "framework tick");
     // The bones the lights, props and camera tracking read, and the actor the camera orbits, asked each tick.
     private readonly BoneLinkGame? boneLinkGame;
+    private ulong hdrStateSequence;
+
+    public Func<NativeHdrSettings>? ReadNativeHdr { get; set; }
+    public Func<Resize.ReShadeLink?>? ReadAddonLink { get; set; }
 
     public PoseSession(IDalamudPluginInterface pluginInterface, IFramework framework, IClientState clientState, IObjectTable objects, ISigScanner scanner,
         IGameInteropProvider interop, IDataManager data, Func<bool> hidePlayerNames, Func<int> cameraUndoSize, Func<LinkPlugin, bool> pluginAllowed, IPluginLog log)
@@ -635,13 +639,45 @@ internal sealed class PoseSession : IDisposable
             Models.Tick();
             var dt = (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
             postFxElapsed += dt;
-            if (GPose.IsGPosing && PostFx.AnyEnabled)
-                PostFxHost.Tick(PostFx, Lights, ResolveFocusEyeWorld, dt, postFxElapsed);
+            StepNativeHdrAndPostFx(dt);
         }
         catch (Exception error)
         {
             tickErrors.Fail(error, log);
         }
+    }
+
+    private void StepNativeHdrAndPostFx(float dt)
+    {
+        var nh = ReadNativeHdr?.Invoke();
+        var link = ReadAddonLink?.Invoke();
+        Resize.WrpHdrStatus? hdrStatus = null;
+        if (link != null)
+        {
+            var clean = (nh ?? NativeHdrSettings.Default).Sanitize();
+            if (link.HdrAddonSupported)
+            {
+                link.UpdateHdr(new Resize.WrpHdrState
+                {
+                    Size = 64,
+                    Flags = clean.Enabled ? Resize.WrpHdrFlags.Active : 0u,
+                    UiPaperWhiteNits = clean.UiPaperWhiteNits,
+                    Sequence = ++hdrStateSequence,
+                });
+            }
+            else
+            {
+                link.RefreshHdrStatus();
+            }
+            hdrStatus = link.LastHdrStatus;
+        }
+        var gposeFx = GPose.IsGPosing && PostFx.AnyEnabled;
+        var scRgb = PostFxHost.SwapchainIsScRgb || (hdrStatus is { Size: > 0 } hs && (hs.Flags & Resize.WrpHdrFlags.SwapchainScRgb) != 0);
+        var nhWanted = (nh is { Enabled: true, Bypass: false } && scRgb) || PostFxHost.HasPendingHdrScreenshot;
+        if (gposeFx || nhWanted)
+            PostFxHost.Tick(PostFx, Lights, ResolveFocusEyeWorld, dt, postFxElapsed, nh, hdrStatus);
+        else
+            PostFxHost.Disable();
     }
 
     private void OnGPoseChanged(bool gposing)
@@ -666,6 +702,7 @@ internal sealed class PoseSession : IDisposable
         RestoreCamera("GPose ended");
         RestoreWorld(WorldExit.GPoseEnded, "GPose ended");
         PostFx.Clear();
+        StepNativeHdrAndPostFx(0f);
         // The game has taken the GPose actors down with GPose: the looks' baselines and redraws are forgotten with no game call.
         RestoreLooks(LookExit.GPoseEnded, "GPose ended");
         // The plugin changes on GPose actors go back by the player's name (the actors are gone), before our spawns' delete undoes theirs.

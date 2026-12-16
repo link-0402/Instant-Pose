@@ -50,6 +50,10 @@ internal struct PostFxFrameData
     public string? LutFilePath { get; set; }
     public bool UsePreTonemapHdr { get; set; }
     public HdrDebugView HdrDebugView { get; set; }
+    public bool NativeHdrActive { get; set; }
+    public NativeHdrFrameParams NativeHdr { get; set; }
+    public bool SwapchainIsScRgb { get; set; }
+    public bool DlssActive { get; set; }
     public bool CaptureGBuffer { get; set; }
     public GBufferDebugView GBufferDebugView { get; set; }
     public bool ShaderLightsActive { get; set; }

@@ -67,6 +67,7 @@
     <Compile Include="..\InstantPose\Game\BloomFlare.cs" Link="Plugin\BloomFlare.cs" />
     <Compile Include="..\InstantPose\Game\ColorGrade.cs" Link="Plugin\ColorGrade.cs" />
     <Compile Include="..\InstantPose\Game\EngineHooks.cs" Link="Plugin\EngineHooks.cs" />
+    <Compile Include="..\InstantPose\Game\NativeHdr.cs" Link="Plugin\NativeHdr.cs" />
     <Compile Include="..\InstantPose\Game\ShaderLights.cs" Link="Plugin\ShaderLights.cs" />
     <Compile Include="..\InstantPose\Game\Ssgi.cs" Link="Plugin\Ssgi.cs" />
     <Compile Include="..\InstantPose\Game\Ssr.cs" Link="Plugin\Ssr.cs" />
@@ -74,6 +75,8 @@
     <Compile Include="..\InstantPose\Game\PostFxController.cs" Link="Plugin\PostFxController.cs" />
     <Compile Include="..\InstantPose\Graphics\D3D11Interop.cs" Link="Plugin\Graphics\D3D11Interop.cs" />
     <Compile Include="..\InstantPose\Graphics\HdrCapture.cs" Link="Plugin\Graphics\HdrCapture.cs" />
+    <Compile Include="..\InstantPose\Graphics\HdrScreenshotWriter.cs" Link="Plugin\Graphics\HdrScreenshotWriter.cs" />
+    <Compile Include="..\InstantPose\Graphics\NativeHdrShaderSource.cs" Link="Plugin\Graphics\NativeHdrShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\GBufferCapture.cs" Link="Plugin\Graphics\GBufferCapture.cs" />
     <Compile Include="..\InstantPose\Graphics\IPostFxPass.cs" Link="Plugin\Graphics\IPostFxPass.cs" />
     <Compile Include="..\InstantPose\Graphics\PostFxPipeline.cs" Link="Plugin\Graphics\PostFxPipeline.cs" />

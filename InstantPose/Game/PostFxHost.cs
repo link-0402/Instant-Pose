@@ -85,6 +85,11 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private bool lastHdrActive;
     private uint lastHdrWidth, lastHdrHeight;
     private bool lastHdrFellBack;
+    private bool lastSwapchainIsScRgb;
+    private bool lastUsedNativeHdrOutput;
+    private bool lastDlssActive;
+    private bool lastDisplayHdrActive;
+    private float lastDisplayMaxNits;
     private bool lastGBufActive;
     private uint lastGBufWidth, lastGBufHeight;
     private float smoothedFocusDist = 3.0f;
@@ -97,6 +102,14 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private bool lastLutLoaded;
     private int lastLutSize;
     private string? lastGradeProblem;
+
+    // Native HDR screenshot capture queue
+    private sealed record PendingHdrShot(HdrScreenshotFormat Format, string Path);
+    private PendingHdrShot? pendingScreenshot;
+    private int shotWaitFrames;
+    private int hdrScreenshotSaving;
+    private string? lastHdrScreenshotPath;
+    private string? lastHdrScreenshotProblem;
 
     // Live frame diagnostics (zero render-thread allocation unless trace captured)
     public volatile bool ForcePresent;
@@ -170,12 +183,17 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         BackdropsFolder = configFolder != null ? Path.Combine(configFolder, "Backdrops") : null;
         SpritesFolder = configFolder != null ? Path.Combine(configFolder, "Sprites") : null;
         LutsFolder = configFolder != null ? Path.Combine(configFolder, "LUTs") : null;
+        var pics = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        DefaultHdrScreenshotsFolder = !string.IsNullOrWhiteSpace(pics)
+            ? Path.Combine(pics, "InstantPose HDR")
+            : (configFolder != null ? Path.Combine(configFolder, "HdrScreenshots") : Path.Combine(Path.GetTempPath(), "InstantPose HDR"));
         RefreshAssetLists();
     }
 
     public string? BackdropsFolder { get; }
     public string? SpritesFolder { get; }
     public string? LutsFolder { get; }
+    public string DefaultHdrScreenshotsFolder { get; }
     public IReadOnlyList<string> BackdropFiles => backdropFiles;
     public IReadOnlyList<string> SpriteFiles => spriteFiles;
     public IReadOnlyList<string> LutFiles => lutFiles;
@@ -185,6 +203,26 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     public bool LastLutLoaded => lastLutLoaded;
     public int LastLutSize => lastLutSize;
     public string? LastGradeProblem => lastGradeProblem;
+    public bool HasPendingHdrScreenshot => Volatile.Read(ref pendingScreenshot) != null;
+    public bool SwapchainIsScRgb => lastSwapchainIsScRgb;
+    public bool LastUsedNativeHdrOutput => lastUsedNativeHdrOutput;
+    public bool LastDlssActive => lastDlssActive;
+    public bool LastDisplayHdrActive => lastDisplayHdrActive;
+    public float LastDisplayMaxNits => lastDisplayMaxNits;
+    public bool HdrScreenshotBusy => Volatile.Read(ref hdrScreenshotSaving) != 0;
+    public string? LastHdrScreenshotPath => lastHdrScreenshotPath;
+    public string? LastHdrScreenshotProblem => lastHdrScreenshotProblem;
+
+    public string RequestHdrScreenshot(HdrScreenshotFormat format, string? customFolder = null, string? explicitPath = null)
+    {
+        var ext = format == HdrScreenshotFormat.OpenExr ? ".exr" : ".png";
+        var folder = string.IsNullOrWhiteSpace(customFolder) ? DefaultHdrScreenshotsFolder : customFolder.Trim();
+        var path = explicitPath ?? Path.Combine(folder, $"ffxiv_hdr_{DateTime.Now:yyyyMMdd_HHmmss_fff}{ext}");
+        lastHdrScreenshotProblem = null;
+        shotWaitFrames = 0;
+        Interlocked.Exchange(ref pendingScreenshot, new PendingHdrShot(format, path));
+        return path;
+    }
 
     public void RefreshAssetLists()
     {
@@ -316,6 +354,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             lastHdrWidth = 0;
             lastHdrHeight = 0;
             lastHdrFellBack = false;
+            lastUsedNativeHdrOutput = false;
             lastGBufActive = false;
             lastGBufWidth = 0;
             lastGBufHeight = 0;
@@ -332,13 +371,37 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
     /// <summary>
     /// Samples live FFXIV camera, depth target, and linked scene entities on the framework thread and publishes GPU constants.
+    /// Runs in GPose for PostFX passes and outside GPose whenever Native HDR (or an HDR screenshot) is active.
     /// </summary>
-    public void Tick(PostFxController controller, LightList lights, Func<int?, Vector3?>? resolveEyeWorld, float dt, float totalSeconds)
+    public void Tick(
+        PostFxController controller,
+        LightList lights,
+        Func<int?, Vector3?>? resolveEyeWorld,
+        float dt,
+        float totalSeconds,
+        NativeHdrSettings? nativeHdr = null,
+        Resize.WrpHdrStatus? addonHdrStatus = null)
     {
         if (disposed)
             return;
 
-        if (!controller.AnyEnabled || !inGPose())
+        if (addonHdrStatus is { Size: > 0 } hs)
+        {
+            lastDisplayHdrActive = (hs.Flags & Resize.WrpHdrFlags.DisplayHdr) != 0;
+            if (float.IsFinite(hs.DisplayMaxNits) && hs.DisplayMaxNits > 0f)
+                lastDisplayMaxNits = hs.DisplayMaxNits;
+            if ((hs.Flags & Resize.WrpHdrFlags.SwapchainScRgb) != 0)
+                lastSwapchainIsScRgb = true;
+        }
+
+        var bbScRgb = DetectSwapchainIsScRgb() || (addonHdrStatus is { Size: > 0 } hs2 && (hs2.Flags & Resize.WrpHdrFlags.SwapchainScRgb) != 0);
+        var nh = (nativeHdr ?? NativeHdrSettings.Default).Sanitize();
+        var gposing = inGPose();
+        var gposeFxActive = gposing && controller.AnyEnabled;
+        var pendingShot = Volatile.Read(ref pendingScreenshot) != null;
+        var nativeHdrWanted = (nh.Enabled && !nh.Bypass && bbScRgb) || pendingShot;
+
+        if (!gposeFxActive && !nativeHdrWanted)
         {
             Disable();
             return;
@@ -361,12 +424,50 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         if (width < 16 || height < 16)
             return;
 
+        var solidSel = depthTarget.Read(DepthMode.Solid);
+        var solidDepthTex = solidSel is { Resource: not 0 } ssel ? (nint)ssel.Resource : 0;
+
+        if (!gposeFxActive)
+        {
+            var sceneW0 = solidSel is { SceneWidth: > 0 } ssW ? ssW.SceneWidth : width;
+            var sceneH0 = solidSel is { SceneHeight: > 0 } ssH ? ssH.SceneHeight : height;
+            var dlss0 = sceneW0 > 0 && sceneH0 > 0 && (sceneW0 < width || sceneH0 < height);
+            lastDlssActive = dlss0;
+            var liveFrame = new PostFxFrameData
+            {
+                Width = width,
+                Height = height,
+                TimeSeconds = totalSeconds,
+                DepthScale = Vector2.One,
+                Bypass = false,
+                UsePreTonemapHdr = true,
+                HdrDebugView = nh.DebugView,
+                NativeHdrActive = nh.Enabled && !nh.Bypass && bbScRgb,
+                NativeHdr = NativeHdrMath.Build(nh, lastDisplayMaxNits),
+                SwapchainIsScRgb = bbScRgb,
+                DlssActive = dlss0,
+            };
+
+            lock (stateLock)
+            {
+                currentFrame = liveFrame;
+                bypassSnapshot = nh.Bypass;
+                currentDepthTex = solidDepthTex;
+                currentSolidDepthTex = solidDepthTex;
+                currentSceneWidth = sceneW0;
+                currentSceneHeight = sceneH0;
+                wantHdrCapture = true;
+                wantGBufCapture = false;
+                depthFellBack = false;
+                active = true;
+            }
+            return;
+        }
+
         var camera = GameCamera.Read();
         var (nearPlane, farPlane) = ReadPlanes();
         var depthSel = depthTarget.Read(DepthMode.WithHairStrands);
         var depthTex = depthSel is { Resource: not 0 } sel ? (nint)sel.Resource : 0;
-        var solidSel = depthTarget.Read(DepthMode.Solid);
-        var solidDepthTex = solidSel is { Resource: not 0 } ssel ? (nint)ssel.Resource : 0;
         var sceneW = depthSel is { SceneWidth: > 0 } dsW ? dsW.SceneWidth : width;
         var sceneH = depthSel is { SceneHeight: > 0 } dsH ? dsH.SceneHeight : height;
         var eh = controller.EngineHooks;
@@ -539,6 +640,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ssr, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
             reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
 
+        var dlss = sceneW > 0 && sceneH > 0 && (sceneW < width || sceneH < height);
+        lastDlssActive = dlss;
+
         var frame = new PostFxFrameData
         {
             Width = width,
@@ -576,8 +680,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ColorGradeActive = cg.Enabled,
             ColorGrade = builtGrade,
             LutFilePath = lutPath,
-            UsePreTonemapHdr = eh.UsePreTonemapHdr,
-            HdrDebugView = eh.HdrDebugView,
+            UsePreTonemapHdr = eh.UsePreTonemapHdr || nativeHdrWanted,
+            HdrDebugView = eh.UsePreTonemapHdr && eh.HdrDebugView != HdrDebugView.Final ? eh.HdrDebugView : nh.DebugView,
+            NativeHdrActive = nh.Enabled && !nh.Bypass && bbScRgb,
+            NativeHdr = NativeHdrMath.Build(nh, lastDisplayMaxNits),
+            SwapchainIsScRgb = bbScRgb,
+            DlssActive = dlss,
             CaptureGBuffer = wantGBuf,
             GBufferDebugView = eh.GBufferDebugView,
             ShaderLightsActive = sl.Enabled && depthTex != 0 && builtShaderLights.LightCount > 0,
@@ -603,7 +711,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             currentSolidDepthTex = solidDepthTex;
             currentSceneWidth = sceneW;
             currentSceneHeight = sceneH;
-            wantHdrCapture = eh.UsePreTonemapHdr;
+            wantHdrCapture = frame.UsePreTonemapHdr;
             wantGBufCapture = wantGBuf;
             depthFellBack = depthSel?.FellBack ?? false;
             active = true;
@@ -731,6 +839,31 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         ReleaseTrackedCapturePointers();
     }
 
+    private bool DetectSwapchainIsScRgb()
+    {
+        var sc = targetSwapChain;
+        if (sc == 0)
+        {
+            var kd = KernelDevice.Instance();
+            if (kd != null && kd->SwapChain != null)
+                sc = (nint)kd->SwapChain->DXGISwapChain;
+        }
+        if (sc != 0 && D3D11Interop.SwapChainGetBuffer(sc, 0, D3D11Interop.IidID3D11Texture2D, out var bb) >= 0 && bb != 0)
+        {
+            try
+            {
+                D3D11Interop.Texture2DGetDesc(bb, out var desc);
+                lastSwapchainIsScRgb = desc.Format == D3D11Interop.DxgiFormatR16G16B16A16Float;
+                return lastSwapchainIsScRgb;
+            }
+            finally
+            {
+                D3D11Interop.SafeRelease(ref bb);
+            }
+        }
+        return lastSwapchainIsScRgb;
+    }
+
     private void RefreshBackbufferPointer()
     {
         if (targetSwapChain == 0)
@@ -738,6 +871,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         if (D3D11Interop.SwapChainGetBuffer(targetSwapChain, 0, D3D11Interop.IidID3D11Texture2D, out var bb) >= 0 && bb != 0)
         {
             cachedBackbufferTex = bb;
+            D3D11Interop.Texture2DGetDesc(bb, out var desc);
+            lastSwapchainIsScRgb = desc.Format == D3D11Interop.DxgiFormatR16G16B16A16Float;
             D3D11Interop.SafeRelease(ref bb);
         }
     }
@@ -940,8 +1075,15 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     fmt3);
             }
 
-            // FFXIV finished drawing the 3D scene blit onto the SwapChain backbuffer and is switching away to UI/nameplates.
-            if (!ForcePresent && inBackbufferBlit && !renderedThisFrame && !isBbPassWithoutDsv && cachedBackbufferTex != 0)
+            var isSceneDepth = dsvTex != 0 && ((depthTex != 0 && dsvTex == depthTex) || (depthTex == 0 && numViews >= 3));
+
+            // FFXIV sometimes clears/touches the backbuffer mid-scene before returning to scene depth (#39 -> #40).
+            // Only treat a switch away from [BB] as the Pre-UI transition when we are not returning to 3D scene depth.
+            if (isSceneDepth)
+            {
+                inBackbufferBlit = false;
+            }
+            else if (!ForcePresent && inBackbufferBlit && !renderedThisFrame && !isBbPassWithoutDsv && cachedBackbufferTex != 0)
             {
                 inBackbufferBlit = false;
                 renderedThisFrame = true;
@@ -1653,10 +1795,13 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 HairGBufferScale = hairGBufScale,
             };
 
+            var pendingShot = Volatile.Read(ref pendingScreenshot);
+            var captureShot = pendingShot != null && hdrReady;
+
             inOurRender = true;
             try
             {
-                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex))
+                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex, captureShot, out var capturedNits))
                 {
                     Interlocked.Increment(ref framesRendered);
                     if (isPreUi)
@@ -1665,13 +1810,29 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                         Interlocked.Increment(ref fallbackFrames);
                     lastWasPreUi = isPreUi;
                     lastHdrActive = pipeline.LastUsedHdrInput;
+                    lastUsedNativeHdrOutput = pipeline.LastUsedNativeHdrOutput;
                     lastHdrWidth = captures.HdrWidth;
                     lastHdrHeight = captures.HdrHeight;
                     lastHdrFellBack = frame.UsePreTonemapHdr && !pipeline.LastUsedHdrInput;
+                    lastSwapchainIsScRgb = pipeline.LastBackbufferFormat == D3D11Interop.DxgiFormatR16G16B16A16Float;
                     lastGBufActive = pipeline.LastRenderHadGBuffer;
                     lastGBufWidth = captures.GBufferWidth;
                     lastGBufHeight = captures.GBufferHeight;
                     lastProblem = pipeline.Problem ?? hdrCapture?.Problem ?? gbufCapture?.Problem ?? hairGBufCapture?.Problem;
+
+                    if (captureShot && capturedNits != null && Interlocked.CompareExchange(ref pendingScreenshot, null, pendingShot) == pendingShot)
+                    {
+                        shotWaitFrames = 0;
+                        var shotW = pipeline.Width;
+                        var shotH = pipeline.Height;
+                        StartSaveHdrScreenshot(pendingShot!, shotW, shotH, capturedNits);
+                    }
+                    else if (pendingShot != null && !hdrReady && ++shotWaitFrames > 45)
+                    {
+                        if (Interlocked.CompareExchange(ref pendingScreenshot, null, pendingShot) == pendingShot)
+                            lastHdrScreenshotProblem = "No 3D HDR scene buffer captured (enter gameplay or GPose).";
+                        shotWaitFrames = 0;
+                    }
                 }
                 else
                 {
@@ -1699,5 +1860,35 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var near = float.IsFinite(render->NearPlane) && render->NearPlane > 1e-4f ? render->NearPlane : 0.1f;
         var far = float.IsFinite(render->FarPlane) && render->FarPlane > near ? render->FarPlane : 1000f;
         return (near, far);
+    }
+
+    private void StartSaveHdrScreenshot(PendingHdrShot shot, uint width, uint height, Half[] pixelsNits)
+    {
+        Interlocked.Increment(ref hdrScreenshotSaving);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(shot.Path);
+                if (!string.IsNullOrWhiteSpace(dir))
+                    Directory.CreateDirectory(dir);
+                using var fs = new FileStream(shot.Path, FileMode.Create, FileAccess.Write, FileShare.None);
+                if (shot.Format == HdrScreenshotFormat.OpenExr)
+                    HdrScreenshotWriter.WriteOpenExr(fs, width, height, pixelsNits);
+                else
+                    HdrScreenshotWriter.WriteHdr10Png(fs, width, height, pixelsNits);
+                lastHdrScreenshotPath = shot.Path;
+                lastHdrScreenshotProblem = null;
+            }
+            catch (Exception ex)
+            {
+                lastHdrScreenshotProblem = $"HDR screenshot save failed: {ex.Message}";
+                log.Warning(ex, "HDR screenshot save failed.");
+            }
+            finally
+            {
+                Interlocked.Decrement(ref hdrScreenshotSaving);
+            }
+        });
     }
 }

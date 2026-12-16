@@ -1,10 +1,11 @@
 namespace InstantPose.Game;
 
-internal enum HdrDebugView
+public enum HdrDebugView
 {
     Final = 0,
     HdrHeatmap = 1,
     HdrRaw = 2,
+    NitsHeatmap = 3,
 }
 
 internal enum GBufferDebugView

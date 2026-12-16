@@ -30,6 +30,27 @@ static void link_tests() {
     WrpStatus out {}; WRP_GetStatus(&out);
     CHECK(out.size == 64 && out.sequence == 7 && out.preview_width == 2560);
     WRP_Publish(nullptr); WRP_GetStatus(nullptr);                                        // no crash
+
+    CHECK(sizeof(WrpHdrState) == 64 && sizeof(WrpHdrStatus) == 64);
+    CHECK(offsetof(WrpHdrState, ui_paper_white_nits) == 8 && offsetof(WrpHdrState, sequence) == 16);
+    CHECK(offsetof(WrpHdrStatus, tick) == 8 && offsetof(WrpHdrStatus, display_min_nits) == 16);
+    CHECK(offsetof(WrpHdrStatus, width) == 32 && offsetof(WrpHdrStatus, height) == 36);
+    CHECK(WRP_HdrApiVersion() == 1);
+    WrpHdrState hs {}; hs.size = 64; hs.flags = wrp::hdr_state_active;
+    hs.ui_paper_white_nits = 180.0f; hs.sequence = 11;
+    wrp::publish_hdr_at(hs, 100);
+    CHECK(wrp::current_hdr_state(1100).flags == hs.flags && wrp::current_hdr_state(1100).ui_paper_white_nits == 180.0f);
+    CHECK(wrp::current_hdr_state(1101).flags == 0 && wrp::current_hdr_state(1101).size == 64);
+    CHECK(wrp::current_hdr_state(99).flags == 0);
+    CHECK(wrp::hdr_plugin_connected(1100) && !wrp::hdr_plugin_connected(1101));
+    WrpHdrState hbad = hs; hbad.size = 32; hbad.flags = 0; wrp::publish_hdr_at(hbad, 200);
+    CHECK(wrp::current_hdr_state(300).flags == hs.flags);
+    WrpHdrStatus hst {}; hst.flags = wrp::hdr_status_swapchain_scrgb | wrp::hdr_status_display_hdr;
+    hst.display_max_nits = 410.0f; hst.active_ui_paper_white_nits = 180.0f; hst.width = 3440; hst.height = 1440;
+    wrp::set_hdr_status(hst);
+    WrpHdrStatus hout {}; WRP_GetHdrStatus(&hout);
+    CHECK(hout.size == 64 && hout.display_max_nits == 410.0f && hout.width == 3440 && hout.height == 1440);
+    WRP_PublishHdr(nullptr); WRP_GetHdrStatus(nullptr); WRP_SetHdrStartup(1, 160.0f);
 }
 
 static void geometry_tests() {

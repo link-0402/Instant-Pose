@@ -140,6 +140,27 @@ internal sealed partial class BridgeTools
                     session.PostFxHost.RequestFrameTrace();
                 return OnFramework(EffectsTraceNode);
 
+            case "hdr_screenshot":
+            {
+                var fmtStr = String(arguments, "format") ?? "png";
+                var fmt = fmtStr.Equals("exr", StringComparison.OrdinalIgnoreCase)
+                    ? Graphics.HdrScreenshotFormat.OpenExr
+                    : Graphics.HdrScreenshotFormat.Hdr10Png;
+                var explicitPath = String(arguments, "path");
+                return OnFramework(() =>
+                {
+                    var outPath = session.PostFxHost.RequestHdrScreenshot(fmt, null, explicitPath);
+                    var nh = session.ReadNativeHdr?.Invoke();
+                    session.PostFxHost.Tick(session.PostFx, session.Lights, session.ResolveFocusEyeWorld, 0f, 0f, nh, session.ReadAddonLink?.Invoke()?.LastHdrStatus);
+                    return new JsonObject
+                    {
+                        ["message"] = $"Requested {fmt} screenshot.",
+                        ["path"] = outPath,
+                        ["pending"] = session.PostFxHost.HasPendingHdrScreenshot,
+                    };
+                });
+            }
+
             case "preset_list":
                 return OnFramework(() => EffectsPresetsNode("Effects presets."));
 
@@ -178,7 +199,7 @@ internal sealed partial class BridgeTools
             }
 
             default:
-                throw new ArgumentException($"Unknown effects action '{action}': get, set, off, trace, preset_list, preset_save, preset_apply or preset_delete.");
+                throw new ArgumentException($"Unknown effects action '{action}': get, set, off, trace, hdr_screenshot, preset_list, preset_save, preset_apply or preset_delete.");
         }
     }
 
@@ -328,6 +349,21 @@ internal sealed partial class BridgeTools
                 ["width"] = st.HdrWidth,
                 ["height"] = st.HdrHeight,
                 ["fellBack"] = st.HdrFellBack,
+            },
+            ["nativeHdr"] = new JsonObject
+            {
+                ["enabled"] = session.ReadNativeHdr?.Invoke().Enabled ?? false,
+                ["bypass"] = session.ReadNativeHdr?.Invoke().Bypass ?? false,
+                ["swapchainScRgb"] = host.SwapchainIsScRgb,
+                ["nativeHdrOutput"] = host.LastUsedNativeHdrOutput,
+                ["dlssActive"] = host.LastDlssActive,
+                ["displayHdrActive"] = host.LastDisplayHdrActive,
+                ["displayMaxNits"] = Finite(host.LastDisplayMaxNits),
+                ["hdrCaptureActive"] = st.HdrActive,
+                ["hdrCaptureSize"] = $"{st.HdrWidth}x{st.HdrHeight}",
+                ["screenshotBusy"] = host.HdrScreenshotBusy,
+                ["lastScreenshotPath"] = host.LastHdrScreenshotPath,
+                ["lastScreenshotProblem"] = host.LastHdrScreenshotProblem,
             },
             ["gbuffer"] = new JsonObject
             {

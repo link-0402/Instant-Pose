@@ -11,7 +11,7 @@ namespace InstantPose.Windows;
 /// Dedicated editor for all native Direct3D 11 Pre-UI post-processing effects (separate from native FFXIV <see cref="WorldPanel"/>).
 /// Owns A/B bypass ("Compare original"), clipboard Copy/Paste, <c>EffectsPresets.json</c> presets, and each effect module.
 /// </summary>
-internal sealed class EffectsPanel(Action closeOnEscape)
+internal sealed class EffectsPanel(Action closeOnEscape, Action? openHdrSettings = null)
 {
     private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO only", "Rim only"];
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
@@ -29,7 +29,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private static readonly string[] DofDebugNames = ["Final", "Focus peaking", "CoC heatmap"];
     private static readonly string[] TonemapNames = ["None", "ACES Fitted", "AgX Soft"];
     private static readonly string[] GradeDebugNames = ["Final", "Before / After split"];
-    private static readonly string[] HdrDebugNames = ["Final", "HDR heatmap (>1.0)", "HDR raw"];
+    private static readonly string[] HdrDebugNames = ["Final", "HDR heatmap (>1.0)", "HDR raw", "Nits heatmap"];
     private static readonly string[] GBufferDebugNames = ["Final", "Normals (RT0)", "Material/ORM (RT1)", "Albedo (RT2)"];
     private static readonly string[] ShaderLightTypeNames = ["Point", "Spot", "Area softbox"];
     private static readonly string[] ShaderLightDebugNames = ["Final", "Lighting only", "Shadows only"];
@@ -579,6 +579,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                     : "HDR capture waiting for next frame...";
             Ui.HintWrapped(hdrLine);
         }
+        if (openHdrSettings != null && Ui.IconTextButton(FontAwesomeIcon.Sun, "Open Native HDR Settings##fx-open-hdr"))
+            openHdrSettings();
 
         var capGbuf = next.CaptureGBuffer;
         if (Ui.Checkbox("[Experimental] Capture G-Buffer MRTs##fx-eh-gbuf", ref capGbuf))

@@ -100,6 +100,14 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         public float Pad0;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeHdrCbData
+    {
+        public NativeHdrFrameParams Params;
+        public Vector2 UvScale;
+        public Vector2 Pad0;
+    }
+
     private readonly List<IPostFxPass> passes = [];
     private nint device;
     private bool disposed;
@@ -111,7 +119,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     private nint psBlitHdr;
     private nint psCaptureDebug;
     private nint psLinearToSrgb;
+    private nint psSeedHdrDlss;
+    private nint psHdrDisplayTonemap;
     private nint pipelineCb;
+    private nint nativeHdrCb;
     private nint samplerLinear;
     private nint samplerPoint;
     private nint blendOpaque;
@@ -166,6 +177,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     public uint LastDepthBindFlags { get; private set; }
 
     public bool LastUsedHdrInput { get; private set; }
+    public bool LastUsedNativeHdrOutput { get; private set; }
     public bool LastRenderHadGBuffer { get; private set; }
     public IReadOnlyList<IPostFxPass> Passes => passes;
 
@@ -193,6 +205,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             return false;
         if (!CompilePixelShader("PS_LinearToSrgb", out psLinearToSrgb))
             return false;
+        if (!CompilePixelShaderFromSource(NativeHdrShaderSource.Hlsl, "InstantPoseNativeHdr.hlsl", "PS_SeedHdrDlss", out psSeedHdrDlss))
+            return false;
+        if (!CompilePixelShaderFromSource(NativeHdrShaderSource.Hlsl, "InstantPoseNativeHdr.hlsl", "PS_HdrDisplayTonemap", out psHdrDisplayTonemap))
+            return false;
 
         var cbDesc = new D3D11Interop.D3D11BufferDesc
         {
@@ -203,6 +219,16 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         var cbHr = D3D11Interop.DeviceCreateBuffer(device, in cbDesc, null, out pipelineCb);
         if (cbHr < 0)
             return Fail($"CreateBuffer (PipelineCb) failed: 0x{cbHr:X8}");
+
+        var hdrCbDesc = new D3D11Interop.D3D11BufferDesc
+        {
+            ByteWidth = (uint)sizeof(NativeHdrCbData),
+            Usage = D3D11Interop.D3D11UsageDefault,
+            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
+        };
+        var hdrCbHr = D3D11Interop.DeviceCreateBuffer(device, in hdrCbDesc, null, out nativeHdrCb);
+        if (hdrCbHr < 0)
+            return Fail($"CreateBuffer (NativeHdrCb) failed: 0x{hdrCbHr:X8}");
 
         var linDesc = new D3D11Interop.D3D11SamplerDesc
         {
@@ -288,7 +314,19 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     }
 
     public bool Render(nint context, nint backbufferTex, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures = default, nint solidDepthTex = 0)
+        => Render(context, backbufferTex, depthTex, frame, captures, solidDepthTex, captureLinearNits: false, out _);
+
+    public bool Render(
+        nint context,
+        nint backbufferTex,
+        nint depthTex,
+        in PostFxFrameData frame,
+        in PostFxCaptureInputs captures,
+        nint solidDepthTex,
+        bool captureLinearNits,
+        out Half[]? capturedLinearNits)
     {
+        capturedLinearNits = null;
         if (disposed || device == 0 || context == 0 || backbufferTex == 0)
             return false;
         if (!EnsureInitialized())
@@ -313,7 +351,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             : EnsureDepthSrvCore(solidDepthTex, ref cachedSolidDepthTex, ref cachedSolidDepthSrv, recordMetrics: false);
         LastRenderHadDepth = depthSrv != 0;
 
-        var hdrAvailable = frame.UsePreTonemapHdr && captures.HdrSrv != 0;
+        var hdrAvailable = (frame.UsePreTonemapHdr || frame.NativeHdrActive) && captures.HdrSrv != 0;
         var gbufAvailable = frame.CaptureGBuffer && captures.GBufferNormalSrv != 0;
         var hairGBufAvailable = frame.CaptureGBuffer && captures.HairGBufferNormalSrv != 0;
         LastUsedHdrInput = hdrAvailable;
@@ -334,7 +372,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                 _ => 0,
             };
         }
-        else if (hdrAvailable && frame.HdrDebugView != HdrDebugView.Final)
+        else if (hdrAvailable && frame.HdrDebugView is HdrDebugView.HdrHeatmap or HdrDebugView.HdrRaw)
         {
             debugSrv = captures.HdrSrv;
             debugScale = SanitizeScale(captures.HdrScale);
@@ -352,7 +390,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         }
         LastActivePassCount = activePasses;
 
-        if (frame.Bypass || (activePasses == 0 && (debugMode == 0 || debugSrv == 0)))
+        var nativeHdrOutput = !frame.Bypass && frame.NativeHdrActive && frame.SwapchainIsScRgb && hdrAvailable;
+        LastUsedNativeHdrOutput = nativeHdrOutput;
+
+        if (frame.Bypass || (activePasses == 0 && !nativeHdrOutput && !captureLinearNits && (debugMode == 0 || debugSrv == 0)))
             return true;
 
         var effectiveFrame = frame;
@@ -408,13 +449,27 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
             if (hdrAvailable)
             {
-                var initCb = new PipelineCbData { UvScale = hdrScale, DebugMode = 0 };
-                D3D11Interop.ContextUpdateSubresource(context, pipelineCb, 0, 0, (nint)(&initCb), 0, 0);
-                D3D11Interop.ContextPSSetConstantBuffers(context, 0, 1, &cbPtr);
-                srvs[0] = captures.HdrSrv;
-                srvs[1] = 0;
-                D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
-                D3D11Interop.ContextPSSetShader(context, psBlitHdr, null, 0);
+                if (frame.DlssActive && frame.NativeHdr.DlssPreserve != 0)
+                {
+                    var hdrCb = new NativeHdrCbData { Params = frame.NativeHdr, UvScale = hdrScale };
+                    D3D11Interop.ContextUpdateSubresource(context, nativeHdrCb, 0, 0, (nint)(&hdrCb), 0, 0);
+                    var nhCbPtr = nativeHdrCb;
+                    D3D11Interop.ContextPSSetConstantBuffers(context, 0, 1, &nhCbPtr);
+                    srvs[0] = captures.HdrSrv;
+                    srvs[1] = colorCopySrv;
+                    D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
+                    D3D11Interop.ContextPSSetShader(context, psSeedHdrDlss, null, 0);
+                }
+                else
+                {
+                    var initCb = new PipelineCbData { UvScale = hdrScale, DebugMode = 0 };
+                    D3D11Interop.ContextUpdateSubresource(context, pipelineCb, 0, 0, (nint)(&initCb), 0, 0);
+                    D3D11Interop.ContextPSSetConstantBuffers(context, 0, 1, &cbPtr);
+                    srvs[0] = captures.HdrSrv;
+                    srvs[1] = 0;
+                    D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
+                    D3D11Interop.ContextPSSetShader(context, psBlitHdr, null, 0);
+                }
             }
             else
             {
@@ -486,15 +541,58 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                 D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
             }
 
-            // Final Linear -> sRGB blit onto swapchain backbuffer
-            BindFullscreenState(context, samplers, blendFactor, &fullVp);
-            rt = cachedBackbufferRtv;
-            D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
-            srvs[0] = currentSrv;
-            srvs[1] = colorCopySrv;
-            D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
-            D3D11Interop.ContextPSSetShader(context, psLinearToSrgb, null, 0);
-            D3D11Interop.ContextDraw(context, 3, 0);
+            if (captureLinearNits)
+            {
+                BindFullscreenState(context, samplers, blendFactor, &fullVp);
+                D3D11Interop.ContextOMSetRenderTargets(context, 1, &nextRtv, 0);
+                var capParams = frame.NativeHdr;
+                capParams.CaptureLinearNits = 1u;
+                capParams.DebugView = 0u;
+                var capCb = new NativeHdrCbData { Params = capParams, UvScale = hdrScale };
+                D3D11Interop.ContextUpdateSubresource(context, nativeHdrCb, 0, 0, (nint)(&capCb), 0, 0);
+                var nhCbPtr = nativeHdrCb;
+                D3D11Interop.ContextPSSetConstantBuffers(context, 0, 1, &nhCbPtr);
+                srvs[0] = currentSrv;
+                srvs[1] = colorCopySrv;
+                D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
+                D3D11Interop.ContextPSSetShader(context, psHdrDisplayTonemap, null, 0);
+                D3D11Interop.ContextDraw(context, 3, 0);
+                D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
+                D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
+
+                var nextTex = nextRtv == workARtv ? workATex : workBTex;
+                capturedLinearNits = ReadBackRgba16F(context, nextTex, bbDesc.Width, bbDesc.Height);
+            }
+
+            if (nativeHdrOutput)
+            {
+                BindFullscreenState(context, samplers, blendFactor, &fullVp);
+                rt = cachedBackbufferRtv;
+                D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
+                var outParams = frame.NativeHdr;
+                outParams.CaptureLinearNits = 0u;
+                var outCb = new NativeHdrCbData { Params = outParams, UvScale = hdrScale };
+                D3D11Interop.ContextUpdateSubresource(context, nativeHdrCb, 0, 0, (nint)(&outCb), 0, 0);
+                var nhCbPtr = nativeHdrCb;
+                D3D11Interop.ContextPSSetConstantBuffers(context, 0, 1, &nhCbPtr);
+                srvs[0] = currentSrv;
+                srvs[1] = colorCopySrv;
+                D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
+                D3D11Interop.ContextPSSetShader(context, psHdrDisplayTonemap, null, 0);
+                D3D11Interop.ContextDraw(context, 3, 0);
+            }
+            else if (activePasses > 0)
+            {
+                // Final Linear -> sRGB blit onto SDR swapchain backbuffer
+                BindFullscreenState(context, samplers, blendFactor, &fullVp);
+                rt = cachedBackbufferRtv;
+                D3D11Interop.ContextOMSetRenderTargets(context, 1, &rt, 0);
+                srvs[0] = currentSrv;
+                srvs[1] = colorCopySrv;
+                D3D11Interop.ContextPSSetShaderResources(context, 0, 2, srvs);
+                D3D11Interop.ContextPSSetShader(context, psLinearToSrgb, null, 0);
+                D3D11Interop.ContextDraw(context, 3, 0);
+            }
 
             D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
             Problem = passProblem;
@@ -550,7 +648,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         D3D11Interop.SafeRelease(ref psBlitHdr);
         D3D11Interop.SafeRelease(ref psCaptureDebug);
         D3D11Interop.SafeRelease(ref psLinearToSrgb);
+        D3D11Interop.SafeRelease(ref psSeedHdrDlss);
+        D3D11Interop.SafeRelease(ref psHdrDisplayTonemap);
         D3D11Interop.SafeRelease(ref pipelineCb);
+        D3D11Interop.SafeRelease(ref nativeHdrCb);
         D3D11Interop.SafeRelease(ref samplerLinear);
         D3D11Interop.SafeRelease(ref samplerPoint);
         D3D11Interop.SafeRelease(ref blendOpaque);
@@ -821,6 +922,78 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         finally
         {
             D3D11Interop.SafeRelease(ref errBlob);
+        }
+    }
+
+    private bool CompilePixelShaderFromSource(string source, string sourceName, string entry, out nint shader)
+    {
+        shader = 0;
+        var bytes = Encoding.UTF8.GetBytes(source);
+        nint blob = 0;
+        nint errBlob = 0;
+        try
+        {
+            int hr;
+            fixed (byte* pSrc = bytes)
+                hr = D3D11Interop.D3DCompile((nint)pSrc, (nuint)bytes.Length, sourceName, 0, 0, entry, "ps_5_0", 0, 0, out blob, out errBlob);
+            if (hr < 0 || blob == 0)
+            {
+                var msg = errBlob != 0
+                    ? System.Runtime.InteropServices.Marshal.PtrToStringAnsi(D3D11Interop.BlobGetBufferPointer(errBlob), (int)D3D11Interop.BlobGetBufferSize(errBlob))
+                    : $"HRESULT 0x{hr:X8}";
+                return Fail($"D3DCompile ({entry}/ps_5_0) failed: {msg?.Trim()}");
+            }
+            hr = D3D11Interop.DeviceCreatePixelShader(
+                device, D3D11Interop.BlobGetBufferPointer(blob), D3D11Interop.BlobGetBufferSize(blob), 0, out shader);
+            return hr >= 0 || Fail($"CreatePixelShader ({entry}) failed: 0x{hr:X8}");
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref errBlob);
+            D3D11Interop.SafeRelease(ref blob);
+        }
+    }
+
+    private Half[]? ReadBackRgba16F(nint context, nint srcTex, uint width, uint height)
+    {
+        var desc = new D3D11Interop.D3D11Texture2DDesc
+        {
+            Width = width,
+            Height = height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = D3D11Interop.DxgiFormatR16G16B16A16Float,
+            SampleDesc = new D3D11Interop.DxgiSampleDesc { Count = 1, Quality = 0 },
+            Usage = D3D11Interop.D3D11UsageStaging,
+            CpuAccessFlags = D3D11Interop.D3D11CpuAccessRead,
+        };
+        if (D3D11Interop.DeviceCreateTexture2D(device, desc, null, out var staging) < 0 || staging == 0)
+            return null;
+        try
+        {
+            D3D11Interop.ContextCopyResource(context, staging, srcTex);
+            if (D3D11Interop.ContextMap(context, staging, 0, D3D11Interop.D3D11MapRead, 0, out var mapped) < 0)
+                return null;
+            try
+            {
+                var result = new Half[checked((int)(width * height * 4))];
+                var rowHalfs = checked((int)(width * 4));
+                for (var y = 0u; y < height; y++)
+                {
+                    var srcRow = (Half*)(mapped.Data + (nint)(y * mapped.RowPitch));
+                    var dstOffset = (int)(y * (uint)rowHalfs);
+                    new Span<Half>(srcRow, rowHalfs).CopyTo(result.AsSpan(dstOffset, rowHalfs));
+                }
+                return result;
+            }
+            finally
+            {
+                D3D11Interop.ContextUnmap(context, staging, 0);
+            }
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref staging);
         }
     }
 

@@ -157,7 +157,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose size Window size, /ipose setup the first-time setup. " +
+            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose size Window size, /ipose setup the first-time setup, " +
+                          "/ipose hdr Native HDR settings, /ipose hdrshot saves an HDR10 PNG screenshot. " +
                           "/ipose fps shows the FPS limit, /ipose fps <5 to 360> sets and turns it on, /ipose fps on or off (or 0) switches it.",
         });
         // The window size feature (from WindowResize+) and its ReShade add-on, set up by the first-time setup and the Window size window.
@@ -293,6 +294,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // The live setting, read on each call: a Bridge test's release puts it back in this same object.
             session = new PoseSession(pluginInterface, framework, clientState, objects, scanner, interop, data, () => configuration.HidePlayerNames,
                 () => configuration.CameraUndoSize, plugin => OtherPlugins.Setting(configuration, plugin), log);
+            session.ReadNativeHdr = () => configuration.NativeHdr;
+            session.ReadAddonLink = () => windowSizer?.AddonLink;
+            settingsWindow.BindHdr(
+                () => configuration.NativeHdr,
+                next => { configuration.NativeHdr = next; settings.Save(); },
+                () => configuration.HdrScreenshotFolder,
+                folder => { configuration.HdrScreenshotFolder = folder; settings.Save(); },
+                () => windowSizer?.AddonLink);
+            posingWindow.OpenHdrSettings = () => settingsWindow.OpenHdrTab();
             // The Allow switches' status, the version gates' re-checks and the Brio and Ktisis banner (P8.7a).
             otherPlugins = new OtherPlugins(pluginInterface, session, configuration, settings.Save, GameVersion, log);
             posingWindow.OtherPlugins = otherPlugins;
@@ -811,6 +821,18 @@ public sealed class Plugin : IAsyncDalamudPlugin
             case "setup":
                 setupWindow.IsOpen = true;
                 break;
+            case "hdr":
+                settingsWindow.OpenHdrTab();
+                break;
+            case "hdrshot":
+                if (session == null)
+                    chat.Print("[Instant Pose] Session is still starting.");
+                else
+                {
+                    var shotPath = session.PostFxHost.RequestHdrScreenshot(Graphics.HdrScreenshotFormat.Hdr10Png, configuration.HdrScreenshotFolder);
+                    chat.Print($"[Instant Pose] Saving HDR10 PNG screenshot to {shotPath}");
+                }
+                break;
             case "fps":
                 chat.Print($"[Instant Pose] {FpsCommand(words.ElementAtOrDefault(1))}");
                 break;
@@ -830,7 +852,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 }
                 break;
             default:
-                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose size, /ipose setup or /ipose fps.");
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose size, /ipose setup, /ipose hdr, /ipose hdrshot or /ipose fps.");
                 break;
         }
     }
