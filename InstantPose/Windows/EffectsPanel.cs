@@ -29,6 +29,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private static readonly string[] DofDebugNames = ["Final", "Focus peaking", "CoC heatmap"];
     private static readonly string[] TonemapNames = ["None", "ACES Fitted", "AgX Soft"];
     private static readonly string[] GradeDebugNames = ["Final", "Before / After split"];
+    private static readonly string[] HdrDebugNames = ["Final", "HDR heatmap (>1.0)", "HDR raw"];
+    private static readonly string[] GBufferDebugNames = ["Final", "Normals (RT0)", "Material/ORM (RT1)", "Albedo (RT2)"];
 
     private string? problem;
     private string presetName = string.Empty;
@@ -75,6 +77,92 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         DrawBloomFlare(fx);
         DrawBokehDof(session, fx, places);
         DrawColorGrade(session, fx);
+        DrawEngineHooks(fx);
+    }
+
+    private void DrawEngineHooks(PostFxController fx)
+    {
+        var s = fx.EngineHooks;
+        var st = fx.Status;
+        Ui.SectionHeader("Experimental (Engine Hooks)", s.AnyEnabled ? "On" : "Off");
+        if (!ImGui.TreeNode("Experimental engine captures###fx-experimental"))
+            return;
+
+        var next = s;
+        var changed = false;
+
+        var useHdr = next.UsePreTonemapHdr;
+        if (Ui.Checkbox("[Experimental] Use Pre-Tonemap Linear HDR##fx-eh-hdr", ref useHdr))
+        {
+            next = next with { UsePreTonemapHdr = useHdr };
+            changed = true;
+        }
+        Ui.Tooltip("Captures FFXIV's RGBA16F scene buffer before its built-in tonemapper so exposure and highlight rolloff keep >1.0 HDR range. Falls back to SDR automatically if unavailable.");
+
+        if (next.UsePreTonemapHdr)
+        {
+            var hdrDbg = (int)next.HdrDebugView;
+            Ui.Label("HDR debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-eh-hdr-dbg", HdrDebugNames[Math.Clamp(hdrDbg, 0, HdrDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < HdrDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{HdrDebugNames[i]}##fx-eh-hdr-dbg-{i}", i == hdrDbg))
+                    {
+                        next = next with { HdrDebugView = (HdrDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            var hdrLine = st.HdrActive
+                ? $"HDR capture active ({st.HdrWidth}x{st.HdrHeight})."
+                : st.HdrFellBack
+                    ? "HDR capture fell back to SDR (target not matched this frame)."
+                    : "HDR capture waiting for next frame...";
+            Ui.HintWrapped(hdrLine);
+        }
+
+        var capGbuf = next.CaptureGBuffer;
+        if (Ui.Checkbox("[Experimental] Capture G-Buffer MRTs##fx-eh-gbuf", ref capGbuf))
+        {
+            next = next with { CaptureGBuffer = capGbuf };
+            changed = true;
+        }
+        Ui.Tooltip("Captures FFXIV's opaque solid G-Buffer (Normals, Material/ORM, Albedo) for inspection and upcoming PBR shader lights / SSGI / SSR.");
+
+        if (next.CaptureGBuffer)
+        {
+            var gbufDbg = (int)next.GBufferDebugView;
+            Ui.Label("G-Buffer debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-eh-gbuf-dbg", GBufferDebugNames[Math.Clamp(gbufDbg, 0, GBufferDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < GBufferDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{GBufferDebugNames[i]}##fx-eh-gbuf-dbg-{i}", i == gbufDbg))
+                    {
+                        next = next with { GBufferDebugView = (GBufferDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            var gbufLine = st.GBufferActive
+                ? $"G-Buffer capture active ({st.GBufferWidth}x{st.GBufferHeight})."
+                : "G-Buffer capture waiting for opaque solid MRT pass...";
+            Ui.HintWrapped(gbufLine);
+        }
+
+        if (changed)
+            problem = fx.SetEngineHooks(next);
+
+        ImGui.TreePop();
     }
 
     private void DrawDepthLighting(PostFxController fx)

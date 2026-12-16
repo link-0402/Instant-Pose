@@ -17,7 +17,8 @@ internal sealed record PostFxRecord(
     HeightFogSettings? HeightFog = null,
     BloomFlareSettings? BloomFlare = null,
     DepthLightingSettings? DepthLighting = null,
-    ParticleSettings? Particles = null)
+    ParticleSettings? Particles = null,
+    EngineHooksSettings? EngineHooks = null)
 {
     public bool HoldsAnything =>
         GodRays is { Enabled: true } ||
@@ -27,7 +28,8 @@ internal sealed record PostFxRecord(
         HeightFog is { Enabled: true } ||
         BloomFlare is { Enabled: true } ||
         DepthLighting is { Enabled: true } ||
-        Particles is { Enabled: true };
+        Particles is { Enabled: true } ||
+        EngineHooks is { AnyEnabled: true };
 }
 
 internal static class PostFxRecords
@@ -54,6 +56,17 @@ internal static class PostFxRecords
             return $"Bokeh DoF: {dofWhy}";
         if (record.ColorGrade is { } cg && ColorGradeProblem(cg) is { } cgWhy)
             return $"Color grading: {cgWhy}";
+        if (record.EngineHooks is { } eh && EngineHooksProblem(eh) is { } ehWhy)
+            return $"Engine hooks: {ehWhy}";
+        return null;
+    }
+
+    private static string? EngineHooksProblem(EngineHooksSettings s)
+    {
+        if (!Enum.IsDefined(s.HdrDebugView))
+            return $"unknown HDR debug view '{s.HdrDebugView}'.";
+        if (!Enum.IsDefined(s.GBufferDebugView))
+            return $"unknown G-Buffer debug view '{s.GBufferDebugView}'.";
         return null;
     }
 
@@ -418,6 +431,17 @@ internal static class PostFxRecords
                 ["DebugView"] = clean.DebugView.ToString(),
             };
         }
+        if (record.EngineHooks is { AnyEnabled: true } eh)
+        {
+            var clean = eh.Sanitize();
+            root["EngineHooks"] = new JsonObject
+            {
+                ["UsePreTonemapHdr"] = clean.UsePreTonemapHdr,
+                ["HdrDebugView"] = clean.HdrDebugView.ToString(),
+                ["CaptureGBuffer"] = clean.CaptureGBuffer,
+                ["GBufferDebugView"] = clean.GBufferDebugView.ToString(),
+            };
+        }
         return root;
     }
 
@@ -562,7 +586,23 @@ internal static class PostFxRecords
             }
         }
 
-        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles);
+        EngineHooksSettings? engineHooks = null;
+        if (root["EngineHooks"] is { } ehNode)
+        {
+            if (ehNode is not JsonObject ehObj)
+            {
+                problem = "EngineHooks must be an object";
+                return null;
+            }
+            engineHooks = ReadEngineHooks(ehObj, out var ehProblem);
+            if (engineHooks == null)
+            {
+                problem = $"EngineHooks: {ehProblem}";
+                return null;
+            }
+        }
+
+        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles, engineHooks);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -1255,6 +1295,35 @@ internal static class PostFxRecords
             FarScale = farScale,
             FocusDeadZone = deadZone,
             DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static EngineHooksSettings? ReadEngineHooks(JsonObject eh, out string? problem)
+    {
+        var def = EngineHooksSettings.Default;
+        var hdrDbg = def.HdrDebugView;
+        if (eh["HdrDebugView"] is JsonValue hv && hv.TryGetValue<string>(out var hdrStr) &&
+            (!Enum.TryParse(hdrStr, ignoreCase: true, out hdrDbg) || !Enum.IsDefined(hdrDbg)))
+        {
+            problem = $"unknown HdrDebugView '{hdrStr}'";
+            return null;
+        }
+
+        var gbufDbg = def.GBufferDebugView;
+        if (eh["GBufferDebugView"] is JsonValue gv && gv.TryGetValue<string>(out var gbufStr) &&
+            (!Enum.TryParse(gbufStr, ignoreCase: true, out gbufDbg) || !Enum.IsDefined(gbufDbg)))
+        {
+            problem = $"unknown GBufferDebugView '{gbufStr}'";
+            return null;
+        }
+
+        problem = null;
+        return new EngineHooksSettings
+        {
+            UsePreTonemapHdr = ReadJsonBool(eh, "UsePreTonemapHdr", false),
+            HdrDebugView = hdrDbg,
+            CaptureGBuffer = ReadJsonBool(eh, "CaptureGBuffer", false),
+            GBufferDebugView = gbufDbg,
         }.Sanitize();
     }
 

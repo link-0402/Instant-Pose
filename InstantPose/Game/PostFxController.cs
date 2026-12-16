@@ -12,7 +12,14 @@ internal sealed record PostFxStatus(
     uint Height,
     bool HasDepth,
     bool DepthFellBack,
-    string? Problem);
+    string? Problem,
+    bool HdrActive = false,
+    uint HdrWidth = 0,
+    uint HdrHeight = 0,
+    bool HdrFellBack = false,
+    bool GBufferActive = false,
+    uint GBufferWidth = 0,
+    uint GBufferHeight = 0);
 
 internal interface IPostFxHost
 {
@@ -38,11 +45,13 @@ internal sealed class PostFxController(IPostFxHost host)
     public BloomFlareSettings BloomFlare { get; private set; } = BloomFlareSettings.Default;
     public DofSettings BokehDof { get; private set; } = DofSettings.Default;
     public ColorGradeSettings ColorGrade { get; private set; } = ColorGradeSettings.Default;
+    public EngineHooksSettings EngineHooks { get; private set; } = EngineHooksSettings.Default;
     public bool Bypass { get; private set; }
 
     public bool AnyEnabled =>
         DepthLighting.Enabled || Backdrop.Enabled || HeightFog.Enabled || Particles.Enabled ||
-        GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled;
+        GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled ||
+        EngineHooks.AnyEnabled;
 
     public int ActiveCount =>
         (DepthLighting.Enabled ? 1 : 0) +
@@ -52,7 +61,8 @@ internal sealed class PostFxController(IPostFxHost host)
         (GodRays.Enabled ? 1 : 0) +
         (BloomFlare.Enabled ? 1 : 0) +
         (BokehDof.Enabled ? 1 : 0) +
-        (ColorGrade.Enabled ? 1 : 0);
+        (ColorGrade.Enabled ? 1 : 0) +
+        (EngineHooks.AnyEnabled ? 1 : 0);
 
     public PostFxStatus Status => host.Status;
 
@@ -200,6 +210,17 @@ internal sealed class PostFxController(IPostFxHost host)
         return SetColorGrade(next);
     }
 
+    public string? SetEngineHooks(EngineHooksSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.AnyEnabled && !host.InGPose)
+            return NotInGPose;
+
+        EngineHooks = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
     public void SetBypass(bool bypass)
     {
         Bypass = bypass;
@@ -216,7 +237,8 @@ internal sealed class PostFxController(IPostFxHost host)
             HeightFog.Enabled ? HeightFog : null,
             BloomFlare.Enabled ? BloomFlare : null,
             DepthLighting.Enabled ? DepthLighting : null,
-            Particles.Enabled ? Particles : null);
+            Particles.Enabled ? Particles : null,
+            EngineHooks.AnyEnabled ? EngineHooks : null);
         return record.HoldsAnything ? record : null;
     }
 
@@ -235,6 +257,7 @@ internal sealed class PostFxController(IPostFxHost host)
         BloomFlare = record.BloomFlare is { Enabled: true } bf ? bf.Sanitize() : BloomFlareSettings.Default;
         BokehDof = record.BokehDof is { Enabled: true } dof ? dof.Sanitize() : DofSettings.Default;
         ColorGrade = record.ColorGrade is { Enabled: true } cg ? cg.Sanitize() : ColorGradeSettings.Default;
+        EngineHooks = record.EngineHooks is { AnyEnabled: true } eh ? eh.Sanitize() : EngineHooksSettings.Default;
         Bypass = false;
         Sync();
         return host.Status.Problem;
@@ -250,6 +273,7 @@ internal sealed class PostFxController(IPostFxHost host)
         BloomFlare = BloomFlareSettings.Default;
         BokehDof = DofSettings.Default;
         ColorGrade = ColorGradeSettings.Default;
+        EngineHooks = EngineHooksSettings.Default;
         Bypass = false;
         host.Disable();
     }

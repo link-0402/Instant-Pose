@@ -53,6 +53,10 @@ internal sealed partial class BridgeTools
                 JsonObject? gradeObj = arguments["grade"] as JsonObject;
                 var hasGrade = gradeObj != null;
 
+                JsonObject? hdrObj = arguments["hdr"] as JsonObject;
+                JsonObject? gbufObj = arguments["gbuffer"] as JsonObject;
+                var hasEngineHooks = hdrObj != null || gbufObj != null;
+
                 return OnFramework(() =>
                 {
                     if (hasDl)
@@ -94,6 +98,11 @@ internal sealed partial class BridgeTools
                     {
                         var nextGrade = ReadColorGradeSettings(gradeObj!, session.PostFx.ColorGrade);
                         Refuse(session.PostFx.SetColorGrade(nextGrade));
+                    }
+                    if (hasEngineHooks)
+                    {
+                        var nextHooks = ReadEngineHooksSettings(hdrObj, gbufObj, session.PostFx.EngineHooks);
+                        Refuse(session.PostFx.SetEngineHooks(nextHooks));
                     }
                     if (hasBypass)
                         session.PostFx.SetBypass(bypassFlag);
@@ -169,6 +178,7 @@ internal sealed partial class BridgeTools
         var bf = fx.BloomFlare;
         var dof = fx.BokehDof;
         var cg = fx.ColorGrade;
+        var eh = fx.EngineHooks;
         var st = fx.Status;
         var host = session.PostFxHost;
         return new JsonObject
@@ -292,6 +302,23 @@ internal sealed partial class BridgeTools
                 ["vignetteAmount"] = Finite(cg.VignetteAmount),
                 ["debugView"] = cg.DebugView.ToString(),
             },
+            ["hdr"] = new JsonObject
+            {
+                ["enabled"] = eh.UsePreTonemapHdr,
+                ["debugView"] = eh.HdrDebugView.ToString(),
+                ["active"] = st.HdrActive,
+                ["width"] = st.HdrWidth,
+                ["height"] = st.HdrHeight,
+                ["fellBack"] = st.HdrFellBack,
+            },
+            ["gbuffer"] = new JsonObject
+            {
+                ["enabled"] = eh.CaptureGBuffer,
+                ["debugView"] = eh.GBufferDebugView.ToString(),
+                ["active"] = st.GBufferActive,
+                ["width"] = st.GBufferWidth,
+                ["height"] = st.GBufferHeight,
+            },
             ["status"] = new JsonObject
             {
                 ["hooked"] = st.Hooked,
@@ -329,8 +356,8 @@ internal sealed partial class BridgeTools
         if (t == null)
             return new JsonObject { ["ready"] = false };
         var interesting = t.Entries
-            .Where(e => e.IsBackbufferRtv0 || e.IsDepthDsv || e.TriggeredHere || e.NumViews >= 3 || e.Index > t.TotalOmCalls - 25)
-            .Select(e => (JsonNode)$"#{e.Index}: views={e.NumViews} rtv0=0x{e.Rtv0Tex:X} dsv=0x{e.DsvTex:X}{(e.IsBackbufferRtv0 ? " [BB]" : "")}{(e.IsDepthDsv ? " [DEPTH]" : "")}{(e.TriggeredHere ? " [RAN]" : "")}")
+            .Where(e => e.IsBackbufferRtv0 || e.IsDepthDsv || e.TriggeredHere || e.NumViews >= 2 || e.Rtv0Format == 10 || e.Rtv0Format == 26 || e.Index > t.TotalOmCalls - 45)
+            .Select(e => (JsonNode)$"#{e.Index}: views={e.NumViews} rtv0=0x{e.Rtv0Tex:X} dsv=0x{e.DsvTex:X} size={e.Rtv0Width}x{e.Rtv0Height} fmt=[{e.Rtv0Format},{e.Rtv1Format},{e.Rtv2Format},{e.Rtv3Format}] bind=0x{e.Rtv0BindFlags:X}{(e.IsBackbufferRtv0 ? " [BB]" : "")}{(e.IsDepthDsv ? " [DEPTH]" : "")}{(e.TriggeredHere ? " [RAN]" : "")}")
             .ToArray();
         return new JsonObject
         {
@@ -348,7 +375,44 @@ internal sealed partial class BridgeTools
             ["depthSize"] = $"{t.DepthWidth}x{t.DepthHeight}",
             ["depthBindFlags"] = $"0x{t.DepthBindFlags:X}",
             ["entries"] = new JsonArray(interesting),
+            ["gbufferSamples"] = new JsonArray(t.GBufferSamples.Select(s => (JsonNode)s).ToArray()),
+            ["hdrSamples"] = new JsonArray(t.HdrSamples.Select(s => (JsonNode)s).ToArray()),
+            ["normalProbe"] = t.NormalProbe is { } np ? new JsonObject
+            {
+                ["valid"] = np.Valid,
+                ["inferredSpace"] = np.InferredSpace,
+                ["dotView"] = Finite(np.DotView),
+                ["dotWorld"] = Finite(np.DotWorld),
+                ["dotCamBack"] = Finite(np.DotCamBack),
+                ["rawNormal"] = Floats(np.RawNormal),
+                ["depthNormalView"] = Floats(np.DepthNormalView),
+                ["depthNormalWorld"] = Floats(np.DepthNormalWorld),
+                ["cameraForwardWorld"] = Floats(np.CameraForwardWorld),
+                ["note"] = np.Note,
+            } : null,
         };
+    }
+
+    private static EngineHooksSettings ReadEngineHooksSettings(JsonObject? hdrObj, JsonObject? gbufObj, EngineHooksSettings current)
+    {
+        var next = current;
+        if (hdrObj != null)
+        {
+            var hdrDbg = next.HdrDebugView;
+            if (String(hdrObj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out hdrDbg))
+                throw new ArgumentException($"Unknown hdr.debugView '{dbgText}'.");
+            var useHdr = hdrObj["enabled"] is JsonValue hv && hv.TryGetValue<bool>(out var hb) ? hb : next.UsePreTonemapHdr;
+            next = next with { UsePreTonemapHdr = useHdr, HdrDebugView = hdrDbg };
+        }
+        if (gbufObj != null)
+        {
+            var gbufDbg = next.GBufferDebugView;
+            if (String(gbufObj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out gbufDbg))
+                throw new ArgumentException($"Unknown gbuffer.debugView '{dbgText}'.");
+            var capGbuf = gbufObj["enabled"] is JsonValue gv && gv.TryGetValue<bool>(out var gb) ? gb : next.CaptureGBuffer;
+            next = next with { CaptureGBuffer = capGbuf, GBufferDebugView = gbufDbg };
+        }
+        return next;
     }
 
     private JsonObject EffectsPresetsNode(string message) => new()
