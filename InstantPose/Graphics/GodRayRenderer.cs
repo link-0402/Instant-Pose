@@ -65,6 +65,13 @@ internal sealed unsafe class GodRayRenderer : IDisposable
     public uint Width => targetWidth;
     public uint Height => targetHeight;
     public bool LastRenderHadDepth { get; private set; }
+    public uint LastBackbufferFormat { get; private set; }
+    public uint LastBackbufferBindFlags { get; private set; }
+    public uint LastBackbufferSamples { get; private set; }
+    public uint LastDepthFormat { get; private set; }
+    public uint LastDepthWidth { get; private set; }
+    public uint LastDepthHeight { get; private set; }
+    public uint LastDepthBindFlags { get; private set; }
 
     public bool EnsureCompiled()
     {
@@ -170,6 +177,9 @@ internal sealed unsafe class GodRayRenderer : IDisposable
             return false;
 
         D3D11Interop.Texture2DGetDesc(backbufferTex, out var bbDesc);
+        LastBackbufferFormat = bbDesc.Format;
+        LastBackbufferBindFlags = bbDesc.BindFlags;
+        LastBackbufferSamples = bbDesc.SampleDesc.Count;
         if (bbDesc.Width < 16 || bbDesc.Height < 16 || bbDesc.SampleDesc.Count > 1)
             return false;
 
@@ -479,6 +489,10 @@ internal sealed unsafe class GodRayRenderer : IDisposable
         cachedDepthTex = 0;
 
         D3D11Interop.Texture2DGetDesc(depthTex, out var desc);
+        LastDepthFormat = desc.Format;
+        LastDepthWidth = desc.Width;
+        LastDepthHeight = desc.Height;
+        LastDepthBindFlags = desc.BindFlags;
         if ((desc.BindFlags & D3D11Interop.D3D11BindShaderResource) == 0 || desc.SampleDesc.Count > 1)
             return 0;
 

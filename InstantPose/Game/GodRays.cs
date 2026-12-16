@@ -47,7 +47,7 @@ internal sealed record GodRaySettings
     public int? LinkedLightId { get; init; }
     public bool AutoFadeOffScreen { get; init; } = true;
 
-    public float SourceRadius { get; init; } = 0.85f;
+    public float SourceRadius { get; init; } = 1.00f;
     public float Falloff { get; init; } = 0.60f;
 
     public int Samples { get; init; } = 48;
@@ -60,11 +60,11 @@ internal sealed record GodRaySettings
     public Vector3 Tint { get; init; } = new(1.00f, 0.92f, 0.75f);
     public float CoreGradient { get; init; } = 0.25f;
 
-    public float Threshold { get; init; } = 0.70f;
-    public float Softness { get; init; } = 0.20f;
+    public float Threshold { get; init; } = 0.50f;
+    public float Softness { get; init; } = 0.25f;
     public bool ScreenBlend { get; init; } = true;
 
-    public bool UseDepth { get; init; } = true;
+    public bool UseDepth { get; init; } = false;
     public float SkyDepth { get; init; } = 0.98f;
     public float DepthSoftness { get; init; } = 0.015f;
     public float ForegroundOcclusion { get; init; } = 0.35f;
@@ -97,7 +97,7 @@ internal sealed record GodRaySettings
             ScreenPos = new Vector2(ClampF(ScreenPos.X, -1.5f, 1.5f, 0.50f), ClampF(ScreenPos.Y, -1.5f, 1.5f, 0.15f)),
             WorldPos = worldOk ? WorldPos : Vector3.Zero,
             HasWorldPos = HasWorldPos && worldOk,
-            SourceRadius = ClampF(SourceRadius, 0.05f, 2.0f, 0.85f),
+            SourceRadius = ClampF(SourceRadius, 0.05f, 2.0f, 1.00f),
             Falloff = ClampF(Falloff, 0.0f, 3.0f, 0.60f),
             Samples = Math.Clamp(Samples, 16, 128),
             Density = ClampF(Density, 0.10f, 1.50f, 0.90f),
@@ -109,8 +109,8 @@ internal sealed record GodRaySettings
                 ClampF(Tint.Y, 0f, 1f, 0.92f),
                 ClampF(Tint.Z, 0f, 1f, 0.75f)),
             CoreGradient = ClampF(CoreGradient, 0.0f, 1.0f, 0.25f),
-            Threshold = ClampF(Threshold, 0.0f, 1.0f, 0.70f),
-            Softness = ClampF(Softness, 0.01f, 0.50f, 0.20f),
+            Threshold = ClampF(Threshold, 0.0f, 1.0f, 0.50f),
+            Softness = ClampF(Softness, 0.01f, 0.50f, 0.25f),
             SkyDepth = ClampF(SkyDepth, 0.50f, 1.0f, 0.98f),
             DepthSoftness = ClampF(DepthSoftness, 0.001f, 0.10f, 0.015f),
             ForegroundOcclusion = ClampF(ForegroundOcclusion, 0.0f, 1.0f, 0.35f),
@@ -131,57 +131,57 @@ internal static class GodRayPresets
         "Golden Sunbeam" => current with
         {
             Tint = new Vector3(1.00f, 0.86f, 0.60f),
-            Intensity = 1.35f,
+            Intensity = 1.45f,
             Density = 0.95f,
             Decay = 0.970f,
-            Weight = 0.25f,
-            SourceRadius = 0.90f,
+            Weight = 0.26f,
+            SourceRadius = 1.00f,
             Falloff = 0.55f,
             CoreGradient = 0.30f,
-            Threshold = 0.65f,
-            Softness = 0.22f,
+            Threshold = 0.45f,
+            Softness = 0.25f,
             ForegroundOcclusion = 0.35f,
         },
         "Cathedral Window" => current with
         {
             Tint = new Vector3(0.95f, 0.94f, 0.88f),
-            Intensity = 1.55f,
+            Intensity = 1.65f,
             Density = 1.10f,
             Decay = 0.975f,
-            Weight = 0.26f,
-            SourceRadius = 1.10f,
+            Weight = 0.28f,
+            SourceRadius = 1.15f,
             Falloff = 0.50f,
             CoreGradient = 0.35f,
-            Threshold = 0.68f,
-            Softness = 0.20f,
+            Threshold = 0.48f,
+            Softness = 0.22f,
             ForegroundOcclusion = 0.45f,
         },
         "Misty Backlight" => current with
         {
             Tint = new Vector3(0.82f, 0.92f, 1.00f),
-            Intensity = 1.15f,
+            Intensity = 1.25f,
             Density = 0.80f,
             Decay = 0.968f,
             Weight = 0.28f,
-            SourceRadius = 1.05f,
+            SourceRadius = 1.10f,
             Falloff = 0.45f,
             CoreGradient = 0.25f,
-            Threshold = 0.55f,
+            Threshold = 0.40f,
             Softness = 0.30f,
             ForegroundOcclusion = 0.30f,
         },
         "Neon Haze" => current with
         {
             Tint = new Vector3(0.96f, 0.48f, 1.00f),
-            Intensity = 1.40f,
+            Intensity = 1.50f,
             Density = 0.85f,
             Decay = 0.960f,
-            Weight = 0.27f,
-            SourceRadius = 0.95f,
+            Weight = 0.28f,
+            SourceRadius = 1.05f,
             Falloff = 0.55f,
             CoreGradient = 0.20f,
-            Threshold = 0.52f,
-            Softness = 0.24f,
+            Threshold = 0.38f,
+            Softness = 0.25f,
             ForegroundOcclusion = 0.20f,
         },
         _ => null,

@@ -129,9 +129,12 @@ float4 PS_BrightPass(VSOut i) : SV_Target
     for (int k = 0; k < 4; ++k)
     {
         float2 tuv = saturate(taps[k]);
-        float3 colLin = ToLinear(ColorTex.SampleLevel(LinearClamp, tuv, 0).rgb);
-        float luma = dot(colLin, float3(0.2126, 0.7152, 0.0722));
-        float knee = smoothstep(max(0.0, Thresh0.x - Thresh0.y), Thresh0.x + Thresh0.y, luma);
+        float3 colSrgb = saturate(ColorTex.SampleLevel(LinearClamp, tuv, 0).rgb);
+        float3 colLin = ToLinear(colSrgb);
+        float srgbLuma = dot(colSrgb, float3(0.2126, 0.7152, 0.0722));
+        float srgbPeak = max(colSrgb.r, max(colSrgb.g, colSrgb.b));
+        float lum = lerp(srgbLuma, srgbPeak, 0.35);
+        float knee = smoothstep(max(0.0, Thresh0.x - Thresh0.y), Thresh0.x + Thresh0.y, lum);
 
         float depthMask = 1.0;
         if (hasDepth)

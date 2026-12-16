@@ -347,6 +347,8 @@ internal sealed partial class BridgeTools
                 return OnFramework(() => GodRaysNode("God rays."));
             case "godrays_set":
             {
+                if (arguments["forcePresent"] is JsonValue fpv && fpv.TryGetValue<bool>(out var fp))
+                    session.GodRayGame.ForcePresent = fp;
                 var next = ReadGodRaySettings(arguments, session.GodRays.Settings);
                 return OnFramework(() =>
                 {
@@ -356,16 +358,23 @@ internal sealed partial class BridgeTools
                     return GodRaysNode("Updated god rays.");
                 });
             }
+            case "godrays_trace":
+            {
+                if (arguments["request"] is JsonValue reqV && reqV.TryGetValue<bool>(out var req) && req)
+                    session.GodRayGame.RequestFrameTrace();
+                return OnFramework(() => GodRaysTraceNode());
+            }
             case "godrays_off":
                 return OnFramework(() =>
                 {
+                    session.GodRayGame.ForcePresent = false;
                     session.GodRays.Reset();
                     return GodRaysNode("God rays off.");
                 });
             default:
                 throw new ArgumentException($"Unknown action '{action}': get, time, weather, section, water, housing, festival, release_all, probe, restore_check, env_record, env_apply, "
                     + "preset_list, preset_save, preset_apply, preset_rename, preset_delete, void_get, void_on, void_off, stage_get, stage_on, stage_off, "
-                    + "stage_floor, stage_move, stage_sky, stage_timeline, stage_set, stage_layout, stage_layers, godrays_get, godrays_set or godrays_off.");
+                    + "stage_floor, stage_move, stage_sky, stage_timeline, stage_set, stage_layout, stage_layers, godrays_get, godrays_set, godrays_trace or godrays_off.");
         }
     }
 
@@ -1460,6 +1469,7 @@ internal sealed partial class BridgeTools
             {
                 ["hooked"] = st.Hooked,
                 ["preUiActive"] = st.PreUiActive,
+                ["forcePresent"] = game.ForcePresent,
                 ["framesRendered"] = st.FramesRendered,
                 ["preUiFrames"] = st.PreUiFrames,
                 ["fallbackFrames"] = st.FallbackFrames,
@@ -1482,6 +1492,34 @@ internal sealed partial class BridgeTools
                     ["errors"] = h.ErrorCount,
                 })]),
             },
+        };
+    }
+
+    private JsonObject GodRaysTraceNode()
+    {
+        var t = session.GodRayGame.ReadFrameTrace();
+        if (t == null)
+            return new JsonObject { ["ready"] = false };
+        var interesting = t.Entries
+            .Where(e => e.IsBackbufferRtv0 || e.IsDepthDsv || e.TriggeredHere || e.NumViews >= 3 || e.Index > t.TotalOmCalls - 25)
+            .Select(e => (JsonNode)$"#{e.Index}: views={e.NumViews} rtv0=0x{e.Rtv0Tex:X} dsv=0x{e.DsvTex:X}{(e.IsBackbufferRtv0 ? " [BB]" : "")}{(e.IsDepthDsv ? " [DEPTH]" : "")}{(e.TriggeredHere ? " [RAN]" : "")}")
+            .ToArray();
+        return new JsonObject
+        {
+            ["ready"] = true,
+            ["prePresentBb"] = $"0x{t.PrePresentBb:X}",
+            ["postPresentBb"] = $"0x{t.PostPresentBb:X}",
+            ["targetDepth"] = $"0x{t.TargetDepthTex:X}",
+            ["totalOmCalls"] = t.TotalOmCalls,
+            ["ranAtOmIndex"] = t.RanAtOmIndex,
+            ["ranAtPresent"] = t.RanAtPresent,
+            ["bbFormat"] = t.BbFormat,
+            ["bbBindFlags"] = $"0x{t.BbBindFlags:X}",
+            ["bbSamples"] = t.BbSamples,
+            ["depthFormat"] = t.DepthFormat,
+            ["depthSize"] = $"{t.DepthWidth}x{t.DepthHeight}",
+            ["depthBindFlags"] = $"0x{t.DepthBindFlags:X}",
+            ["entries"] = new JsonArray(interesting),
         };
     }
 

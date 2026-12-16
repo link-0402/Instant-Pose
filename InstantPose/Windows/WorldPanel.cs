@@ -637,12 +637,12 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         }
 
         var useDepth = next.UseDepth;
-        if (Ui.Checkbox("Use depth##world-godrays-depth", ref useDepth))
+        if (Ui.Checkbox("Sky depth mask (outdoors)##world-godrays-depth", ref useDepth))
         {
             next = next with { UseDepth = useDepth };
             changed = true;
         }
-        Ui.Tooltip("Restrict directional/screen emitters to distant sky depth and apply foreground occlusion.");
+        Ui.Tooltip("Restrict directional/screen emitters to distant sky depth (best outdoors) and apply foreground occlusion. Leave unchecked indoors without open sky, or use World spot / Light mode.");
 
         var fgOcc = next.ForegroundOcclusion;
         Ui.Label("Foreground occlusion");

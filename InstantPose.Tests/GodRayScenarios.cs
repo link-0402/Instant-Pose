@@ -103,7 +103,7 @@ internal static class GodRayScenarios
         };
         var preset = GodRayPresets.Apply(baseSettings, "Cathedral Window");
         Assertions.Check(preset != null && preset.Enabled && preset.SourceMode == GodRaySourceMode.Screen &&
-                         preset.ScreenPos == new Vector2(0.25f, 0.35f) && MathF.Abs(preset.Intensity - 1.55f) < 1e-4f,
+                         preset.ScreenPos == new Vector2(0.25f, 0.35f) && MathF.Abs(preset.Intensity - 1.65f) < 1e-4f,
             "presets: Cathedral Window preserves source placement and updates mood");
 
         var game = new FakeGodRayGame();

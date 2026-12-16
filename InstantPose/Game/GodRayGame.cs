@@ -60,6 +60,61 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
     private bool lastWasPreUi;
     private string? lastProblem;
 
+    // Live frame diagnostics (zero render-thread allocation unless trace captured)
+    public volatile bool ForcePresent;
+    private volatile int traceRequested; // 0=idle, 1=armed (starts after next Present), 2=recording, 3=done
+    private nint tracePrePresentBb;
+    private nint tracePostPresentBb;
+    private nint traceTargetDepth;
+    private int traceOmCount;
+    private int traceRanAtOmIndex = -1;
+    private bool traceRanAtPresent;
+    private readonly OmTraceEntry[] traceBuffer = new OmTraceEntry[512];
+    private FrameTraceSnapshot? lastTrace;
+
+    public readonly record struct OmTraceEntry(
+        int Index,
+        uint NumViews,
+        nint Rtv0Tex,
+        nint DsvTex,
+        bool IsBackbufferRtv0,
+        bool IsDepthDsv,
+        bool TriggeredHere);
+
+    public sealed record FrameTraceSnapshot(
+        nint PrePresentBb,
+        nint PostPresentBb,
+        nint TargetDepthTex,
+        int TotalOmCalls,
+        int RanAtOmIndex,
+        bool RanAtPresent,
+        uint BbFormat,
+        uint BbBindFlags,
+        uint BbSamples,
+        uint DepthFormat,
+        uint DepthWidth,
+        uint DepthHeight,
+        uint DepthBindFlags,
+        OmTraceEntry[] Entries);
+
+    public void RequestFrameTrace()
+    {
+        lock (renderLock)
+        {
+            lastTrace = null;
+            traceOmCount = 0;
+            traceRanAtOmIndex = -1;
+            traceRanAtPresent = false;
+            traceRequested = 1;
+        }
+    }
+
+    public FrameTraceSnapshot? ReadFrameTrace()
+    {
+        lock (renderLock)
+            return lastTrace;
+    }
+
     public GodRayGame(Func<bool> inGPose, HookFactory hooks, IPluginLog log)
     {
         this.inGPose = inGPose;
@@ -312,13 +367,41 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
             return;
         }
 
+        nint rtv0Tex = 0;
+        nint dsvTex = 0;
         try
         {
-            // FFXIV finished drawing the 3D scene blit onto the SwapChain backbuffer and is switching to UI/nameplates.
-            if (inBackbufferBlit && !renderedThisFrame && cachedBackbufferTex != 0)
+            if (pDepthStencilView != 0)
+                D3D11Interop.ViewGetResource(pDepthStencilView, out dsvTex);
+            var needRtv0 = traceRequested == 2 || (seen3dThisFrame && !renderedThisFrame && dsvTex == 0 && cachedBackbufferTex != 0);
+            if (needRtv0 && ppRenderTargetViews != null && numViews > 0 && ppRenderTargetViews[0] != 0)
+                D3D11Interop.ViewGetResource(ppRenderTargetViews[0], out rtv0Tex);
+
+            var isBbPassWithoutDsv = cachedBackbufferTex != 0 && numViews == 1 && dsvTex == 0 && rtv0Tex == cachedBackbufferTex;
+
+            if (traceRequested == 2 && traceOmCount < traceBuffer.Length)
+            {
+                traceBuffer[traceOmCount++] = new OmTraceEntry(
+                    traceOmCount,
+                    numViews,
+                    rtv0Tex,
+                    dsvTex,
+                    rtv0Tex != 0 && rtv0Tex == cachedBackbufferTex,
+                    dsvTex != 0 && depthTex != 0 && dsvTex == depthTex,
+                    false);
+            }
+
+            // FFXIV finished drawing the 3D scene blit onto the SwapChain backbuffer and is switching away to UI/nameplates.
+            if (!ForcePresent && inBackbufferBlit && !renderedThisFrame && !isBbPassWithoutDsv && cachedBackbufferTex != 0)
             {
                 inBackbufferBlit = false;
                 renderedThisFrame = true;
+                if (traceRequested == 2 && traceOmCount > 0)
+                {
+                    var idx = traceOmCount - 1;
+                    traceBuffer[idx] = traceBuffer[idx] with { TriggeredHere = true };
+                    traceRanAtOmIndex = idx;
+                }
                 RunGodRayPass(context, isPreUi: true);
             }
         }
@@ -332,33 +415,25 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
 
         try
         {
-            if (pDepthStencilView != 0)
+            if (dsvTex != 0)
             {
-                D3D11Interop.ViewGetResource(pDepthStencilView, out var dsvRes);
-                if (dsvRes != 0)
-                {
-                    if ((depthTex != 0 && dsvRes == depthTex) || numViews >= 3)
-                        seen3dThisFrame = true;
-                    D3D11Interop.SafeRelease(ref dsvRes);
-                }
-                return;
+                if ((depthTex != 0 && dsvTex == depthTex) || (depthTex == 0 && numViews >= 3))
+                    seen3dThisFrame = true;
             }
-
-            if (seen3dThisFrame && !renderedThisFrame && numViews == 1 && ppRenderTargetViews != null && ppRenderTargetViews[0] != 0)
+            else if (seen3dThisFrame && !renderedThisFrame && numViews == 1 && cachedBackbufferTex != 0 && rtv0Tex == cachedBackbufferTex)
             {
-                D3D11Interop.ViewGetResource(ppRenderTargetViews[0], out var rtvRes);
-                if (rtvRes != 0)
-                {
-                    if (rtvRes == cachedBackbufferTex)
-                        inBackbufferBlit = true;
-                    D3D11Interop.SafeRelease(ref rtvRes);
-                }
+                inBackbufferBlit = true;
             }
         }
         catch (Exception ex)
         {
             OMSetRenderTargetsHook.Fail(ex, log);
             lastProblem = ex.Message;
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref rtv0Tex);
+            D3D11Interop.SafeRelease(ref dsvTex);
         }
     }
 
@@ -375,16 +450,59 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
                 lock (stateLock)
                     isActive = active;
 
-                if (isActive && !renderedThisFrame && (inBackbufferBlit || seen3dThisFrame) && cachedBackbufferTex != 0)
+                if (isActive && !renderedThisFrame && (ForcePresent || inBackbufferBlit || seen3dThisFrame) && cachedBackbufferTex != 0)
                 {
                     renderedThisFrame = true;
+                    if (traceRequested == 2)
+                        traceRanAtPresent = true;
                     RunGodRayPass(targetContext, isPreUi: false);
+                }
+
+                if (traceRequested == 2)
+                {
+                    tracePrePresentBb = cachedBackbufferTex;
+                    traceTargetDepth = currentDepthTex;
                 }
 
                 seen3dThisFrame = false;
                 inBackbufferBlit = false;
                 renderedThisFrame = false;
                 RefreshBackbufferPointer();
+
+                if (traceRequested == 2)
+                {
+                    tracePostPresentBb = cachedBackbufferTex;
+                    var count = Math.Min(traceOmCount, traceBuffer.Length);
+                    var copy = new OmTraceEntry[count];
+                    Array.Copy(traceBuffer, copy, count);
+                    var r = renderer;
+                    lock (renderLock)
+                    {
+                        lastTrace = new FrameTraceSnapshot(
+                            tracePrePresentBb,
+                            tracePostPresentBb,
+                            traceTargetDepth,
+                            traceOmCount,
+                            traceRanAtOmIndex,
+                            traceRanAtPresent,
+                            r?.LastBackbufferFormat ?? 0,
+                            r?.LastBackbufferBindFlags ?? 0,
+                            r?.LastBackbufferSamples ?? 0,
+                            r?.LastDepthFormat ?? 0,
+                            r?.LastDepthWidth ?? 0,
+                            r?.LastDepthHeight ?? 0,
+                            r?.LastDepthBindFlags ?? 0,
+                            copy);
+                        traceRequested = 3;
+                    }
+                }
+                else if (traceRequested == 1)
+                {
+                    traceOmCount = 0;
+                    traceRanAtOmIndex = -1;
+                    traceRanAtPresent = false;
+                    traceRequested = 2;
+                }
             }
             catch (Exception ex)
             {
@@ -393,7 +511,10 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
             }
         }
 
-        return orig(swapChain, syncInterval, flags);
+        var hr = orig(swapChain, syncInterval, flags);
+        if (!disposed && !inOurRender && swapChain == targetSwapChain && traceRequested == 2)
+            tracePostPresentBb = cachedBackbufferTex;
+        return hr;
     }
 
     private int ResizeBuffersDetour(nint swapChain, uint bufferCount, uint width, uint height, uint newFormat, uint swapChainFlags)
