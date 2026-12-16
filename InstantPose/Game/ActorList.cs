@@ -76,6 +76,13 @@ internal static class ActorRules
         return (spot with { Y = actorY }, Quaternion.CreateFromAxisAngle(Vector3.UnitY, camera.Yaw + MathF.PI));
     }
 
+    /// <summary>
+    /// Whether the list greys the actor's name: the game isn't drawing it (<paramref name="drawn"/>: no draw object, or its visible flag off:
+    /// off screen, out of draw range, the crowd limit) and it isn't hidden by the user (<paramref name="hidden"/>: a user-hidden actor's flag
+    /// reads the same, and the eye shows that).
+    /// </summary>
+    public static bool Dimmed(bool hidden, bool? drawn) => !hidden && drawn != true;
+
     /// <summary>The list's mark for the kind.</summary>
     public static string Label(ActorKind kind) => kind switch
     {

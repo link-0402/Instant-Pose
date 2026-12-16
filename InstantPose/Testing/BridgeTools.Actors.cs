@@ -361,6 +361,8 @@ internal sealed partial class BridgeTools
                 ["ours"] = row.Kind == ActorKind.Ours,
                 ["stage"] = row.Spawn?.Stage.ToString(),
                 ["visible"] = row.Visible,
+                ["hidden"] = row.Hidden,
+                ["dimmed"] = row.Dimmed,
                 ["posing"] = row.Index == editor.ActorIndex,
                 ["picked"] = session.Picks.Contains(row.Id),
                 ["modelOverride"] = session.Transforms.Get(row.Index) != null,

@@ -6,13 +6,17 @@ namespace InstantPose.Windows;
 
 /// <summary>
 /// One row of the actor list: the actor, its list name (the game's unless renamed; what a .chara nickname and a camera preset's orbit take),
-/// the game's name, whose it is, its spawn when ours, and whether it is drawn visible (null without a draw object). <see cref="Shown"/> and
+/// the game's name, whose it is, its spawn when ours, whether it is drawn visible (null without a draw object; off too when the game isn't
+/// drawing it: off screen, out of draw range) and whether the user hid it (<see cref="ActorActions.Hidden"/>). <see cref="Shown"/> and
 /// <see cref="GameShown"/> are the same two names with the Hide player names setting applied (<see cref="ShownNames"/>), for the UI only.
 /// </summary>
-internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorKind Kind, SpawnView? Spawn, bool? Visible, string Shown, string GameShown,
-    bool Renamed)
+internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorKind Kind, SpawnView? Spawn, bool? Visible, bool Hidden, string Shown,
+    string GameShown, bool Renamed)
 {
     public int Index => Id.ObjectIndex;
+
+    /// <summary>Whether the list greys the name: the game isn't drawing the actor and the user didn't hide it (<see cref="ActorRules.Dimmed"/>).</summary>
+    public bool Dimmed => ActorRules.Dimmed(Hidden, Visible);
 
     /// <summary>Why the actor can't be shown, hidden or moved yet, or null: a spawn of ours still being drawn, or no draw object.</summary>
     public string? NotReady => Spawn is { Settled: false } ? "Still spawning." : Visible == null ? "The actor isn't drawn right now." : null;
@@ -118,7 +122,7 @@ internal sealed class ActorRoster : IDisposable
             var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null, yourCopy);
             var rename = session.Names.Get(id);
             rows.Add(new ActorRow(id, rename ?? actor.Name, actor.Name, kind, spawn, session.Actions.Visible(actor.ObjectIndex),
-                ShownNames.Of(rename, actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex),
+                session.Actions.Hidden(actor.ObjectIndex), ShownNames.Of(rename, actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex),
                 rename != null));
         }
         // By kind, then index.

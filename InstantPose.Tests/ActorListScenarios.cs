@@ -313,6 +313,9 @@ internal static class ActorListScenarios
         Assertions.Check(others.All(action => ActorRules.Refusal(ActorKind.NotOurs, action) == null && ActorRules.Refusal(ActorKind.Ours, action) == null),
             "rules: every other action is offered on any tracked actor, ours or not");
         Assertions.Check(ActorRules.Label(ActorKind.NotOurs) == "Other", "rules: another tool's actor is marked not ours");
+        Assertions.Check(ActorRules.Dimmed(false, false) && ActorRules.Dimmed(false, null) && !ActorRules.Dimmed(false, true),
+            "rules: an actor the game isn't drawing (flag off, or no draw object) is greyed, a drawn one isn't");
+        Assertions.Check(!ActorRules.Dimmed(true, false) && !ActorRules.Dimmed(true, null), "rules: an actor the user hid isn't greyed, the eye shows it");
     }
 
     static void CameraHeight()

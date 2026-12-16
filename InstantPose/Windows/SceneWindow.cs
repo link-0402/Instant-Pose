@@ -830,7 +830,7 @@ internal sealed class SceneWindow : ToolWindow
         };
         var posed = row.Index == editor.ActorIndex;
         if (Row(FontAwesomeIcon.User, row.Shown, mark,
-                posing.Pick == ScenePick.Actor && session.Picks.Contains(row.Id), posed))
+                posing.Pick == ScenePick.Actor && session.Picks.Contains(row.Id), posed, row.Dimmed))
         {
             problem = roster.Click(row, keys.Ctrl, keys.Shift, actorRows);
             Show(ScenePick.Actor);
@@ -854,7 +854,7 @@ internal sealed class SceneWindow : ToolWindow
             ImGui.EndPopup();
         }
         ImGui.TableNextColumn();
-        var hidden = row.Visible == false;
+        var hidden = row.Hidden;
         var refused = roster.Refusal(row, ActorAction.Hide);
         if (UiHelpers.IconToggle("hide", hidden ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref hidden,
                 refused ?? (hidden ? "Show the actor." : "Hide the actor until it redraws."), refused == null, ghost: true))
@@ -878,6 +878,8 @@ internal sealed class SceneWindow : ToolWindow
             foreach (var note in spawn.Notes)
                 tip += "\n" + note;
         }
+        if (row.Dimmed)
+            tip += "\nNot drawn right now (off screen or out of draw range).";
         return tip + "\nCtrl+click or Shift+click to select several. Double-click to open the Posing window.";
     }
 
@@ -1101,17 +1103,21 @@ internal sealed class SceneWindow : ToolWindow
     }
 
     /// <summary>
-    /// A part's row in the first column: its kind's glyph (in the accent while it is the one in use), its name, and its state mark in the hint
-    /// colour after it. True when clicked.
+    /// A part's row in the first column: its kind's glyph (in the accent while it is the one in use), its name (in the hint colour with
+    /// <paramref name="dim"/>: an actor the game isn't drawing, still clickable), and its state mark in the hint colour after it. True when clicked.
     /// </summary>
-    private static bool Row(FontAwesomeIcon icon, string name, string? mark, bool selected, bool active = false)
+    private static bool Row(FontAwesomeIcon icon, string name, string? mark, bool selected, bool active = false, bool dim = false)
     {
         var p = Theme.Current.Palette;
         ImGui.AlignTextToFramePadding();
         Ui.Icon(icon, active ? p.Accent : p.Muted);
         ImGui.SameLine();
         var text = ImGui.GetCursorScreenPos() + new Vector2(0, ImGui.GetStyle().FramePadding.Y);
+        if (dim)
+            ImGui.PushStyleColor(ImGuiCol.Text, p.Hint);
         var clicked = ImGui.Selectable($"{name}##row", selected);
+        if (dim)
+            ImGui.PopStyleColor();
         if (mark != null)
             ImGui.GetWindowDrawList().AddText(text + new Vector2(ImGui.CalcTextSize(name).X + ImGui.GetStyle().ItemSpacing.X, 0), ImGui.GetColorU32(p.Hint), mark);
         return clicked;

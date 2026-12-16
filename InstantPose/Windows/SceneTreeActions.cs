@@ -2,7 +2,10 @@ using InstantPose.Game;
 
 namespace InstantPose.Windows;
 
-/// <summary>One part the Scene window shows: the item, its label (as its own editor shows it), and whether it is hidden now (null: a camera, or an actor not drawn).</summary>
+/// <summary>
+/// One part the Scene window shows: the item, its label (as its own editor shows it), and whether the user hid it (an actor the game isn't
+/// drawing, off screen or out of draw range, isn't; null: a camera, or an actor without a draw object).
+/// </summary>
 internal sealed record SceneRow(SceneItem Item, string Label, bool? Hidden);
 
 /// <summary>
@@ -22,7 +25,7 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         var rows = new List<SceneRow>();
         foreach (var row in roster.Rows())
             if (row.Kind is ActorKind.Yours or ActorKind.Ours)
-                rows.Add(new SceneRow(SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours), row.Shown, row.Visible is { } visible ? !visible : null));
+                rows.Add(new SceneRow(SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours), row.Shown, row.Visible is null ? null : row.Hidden));
         foreach (var prop in session.Props.Views)
             rows.Add(new SceneRow(SceneItem.Prop(prop.Id), prop.Label, prop.Hidden));
         foreach (var light in session.Lights.Views)
@@ -32,13 +35,16 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
         return rows;
     }
 
-    /// <summary>Whether the item is hidden now; null when it can't be (a camera, an actor not drawn) or is gone.</summary>
+    /// <summary>
+    /// Whether the user hid the item (an actor by <see cref="ActorActions.Hidden"/>, not the game's own not drawing); null when it can't be
+    /// hidden (a camera, an actor without a draw object) or is gone.
+    /// </summary>
     public bool? Hidden(SceneItem item) => item.Kind switch
     {
         SceneItemKind.Prop => session.Props.Find(item.Id)?.Hidden,
         SceneItemKind.Light => session.Lights.Find(item.Id)?.Hidden,
         SceneItemKind.Camera => null,
-        _ => Actor(item) == null && session.Actions.Visible(item.Id) is { } visible ? !visible : null,
+        _ => Actor(item) == null && session.Actions.Visible(item.Id) != null ? session.Actions.Hidden(item.Id) : null,
     };
 
     /// <summary>Hides or shows the item through its own list's action. Why not, or null.</summary>
