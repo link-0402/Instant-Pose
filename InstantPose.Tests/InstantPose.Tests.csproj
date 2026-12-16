@@ -59,6 +59,7 @@
     <Compile Include="..\InstantPose\Game\WorldSectionEdits.cs" Link="Plugin\WorldSectionEdits.cs" />
     <Compile Include="..\InstantPose\Game\DarkenSurroundings.cs" Link="Plugin\DarkenSurroundings.cs" />
     <Compile Include="..\InstantPose\Game\GodRays.cs" Link="Plugin\GodRays.cs" />
+    <Compile Include="..\InstantPose\Game\BokehDof.cs" Link="Plugin\BokehDof.cs" />
     <Compile Include="..\InstantPose\Game\PostFxRecord.cs" Link="Plugin\PostFxRecord.cs" />
     <Compile Include="..\InstantPose\Game\PostFxController.cs" Link="Plugin\PostFxController.cs" />
     <Compile Include="..\InstantPose\Graphics\D3D11Interop.cs" Link="Plugin\Graphics\D3D11Interop.cs" />
@@ -66,6 +67,8 @@
     <Compile Include="..\InstantPose\Graphics\PostFxPipeline.cs" Link="Plugin\Graphics\PostFxPipeline.cs" />
     <Compile Include="..\InstantPose\Graphics\GodRayShaderSource.cs" Link="Plugin\Graphics\GodRayShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\GodRayPass.cs" Link="Plugin\Graphics\GodRayPass.cs" />
+    <Compile Include="..\InstantPose\Graphics\BokehDofShaderSource.cs" Link="Plugin\Graphics\BokehDofShaderSource.cs" />
+    <Compile Include="..\InstantPose\Graphics\BokehDofPass.cs" Link="Plugin\Graphics\BokehDofPass.cs" />
     <Compile Include="..\InstantPose\Graphics\GodRayRenderer.cs" Link="Plugin\Graphics\GodRayRenderer.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\WorldVoid.cs" Link="Plugin\WorldVoid.cs" />

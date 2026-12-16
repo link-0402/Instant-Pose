@@ -14,6 +14,9 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 {
     private static readonly string[] GodRaySourceNames = ["Directional", "Screen", "World spot", "Light"];
     private static readonly string[] GodRayDebugNames = ["Final", "Bright mask", "Rays only"];
+    private static readonly string[] DofFocusNames = ["Eye AF (bone-locked)", "World spot", "Screen point", "Manual"];
+    private static readonly string[] DofSensorNames = ["Full Frame (36 mm)", "Medium Format (53.7 mm)", "APS-C (23.5 mm)"];
+    private static readonly string[] DofDebugNames = ["Final", "Focus peaking", "CoC heatmap"];
 
     private string? problem;
     private string presetName = string.Empty;
@@ -52,7 +55,317 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             Ui.Banner("fx-problem", Severity.Warning, err);
 
         DrawPresets(session, fx);
+        DrawBokehDof(session, fx, places);
         DrawGodRays(session, fx, places);
+    }
+
+    private void DrawBokehDof(PoseSession session, PostFxController fx, PlaceGizmos? places)
+    {
+        var s = fx.BokehDof;
+        var host = session.PostFxHost;
+        Ui.SectionHeader("Bokeh depth of field", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable bokeh DoF##fx-dof-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Physical thin-lens optical DoF with bone-locked Eye AF, polygonal bokeh, and hair-strand depth.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetDof(next);
+            return;
+        }
+
+        if (s.FocusMode == DofFocusMode.ScreenPoint)
+            Ui.Hint($"Focus: screen ({s.ScreenPos.X:F2}, {s.ScreenPos.Y:F2}) • {host.LastFocalLengthMm:F0} mm f/{s.Aperture:F1}");
+        else
+            Ui.Hint($"Focus: {host.LastFocusDistanceMeters:F2} m • {host.LastFocalLengthMm:F0} mm f/{s.Aperture:F1}" +
+                    (s.FocusMode == DofFocusMode.TargetEyeAF ? (host.LastEyeTargetResolved ? " (Eye AF locked)" : " (manual fallback)") : string.Empty));
+        Ui.HintWrapped("Tip: turn off FFXIV's own Depth of Field in GPose Camera Settings to avoid double blur.");
+
+        var firstPreset = true;
+        foreach (var name in DofPresets.Names)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-dof-preset-{shortName}"))
+                problem = fx.ApplyDofPreset(name);
+            Ui.Tooltip($"Apply {name} optical settings without changing focus mode or target.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+        if (ImGui.SmallButton("Reset##fx-dof-reset"))
+        {
+            next = DofSettings.Default with { Enabled = true };
+            changed = true;
+        }
+
+        Ui.Label("Focus mode");
+        ImGui.SetNextItemWidth(-1);
+        var modeIdx = (int)s.FocusMode;
+        if (ImGui.BeginCombo("##fx-dof-mode", DofFocusNames[Math.Clamp(modeIdx, 0, DofFocusNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < DofFocusNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{DofFocusNames[i]}##fx-dof-mode-{i}", i == modeIdx))
+                {
+                    next = next with { FocusMode = (DofFocusMode)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        switch (next.FocusMode)
+        {
+            case DofFocusMode.TargetEyeAF:
+                var actors = session.Tracker.Actors.ToList();
+                var currentActor = next.TargetActorIndex is { } pickedIdx ? actors.FirstOrDefault(a => a.ObjectIndex == pickedIdx) : null;
+                var actorLabel = currentActor != null ? session.ShownName(currentActor) : "Auto (selected / GPose target)";
+                Ui.Label("Lock onto actor");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.BeginCombo("##fx-dof-actor", actorLabel))
+                {
+                    closeOnEscape();
+                    if (ImGui.Selectable("Auto (selected / GPose target)##fx-dof-actor-auto", next.TargetActorIndex == null))
+                    {
+                        next = next with { TargetActorIndex = null };
+                        changed = true;
+                    }
+                    foreach (var a in actors)
+                    {
+                        if (ImGui.Selectable($"{session.ShownName(a)} ({a.ObjectIndex})##fx-dof-actor-{a.ObjectIndex}", a.ObjectIndex == next.TargetActorIndex))
+                        {
+                            next = next with { TargetActorIndex = a.ObjectIndex };
+                            changed = true;
+                        }
+                    }
+                    ImGui.EndCombo();
+                }
+                break;
+
+            case DofFocusMode.WorldSpot:
+                var worldPos = next.WorldPos;
+                if (!next.HasWorldPos && session.CameraControl.ViewPose is { } camStart)
+                {
+                    worldPos = camStart.Position + Vector3.Transform(Vector3.UnitZ * 3f, Camera.PoseGizmo.Rotation(
+                        Matrix4x4.CreateFromYawPitchRoll(camStart.Yaw, -camStart.Pitch, 0f)));
+                    next = next with { WorldPos = worldPos, HasWorldPos = true };
+                    changed = true;
+                }
+                Ui.Label("Focus spot");
+                if (places != null)
+                {
+                    ImGui.SameLine();
+                    places.Toggle("fx-dof", () => new PlaceTarget
+                    {
+                        Id = "fx-dof",
+                        Turns = false,
+                        Read = () => fx.BokehDof.HasWorldPos ? (fx.BokehDof.WorldPos, Quaternion.Identity) : null,
+                        Write = (pos, _) => fx.SetDof(fx.BokehDof with { WorldPos = pos, HasWorldPos = true }),
+                        Live = () => session.GPose.IsGPosing && fx.BokehDof.Enabled && fx.BokehDof.FocusMode == DofFocusMode.WorldSpot,
+                    }, turns: false);
+                }
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.DragFloat3("##fx-dof-worldpos", ref worldPos, 0.02f, -5000f, 5000f, "%.2f"))
+                {
+                    next = next with { WorldPos = worldPos, HasWorldPos = true };
+                    changed = true;
+                }
+                if (Ui.IconTextButton(FontAwesomeIcon.Video, "In front of camera##fx-dof-atcam", "Place the 3D focus point 2.5 m in front of the camera.",
+                        enabled: session.CameraControl.ViewPose is not null) && session.CameraControl.ViewPose is { } pose)
+                {
+                    var p = pose.Position + Vector3.Transform(Vector3.UnitZ * 2.5f, Camera.PoseGizmo.Rotation(
+                        Matrix4x4.CreateFromYawPitchRoll(pose.Yaw, -pose.Pitch, 0f)));
+                    next = next with { WorldPos = p, HasWorldPos = true };
+                    changed = true;
+                }
+                break;
+
+            case DofFocusMode.ScreenPoint:
+                var sp = next.ScreenPos;
+                Ui.Label("Focus screen X / Y");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat2("##fx-dof-screen", ref sp, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { ScreenPos = sp };
+                    changed = true;
+                }
+                break;
+
+            case DofFocusMode.Manual:
+                var manualDist = next.ManualDistance;
+                Ui.Label("Focus distance (m)");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##fx-dof-manual", ref manualDist, 0.10f, 100f, "%.2f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { ManualDistance = manualDist };
+                    changed = true;
+                }
+                break;
+        }
+
+        var aperture = next.Aperture;
+        Ui.Label("Aperture (f-stop)", "Lower f-stop gives shallower depth of field.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dof-aperture", ref aperture, 1.0f, 16.0f, "f/%.1f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Aperture = aperture };
+            changed = true;
+        }
+
+        var maxBlur = next.MaxBlurRadius;
+        Ui.Label("Max blur radius");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dof-maxblur", ref maxBlur, 4f, 48f, "%.0f px", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { MaxBlurRadius = maxBlur };
+            changed = true;
+        }
+
+        if (next.FocusMode != DofFocusMode.Manual && next.FocusMode != DofFocusMode.ScreenPoint)
+        {
+            var focusOff = next.FocusOffset;
+            Ui.Label("Focus trim (m)", "Fine-tune focus slightly closer (-) or further (+) than the locked eyes.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-offset", ref focusOff, -2.0f, 2.0f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FocusOffset = focusOff };
+                changed = true;
+            }
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-dof-advanced"))
+        {
+            var sensorIdx = (int)next.Sensor;
+            Ui.Label("Sensor size");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-dof-sensor", DofSensorNames[Math.Clamp(sensorIdx, 0, DofSensorNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < DofSensorNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{DofSensorNames[i]}##fx-dof-sensor-{i}", i == sensorIdx))
+                    {
+                        next = next with { Sensor = (DofSensorPreset)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            var smooth = next.FocusSmoothing;
+            Ui.Label("Focus damping");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-smooth", ref smooth, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FocusSmoothing = smooth };
+                changed = true;
+            }
+
+            var deadZone = next.FocusDeadZone;
+            Ui.Label("Sharp zone (m)");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-deadzone", ref deadZone, 0f, 0.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FocusDeadZone = deadZone };
+                changed = true;
+            }
+
+            var nearScale = next.NearScale;
+            Ui.Label("Foreground blur");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-near", ref nearScale, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { NearScale = nearScale };
+                changed = true;
+            }
+
+            var farScale = next.FarScale;
+            Ui.Label("Background blur");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-far", ref farScale, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FarScale = farScale };
+                changed = true;
+            }
+
+            var hlBoost = next.HighlightBoost;
+            Ui.Label("Bokeh bloom");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-hlboost", ref hlBoost, 0f, 5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { HighlightBoost = hlBoost };
+                changed = true;
+            }
+
+            var hlThresh = next.HighlightThreshold;
+            Ui.Label("Bokeh threshold");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-hlthresh", ref hlThresh, 0.1f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { HighlightThreshold = hlThresh };
+                changed = true;
+            }
+
+            var blades = next.ApertureBlades;
+            Ui.Label("Aperture blades", "0 = round, 5-9 = polygonal.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderInt("##fx-dof-blades", ref blades, 0, 9))
+            {
+                next = next with { ApertureBlades = blades is > 0 and < 5 ? 5 : blades };
+                changed = true;
+            }
+
+            var curve = next.BladeCurvature;
+            Ui.Label("Blade roundness");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-curve", ref curve, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { BladeCurvature = curve };
+                changed = true;
+            }
+
+            var anamorphic = next.AnamorphicRatio;
+            Ui.Label("Anamorphic squeeze");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dof-anamorphic", ref anamorphic, 1f, 2f, "%.2fx", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AnamorphicRatio = anamorphic };
+                changed = true;
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-dof-debug", DofDebugNames[Math.Clamp(dbgIdx, 0, DofDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < DofDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{DofDebugNames[i]}##fx-dof-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (DofDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetDof(next);
     }
 
     private void DrawCopyPaste(PostFxController fx)

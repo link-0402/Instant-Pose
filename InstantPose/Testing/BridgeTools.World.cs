@@ -354,7 +354,7 @@ internal sealed partial class BridgeTools
                 {
                     Refuse(session.PostFx.SetGodRays(next));
                     if (session.PostFx.AnyEnabled)
-                        session.PostFxHost.Tick(session.PostFx, session.Lights, 0f);
+                        session.PostFxHost.Tick(session.PostFx, session.Lights, session.ResolveFocusEyeWorld, 0f, 0f);
                     return GodRaysNode("Updated god rays.");
                 });
             }

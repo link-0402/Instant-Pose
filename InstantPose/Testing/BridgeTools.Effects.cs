@@ -32,6 +32,9 @@ internal sealed partial class BridgeTools
                             arguments.ContainsKey("foregroundOcclusion") || arguments.ContainsKey("debugView") ||
                             arguments.ContainsKey("preset");
 
+                JsonObject? dofObj = arguments["dof"] as JsonObject;
+                var hasDof = dofObj != null;
+
                 return OnFramework(() =>
                 {
                     if (hasGr)
@@ -39,10 +42,15 @@ internal sealed partial class BridgeTools
                         var next = ReadGodRaySettings(grObj ?? arguments, session.PostFx.GodRays);
                         Refuse(session.PostFx.SetGodRays(next));
                     }
+                    if (hasDof)
+                    {
+                        var nextDof = ReadDofSettings(dofObj!, session.PostFx.BokehDof);
+                        Refuse(session.PostFx.SetDof(nextDof));
+                    }
                     if (hasBypass)
                         session.PostFx.SetBypass(bypassFlag);
                     if (session.PostFx.AnyEnabled)
-                        session.PostFxHost.Tick(session.PostFx, session.Lights, 0f);
+                        session.PostFxHost.Tick(session.PostFx, session.Lights, session.ResolveFocusEyeWorld, 0f, 0f);
                     return EffectsNode("Updated effects.");
                 });
             }
@@ -82,7 +90,7 @@ internal sealed partial class BridgeTools
                     var preset = session.PostFxPresets.Find(name) ?? throw new ArgumentException(PostFxPresetStore.NoPreset);
                     Refuse(session.PostFx.ApplyRecord(preset.Record));
                     if (session.PostFx.AnyEnabled)
-                        session.PostFxHost.Tick(session.PostFx, session.Lights, 0f);
+                        session.PostFxHost.Tick(session.PostFx, session.Lights, session.ResolveFocusEyeWorld, 0f, 0f);
                     return EffectsNode($"Applied effects preset '{preset.Name}'.");
                 });
             }
@@ -106,6 +114,7 @@ internal sealed partial class BridgeTools
     {
         var fx = session.PostFx;
         var s = fx.GodRays;
+        var dof = fx.BokehDof;
         var st = fx.Status;
         var host = session.PostFxHost;
         return new JsonObject
@@ -132,6 +141,25 @@ internal sealed partial class BridgeTools
                 ["useDepth"] = s.UseDepth,
                 ["foregroundOcclusion"] = Finite(s.ForegroundOcclusion),
                 ["debugView"] = s.DebugView.ToString(),
+            },
+            ["dof"] = new JsonObject
+            {
+                ["enabled"] = dof.Enabled,
+                ["focusMode"] = dof.FocusMode.ToString(),
+                ["targetActorIndex"] = dof.TargetActorIndex,
+                ["worldPos"] = dof.HasWorldPos ? Floats(dof.WorldPos) : null,
+                ["screenPos"] = new JsonArray(Finite(dof.ScreenPos.X), Finite(dof.ScreenPos.Y)),
+                ["manualDistance"] = Finite(dof.ManualDistance),
+                ["focusOffset"] = Finite(dof.FocusOffset),
+                ["sensor"] = dof.Sensor.ToString(),
+                ["aperture"] = Finite(dof.Aperture),
+                ["maxBlurRadius"] = Finite(dof.MaxBlurRadius),
+                ["apertureBlades"] = dof.ApertureBlades,
+                ["anamorphicRatio"] = Finite(dof.AnamorphicRatio),
+                ["debugView"] = dof.DebugView.ToString(),
+                ["focusDistanceMeters"] = Finite(host.LastFocusDistanceMeters),
+                ["focalLengthMm"] = Finite(host.LastFocalLengthMm),
+                ["eyeTargetResolved"] = host.LastEyeTargetResolved,
             },
             ["status"] = new JsonObject
             {
@@ -203,4 +231,67 @@ internal sealed partial class BridgeTools
             ["effects"] = PostFxRecords.Write(p.Record),
         })]),
     };
+
+    private static DofSettings ReadDofSettings(JsonObject obj, DofSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = DofPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown Bokeh DoF preset '{presetName}'.");
+
+        var mode = current.FocusMode;
+        if (String(obj, "focusMode") is { } modeText && !Enum.TryParse(modeText, ignoreCase: true, out mode))
+            throw new ArgumentException($"Unknown dof.focusMode '{modeText}'.");
+
+        var sensor = current.Sensor;
+        if (String(obj, "sensor") is { } sensorText && !Enum.TryParse(sensorText, ignoreCase: true, out sensor))
+            throw new ArgumentException($"Unknown dof.sensor '{sensorText}'.");
+
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown dof.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        var screenPos = current.ScreenPos;
+        if (obj["screenPos"] is JsonArray sp && sp.Count >= 2 &&
+            sp[0] is JsonValue sp0 && sp0.TryGetValue<double>(out var sx) &&
+            sp[1] is JsonValue sp1 && sp1.TryGetValue<double>(out var sy))
+            screenPos = new System.Numerics.Vector2((float)sx, (float)sy);
+
+        var worldPos = current.WorldPos;
+        var hasWorld = current.HasWorldPos;
+        if (obj["worldPos"] is JsonArray wp && wp.Count >= 3 &&
+            wp[0] is JsonValue w0 && w0.TryGetValue<double>(out var wx) &&
+            wp[1] is JsonValue w1 && w1.TryGetValue<double>(out var wy) &&
+            wp[2] is JsonValue w2 && w2.TryGetValue<double>(out var wz))
+        {
+            worldPos = new System.Numerics.Vector3((float)wx, (float)wy, (float)wz);
+            hasWorld = true;
+        }
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            FocusMode = mode,
+            TargetActorIndex = Int(obj, "targetActorIndex") ?? current.TargetActorIndex,
+            WorldPos = worldPos,
+            HasWorldPos = hasWorld,
+            ScreenPos = screenPos,
+            ManualDistance = FloatArg("manualDistance", current.ManualDistance),
+            FocusOffset = FloatArg("focusOffset", current.FocusOffset),
+            FocusSmoothing = FloatArg("focusSmoothing", current.FocusSmoothing),
+            Sensor = sensor,
+            Aperture = FloatArg("aperture", current.Aperture),
+            MaxBlurRadius = FloatArg("maxBlurRadius", current.MaxBlurRadius),
+            ApertureBlades = Int(obj, "apertureBlades") ?? current.ApertureBlades,
+            BladeCurvature = FloatArg("bladeCurvature", current.BladeCurvature),
+            AnamorphicRatio = FloatArg("anamorphicRatio", current.AnamorphicRatio),
+            HighlightBoost = FloatArg("highlightBoost", current.HighlightBoost),
+            HighlightThreshold = FloatArg("highlightThreshold", current.HighlightThreshold),
+            NearScale = FloatArg("nearScale", current.NearScale),
+            FarScale = FloatArg("farScale", current.FarScale),
+            FocusDeadZone = FloatArg("focusDeadZone", current.FocusDeadZone),
+            DebugView = dbg,
+        };
+    }
 }

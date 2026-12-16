@@ -60,6 +60,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private long fallbackFrames;
     private bool lastWasPreUi;
     private string? lastProblem;
+    private float smoothedFocusDist = 3.0f;
+    private float lastFocusDistanceMeters = 3.0f;
+    private float lastFocalLengthMm = 50.0f;
+    private bool lastEyeTargetResolved;
 
     // Live frame diagnostics (zero render-thread allocation unless trace captured)
     public volatile bool ForcePresent;
@@ -110,6 +114,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     public HookStatus ResizeBuffersHook { get; } = new("DXGI ResizeBuffers (PostFX)", "Kernel.Device.SwapChain[13]");
 
     public bool InGPose => inGPose();
+    public float LastFocusDistanceMeters => lastFocusDistanceMeters;
+    public float LastFocalLengthMm => lastFocalLengthMm;
+    public bool LastEyeTargetResolved => lastEyeTargetResolved;
 
     public PostFxStatus Status
     {
@@ -188,7 +195,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     /// <summary>
     /// Samples live FFXIV camera, depth target, and linked scene entities on the framework thread and publishes GPU constants.
     /// </summary>
-    public void Tick(PostFxController controller, LightList lights, float totalSeconds)
+    public void Tick(PostFxController controller, LightList lights, Func<int?, Vector3?>? resolveEyeWorld, float dt, float totalSeconds)
     {
         if (disposed)
             return;
@@ -253,6 +260,54 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             camera: camera,
             linkedLightWorld: linkedLight);
 
+        var dof = controller.BokehDof;
+        var targetFocus = dof.ManualDistance;
+        var eyeResolved = false;
+        if (dof.Enabled && camera is { View: var camView })
+        {
+            switch (dof.FocusMode)
+            {
+                case DofFocusMode.TargetEyeAF:
+                    if (resolveEyeWorld?.Invoke(dof.TargetActorIndex) is { } eyeWorld &&
+                        DofMath.ViewDistance(eyeWorld, camView) is { } eyeDist)
+                    {
+                        targetFocus = Math.Clamp(eyeDist + dof.FocusOffset, 0.10f, 500f);
+                        eyeResolved = true;
+                    }
+                    else
+                    {
+                        targetFocus = Math.Clamp(dof.ManualDistance + dof.FocusOffset, 0.10f, 500f);
+                    }
+                    break;
+                case DofFocusMode.WorldSpot:
+                    if (dof.HasWorldPos && DofMath.ViewDistance(dof.WorldPos, camView) is { } spotDist)
+                        targetFocus = Math.Clamp(spotDist + dof.FocusOffset, 0.10f, 500f);
+                    break;
+                default:
+                    targetFocus = Math.Clamp(dof.ManualDistance + dof.FocusOffset, 0.10f, 500f);
+                    break;
+            }
+        }
+
+        smoothedFocusDist = DofMath.SmoothDistance(smoothedFocusDist, targetFocus, dt, dof.FocusSmoothing);
+        lastEyeTargetResolved = eyeResolved;
+
+        var builtDof = DofMath.Build(
+            dof,
+            width,
+            height,
+            nearPlane,
+            farPlane,
+            depthScale,
+            hasDepth: depthTex != 0,
+            reversedZ: reversedZ,
+            isOrtho: isOrtho,
+            camera: camera,
+            resolvedFocusMeters: smoothedFocusDist);
+
+        lastFocusDistanceMeters = builtDof.FocusDistMeters;
+        lastFocalLengthMm = builtDof.FocalLengthMm;
+
         var frame = new PostFxFrameData
         {
             Width = width,
@@ -271,6 +326,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             CameraPos = camPos,
             GodRaysActive = gr.Enabled,
             GodRays = builtGodRays,
+            DofActive = dof.Enabled && depthTex != 0 && !isOrtho,
+            Dof = builtDof,
         };
 
         lock (stateLock)
@@ -349,6 +406,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         {
             pipeline = new PostFxPipeline(targetDevice);
             pipeline.Register(new GodRayPass());
+            pipeline.Register(new BokehDofPass());
         }
 
         RefreshBackbufferPointer();

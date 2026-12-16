@@ -29,6 +29,8 @@ internal struct PostFxFrameData
     // Effect payloads
     public bool GodRaysActive { get; set; }
     public GodRayFrameParams GodRays { get; set; }
+    public bool DofActive { get; set; }
+    public DofFrameParams Dof { get; set; }
 }
 
 /// <summary>

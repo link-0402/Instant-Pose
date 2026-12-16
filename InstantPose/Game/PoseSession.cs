@@ -430,6 +430,26 @@ internal sealed class PoseSession : IDisposable
     public Vector3? StageTarget() => StagePlacement.Target([.. Picks.Picked.Select(picked => (int)picked.ObjectIndex)], PosedActor?.Invoke() ?? -1,
         StageGame.GPoseTargetIndex, YourCopy.Index, StageGame.Position);
 
+    /// <summary>Resolves eye/head world position for Bone-Locked Auto-Focus Bokeh DoF.</summary>
+    public Vector3? ResolveFocusEyeWorld(int? explicitIndex)
+    {
+        int idx;
+        if (explicitIndex is { } chosen)
+            idx = chosen;
+        else if (Picks.Picked.Count > 0)
+            idx = Picks.Picked[0].ObjectIndex;
+        else if (PosedActor?.Invoke() is { } posedIdx and >= 0)
+            idx = posedIdx;
+        else if (StageGame.GPoseTargetIndex is var targetIdx and >= 0)
+            idx = targetIdx;
+        else
+            idx = YourCopy.Index;
+
+        if (idx < 0 || Tracker.Find(idx) is not { } actor)
+            return null;
+        return Gaze.AimPoint(new ActorId(actor.ObjectIndex, actor.Address));
+    }
+
     /// <summary>The Weather sheet's names and icons for the weather picker, read once on the framework thread.</summary>
     public WeatherCatalog WeatherSheet { get; } = null!;
 
@@ -591,9 +611,10 @@ internal sealed class PoseSession : IDisposable
             // In GPose while on: scenery the game switched on again or streamed in is hidden again every half second.
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             Models.Tick();
-            postFxElapsed += (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
+            var dt = (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
+            postFxElapsed += dt;
             if (GPose.IsGPosing && PostFx.AnyEnabled)
-                PostFxHost.Tick(PostFx, Lights, postFxElapsed);
+                PostFxHost.Tick(PostFx, Lights, ResolveFocusEyeWorld, dt, postFxElapsed);
         }
         catch (Exception error)
         {

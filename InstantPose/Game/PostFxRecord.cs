@@ -9,9 +9,9 @@ namespace InstantPose.Game;
 /// Serialized snapshot of all native D3D11 Pre-UI post-processing effects held by the user or saved with a scene/preset.
 /// Pure C#: compiled into both InstantPose and InstantPose.Tests.
 /// </summary>
-internal sealed record PostFxRecord(GodRaySettings? GodRays = null)
+internal sealed record PostFxRecord(GodRaySettings? GodRays = null, DofSettings? BokehDof = null)
 {
-    public bool HoldsAnything => GodRays is { Enabled: true };
+    public bool HoldsAnything => GodRays is { Enabled: true } || BokehDof is { Enabled: true };
 }
 
 internal static class PostFxRecords
@@ -24,6 +24,25 @@ internal static class PostFxRecords
     {
         if (record.GodRays is { } gr && GodRayProblem(gr) is { } why)
             return $"God rays: {why}";
+        if (record.BokehDof is { } dof && DofProblem(dof) is { } dofWhy)
+            return $"Bokeh DoF: {dofWhy}";
+        return null;
+    }
+
+    private static string? DofProblem(DofSettings s)
+    {
+        if (!Finite(s.WorldPos) || !Finite(s.ScreenPos) || !Finite(s.ManualDistance) ||
+            !Finite(s.FocusOffset) || !Finite(s.FocusSmoothing) || !Finite(s.Aperture) ||
+            !Finite(s.MaxBlurRadius) || !Finite(s.BladeCurvature) || !Finite(s.AnamorphicRatio) ||
+            !Finite(s.HighlightBoost) || !Finite(s.HighlightThreshold) || !Finite(s.NearScale) ||
+            !Finite(s.FarScale) || !Finite(s.FocusDeadZone))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.FocusMode))
+            return $"unknown focus mode '{s.FocusMode}'.";
+        if (!Enum.IsDefined(s.Sensor))
+            return $"unknown sensor preset '{s.Sensor}'.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
         return null;
     }
 
@@ -81,6 +100,34 @@ internal static class PostFxRecords
                 ["DebugView"] = clean.DebugView.ToString(),
             };
         }
+        if (record.BokehDof is { Enabled: true } dof)
+        {
+            var clean = dof.Sanitize();
+            root["BokehDof"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["FocusMode"] = clean.FocusMode.ToString(),
+                ["TargetActorIndex"] = clean.TargetActorIndex,
+                ["WorldPos"] = clean.HasWorldPos ? new JsonArray(clean.WorldPos.X, clean.WorldPos.Y, clean.WorldPos.Z) : null,
+                ["HasWorldPos"] = clean.HasWorldPos,
+                ["ScreenPos"] = new JsonArray(clean.ScreenPos.X, clean.ScreenPos.Y),
+                ["ManualDistance"] = clean.ManualDistance,
+                ["FocusOffset"] = clean.FocusOffset,
+                ["FocusSmoothing"] = clean.FocusSmoothing,
+                ["Sensor"] = clean.Sensor.ToString(),
+                ["Aperture"] = clean.Aperture,
+                ["MaxBlurRadius"] = clean.MaxBlurRadius,
+                ["ApertureBlades"] = clean.ApertureBlades,
+                ["BladeCurvature"] = clean.BladeCurvature,
+                ["AnamorphicRatio"] = clean.AnamorphicRatio,
+                ["HighlightBoost"] = clean.HighlightBoost,
+                ["HighlightThreshold"] = clean.HighlightThreshold,
+                ["NearScale"] = clean.NearScale,
+                ["FarScale"] = clean.FarScale,
+                ["FocusDeadZone"] = clean.FocusDeadZone,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
         return root;
     }
 
@@ -113,7 +160,23 @@ internal static class PostFxRecords
             }
         }
 
-        var record = new PostFxRecord(godRays);
+        DofSettings? bokehDof = null;
+        if (root["BokehDof"] is { } dofNode)
+        {
+            if (dofNode is not JsonObject d)
+            {
+                problem = "BokehDof must be an object";
+                return null;
+            }
+            bokehDof = ReadDof(d, out var dofProblem);
+            if (bokehDof == null)
+            {
+                problem = $"BokehDof: {dofProblem}";
+                return null;
+            }
+        }
+
+        var record = new PostFxRecord(godRays, bokehDof);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -276,6 +339,111 @@ internal static class PostFxRecords
             ForegroundOcclusion = fgOcc,
             OcclusionRange = occRange,
             BilateralSharpness = sharp,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static DofSettings? ReadDof(JsonObject d, out string? problem)
+    {
+        var def = DofSettings.Default;
+        bool ReadBool(string key, bool fallback) => d[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        int ReadInt(string key, int fallback) => d[key] is JsonValue v && v.TryGetValue<int>(out var iv) ? iv : fallback;
+        float? ReadFloat(string key, float fallback)
+        {
+            if (d[key] is null) return fallback;
+            if (d[key] is not JsonValue v || !v.TryGetValue<double>(out var dv) || !double.IsFinite(dv))
+                return null;
+            return (float)dv;
+        }
+
+        var mode = def.FocusMode;
+        if (d["FocusMode"] is JsonValue mv && mv.TryGetValue<string>(out var modeStr) &&
+            (!Enum.TryParse(modeStr, ignoreCase: true, out mode) || !Enum.IsDefined(mode)))
+        {
+            problem = $"unknown focus mode '{modeStr}'";
+            return null;
+        }
+
+        var sensor = def.Sensor;
+        if (d["Sensor"] is JsonValue sv && sv.TryGetValue<string>(out var sensorStr) &&
+            (!Enum.TryParse(sensorStr, ignoreCase: true, out sensor) || !Enum.IsDefined(sensor)))
+        {
+            problem = $"unknown sensor '{sensorStr}'";
+            return null;
+        }
+
+        var dbg = def.DebugView;
+        if (d["DebugView"] is JsonValue dvNode && dvNode.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var screenPos = def.ScreenPos;
+        if (d["ScreenPos"] is { } spNode && !ReadVec2(spNode, out screenPos))
+        {
+            problem = "invalid ScreenPos";
+            return null;
+        }
+
+        var worldPos = def.WorldPos;
+        var hasWorld = ReadBool("HasWorldPos", def.HasWorldPos);
+        if (d["WorldPos"] is { } wpNode)
+        {
+            if (!ReadVec3(wpNode, out worldPos))
+            {
+                problem = "invalid WorldPos";
+                return null;
+            }
+        }
+        else
+        {
+            hasWorld = false;
+        }
+
+        if (ReadFloat("ManualDistance", def.ManualDistance) is not { } manual ||
+            ReadFloat("FocusOffset", def.FocusOffset) is not { } offset ||
+            ReadFloat("FocusSmoothing", def.FocusSmoothing) is not { } smoothing ||
+            ReadFloat("Aperture", def.Aperture) is not { } aperture ||
+            ReadFloat("MaxBlurRadius", def.MaxBlurRadius) is not { } maxBlur ||
+            ReadFloat("BladeCurvature", def.BladeCurvature) is not { } curve ||
+            ReadFloat("AnamorphicRatio", def.AnamorphicRatio) is not { } anamorphic ||
+            ReadFloat("HighlightBoost", def.HighlightBoost) is not { } hlBoost ||
+            ReadFloat("HighlightThreshold", def.HighlightThreshold) is not { } hlThresh ||
+            ReadFloat("NearScale", def.NearScale) is not { } nearScale ||
+            ReadFloat("FarScale", def.FarScale) is not { } farScale ||
+            ReadFloat("FocusDeadZone", def.FocusDeadZone) is not { } deadZone)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        int? actorIdx = d["TargetActorIndex"] is JsonValue av && av.TryGetValue<int>(out var idx) ? idx : null;
+
+        problem = null;
+        return new DofSettings
+        {
+            Enabled = ReadBool("Enabled", false),
+            FocusMode = mode,
+            TargetActorIndex = actorIdx,
+            WorldPos = worldPos,
+            HasWorldPos = hasWorld,
+            ScreenPos = screenPos,
+            ManualDistance = manual,
+            FocusOffset = offset,
+            FocusSmoothing = smoothing,
+            Sensor = sensor,
+            Aperture = aperture,
+            MaxBlurRadius = maxBlur,
+            ApertureBlades = ReadInt("ApertureBlades", def.ApertureBlades),
+            BladeCurvature = curve,
+            AnamorphicRatio = anamorphic,
+            HighlightBoost = hlBoost,
+            HighlightThreshold = hlThresh,
+            NearScale = nearScale,
+            FarScale = farScale,
+            FocusDeadZone = deadZone,
             DebugView = dbg,
         }.Sanitize();
     }
