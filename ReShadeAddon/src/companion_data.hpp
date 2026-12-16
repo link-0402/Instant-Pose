@@ -38,6 +38,7 @@ struct __declspec(uuid("3c7b186c-8810-42ae-be9a-45e9465e8a7b")) companion_data {
 
     // Native HDR status for the last frame drawn on this runtime.
     bool hdr_scrgb = false, hdr_decode_ran = false, hdr_shader_error = false;
+    bool hdr_decoded_this_frame = false, hdr_fx_clamped = false;
     float hdr_ui_nits = 160.0f, hdr_display_max_nits = 0.0f;
 };
 }

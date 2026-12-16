@@ -1076,10 +1076,11 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             }
 
             var isSceneDepth = dsvTex != 0 && ((depthTex != 0 && dsvTex == depthTex) || (depthTex == 0 && numViews >= 3));
+            var isOffscreenSceneDepth = isSceneDepth && rtv0Tex != cachedBackbufferTex;
 
-            // FFXIV sometimes clears/touches the backbuffer mid-scene before returning to scene depth (#39 -> #40).
-            // Only treat a switch away from [BB] as the Pre-UI transition when we are not returning to 3D scene depth.
-            if (isSceneDepth)
+            // FFXIV sometimes clears/touches the backbuffer mid-scene before returning to offscreen scene depth (#39 -> #40),
+            // whereas Character Select draws directly into [BB] with scene depth (#107) before final UI (#111).
+            if (isOffscreenSceneDepth)
             {
                 inBackbufferBlit = false;
             }

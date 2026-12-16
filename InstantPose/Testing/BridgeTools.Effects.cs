@@ -359,6 +359,8 @@ internal sealed partial class BridgeTools
                 ["dlssActive"] = host.LastDlssActive,
                 ["displayHdrActive"] = host.LastDisplayHdrActive,
                 ["displayMaxNits"] = Finite(host.LastDisplayMaxNits),
+                ["addonDecodeRan"] = ((session.ReadAddonLink?.Invoke()?.LastHdrStatus.Flags ?? 0) & Resize.WrpHdrFlags.DecodeRan) != 0,
+                ["addonShaderError"] = ((session.ReadAddonLink?.Invoke()?.LastHdrStatus.Flags ?? 0) & Resize.WrpHdrFlags.ShaderError) != 0,
                 ["hdrCaptureActive"] = st.HdrActive,
                 ["hdrCaptureSize"] = $"{st.HdrWidth}x{st.HdrHeight}",
                 ["screenshotBusy"] = host.HdrScreenshotBusy,

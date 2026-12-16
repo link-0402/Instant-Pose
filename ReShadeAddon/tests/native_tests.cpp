@@ -2,6 +2,9 @@
 #include "geometry.hpp"
 #include "order.hpp"
 #include "depth.hpp"
+#include "hdr_shader.hpp"
+#include <Windows.h>
+#include <d3dcompiler.h>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -119,10 +122,43 @@ static void depth_tests() {
     CHECK(decide_binding(depth_binding {}, false, 1, 2, 5) == bind_action::none);
 }
 
+static void hdr_shader_compile_tests() {
+    HMODULE mod = GetModuleHandleW(L"d3dcompiler_47.dll");
+    if (mod == nullptr) mod = LoadLibraryW(L"d3dcompiler_47.dll");
+    CHECK(mod != nullptr);
+    auto p_compile = reinterpret_cast<pD3DCompile>(GetProcAddress(mod, "D3DCompile"));
+    CHECK(p_compile != nullptr);
+
+    struct target_entry { const char *entry; const char *profile; };
+    const target_entry entries[] = {
+        { "VS_Main", "vs_5_0" },
+        { "PS_ClampForSdrFx", "ps_5_0" },
+        { "PS_RestoreAndDecode", "ps_5_0" },
+        { "PS_DecodeOnly", "ps_5_0" },
+    };
+    for (const auto &e : entries) {
+        ID3DBlob *blob = nullptr;
+        ID3DBlob *err = nullptr;
+        const HRESULT hr = p_compile(
+            wrp::g_hdr_present_hlsl,
+            std::strlen(wrp::g_hdr_present_hlsl),
+            "InstantPoseHdrPresent.hlsl",
+            nullptr, nullptr, e.entry, e.profile, 0, 0, &blob, &err);
+        if (err != nullptr) {
+            if (FAILED(hr))
+                std::cerr << static_cast<const char *>(err->GetBufferPointer()) << "\n";
+            err->Release();
+        }
+        CHECK(SUCCEEDED(hr) && blob != nullptr && blob->GetBufferSize() > 0);
+        blob->Release();
+    }
+}
+
 int main() {
     link_tests();
     geometry_tests();
     order_tests();
     depth_tests();
+    hdr_shader_compile_tests();
     std::cout << "Companion native checks passed\n";
 }

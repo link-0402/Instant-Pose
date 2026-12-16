@@ -54,21 +54,28 @@ void on_destroy(effect_runtime *runtime) {
 
 // Fires inside Present before ReShade renders effects.
 void on_present(command_queue *queue, swapchain *swapchain, const rect *, const rect *, uint32_t, const rect *) {
-    if (swapchain->get_device()->get_api() != device_api::d3d11) return;
+    if (queue == nullptr || swapchain->get_device()->get_api() != device_api::d3d11) return;
     // Present-event swap chains without our runtime data are not effect runtimes.
     auto *const d = swapchain->get_private_data<companion_data>();
     if (d == nullptr) return;
     d->frame_state = wrp::current_state(GetTickCount64());
-    wrp::hdr_present_decode(queue, swapchain, *d);
+    wrp::hdr_on_present_begin(*d);
     wrp::depth_present(swapchain, *d, pin_supported(swapchain->get_device()));
 }
 
-void on_begin_effects(effect_runtime *runtime, command_list *, resource_view, resource_view) {
+void on_begin_effects(effect_runtime *runtime, command_list *cmd_list, resource_view rtv, resource_view) {
     auto *const d = data(runtime);
     if (d == nullptr) return;
+    wrp::hdr_begin_effects(runtime, cmd_list, rtv, *d);
     if (!d->handles_valid) wrp::resolve_handles(runtime, *d);
     wrp::depth_begin(runtime, *d, pin_supported(runtime->get_device()));
     wrp::preview_begin(runtime, *d);
+}
+
+void on_finish_effects(effect_runtime *runtime, command_list *cmd_list, resource_view rtv, resource_view) {
+    auto *const d = data(runtime);
+    if (d == nullptr) return;
+    wrp::hdr_finish_effects(runtime, cmd_list, rtv, *d);
 }
 
 void on_render_technique(effect_runtime *runtime, effect_technique technique, command_list *, resource_view, resource_view) {
@@ -98,6 +105,7 @@ void keep_order(effect_runtime *runtime, companion_data &d) {
 void on_reshade_present(effect_runtime *runtime) {
     auto *const d = data(runtime);
     if (d == nullptr) return;
+    wrp::hdr_present_fallback(runtime, *d);
     keep_order(runtime, *d);
     // Only the runtime presenting the plugin's back buffer reports.
     uint32_t width = 0, height = 0;
@@ -200,7 +208,7 @@ void draw_panel(effect_runtime *runtime) {
 
 extern "C" __declspec(dllexport) const char *NAME = "Instant Pose";
 extern "C" __declspec(dllexport) const char *DESCRIPTION = "Upgrades FFXIV to native scRGB HDR, pins and rescales depth for Generic Depth, and shows a fitted preview for Instant Pose.";
-extern "C" __declspec(dllexport) const char *VERSION = "1.1.0";
+extern "C" __declspec(dllexport) const char *VERSION = "1.1.1";
 
 // Registration lives in AddonInit/AddonUninit rather than DllMain. ReShade calls these even
 // for a module that stays loaded (the plugin pins it), so after ReShade reloads its add-ons
@@ -216,6 +224,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE re
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_destroy);
     reshade::register_event<reshade::addon_event::present>(on_present);
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(on_begin_effects);
+    reshade::register_event<reshade::addon_event::reshade_finish_effects>(on_finish_effects);
     reshade::register_event<reshade::addon_event::reshade_render_technique>(on_render_technique);
     reshade::register_event<reshade::addon_event::reshade_overlay>(on_overlay);
     reshade::register_event<reshade::addon_event::reshade_present>(on_reshade_present);
