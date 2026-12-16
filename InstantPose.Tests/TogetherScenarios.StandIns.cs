@@ -50,6 +50,153 @@ internal static partial class TogetherScenarios
         Scenarios.Run(StandInCopyFreezeUnread);
         Scenarios.Run(StandInFrozenLateReapplies);
         Scenarios.Run(StandInFreezeWindow);
+        Scenarios.Run(StandInWaitsForBody);
+        Scenarios.Run(StandInBodyPoseWaits);
+        Scenarios.Run(StandInBodyLateReapplies);
+    }
+
+    /// <summary>
+    /// A clone or adopted copy frozen but its body not final (its animation not attached): unresolved until its body has read final for a tick,
+    /// the clone made again after a Replace too; a body never final resolves 5 s after the freeze settled, logged once.
+    /// </summary>
+    static void StandInWaitsForBody()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true, NoBody = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        long now = 0;
+        var logged = new List<string>();
+        var standIns = new StandIns(world, () => now, logged.Add);
+        var late = new List<(string Name, uint World)>();
+        standIns.FrozeLate += (name, home) => late.Add((name, home));
+        var bea = new[] { Member(2, "Bea") };
+        void Step(int ticks)
+        {
+            for (var tick = 0; tick < ticks; tick++)
+            {
+                now += 100;
+                standIns.Reconcile(bea);
+            }
+        }
+        Step(6);
+        Assertions.Check(world.Clones == 1 && world.Frozen.Count == 5 && standIns.Resolve("Bea", 40) == null && standIns.StatusOf(2)!.State == StandInState.Cloning,
+            "body: Ready and frozen, its body not final: not resolved, still cloning");
+        world.NoBody = false;
+        Step(1);
+        Assertions.Check(standIns.Resolve("Bea", 40) == null, "body: the tick its body first reads final: not resolved yet");
+        Step(1);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2)!.State == StandInState.Ready, "body: final a tick on: resolved");
+        world.NoBody = true;
+        Step(1);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "body: a redraw later (not final for a moment) never un-resolves it");
+
+        // A scene's Replace deletes the clone: the one made again waits for its own body.
+        world.Live.Clear();
+        now += StandIns.RetryMilliseconds;
+        Step(6);
+        Assertions.Check(world.Clones == 2 && standIns.Resolve("Bea", 40) == null, "body: a clone made again, its body not final: not resolved");
+        world.NoBody = false;
+        Step(1);
+        Assertions.Check(standIns.Resolve("Bea", 40) == null, "body: its first final read: not resolved yet");
+        Step(1);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && logged.All(line => !line.Contains("no final body")), "body: final a tick on: resolved, no give-up logged");
+
+        // A body never final: resolved 5 s after the freeze first settled (the tick after the clone is made: the third), logged once.
+        world.NoBody = true;
+        world.Live.Clear();
+        now += StandIns.RetryMilliseconds;
+        Step(3);
+        Assertions.Require(world.Clones == 3 && standIns.Resolve("Bea", 40) == null, "body: a third clone, settled once");
+        var settledAt = now;
+        while (now < settledAt + StandInFreeze.BodyWait.GiveUpMilliseconds - 100)
+            Step(1);
+        Assertions.Check(standIns.Resolve("Bea", 40) == null, "body never final: not resolved 4.9 s after its freeze settled");
+        Step(1);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && logged.Count(line => line == "GPose Together: Bea's stand-in at 202 has no final body 5 s after its freeze settled; it resolves anyway (a pose on it may land off).") == 1,
+            $"body never final: resolved anyway 5 s after its freeze settled, logged ({string.Join(" | ", logged.Where(line => line.Contains("body")))})");
+        Step(20);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && logged.Count(line => line.Contains("no final body")) == 1 && late.Count == 0,
+            "body never final: logged once only, nothing re-applied (no body final before it resolved counted as late)");
+        // Its body final after all: the member's pose goes on it again once it has held a tick.
+        world.NoBody = false;
+        Step(1);
+        Assertions.Check(late.Count == 0, "body late: its first final read after the give-up: nothing yet");
+        Step(1);
+        Assertions.Check(late.SequenceEqual([("Bea", 40u)]) &&
+                         logged.Count(line => line == "GPose Together: Bea's stand-in at 202 has its body final after all; their pose goes on it again.") == 1,
+            "body late: final a tick on: the member's pose signalled to go on again, logged");
+        Step(10);
+        Assertions.Check(late.Count == 1 && standIns.Resolve("Bea", 40) == Other, "body late: signalled once only");
+
+        // An adopted copy waits for its body too.
+        var copies = WithBeaCopy();
+        copies.NoBody = true;
+        var adopted = new StandIns(copies, () => now);
+        for (var tick = 0; tick < 4; tick++)
+            adopted.Reconcile(bea);
+        Assertions.Check(copies.Adopted.SequenceEqual([BeaCopy]) && adopted.Resolve("Bea", 40) == null && adopted.StatusOf(2) is { State: StandInState.Adopted, Settled: false },
+            "body: the adopted copy frozen, its body not final: not resolved, still freezing");
+        copies.NoBody = false;
+        adopted.Reconcile(bea);
+        Assertions.Check(adopted.Resolve("Bea", 40) == null, "body: the copy's first final read: not resolved yet");
+        adopted.Reconcile(bea);
+        Assertions.Check(adopted.Resolve("Bea", 40) == BeaCopy.ObjectIndex, "body: final a tick on: the copy resolves");
+    }
+
+    /// <summary>Over the loopback relay: the member's pose waits for the stand-in's body, then lands a tick after it first reads final.</summary>
+    static void StandInBodyPoseWaits()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        var (b, world) = WithStandIns(relay, "Bea", 2, sees: a);
+        world.NoBody = true;
+        var players = Lobby(relay, a, b);
+        a.Frame();
+        a.Gestures.Begin(Key(You));
+        a.TurnHand(0.6f);
+        a.Gestures.End();
+        Tick(players, 10);
+        int Poses() => b.Recorder.Poses.Count(pose => pose.Index == Other);
+        Assertions.Check(world.Live.Count == 1 && b.StandIns!.Resolve("Ada", 40) == null && Poses() == 0 && b.Apply.Pending > 0,
+            "body pose: Bea's stand-in of Ada frozen, its body not final: Ada's pose waits");
+        world.NoBody = false;
+        Tick(players, 1);
+        Assertions.Check(b.StandIns.Resolve("Ada", 40) == null && Poses() == 0, "body pose: its first final read: still waiting");
+        Tick(players, 1);
+        Assertions.Check(b.StandIns.Resolve("Ada", 40) == Other && Poses() == 1, "body pose: final a tick on: the pose lands, once");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
+    /// <summary>
+    /// Over the loopback relay: a stand-in whose body never read final resolves at the give-up with the member's pose, which goes on again once
+    /// its body holds final, once, nothing asked of the member.
+    /// </summary>
+    static void StandInBodyLateReapplies()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        var (b, world) = WithStandIns(relay, "Bea", 2, sees: a);
+        world.NoBody = true;
+        var players = Lobby(relay, a, b);
+        a.Frame();
+        a.Gestures.Begin(Key(You));
+        a.TurnHand(0.6f);
+        a.Gestures.End();
+        Tick(players, 60);
+        int Poses() => b.Recorder.Poses.Count(pose => pose.Index == Other);
+        Assertions.Check(b.StandIns!.Resolve("Ada", 40) == Other && Poses() == 1 && b.Logs.Count(line => line.Contains("no final body")) == 1,
+            "body late: given up on after 5 s: resolved, Ada's pose landed (on a body not final), logged");
+        var sent = a.Wire!.Data;
+        world.NoBody = false;
+        Tick(players, 1);
+        Assertions.Check(Poses() == 1, "body late: its first final read: nothing again yet");
+        Tick(players, 2);
+        Assertions.Check(Poses() == 2 && b.Logs.Count(line => line.Contains("has its body final after all")) == 1,
+            "body late: final a tick on: Ada's kept pose put on it again, logged");
+        Tick(players, 5);
+        Assertions.Check(Poses() == 2 && a.Wire.Data == sent && b.Apply.Pending == 0, "body late: once only, nothing asked of Ada");
+        a.Session.Dispose();
+        b.Session.Dispose();
     }
 
     /// <summary>
@@ -140,6 +287,8 @@ internal static partial class TogetherScenarios
         /// </summary>
         public bool FreezeOff;
         public readonly HashSet<StandInActor> GivenUp = [];
+        /// <summary>No body reads final (its animation not attached yet, or never).</summary>
+        public bool NoBody;
         /// <summary>A delete that throws (the spawn stays).</summary>
         public bool DeleteThrows;
         public readonly List<StandInActor> Released = [];
@@ -260,6 +409,8 @@ internal static partial class TogetherScenarios
         public bool FreezeSettled(StandInActor actor) => !FreezeOff || GivenUp.Contains(actor);
 
         bool IStandInGame.Frozen(StandInActor actor) => !FreezeOff;
+
+        public bool BodyFinal(StandInActor actor) => !NoBody;
 
         public void Release(StandInActor actor)
         {
@@ -402,12 +553,14 @@ internal static partial class TogetherScenarios
         Assertions.Check(standIns.Resolve("Bea", 40) == null && world.Frozen.Count == 0 && standIns.IsStandIn(Other), "drawing, not settled: nothing resolves, nothing frozen yet");
         world.Settled.Add(spawn);
         standIns.Reconcile(members);
+        Assertions.Check(standIns.Resolve("Bea", 40) == null && world.Frozen.SequenceEqual([spawn]), "Ready and Settled: frozen, not resolved before its body has read final a tick");
+        standIns.Reconcile(members);
         Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.Resolve("Bea", 41) == null && standIns.Resolve("Ada", 40) == null &&
-                         standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" } && world.Frozen.SequenceEqual([spawn]),
-            "Ready and Settled: the character resolves to the stand-in, which is frozen");
+                         standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" } && world.Frozen.SequenceEqual([spawn, spawn]),
+            "Ready and Settled, its body final a tick on: the character resolves to the stand-in, which is frozen");
         standIns.Reconcile(members);
         standIns.Reconcile(members);
-        Assertions.Check(world.Frozen.Count == 3 && world.Frozen.All(frozen => frozen == spawn) && world.Hidden.Contains(BeaSource),
+        Assertions.Check(world.Frozen.Count == 4 && world.Frozen.All(frozen => frozen == spawn) && world.Hidden.Contains(BeaSource),
             "the freeze is asserted every tick, the source hidden again every tick");
     }
 
@@ -429,11 +582,13 @@ internal static partial class TogetherScenarios
             "Ready and Settled, the freeze not taken: nothing resolves, the freeze asked every tick, the status still cloning");
         world.FreezeOff = false;
         standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == null, "the freeze taken: not resolved that tick (its body read final only from then)");
+        standIns.Reconcile(bea);
         Assertions.Check(standIns.Resolve("Bea", 40) == Other && standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" },
-            "the freeze taken: resolves that tick");
+            "the freeze taken, its body final a tick on: resolves");
         world.FreezeOff = true;
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Frozen.Count == 4 && standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" },
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Frozen.Count == 5 && standIns.StatusOf(2) is { State: StandInState.Ready, Text: "ready (202)" },
             "a thaw later (a status add): still resolved, the freeze asked again, never said not frozen");
         // A scene's Replace deletes the clone: the one made again waits for its own freeze.
         world.Live.Clear();
@@ -445,7 +600,8 @@ internal static partial class TogetherScenarios
             "a clone made again: not resolved until its own freeze takes");
         world.FreezeOff = false;
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "and resolved once it does");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "and resolved once it does (and its body a tick on)");
     }
 
     static void StandInFreezeGivenUp()
@@ -532,6 +688,8 @@ internal static partial class TogetherScenarios
 
         var reloaded = new StandInWorld();
         standIns = Made(reloaded, bea);
+        // Frozen, its body read final once: it resolves at the next tick.
+        standIns.Reconcile(bea);
         var findsBefore = reloaded.Finds;
         // Bea walks out of range and back: her character loads again at another index.
         var elsewhere = new StandInActor(40, 0x540);
@@ -611,7 +769,8 @@ internal static partial class TogetherScenarios
                          standIns.Resolve("Bea", 40) == null, "a conflicted or refused member gets no stand-in");
         standIns.Reconcile([Member(2, "Bea")]);
         standIns.Reconcile([Member(2, "Bea")]);
-        Assertions.Check(world.Clones == 1 && standIns.Resolve("Bea", 40) == Other, "the conflict over: the stand-in comes (resolving once Ready, a tick later)");
+        standIns.Reconcile([Member(2, "Bea")]);
+        Assertions.Check(world.Clones == 1 && standIns.Resolve("Bea", 40) == Other, "the conflict over: the stand-in comes (resolving once Ready and its body final, two ticks later)");
         standIns.Reconcile([Member(2, "Bea", conflict: true)]);
         Assertions.Check(world.Deleted.Count == 1 && world.Hidden.Count == 0 && standIns.Resolve("Bea", 40) == null, "a conflict after it came: deleted, the source shown");
     }
@@ -643,6 +802,7 @@ internal static partial class TogetherScenarios
             "the actor mapped by hand stands in for Bea, Cid's clone for Cid; Bea's deleted clone for no one");
         world.NextIndex = 204;
         Assertions.Check(standIns.Auto(2) == null, "back to auto");
+        standIns.Reconcile(members);
         standIns.Reconcile(members);
         standIns.Reconcile(members);
         Assertions.Check(!world.Deleted.Contains(mine) && !standIns.IsStandIn(230) && world.Clones == 3 && standIns.Resolve("Bea", 40) is { } back && back != 230,
@@ -711,7 +871,8 @@ internal static partial class TogetherScenarios
         Assertions.Check(world.Clones == 1 && world.Hidden.SetEquals([BeaSource]) && standIns.StatusOf(2) is { State: StandInState.Cloning, ObjectIndex: Other },
             "GPose's actors there: cloned at that tick, with no second's wait");
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "and it resolves once Ready");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "and it resolves once Ready (and its body final a tick)");
     }
 
     static void StandInOutsideRangeDropped()
@@ -741,6 +902,7 @@ internal static partial class TogetherScenarios
         now += StandIns.RetryMilliseconds;
         standIns.Reconcile(bea);
         standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
         Assertions.Check(world.Clones == 5 && world.Hidden.SetEquals([BeaSource]) && standIns.Resolve("Bea", 40) == Other &&
                          standIns.StatusOf(2) is { State: StandInState.Ready, Problem: null }, "landing at 202: hidden, resolves, the problem cleared");
 
@@ -766,6 +928,7 @@ internal static partial class TogetherScenarios
         var kept = new StandIns(low, () => now);
         kept.Reconcile(bea);
         kept.Reconcile(bea);
+        kept.Reconcile(bea);
         Assertions.Check(low.Deleted.Count == 0 && low.Hidden.SetEquals([BeaSource]) && kept.Resolve("Bea", 40) == 200 && kept.IsStandIn(200),
             "a clone at 200: kept, its source hidden, and it resolves");
     }
@@ -785,6 +948,8 @@ internal static partial class TogetherScenarios
         world.NextIndex = Other;
         standIns.Reconcile([bea]);
         world.NextIndex = 203;
+        standIns.Reconcile([bea, cid]);
+        // Cid's clone frozen, its body read final once: it resolves at the next tick.
         standIns.Reconcile([bea, cid]);
         var clone = world.Live.Single(spawn => spawn.ObjectIndex == Other);
         var cidClone = world.Live.Single(spawn => spawn.ObjectIndex == 203);
@@ -997,7 +1162,7 @@ internal static partial class TogetherScenarios
         a.Session.Create(a.Me);
         Tick([a], 1);
         using var ghost = new TogetherGhost(relay.Connect(a.Session.LobbyId!), LobbyCode.Parse(a.Session.Code)!, new HelloPayload(a.Me.Plugin, "Gus Ghost", 40));
-        Tick([a], 3);
+        Tick([a], 4);
         ghost.Pump();
         Assertions.Check(ghost.Joined && a.Session.Members.Count == 2 && a.Session.Members.Any(member => member.Hello?.Name == "Gus Ghost") &&
                          a.StandIns!.Resolve("Gus Ghost", 40) == Other && world.Hidden.Contains(BeaSource),
@@ -1049,8 +1214,10 @@ internal static partial class TogetherScenarios
             "Bea's GPose copy there at entry: adopted and logged, no clone, nothing searched or hidden, a stand-in at once, not resolved before its freeze");
         world.Busy = false;
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == 204 && world.Frozen.SequenceEqual([BeaCopy]) && world.Clones == 0 && world.Adopted.Count == 1 &&
-                         standIns.StatusOf(2) is { State: StandInState.Adopted, Text: "copy (204)" }, "the next tick: frozen and settled, it resolves; no clone, adopted once");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204 && world.Frozen.SequenceEqual([BeaCopy, BeaCopy]) && world.Clones == 0 && world.Adopted.Count == 1 &&
+                         standIns.StatusOf(2) is { State: StandInState.Adopted, Text: "copy (204)" },
+            "the next ticks: frozen and settled, its body final a tick on, it resolves; no clone, adopted once");
         Assertions.Check(StandIns.FreezeAllToggles([(201, false), (204, true)], standIns.IsStandIn).SequenceEqual([201]), "freeze-all leaves the adopted copy alone");
         Assertions.Check(standIns.MemberOf(BeaCopy.ObjectIndex) == ("Bea", 40u), "the adopted copy stands in for Bea of world 40");
         world.TrackedActors.Remove(BeaCopy.ObjectIndex);
@@ -1065,6 +1232,7 @@ internal static partial class TogetherScenarios
         long now = 0;
         var standIns = new StandIns(world, () => now);
         var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
         standIns.Reconcile(bea);
         standIns.Reconcile(bea);
         var clone = world.Live.Single();
@@ -1089,7 +1257,8 @@ internal static partial class TogetherScenarios
             "its freeze not taking: not resolved (the clone's settled freeze isn't carried over), the freeze asked every tick, no clone again");
         world.FreezeOff = false;
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == 204, "the freeze takes: the copy resolves");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == 204, "the freeze takes: the copy resolves (its body final a tick on)");
         world.FreezeOff = true;
         standIns.Reconcile(bea);
         Assertions.Check(standIns.Resolve("Bea", 40) == 204 && standIns.StatusOf(2)!.Text == "copy (204)", "a thaw later (a status add): still resolved, never said not frozen");
@@ -1116,8 +1285,9 @@ internal static partial class TogetherScenarios
             "the copy's freeze not settling: not resolved, the freeze asked every tick, the status freezing");
         world.GivenUp.Add(BeaCopy);
         standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
         Assertions.Check(standIns.Resolve("Bea", 40) == 204 && standIns.StatusOf(2) is { State: StandInState.Adopted, Settled: true, NotFrozen: true, Text: "copy (204), not frozen" } &&
-                         late.Count == 0, "given up on: resolves (poses ride its animation), the status not frozen, no clone");
+                         late.Count == 0, "given up on (its body final a tick on): resolves (poses ride its animation), the status not frozen, no clone");
         world.FreezeOff = false;
         standIns.Reconcile(bea);
         standIns.Reconcile(bea);
@@ -1139,6 +1309,7 @@ internal static partial class TogetherScenarios
         quiet.Reconcile(bea);
         Assertions.Check(quiet.Resolve("Bea", 40) == null && quiet.StatusOf(2)!.Text == "copy (204), freezing", "freezing: not resolved");
         settles.FreezeOff = false;
+        quiet.Reconcile(bea);
         quiet.Reconcile(bea);
         Assertions.Check(quiet.Resolve("Bea", 40) == 204 && quiet.StatusOf(2)!.Text == "copy (204)" && none == 0, "frozen in time: resolves, plain status, no re-apply signalled");
     }
@@ -1170,7 +1341,8 @@ internal static partial class TogetherScenarios
         Assertions.Check(read.Frozen.SequenceEqual([BeaCopy]) && later.Resolve("Bea", 40) == null, "readable: its freeze read, then asked");
         read.FreezeOff = false;
         later.Reconcile(bea);
-        Assertions.Check(later.Resolve("Bea", 40) == 204, "frozen: resolves");
+        later.Reconcile(bea);
+        Assertions.Check(later.Resolve("Bea", 40) == 204, "frozen (its body final a tick on): resolves");
         later.Reconcile([]);
         Assertions.Check(read.Restored.SequenceEqual([BeaCopy]) && read.Thawed.SequenceEqual([BeaCopy]), "Bea leaves: read off before our freeze, so thawed");
 
@@ -1327,7 +1499,8 @@ internal static partial class TogetherScenarios
                          standIns.StatusOf(2)!.State == StandInState.Cloning && logged.Contains("GPose Together: Bea's GPose copy at 204 went; back to the clone."),
             "the copy gone: released with nothing put back, logged, and back on the clone at once");
         standIns.Reconcile(bea);
-        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "the clone resolves");
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "the clone resolves (its body final a tick on)");
 
         // GPose ends: the copy goes with GPose's actors.
         var ended = WithBeaCopy();

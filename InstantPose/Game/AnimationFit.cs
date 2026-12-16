@@ -9,6 +9,7 @@ using FFXIVClientStructs.Havok.Common.Base.Container.Array;
 using FFXIVClientStructs.Havok.Common.Base.Types;
 using FFXIVClientStructs.Havok.Common.Serialize.Resource;
 using FFXIVClientStructs.Havok.Common.Serialize.Util;
+using InstantPose.Posing;
 
 namespace InstantPose.Game;
 
@@ -47,6 +48,24 @@ internal sealed unsafe class AnimationFit(IDataManager data, PenumbraCollections
 
     /// <summary>Whether the body skeleton is there to read: a redraw takes it away for a few frames.</summary>
     public static bool BodyDrawn(Character* character) => PartialSize(character, 0) != null;
+
+    /// <summary>
+    /// Whether the body is final: its draw object a character base with a skeleton whose partial 0 has its animated skeleton with an
+    /// animation attached (<c>AnimationControls</c> not empty). A fresh clone gets its skeleton, a frame of bind pose, then its animation, all
+    /// after it settled and its freeze took (measured 2026-12-16): a pose applied before lands off. False on anything that can't be read;
+    /// every pointer checked, never throws.
+    /// </summary>
+    public static bool BodyFinal(Character* character)
+    {
+        var body = character == null ? null : ActorPose.ResolveSlot(character, SkeletonSlot.Body);
+        if (body == null || body->Skeleton == null)
+            return false;
+        var skeleton = body->Skeleton;
+        if (skeleton->PartialSkeletonCount < 1 || skeleton->PartialSkeletons == null)
+            return false;
+        var animated = skeleton->PartialSkeletons[0].GetHavokAnimatedSkeleton(0);
+        return animated != null && animated->AnimationControls.Length > 0;
+    }
 
     /// <summary>A human's model race code, such as c0801, or null for any other.</summary>
     public static string? RaceCode(Character* character)

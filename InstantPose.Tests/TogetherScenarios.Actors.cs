@@ -32,14 +32,20 @@ internal static partial class TogetherScenarios
         Scenarios.Run(ActorNewcomerAfterMakerLeft);
         Scenarios.Run(ActorLinkFollowsSpawn);
         Scenarios.Run(ActorCallsThrow);
+        Scenarios.Run(ActorWaitsForBody);
+        Scenarios.Run(ActorBodyWait);
+        Scenarios.Run(ActorBodyLateReapplies);
     }
 
-    /// <summary>A game whose spawns are clones made at the lowest free index from 240, settled unless <see cref="Hold"/>, dressed at once unless <see cref="HoldDress"/>.</summary>
+    /// <summary>
+    /// A game whose spawns are clones made at the lowest free index from 240, settled unless <see cref="Hold"/>, dressed at once unless
+    /// <see cref="HoldDress"/>, their bodies final unless <see cref="NoBody"/>.
+    /// </summary>
     sealed class ActorWorld : IRemoteActorGame
     {
         public bool InGPose { get; set; } = true;
         public bool Busy { get; set; }
-        public bool Hold, HoldDress;
+        public bool Hold, HoldDress, NoBody;
         public int Clones, Looks;
         public readonly List<StandInActor> Live = [];
         public readonly List<StandInActor> Deleted = [];
@@ -99,6 +105,8 @@ internal static partial class TogetherScenarios
         }
 
         public bool FreezeSettled(StandInActor actor) => Frozen.Contains(actor);
+
+        public bool BodyFinal(StandInActor actor) => Live.Contains(actor) && !NoBody;
 
         public void Release(StandInActor actor) => Frozen.Remove(actor);
 
@@ -459,7 +467,7 @@ internal static partial class TogetherScenarios
         var bones = Enumerable.Range(0, 150).ToDictionary(i => $"j_x_{i:000}", i => new MotionTransform(new Vector3(i * 0.01f, 1, 0), Quaternion.Identity, Vector3.One));
         Assertions.Check(ghost.Pose(new PoseFile("Test", System.Collections.Immutable.ImmutableDictionary.CreateRange(bones)), id) == 150,
             "the ghost makes a spawn and sends its pose at once");
-        // Cloned, dressed, done dressing, frozen: a tick each.
+        // Cloned, dressed, done dressing, frozen, its body final a tick on: a tick each.
         Tick([a], 6);
         var clone = world.Single.ObjectIndex;
         Assertions.Check(a.Ids.Resolve(id) == clone && a.Recorder.Poses is [{ Index: var posed, Pose: var got }] && posed == clone && got.Bones.Count == 150 &&
@@ -644,5 +652,157 @@ internal static partial class TogetherScenarios
         world.DeleteThrows.Clear();
         actors.Tick(false);
         Assertions.Check(world.Live.Count == 0 && !actors.IsRemote(first), "its delete tried again on the next tick: gone");
+    }
+
+    /// <summary>
+    /// The spawn's body not final (its animation not attached) after its freeze settled: unresolved and the waiting pose held, then a tick of
+    /// body read final more before it lands; the same for the clone made again after a Replace.
+    /// </summary>
+    static void ActorWaitsForBody()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, aWorld) = WithActors(relay, "Ada", 1);
+        var (b, bWorld) = WithActors(relay, "Bea", 2);
+        var players = Lobby(relay, a, b);
+        bWorld.NoBody = true;
+        Spawned(a, aWorld, Spawn, ActorRecord("Pip"));
+        Tick(players, 3);
+        var id = a.Ids.IdOf(Spawn);
+        TurnSpawn(a, Spawn, 0.6f);
+        Tick(players, 10);
+        var clone = bWorld.Single;
+        Assertions.Check(bWorld.Frozen.Contains(clone) && b.Actors!.Statuses[0].Stage == RemoteActorStage.Freezing && b.Ids.Resolve(id) == null &&
+                         PosesAt(b, clone.ObjectIndex) == 0,
+            "body: dressed and frozen, its body not final: unresolved, Ada's pose waiting");
+        bWorld.NoBody = false;
+        Tick(players, 1);
+        Assertions.Check(b.Ids.Resolve(id) == null && PosesAt(b, clone.ObjectIndex) == 0, "body: the tick its body first reads final: still unresolved, nothing applied");
+        Tick(players, 1);
+        Assertions.Check(b.Ids.Resolve(id) == clone.ObjectIndex && PosesAt(b, clone.ObjectIndex) == 1, "body: final a tick on: it resolves and the pose lands, once");
+        // A Replace on Bea's side: the clone made again waits for its own body.
+        bWorld.NoBody = true;
+        bWorld.Live.Clear();
+        Tick(players, 12);
+        Assertions.Check(bWorld.Clones == 2 && bWorld.Frozen.Contains(bWorld.Single) && b.Ids.Resolve(id) == null && PosesAt(b, clone.ObjectIndex) == 1,
+            "body: made again after a Replace, frozen, its body not final: unresolved, the kept pose not put on yet");
+        bWorld.NoBody = false;
+        Tick(players, 1);
+        Assertions.Check(b.Ids.Resolve(id) == null && PosesAt(b, clone.ObjectIndex) == 1, "body: the remade clone's first final read: still unresolved");
+        Tick(players, 1);
+        Assertions.Check(b.Ids.Resolve(id) == clone.ObjectIndex && PosesAt(b, clone.ObjectIndex) == 2 && !b.Logs.Any(line => line.Contains("no final body")),
+            "body: final a tick on: the remade clone resolves and the kept pose lands again, no give-up logged");
+        a.Session.Dispose();
+        b.Session.Dispose();
+    }
+
+    /// <summary>The body wait on its own: a final read that breaks starts the hold again, and a body never final resolves 5 s after the freeze settled, logged once.</summary>
+    static void ActorBodyWait()
+    {
+        long now = 0;
+        var logged = new List<string>();
+        var world = new ActorWorld();
+        var actors = new RemoteActors(world, _ => Guid.NewGuid(), () => now, logged.Add);
+        var id = Guid.NewGuid();
+        actors.Apply(id, 2, null, ActorRecord("Pip"), out _);
+        void Step(int ticks)
+        {
+            for (var tick = 0; tick < ticks; tick++)
+            {
+                now += 100;
+                actors.Tick(true);
+            }
+        }
+        // Cloned, dressed, done dressing, its freeze settled with its body final: a tick each.
+        Step(4);
+        Assertions.Require(world.Frozen.Count == 1 && actors.Statuses[0].Stage == RemoteActorStage.Freezing && actors.Resolve(id) == null,
+            "body wait: frozen with a final body, not resolved in the tick its freeze settled");
+        world.NoBody = true;
+        Step(1);
+        world.NoBody = false;
+        Step(1);
+        Assertions.Check(actors.Resolve(id) == null, "body wait: final, then not, then final again: the hold starts over");
+        Step(1);
+        Assertions.Check(actors.Resolve(id) == world.Single.ObjectIndex && logged.Count == 0, "body wait: final a tick on: resolved, nothing logged");
+
+        now = 0;
+        var never = new ActorWorld { NoBody = true };
+        var stuck = new RemoteActors(never, _ => Guid.NewGuid(), () => now, logged.Add);
+        var late = new List<Guid>();
+        stuck.BodyLate += late.Add;
+        stuck.Apply(id, 2, null, ActorRecord("Pip"), out _);
+        for (var tick = 0; tick < 4; tick++)
+        {
+            now += 100;
+            stuck.Tick(true);
+        }
+        // The freeze settled at 400.
+        var settledAt = now;
+        while (now < settledAt + StandInFreeze.BodyWait.GiveUpMilliseconds - 100)
+        {
+            now += 100;
+            stuck.Tick(true);
+        }
+        Assertions.Check(stuck.Resolve(id) == null && stuck.Statuses[0].Stage == RemoteActorStage.Freezing && logged.Count == 0,
+            "body wait: a body never final: unresolved 4.9 s after its freeze settled");
+        now += 100;
+        stuck.Tick(true);
+        Assertions.Check(stuck.Resolve(id) == never.Single.ObjectIndex && logged.Count(line => line.Contains("no final body 5 s after its freeze settled")) == 1,
+            $"body wait: 5 s after its freeze settled: resolved anyway, logged ({string.Join(" | ", logged)})");
+        for (var tick = 0; tick < 20; tick++)
+        {
+            now += 100;
+            stuck.Tick(true);
+        }
+        Assertions.Check(stuck.Resolve(id) == never.Single.ObjectIndex && logged.Count == 1 && late.Count == 0, "body wait: logged once only, nothing re-applied");
+        // Its body final after all: the pose goes on again once it has held a tick.
+        never.NoBody = false;
+        now += 100;
+        stuck.Tick(true);
+        Assertions.Check(late.Count == 0, "body wait: the body's first final read after the give-up: nothing yet");
+        now += 100;
+        stuck.Tick(true);
+        Assertions.Check(late.SequenceEqual([id]) && logged.Count(line => line == "GPose Together: member spawn 100000 has its body final after all; its pose goes on it again.") == 1,
+            "body wait: final a tick on: the spawn's id raised to be re-applied, logged");
+        for (var tick = 0; tick < 10; tick++)
+        {
+            now += 100;
+            stuck.Tick(true);
+        }
+        Assertions.Check(late.Count == 1 && logged.Count == 2 && stuck.Resolve(id) == never.Single.ObjectIndex, "body wait: raised once only");
+    }
+
+    /// <summary>
+    /// Over the loopback relay: a spawn whose body never read final resolves at the give-up with the waiting pose, which goes on again once
+    /// its body holds final, once, nothing asked of its maker.
+    /// </summary>
+    static void ActorBodyLateReapplies()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, aWorld) = WithActors(relay, "Ada", 1);
+        var (b, bWorld) = WithActors(relay, "Bea", 2);
+        var players = Lobby(relay, a, b);
+        bWorld.NoBody = true;
+        Spawned(a, aWorld, Spawn, ActorRecord("Pip"));
+        Tick(players, 3);
+        var id = a.Ids.IdOf(Spawn);
+        TurnSpawn(a, Spawn, 0.6f);
+        Tick(players, 60);
+        var clone = bWorld.Single.ObjectIndex;
+        Assertions.Check(b.Ids.Resolve(id) == clone && PosesAt(b, clone) == 1 && b.Logs.Count(line => line.Contains("no final body")) == 1,
+            "body late: given up on after 5 s: resolved, Ada's pose landed (on a body not final), logged");
+        var sent = a.Wire!.Data;
+        // What waits on Bea's side for other reasons (Ada's own character, which she doesn't see here).
+        var waiting = b.Apply.Pending;
+        bWorld.NoBody = false;
+        Tick(players, 1);
+        Assertions.Check(PosesAt(b, clone) == 1, "body late: its first final read: nothing again yet");
+        Tick(players, 2);
+        Assertions.Check(PosesAt(b, clone) == 2 && b.Logs.Count(line => line.Contains("has its body final after all")) == 1,
+            "body late: final a tick on: Ada's kept pose put on it again, logged");
+        Tick(players, 5);
+        Assertions.Check(PosesAt(b, clone) == 2 && a.Wire.Data == sent && b.Apply.Pending == waiting,
+            $"body late: once only, nothing asked of Ada, nothing more waiting (poses {PosesAt(b, clone)}, Ada's frames {a.Wire.Data - sent}, pending {b.Apply.Pending} of {waiting})");
+        a.Session.Dispose();
+        b.Session.Dispose();
     }
 }

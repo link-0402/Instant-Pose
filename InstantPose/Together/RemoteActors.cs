@@ -114,6 +114,9 @@ internal interface IRemoteActorGame
     /// <summary>As <see cref="IStandInGame.FreezeSettled"/>.</summary>
     bool FreezeSettled(StandInActor actor);
 
+    /// <summary>As <see cref="IStandInGame.BodyFinal"/>.</summary>
+    bool BodyFinal(StandInActor actor);
+
     /// <summary>What was kept for the spawn (its freeze tries) goes: its slot may hold another actor next.</summary>
     void Release(StandInActor actor);
 
@@ -136,7 +139,7 @@ internal enum RemoteActorStage
     /// <summary>Settled, its look going on.</summary>
     Dressing,
 
-    /// <summary>Dressed, its motion freeze not on yet.</summary>
+    /// <summary>Dressed, its motion freeze not on yet, or its body not final for a tick since (<see cref="StandInFreeze.BodyWait"/>).</summary>
     Freezing,
 
     /// <summary>Made, dressed and frozen: it resolves, and the member's pose lands on it.</summary>
@@ -151,7 +154,9 @@ internal sealed record RemoteActorStatus(Guid Id, int Creator, string Name, Remo
 /// not a stand-in, not made here for another member) sync under the id their poses go by (<paramref name="idOf"/>), each one's record read at
 /// most every <see cref="RecordEvery"/>. Another member's spawn is held by a handle from <see cref="FirstHandle"/> up that outlives its actor: a
 /// clone of your GPose copy at its spot without its look, as a scene load spawns one, named (a player's name when the record says so, so Hide
-/// player names hides it), its look put on once it has settled, then its motion frozen as a stand-in's is; only then does its id resolve
+/// player names hides it), its look put on once it has settled, then its motion frozen as a stand-in's is and its body final for a tick after
+/// (<see cref="StandInFreeze.BodyWait"/>, read only from its freeze on, after the look's redraw; one resolved on a body given up on whose body
+/// holds final later raises <see cref="BodyLate"/>); only then does its id resolve
 /// (<see cref="IRemoteSpawns"/>), so a pose that came first waits for it, and a pose sent on it by anyone but its maker is not taken. A spawn that
 /// goes (a Replace, GPose's end) is made again in the next GPose tick, a second after a refused try at the most; its id resolves to nothing
 /// meanwhile, so what was applied to it lands again on the new one (<see cref="RemoteApply"/>). A changed look is put on again the same way. Out
@@ -189,9 +194,17 @@ internal sealed class RemoteActors(IRemoteActorGame game, Func<int, Guid> idOf, 
         public ActorRecord Read = read;
         public StandInActor? Spawn;
         public RemoteActorStage Stage;
+        // From Freezing on: the wait for its body, after the freeze settled.
+        public StandInFreeze.BodyWait Body;
         public long TriedAt = long.MinValue / 2;
         public string? Problem;
     }
+
+    /// <summary>
+    /// A spawn (by its id) resolved on a body given up on (<see cref="StandInFreeze.BodyWait"/>) has its body final since: what was applied to it
+    /// landed on a body not final, so the member's kept pose and model transform go on it again. Raised in <see cref="Tick"/>.
+    /// </summary>
+    public event Action<Guid>? BodyLate;
 
     /// <summary>Other members' spawns held here, made or waiting to be.</summary>
     public int Count => handles.Count;
@@ -397,15 +410,27 @@ internal sealed class RemoteActors(IRemoteActorGame game, Func<int, Guid> idOf, 
                 return;
             case RemoteActorStage.Dressing:
                 if (!game.Dressing(remote.Spawn!.Value))
+                {
+                    // The look's redraw made a new body: none read before counts.
                     remote.Stage = RemoteActorStage.Freezing;
+                    remote.Body = default;
+                }
                 return;
             case RemoteActorStage.Freezing:
                 game.KeepFrozen(remote.Spawn!.Value);
-                if (game.FreezeSettled(remote.Spawn.Value))
-                    remote.Stage = RemoteActorStage.Ready;
+                if (!remote.Body.Passed(game.FreezeSettled(remote.Spawn.Value), game.BodyFinal(remote.Spawn.Value), now, out var gaveUp))
+                    return;
+                remote.Stage = RemoteActorStage.Ready;
+                if (gaveUp)
+                    log?.Invoke($"GPose Together: member spawn {remote.Handle} has no final body {StandInFreeze.BodyWait.GiveUpMilliseconds / 1000} s after its freeze settled; it resolves anyway (a pose on it may land off).");
                 return;
             default:
                 game.KeepFrozen(remote.Spawn!.Value);
+                if (remote.Body.CameLate(game.BodyFinal(remote.Spawn.Value)))
+                {
+                    log?.Invoke($"GPose Together: member spawn {remote.Handle} has its body final after all; its pose goes on it again.");
+                    BodyLate?.Invoke(remote.Id);
+                }
                 return;
         }
     }

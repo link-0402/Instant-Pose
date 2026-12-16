@@ -564,6 +564,8 @@ internal static partial class TogetherScenarios
             Apply = new RemoteApply(PoseGame != null ? new PoseApiRemoteTarget(PoseGame, Gestures) : Recorder, Ids, Feed, Logs.Add);
             if (StandIns != null)
                 StandIns.FrozeLate += (name, world) => Apply.Reapply(SyncIds.CharacterId(name, world));
+            if (Actors != null)
+                Actors.BodyLate += Apply.Reapply;
             if (scene)
                 Scene = new SceneRig(Ids, clock, Logs.Add, Actors, Game.Owned);
             Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync);

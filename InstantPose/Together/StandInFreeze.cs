@@ -9,7 +9,7 @@ namespace InstantPose.Together;
 /// tried again after <see cref="GivenUpFirstRetryMilliseconds"/>, the wait doubling up to <see cref="GivenUpMaxRetryMilliseconds"/> (a toggle
 /// that doesn't stick may still move the animation, so it isn't flipped often). A freeze that reads on forgets the tries, given up or not. No
 /// toggle while a status add clears the marker (a toggle then would free a frozen actor), nor on an adopted copy before its own freeze is read.
-/// No game access: the offline tests compile this file.
+/// Once the freeze settled, resolving also waits for the body (<see cref="BodyWait"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal static class StandInFreeze
 {
@@ -55,5 +55,63 @@ internal static class StandInFreeze
             : givenUp ? Math.Min(tries!.Value.Wait * 2, GivenUpMaxRetryMilliseconds)
             : RetryMilliseconds;
         return new Decision(true, new Tries(first, firstDrawn, now + wait, wait, givenUp || gaveUp), gaveUp, false, own);
+    }
+
+    /// <summary>
+    /// Whether a stand-in or member spawn whose freeze settled may resolve: once its body read final (its animation attached,
+    /// <c>BodyFinal</c>) at the last tick and this one, both from the tick its freeze first settled. A fresh clone's animation attaches some
+    /// frames after its skeleton, after the freeze took and the spawn settled, and a pose applied in that tick lands some 32 degrees off and
+    /// stays so (measured 2026-12-16; the body was final that frame in 6 of 7 runs, the next in 1). A body that never reads final (a model with
+    /// no animation) resolves anyway <see cref="GiveUpMilliseconds"/> after the freeze first settled; should it hold final for a tick after all,
+    /// <see cref="CameLate"/> says so once, so the member's kept pose goes on it again. Reset (<c>default</c>) with the resolution it gates.
+    /// </summary>
+    internal struct BodyWait
+    {
+        public const long GiveUpMilliseconds = 5000;
+
+        private long? settledAt;
+        private bool final;
+        // Given up on, its body not held final since.
+        private bool late;
+
+        /// <summary>
+        /// After a give-up, one tick's read once resolved: whether its body has now read final at the last tick and this one, said once (the
+        /// member's pose landed on a body not final goes on again). False when it passed on its body.
+        /// </summary>
+        public bool CameLate(bool bodyFinal)
+        {
+            if (!late)
+                return false;
+            var held = final && bodyFinal;
+            final = bodyFinal;
+            if (!held)
+                return false;
+            late = false;
+            return true;
+        }
+
+        /// <summary>
+        /// One tick's reads: whether it may resolve now. <paramref name="gaveUp"/>: only because the wait ran out (the body never held final);
+        /// asked no more once it passed, it says so once.
+        /// </summary>
+        public bool Passed(bool settled, bool bodyFinal, long now, out bool gaveUp)
+        {
+            gaveUp = false;
+            if (settledAt == null)
+            {
+                if (!settled)
+                    return false;
+                settledAt = now;
+                final = bodyFinal;
+                return false;
+            }
+            var held = final && bodyFinal;
+            final = bodyFinal;
+            if (held)
+                return true;
+            gaveUp = now - settledAt.Value >= GiveUpMilliseconds;
+            late = gaveUp;
+            return gaveUp;
+        }
     }
 }

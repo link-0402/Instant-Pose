@@ -48,6 +48,12 @@ internal interface IStandInGame
     /// <summary>Whether the actor's motion freeze reads on now, given up on or not.</summary>
     bool Frozen(StandInActor actor);
 
+    /// <summary>
+    /// Whether the actor's body is final: its draw object has a skeleton whose first partial's animated skeleton has its animation attached
+    /// (<see cref="StandInFreeze.BodyWait"/>). False on anything that can't be read now; never throws.
+    /// </summary>
+    bool BodyFinal(StandInActor actor);
+
     /// <summary>The actor no longer stands in (its clone or mapping went): what was kept for it goes, as its slot may hold another actor next.</summary>
     void Release(StandInActor actor);
 
@@ -155,9 +161,11 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// end, a scene's Replace) is made again the same way; one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
 /// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
-/// applied before the freeze takes is dragged by the animation until the freeze locks it in; once resolved, a thaw (a status add) never un-resolves
-/// it. Its motion freeze is kept on every tick from Ready. One resolved on a freeze given up on that freezes later raises <see cref="FrozeLate"/>,
-/// so the member's kept pose and model transform are applied to it again (what landed meanwhile rode the animation). A member mapped by hand
+/// applied before the freeze takes is dragged by the animation until the freeze locks it in, and its body final for a tick after that
+/// (<see cref="StandInFreeze.BodyWait"/>, an adopted copy's too), as one applied as the animation attaches lands off; once resolved, a thaw (a status add) never un-resolves
+/// it. Its motion freeze is kept on every tick from Ready. One resolved on a freeze given up on that freezes later, or on a body given up on
+/// whose body holds final later, raises <see cref="FrozeLate"/>, so the member's kept pose and model transform are applied to it again (what
+/// landed meanwhile rode the animation, or landed off). A member mapped by hand
 /// (<see cref="Map"/>) resolves to that actor instead, kept frozen too, never deleted here. At a crowded spot the game copies nearby players
 /// into GPose itself, and the overworld character copied loses its draw object, so no clone can be made of it: a member's copy found there
 /// (<see cref="IStandInGame.Copies"/>, looked for before every clone try and each second while a clone stands) is adopted as an automatic
@@ -182,10 +190,11 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public readonly uint World = world;
         public bool Conflict;
         // Our clone, whether it was Ready and Settled with its freeze settled at the last tick (it resolves), whether its freeze ever settled
-        // (kept for that clone), and the overworld character hidden for it.
+        // with its body final since (kept for that clone, or adopted copy) and the wait for that body, and the overworld character hidden for it.
         public StandInActor? Spawn;
         public bool Ready;
         public bool Frozen;
+        public StandInFreeze.BodyWait Body;
         // The clone or adopted copy resolved, its freeze given up on and not on at the last tick (the status says so); and whether it was so
         // at any tick since it resolved, so a later freeze applies the member's pose again (FrozeLate).
         public bool NotFrozen;
@@ -206,8 +215,9 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     }
 
     /// <summary>
-    /// A member's stand-in (by their character's name and home world) resolved on a freeze given up on has frozen since: what was applied to it
-    /// rode its animation, so their kept pose and model transform go on it again. Raised in <see cref="Reconcile"/>.
+    /// A member's stand-in (by their character's name and home world) resolved on a freeze given up on has frozen since, or resolved on a body
+    /// given up on (<see cref="StandInFreeze.BodyWait"/>) has its body final since: what was applied to it rode its animation or landed on a body
+    /// not final, so their kept pose and model transform go on it again. Raised in <see cref="Reconcile"/>.
     /// </summary>
     public event Action<string, uint>? FrozeLate;
 
@@ -407,6 +417,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         }
         entry.Spawn = clone;
         entry.Frozen = false;
+        entry.Body = default;
         entry.RodeAnimation = false;
         if (Stray(entry, clone))
             return;
@@ -432,14 +443,31 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         return true;
     }
 
-    // The clone or adopted copy's freeze kept on, read after this tick's toggle: resolved once it settled, kept so a later thaw (a status add)
-    // never un-resolves it. Resolved on a freeze given up on and frozen since: the member's pose goes on it again, on a frozen frame.
+    // The clone or adopted copy's freeze kept on, read after this tick's toggle: resolved once it settled and its body read final at a tick
+    // since and this one (or that wait ran out), kept so a later thaw (a status add) or redraw never un-resolves it. Resolved on a freeze given
+    // up on and frozen since, or resolved on a body given up on whose body held final since: the member's pose goes on it again (once for both
+    // in one tick), on a frozen frame and a final body.
     private void Settle(Entry entry, StandInActor actor)
     {
         game.KeepFrozen(actor);
         var settled = game.FreezeSettled(actor);
         var frozen = game.Frozen(actor);
-        entry.Frozen |= settled;
+        var again = false;
+        if (!entry.Frozen)
+        {
+            if (entry.Body.Passed(settled, game.BodyFinal(actor), clock(), out var gaveUp))
+            {
+                entry.Frozen = true;
+                if (gaveUp)
+                    log?.Invoke($"GPose Together: {entry.Name}'s stand-in at {actor.ObjectIndex} has no final body {StandInFreeze.BodyWait.GiveUpMilliseconds / 1000} s after its freeze settled; it resolves anyway (a pose on it may land off).");
+            }
+        }
+        // Not in the tick it resolved: its body must hold final from a later one.
+        else if (entry.Body.CameLate(game.BodyFinal(actor)))
+        {
+            log?.Invoke($"GPose Together: {entry.Name}'s stand-in at {actor.ObjectIndex} has its body final after all; their pose goes on it again.");
+            again = true;
+        }
         entry.Ready = entry.Frozen;
         entry.NotFrozen = entry.Ready && settled && !frozen;
         if (entry.NotFrozen)
@@ -448,8 +476,10 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         {
             entry.RodeAnimation = false;
             log?.Invoke($"GPose Together: {entry.Name}'s stand-in at {actor.ObjectIndex} froze; their pose goes on it again.");
-            FrozeLate?.Invoke(entry.Name, entry.World);
+            again = true;
         }
+        if (again)
+            FrozeLate?.Invoke(entry.Name, entry.World);
     }
 
     // The member's GPose copy, the first that stands in for no one yet (never our clone, nor an actor mapped to another member), adopted: their
@@ -471,6 +501,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         entry.Mapped = pick.Copy;
         entry.Adopted = true;
         entry.Frozen = false;
+        entry.Body = default;
         entry.RodeAnimation = false;
         entry.Problem = null;
         entry.Missing = false;
@@ -572,6 +603,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         {
             entry.Ready = false;
             entry.Frozen = false;
+            entry.Body = default;
             entry.NotFrozen = false;
             entry.RodeAnimation = false;
         }

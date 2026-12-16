@@ -43,6 +43,8 @@ internal sealed class RemoteActorGame(PoseSession session, StandInGame standIns,
 
     public bool FreezeSettled(StandInActor actor) => standIns.FreezeSettled(actor);
 
+    public bool BodyFinal(StandInActor actor) => standIns.BodyFinal(actor);
+
     public void Release(StandInActor actor) => standIns.Release(actor);
 
     // Who it is only: a spawn that can't be read for a moment (settling, a look or its colours going on) is no delete of it.

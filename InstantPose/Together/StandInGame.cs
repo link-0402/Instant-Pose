@@ -138,6 +138,15 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         return character != null && GPoseService.MotionFrozen(character);
     }
 
+    // Read as Frozen reads the actor: false while it isn't tracked at that address.
+    public bool BodyFinal(StandInActor actor)
+    {
+        if (!InGPose || session.Tracker.Find(actor.ObjectIndex) is not { } pose || pose.Address != actor.Address)
+            return false;
+        var character = session.Tracker.Validate(pose);
+        return character != null && AnimationFit.BodyFinal(character);
+    }
+
     public void Release(StandInActor actor)
     {
         freezeTries.Remove(actor);
