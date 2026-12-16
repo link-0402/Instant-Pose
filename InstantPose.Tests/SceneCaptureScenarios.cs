@@ -32,6 +32,58 @@ internal static class SceneCaptureScenarios
         Scenarios.Run(BoneLinksTaken);
         Scenarios.Run(GobosTaken);
         Scenarios.Run(LightSetupsTaken);
+        Scenarios.Run(StandInsTaken);
+    }
+
+    /// <summary>
+    /// GPose Together's stand-ins (G4a): our clone of a member's character (a spawn Penumbra ties to its source, a collection on it) and the
+    /// member's GPose copy the game made (no spawn, its game name the member's) are taken as plain spawns under the member's character name, with
+    /// no links and no Glamourer read; one note says so; one still drawing is left out; what is left out never names the member.
+    /// </summary>
+    static void StandInsTaken()
+    {
+        ActorId clone = new(209, 0x9100), copy = new(210, 0x9200), drawing = new(211, 0x9300);
+        var reads = Fake();
+        reads.Identities[209] = new LinkIdentity("Bea Rivers", false);
+        reads.Identities[210] = new LinkIdentity("Cid Garlond", false);
+        var you = Actors()[2];
+        var captured = Capture(Input(
+            you,
+            new CaptureActor(clone, ActorKind.Together, "Pose Four", null, Place(SpawnAt, 1), null, true,
+                Spawn(clone, "Pose Four") with { Parented = true, CollectionLink = Collection }, Member: "Bea Rivers"),
+            new CaptureActor(copy, ActorKind.Together, "Cid Garlond", "Old list name", Place(TwoAt, 0), null, false, Member: "Cid Garlond"),
+            new CaptureActor(drawing, ActorKind.Together, "Pose Five", null, Place(TwoAt, 0), null, false, Spawn(drawing, "Pose Five", settled: false), Member: "Dee Rivers")), reads);
+        Assertions.Require(captured.Scene is not null, $"stand-ins: the scene is captured ({captured.Problem})");
+        var scene = captured.Scene!;
+        Assertions.Check(scene.Actors.Select(actor => actor.Name).SequenceEqual(["Actor 1", "Bea Rivers", "Cid Garlond"]) &&
+                         scene.Actors.Skip(1).All(actor => !actor.You && actor.Links == null && actor.Pose != null && actor.Look?.Nickname == actor.Name) && scene.Actors[1].Hidden,
+            $"stand-ins: the clone and the adopted copy are saved under the member's name (not a list name, not Actor N), with pose, look and hide, no links ({string.Join(", ", scene.Actors.Select(actor => actor.Name))})");
+        Assertions.Check(reads.Poses.Order().SequenceEqual([201, 209, 210]) && reads.Looks.Order().SequenceEqual([201, 209, 210]) && reads.Glamourers.Count == 0,
+            $"stand-ins: pose and look read off both, Glamourer never asked ({string.Join(",", reads.Glamourers)})");
+        Assertions.Check(captured.LeftOut.Count(item => item == SceneCapture.StandInsNote(2)) == 1 && !Has(captured, "Penumbra links it") && !Has(captured, "Glamourer") &&
+                         Has(captured, "Skipped an actor that's still loading") &&
+                         captured.LeftOut.All(item => !item.Contains("Rivers", StringComparison.Ordinal) && !item.Contains("Garlond", StringComparison.Ordinal)),
+            $"stand-ins: one note for the two saved, none of the plugin-link notes, the one still drawing left out; no member named ({string.Join(" / ", captured.LeftOut)})");
+        var bytes = SceneRecords.Write(scene, out var problem) ?? [];
+        var text = Encoding.UTF8.GetString(bytes);
+        Assertions.Check(problem == null && text.Contains("Bea Rivers", StringComparison.Ordinal) && text.Contains("Cid Garlond", StringComparison.Ordinal) &&
+                         !text.Contains("Pose Four", StringComparison.Ordinal) && !text.Contains("Old list name", StringComparison.Ordinal) && !text.Contains(YourName, StringComparison.Ordinal),
+            $"stand-ins: the members' names are in the file (the user's own), no game name of a spawn nor yours ({problem})");
+        var back = SceneRecords.Read(bytes);
+        Assertions.Check(back is { Scene: { } read, LeftOut.Count: 0 } && read.Actors.Select(actor => actor.Name).SequenceEqual(["Actor 1", "Bea Rivers", "Cid Garlond"]) &&
+                         read.Actors.Skip(1).All(actor => actor.Links == null && actor.Look?.Nickname == actor.Name),
+            $"stand-ins: the scene reads back whole with both names, so the save isn't refused ({back.Problem})");
+        Assertions.Check(scene.Actors.Select(actor => actor.Player).SequenceEqual([false, true, true]) && back.Scene?.Actors.Select(actor => actor.Player).SequenceEqual([false, true, true]) == true &&
+                         text.Split("\"Player\"").Length - 1 == 2,
+            "stand-ins: both are marked a player character's name, written for them alone (an older file, without the field, reads as no player's) and read back");
+        // A spawn a scene load named after a member (SceneSaver passes the player's name it goes by): saved under it, marked again.
+        var reloaded = Capture(Input(you, new CaptureActor(clone, ActorKind.Ours, "Pose Four", "Bea Rivers", Place(SpawnAt, 1), null, false, Spawn(clone, "Pose Four"),
+            Member: "Bea Rivers")), Fake()).Scene;
+        Assertions.Check(reloaded?.Actors[1] is { Name: "Bea Rivers", Player: true }, "a reloaded member's spawn is saved under the name again, still marked a player's");
+        var one =Capture(Input(you, new CaptureActor(copy, ActorKind.Together, "Cid Garlond", null, Place(TwoAt, 0), null, false, Member: "Cid Garlond")), Fake());
+        Assertions.Check(one.LeftOut.Where(item => item.Contains("stand-in", StringComparison.Ordinal)).SequenceEqual([SceneCapture.StandInsNote(1)]) && SceneCapture.StandInsNote(1).StartsWith("1 GPose Together stand-in was saved", StringComparison.Ordinal) &&
+                         SceneCapture.StandInsNote(2).StartsWith("2 GPose Together stand-ins were saved", StringComparison.Ordinal),
+            $"stand-ins: one saved, the note in the singular ({string.Join(" / ", one.LeftOut)})");
     }
 
     static void LightSetupsTaken()

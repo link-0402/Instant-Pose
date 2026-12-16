@@ -239,14 +239,15 @@ internal sealed class SceneTree
     /// <summary>
     /// Deletes the folder. Without <paramref name="children"/> what it holds goes to the top level, its folders with what they hold. With them
     /// its folders go too, and every item below that Instant Pose made is returned to delete; the others (your GPose character, the default
-    /// camera) go to the top level. The items whose folder hide that switched off, and the items to delete.
+    /// camera, and what <paramref name="kept"/> holds back: a GPose Together stand-in) go to the top level. The items whose folder hide that
+    /// switched off, and the items to delete.
     /// </summary>
-    public SceneTreeChange Delete(Guid id, bool children)
+    public SceneTreeChange Delete(Guid id, bool children, Func<SceneItem, bool>? kept = null)
     {
         if (!folders.TryGetValue(id, out var folder))
             return SceneTreeChange.Refused(NoFolder);
         var below = ItemsIn(id);
-        var deleted = children ? below.Where(item => item.Deletable).ToList() : [];
+        var deleted = children ? below.Where(item => Deletes(item, kept)).ToList() : [];
         var was = Before(below.Except(deleted));
         Detach(SceneNode.Of(id));
         if (children)
@@ -275,6 +276,11 @@ internal sealed class SceneTree
         var change = Changed(was);
         return change with { Delete = deleted };
     }
+
+    /// <summary>How many items below the folder its delete with children would delete (<see cref="Delete"/>, the same <paramref name="kept"/>).</summary>
+    public int Deletes(Guid id, Func<SceneItem, bool>? kept = null) => ItemsIn(id).Count(item => Deletes(item, kept));
+
+    private static bool Deletes(SceneItem item, Func<SceneItem, bool>? kept) => item.Deletable && kept?.Invoke(item) != true;
 
     /// <summary>Forgets every item <paramref name="live"/> doesn't find, as when its prop, light, camera or actor went. How many went.</summary>
     public int Prune(Func<SceneItem, bool> live)

@@ -28,7 +28,7 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
 
     /// <summary>The name the Actors list shows for a tracked actor, or null when it isn't tracked at its index and address.</summary>
     public string? Name(ActorId actor) =>
-        session.Tracker.Find(actor.ObjectIndex) is { } found && found.Address == actor.Address ? session.Names.Shown(actor, found.Name) : null;
+        session.Tracker.Find(actor.ObjectIndex) is { } found && found.Address == actor.Address ? session.Names.Get(actor, session.HidePlayerNames) ?? found.Name : null;
 
     /// <summary>
     /// An orbit target as a record names it: you (your GPose character), else by its saved name (its rename, else "Actor N", never its game
@@ -36,24 +36,29 @@ internal sealed unsafe class CameraPresetActions(PoseSession session, ActorRoste
     /// </summary>
     public CameraOrbitLink? Link(ActorId actor) =>
         session.Tracker.Find(actor.ObjectIndex) is { } found && found.Address == actor.Address
-            ? new CameraOrbitLink(actor.ObjectIndex == session.YourCopy.Index, SceneNames.ForIndex(session.Names.Get(actor), found.Name, actor.ObjectIndex))
+            ? new CameraOrbitLink(actor.ObjectIndex == session.YourCopy.Index, SceneNames.ForIndex(session.Names.Get(actor, session.HidePlayerNames), found.Name, actor.ObjectIndex))
             : null;
 
     /// <summary>
     /// The tracked actor a record's orbit target names: your GPose character for you, else the first whose saved name it is, case ignored,
-    /// else (a preset saved before names were kept out of files) the first whose shown name it is.
+    /// else (a preset saved before names were kept out of files) the first whose shown name it is. A GPose Together member's name a scene load
+    /// gave (<see cref="ActorNames.Player"/>) matches as it is or as the "Actor N" Hide player names shows, whichever the preset was saved with.
     /// </summary>
     public ActorId? Find(CameraOrbitLink link)
     {
         if (link.You)
             return Spot(session.YourCopy.Index)?.Id;
         var wanted = link.Name?.Trim();
+        bool Named(string name) => string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase);
         foreach (var saved in new[] { true, false })
             foreach (var actor in session.Tracker.Actors)
             {
                 var id = new ActorId(actor.ObjectIndex, actor.Address);
-                var name = saved ? SceneNames.ForIndex(session.Names.Get(id), actor.Name, actor.ObjectIndex) : session.Names.Shown(id, actor.Name);
-                if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+                var found = saved
+                    ? Named(SceneNames.ForIndex(session.Names.Get(id), actor.Name, actor.ObjectIndex)) ||
+                      Named(SceneNames.ForIndex(session.Names.Get(id, true), actor.Name, actor.ObjectIndex))
+                    : Named(session.Names.Shown(id, actor.Name));
+                if (found)
                     return id;
             }
         return null;

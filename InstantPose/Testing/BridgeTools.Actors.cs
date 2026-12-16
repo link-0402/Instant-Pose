@@ -94,7 +94,8 @@ internal sealed partial class BridgeTools
             case "delete":
             {
                 var index = Int(arguments, "index") ?? throw new ArgumentException("Give the index of the actor to delete.");
-                return OnFramework(() => session.Spawns.Delete(index) is { } why ? throw new ArgumentException(why) : new JsonObject
+                // A GPose Together stand-in is refused as the list refuses it, tracked yet or not (a fresh clone has no row).
+                return OnFramework(() => (roster.StandInRefusal(index) ?? session.Spawns.Delete(index)) is { } why ? throw new ArgumentException(why) : new JsonObject
                 {
                     ["message"] = $"Deleted object {index}.",
                     ["list"] = ActorList(),
@@ -103,7 +104,7 @@ internal sealed partial class BridgeTools
             case "delete_all":
                 return OnFramework(() => new JsonObject
                 {
-                    ["message"] = $"Deleted {session.Spawns.DeleteAll()} spawned actors.",
+                    ["message"] = $"Deleted {roster.DeleteAll()} spawned actors (GPose Together's stand-ins stay).",
                     ["list"] = ActorList(),
                 });
             case "select":
@@ -355,10 +356,12 @@ internal sealed partial class BridgeTools
                 // What the lists show with Hide player names applied (P8.7b), and whether the game reads it as a player character.
                 ["listShown"] = row.Shown,
                 ["isPlayer"] = session.Tracker.Find(row.Index)?.IsPlayer,
-                ["renamed"] = row.Name != row.GameName,
+                ["renamed"] = row.Renamed,
                 ["kind"] = session.Tracker.Find(row.Index)?.Kind,
                 ["whose"] = row.Kind.ToString(),
                 ["ours"] = row.Kind == ActorKind.Ours,
+                // A GPose Together stand-in: the member's character name it is listed under (never masked here: the Bridge's own reply).
+                ["standsInFor"] = row.Member,
                 ["stage"] = row.Spawn?.Stage.ToString(),
                 ["visible"] = row.Visible,
                 ["hidden"] = row.Hidden,

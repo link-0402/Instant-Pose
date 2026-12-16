@@ -1610,6 +1610,8 @@ internal static partial class ActorScenarios
                          setter.Revert(202).Problem == ActorAppearances.StandInLook && setter.Resolve(202).Problem == ActorAppearances.StandInLook &&
                          game.Calls.Count == 0 && setter.Baseline.Find(202) == null,
             "stand-in look: a toggle, a forced redraw and a revert refused with no game call, no baseline taken" + Detail(game.Calls));
+        Assertions.Check(setter.ResolveRead(202) is { Actor: { } read, Problem: null } && read.ObjectIndex == 202 && game.Calls.Count == 0,
+            "stand-in look: a read only (a scene capture's) still takes it, with no game call");
         Assertions.Check(setter.Set(203, game.Actors[203].Drawn with { HatHidden = !game.Actors[203].Drawn.HatHidden }, LookFields.HatHidden).Problem == null &&
                          setter.Set(201, game.Actors[201].Drawn with { HatHidden = !game.Actors[201].Drawn.HatHidden }, LookFields.HatHidden).Problem == null &&
                          game.Calls.Count > 0 && game.Calls.All(call => call.Split(' ').ElementAtOrDefault(1) != "202"),

@@ -118,8 +118,14 @@ internal interface ISceneLoadGame
     /// <summary>Puts our spawn at the grounded spot, facing <paramref name="yaw"/>. Why not, or null.</summary>
     string? Place(ActorId spawn, Vector3 spot, float yaw);
 
-    /// <summary>The actor list's name for the actor, for this GPose session.</summary>
-    void Rename(ActorId actor, string name);
+    /// <summary>
+    /// The actor list's name for the actor, for this GPose session; with <paramref name="player"/> a player character's name
+    /// (<see cref="SceneActor.Player"/>), which the lists hide while Hide player names is on (<see cref="ActorNames.Set"/>).
+    /// </summary>
+    void Rename(ActorId actor, string name, bool player);
+
+    /// <summary>The Hide player names setting: what the load lists shows a player character's saved name as "Actor N" while it is on.</summary>
+    bool HidePlayerNames { get; }
 
     /// <summary>Penumbra's collection on our spawn (its own "Pose N" assignment), redrawn once Penumbra has it. Why not, or null.</summary>
     string? SetCollection(ActorId spawn, PartnerLink collection);
@@ -288,6 +294,12 @@ internal static class SceneLoads
         return new LightSetupGroup(placed.Centre, placed.Yaw, placed.Size, placed.Turn, placed.Strength, Orbit(setup.Subject, live));
     }
 
+    /// <summary>
+    /// What a load's lists name the scene's actor <paramref name="number"/> (You is 1) by: its saved name, but "Actor N" for a player character's
+    /// (<see cref="SceneActor.Player"/>) while <paramref name="hidePlayers"/> (the Hide player names setting) is on.
+    /// </summary>
+    public static string Label(SceneActor actor, int number, bool hidePlayers) => hidePlayers && actor.Player ? SceneNames.Fallback(number) : actor.Name;
+
     /// <summary>Whether the saved name is the "Actor N" a file holds for an actor without a rename (<see cref="SceneNames.Fallback"/>): no rename to give back.</summary>
     public static bool Fallback(string name) =>
         name.StartsWith("Actor ", StringComparison.Ordinal) && int.TryParse(name.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out _);
@@ -342,9 +354,12 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     /// <summary>Frames in a row with no redraw under way and every spawn settled that end a wait: a redraw asked for starts within a frame or two.</summary>
     public const int QuietFrames = ActorSpawns.RedrawFrames;
 
-    private sealed class Entry(SceneActor scene)
+    private sealed class Entry(SceneActor scene, string label)
     {
         public readonly SceneActor Scene = scene;
+        // What the load lists name it by: its saved name, but "Actor N" (its place in the scene, You 1) for a player character's while Hide
+        // player names is on as the load starts.
+        public readonly string Label = label;
         public ActorId? Live;
         public bool Settled;
         public bool Failed;
@@ -358,8 +373,6 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         public bool Posed;
 
         public bool Ready => Live != null && Settled && !Failed;
-
-        public string Label => Scene.Name;
     }
 
     private readonly List<Entry> entries = [];
@@ -423,9 +436,11 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         you = yours.Id;
         territory = game.Territory;
         left.AddRange(read.LeftOut);
-        foreach (var actor in loading.Actors)
+        var hide = game.HidePlayerNames;
+        for (var i = 0; i < loading.Actors.Count; i++)
         {
-            var entry = new Entry(actor);
+            var actor = loading.Actors[i];
+            var entry = new Entry(actor, SceneLoads.Label(actor, i + 1, hide));
             if (actor.You)
             {
                 entry.Live = you;
@@ -435,7 +450,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 if (options.Takes(SceneParts.Actors))
                     items[actor.Id] = SceneItem.Actor(you, true);
                 if (options.Takes(SceneParts.Actors) && !SceneLoads.Fallback(actor.Name))
-                    game.Rename(you, actor.Name);
+                    game.Rename(you, actor.Name, actor.Player);
             }
             else if (!options.Takes(SceneParts.Actors))
                 continue;
@@ -464,11 +479,11 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (check.Status == SceneMcdfStatus.Picked)
                 entry.McdfNote = check.Note;
             else if (check.Note is { } note)
-                left.Add($"{entry.Scene.Name}: {note}.");
+                left.Add($"{entry.Label}: {note}.");
             if (check.Path is not { } path)
             {
                 entry.McdfHandled = true;
-                left.Add($"{entry.Scene.Name}: its MCDF wasn't loaded ({check.Problem}), so its .chara look is used instead.");
+                left.Add($"{entry.Label}: its MCDF wasn't loaded ({check.Problem}), so its .chara look is used instead.");
                 continue;
             }
             entry.McdfName = Path.GetFileName(path);
@@ -600,7 +615,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (view == null)
         {
             entry.Failed = true;
-            left.Add($"{entry.Scene.Name} wasn't spawned: {why}");
+            left.Add($"{entry.Label} wasn't spawned: {why}");
             return;
         }
         var actor = new ActorId(view.Actor.ObjectIndex, view.Actor.Address);
@@ -609,13 +624,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         {
             spawns.Delete(actor.ObjectIndex);
             entry.Failed = true;
-            left.Add($"{entry.Scene.Name} wasn't spawned: it appeared outside GPose's actors.");
+            left.Add($"{entry.Label} wasn't spawned: it appeared outside GPose's actors.");
             return;
         }
         entry.Live = actor;
         live[entry.Scene.Id] = actor;
         items[entry.Scene.Id] = SceneItem.Actor(actor, false);
-        done.Add($"Spawned {entry.Scene.Name} as {view.Name}.");
+        done.Add($"Spawned {entry.Label} as {view.Name}.");
     }
 
     /// <summary>The spawn has settled: placed in the frame and given its saved name.</summary>
@@ -626,7 +641,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (game.Place(actor, frame.Point(entry.Scene.Spot), frame.Facing(entry.Scene.Yaw)) is { } why)
             left.Add($"{entry.Label} wasn't placed: {why}");
         if (!SceneLoads.Fallback(entry.Scene.Name))
-            game.Rename(actor, entry.Scene.Name);
+            game.Rename(actor, entry.Scene.Name, entry.Scene.Player);
     }
 
     private void Linking()

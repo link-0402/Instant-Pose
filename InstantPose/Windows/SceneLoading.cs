@@ -107,11 +107,13 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public string? Place(ActorId spawn, Vector3 spot, float yaw) => Ours(spawn) ?? session.Actions.PlaceAt(spawn.ObjectIndex, spot, yaw);
 
-    public void Rename(ActorId actor, string name)
+    public void Rename(ActorId actor, string name, bool player)
     {
         if (Tracked(actor))
-            session.Names.Set(actor, name);
+            session.Names.Set(actor, name, player);
     }
+
+    public bool HidePlayerNames => session.HidePlayerNames;
 
     public string? SetCollection(ActorId spawn, PartnerLink collection) => Ours(spawn) ?? session.Links.SetCollection(spawn.ObjectIndex, collection);
 

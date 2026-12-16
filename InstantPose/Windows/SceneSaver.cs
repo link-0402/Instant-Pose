@@ -163,7 +163,9 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     private SceneCaptureInput Input()
     {
         var actors = roster.Rows().Select(row => new CaptureActor(row.Id, row.Kind, row.GameName, session.Names.Get(row.Id), session.Actions.Place(row.Index),
-            session.Transforms.Get(row.Index), row.Hidden, row.Spawn, session.Expressions.Get(row.Index))).ToList();
+            session.Transforms.Get(row.Index), row.Hidden, row.Spawn, session.Expressions.Get(row.Index),
+            // A player character's name: a stand-in's member's, or one a scene load gave a spawn (saved marked so again).
+            row.Member ?? (session.Names.Player(row.Id) ? session.Names.Get(row.Id) : null))).ToList();
         var lightList = session.Lights;
         // A studio set's matching lights belong to the set, a duty stage's lights to the stage, not the scene.
         var lights = lightList.Views.Where(view => !view.Unsaved).Select(view =>new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo)).ToList();
@@ -358,7 +360,8 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             return import.PoseOf(actor, out problem);
         }
 
-        public CharaFile? Look(int objectIndex, out string? problem) => charas.Build(objectIndex, out problem);
+        // A GPose Together stand-in's look is read too: a read makes no call Glamourer could take for the member's.
+        public CharaFile? Look(int objectIndex, out string? problem) => charas.Build(objectIndex, out problem, standIns: true);
 
         // Glamourer's read makes a state for a name without one, so a switched-off Glamourer isn't asked (P8.7a): the spawn is saved with its look only.
         public bool GlamourerAvailable => session.Switches.Allowed(LinkPlugin.Glamourer) && session.Looks.Available;

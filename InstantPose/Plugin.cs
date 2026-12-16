@@ -440,6 +440,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         standIns = new Together.StandIns(standInGame, log: message => log.Information("{Message}", message));
         if (editor != null)
             editor.StandIn = standIns.IsStandIn;
+        // The actor list shows each stand-in under its member's name, never deleted nor renamed; a scene saves it so.
+        if (roster != null)
+            roster.StandIn = standIns.MemberOf;
         var ids = new Together.SyncIds(standIns, () => session!.YourCopy.Index);
         var game = new Together.TogetherGame(session!, ipc!, standIns.IsStandIn);
         var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, game, ids);
@@ -504,6 +507,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             bridgeTools.Together = null;
         if (editor != null)
             editor.StandIn = null;
+        if (roster != null)
+            roster.StandIn = null;
         try
         {
             if (session != null)

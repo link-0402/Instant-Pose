@@ -76,20 +76,22 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
                 log.Warning(error, $"GPose Together: couldn't set the weapons of {was.Name}'s stand-in at {view.Actor.ObjectIndex} as the character has them.");
             }
         }
-        return (new StandInActor(view.Actor.ObjectIndex, view.Actor.Address), null);
+        // Keyed on the spawn's own record too: a new spawn in its slot at the same address isn't the clone.
+        return (new StandInActor(view.Actor.ObjectIndex, view.Actor.Address, session.Spawns.Instance(view.Actor.ObjectIndex)), null);
     }
 
     public bool Follow(StandInActor spawn, StandInActor source) => session.Spawns.Follow(spawn.ObjectIndex, spawn.Address, source.ObjectIndex);
 
     public void Unfollow(StandInActor spawn) => session.Spawns.Unfollow(spawn.ObjectIndex, spawn.Address);
 
-    public bool Alive(StandInActor spawn) => View(spawn) != null;
+    public bool Alive(StandInActor spawn) =>
+        spawn.Instance != null ? ReferenceEquals(session.Spawns.Instance(spawn.ObjectIndex), spawn.Instance) : View(spawn) != null;
 
-    public bool Ready(StandInActor spawn) => View(spawn) is { Stage: SpawnStage.Ready, Settled: true };
+    public bool Ready(StandInActor spawn) => Alive(spawn) && View(spawn) is { Stage: SpawnStage.Ready, Settled: true };
 
     public void Delete(StandInActor spawn)
     {
-        if (View(spawn) != null)
+        if (Alive(spawn))
             session.Spawns.Delete(spawn.ObjectIndex);
     }
 

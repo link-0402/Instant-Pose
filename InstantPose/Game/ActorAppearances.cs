@@ -180,14 +180,24 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     /// </summary>
     public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
     {
+        var resolved = ResolveRead(objectIndex);
+        if (resolved.Actor != null && standIn?.Invoke(objectIndex) == true)
+            return (null, StandInLook);
+        return resolved;
+    }
+
+    /// <summary>
+    /// <see cref="Resolve"/> for a read only (a scene capture's look): a stand-in following its source is taken too, as a read makes no game
+    /// call Glamourer's hooks could take for the real player.
+    /// </summary>
+    public (LookActor? Actor, string? Problem) ResolveRead(int objectIndex)
+    {
         if (OutOfRange(objectIndex) is { } outside)
             return (null, outside);
         if (!game.InGPose)
             return (null, NotGPosing);
         if (game.Tracked(objectIndex) is not { } actor || !game.Exists(actor))
             return (null, "The actor is gone.");
-        if (standIn?.Invoke(objectIndex) == true)
-            return (null, StandInLook);
         return (actor, null);
     }
 

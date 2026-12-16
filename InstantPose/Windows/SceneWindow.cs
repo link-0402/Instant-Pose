@@ -449,7 +449,7 @@ internal sealed class SceneWindow : ToolWindow
         window.BringToFront();
     }
 
-    /// <summary>Whether a folder's item is still there: your GPose character and our spawns, the props, the lights and the cameras.</summary>
+    /// <summary>Whether a folder's item is still there: your GPose character, our spawns and GPose Together's stand-ins, the props, the lights and the cameras.</summary>
     private bool Live(SceneItem item) => item.Kind switch
     {
         SceneItemKind.Prop => propViews.Any(view => view.Id == item.Id),
@@ -458,9 +458,12 @@ internal sealed class SceneWindow : ToolWindow
         _ => actorRows.Any(row => Item(row) == item),
     };
 
-    /// <summary>The actor's part, which folders hold: your GPose character or one of our spawns; null for any other actor.</summary>
+    /// <summary>The actor's part, which folders hold: your GPose character, one of our spawns or a stand-in (a scene saves it); null for any other actor.</summary>
     private static SceneItem? Item(ActorRow row) =>
-        row.Kind is ActorKind.Yours or ActorKind.Ours ? SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours) : null;
+        row.Kind is ActorKind.Yours or ActorKind.Ours or ActorKind.Together ? SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours) : null;
+
+    /// <summary>Whether the folder item is a GPose Together stand-in: a folder's delete keeps it, as it keeps your character.</summary>
+    private bool StandInItem(SceneItem item) => actorRows.Any(row => row.Kind == ActorKind.Together && Item(row) == item);
 
     // ---- Groups ----
 
@@ -636,15 +639,18 @@ internal sealed class SceneWindow : ToolWindow
         return open;
     }
 
-    /// <summary>The group menu's Delete all, asked first: what Instant Pose made in the group; your character, the other actors, the default camera and the camera lights stay.</summary>
+    /// <summary>
+    /// The group menu's Delete all, asked first: what Instant Pose made in the group; your character, the other actors, GPose Together's
+    /// stand-ins, the default camera and the camera lights stay.
+    /// </summary>
     private void DeleteAllItem(SceneGroup group)
     {
         var (count, label, run) = group switch
         {
             SceneGroup.Cameras => (session.Cameras.Cameras.Count - 1, "cameras", (Func<string?>)(() => session.Cameras.DeleteAll().Problem)),
-            SceneGroup.Actors => (session.Spawns.Count, "spawned actors", () =>
+            SceneGroup.Actors => (roster.Deletable, "spawned actors", () =>
             {
-                session.Spawns.DeleteAll();
+                roster.DeleteAll();
                 return null;
             }),
             SceneGroup.Props => (session.Props.Count, "props", () =>
@@ -847,6 +853,7 @@ internal sealed class SceneWindow : ToolWindow
         {
             ActorKind.Yours => "you",
             ActorKind.Ours => "spawned",
+            ActorKind.Together => "Together",
             _ => null,
         };
         var posed = row.Index == editor.ActorIndex;
@@ -885,8 +892,10 @@ internal sealed class SceneWindow : ToolWindow
 
     private string ActorTip(ActorRow row)
     {
-        var tip = row.GameShown != row.Shown ? $"{row.GameShown} in the game" : row.Shown;
-        if (row.GameShown != row.GameName)
+        // A stand-in: the member it stands in for, under the name the list shows.
+        var tip = row.Kind == ActorKind.Together ? ActorRules.StandInTip(row.Shown)
+            : row.GameShown != row.Shown ? $"{row.GameShown} in the game" : row.Shown;
+        if (row.Kind == ActorKind.Together ? row.Shown != row.Name : row.GameShown != row.GameName)
             tip += "\nA player's name, hidden in Settings.";
         if (row.Index == roster.TargetIndex)
             tip += "\nThe GPose target.";
@@ -917,8 +926,10 @@ internal sealed class SceneWindow : ToolWindow
         {
             renaming = new Renaming(row.GameShown, ActorNames.MaxLength, text => Still(id, () => roster.Rename(id.ObjectIndex, text)),
                 () => Still(id, () => roster.Rename(id.ObjectIndex, null)), $"Show \"{row.GameShown}\" again.");
-            // A hidden player's name isn't put in the box: it starts empty, with the hidden label as its hint.
-            renameText = row.Renamed || row.GameShown == row.GameName ? row.Name : string.Empty;
+            // A hidden player's name isn't put in the box: it starts empty, with the hidden label as its hint. So does a GPose Together
+            // member's name a scene load gave, shown as "Actor N" (confirming that would drop the name).
+            var hiddenMember = session.HidePlayerNames && session.Names.Player(id);
+            renameText = !hiddenMember && (row.Renamed || row.GameShown == row.GameName) ? row.Name : string.Empty;
             opening = RenamePopup;
         }
         if (UiHelpers.MenuItem("Clone", roster.Refusal(row, ActorAction.Clone), "Spawn a copy, with the + menu's options."))
@@ -1240,7 +1251,7 @@ internal sealed class SceneWindow : ToolWindow
             ImGui.EndPopup();
             return;
         }
-        var ours = tree.ItemsIn(id).Count(item => item.Deletable);
+        var ours = tree.Deletes(id, StandInItem);
         ImGui.TextUnformatted($"Delete folder {folder.Name}?");
         if (ImGui.Button("Keep its contents##scene-folder-keep"))
         {
@@ -1251,10 +1262,10 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.SameLine();
         if (Ui.DangerButton(ours == 1 ? "Delete with 1 item##scene-folder-delete" : $"Delete with {ours} items##scene-folder-delete"))
         {
-            Apply(tree.Delete(id, true));
+            Apply(tree.Delete(id, true, StandInItem));
             ImGui.CloseCurrentPopup();
         }
-        Ui.Tooltip("Also delete its subfolders and their contents. Your character and the default camera move to the top.");
+        Ui.Tooltip("Also delete its subfolders and their contents. Your character, GPose Together stand-ins and the default camera move to the top.");
         ImGui.SameLine();
         if (ImGui.Button("Cancel##scene-folder-cancel"))
             ImGui.CloseCurrentPopup();

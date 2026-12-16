@@ -231,7 +231,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         {
             if (session.Tracker.Find(index) is not { } actor || import.PoseOf(actor, out _) is not { } file)
                 continue;
-            var rename = session.Names.Get(new ActorId(actor.ObjectIndex, actor.Address));
+            var rename = session.Names.Get(new ActorId(actor.ObjectIndex, actor.Address), session.HidePlayerNames);
             poses.Add((PoseAutoSaves.FileName(PoseAutoSaves.ActorName(rename, actor.Name, index, gameNames), used), file));
             // Marked saved only when the pose written is the one it began with: one changed while it was copied is saved again next time.
             var model = session.Transforms.Get(index);

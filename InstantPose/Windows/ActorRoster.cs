@@ -9,9 +9,11 @@ namespace InstantPose.Windows;
 /// the game's name, whose it is, its spawn when ours, whether it is drawn visible (null without a draw object; off too when the game isn't
 /// drawing it: off screen, out of draw range) and whether the user hid it (<see cref="ActorActions.Hidden"/>). <see cref="Shown"/> and
 /// <see cref="GameShown"/> are the same two names with the Hide player names setting applied (<see cref="ShownNames"/>), for the UI only.
+/// A GPose Together stand-in (<see cref="ActorKind.Together"/>) is listed under <see cref="Member"/>, the member's character name, as its
+/// <see cref="Name"/>, and <see cref="Shown"/> as other players' names are.
 /// </summary>
 internal sealed record ActorRow(ActorId Id, string Name, string GameName, ActorKind Kind, SpawnView? Spawn, bool? Visible, bool Hidden, string Shown,
-    string GameShown, bool Renamed)
+    string GameShown, bool Renamed, string? Member = null)
 {
     public int Index => Id.ObjectIndex;
 
@@ -101,13 +103,19 @@ internal sealed class ActorRoster : IDisposable
         }
     }
 
+    /// <summary>
+    /// The GPose Together member's character the actor at an index stands in for (<c>StandIns.MemberOf</c>), while Together runs; null
+    /// otherwise. Such a row is <see cref="ActorKind.Together"/>.
+    /// </summary>
+    public Func<int, (string Name, uint World)?>? StandIn { get; set; }
+
     /// <summary>The GPose target when it is a tracked actor, else null.</summary>
     public int? TargetIndex => Tracked(TargetNow) ? TargetNow.ObjectIndex : null;
 
     /// <summary>The GPose target now as an identity; address 0 for none.</summary>
     private ActorId TargetNow => targets.GPoseTarget is { } target ? new ActorId(target.ObjectIndex, target.Address) : default;
 
-    /// <summary>The rows in the list's order: you, our spawns, then every other tracked actor.</summary>
+    /// <summary>The rows in the list's order: you, our spawns, GPose Together's stand-ins, then every other tracked actor.</summary>
     public List<ActorRow> Rows()
     {
         var actors = session.Tracker.Actors;
@@ -115,18 +123,29 @@ internal sealed class ActorRoster : IDisposable
         var rows = new List<ActorRow>(actors.Count);
         var hide = config.HidePlayerNames;
         var yourCopy = session.YourCopy.Index;
+        var standIn = StandIn;
         foreach (var actor in actors)
         {
             var id = new ActorId(actor.ObjectIndex, actor.Address);
             var spawn = views.FirstOrDefault(view => view.Actor.ObjectIndex == actor.ObjectIndex);
-            var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null, yourCopy);
-            var rename = session.Names.Get(id);
-            rows.Add(new ActorRow(id, rename ?? actor.Name, actor.Name, kind, spawn, session.Actions.Visible(actor.ObjectIndex),
-                session.Actions.Hidden(actor.ObjectIndex), ShownNames.Of(rename, actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex),
+            var member = standIn?.Invoke(actor.ObjectIndex)?.Name;
+            var kind = ActorRules.Kind(actor.ObjectIndex, spawn != null, yourCopy, member != null);
+            var visible = session.Actions.Visible(actor.ObjectIndex);
+            var hidden = session.Actions.Hidden(actor.ObjectIndex);
+            // A stand-in goes by its member's character name, hidden as any player's is; a list name from before it stood in is left unused.
+            if (member != null)
+            {
+                rows.Add(new ActorRow(id, member, actor.Name, kind, spawn, visible, hidden, ShownNames.Game(member, hide, true, actor.ObjectIndex),
+                    ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), false, member));
+                continue;
+            }
+            var rename = session.Names.Get(id, hide);
+            rows.Add(new ActorRow(id, rename ?? actor.Name, actor.Name, kind, spawn, visible,
+                hidden, ShownNames.Of(rename, actor.Name, hide, actor.IsPlayer, actor.ObjectIndex), ShownNames.Game(actor.Name, hide, actor.IsPlayer, actor.ObjectIndex),
                 rename != null));
         }
         // By kind, then index.
-        int Group(ActorRow row) => row.Kind switch { ActorKind.Yours => 0, ActorKind.Ours => 1, _ => 2 };
+        int Group(ActorRow row) => row.Kind switch { ActorKind.Yours => 0, ActorKind.Ours => 1, ActorKind.Together => 2, _ => 3 };
         return [.. rows.OrderBy(Group).ThenBy(row => row.Index)];
     }
 
@@ -246,8 +265,27 @@ internal sealed class ActorRoster : IDisposable
     public (SpawnView? Spawned, string? Problem) AddFromWorld(int objectIndex, nint address, bool? copyLook = null) =>
         session.Spawns.AddWorld(objectIndex, address, copyLook);
 
-    /// <summary>Deletes one of our spawns; any other actor is refused. Why not, or null.</summary>
+    /// <summary>Deletes one of our spawns; any other actor, and a GPose Together stand-in, is refused. Why not, or null.</summary>
     public string? Delete(int objectIndex) => Find(objectIndex, ActorAction.Delete, out _) ?? session.Spawns.Delete(objectIndex);
+
+    /// <summary>
+    /// Why a delete of the actor at the index is refused for standing in for a GPose Together member, or null; tracked yet or not (a fresh clone
+    /// has no row).
+    /// </summary>
+    public string? StandInRefusal(int objectIndex) => StandIn?.Invoke(objectIndex) != null ? ActorRules.StandInDelete : null;
+
+    /// <summary>How many actors <see cref="DeleteAll"/> would delete: our spawns, GPose Together's stand-ins left out.</summary>
+    public int Deletable => session.Spawns.Views.Count(view => StandIn?.Invoke(view.Actor.ObjectIndex) == null);
+
+    /// <summary>Deletes every spawn of ours, newest first, but for GPose Together's stand-ins. How many went.</summary>
+    public int DeleteAll()
+    {
+        var done = 0;
+        foreach (var view in session.Spawns.Views.Reverse())
+            if (StandIn?.Invoke(view.Actor.ObjectIndex) == null && session.Spawns.Delete(view.Actor.ObjectIndex) == null)
+                done++;
+        return done;
+    }
 
     /// <summary>Spawns the preset with the New actor's options. The spawn isn't picked and doesn't become the GPose target.</summary>
     public (SpawnView? Spawned, string? Problem) SpawnPreset(Guid id) =>
@@ -262,13 +300,14 @@ internal sealed class ActorRoster : IDisposable
 
     /// <summary>
     /// Deletes the preset, its live spawn first (Instant Edit's <c>PartnerService.Delete</c>). An unsaved delete of a saved preset (a Bridge
-    /// test's) leaves its spawn, which the release wouldn't bring back. False when there was no such preset.
+    /// test's) leaves its spawn, which the release wouldn't bring back; so does a spawn mapped to a GPose Together member, which stands in. False
+    /// when there was no such preset.
     /// </summary>
     public bool DeletePreset(Guid id, bool persist = true)
     {
         if (session.Presets.Find(id) == null)
             return false;
-        if ((persist || session.Presets.SavedPreset(id) == null) && session.Spawns.PresetSpawn(id) is { } spawned)
+        if ((persist || session.Presets.SavedPreset(id) == null) && session.Spawns.PresetSpawn(id) is { } spawned && StandInRefusal(spawned.Actor.ObjectIndex) == null)
             session.Spawns.Delete(spawned.Actor.ObjectIndex);
         return session.Presets.Delete(id, persist);
     }
@@ -308,8 +347,8 @@ internal sealed class ActorRoster : IDisposable
         return (done, skipped);
     }
 
-    /// <summary>How many of the picked rows are ours, which Delete picked would delete.</summary>
-    public int PickedOurs => session.Picks.Picked.Count(picked => session.Spawns.Owns(picked.ObjectIndex));
+    /// <summary>How many of the picked rows are ours, which Delete picked would delete: GPose Together's stand-ins left out.</summary>
+    public int PickedOurs => session.Picks.Picked.Count(picked => session.Spawns.Owns(picked.ObjectIndex) && StandIn?.Invoke(picked.ObjectIndex) == null);
 
     /// <summary>A click on a row: a plain one makes the actor the one to pose (a pick, which the GPose target may follow); Ctrl or Shift only picks rows for the bulk clone and delete. Why not, or null.</summary>
     public string? Click(ActorRow row, bool ctrl, bool shift, IReadOnlyList<ActorRow> shown)

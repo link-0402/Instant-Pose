@@ -19,12 +19,15 @@ internal sealed class SceneTreeActions(PoseSession session, ActorRoster roster)
 {
     public const string Gone = "It's gone.";
 
-    /// <summary>Your GPose character and our spawns in the actor list's order, then the props, lights and cameras in theirs.</summary>
+    /// <summary>
+    /// Your GPose character, our spawns and GPose Together's stand-ins (never deleted: <see cref="ActorRoster.Delete"/> refuses them) in the
+    /// actor list's order, then the props, lights and cameras in theirs.
+    /// </summary>
     public List<SceneRow> Rows()
     {
         var rows = new List<SceneRow>();
         foreach (var row in roster.Rows())
-            if (row.Kind is ActorKind.Yours or ActorKind.Ours)
+            if (row.Kind is ActorKind.Yours or ActorKind.Ours or ActorKind.Together)
                 rows.Add(new SceneRow(SceneItem.Actor(row.Id, row.Kind == ActorKind.Yours), row.Shown, row.Visible is null ? null : row.Hidden));
         foreach (var prop in session.Props.Views)
             rows.Add(new SceneRow(SceneItem.Prop(prop.Id), prop.Label, prop.Hidden));

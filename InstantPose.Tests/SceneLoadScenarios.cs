@@ -20,6 +20,7 @@ internal static class SceneLoadScenarios
     {
         Scenarios.Run(Order);
         Scenarios.Run(Placement);
+        Scenarios.Run(PlayerNames);
         Scenarios.Run(LinksOnSpawnsOnly);
         Scenarios.Run(WaitsHold);
         Scenarios.Run(WaitCaps);
@@ -140,6 +141,34 @@ internal static class SceneLoadScenarios
         Assertions.Check(rig.Calls.Skip(more).All(call => !call.StartsWith("camera", StringComparison.Ordinal) && !call.StartsWith("pose", StringComparison.Ordinal) &&
                                                           !call.StartsWith("spawn", StringComparison.Ordinal)),
             "order: a finished load makes no call more");
+    }
+
+    /// <summary>
+    /// A GPose Together member's spawn saved under the member's name (G4a, <see cref="SceneActor.Player"/>): renamed as a player character's,
+    /// and named "Actor N" (its place in the scene) in what the load lists while Hide player names is on; by the name with it off.
+    /// </summary>
+    static void PlayerNames()
+    {
+        var scene = Scene();
+        scene = scene with { Actors = [scene.Actors[0], scene.Actors[1], scene.Actors[2] with { Name = "Bea Rivers", Player = true }] };
+        var hidden = new Rig();
+        hidden.Game.HidePlayerNames = true;
+        hidden.Start(scene);
+        hidden.Run();
+        var report = hidden.Loader.Report;
+        var lines = report.Done.Concat(report.LeftOut).ToList();
+        Assertions.Check(hidden.Calls.Contains("rename 203 Bea Rivers (player)") && hidden.Calls.Contains("rename 201 Hero"),
+            "player names: the member's name comes back marked a player's; an ordinary rename isn't" + hidden.Log);
+        Assertions.Check(Has(lines, "Spawned Actor 3 as") && lines.Any(line => line.StartsWith("Actor 3: ", StringComparison.Ordinal)) && lines.All(line => !line.Contains("Bea", StringComparison.Ordinal)),
+            $"player names: with Hide player names on the load lists it as Actor 3, never by the name ({string.Join(" / ", lines)})");
+        var shown = new Rig();
+        shown.Start(scene);
+        shown.Run();
+        Assertions.Check(Has(shown.Loader.Report.Done, "Spawned Bea Rivers as") && shown.Calls.Contains("rename 203 Bea Rivers (player)"),
+            "player names: with it off the load lists it by the name");
+        Assertions.Check(SceneLoads.Label(scene.Actors[2], 3, true) == "Actor 3" && SceneLoads.Label(scene.Actors[1], 2, true) == "Actor 2" &&
+                         SceneLoads.Label(scene.Actors[0], 1, true) == "Hero" && SceneLoads.Label(scene.Actors[2], 3, false) == "Bea Rivers",
+            "player names: only a player's name is masked");
     }
 
     static void Placement()
@@ -1244,7 +1273,9 @@ internal static class SceneLoadScenarios
             return null;
         }
 
-        public void Rename(ActorId actor, string name) => calls.Add($"rename {actor.ObjectIndex} {name}");
+        public void Rename(ActorId actor, string name, bool player) => calls.Add($"rename {actor.ObjectIndex} {name}{(player ? " (player)" : "")}");
+
+        public bool HidePlayerNames { get; set; }
 
         public string? SetCollection(ActorId spawn, PartnerLink collection)
         {

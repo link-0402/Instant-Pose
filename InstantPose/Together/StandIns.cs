@@ -2,8 +2,12 @@ using InstantPose.Game;
 
 namespace InstantPose.Together;
 
-/// <summary>An actor by its object index and address (an identity key only, never followed): a stand-in, a mapped actor or a stand-in's source.</summary>
-internal readonly record struct StandInActor(int ObjectIndex, nint Address);
+/// <summary>
+/// An actor by its object index and address (an identity key only, never followed): a stand-in, a mapped actor or a stand-in's source. A clone
+/// also carries <paramref name="Instance"/>, the spawn's own record (<see cref="ActorSpawns.Instance"/>), compared by reference: a new spawn of
+/// ours in its slot at the same address is another actor.
+/// </summary>
+internal readonly record struct StandInActor(int ObjectIndex, nint Address, object? Instance = null);
 
 /// <summary>The game calls the stand-ins make (<c>StandInGame</c>, or a test's). Framework thread only.</summary>
 internal interface IStandInGame
@@ -22,7 +26,7 @@ internal interface IStandInGame
     /// <summary>Clones the source into GPose (<c>ActorSpawns.AddWorld</c>): the spawn, or null with why not.</summary>
     (StandInActor? Spawned, string? Problem) Clone(StandInActor source);
 
-    /// <summary>Whether our spawn is still there.</summary>
+    /// <summary>Whether our spawn is still there: that spawn (its <see cref="StandInActor.Instance"/>), not a new one in its slot.</summary>
     bool Alive(StandInActor spawn);
 
     /// <summary>Whether our spawn is Ready and Settled: drawn, its look applied, its height offset cleared.</summary>
@@ -229,8 +233,22 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     /// Whether the actor at the index stands in for a member (a clone from the moment it is made, an adopted GPose copy, or an actor mapped by
     /// hand): never yours to send.
     /// </summary>
-    public bool IsStandIn(int objectIndex) =>
-        entries.Values.Any(entry => entry.Spawn?.ObjectIndex == objectIndex || entry.Mapped?.ObjectIndex == objectIndex);
+    public bool IsStandIn(int objectIndex) => MemberOf(objectIndex) != null;
+
+    /// <summary>
+    /// The member's character (name and home world) the actor at the index stands in for, as <see cref="IsStandIn"/> tells a stand-in: the actor
+    /// list shows it under that name and a scene saves it so. Only while the index still holds that actor: the clone itself
+    /// (<see cref="IStandInGame.Alive"/>, by its spawn's identity), the adopted copy still there, the actor mapped by hand at its address; a new
+    /// actor in a stand-in's slot before the next tick stands in for no one. Null for any other actor.
+    /// </summary>
+    public (string Name, uint World)? MemberOf(int objectIndex)
+    {
+        foreach (var entry in entries.Values)
+            if (entry.Spawn is { } spawn && spawn.ObjectIndex == objectIndex && game.Alive(spawn) ||
+                entry.Mapped is { } mapped && mapped.ObjectIndex == objectIndex && Holds(entry, mapped))
+                return (entry.Name, entry.World);
+        return null;
+    }
 
     /// <summary>Once a tick on the framework thread, before the session's: the stand-ins made to match its members (none while it isn't joined).</summary>
     public void Tick(TogetherSession session) =>

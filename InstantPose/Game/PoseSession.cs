@@ -499,11 +499,11 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The name every list and picker shows for the tracked actor (<see cref="ShownNames.Of"/>): its rename, else hidden or the game's.</summary>
     public string ShownName(ActorPose actor) =>
-        ShownNames.Of(Names.Get(new ActorId(actor.ObjectIndex, actor.Address)), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);
+        ShownNames.Of(Names.Get(new ActorId(actor.ObjectIndex, actor.Address), hidePlayerNames()), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);
 
     /// <summary>An actor picker's entry for the tracked actor: <see cref="ShownName"/> and its object index.</summary>
     public string PickerLabel(ActorPose actor) =>
-        ShownNames.Picker(Names.Get(new ActorId(actor.ObjectIndex, actor.Address)), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);
+        ShownNames.Picker(Names.Get(new ActorId(actor.ObjectIndex, actor.Address), hidePlayerNames()), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);
 
     /// <summary>The actor list's rows picked for the bulk clone and delete, pruned every tick. Framework thread only.</summary>
     public ActorPicks Picks { get; } = new();

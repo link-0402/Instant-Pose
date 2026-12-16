@@ -240,7 +240,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             var doomed = SceneLoadChoices.ReplaceList(session.Spawns.Views.Select(view =>
                     session.Tracker.Find(view.Actor.ObjectIndex) is { } actor && actor.Address == view.Actor.Address
                         ? session.ShownName(actor)
-                        : session.Names.Get(new ActorId(view.Actor.ObjectIndex, view.Actor.Address)) ?? view.Name),
+                        : session.Names.Get(new ActorId(view.Actor.ObjectIndex, view.Actor.Address), session.HidePlayerNames) ?? view.Name),
                 session.Props.Views.Select(view => view.Label), session.Lights.Views.Select(view => view.Label), session.Cameras.Cameras);
             if (doomed.Count == 0)
                 Ui.Hint("Nothing to delete: no spawned actors, props, lights or cameras.");
@@ -321,6 +321,8 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         foreach (var (actor, check) in choices.Checks)
         {
             var mcdf = actor.Links!.Mcdf!;
+            // A GPose Together member's name (G4a) shown as "Actor N" while Hide player names is on.
+            var label = SceneLoads.Label(actor, open.Scene.Actors.ToList().IndexOf(actor) + 1, session.HidePlayerNames);
             // The value kept short, so the buttons beside it stay in view; the whole reason in the tooltip.
             var (colour, value, tooltip) = check.Status switch
             {
@@ -331,13 +333,13 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
                 SceneMcdfStatus.WrongSize => (palette.Warning, $"{mcdf.Name}, wrong size", $"{check.Problem}."),
                 _ => (palette.Warning, $"{mcdf.Name}, missing", $"{check.Problem}."),
             };
-            Ui.StatusDot(actor.Name, colour, value, tooltip);
+            Ui.StatusDot(label, colour, value, tooltip);
             var id = actor.Id;
             if (check.Status is SceneMcdfStatus.Missing or SceneMcdfStatus.WrongSize)
             {
                 ImGui.SameLine();
                 if (ImGui.Button($"Choose…##scene-mcdf-pick-{id}"))
-                    dialogs.OpenFileDialog($"Choose the MCDF file for {actor.Name} ({mcdf.Name})", McdfFilter, (ok, paths) =>
+                    dialogs.OpenFileDialog($"Choose the MCDF file for {label} ({mcdf.Name})", McdfFilter, (ok, paths) =>
                     {
                         if (!ok || paths.Count == 0)
                             return;

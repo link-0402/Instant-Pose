@@ -178,6 +178,14 @@ internal static class SceneTreeScenarios
             "delete: with its children, only what stays (your GPose character) is shown again; what is deleted isn't touched first");
         Assertions.Check(hiddenAll.Delete(f4, true).Problem == SceneTree.NoFolder && hiddenAll.Delete(Guid.NewGuid(), false).Problem == SceneTree.NoFolder,
             "delete: a folder that isn't there is refused");
+        // Two (in G) stands in for a GPose Together member: kept as your character is.
+        var (together, f5, _, _) = Holding();
+        together.SetHidden(f5, true);
+        bool StandIn(SceneItem item) => item == Two;
+        Assertions.Check(together.Deletes(f5, StandIn) == 2 && together.Deletes(f5) == 3, "delete: the count leaves out a GPose Together stand-in");
+        var withStandIn = together.Delete(f5, true, StandIn);
+        Assertions.Check(Same(withStandIn.Delete, One, Three) && Same(withStandIn.Show, You, Two) && together.FolderOf(Two) == null,
+            "delete: with its children, a GPose Together stand-in isn't deleted: it goes to the top level and is shown again, as your character is");
         foreach (var item in new[] { You, One, Sword, Key, Fill, Close, Default })
             Assertions.Check(item.Deletable == (item != You && item != Default), $"delete: {item.Kind} {item.Id} is {(item.Deletable ? "" : "not ")}Instant Pose's to delete");
         Assertions.Check(!Close.Hideable && !Default.Hideable && You.Hideable && Sword.Hideable && Key.Hideable && One.Hideable,

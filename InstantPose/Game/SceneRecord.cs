@@ -19,10 +19,12 @@ internal sealed record SceneLinks(PartnerLink? Collection, PartnerLink? Design, 
 /// One actor of a scene: your GPose character (<paramref name="You"/>, object 201) or one of Instant Pose's spawns. Its id (folders and camera
 /// orbits name it), its saved name (<see cref="SceneNames"/>), its grounded spot and yaw and its model transform in the scene's frame, its pose
 /// (the bones alone: the model transform is <paramref name="Model"/>), its look as a <c>.chara</c> whose nickname is the saved name, whether it is
-/// hidden, for a spawn only its plugin links, and its face expression weights (P9.8b; null for all 0, as older files read).
+/// hidden, for a spawn only its plugin links, its face expression weights (P9.8b; null for all 0, as older files read), and whether its name
+/// is a player character's (<paramref name="Player"/>: a GPose Together member's, G4a), which a load's lists hide while Hide player names is on.
+/// Written only when set, so older files read as not.
 /// </summary>
 internal sealed record SceneActor(Guid Id, bool You, string Name, Vector3 Spot, float Yaw, ModelPose? Model, PoseFile? Pose, CharaFile? Look, bool Hidden = false,
-    SceneLinks? Links = null, ExpressionWeights? Expressions = null);
+    SceneLinks? Links = null, ExpressionWeights? Expressions = null, bool Player = false);
 
 internal sealed record ScenePropEntry(Guid Id, PropRecord Prop);
 
@@ -397,7 +399,7 @@ internal static class SceneRecords
     private static JsonObject WriteActor(SceneActor actor)
     {
         var name = actor.Name.Trim();
-        return new JsonObject
+        var node = new JsonObject
         {
             ["Id"] = Id(actor.Id),
             ["You"] = actor.You,
@@ -418,6 +420,10 @@ internal static class SceneRecords
             ["Look"] = actor.Look is { } look ? JsonNode.Parse(CharaFiles.Write(SceneNames.Look(look, name))) : null,
             ["Expressions"] = WriteExpressions(actor.Expressions),
         };
+        // Only when set: an older reader never meets it on an ordinary actor.
+        if (actor.Player)
+            node["Player"] = true;
+        return node;
     }
 
     /// <summary>
@@ -655,8 +661,15 @@ internal static class SceneRecords
             JsonObject node => ExpressionsOf(node),
             _ => throw new InvalidDataException("Expressions isn't an object or null"),
         };
+        // Older files have no Player: their names are no player's.
+        var player = item["Player"] switch
+        {
+            null => false,
+            JsonValue value when value.TryGetValue<bool>(out var set) => set,
+            _ => throw new InvalidDataException("Player isn't true, false or null"),
+        };
         var actor = new SceneActor(id, CameraRecords.Required(item, "You").GetValue<bool>(), name, CameraRecords.Vector3Of(item, "Spot"), CameraRecords.Number(item, "Yaw"), model,
-            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), links, expressions);
+            pose, look, CameraRecords.Required(item, "Hidden").GetValue<bool>(), links, expressions, player);
         if (ActorProblem(actor) is { } problem)
             throw new InvalidDataException(problem);
         if (companion != null)

@@ -132,7 +132,7 @@ internal sealed unsafe class TargetNameHook : IDisposable
         var character = tracker.Validate(actor);
         if (character == null)
             return null;
-        return TargetNames.Text(names.Get(new ActorId(actor.ObjectIndex, actor.Address)), hidePlayerNames(),
+        return TargetNames.Text(names.Get(new ActorId(actor.ObjectIndex, actor.Address), hidePlayerNames()), hidePlayerNames(),
             character->GameObject.ObjectKind == ObjectKind.Pc, actor.ObjectIndex);
     }
 

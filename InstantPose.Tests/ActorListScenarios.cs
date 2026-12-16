@@ -60,6 +60,23 @@ internal static class ActorListScenarios
         Assertions.Check(names.Get(Spawn) == null && names.Get(Player) == "Me", "names: the tracker dropping an actor clears its name only");
         names.Clear();
         Assertions.Check(names.Count == 0, "names: GPose's end clears them all");
+
+        // A scene load's GPose Together member's name (G4a): a player character's, hidden while Hide player names is on.
+        Assertions.Check(names.Set(Spawn, "Bea Rivers", player: true) && names.Player(Spawn) && names.Get(Spawn) == "Bea Rivers" &&
+                         names.Get(Spawn, hidePlayers: false) == "Bea Rivers" && names.Get(Spawn, hidePlayers: true) == "Actor 2",
+            "names: a player character's name is kept, but given as Actor N while Hide player names is on");
+        Assertions.Check(ShownNames.Of(names.Get(Spawn, true), "Pose One", true, false, Spawn.ObjectIndex) == "Actor 2" &&
+                         ShownNames.Of(names.Get(Spawn, false), "Pose One", false, false, Spawn.ObjectIndex) == "Bea Rivers" &&
+                         TargetNames.Text(names.Get(Spawn, true), true, false, Spawn.ObjectIndex) == "Actor 2" &&
+                         SceneNames.ForIndex(names.Get(Spawn, true), "Pose One", Spawn.ObjectIndex) == "Actor 2",
+            "names: the lists, the target window and a .chara nickname show it as Actor N while hidden, a spawn though it is (no player to the game)");
+        names.Set(Player, "Me");
+        Assertions.Check(!names.Player(Player) && names.Get(Player, true) == "Me" && !names.Player(Spawn with { Address = 0x9990 }) &&
+                         names.Get(Spawn with { Address = 0x9990 }, true) == null,
+            "names: a rename of the user's own is no player's: shown whatever the setting; another actor at the index isn't the player-named one");
+        var before = names.Version;
+        Assertions.Check(names.Set(Spawn, "Bea Rivers") && !names.Player(Spawn) && names.Get(Spawn, true) == "Bea Rivers" && names.Version > before,
+            "names: the user renaming it to the same text makes it their own name, shown again");
     }
 
     static void NamesIndexReused()
@@ -316,6 +333,19 @@ internal static class ActorListScenarios
         Assertions.Check(ActorRules.Dimmed(false, false) && ActorRules.Dimmed(false, null) && !ActorRules.Dimmed(false, true),
             "rules: an actor the game isn't drawing (flag off, or no draw object) is greyed, a drawn one isn't");
         Assertions.Check(!ActorRules.Dimmed(true, false) && !ActorRules.Dimmed(true, null), "rules: an actor the user hid isn't greyed, the eye shows it");
+        Assertions.Check(ActorRules.Kind(202, true, 201, standIn: true) == ActorKind.Together && ActorRules.Kind(204, false, 201, standIn: true) == ActorKind.Together &&
+                         ActorRules.Kind(202, true, 201, standIn: false) == ActorKind.Ours,
+            "rules: a GPose Together stand-in is its own kind, our clone or the member's GPose copy alike");
+        Assertions.Check(ActorRules.Refusal(ActorKind.Together, ActorAction.Delete) == ActorRules.StandInDelete &&
+                         ActorRules.Refusal(ActorKind.Together, ActorAction.Rename) == ActorRules.StandInRename,
+            "rules: a stand-in is neither deleted (it would be made again) nor renamed (named after its member)");
+        Assertions.Check(new[] { ActorAction.Pick, ActorAction.Hide, ActorAction.MoveToYou, ActorAction.MoveToCamera, ActorAction.Clone }
+                             .All(action => ActorRules.Refusal(ActorKind.Together, action) == null),
+            "rules: a stand-in can still be picked, hidden here (the eye), moved and cloned");
+        Assertions.Check(ActorRules.Label(ActorKind.Together) == "Together" && ActorRules.StandInTip("Bea Rivers") == "Stands in for Bea Rivers (GPose Together).",
+            "rules: a stand-in is marked Together, its tooltip naming the member");
+        Assertions.Check(ShownNames.Game("Bea Rivers", true, true, 204) == "Actor 4" && ShownNames.Game("Bea Rivers", false, true, 204) == "Bea Rivers",
+            "rules: a stand-in's member name is hidden as any player's is, by its GPose index, and shown as it is with the setting off");
     }
 
     static void CameraHeight()

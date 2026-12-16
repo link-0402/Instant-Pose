@@ -299,6 +299,12 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
 
     public bool Owns(int objectIndex) => Find(objectIndex) != null;
 
+    /// <summary>
+    /// Our spawn at the index as an identity, compared by reference: the same object from its spawn to its delete, another for a new spawn in
+    /// the same slot at the same address (GPose Together's stand-ins key their clones on it). Null when none of ours is there.
+    /// </summary>
+    public object? Instance(int objectIndex) => Find(objectIndex);
+
     // Linked at the spawn, whether linked now or not: unlinked, its look still shows the player's until a redraw.
     public bool FollowsSource(int objectIndex) => Find(objectIndex)?.ParentBefore != null;
 

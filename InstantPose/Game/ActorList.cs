@@ -13,6 +13,12 @@ internal enum ActorKind
 
     /// <summary>Any other tracked actor: Brio's, Ktisis's, the game's GPose copies.</summary>
     NotOurs,
+
+    /// <summary>
+    /// A GPose Together stand-in (<c>StandIns.MemberOf</c>): our clone of a member's character, their GPose copy the game made, or an actor
+    /// mapped to them by hand. Listed under the member's name; never deleted nor renamed here.
+    /// </summary>
+    Together,
 }
 
 /// <summary>What the actor list does to one row.</summary>
@@ -27,16 +33,27 @@ internal enum ActorAction
     Delete,
 }
 
-/// <summary>Which row actions an actor allows: only our spawns are deleted, and the player's copy isn't moved to itself. No game access.</summary>
+/// <summary>
+/// Which row actions an actor allows: only our spawns are deleted, the player's copy isn't moved to itself, and a GPose Together stand-in is
+/// neither deleted nor renamed. No game access.
+/// </summary>
 internal static class ActorRules
 {
-    /// <summary>The kind of the actor at <paramref name="objectIndex"/>; <paramref name="yourCopy"/> is your copy's index (<see cref="YourCopy.Index"/>).</summary>
-    public static ActorKind Kind(int objectIndex, bool ours, int yourCopy) =>
-        ours ? ActorKind.Ours : objectIndex == yourCopy ? ActorKind.Yours : ActorKind.NotOurs;
+    public const string StandInDelete = "It stands in for a GPose Together member, so it can't be deleted while it does.";
+    public const string StandInRename = "It stands in for a GPose Together member and is named after them.";
+
+    /// <summary>
+    /// The kind of the actor at <paramref name="objectIndex"/>; <paramref name="yourCopy"/> is your copy's index (<see cref="YourCopy.Index"/>),
+    /// <paramref name="standIn"/> whether it stands in for a GPose Together member (a spawn of ours or not).
+    /// </summary>
+    public static ActorKind Kind(int objectIndex, bool ours, int yourCopy, bool standIn = false) =>
+        standIn ? ActorKind.Together : ours ? ActorKind.Ours : objectIndex == yourCopy ? ActorKind.Yours : ActorKind.NotOurs;
 
     /// <summary>Why the action isn't offered on an actor of this kind, or null when it is.</summary>
     public static string? Refusal(ActorKind kind, ActorAction action) => (kind, action) switch
     {
+        (ActorKind.Together, ActorAction.Delete) => StandInDelete,
+        (ActorKind.Together, ActorAction.Rename) => StandInRename,
         (not ActorKind.Ours, ActorAction.Delete) => "Only spawned actors can be deleted.",
         (ActorKind.Yours, ActorAction.MoveToYou) => "This is your own character.",
         _ => null,
@@ -88,8 +105,12 @@ internal static class ActorRules
     {
         ActorKind.Yours => "You",
         ActorKind.Ours => "Spawned",
+        ActorKind.Together => "Together",
         _ => "Other",
     };
+
+    /// <summary>A stand-in's tooltip line, <paramref name="member"/> the member's name as the lists show it (<see cref="ShownNames.Game"/>).</summary>
+    public static string StandInTip(string member) => $"Stands in for {member} (GPose Together).";
 }
 
 /// <summary>A tracked actor as an identity: its object index and address. The address is a key only, never followed.</summary>
@@ -99,13 +120,15 @@ internal readonly record struct ActorId(int ObjectIndex, nint Address);
 /// The names the actor list shows in place of the game's, per GPose session, as Brio's rename does (<c>Entities/Actor/ActorEntity.cs</c>,
 /// <c>FriendlyName</c>, GPL-3.0): the game object's name never changes.
 /// Kept with the actor's address too, and forgotten when the tracker drops the actor (<see cref="Forget"/>): the game hands the same slot
-/// out again at the same address, so only the forget stops the next actor at the index from inheriting it. No game access.
+/// out again at the same address, so only the forget stops the next actor at the index from inheriting it. A name a scene load gave as a
+/// player character's (a GPose Together member's, <see cref="SceneActor.Player"/>) is kept marked so: the lists hide it as a player's name while
+/// Hide player names is on (<see cref="Get(ActorId, bool)"/>). No game access.
 /// </summary>
 internal sealed class ActorNames
 {
     public const int MaxLength = 64;
 
-    private readonly Dictionary<int, (nint Address, string Name)> names = [];
+    private readonly Dictionary<int, (nint Address, string Name, bool Player)> names = [];
 
     /// <summary>Goes up on every change, for lists that cache their labels.</summary>
     public int Version { get; private set; }
@@ -115,11 +138,25 @@ internal sealed class ActorNames
     /// <summary>The actor's name in the list, or null for the game's.</summary>
     public string? Get(ActorId actor) => names.TryGetValue(actor.ObjectIndex, out var named) && named.Address == actor.Address ? named.Name : null;
 
+    /// <summary>
+    /// The actor's name as the lists, the target window and the files they write may show it: <see cref="Get(ActorId)"/>, but a player
+    /// character's hidden as "Actor N" (<see cref="ShownNames.Hidden"/>) while <paramref name="hidePlayers"/> (the Hide player names setting) is
+    /// on, whatever the game takes the actor for.
+    /// </summary>
+    public string? Get(ActorId actor, bool hidePlayers) =>
+        hidePlayers && Player(actor) ? ShownNames.Hidden(true, true, actor.ObjectIndex) : Get(actor);
+
+    /// <summary>Whether the actor's name is a player character's (<see cref="Set"/>'s <c>player</c>).</summary>
+    public bool Player(ActorId actor) => names.TryGetValue(actor.ObjectIndex, out var named) && named.Address == actor.Address && named.Player;
+
     /// <summary>The name the list shows: the given one, else the game's.</summary>
     public string Shown(ActorId actor, string gameName) => Get(actor) ?? gameName;
 
-    /// <summary>Names the actor (trimmed, at most <see cref="MaxLength"/> characters); an empty or null name goes back to the game's. Whether it changed.</summary>
-    public bool Set(ActorId actor, string? name)
+    /// <summary>
+    /// Names the actor (trimmed, at most <see cref="MaxLength"/> characters); an empty or null name goes back to the game's. With
+    /// <paramref name="player"/> the name is a player character's (a scene load's for a GPose Together member). Whether it changed.
+    /// </summary>
+    public bool Set(ActorId actor, string? name, bool player = false)
     {
         name = name?.Trim() ?? string.Empty;
         if (name.Length > MaxLength)
@@ -133,9 +170,9 @@ internal sealed class ActorNames
         }
         else
         {
-            if (before == name)
+            if (before == name && Player(actor) == player)
                 return false;
-            names[actor.ObjectIndex] = (actor.Address, name);
+            names[actor.ObjectIndex] = (actor.Address, name, player);
         }
         Version++;
         return true;

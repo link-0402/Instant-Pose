@@ -106,12 +106,13 @@ internal sealed class CharaFileActions(PoseSession session, ActorRoster roster, 
 
     /// <summary>
     /// The file an export of the actor writes: its drawn look, and every shader colour as read now when one is held on it (Brio writes them
-    /// whenever its own are set); the nickname the actor's rename, else "Actor N", never its game name. Null with why.
+    /// whenever its own are set); the nickname the actor's rename, else "Actor N", never its game name. With <paramref name="standIns"/> (a
+    /// scene capture's read) a GPose Together stand-in following its source is read too (<see cref="ActorAppearances.ResolveRead"/>). Null with why.
     /// </summary>
-    public CharaFile? Build(int objectIndex, out string? problem)
+    public CharaFile? Build(int objectIndex, out string? problem, bool standIns = false)
     {
         var appearances = session.Appearances;
-        var (resolved, refused) = appearances.Resolve(objectIndex);
+        var (resolved, refused) = standIns ? appearances.ResolveRead(objectIndex) : appearances.Resolve(objectIndex);
         if (resolved is not { } actor)
         {
             problem = refused ?? "The actor is gone.";

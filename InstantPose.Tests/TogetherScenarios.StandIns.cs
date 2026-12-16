@@ -23,6 +23,7 @@ internal static partial class TogetherScenarios
     static void RunStandIns()
     {
         Scenarios.Run(StandInWaitsForGPose);
+        Scenarios.Run(StandInSlotReused);
         Scenarios.Run(StandInSourceRetry);
         Scenarios.Run(StandInReadyAndFrozen);
         Scenarios.Run(StandInWaitsForFreeze);
@@ -174,7 +175,8 @@ internal static partial class TogetherScenarios
             if (CloneProblem != null)
                 return (null, CloneProblem);
             Clones++;
-            var spawn = new StandInActor(NextIndex, nextAddress += 0x100);
+            // Its own record, as ActorSpawns.Instance gives the game side's: a new spawn in the slot is another.
+            var spawn = new StandInActor(NextIndex, nextAddress += 0x100, new object());
             Live.Add(spawn);
             Parents[spawn.ObjectIndex] = source.ObjectIndex;
             return (spawn, null);
@@ -326,6 +328,35 @@ internal static partial class TogetherScenarios
         standIns.Reconcile(members);
         Assertions.Check(world.Clones == 1 && world.Hidden.SetEquals([BeaSource]) && standIns.IsStandIn(Other) && standIns.StatusOf(2) is { State: StandInState.Cloning, ObjectIndex: Other },
             "GPose entered: the source is cloned at once, hidden, and the clone counts as a stand-in from then on");
+        Assertions.Check(standIns.MemberOf(Other) == ("Bea", 40u) && standIns.MemberOf(201) == null && standIns.MemberOf(BeaSource.ObjectIndex) == null,
+            "the clone stands in for Bea of world 40 from then on (the actor list's name for it); your copy and the hidden source for no one");
+        standIns.Clear();
+        Assertions.Check(standIns.MemberOf(Other) == null, "Together stops: the clone stands in for no one");
+    }
+
+    /// <summary>
+    /// The clone goes by itself and a new spawn of ours takes its slot at the same address before the next tick: that spawn stands in for no one
+    /// (the list never shows it as the member's), and the tick that finds the clone gone leaves it alone.
+    /// </summary>
+    static void StandInSlotReused()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        var standIns = new StandIns(world, () => 0);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        var clone = world.Live.Single();
+        Assertions.Check(standIns.MemberOf(Other) == ("Bea", 40u), "the clone stands in for Bea");
+        world.Live.Remove(clone);
+        world.Parents.Remove(Other);
+        var fresh = clone with { Instance = new object() };
+        world.Live.Add(fresh);
+        Assertions.Check(fresh.ObjectIndex == clone.ObjectIndex && fresh.Address == clone.Address && standIns.MemberOf(Other) == null && !standIns.IsStandIn(Other),
+            "a new spawn in the gone clone's slot, same index and address, before the next tick: it stands in for no one");
+        var deletes = world.DeleteCalls;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.DeleteCalls == deletes && world.Live.Contains(fresh) && world.Released.Contains(clone) && standIns.MemberOf(Other) == null,
+            "the tick finds the clone gone: the new spawn is left alone, never deleted nor taken as the stand-in");
     }
 
     static void StandInSourceRetry()
@@ -608,12 +639,15 @@ internal static partial class TogetherScenarios
         Assertions.Check(world.Deleted.SequenceEqual([clone]) && !world.Hidden.Contains(BeaSource) && standIns.Resolve("Bea", 40) == 230 &&
                          standIns.IsStandIn(230) && !standIns.IsStandIn(Other) && world.Frozen.Contains(mine) && standIns.StatusOf(2) is { State: StandInState.Mapped, Text: "mapped (230)" },
             "the clone goes and its source shows; the character resolves to the mapped actor, which counts as a stand-in (never sent as yours) and is frozen");
+        Assertions.Check(standIns.MemberOf(230) == ("Bea", 40u) && standIns.MemberOf(203) == ("Cid", 40u) && standIns.MemberOf(Other) == null,
+            "the actor mapped by hand stands in for Bea, Cid's clone for Cid; Bea's deleted clone for no one");
         world.NextIndex = 204;
         Assertions.Check(standIns.Auto(2) == null, "back to auto");
         standIns.Reconcile(members);
         standIns.Reconcile(members);
         Assertions.Check(!world.Deleted.Contains(mine) && !standIns.IsStandIn(230) && world.Clones == 3 && standIns.Resolve("Bea", 40) is { } back && back != 230,
             "the mapped actor stays (yours) and is no stand-in any more; a new clone stands in");
+        Assertions.Check(standIns.MemberOf(230) == null && standIns.MemberOf(204) == ("Bea", 40u), "back to auto: the actor mapped by hand stands in for no one, the new clone for Bea");
         standIns.Map(2, 231);
         standIns.Reconcile(members);
         world.TrackedActors.Remove(231);
@@ -1018,6 +1052,10 @@ internal static partial class TogetherScenarios
         Assertions.Check(standIns.Resolve("Bea", 40) == 204 && world.Frozen.SequenceEqual([BeaCopy]) && world.Clones == 0 && world.Adopted.Count == 1 &&
                          standIns.StatusOf(2) is { State: StandInState.Adopted, Text: "copy (204)" }, "the next tick: frozen and settled, it resolves; no clone, adopted once");
         Assertions.Check(StandIns.FreezeAllToggles([(201, false), (204, true)], standIns.IsStandIn).SequenceEqual([201]), "freeze-all leaves the adopted copy alone");
+        Assertions.Check(standIns.MemberOf(BeaCopy.ObjectIndex) == ("Bea", 40u), "the adopted copy stands in for Bea of world 40");
+        world.TrackedActors.Remove(BeaCopy.ObjectIndex);
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.MemberOf(BeaCopy.ObjectIndex) == null, "the copy gone: it stands in for no one");
     }
 
     static void StandInCopyReplacesClone()
