@@ -1102,9 +1102,18 @@ internal static class SceneLoadScenarios
 
         public bool Available { get; set; } = true;
 
-        public int ParentOf(int objectIndex) => objectIndex == 201 ? 0 : objectIndex;
+        private readonly Dictionary<int, int> parents = [];
+
+        public int ParentOf(int objectIndex) => objectIndex == 201 ? 0 : parents.GetValueOrDefault(objectIndex, objectIndex);
 
         public CollectionInfo? Current(int objectIndex) => assigned.TryGetValue(objectIndex, out var own) ? own : new CollectionInfo(false, DefaultId, "Default");
+
+        public AssignOutcome SetParent(int objectIndex, int parentIndex)
+        {
+            calls.Add($"parent {objectIndex} {parentIndex}");
+            parents[objectIndex] = parentIndex;
+            return new AssignOutcome(AssignStatus.Applied);
+        }
 
         public AssignOutcome Assign(int objectIndex, Guid? collection, bool allowCreate, bool allowDelete)
         {

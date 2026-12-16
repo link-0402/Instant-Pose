@@ -72,6 +72,13 @@ internal interface ISpawnLinks
 {
     bool Owns(int objectIndex);
 
+    /// <summary>
+    /// Whether our spawn at the index is a GPose Together stand-in that follows its source (<see cref="ActorSpawns.Follow"/>): Penumbra ties it
+    /// to the real player, whom Glamourer and Customize+ follow too, so a call by its index lands on that player. Another spawn Penumbra ties
+    /// elsewhere (you, say) keeps the route, its changes recorded and put back under that identity.
+    /// </summary>
+    bool FollowsSource(int objectIndex);
+
     /// <summary>The spawn's collection (null: back to the name's own); whether the assignment changed, so the spawn wants a redraw, and why not.</summary>
     (bool Changed, string? Problem) SetCollection(int objectIndex, PartnerLink? collection);
 
@@ -130,10 +137,11 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 /// id. Penumbra is refused there: its only way to put another collection on that actor is a saved individual assignment on your name, whose
 /// put back needs an index Instant Pose never writes (below 200 once GPose is gone). The route sends the hat, visor, weapon and Viera ear
 /// toggles of an actor switched to plugins through Glamourer's meta states, recorded the same way; every other edit stays on memory
-/// (<see cref="Capabilities"/>). The put backs run newest first, each once (dropped before its calls), on GPose's end, an unload, a zone
-/// change and logout, and when the last actor of a record goes; a plugin gone or changed is a warning, its record dropped. A plugin switched
-/// off in Settings (<see cref="PluginSwitches"/>, P8.7a) takes no new change (a design, a profile, toggles, the route to plugins), refused with
-/// why; every put back still runs. No game access: the offline tests compile this file. Framework thread only.
+/// (<see cref="Capabilities"/>); never on a GPose Together stand-in that follows its source (<see cref="ISpawnLinks.FollowsSource"/>),
+/// whose calls would land on the real player, so its toggles stay on memory. The put backs run newest first, each once (dropped before
+/// its calls), on GPose's end, an unload, a zone change and logout, and when the last actor of a record goes; a plugin gone or changed is a
+/// warning, its record dropped. A plugin switched off in Settings (<see cref="PluginSwitches"/>, P8.7a) takes no new change (a design, a
+/// profile, toggles, the route to plugins), refused with why; every put back still runs. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles profiles, ISpawnLinks spawns, Action<string>? warn = null,
     Func<int, bool>? memoryChanged = null, Func<int, bool>? redrawing = null, PluginSwitches? switches = null)
@@ -145,6 +153,9 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
     public const string PenumbraRefused =
         "Collections can only be changed on spawned actors. On other actors Penumbra would save the change to the player's name, " +
         "and it might not be restored after GPose.";
+
+    public const string LinkedSpawn =
+        "Penumbra links this spawn to another player (a stand-in to the player it stands in for), so plugin changes would land on that player.";
 
     public const string YouWarning =
         "This changes your real Glamourer and Customize+ state until GPose ends. Penumbra isn't changed on this actor.";
@@ -240,6 +251,8 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
                 return NoGlamourer;
             if (switches?.Refused(LinkPlugin.Glamourer, "the toggles stay on memory.") is { } off)
                 return off;
+            if (spawns.FollowsSource(objectIndex))
+                return LinkedSpawn;
             if (game.Identity(actor) == null)
                 return "Glamourer can't link this actor to a player, so its toggles stay on memory.";
             if (memoryChanged?.Invoke(objectIndex) == true)
@@ -477,6 +490,9 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             return (null, false, plugin == LinkPlugin.Glamourer ? NoGlamourer : NoCustomizePlus);
         if (switches?.Refused(plugin) is { } off)
             return (null, false, off);
+        // Our stand-in following its source (the toggles reach here for any actor): a call by its index would change the real player's state.
+        if (spawns.FollowsSource(actor.ObjectIndex))
+            return (null, false, LinkedSpawn);
         if (game.Identity(actor) is not { } identity)
             return (null, false, $"{Name(plugin)} can't link this actor to a player, so the change couldn't be undone later. Nothing was changed.");
         if (records.FirstOrDefault(record => record.Plugin == plugin && record.Identity.Name == identity.Name) is { } held)

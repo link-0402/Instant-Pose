@@ -8,8 +8,8 @@ namespace InstantPose.Together;
 /// <summary>
 /// The game side of GPose Together's stand-ins (<see cref="IStandInGame"/>, gpose-together-map section 3.11). The source is found among the
 /// spawner's actors from the world (<see cref="ActorSpawner.WorldActors"/>: drawn and copyable) at indices 1 to 199, a player character whose
-/// name and home world (Dalamud's <see cref="IPlayerCharacter.HomeWorld"/>) match; the clone is <see cref="ActorSpawns.AddWorld"/>'s, known by
-/// its spawn's index and address. The freeze is GPose's own, toggled only while <see cref="GPoseService.MotionFrozen"/> reads it off. A source
+/// name and home world (Dalamud's <see cref="IPlayerCharacter.HomeWorld"/>) match; the clone is <see cref="ActorSpawns.AddWorld"/>'s, following
+/// its source through Penumbra's parent link (<see cref="ActorSpawns.Follow"/>), known by its spawn's index and address. The freeze is GPose's own, toggled only while <see cref="GPoseService.MotionFrozen"/> reads it off. A source
 /// is hidden through the object table, since the tracker never sees an overworld index: its body by its draw object's visible flag, its weapons
 /// by each weapon slot's hide bit (<see cref="ActorActions.HideWeaponSlots"/>; never <c>HideWeapons</c>, which Glamourer hooks and may veto
 /// on a character with its state, a synced player; the weapon-hidden flag stays the character's own), set again every tick (a redraw under
@@ -53,7 +53,8 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
 
     public (StandInActor? Spawned, string? Problem) Clone(StandInActor source)
     {
-        var (view, problem) = session.Spawns.AddWorld(source.ObjectIndex, source.Address);
+        // Following its source, the clone takes its mods and Glamourer look through Penumbra, as a synced player's can't be copied.
+        var (view, problem) = session.Spawns.AddWorld(source.ObjectIndex, source.Address, follow: true);
         if (view == null)
             return (null, problem);
         // A source still hidden here has its weapon slots hidden by us: the clone gets the character's own slots, whatever the copy took.
@@ -71,6 +72,10 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         }
         return (new StandInActor(view.Actor.ObjectIndex, view.Actor.Address), null);
     }
+
+    public bool Follow(StandInActor spawn, StandInActor source) => session.Spawns.Follow(spawn.ObjectIndex, spawn.Address, source.ObjectIndex);
+
+    public void Unfollow(StandInActor spawn) => session.Spawns.Unfollow(spawn.ObjectIndex, spawn.Address);
 
     public bool Alive(StandInActor spawn) => View(spawn) != null;
 

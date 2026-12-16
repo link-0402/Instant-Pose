@@ -126,8 +126,12 @@ internal sealed record LookRestore(LookActor Actor, string Path, LookFields Draw
 /// <param name="overridesChanged">Hands the hooks each new snapshot of the override table (on while it holds an entry).</param>
 /// <param name="dropLook">Drops the Glamourer state Instant Pose put on the actor when it is our spawn; why it couldn't, or null.</param>
 /// <param name="looked">Whether the actor is our spawn still carrying that state (what <paramref name="dropLook"/> would drop).</param>
+/// <param name="standIn">
+/// Whether the object at the index is a GPose Together stand-in following its source (<see cref="ActorSpawns.FollowsSource"/>): Glamourer
+/// takes it for the real player, so its hooks veto a game call on it or write the change into that player's state. The guard refuses it.
+/// </param>
 internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? warn = null, Action<LookOverride[]>? overridesChanged = null,
-    Func<LookActor, string?>? dropLook = null, Func<LookActor, bool>? looked = null)
+    Func<LookActor, string?>? dropLook = null, Func<LookActor, bool>? looked = null, Func<int, bool>? standIn = null)
 {
     /// <summary>Frames a disabled actor waits before <c>IsReadyToDraw</c> is asked (Brio's <c>dontStartFor: 2</c>).</summary>
     public const int MinDisabledFrames = 2;
@@ -136,6 +140,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
     public const int MaxWaitFrames = 100;
 
     public const string NotGPosing = "Look changes only work in GPose.";
+
+    public const string StandInLook =
+        "Penumbra links this stand-in to the player it stands in for, so look changes would land on that player.";
 
     // The parts set by their own game call, in place, by a set or a put back.
     private const LookFields Direct = LookFields.Weapons | LookFields.Glasses | LookFields.Toggles | LookFields.Alpha;
@@ -167,7 +174,10 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         ? null
         : "Only GPose actors' looks can be changed, never your real character or others in the world.";
 
-    /// <summary>The guard for a set: the tracked GPose actor at the index, in GPose; or why not.</summary>
+    /// <summary>
+    /// The guard for a set, a revert and a <c>.chara</c> apply, and the Appearance tabs' refusal: the tracked GPose actor at the index, in GPose,
+    /// not a stand-in following its source; or why not.
+    /// </summary>
     public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
     {
         if (OutOfRange(objectIndex) is { } outside)
@@ -176,6 +186,8 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
             return (null, NotGPosing);
         if (game.Tracked(objectIndex) is not { } actor || !game.Exists(actor))
             return (null, "The actor is gone.");
+        if (standIn?.Invoke(objectIndex) == true)
+            return (null, StandInLook);
         return (actor, null);
     }
 

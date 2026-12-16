@@ -7,7 +7,8 @@ using Penumbra.Api.IpcSubscribers;
 namespace InstantPose.Game;
 
 /// <summary>
-/// The Penumbra calls a spawn makes (API 5: <c>GetCollectionForObject</c>, <c>SetCollectionForObject</c>, <c>GetCutsceneParentIndex</c>),
+/// The Penumbra calls a spawn makes (API 5: <c>GetCollectionForObject</c>, <c>SetCollectionForObject</c>, <c>GetCutsceneParentIndex</c>,
+/// <c>SetCutsceneParentIndex</c> for a GPose Together stand-in),
 /// and the collections a preset can pick (<c>GetCollections</c>), after Instant Edit's <c>Services/Actors/PartnerCollections.cs</c>. Nothing throws: without Penumbra each call answers as if nothing is
 /// there (NotLoaded for <see cref="Assign"/>, an unknown parent, no collection), and any other error is logged and reported as a failure.
 /// An assignment is saved by Penumbra, by the actor's name. An MCDF on our spawn (P7.9) uses Penumbra's temporary collections, which live only
@@ -26,6 +27,7 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     private readonly GetCollectionForObject getCollection = new(pi);
     private readonly SetCollectionForObject setCollection = new(pi);
     private readonly GetCutsceneParentIndex getParent = new(pi);
+    private readonly SetCutsceneParentIndex setParent = new(pi);
     private readonly GetCollections getCollections = new(pi);
     private readonly CreateTemporaryCollection createTemporary = new(pi);
     private readonly AddTemporaryMod addTemporaryMod = new(pi);
@@ -166,6 +168,23 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
         {
             log.Warning(e, $"Could not read Penumbra's parent of object {objectIndex}.");
             return int.MinValue;
+        }
+    }
+
+    public AssignOutcome SetParent(int objectIndex, int parentIndex)
+    {
+        try
+        {
+            var code = setParent.Invoke(objectIndex, parentIndex);
+            return code is PenumbraApiEc.Success or PenumbraApiEc.NothingChanged
+                ? new AssignOutcome(AssignStatus.Applied, (int)code)
+                : new AssignOutcome(AssignStatus.Failed, (int)code);
+        }
+        catch (IpcNotReadyError) { return new AssignOutcome(AssignStatus.NotLoaded); }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not set Penumbra's parent of object {objectIndex} to {parentIndex}.");
+            return new AssignOutcome(AssignStatus.Failed, -1);
         }
     }
 

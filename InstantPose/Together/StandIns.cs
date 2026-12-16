@@ -50,6 +50,18 @@ internal interface IStandInGame
     /// <summary>Shows the source again when it is still the character hidden and draws what was hidden; forgets it either way.</summary>
     void Show(StandInActor source);
 
+    /// <summary>
+    /// Keeps our spawn linked to its source there (<c>ActorSpawns.Follow</c>: Penumbra treats it as a GPose copy of the source), made again
+    /// when Penumbra lost it. False when Penumbra refused the link (or the spawn is gone): the caller tries again a second later.
+    /// </summary>
+    bool Follow(StandInActor spawn, StandInActor source);
+
+    /// <summary>
+    /// Cuts our spawn's link to its source (<c>ActorSpawns.Unfollow</c>), whose index may be handed to another player: the clone would take that
+    /// player's look at its next redraw.
+    /// </summary>
+    void Unfollow(StandInActor spawn);
+
     /// <summary>The tracked GPose actor at the index (200 to 439), but for your GPose copy, or null.</summary>
     StandInActor? Tracked(int objectIndex);
 }
@@ -92,7 +104,7 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// none gets an <c>AddWorld</c> clone of their overworld character (found by name and home world among indices 1 to 199, drawn), tried again a
 /// second after a try that found nothing, was refused or landed outside the tracked actors (deleted at once); one that goes by itself (GPose's
 /// end, a scene's Replace) is made again the same way; one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
-/// second once it unloaded, and hidden again when back) and shown again as soon as the clone goes, whatever made it go. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
+/// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
 /// applied before the freeze takes is dragged by the animation until the freeze locks it in; once resolved, a thaw (a status add) never un-resolves
 /// it. Its motion freeze is kept on every tick from Ready. A member mapped by hand
@@ -124,6 +136,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         public StandInActor? Mapped;
         // The clock's time from which the next try may come; why the last was refused, or whether it found no source.
         public long Due;
+        // The clock's time from which the clone's link to its source is checked again.
+        public long LinkDue;
         public string? Problem;
         public bool Missing;
         // What the last update threw, logged once, until one succeeds; the next try waits for Due.
@@ -229,17 +243,30 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             // Left by a delete that threw: tried again, its source not hidden behind it.
             if (Stray(entry, live))
                 return;
-            // The source unloaded or its index was taken: forgotten, and the character looked for again each second (back in view, it is hidden again).
+            // The source unloaded or its index was taken: forgotten, the clone's link to it cut, and the character looked for again each second
+            // (back in view, it is linked and hidden again).
             if (entry.Source is { } source && !game.Hide(source, entry.Name, entry.World))
+            {
                 entry.Source = null;
-            if (entry.Source == null && clock() is var at && at >= entry.Due)
+                game.Unfollow(live);
+            }
+            var at = clock();
+            if (entry.Source == null && at >= entry.Due)
             {
                 entry.Due = at + RetryMilliseconds;
-                if (game.FindSource(entry.Name, entry.World) is { } back)
+                // Taken back only once the clone follows it there: a link Penumbra refused leaves it shown, looked for again a second later.
+                if (game.FindSource(entry.Name, entry.World) is { } back && game.Follow(live, back))
                 {
                     entry.Source = back;
+                    entry.LinkDue = at + RetryMilliseconds;
                     game.Hide(back, entry.Name, entry.World);
                 }
+            }
+            else if (entry.Source is { } kept && at >= entry.LinkDue)
+            {
+                // Penumbra may drop the link by itself (a reload in GPose resets our spawns' parents): checked each second, made again with no redraw.
+                entry.LinkDue = at + RetryMilliseconds;
+                game.Follow(live, kept);
             }
             // Resolved once its freeze settles too (a clone made in GPose's first moments takes it a second later, measured): what lands before
             // rides the animation. Read after this tick's toggle, and kept for the clone, so a later thaw (a status add) never un-resolves it.
@@ -276,6 +303,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             return;
         entry.Problem = null;
         entry.Source = found;
+        entry.LinkDue = now + RetryMilliseconds;
         game.Hide(found, entry.Name, entry.World);
         log?.Invoke($"GPose Together: {entry.Name}'s stand-in made at {clone.ObjectIndex}, from {found.ObjectIndex}.");
     }

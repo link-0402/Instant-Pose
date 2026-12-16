@@ -95,6 +95,12 @@ internal interface ISpawnCollections
 
     /// <summary>Sets the object's individual collection, or removes it with a null <paramref name="collection"/>.</summary>
     AssignOutcome Assign(int objectIndex, Guid? collection, bool allowCreate, bool allowDelete);
+
+    /// <summary>
+    /// Sets the object Penumbra takes this one's identity from (<see cref="ParentOf"/>), as for GPose's own copies: Penumbra and Glamourer then
+    /// treat it as a copy of <paramref name="parentIndex"/>.
+    /// </summary>
+    AssignOutcome SetParent(int objectIndex, int parentIndex);
 }
 
 internal enum LinkStatus
@@ -186,7 +192,8 @@ internal sealed record SpawnView(SpawnedActor Actor, string Name, int SourceInde
 /// source's, through the same steps and the same undo; it is refused, and its actor deleted with no other call, when Penumbra would give it
 /// another object's identity. No spawn has a companion slot: a minion, mount or ornament spawns as its own actor from the NPC library
 /// (<c>CharaFileActions.SpawnNpc</c>). A spawn from the world (<see cref="AddWorld"/>) copies an actor outside the GPose range the same way; its
-/// source index is read only at the spawn (its collection, its look), never after. An MCDF file on a spawn (P7.9, <see cref="ApplyMcdf"/>)
+/// source index is read only at the spawn (its collection, its look), never after, but for a GPose Together stand-in that follows its source
+/// (<see cref="Follow"/>, <see cref="Unfollow"/>): Penumbra's parent link to it is cut and made again as the stand-ins find it. An MCDF file on a spawn (P7.9, <see cref="ApplyMcdf"/>)
 /// brings a temporary Penumbra collection and an extraction folder, removed by id and deleted first in every undo. A plugin switched off in
 /// Settings (<see cref="PluginSwitches"/>, P8.7a) gets no new call: no collection, copied look, design, profile or MCDF goes on a spawn, each
 /// left out with a note or refused with why; a "back to before" pick and every undo above still run. No game access: the offline tests
@@ -256,6 +263,12 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         public PartnerLink? Collection;
         // Penumbra ties the spawn to another object's identity (or couldn't say), which Glamourer and Customize+ follow too: no look call.
         public bool Parented;
+        // A stand-in that follows its source (FollowAtSpawn): the clone's own parent before the first link, put back at each unlink, and the
+        // index it follows now, null while unlinked. Both null for any other spawn. Parented stays set while unlinked too.
+        public int? ParentBefore;
+        public int? Followed;
+        // A link Penumbra refused was warned of; again only after one takes.
+        public bool LinkWarned;
         // The source's Glamourer state (a preset's design) and Customize+ profile (a preset's, read by its id), read at the spawn and
         // applied once it is drawn.
         public string? Look;
@@ -286,6 +299,9 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
 
     public bool Owns(int objectIndex) => Find(objectIndex) != null;
 
+    // Linked at the spawn, whether linked now or not: unlinked, its look still shows the player's until a redraw.
+    public bool FollowsSource(int objectIndex) => Find(objectIndex)?.ParentBefore != null;
+
     /// <summary>
     /// Clones the tracked actor at <paramref name="sourceIndex"/>, at its drawn spot with <paramref name="copyPosition"/>, and gives the clone
     /// the source's collection; the next frames draw it and, with <paramref name="copyLook"/>, give it the source's Glamourer state and
@@ -312,9 +328,10 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     /// native spawn as a clone: our free name, at its drawn spot, given its Penumbra collection. The object at the
     /// index is read again now and must still hold <paramref name="address"/> (0 takes whatever it holds now), and is read once more by the
     /// spawn itself. With <paramref name="copyLook"/> unset it takes the source's Glamourer state and Customize+ profile only from a player
-    /// (<see cref="WorldSources.CopiesLook"/>). The source is never changed. The spawn, or null with why not.
+    /// (<see cref="WorldSources.CopiesLook"/>). With <paramref name="follow"/> (GPose Together's stand-ins) Penumbra is told the copy is a GPose
+    /// copy of the source instead, and nothing is copied (<see cref="FollowAtSpawn"/>). The source is never changed. The spawn, or null with why not.
     /// </summary>
-    public (SpawnView? Spawned, string? Problem) AddWorld(int objectIndex, nint address = 0, bool? copyLook = null)
+    public (SpawnView? Spawned, string? Problem) AddWorld(int objectIndex, nint address = 0, bool? copyLook = null, bool follow = false)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
@@ -330,17 +347,28 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         var (made, problem) = game.Spawn(objectIndex, name, true, source.Address);
         if (made is not { } actor)
             return (null, problem ?? "Couldn't spawn the actor.");
-        return (Start(new Spawn(actor, name, objectIndex, steps) { World = source }, copyLook ?? WorldSources.CopiesLook(source.Kind)), null);
+        return (Start(new Spawn(actor, name, objectIndex, steps) { World = source }, copyLook ?? WorldSources.CopiesLook(source.Kind), follow), null);
     }
 
     /// <summary>
-    /// Keeps a spawn just made at once, so a failure below still finds it to delete, and gives it its collection and reads the look it takes;
-    /// a step that throws is a note on the spawn. Its view.
+    /// Keeps a spawn just made at once, so a failure below still finds it to delete, links it to its source with <paramref name="follow"/>, and
+    /// gives it its collection and reads the look it takes; a step that throws is a note on the spawn. Its view.
     /// </summary>
-    private SpawnView Start(Spawn spawn, bool copyLook)
+    private SpawnView Start(Spawn spawn, bool copyLook, bool follow = false)
     {
         spawns.Add(spawn);
         game.SpawnsLive(true);
+        if (follow)
+        {
+            try
+            {
+                FollowAtSpawn(spawn);
+            }
+            catch (Exception e)
+            {
+                Note(spawn, $"Couldn't link it to its source: {e.Message}");
+            }
+        }
         try
         {
             AssignCollection(spawn);
@@ -358,6 +386,102 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             Note(spawn, $"Couldn't copy the look: {e.Message}");
         }
         return View(spawn);
+    }
+
+    /// <summary>
+    /// A GPose Together stand-in, before its first draw: Penumbra is told the clone is a copy of its source (<c>SetCutsceneParentIndex</c>), as
+    /// GPose's own copies are, so it draws with the source's mods and Glamourer look wherever they come from. A player synced by a Mare-style
+    /// plugin has a temporary collection no assignment can name (Penumbra answers CollectionMissing) and a Glamourer state that plugin locks;
+    /// linked, the clone resolved all the source's files and its outfit on its first draw, with the source unchanged (measured 2026-12-16).
+    /// Customize+ doesn't follow the link, and a Customize+ or Glamourer call on the clone's index would land on the source's identity, so the
+    /// spawn counts as <see cref="Spawn.Parented"/> from here: no assignment, no look call. The clone's parent before (its own index, measured)
+    /// is kept to put back. Not without Penumbra, with it switched off, or when the parent can't be read (nothing known to put back); refused,
+    /// the spawn gets its collection and look copied as any other, with a note.
+    /// </summary>
+    private void FollowAtSpawn(Spawn spawn)
+    {
+        var index = spawn.Actor.ObjectIndex;
+        if (!collections.Available || switches?.Allowed(LinkPlugin.Penumbra) == false)
+            return;
+        var before = collections.ParentOf(index);
+        if (before == int.MinValue)
+            return;
+        var outcome = collections.SetParent(index, spawn.Source);
+        if (outcome.Status != AssignStatus.Applied)
+        {
+            Note(spawn, $"Penumbra couldn't make it a copy of the player it stands in for ({Describe(outcome)}), so their collection and look are copied instead.");
+            return;
+        }
+        spawn.ParentBefore = before;
+        spawn.Followed = spawn.Source;
+        spawn.Parented = true;
+        // Not a failure: shown with the spawn, not warned of. The player's name stays out of it, as the list may hide player names.
+        spawn.Notes.Add("Its mods and Glamourer look follow the player it stands in for (Penumbra treats it as a GPose copy); Customize+ scaling isn't copied.");
+    }
+
+    /// <summary>
+    /// Keeps our stand-in at the index and address, one that followed its source at the spawn, linked to its source at
+    /// <paramref name="sourceIndex"/>: found again (it unloaded and came back, maybe at another index), or checked each second, as Penumbra may
+    /// drop the link by itself (a Penumbra reload in GPose resets a spawn's parent, its <c>RecoverGPoseActors</c>). Penumbra's own parent is
+    /// asked, so a link in place costs one read and no call; a lost one is made again with no redraw. False only when the spawn isn't ours
+    /// there or Penumbra refused the link (warned of once until a link takes), so the caller tries again later. A spawn that fell back to a
+    /// copied collection and look (those stand on its own name) needs no link; nor can one be made without Penumbra or with it switched off
+    /// (the next check links it once Penumbra is back): true for those, with no call.
+    /// </summary>
+    public bool Follow(int objectIndex, nint address, int sourceIndex)
+    {
+        if (Find(objectIndex) is not { } spawn || spawn.Actor.Address != address || !game.Exists(spawn.Actor))
+            return false;
+        if (spawn.ParentBefore == null || !collections.Available || switches?.Allowed(LinkPlugin.Penumbra) == false)
+            return true;
+        if (collections.ParentOf(objectIndex) == sourceIndex)
+        {
+            spawn.Followed = sourceIndex;
+            return true;
+        }
+        var outcome = collections.SetParent(objectIndex, sourceIndex);
+        if (outcome.Status == AssignStatus.NotLoaded)
+            return true;
+        if (outcome.Status != AssignStatus.Applied)
+        {
+            if (!spawn.LinkWarned)
+                warn?.Invoke($"Spawn {spawn.Name}: Penumbra couldn't link it to its source ({Describe(outcome)}); tried again each second.");
+            spawn.LinkWarned = true;
+            return false;
+        }
+        spawn.LinkWarned = false;
+        spawn.Followed = sourceIndex;
+        spawn.Collection = Link(collections.Current(objectIndex));
+        return true;
+    }
+
+    /// <summary>
+    /// Cuts our stand-in's link to its source (it unloaded, or another character took its index, whose look the clone would take at its next
+    /// redraw): the clone's parent from before the link goes back. Its drawn look stays until a redraw. False only when Penumbra refused.
+    /// </summary>
+    public bool Unfollow(int objectIndex, nint address) =>
+        Linkable(objectIndex, address) is not { Followed: not null } spawn || Unlink(spawn, "when its source went");
+
+    // Our spawn at the index and address, still in its slot, that followed its source at the spawn.
+    private Spawn? Linkable(int objectIndex, nint address) =>
+        Find(objectIndex) is { ParentBefore: not null } spawn && spawn.Actor.Address == address && game.Exists(spawn.Actor) ? spawn : null;
+
+    /// <summary>
+    /// Puts the spawn's parent from before its link back, whatever the Penumbra switch says (a put back). Without Penumbra no link is left.
+    /// A refusal is a warning; the link stays for the delete to try again. Whether it is unlinked.
+    /// </summary>
+    private bool Unlink(Spawn spawn, string when)
+    {
+        var index = spawn.Actor.ObjectIndex;
+        var outcome = collections.SetParent(index, spawn.ParentBefore!.Value);
+        if (outcome.Status is not (AssignStatus.Applied or AssignStatus.NotLoaded))
+        {
+            warn?.Invoke($"Spawn {spawn.Name}: Penumbra couldn't put its parent back {when} ({Describe(outcome)}).");
+            return false;
+        }
+        spawn.Followed = null;
+        spawn.Collection = Link(collections.Current(index));
+        return true;
     }
 
     /// <summary>
@@ -701,7 +825,8 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         var preset = spawn.Preset;
         if (spawn.Parented)
         {
-            if (copy)
+            // A stand-in that follows its source has its own note (FollowAtSpawn).
+            if (copy && spawn.ParentBefore == null)
                 Note(spawn, "Its Glamourer look and Customize+ profile weren't copied, because Penumbra links it to another actor.");
             return;
         }
@@ -841,6 +966,12 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
             Note(spawn, DefaultLook);
             return;
         }
+        // A stand-in that follows its source has the source's identity: an assignment would land on the source's, and it needs none.
+        if (spawn.ParentBefore != null)
+        {
+            spawn.Collection = Link(collections.Current(index));
+            return;
+        }
         var parent = collections.ParentOf(index);
         if (parent != index && parent != -1)
         {
@@ -929,8 +1060,8 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
     }
 
     /// <summary>
-    /// Stops keeping the spawn first, then undoes what it changed in reverse (its temporary profile, its Glamourer state, its collection
-    /// assignment) and deletes it, each step reported when it fails; the guard hears of it last. The assignment is put back only while Penumbra still gives the spawn its
+    /// Stops keeping the spawn first, then undoes what it changed in reverse (its temporary profile, its Glamourer state, a stand-in's parent
+    /// link, its collection assignment) and deletes it, each step reported when it fails; the guard hears of it last. The assignment is put back only while Penumbra still gives the spawn its
     /// own identity; otherwise, or when Penumbra refuses, it stays recorded as ours for the next spawn of the name to take over.
     /// </summary>
     private void Undo(Spawn spawn)
@@ -943,6 +1074,18 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         }
         var index = spawn.Actor.ObjectIndex;
         UndoLook(spawn);
+        // A stand-in still linked to its source: its parent from before goes back first, as the assignment below needs its own identity.
+        if (spawn.Followed != null)
+        {
+            try
+            {
+                Unlink(spawn, "at the delete");
+            }
+            catch (Exception e)
+            {
+                warn?.Invoke($"Spawn {spawn.Name}: putting its parent back failed: {e.GetType().Name}: {e.Message}");
+            }
+        }
         if (spawn.Assigned)
         {
             try

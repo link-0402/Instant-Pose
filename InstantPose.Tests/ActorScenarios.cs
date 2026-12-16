@@ -13,7 +13,9 @@ namespace InstantPose.Tests;
 /// nothing to copy, a redraw during the apply or a frame after it, an actor gone with no Penumbra or game call, a clone of a clone, the copy
 /// off, refusals, a spawn tied to another object with no look call, and failed clears and undos reported. And a copy of an actor from the
 /// world: the address read now passed to the spawn, its collection, its look only from a player by default, its record kept as at the spawn,
-/// the refusals before any spawn call, and one gone between the read and the spawn.
+/// the refusals before any spawn call, and one gone between the read and the spawn. And a GPose Together stand-in that follows its source
+/// through Penumbra's parent: linked before its first draw with no assignment or look call, its parent put back at the delete, the copy path on
+/// a refusal, and the link cut and made again as its source goes and comes back.
 /// </summary>
 internal static partial class ActorScenarios
 {
@@ -66,6 +68,10 @@ internal static partial class ActorScenarios
         Scenarios.Run(WorldAdded);
         Scenarios.Run(WorldLook);
         Scenarios.Run(WorldRefused);
+        Scenarios.Run(StandInFollows);
+        Scenarios.Run(StandInFollowRefused);
+        Scenarios.Run(StandInRelinked);
+        Scenarios.Run(StandInLookRefused);
         Scenarios.Run(PanelCollection);
         Scenarios.Run(PanelDesign);
         Scenarios.Run(PanelProfile);
@@ -432,6 +438,7 @@ internal static partial class ActorScenarios
     private static readonly Guid Users = Guid.NewGuid();
     private static readonly Guid Default = Guid.NewGuid();
     private static readonly Guid Old = Guid.NewGuid();
+    private static readonly Guid Synced = Guid.NewGuid();
 
     /// <summary>
     /// A game with the player's copy at 201 and another tool's actor at 240, slots handed out from 2 (object 202), each slot always at the
@@ -542,10 +549,28 @@ internal static partial class ActorScenarios
         public readonly Dictionary<int, int> Parents = [];
         public AssignOutcome? Refuse;
         public CollectionInfo Fallback = new(false, Default, "Default");
+        // Objects SetParent linked to another: Current answers through the parent, as Penumbra does for a copy. A parent set by hand doesn't.
+        public readonly HashSet<int> Linked = [];
+        public AssignOutcome? RefuseParent;
 
         public int ParentOf(int objectIndex) => Parents.GetValueOrDefault(objectIndex, objectIndex);
 
-        public CollectionInfo? Current(int objectIndex) => Assigned.TryGetValue(objectIndex, out var own) ? own : Fallback;
+        public CollectionInfo? Current(int objectIndex) =>
+            Linked.Contains(objectIndex) ? Current(Parents[objectIndex]) : Assigned.TryGetValue(objectIndex, out var own) ? own : Fallback;
+
+        public AssignOutcome SetParent(int objectIndex, int parentIndex)
+        {
+            Calls.Add($"parent {objectIndex} {parentIndex}");
+            order.Add(Calls[^1]);
+            if (RefuseParent is { } refused)
+                return refused;
+            Parents[objectIndex] = parentIndex;
+            if (parentIndex >= 0 && parentIndex != objectIndex)
+                Linked.Add(objectIndex);
+            else
+                Linked.Remove(objectIndex);
+            return new AssignOutcome(AssignStatus.Applied);
+        }
 
         public AssignOutcome Assign(int objectIndex, Guid? collection, bool allowCreate, bool allowDelete)
         {
@@ -560,7 +585,7 @@ internal static partial class ActorScenarios
             return new AssignOutcome(AssignStatus.Applied);
         }
 
-        public static string Label(Guid? id) => id == null ? "none" : id == Users ? "Users" : id == Default ? "Default" : id == Old ? "Old" : id.ToString()!;
+        public static string Label(Guid? id) => id == null ? "none" : id == Users ? "Users" : id == Default ? "Default" : id == Old ? "Old" : id == Synced ? "Synced" : id.ToString()!;
     }
 
     /// <summary>Glamourer: a state per object (none means nothing to copy); the apply puts it on the object.</summary>
@@ -918,6 +943,7 @@ internal static partial class ActorScenarios
         var (spawned, _) = spawns.Clone(201, true);
         Assertions.Check(collections.Calls.Count == 0 && spawned!.Notes.Any(note => note.Contains("links the actor to another actor")),
             "parent: a spawn Penumbra ties to another object gets no assignment, which would land on that object's");
+        Assertions.Check(spawned is { Parented: true } && !spawns.FollowsSource(202), "parent: tied to another object but no stand-in, it keeps the plugins route");
         collections.Parents[203] = int.MinValue;
         var (unknown, _) = spawns.Clone(201, true);
         Assertions.Check(collections.Calls.Count == 0 && unknown!.Notes.Any(note => note.Contains("couldn't identify")), "parent: an unknown parent gets none either");
@@ -1490,6 +1516,169 @@ internal static partial class ActorScenarios
         var (spawned, problem) = spawns.AddWorld(Npc.ObjectIndex);
         Assertions.Check(spawned == null && problem == WorldSources.Empty(12) && spawns.Count == 1 && !order.Contains("draw 203"),
             "world refused: the spawn reads the object again, and one gone by then makes no spawn" + Detail(order));
+    }
+
+    /// <summary>The world rig with the other player on a collection of its own (a synced player's temporary one, as far as the spawn can tell).</summary>
+    private static (ActorSpawns Spawns, FakeGame Game, FakeCollections Collections, List<string> Warnings) MakeSynced()
+    {
+        var made = MakeWorld();
+        made.Collections.Assigned[Stranger.ObjectIndex] = new CollectionInfo(false, Synced, "Synced");
+        return made;
+    }
+
+    static void StandInFollows()
+    {
+        var (spawns, _, collections, warnings) = MakeSynced();
+        var (spawned, problem) = spawns.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        Assertions.Check(problem == null && spawned is { Collection: "Synced", Parented: true, Actor.ObjectIndex: 202, Notes: [var note] } &&
+                         note.Contains("follow the player it stands in for") && note.Contains("Customize+ scaling isn't copied") && warnings.Count == 0,
+            "stand-in: it shows the source's collection, with one note that it follows its source and no warning" + Detail(warnings));
+        Settle(spawns);
+        Assertions.Check(order.IndexOf("parent 202 14") is >= 0 and var linked && linked < order.IndexOf("draw 202") && spawns.Views[0].Settled &&
+                         !order.Any(call => call.StartsWith("assign") || call.StartsWith("glamourer") || call.StartsWith("profile")),
+            "stand-in: Penumbra's parent is set to the source before its first draw, with no assignment, Glamourer or Customize+ call" + Detail(order));
+        Assertions.Check(spawns.SetDesign(202, DesignLink) != null && spawns.SetCollection(202, OldLink).Problem != null && !order.Any(call => call.StartsWith("assign")),
+            "stand-in: the Appearance window's changes are refused on it, as on any spawn Penumbra ties to another object");
+        Assertions.Check(spawns.FollowsSource(202) && !spawns.FollowsSource(240) && !spawns.FollowsSource(203), "stand-in: told as following its source, so the route keeps off it");
+        var before = order.Count;
+        spawns.Delete(202);
+        Assertions.Check(order.Skip(before).SequenceEqual(["parent 202 202", "delete 202"]) && collections.ParentOf(202) == 202 && warnings.Count == 0,
+            "stand-in: the delete puts back the parent read before (its own index), then deletes it" + Detail(order.Skip(before)));
+
+        var (none, _, noneCollections, _) = MakeSynced();
+        noneCollections.Parents[202] = -1;
+        none.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        before = order.Count;
+        none.Delete(202);
+        Assertions.Check(order.Skip(before).SequenceEqual(["parent 202 -1", "delete 202"]), "stand-in: a parent of none (-1) read before is what goes back" + Detail(order));
+
+        var (plain, _, _, _) = MakeSynced();
+        plain.AddWorld(Stranger.ObjectIndex, Stranger.Address);
+        Settle(plain);
+        plain.Delete(202);
+        Assertions.Check(!order.Any(call => call.StartsWith("parent")) && order.Contains("assign 202 Synced create=True delete=True") && order.Contains("glamourer apply 202 G14"),
+            "a plain copy from the world: no parent call, its collection and look copied as before" + Detail(order));
+    }
+
+    static void StandInFollowRefused()
+    {
+        var (spawns, _, collections, warnings) = MakeSynced();
+        collections.RefuseParent = new AssignOutcome(AssignStatus.Failed, 6);
+        var (spawned, _) = spawns.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        Assertions.Check(spawned is { Parented: false, Collection: "Synced" } && spawned.Notes.Any(note => note.Contains("error 6") && note.Contains("copied instead")) &&
+                         warnings.Count == 1,
+            "follow refused: the code is said, and the collection is assigned as before" + Detail(spawned?.Notes ?? []));
+        Settle(spawns);
+        Assertions.Check(order.SkipWhile(call => call != "parent 202 14").Skip(1).Take(2).SequenceEqual(["assign 202 Synced create=True delete=True", "glamourer forget Pose One"]) &&
+                         order.Contains("glamourer apply 202 G14") && order.Contains("profile apply 202 P14") && spawns.Views[0] is { Glamourer: true, CustomizePlus: true },
+            "follow refused: the look is copied as for any copy from the world" + Detail(order));
+        collections.RefuseParent = null;
+        var address = FakeGame.AddressOf(2);
+        var before = order.Count;
+        Assertions.Check(spawns.Follow(202, address, 14) && spawns.Unfollow(202, address) && order.Count == before,
+            "follow refused: it stands in without a link, none made later on a spawn whose collection and look stand on its own name");
+        spawns.Delete(202);
+        Assertions.Check(!order.Skip(before).Any(call => call.StartsWith("parent")) && order.Skip(before).Contains("assign 202 none create=False delete=True"),
+            "follow refused: the delete puts back the assignment, with no parent call" + Detail(order.Skip(before)));
+
+        var (_, offGame, offCollections, _) = MakeSynced();
+        var off = new ActorSpawns(offGame, offCollections, looks, profiles, store, switches: new PluginSwitches(plugin => plugin != LinkPlugin.Penumbra));
+        off.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        Assertions.Check(!order.Any(call => call.StartsWith("parent") || call.StartsWith("assign")) && off.Views[0] is { Parented: false, Collection: "Default" },
+            "Penumbra switched off: no link either, and the spawn keeps its own collection" + Detail(order));
+    }
+
+    /// <summary>
+    /// The setter wired as the session wires it: every look edit on a stand-in following its source refused before any game call (Glamourer's
+    /// hooks take it for the real player), a revert and a .chara apply's guard too; a plain spawn and 201 as before.
+    /// </summary>
+    static void StandInLookRefused()
+    {
+        var (spawns, _, _, _) = MakeSynced();
+        var (standIn, _) = spawns.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        var (plain, _) = spawns.Clone(201, true);
+        Settle(spawns);
+        var game = new AppearanceScenarios.FakeGame();
+        game.Add(201, 0x7000);
+        game.Add(202, standIn!.Actor.Address);
+        game.Add(203, plain!.Actor.Address);
+        var setter = new ActorAppearances(game, null, null, actor => spawns.DropLook(actor.ObjectIndex, actor.Address),
+            actor => spawns.CarriesLook(actor.ObjectIndex, actor.Address), spawns.FollowsSource);
+        var hat = game.Actors[202].Drawn with { HatHidden = !game.Actors[202].Drawn.HatHidden };
+        Assertions.Check(setter.Set(202, hat, LookFields.HatHidden).Problem == ActorAppearances.StandInLook &&
+                         setter.Set(202, game.Actors[202].Drawn, LookFields.None, forceRedraw: true).Problem == ActorAppearances.StandInLook &&
+                         setter.Revert(202).Problem == ActorAppearances.StandInLook && setter.Resolve(202).Problem == ActorAppearances.StandInLook &&
+                         game.Calls.Count == 0 && setter.Baseline.Find(202) == null,
+            "stand-in look: a toggle, a forced redraw and a revert refused with no game call, no baseline taken" + Detail(game.Calls));
+        Assertions.Check(setter.Set(203, game.Actors[203].Drawn with { HatHidden = !game.Actors[203].Drawn.HatHidden }, LookFields.HatHidden).Problem == null &&
+                         setter.Set(201, game.Actors[201].Drawn with { HatHidden = !game.Actors[201].Drawn.HatHidden }, LookFields.HatHidden).Problem == null &&
+                         game.Calls.Count > 0 && game.Calls.All(call => call.Split(' ').ElementAtOrDefault(1) != "202"),
+            "stand-in look: a plain spawn and 201 still take the edit" + Detail(game.Calls));
+    }
+
+    static void StandInRelinked()
+    {
+        var (spawns, game, collections, warnings) = MakeSynced();
+        spawns.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        Settle(spawns);
+        var address = FakeGame.AddressOf(2);
+        var checkedAt = order.Count;
+        Assertions.Check(spawns.Follow(202, address, 14) && order.Count == checkedAt, "link kept: Penumbra's parent still the source, no call");
+        // A Penumbra reload in GPose resets the spawn's parent (its RecoverGPoseActors).
+        collections.Parents[202] = -1;
+        collections.Linked.Remove(202);
+        Assertions.Check(spawns.Follow(202, address, 14) && order.Skip(checkedAt).SequenceEqual(["parent 202 14"]) && spawns.Views[0].Collection == "Synced",
+            "link lost by Penumbra: made again at the next check" + Detail(order.Skip(checkedAt)));
+        var before = order.Count;
+        Assertions.Check(spawns.Unfollow(202, address) && order.Skip(before).SequenceEqual(["parent 202 202"]) && spawns.Views[0] is { Collection: "Default", Parented: true },
+            "source lost: the link is cut, the parent from before put back; the spawn still gets no plugin call" + Detail(order.Skip(before)));
+        Assertions.Check(spawns.Unfollow(202, address) && order.Count == before + 1, "source lost again: nothing left to cut, no call");
+        collections.Assigned[40] = new CollectionInfo(false, Old, "Old");
+        Assertions.Check(spawns.Follow(202, address, 40) && order.Skip(before + 1).SequenceEqual(["parent 202 40"]) && spawns.Views[0].Collection == "Old",
+            "source found again at 40: linked there, its collection shown" + Detail(order.Skip(before)));
+        Assertions.Check(spawns.Follow(202, address, 40) && !spawns.Follow(202, 0x9999, 41) && !spawns.Follow(203, address, 41) && order.Count == before + 2,
+            "already following that index, or another address or index: no call");
+        spawns.Delete(202);
+        Assertions.Check(order.Skip(before + 2).SequenceEqual(["parent 202 202", "delete 202"]) && warnings.Count == 0,
+            "the delete puts back the parent from before the first link, never a source's index" + Detail(order.Skip(before)));
+
+        var (cut, _, _, _) = MakeSynced();
+        cut.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        cut.Unfollow(202, address);
+        before = order.Count;
+        cut.Delete(202);
+        Assertions.Check(order.Skip(before).SequenceEqual(["delete 202"]), "unlinked when deleted: no parent call" + Detail(order.Skip(before)));
+
+        var (refused, _, refusedCollections, refusedWarnings) = MakeSynced();
+        refused.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        refusedCollections.RefuseParent = new AssignOutcome(AssignStatus.Failed, 3);
+        Assertions.Check(!refused.Unfollow(202, address) && refusedWarnings.Count == 1 && refusedWarnings[0].Contains("error 3"),
+            "an unlink Penumbra refuses: warned, the link kept" + Detail(refusedWarnings));
+        refusedCollections.RefuseParent = null;
+        before = order.Count;
+        refused.Delete(202);
+        Assertions.Check(order.Skip(before).SequenceEqual(["parent 202 202", "delete 202"]), "and the delete tries again" + Detail(order.Skip(before)));
+
+        var (once, _, onceCollections, onceWarnings) = MakeSynced();
+        once.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        once.Unfollow(202, address);
+        onceCollections.RefuseParent = new AssignOutcome(AssignStatus.Failed, 5);
+        Assertions.Check(!once.Follow(202, address, 40) && !once.Follow(202, address, 40) && onceWarnings.Count(warning => warning.Contains("couldn't link it")) == 1,
+            "a relink Penumbra refuses: false for the caller to try again, warned of once" + Detail(onceWarnings));
+        onceCollections.RefuseParent = null;
+        onceCollections.Available = false;
+        before = order.Count;
+        Assertions.Check(once.Follow(202, address, 40) && order.Count == before, "without Penumbra: nothing to link now, no call");
+        onceCollections.Available = true;
+        Assertions.Check(once.Follow(202, address, 40) && order.Skip(before).SequenceEqual(["parent 202 40"]), "Penumbra back: linked at the next check");
+
+        var (gone, goneGame, _, goneWarnings) = MakeSynced();
+        gone.AddWorld(Stranger.ObjectIndex, Stranger.Address, follow: true);
+        goneGame.Slots.Remove(2);
+        before = order.Count;
+        gone.Step();
+        Assertions.Check(gone.Count == 0 && gone.Unfollow(202, address) && order.Count == before && goneWarnings.Any(warning => warning.Contains("went by itself")),
+            "a stand-in gone by itself: forgotten with no parent call, as its index may hold another actor" + Detail(order.Skip(before)));
     }
 
     private static string Detail(IEnumerable<string> calls) => $" ({string.Join(" | ", calls)})";

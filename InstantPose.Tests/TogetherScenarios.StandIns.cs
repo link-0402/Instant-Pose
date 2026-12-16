@@ -8,7 +8,8 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// GPose Together's stand-ins (G3, gpose-together-map section 3.11) on a fake game: no clone before GPose nor before GPose's own actors, a retry a
-/// second after a source not in view, a clone outside the tracked actors dropped with its source shown, nothing resolved before Ready and Settled
+/// second after a source not in view, a clone outside the tracked actors dropped with its source shown, the clone's link to a source that
+/// unloads cut and made again where it comes back, nothing resolved before Ready and Settled
 /// and frozen (or the freeze given up on), never un-resolved by a thaw, the freeze every tick, the source hidden while a clone stands and shown on every way it goes, conflicted and refused members left out, the
 /// manual map, and over the loopback relay: a member's pose and model reaching the stand-in, kept and
 /// applied again on a clone made again at the same index, never sent back; and the ghost member's payloads reaching it.
@@ -23,6 +24,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(StandInWaitsForFreeze);
         Scenarios.Run(StandInFreezeGivenUp);
         Scenarios.Run(StandInSourceShown);
+        Scenarios.Run(StandInLinkKept);
         Scenarios.Run(StandInConflictRefused);
         Scenarios.Run(StandInManualMap);
         Scenarios.Run(StandInSceneLoadBusy);
@@ -118,6 +120,20 @@ internal static partial class TogetherScenarios
             if (Hidden.Remove(source))
                 Shown.Add(source);
         }
+
+        /// <summary>Each Penumbra link made (the source) or cut (null), in order.</summary>
+        public readonly List<(StandInActor Spawn, StandInActor? Source)> Links = [];
+
+        /// <summary>What a link answers: false as when Penumbra refuses it.</summary>
+        public bool FollowAnswer = true;
+
+        public bool Follow(StandInActor spawn, StandInActor source)
+        {
+            Links.Add((spawn, source));
+            return FollowAnswer;
+        }
+
+        public void Unfollow(StandInActor spawn) => Links.Add((spawn, null));
 
         public StandInActor? Tracked(int objectIndex) =>
             TrackedActors.TryGetValue(objectIndex, out var actor) ? actor : Live.Where(spawn => spawn.ObjectIndex == objectIndex).Select(spawn => (StandInActor?)spawn).FirstOrDefault();
@@ -301,7 +317,8 @@ internal static partial class TogetherScenarios
         now += StandIns.RetryMilliseconds;
         standIns.Reconcile(bea);
         Assertions.Check(replaced.Shown.SequenceEqual([BeaSource]) && replaced.Clones == 1 && replaced.Hidden.Count == 0 && !standIns.IsStandIn(Other) &&
-                         replaced.Released.SequenceEqual([first]), "a scene's Replace deletes the clone: the source is shown, the clone released, and not made again in that tick");
+                         replaced.Released.SequenceEqual([first]) && replaced.Links.Count == 0,
+            "a scene's Replace deletes the clone: the source is shown, the clone released (no link call on a clone gone), and not made again in that tick");
         standIns.Reconcile(bea);
         Assertions.Check(replaced.Clones == 2 && replaced.Hidden.SetEquals([BeaSource]) && standIns.IsStandIn(Other),
             "the next tick: the source found again (it was shown), cloned again and hidden again");
@@ -313,14 +330,67 @@ internal static partial class TogetherScenarios
         var elsewhere = new StandInActor(40, 0x540);
         reloaded.Gone.Add(BeaSource);
         reloaded.Sources[("Bea", 40)] = elsewhere;
+        var standing = reloaded.Live.Single();
+        Assertions.Check(reloaded.Links.Count == 0, "the clone made: no link call from the stand-ins (the spawn links itself)");
         standIns.Reconcile(bea);
         Assertions.Check(reloaded.Hidden.Count == 0 && reloaded.Finds == findsBefore && reloaded.Live.Count == 1 && reloaded.Clones == 1 && standIns.Resolve("Bea", 40) == Other,
             "the source unloads: forgotten, nothing left to show; the stand-in stays and resolves; not looked for again within the second");
+        Assertions.Check(reloaded.Links.SequenceEqual([(standing, (StandInActor?)null)]), "the source unloads: the clone's link to its index is cut");
+        standIns.Reconcile(bea);
+        Assertions.Check(reloaded.Links.Count == 1, "cut once only");
         now += StandIns.RetryMilliseconds;
         standIns.Reconcile(bea);
         Assertions.Check(reloaded.Hidden.SetEquals([elsewhere]) && reloaded.Clones == 1, "a second later: found at its new index and hidden there, no new clone");
+        Assertions.Check(reloaded.Links.SequenceEqual([(standing, (StandInActor?)null), (standing, elsewhere)]), "and the clone linked to it at its new index");
         standIns.Reconcile([]);
-        Assertions.Check(reloaded.Hidden.Count == 0 && reloaded.Shown.SequenceEqual([elsewhere]), "and that one is shown when the stand-in goes");
+        Assertions.Check(reloaded.Hidden.Count == 0 && reloaded.Shown.SequenceEqual([elsewhere]) && reloaded.Links.Count == 2,
+            "and that one is shown when the stand-in goes (its delete puts the link back, no call from here)");
+    }
+
+    /// <summary>
+    /// The clone's link to its source: checked each second while the source stands (Penumbra may drop it by itself), and a source found again
+    /// whose link Penumbra refuses left shown and looked for again a second later, taken back once the link takes.
+    /// </summary>
+    static void StandInLinkKept()
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        long now = 0;
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        var clone = world.Live.Single();
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Links.Count == 0, "link: not checked within the clone's first second");
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Links.SequenceEqual([(clone, (StandInActor?)BeaSource)]), "link: checked once a second on, against the source it stands for");
+        now += StandIns.RetryMilliseconds;
+        world.FollowAnswer = false;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Links.Count == 2 && world.Hidden.Contains(BeaSource) && standIns.Resolve("Bea", 40) == Other,
+            "link: checked each second; a refusal there leaves the source hidden and the stand-in resolved, tried again next second");
+
+        // Bea loads again at another index and Penumbra refuses the link there.
+        var elsewhere = new StandInActor(40, 0x540);
+        world.Gone.Add(BeaSource);
+        world.Sources[("Bea", 40)] = elsewhere;
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        var finds = world.Finds;
+        Assertions.Check(world.Links[^2] == (clone, null) && world.Links[^1] == (clone, elsewhere) && !world.Hidden.Contains(elsewhere),
+            "link refused where the source came back: cut from the old index, and the source left shown");
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Finds == finds && !world.Hidden.Contains(elsewhere), "not looked for again within the second");
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Finds == finds + 1 && !world.Hidden.Contains(elsewhere), "a second later: looked for and refused again, still shown");
+        world.FollowAnswer = true;
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Hidden.SetEquals([elsewhere]) && world.Links[^1] == (clone, elsewhere) && world.Clones == 1,
+            "the link takes: the source hidden at its new index, no new clone");
     }
 
     static void StandInConflictRefused()

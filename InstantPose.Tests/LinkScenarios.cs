@@ -40,6 +40,43 @@ internal static class LinkScenarios
         Scenarios.Run(StepOutsideGPose);
         Scenarios.Run(McdfRedraw);
         Scenarios.Run(SwitchedOffRefusesNewOnly);
+        Scenarios.Run(LinkedSpawnRefused);
+    }
+
+    /// <summary>
+    /// A GPose Together stand-in following its source (our spawn Penumbra ties to that player): the route to plugins and the toggles refused with
+    /// no Glamourer call, so nothing lands on the real player; the memory route still works; a plain spawn, your copy and a spawn tied to you
+    /// (parented, not a stand-in) as before.
+    /// </summary>
+    static void LinkedSpawnRefused()
+    {
+        var rig = Make();
+        rig.Game.Actors[StandIn] = 0x6000;
+        rig.Game.Identities[StandIn] = new LinkIdentity("Synced Player", false);
+        rig.Looks.States[StandIn] = "Q0";
+        rig.Spawns.Owned.Add(StandIn);
+        rig.Spawns.Linked.Add(StandIn);
+        Check(rig.Links.SetRoute(StandIn, LookRoute.Plugins) == ActorLinks.LinkedSpawn && rig.Links.RouteOf(StandIn) == LookRoute.Memory &&
+              rig.Links.SetToggles(StandIn, Look(true), LookFields.HatHidden) == ActorLinks.LinkedSpawn,
+            "stand-in: the route to plugins and the toggles refused, saying Penumbra links it to the player");
+        Check(rig.Order.Count == 0 && rig.Links.Records.Count == 0, "stand-in: no Glamourer call, nothing recorded under the player" + Detail(rig.Order));
+        Check(rig.Links.SetRoute(StandIn, LookRoute.Memory) == null && rig.Links.RouteOf(StandIn) == LookRoute.Memory &&
+              ActorLinks.Split(LookFields.HatHidden | LookFields.Customize, rig.Links.RouteOf(StandIn)) == (LookFields.None, LookFields.HatHidden | LookFields.Customize),
+            "stand-in: the memory route still takes every edit");
+        Check(rig.Links.SetRoute(Spawn, LookRoute.Plugins) == null && rig.Links.SetToggles(Spawn, Look(true), LookFields.HatHidden) == null &&
+              rig.Links.SetRoute(You, LookRoute.Plugins) == null && rig.Links.SetToggles(You, Look(true), LookFields.HatHidden) == null &&
+              rig.Order.SequenceEqual(["glamourer read 220", "glamourer meta 220 2 False", "glamourer read 201", "glamourer meta 201 2 False"]),
+            "a plain spawn and your copy: their route and toggles as before" + Detail(rig.Order));
+
+        // A spawn of ours Penumbra ties to you, not a stand-in: its route and toggles go on, recorded under your name to be put back.
+        rig.Game.Actors[TiedToYou] = 0x6800;
+        rig.Game.Identities[TiedToYou] = new LinkIdentity("Your Name", true);
+        rig.Looks.States[TiedToYou] = "Y0";
+        rig.Spawns.Owned.Add(TiedToYou);
+        rig.Order.Clear();
+        Check(rig.Links.SetRoute(TiedToYou, LookRoute.Plugins) == null && rig.Links.SetToggles(TiedToYou, Look(true), LookFields.HatHidden) == null &&
+              rig.Order.SequenceEqual(["glamourer meta 225 2 False"]) && rig.Links.Records.Any(record => record.Identity.Name == "Your Name" && record.Actors.Any(actor => actor.ObjectIndex == TiedToYou)),
+            "a parented spawn that isn't a stand-in: its route and toggles go on, under the identity it is tied to" + Detail(rig.Order));
     }
 
     /// <summary>
@@ -74,7 +111,7 @@ internal static class LinkScenarios
             "switched off: the exit still removes the profile" + Detail(rig.Order) + Detail(rig.Warnings));
     }
 
-    private const int You = 201, Other = 202, Twin = 203, Npc = 210, Spawn = 220;
+    private const int You = 201, Other = 202, Twin = 203, Npc = 210, Spawn = 220, TiedToYou = 225, StandIn = 230;
     private static readonly PartnerLink Dress = new(Guid.NewGuid(), "Dress"), Suit = new(Guid.NewGuid(), "Suit"), Tall = new(Guid.NewGuid(), "Tall");
 
     private sealed class FakeGame(List<string> order) : ILinkGame
@@ -173,12 +210,16 @@ internal static class LinkScenarios
     private sealed class FakeSpawns(List<string> order) : ISpawnLinks
     {
         public readonly HashSet<int> Owned = [Spawn];
+        // Our stand-ins that follow their source.
+        public readonly HashSet<int> Linked = [];
         public bool Changes = true;
         public bool Mcdf;
 
         public bool HasMcdf(int objectIndex) => Mcdf && Owned.Contains(objectIndex);
 
         public bool Owns(int objectIndex) => Owned.Contains(objectIndex);
+
+        public bool FollowsSource(int objectIndex) => Owned.Contains(objectIndex) && Linked.Contains(objectIndex);
 
         public (bool Changed, string? Problem) SetCollection(int objectIndex, PartnerLink? collection)
         {

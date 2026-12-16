@@ -705,8 +705,16 @@ internal static class PresetScenarios
         public int? Parent;
         public readonly Dictionary<int, CollectionInfo> Assigned = new() { [201] = new CollectionInfo(false, UsersId, "X") };
         public AssignOutcome? Refuse;
+        private readonly Dictionary<int, int> parents = [];
 
-        public int ParentOf(int objectIndex) => objectIndex == 201 ? 0 : Parent ?? objectIndex;
+        public int ParentOf(int objectIndex) => objectIndex == 201 ? 0 : parents.TryGetValue(objectIndex, out var set) ? set : Parent ?? objectIndex;
+
+        public AssignOutcome SetParent(int objectIndex, int parentIndex)
+        {
+            calls.Add($"parent {objectIndex} {parentIndex}");
+            parents[objectIndex] = parentIndex;
+            return new AssignOutcome(AssignStatus.Applied);
+        }
 
         public CollectionInfo? Current(int objectIndex) => Assigned.TryGetValue(objectIndex, out var own) ? own : new CollectionInfo(false, DefaultId, "Default");
 
