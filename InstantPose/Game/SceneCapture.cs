@@ -27,7 +27,7 @@ internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? 
 /// </summary>
 internal sealed record SceneCaptureInput(uint Territory, uint Map, IReadOnlyList<CaptureActor> Actors, IReadOnlyList<PropView> Props, IReadOnlyList<CaptureLight> Lights,
     IReadOnlyList<CaptureCamera> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneTreeFolder>? Folders = null,
-    IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null, IReadOnlyDictionary<Guid, LightSetupGroup>? Setups = null);
+    IReadOnlyDictionary<BoneLinkTarget, BoneLink>? Links = null, IReadOnlyDictionary<Guid, LightSetupGroup>? Setups = null, PostFxRecord? Effects = null);
 
 /// <summary>The reads a capture makes per actor, only for the actors it keeps. None writes to the game or to a plugin.</summary>
 internal interface ISceneReads
@@ -57,7 +57,8 @@ internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> L
     public string Summary => Scene is not { } scene
         ? Problem ?? "Nothing captured."
         : $"{Count(scene.Actors.Count, "actor")}, {Count(scene.Props.Count, "prop")}, {Count(scene.Lights.Count, "light")}, {Count(scene.Cameras.Count, "camera")}" +
-          (scene.Environment != null ? ", the environment" : "");
+          (scene.Environment != null ? ", the environment" : "") +
+          (scene.Effects is { HoldsAnything: true } ? ", effects" : "");
 
     private static string Count(int count, string what) => $"{count} {what}{(count == 1 ? "" : "s")}";
 }
@@ -241,12 +242,21 @@ internal static class SceneCapture
                 environment = held;
         }
 
+        PostFxRecord? effects = null;
+        if (input.Effects is { HoldsAnything: true } heldFx)
+        {
+            if (PostFxRecords.Problem(heldFx) is { } why)
+                left.Add($"Skipped effects: {why}");
+            else
+                effects = heldFx;
+        }
+
         var folders = SceneTree.Record(input.Folders ?? [], items);
         if (input.Setups is { Count: > 0 } setups)
             folders = [.. folders.Select(folder => setups.TryGetValue(folder.Id, out var group) && folder.Kind == SceneGroup.Lights
                 ? folder with { Setup = Setup(folder.Name, group, into, ids, left) }
                 : folder)];
-        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders);
+        var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders, Effects: effects);
         return SceneRecords.Problem(captured) is { } problem
             ? new SceneCaptured(null, left, $"The scene can't be saved: {problem}")
             : new SceneCaptured(captured, left, null);

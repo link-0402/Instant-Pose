@@ -348,27 +348,27 @@ internal sealed partial class BridgeTools
             case "godrays_set":
             {
                 if (arguments["forcePresent"] is JsonValue fpv && fpv.TryGetValue<bool>(out var fp))
-                    session.GodRayGame.ForcePresent = fp;
-                var next = ReadGodRaySettings(arguments, session.GodRays.Settings);
+                    session.PostFxHost.ForcePresent = fp;
+                var next = ReadGodRaySettings(arguments, session.PostFx.GodRays);
                 return OnFramework(() =>
                 {
-                    Refuse(session.GodRays.Set(next));
-                    if (session.GodRays.Settings.Enabled)
-                        session.GodRayGame.Tick(session.GodRays.Settings, session.Lights);
+                    Refuse(session.PostFx.SetGodRays(next));
+                    if (session.PostFx.AnyEnabled)
+                        session.PostFxHost.Tick(session.PostFx, session.Lights, 0f);
                     return GodRaysNode("Updated god rays.");
                 });
             }
             case "godrays_trace":
             {
                 if (arguments["request"] is JsonValue reqV && reqV.TryGetValue<bool>(out var req) && req)
-                    session.GodRayGame.RequestFrameTrace();
+                    session.PostFxHost.RequestFrameTrace();
                 return OnFramework(() => GodRaysTraceNode());
             }
             case "godrays_off":
                 return OnFramework(() =>
                 {
-                    session.GodRayGame.ForcePresent = false;
-                    session.GodRays.Reset();
+                    session.PostFxHost.ForcePresent = false;
+                    session.PostFx.ResetAll();
                     return GodRaysNode("God rays off.");
                 });
             default:
@@ -1439,9 +1439,9 @@ internal sealed partial class BridgeTools
 
     private JsonObject GodRaysNode(string message)
     {
-        var s = session.GodRays.Settings;
-        var st = session.GodRays.Status;
-        var game = session.GodRayGame;
+        var s = session.PostFx.GodRays;
+        var st = session.PostFx.Status;
+        var game = session.PostFxHost;
         return new JsonObject
         {
             ["message"] = message,
@@ -1497,7 +1497,7 @@ internal sealed partial class BridgeTools
 
     private JsonObject GodRaysTraceNode()
     {
-        var t = session.GodRayGame.ReadFrameTrace();
+        var t = session.PostFxHost.ReadFrameTrace();
         if (t == null)
             return new JsonObject { ["ready"] = false };
         var interesting = t.Entries

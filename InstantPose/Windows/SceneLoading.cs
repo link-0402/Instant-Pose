@@ -242,6 +242,8 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
     public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment) =>
         EnvironmentRecords.Apply(environment, session.GPose.IsGPosing, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
 
+    public string? ApplyEffects(PostFxRecord effects) => session.PostFx.ApplyRecord(effects);
+
     public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items,
         IReadOnlyDictionary<Guid, LightSetupGroup> setups)
     {

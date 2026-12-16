@@ -29,6 +29,7 @@ internal enum GodRayFlags : uint
     HasDepth = 1u << 4,
     Has3DDepth = 1u << 5,
     ReversedZ = 1u << 6,
+    LinearInput = 1u << 7,
 }
 
 /// <summary>

@@ -10,6 +10,7 @@ internal enum ScenePick
 {
     None,
     World,
+    Effects,
     Camera,
     Actor,
     Prop,

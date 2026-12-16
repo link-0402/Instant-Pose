@@ -269,6 +269,7 @@ internal sealed class SceneWindow : ToolWindow
             ImGui.TableSetupColumn("Part", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Switch", ImGuiTableColumnFlags.WidthFixed, ImGui.GetFrameHeight());
             DrawWorld();
+            DrawEffects();
             DrawCameras(tree);
             DrawActors(tree);
             DrawProps(tree);
@@ -347,7 +348,10 @@ internal sealed class SceneWindow : ToolWindow
                     posing.Camera.Draw(session, posing.FreeKeys, editor.HotkeyTable, roster, posing.Cutscene, dialogs, editor, posing.Places);
                     break;
                 case ScenePick.World:
-                    posing.World.Draw(session, posing.Places);
+                    posing.World.Draw(session);
+                    break;
+                case ScenePick.Effects:
+                    posing.Effects.Draw(session, posing.Places);
                     break;
                 case ScenePick.LightFolder:
                     lightFolders.Draw(session, roster);
@@ -381,6 +385,7 @@ internal sealed class SceneWindow : ToolWindow
             ScenePick.WorldLights => (FontAwesomeIcon.Globe, "Lights"),
             ScenePick.LightFolder => (FontAwesomeIcon.FolderOpen, "Lights folder"),
             ScenePick.Camera => (session.Cameras.Current.Kind == CameraKind.Free || session.Cameras.Flying ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, "Camera"),
+            ScenePick.Effects => (FontAwesomeIcon.Magic, "Effects"),
             _ => (FontAwesomeIcon.Globe, "World"),
         };
         var name = PickedName() ?? kind;
@@ -406,6 +411,7 @@ internal sealed class SceneWindow : ToolWindow
             : null,
         ScenePick.Camera => session.Cameras.Current.Name,
         ScenePick.World => "World",
+        ScenePick.Effects => "Effects",
         ScenePick.WorldLights => "World lights",
         ScenePick.LightFolder => lightFolders.Folder is { } folder ? session.Tree.Find(folder)?.Name : null,
         _ => null,
@@ -467,6 +473,21 @@ internal sealed class SceneWindow : ToolWindow
         if (Row(FontAwesomeIcon.Globe, "World", null, posing.Pick == ScenePick.World))
             Show(ScenePick.World);
         Ui.Tooltip("Time, weather, water, housing, festivals and the environment.");
+        ImGui.Unindent(ImGui.GetTreeNodeToLabelSpacing());
+        ImGui.PopID();
+    }
+
+    private void DrawEffects()
+    {
+        ImGui.PushID("effects");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.Indent(ImGui.GetTreeNodeToLabelSpacing());
+        var fx = session.PostFx;
+        var note = fx.Bypass ? "bypassed" : fx.ActiveCount > 0 ? $"{fx.ActiveCount} on" : null;
+        if (Row(FontAwesomeIcon.Magic, "Effects", note, posing.Pick == ScenePick.Effects))
+            Show(ScenePick.Effects);
+        Ui.Tooltip("Native Direct3D 11 Pre-UI post-processing effects (god rays and filters).");
         ImGui.Unindent(ImGui.GetTreeNodeToLabelSpacing());
         ImGui.PopID();
     }

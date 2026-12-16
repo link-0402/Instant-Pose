@@ -29,8 +29,9 @@ internal enum SceneParts
     Lights = 64,
     Cameras = 128,
     Environment = 256,
+    Effects = 512,
 
-    All = Actors | Looks | YourLook | Links | Poses | Props | Lights | Cameras | Environment,
+    All = Actors | Looks | YourLook | Links | Poses | Props | Lights | Cameras | Environment | Effects,
 }
 
 /// <summary>
@@ -169,6 +170,7 @@ internal interface ISceneLoadGame
     string? SelectCamera(int camera);
 
     EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment);
+    string? ApplyEffects(PostFxRecord effects) => null;
 
     /// <summary>
     /// The scene's folders made again in the Scene window (<see cref="SceneTree.Restore"/>), each child the part this load made or posed for its
@@ -796,6 +798,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (applied.Applied != WorldParts.None)
                 done.Add($"Applied the environment ({EnvFields.Titles(applied.Applied).ToLowerInvariant()}).");
             left.AddRange(applied.Notes.Select(note => $"The environment: {note}"));
+        }
+        if (options.Takes(SceneParts.Effects) && loading.Effects is { HoldsAnything: true } effects)
+        {
+            if (game.ApplyEffects(effects) is { } fxErr)
+                left.Add($"Effects: {fxErr}");
+            else
+                done.Add("Applied native post-processing effects.");
         }
         Next(SceneLoadStage.Done);
     }

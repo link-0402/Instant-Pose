@@ -10,10 +10,10 @@ using KernelDevice = FFXIVClientStructs.FFXIV.Client.Graphics.Kernel.Device;
 namespace InstantPose.Game;
 
 /// <summary>
-/// Hooks FFXIV's D3D11 immediate context (<c>OMSetRenderTargets</c>) and DXGI swapchain (<c>Present</c>, <c>ResizeBuffers</c>)
-/// lazily when god rays are enabled, injecting a 4-pass native HLSL volumetric shader right before the 2D UI draws.
+/// Shared D3D11 Pre-UI hook host: lazily hooks <c>OMSetRenderTargets</c>, <c>Present</c>, and <c>ResizeBuffers</c> whenever at least one
+/// native post-processing effect is enabled in GPose, and drives <see cref="PostFxPipeline"/> cleanly before the 2D HUD/ImGui draws.
 /// </summary>
-internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
+internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 {
     [ThreadStatic]
     private static bool inOurRender;
@@ -36,14 +36,15 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
     private nint targetDevice;
     private nint targetContext;
     private nint targetSwapChain;
-    private GodRayRenderer? renderer;
+    private PostFxPipeline? pipeline;
     private bool disposed;
     private bool hooksCreated;
     private bool hooksEnabled;
 
     // Framework -> Render thread snapshot
     private bool active;
-    private GodRayFrameParams currentParams;
+    private bool bypassSnapshot;
+    private PostFxFrameData currentFrame;
     private nint currentDepthTex;
     private bool depthFellBack;
 
@@ -62,7 +63,7 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
 
     // Live frame diagnostics (zero render-thread allocation unless trace captured)
     public volatile bool ForcePresent;
-    private volatile int traceRequested; // 0=idle, 1=armed (starts after next Present), 2=recording, 3=done
+    private volatile int traceRequested; // 0=idle, 1=armed, 2=recording, 3=done
     private nint tracePrePresentBb;
     private nint tracePostPresentBb;
     private nint traceTargetDepth;
@@ -97,6 +98,40 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
         uint DepthBindFlags,
         OmTraceEntry[] Entries);
 
+    public PostFxHost(Func<bool> inGPose, HookFactory hooks, IPluginLog log)
+    {
+        this.inGPose = inGPose;
+        this.hooks = hooks;
+        this.log = log;
+    }
+
+    public HookStatus OMSetRenderTargetsHook { get; } = new("D3D11 OMSetRenderTargets (PostFX)", "Kernel.Device.D3D11DeviceContext[33]");
+    public HookStatus PresentHook { get; } = new("DXGI Present (PostFX)", "Kernel.Device.SwapChain[8]");
+    public HookStatus ResizeBuffersHook { get; } = new("DXGI ResizeBuffers (PostFX)", "Kernel.Device.SwapChain[13]");
+
+    public bool InGPose => inGPose();
+
+    public PostFxStatus Status
+    {
+        get
+        {
+            var p = pipeline;
+            return new PostFxStatus(
+                hooksEnabled,
+                lastWasPreUi,
+                bypassSnapshot,
+                p?.LastActivePassCount ?? 0,
+                Interlocked.Read(ref framesRendered),
+                Interlocked.Read(ref preUiFrames),
+                Interlocked.Read(ref fallbackFrames),
+                p?.Width ?? 0,
+                p?.Height ?? 0,
+                p?.LastRenderHadDepth ?? false,
+                depthFellBack,
+                lastProblem ?? p?.Problem);
+        }
+    }
+
     public void RequestFrameTrace()
     {
         lock (renderLock)
@@ -115,42 +150,15 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
             return lastTrace;
     }
 
-    public GodRayGame(Func<bool> inGPose, HookFactory hooks, IPluginLog log)
+    public void SyncHooks(bool anyActive)
     {
-        this.inGPose = inGPose;
-        this.hooks = hooks;
-        this.log = log;
-    }
-
-    public HookStatus OMSetRenderTargetsHook { get; } = new("D3D11 OMSetRenderTargets (GodRays)", "Kernel.Device.D3D11DeviceContext[33]");
-    public HookStatus PresentHook { get; } = new("DXGI Present (GodRays)", "Kernel.Device.SwapChain[8]");
-    public HookStatus ResizeBuffersHook { get; } = new("DXGI ResizeBuffers (GodRays)", "Kernel.Device.SwapChain[13]");
-
-    public bool InGPose => inGPose();
-
-    public GodRayStatus Status
-    {
-        get
-        {
-            var r = renderer;
-            return new GodRayStatus(
-                hooksEnabled,
-                lastWasPreUi,
-                Interlocked.Read(ref framesRendered),
-                Interlocked.Read(ref preUiFrames),
-                Interlocked.Read(ref fallbackFrames),
-                r?.Width ?? 0,
-                r?.Height ?? 0,
-                r?.LastRenderHadDepth ?? false,
-                depthFellBack,
-                lastProblem ?? r?.Problem);
-        }
-    }
-
-    public void Apply(GodRaySettings settings)
-    {
-        if (disposed || !settings.Enabled)
+        if (disposed)
             return;
+        if (!anyActive)
+        {
+            Disable();
+            return;
+        }
         EnsureHooks();
         if (hooksCreated && !hooksEnabled)
             EnableHooks();
@@ -161,6 +169,7 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
         lock (stateLock)
         {
             active = false;
+            bypassSnapshot = false;
             currentDepthTex = 0;
         }
         if (hooksEnabled)
@@ -172,19 +181,19 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
             inBackbufferBlit = false;
             renderedThisFrame = false;
             lastWasPreUi = false;
-            renderer?.ReleaseTargets();
+            pipeline?.ReleaseTargets();
         }
     }
 
     /// <summary>
-    /// Samples live FFXIV camera, depth target, and optional linked light on the framework thread and publishes GPU constants.
+    /// Samples live FFXIV camera, depth target, and linked scene entities on the framework thread and publishes GPU constants.
     /// </summary>
-    public void Tick(GodRaySettings settings, LightList lights)
+    public void Tick(PostFxController controller, LightList lights, float totalSeconds)
     {
         if (disposed)
             return;
 
-        if (!settings.Enabled || !inGPose())
+        if (!controller.AnyEnabled || !inGPose())
         {
             Disable();
             return;
@@ -208,20 +217,33 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
             return;
 
         var camera = GameCamera.Read();
-        var nearPlane = ReadNearPlane();
+        var (nearPlane, farPlane) = ReadPlanes();
         var depthSel = depthTarget.Read(DepthMode.WithHairStrands);
         var depthTex = depthSel is { Resource: not 0 } sel ? (nint)sel.Resource : 0;
         var depthScale = depthSel is { Width: > 0, Height: > 0, SceneWidth: > 0, SceneHeight: > 0 } ds
             ? new Vector2((float)ds.SceneWidth / ds.Width, (float)ds.SceneHeight / ds.Height)
             : Vector2.One;
 
+        var isOrtho = camera is { Projection: var proj } && PoseGizmo.IsOrtho(proj);
+        var reversedZ = !isOrtho;
+
+        var invViewProj = Matrix4x4.Identity;
+        var camPos = Vector3.Zero;
+        if (camera is { View: var v, Projection: var p })
+        {
+            if (Matrix4x4.Invert(v * p, out var inv))
+                invViewProj = inv;
+            if (GameCamera.Position(v) is { } cp)
+                camPos = cp;
+        }
+
+        var gr = controller.GodRays;
         Vector3? linkedLight = null;
-        if (settings.SourceMode == GodRaySourceMode.Light && settings.LinkedLightId is { } lightId)
+        if (gr.Enabled && gr.SourceMode == GodRaySourceMode.Light && gr.LinkedLightId is { } lightId)
             linkedLight = lights.Read(lightId)?.Values.Position;
 
-        var reversedZ = camera is not { Projection: var proj } || !PoseGizmo.IsOrtho(proj);
-        var built = GodRayMath.Build(
-            settings,
+        var builtGodRays = GodRayMath.Build(
+            gr,
             width,
             height,
             nearPlane,
@@ -231,9 +253,30 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
             camera: camera,
             linkedLightWorld: linkedLight);
 
+        var frame = new PostFxFrameData
+        {
+            Width = width,
+            Height = height,
+            NearPlane = nearPlane,
+            FarPlane = farPlane,
+            TimeSeconds = totalSeconds,
+            DepthScale = depthScale,
+            HasDepth = depthTex != 0,
+            ReversedZ = reversedZ,
+            IsOrtho = isOrtho,
+            Bypass = controller.Bypass,
+            View = camera?.View ?? Matrix4x4.Identity,
+            Projection = camera?.Projection ?? Matrix4x4.Identity,
+            InvViewProj = invViewProj,
+            CameraPos = camPos,
+            GodRaysActive = gr.Enabled,
+            GodRays = builtGodRays,
+        };
+
         lock (stateLock)
         {
-            currentParams = built;
+            currentFrame = frame;
+            bypassSnapshot = controller.Bypass;
             currentDepthTex = depthTex;
             depthFellBack = depthSel?.FellBack ?? false;
             active = true;
@@ -265,8 +308,8 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
 
         lock (renderLock)
         {
-            renderer?.Dispose();
-            renderer = null;
+            pipeline?.Dispose();
+            pipeline = null;
             cachedBackbufferTex = 0;
         }
     }
@@ -298,11 +341,16 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
 
         if (omHook == null || presentHook == null || resizeHook == null)
         {
-            lastProblem = "Could not install D3D11/DXGI hooks for god rays.";
+            lastProblem = "Could not install D3D11/DXGI hooks for post-processing.";
             return;
         }
 
-        renderer ??= new GodRayRenderer(targetDevice);
+        if (pipeline == null)
+        {
+            pipeline = new PostFxPipeline(targetDevice);
+            pipeline.Register(new GodRayPass());
+        }
+
         RefreshBackbufferPointer();
         hooksCreated = true;
         lastProblem = null;
@@ -402,7 +450,7 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
                     traceBuffer[idx] = traceBuffer[idx] with { TriggeredHere = true };
                     traceRanAtOmIndex = idx;
                 }
-                RunGodRayPass(context, isPreUi: true);
+                RunPostFxPass(context, isPreUi: true);
             }
         }
         catch (Exception ex)
@@ -455,7 +503,7 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
                     renderedThisFrame = true;
                     if (traceRequested == 2)
                         traceRanAtPresent = true;
-                    RunGodRayPass(targetContext, isPreUi: false);
+                    RunPostFxPass(targetContext, isPreUi: false);
                 }
 
                 if (traceRequested == 2)
@@ -475,7 +523,7 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
                     var count = Math.Min(traceOmCount, traceBuffer.Length);
                     var copy = new OmTraceEntry[count];
                     Array.Copy(traceBuffer, copy, count);
-                    var r = renderer;
+                    var p = pipeline;
                     lock (renderLock)
                     {
                         lastTrace = new FrameTraceSnapshot(
@@ -485,13 +533,13 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
                             traceOmCount,
                             traceRanAtOmIndex,
                             traceRanAtPresent,
-                            r?.LastBackbufferFormat ?? 0,
-                            r?.LastBackbufferBindFlags ?? 0,
-                            r?.LastBackbufferSamples ?? 0,
-                            r?.LastDepthFormat ?? 0,
-                            r?.LastDepthWidth ?? 0,
-                            r?.LastDepthHeight ?? 0,
-                            r?.LastDepthBindFlags ?? 0,
+                            p?.LastBackbufferFormat ?? 0,
+                            p?.LastBackbufferBindFlags ?? 0,
+                            p?.LastBackbufferSamples ?? 0,
+                            p?.LastDepthFormat ?? 0,
+                            p?.LastDepthWidth ?? 0,
+                            p?.LastDepthHeight ?? 0,
+                            p?.LastDepthBindFlags ?? 0,
                             copy);
                         traceRequested = 3;
                     }
@@ -532,7 +580,7 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
                     seen3dThisFrame = false;
                     inBackbufferBlit = false;
                     renderedThisFrame = false;
-                    renderer?.ReleaseTargets();
+                    pipeline?.ReleaseTargets();
                 }
             }
             catch (Exception ex)
@@ -545,27 +593,27 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
         return orig(swapChain, bufferCount, width, height, newFormat, swapChainFlags);
     }
 
-    private void RunGodRayPass(nint context, bool isPreUi)
+    private void RunPostFxPass(nint context, bool isPreUi)
     {
-        GodRayFrameParams frame;
+        PostFxFrameData frame;
         nint depthTex;
         lock (stateLock)
         {
             if (!active)
                 return;
-            frame = currentParams;
+            frame = currentFrame;
             depthTex = currentDepthTex;
         }
 
         lock (renderLock)
         {
-            if (disposed || renderer == null || cachedBackbufferTex == 0)
+            if (disposed || pipeline == null || cachedBackbufferTex == 0)
                 return;
 
             inOurRender = true;
             try
             {
-                if (renderer.Render(context, cachedBackbufferTex, depthTex, frame))
+                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame))
                 {
                     Interlocked.Increment(ref framesRendered);
                     if (isPreUi)
@@ -573,11 +621,11 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
                     else
                         Interlocked.Increment(ref fallbackFrames);
                     lastWasPreUi = isPreUi;
-                    lastProblem = renderer.Problem;
+                    lastProblem = pipeline.Problem;
                 }
                 else
                 {
-                    lastProblem = renderer.Problem;
+                    lastProblem = pipeline.Problem;
                 }
             }
             finally
@@ -587,18 +635,19 @@ internal sealed unsafe class GodRayGame : IGodRayGame, IDisposable
         }
     }
 
-    private static float ReadNearPlane()
+    private static (float Near, float Far) ReadPlanes()
     {
         var mgr = CameraManager.Instance();
         if (mgr == null)
-            return 0.1f;
+            return (0.1f, 1000f);
         var cam = mgr->GetActiveCamera();
         if (cam == null)
-            return 0.1f;
+            return (0.1f, 1000f);
         var render = cam->CameraBase.SceneCamera.RenderCamera;
         if (render == null)
-            return 0.1f;
-        var near = render->NearPlane;
-        return float.IsFinite(near) && near > 1e-4f ? near : 0.1f;
+            return (0.1f, 1000f);
+        var near = float.IsFinite(render->NearPlane) && render->NearPlane > 1e-4f ? render->NearPlane : 0.1f;
+        var far = float.IsFinite(render->FarPlane) && render->FarPlane > near ? render->FarPlane : 1000f;
+        return (near, far);
     }
 }

@@ -26,11 +26,16 @@ internal static unsafe class D3D11Interop
     public const uint D3D11CpuAccessRead = 0x20000;
     public const uint D3D11MapRead = 1;
     public const uint D3D11SrvDimensionTexture2D = 4;
+    public const uint D3D11SrvDimensionTexture3D = 8;
     public const uint D3D11RtvDimensionTexture2D = 4;
     public const uint D3D11FilterMinMagMipPoint = 0;
     public const uint D3D11FilterMinMagMipLinear = 0x15;
     public const uint D3D11TextureAddressClamp = 3;
     public const uint D3D11ComparisonNever = 1;
+    public const uint D3D11BlendZero = 1;
+    public const uint D3D11BlendOne = 2;
+    public const uint D3D11BlendSrcAlpha = 5;
+    public const uint D3D11BlendInvSrcAlpha = 6;
     public const uint D3D11FillSolid = 3;
     public const uint D3D11CullNone = 1;
     public const uint D3D11PrimitiveTopologyTriangleList = 4;
@@ -45,9 +50,11 @@ internal static unsafe class D3D11Interop
     public const uint DxgiFormatR32FloatX8X24Typeless = 21;
     public const uint DxgiFormatR10G10B10A2Typeless = 23;
     public const uint DxgiFormatR10G10B10A2Unorm = 24;
+    public const uint DxgiFormatR11G11B10Float = 26;
     public const uint DxgiFormatR8G8B8A8Typeless = 27;
     public const uint DxgiFormatR8G8B8A8Unorm = 28;
     public const uint DxgiFormatR8G8B8A8UnormSrgb = 29;
+    public const uint DxgiFormatR16G16Float = 34;
     public const uint DxgiFormatR32Typeless = 39;
     public const uint DxgiFormatD32Float = 40;
     public const uint DxgiFormatR32Float = 41;
@@ -80,6 +87,20 @@ internal static unsafe class D3D11Interop
         public uint ArraySize;
         public uint Format;
         public DxgiSampleDesc SampleDesc;
+        public uint Usage;
+        public uint BindFlags;
+        public uint CpuAccessFlags;
+        public uint MiscFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D3D11Texture3DDesc
+    {
+        public uint Width;
+        public uint Height;
+        public uint Depth;
+        public uint MipLevels;
+        public uint Format;
         public uint Usage;
         public uint BindFlags;
         public uint CpuAccessFlags;
@@ -327,6 +348,16 @@ internal static unsafe class D3D11Interop
         return hr;
     }
 
+    public static int DeviceCreateTexture3D(nint dev, in D3D11Texture3DDesc desc, D3D11SubresourceData* initialData, out nint tex)
+    {
+        var d = desc;
+        nint t = 0;
+        var fn = (delegate* unmanaged[Stdcall]<nint, D3D11Texture3DDesc*, D3D11SubresourceData*, nint*, int>)VtblSlot(dev, 6);
+        var hr = fn(dev, &d, initialData, &t);
+        tex = t;
+        return hr;
+    }
+
     public static int DeviceCreateShaderResourceView(nint dev, nint resource, D3D11ShaderResourceViewDesc* desc, out nint srv)
     {
         nint s = 0;
@@ -403,6 +434,9 @@ internal static unsafe class D3D11Interop
         return hr;
     }
 
+    public static void ContextVSSetConstantBuffers(nint ctx, uint startSlot, uint numBuffers, nint* buffers) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 7))(ctx, startSlot, numBuffers, buffers);
+
     public static void ContextPSSetShaderResources(nint ctx, uint startSlot, uint numViews, nint* srvs) =>
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 8))(ctx, startSlot, numViews, srvs);
 
@@ -436,11 +470,21 @@ internal static unsafe class D3D11Interop
     public static void ContextIASetInputLayout(nint ctx, nint inputLayout) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, void>)VtblSlot(ctx, 17))(ctx, inputLayout);
 
+    public static void ContextDrawInstanced(nint ctx, uint vertexCountPerInstance, uint instanceCount, uint startVertexLocation, uint startInstanceLocation) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, uint, uint, void>)VtblSlot(ctx, 21))(
+            ctx, vertexCountPerInstance, instanceCount, startVertexLocation, startInstanceLocation);
+
     public static void ContextGSSetShader(nint ctx, nint gs, nint* classInstances, uint numClassInstances) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)VtblSlot(ctx, 23))(ctx, gs, classInstances, numClassInstances);
 
     public static void ContextIASetPrimitiveTopology(nint ctx, uint topology) =>
         ((delegate* unmanaged[Stdcall]<nint, uint, void>)VtblSlot(ctx, 24))(ctx, topology);
+
+    public static void ContextVSSetShaderResources(nint ctx, uint startSlot, uint numViews, nint* srvs) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 25))(ctx, startSlot, numViews, srvs);
+
+    public static void ContextVSSetSamplers(nint ctx, uint startSlot, uint numSamplers, nint* samplers) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 26))(ctx, startSlot, numSamplers, samplers);
 
     public static void ContextOMSetRenderTargets(nint ctx, uint numViews, nint* rtvs, nint dsv) =>
         ((delegate* unmanaged[Stdcall]<nint, uint, nint*, nint, void>)VtblSlot(ctx, ContextOMSetRenderTargetsSlot))(ctx, numViews, rtvs, dsv);
@@ -460,6 +504,10 @@ internal static unsafe class D3D11Interop
     public static void ContextRSSetScissorRects(nint ctx, uint numRects, D3D11Rect* rects) =>
         ((delegate* unmanaged[Stdcall]<nint, uint, D3D11Rect*, void>)VtblSlot(ctx, 45))(ctx, numRects, rects);
 
+    public static void ContextCopySubresourceRegion(nint ctx, nint dstResource, uint dstSubresource, uint dstX, uint dstY, uint dstZ, nint srcResource, uint srcSubresource, nint srcBox) =>
+        ((delegate* unmanaged[Stdcall]<nint, nint, uint, uint, uint, uint, nint, uint, nint, void>)VtblSlot(ctx, 46))(
+            ctx, dstResource, dstSubresource, dstX, dstY, dstZ, srcResource, srcSubresource, srcBox);
+
     public static void ContextCopyResource(nint ctx, nint dst, nint src) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, nint, void>)VtblSlot(ctx, 47))(ctx, dst, src);
 
@@ -467,11 +515,17 @@ internal static unsafe class D3D11Interop
         ((delegate* unmanaged[Stdcall]<nint, nint, uint, nint, nint, uint, uint, void>)VtblSlot(ctx, 48))(
             ctx, dstResource, dstSubresource, dstBox, srcData, srcRowPitch, srcDepthPitch);
 
+    public static void ContextClearRenderTargetView(nint ctx, nint rtv, float* colorRgba) =>
+        ((delegate* unmanaged[Stdcall]<nint, nint, float*, void>)VtblSlot(ctx, 50))(ctx, rtv, colorRgba);
+
     public static void ContextHSSetShader(nint ctx, nint hs, nint* classInstances, uint numClassInstances) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)VtblSlot(ctx, 60))(ctx, hs, classInstances, numClassInstances);
 
     public static void ContextDSSetShader(nint ctx, nint ds, nint* classInstances, uint numClassInstances) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)VtblSlot(ctx, 64))(ctx, ds, classInstances, numClassInstances);
+
+    public static void ContextVSGetConstantBuffers(nint ctx, uint startSlot, uint numBuffers, nint* buffers) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 72))(ctx, startSlot, numBuffers, buffers);
 
     public static void ContextPSGetShaderResources(nint ctx, uint startSlot, uint numViews, nint* srvs) =>
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 73))(ctx, startSlot, numViews, srvs);
@@ -496,6 +550,12 @@ internal static unsafe class D3D11Interop
 
     public static void ContextIAGetPrimitiveTopology(nint ctx, uint* topology) =>
         ((delegate* unmanaged[Stdcall]<nint, uint*, void>)VtblSlot(ctx, 83))(ctx, topology);
+
+    public static void ContextVSGetShaderResources(nint ctx, uint startSlot, uint numViews, nint* srvs) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 84))(ctx, startSlot, numViews, srvs);
+
+    public static void ContextVSGetSamplers(nint ctx, uint startSlot, uint numSamplers, nint* samplers) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)VtblSlot(ctx, 85))(ctx, startSlot, numSamplers, samplers);
 
     public static void ContextOMGetRenderTargets(nint ctx, uint numViews, nint* rtvs, nint* dsv) =>
         ((delegate* unmanaged[Stdcall]<nint, uint, nint*, nint*, void>)VtblSlot(ctx, 89))(ctx, numViews, rtvs, dsv);
@@ -563,9 +623,10 @@ internal unsafe struct D3D11StateBackup
     private const int MaxRtvs = 8;
     private const int MaxViewports = 16;
     private const int MaxClassInstances = 16;
-    private const int SavedSrvs = 3;
+    private const int SavedSrvs = 6;
     private const int SavedSamplers = 2;
-    private const int SavedCbs = 1;
+    private const int SavedCbs = 2;
+    private const int SavedVsSlots = 2;
 
     private fixed long rtvs[MaxRtvs];
     private nint dsv;
@@ -601,6 +662,9 @@ internal unsafe struct D3D11StateBackup
     private fixed long psSrvs[SavedSrvs];
     private fixed long psSamplers[SavedSamplers];
     private fixed long psCbs[SavedCbs];
+    private fixed long vsSrvs[SavedVsSlots];
+    private fixed long vsSamplers[SavedVsSlots];
+    private fixed long vsCbs[SavedVsSlots];
 
     public static D3D11StateBackup Capture(nint ctx)
     {
@@ -633,6 +697,9 @@ internal unsafe struct D3D11StateBackup
         D3D11Interop.ContextPSGetShaderResources(ctx, 0, SavedSrvs, (nint*)b.psSrvs);
         D3D11Interop.ContextPSGetSamplers(ctx, 0, SavedSamplers, (nint*)b.psSamplers);
         D3D11Interop.ContextPSGetConstantBuffers(ctx, 0, SavedCbs, (nint*)b.psCbs);
+        D3D11Interop.ContextVSGetShaderResources(ctx, 0, SavedVsSlots, (nint*)b.vsSrvs);
+        D3D11Interop.ContextVSGetSamplers(ctx, 0, SavedVsSlots, (nint*)b.vsSamplers);
+        D3D11Interop.ContextVSGetConstantBuffers(ctx, 0, SavedVsSlots, (nint*)b.vsCbs);
 
         return b;
     }
@@ -718,6 +785,36 @@ internal unsafe struct D3D11StateBackup
                 var p = (nint)pCbs[i];
                 D3D11Interop.SafeRelease(ref p);
                 pCbs[i] = 0;
+            }
+        }
+        fixed (long* pVsSrvs = vsSrvs)
+        {
+            D3D11Interop.ContextVSSetShaderResources(ctx, 0, SavedVsSlots, (nint*)pVsSrvs);
+            for (var i = 0; i < SavedVsSlots; i++)
+            {
+                var p = (nint)pVsSrvs[i];
+                D3D11Interop.SafeRelease(ref p);
+                pVsSrvs[i] = 0;
+            }
+        }
+        fixed (long* pVsSmp = vsSamplers)
+        {
+            D3D11Interop.ContextVSSetSamplers(ctx, 0, SavedVsSlots, (nint*)pVsSmp);
+            for (var i = 0; i < SavedVsSlots; i++)
+            {
+                var p = (nint)pVsSmp[i];
+                D3D11Interop.SafeRelease(ref p);
+                pVsSmp[i] = 0;
+            }
+        }
+        fixed (long* pVsCbs = vsCbs)
+        {
+            D3D11Interop.ContextVSSetConstantBuffers(ctx, 0, SavedVsSlots, (nint*)pVsCbs);
+            for (var i = 0; i < SavedVsSlots; i++)
+            {
+                var p = (nint)pVsCbs[i];
+                D3D11Interop.SafeRelease(ref p);
+                pVsCbs[i] = 0;
             }
         }
     }

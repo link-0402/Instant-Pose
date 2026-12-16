@@ -53,7 +53,8 @@ internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidd
 /// the folders, and an optional preview picture (a PNG or JPEG in base64).
 /// </summary>
 internal sealed record SceneRecord(DateTime Saved, uint Territory, uint Map, SceneOrigin Origin, IReadOnlyList<SceneActor> Actors, IReadOnlyList<ScenePropEntry> Props,
-    IReadOnlyList<SceneLightEntry> Lights, IReadOnlyList<SceneCameraEntry> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneFolder> Folders, string? Image = null);
+    IReadOnlyList<SceneLightEntry> Lights, IReadOnlyList<SceneCameraEntry> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneFolder> Folders, string? Image = null,
+    PostFxRecord? Effects = null);
 
 /// <summary>
 /// A scene file read: the scene, with what was left out of it and why (each a sentence), or no scene and why the file was refused whole.
@@ -129,6 +130,8 @@ internal static class SceneRecords
             return "More than one camera is marked current.";
         if (scene.Environment is { } environment && EnvironmentRecords.Problem(environment) is { } world)
             return $"Environment: {world}";
+        if (scene.Effects is { } effects && PostFxRecords.Problem(effects) is { } fx)
+            return $"Effects: {fx}";
         if (scene.Image is { } image && ImageProblem(image) is { } picture)
             return $"Thumbnail: {picture}";
         return IdProblem(scene) ?? FolderProblem(scene);
@@ -365,6 +368,7 @@ internal static class SceneRecords
                 ["Track"] = camera.Track is { } track ? Id(track) : null,
             })]),
             ["Environment"] = scene.Environment is { } environment ? EnvironmentRecords.Write(environment) : null,
+            ["Effects"] = scene.Effects is { } effects ? PostFxRecords.Write(effects) : null,
             ["Folders"] = new JsonArray([.. scene.Folders.Select(folder => (JsonNode)new JsonObject
             {
                 ["Id"] = Id(folder.Id), ["Name"] = folder.Name.Trim(), ["Parent"] = folder.Parent is { } parent ? Id(parent) : null, ["Hidden"] = folder.Hidden,
@@ -514,6 +518,9 @@ internal static class SceneRecords
         EnvironmentRecord? environment = null;
         if (Optional(root, "Environment") is { } world && (environment = EnvironmentRecords.Read(world, out var worldProblem)) == null)
             left.Add($"Skipped the environment: {worldProblem}");
+        PostFxRecord? effects = null;
+        if (root.TryGetPropertyValue("Effects", out var fxNode) && fxNode != null && (effects = PostFxRecords.Read(fxNode, out var fxProblem)) == null)
+            left.Add($"Skipped the effects: {fxProblem}");
         var image = Optional(root, "Image")?.GetValue<string>();
         if (image != null && ImageProblem(image) is { } picture)
         {
@@ -570,7 +577,7 @@ internal static class SceneRecords
             folders[i] = folders[i] with { Setup = setup with { Subject = null } };
             left.Add($"Folder '{folders[i].Name}': its lighting setup was set on a skipped actor, so it keeps its centre without one.");
         }
-        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image);
+        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image, effects);
         return Problem(scene) is { } problem ? Refused(problem.TrimEnd('.')) : new SceneRead(scene, left, null);
     }
 

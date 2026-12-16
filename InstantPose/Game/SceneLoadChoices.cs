@@ -17,7 +17,7 @@ internal static class SceneLoadChoices
     public static readonly SceneParts[] Each =
     [
         SceneParts.Actors, SceneParts.Looks, SceneParts.YourLook, SceneParts.Links, SceneParts.Poses, SceneParts.Props, SceneParts.Lights,
-        SceneParts.Cameras, SceneParts.Environment,
+        SceneParts.Cameras, SceneParts.Environment, SceneParts.Effects,
     ];
 
     public static string Name(SceneParts part) => part switch
@@ -31,6 +31,7 @@ internal static class SceneLoadChoices
         SceneParts.Lights => "Lights",
         SceneParts.Cameras => "Cameras",
         SceneParts.Environment => "Environment",
+        SceneParts.Effects => "Effects",
         _ => part.ToString(),
     };
 
@@ -45,6 +46,7 @@ internal static class SceneLoadChoices
         SceneParts.Lights => "Add the saved lights, on or off as saved.",
         SceneParts.Cameras => "Add the saved cameras and switch to the scene's active one.",
         SceneParts.Environment => "Apply the saved time, weather, environment settings and water freeze.",
+        SceneParts.Effects => "Apply the saved native post-processing effects (god rays and filters).",
         _ => string.Empty,
     };
 

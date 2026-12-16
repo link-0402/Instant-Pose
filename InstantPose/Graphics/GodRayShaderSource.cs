@@ -33,6 +33,7 @@ static const uint FLAG_USE_DEPTH    = 1u << 3;
 static const uint FLAG_HAS_DEPTH    = 1u << 4;
 static const uint FLAG_HAS_3D_DEPTH = 1u << 5;
 static const uint FLAG_REVERSED_Z   = 1u << 6;
+static const uint FLAG_LINEAR_INPUT = 1u << 7;
 
 struct VSOut
 {
@@ -125,12 +126,15 @@ float4 PS_BrightPass(VSOut i) : SV_Target
     };
 
     float3 sum = 0.0;
+    bool isLinearIn = (Flags0.z & FLAG_LINEAR_INPUT) != 0u;
+
     [unroll]
     for (int k = 0; k < 4; ++k)
     {
         float2 tuv = saturate(taps[k]);
-        float3 colSrgb = saturate(ColorTex.SampleLevel(LinearClamp, tuv, 0).rgb);
-        float3 colLin = ToLinear(colSrgb);
+        float3 sampled = max(ColorTex.SampleLevel(LinearClamp, tuv, 0).rgb, 0.0);
+        float3 colLin = isLinearIn ? sampled : ToLinear(saturate(sampled));
+        float3 colSrgb = isLinearIn ? saturate(ToSRGB(sampled)) : saturate(sampled);
         float srgbLuma = dot(colSrgb, float3(0.2126, 0.7152, 0.0722));
         float srgbPeak = max(colSrgb.r, max(colSrgb.g, colSrgb.b));
         float lum = lerp(srgbLuma, srgbPeak, 0.35);
@@ -298,15 +302,16 @@ float4 PS_Combine(VSOut i) : SV_Target
     float4 baseSample = ColorTex.SampleLevel(PointClamp, i.Uv, 0);
     float3 baseColor = baseSample.rgb;
 
+    bool isLinearIn = (Flags0.z & FLAG_LINEAR_INPUT) != 0u;
     uint debugView = Flags0.y;
     float effIntensity = Ray0.w;
     if (debugView == 0u && effIntensity <= 1e-4)
-        return baseSample;
+        return isLinearIn ? float4(max(baseColor, 0.0), baseSample.a) : baseSample;
 
     if (debugView == 1u)
     {
         float3 brightMask = SanitizeColor(RaysTex.SampleLevel(LinearClamp, i.Uv, 0).rgb);
-        return float4(saturate(ToSRGB(brightMask)), baseSample.a);
+        return isLinearIn ? float4(brightMask, baseSample.a) : float4(saturate(ToSRGB(brightMask)), baseSample.a);
     }
 
     bool hasDepth   = (Flags0.z & FLAG_HAS_DEPTH) != 0u;
@@ -340,21 +345,22 @@ float4 PS_Combine(VSOut i) : SV_Target
     }
 
     if (debugView == 2u)
-        return float4(saturate(ToSRGB(rays)), baseSample.a);
+        return isLinearIn ? float4(rays, baseSample.a) : float4(saturate(ToSRGB(rays)), baseSample.a);
 
-    float3 workColor = ToLinear(baseColor);
+    float3 workColor = isLinearIn ? max(baseColor, 0.0) : ToLinear(baseColor);
     float3 result;
     if ((Flags0.z & FLAG_SCREEN_BLEND) != 0u)
     {
         float3 softRays = 1.0 - exp(-max(rays, 0.0));
-        result = 1.0 - (1.0 - saturate(workColor)) * (1.0 - softRays);
+        float3 hdrHeadroom = max(workColor - 1.0, 0.0);
+        result = (1.0 - (1.0 - saturate(workColor)) * (1.0 - softRays)) + hdrHeadroom;
     }
     else
     {
         result = workColor + rays;
     }
 
-    return float4(saturate(ToSRGB(result)), baseSample.a);
+    return isLinearIn ? float4(max(result, 0.0), baseSample.a) : float4(saturate(ToSRGB(result)), baseSample.a);
 }
 """;
 }

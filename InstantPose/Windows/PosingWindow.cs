@@ -151,6 +151,7 @@ internal sealed class PosingWindow : ToolWindow
         escape = new EscapeGuard(keys, () => EscapeRanThisFrame);
         ActorPresets = new PresetPanel(CloseOnEscape);
         World = new WorldPanel(textures, data, CloseOnEscape);
+        Effects = new EffectsPanel(CloseOnEscape);
         lights = new LightPanel(textures, CloseOnEscape, keys);
         ActorPanel = new ActorPanel(this);
         Size = new Vector2(640, 660);
@@ -196,6 +197,9 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The world's editor, which the main window's details draw.</summary>
     internal WorldPanel World { get; }
+
+    /// <summary>The native Pre-UI post-processing effects editor, separate from the World panel.</summary>
+    internal EffectsPanel Effects { get; }
 
     /// <summary>The actor presets, which the actor presets window draws.</summary>
     internal PresetPanel ActorPresets { get; }

@@ -1,0 +1,134 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text;
+using InstantPose.Game;
+
+namespace InstantPose.Graphics;
+
+/// <summary>
+/// Per-frame shared state prepared on the framework thread (or test harness) and consumed by active <see cref="IPostFxPass"/> stages.
+/// Pure data container compiled into both InstantPose and InstantPose.Tests.
+/// </summary>
+internal struct PostFxFrameData
+{
+    public uint Width { get; set; }
+    public uint Height { get; set; }
+    public float NearPlane { get; set; }
+    public float FarPlane { get; set; }
+    public float TimeSeconds { get; set; }
+    public Vector2 DepthScale { get; set; }
+    public bool HasDepth { get; set; }
+    public bool ReversedZ { get; set; }
+    public bool IsOrtho { get; set; }
+    public bool Bypass { get; set; }
+    public Matrix4x4 View { get; set; }
+    public Matrix4x4 Projection { get; set; }
+    public Matrix4x4 InvViewProj { get; set; }
+    public Vector3 CameraPos { get; set; }
+
+    // Effect payloads
+    public bool GodRaysActive { get; set; }
+    public GodRayFrameParams GodRays { get; set; }
+}
+
+/// <summary>
+/// Execution context handed to each <see cref="IPostFxPass"/> by <see cref="PostFxPipeline"/> inside a single
+/// <see cref="D3D11StateBackup"/> block. All color inputs/outputs live in linear <c>RGBA16F</c>.
+/// </summary>
+internal readonly unsafe struct PostFxExecContext
+{
+    public nint Device { get; init; }
+    public nint Context { get; init; }
+    public uint Width { get; init; }
+    public uint Height { get; init; }
+    public nint VsFullscreen { get; init; }
+    public nint SamplerLinear { get; init; }
+    public nint SamplerPoint { get; init; }
+    public nint BlendOpaque { get; init; }
+    public nint BlendAlpha { get; init; }
+    public nint BlendAdditive { get; init; }
+    public nint DepthDisabled { get; init; }
+    public nint RasterNone { get; init; }
+    public nint SceneCopySrv { get; init; }
+    public nint DepthSrv { get; init; }
+    public nint InputSrv { get; init; }
+    public nint OutputRtv { get; init; }
+    public PostFxFrameData Frame { get; init; }
+
+    public bool CompileShader(string source, string sourceName, string entry, string target, out nint blob, out string? problem)
+    {
+        blob = 0;
+        problem = null;
+        var bytes = Encoding.UTF8.GetBytes(source);
+        nint errBlob = 0;
+        try
+        {
+            int hr;
+            fixed (byte* pSrc = bytes)
+                hr = D3D11Interop.D3DCompile((nint)pSrc, (nuint)bytes.Length, sourceName, 0, 0, entry, target, 0, 0, out blob, out errBlob);
+
+            if (hr >= 0 && blob != 0)
+                return true;
+
+            var msg = errBlob != 0
+                ? Marshal.PtrToStringAnsi(D3D11Interop.BlobGetBufferPointer(errBlob), (int)D3D11Interop.BlobGetBufferSize(errBlob))
+                : $"HRESULT 0x{hr:X8}";
+            problem = $"D3DCompile ({entry}/{target}) failed: {msg?.Trim()}";
+            return false;
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref errBlob);
+        }
+    }
+
+    public bool CompileVertexShader(string source, string sourceName, string entry, out nint shader, out string? problem)
+    {
+        shader = 0;
+        if (!CompileShader(source, sourceName, entry, "vs_5_0", out var blob, out problem))
+            return false;
+        try
+        {
+            var hr = D3D11Interop.DeviceCreateVertexShader(
+                Device, D3D11Interop.BlobGetBufferPointer(blob), D3D11Interop.BlobGetBufferSize(blob), 0, out shader);
+            if (hr >= 0)
+                return true;
+            problem = $"CreateVertexShader ({entry}) failed: 0x{hr:X8}";
+            return false;
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref blob);
+        }
+    }
+
+    public bool CompilePixelShader(string source, string sourceName, string entry, out nint shader, out string? problem)
+    {
+        shader = 0;
+        if (!CompileShader(source, sourceName, entry, "ps_5_0", out var blob, out problem))
+            return false;
+        try
+        {
+            var hr = D3D11Interop.DeviceCreatePixelShader(
+                Device, D3D11Interop.BlobGetBufferPointer(blob), D3D11Interop.BlobGetBufferSize(blob), 0, out shader);
+            if (hr >= 0)
+                return true;
+            problem = $"CreatePixelShader ({entry}) failed: 0x{hr:X8}";
+            return false;
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref blob);
+        }
+    }
+}
+
+internal interface IPostFxPass : IDisposable
+{
+    string Id { get; }
+    int Order { get; }
+    string? Problem { get; }
+    bool IsActive(in PostFxFrameData frame);
+    bool Execute(in PostFxExecContext ctx);
+    void ReleaseTargets();
+}
