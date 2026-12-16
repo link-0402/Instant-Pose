@@ -27,6 +27,8 @@ internal struct PostFxFrameData
     public Vector3 CameraPos { get; set; }
 
     // Effect payloads
+    public bool DepthLightingActive { get; set; }
+    public DepthLightingFrameParams DepthLighting { get; set; }
     public bool BackdropActive { get; set; }
     public BackdropFrameParams Backdrop { get; set; }
     public string? BackdropImagePath { get; set; }
@@ -34,6 +36,9 @@ internal struct PostFxFrameData
     public float BackdropImageScale { get; set; }
     public bool HeightFogActive { get; set; }
     public HeightFogFrameParams HeightFog { get; set; }
+    public bool ParticlesActive { get; set; }
+    public ParticleFrameParams Particles { get; set; }
+    public string? ParticleSpritePath { get; set; }
     public bool GodRaysActive { get; set; }
     public GodRayFrameParams GodRays { get; set; }
     public bool BloomFlareActive { get; set; }

@@ -13,10 +13,14 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class EffectsPanel(Action closeOnEscape)
 {
+    private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO only", "Rim only"];
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
     private static readonly string[] BackdropFitNames = ["Cover", "Contain", "Stretch"];
     private static readonly string[] BackdropDebugNames = ["Final", "Matte only"];
     private static readonly string[] FogDebugNames = ["Final", "Fog only"];
+    private static readonly string[] ParticleStyleNames = ["Dust motes", "Snow", "Sakura petals", "Rain streaks", "Warm embers", "Bokeh orbs"];
+    private static readonly string[] ParticleAnchorNames = ["Camera", "Selected actor"];
+    private static readonly string[] ParticleDebugNames = ["Final", "Particles only"];
     private static readonly string[] BloomDebugNames = ["Final", "Bloom & flares only"];
     private static readonly string[] GodRaySourceNames = ["Directional", "Screen", "World spot", "Light"];
     private static readonly string[] GodRayDebugNames = ["Final", "Bright mask", "Rays only"];
@@ -63,12 +67,182 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             Ui.Banner("fx-problem", Severity.Warning, err);
 
         DrawPresets(session, fx);
+        DrawDepthLighting(fx);
         DrawDepthBackdrop(session, fx);
         DrawHeightFog(session, fx);
+        DrawParticles(session, fx);
         DrawGodRays(session, fx, places);
         DrawBloomFlare(fx);
         DrawBokehDof(session, fx, places);
         DrawColorGrade(session, fx);
+    }
+
+    private void DrawDepthLighting(PostFxController fx)
+    {
+        var s = fx.DepthLighting;
+        Ui.SectionHeader("Contact shadows & rim", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable contact AO & rim##fx-dl-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Depth-reconstructed GTAO contact shadows under boots, skirts & props plus an editorial silhouette rim light.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetDepthLighting(next);
+            return;
+        }
+
+        var firstPreset = true;
+        foreach (var name in DepthLightingPresets.Names)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-dl-preset-{shortName}"))
+                problem = fx.ApplyDepthLightingPreset(name);
+            Ui.Tooltip($"Apply the {name} contact AO & rim preset.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+        if (ImGui.SmallButton("Reset##fx-dl-reset"))
+        {
+            next = DepthLightingSettings.Default with { Enabled = true };
+            changed = true;
+        }
+
+        var aoStr = next.AoStrength;
+        Ui.Label("Contact shadow strength");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dl-aostr", ref aoStr, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { AoStrength = aoStr };
+            changed = true;
+        }
+
+        var aoRad = next.AoRadiusMeters;
+        Ui.Label("Contact radius (m)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dl-aorad", ref aoRad, 0.10f, 2.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { AoRadiusMeters = aoRad };
+            changed = true;
+        }
+
+        var rimOn = next.RimEnabled;
+        if (Ui.Checkbox("Silhouette rim light##fx-dl-rimon", ref rimOn))
+        {
+            next = next with { RimEnabled = rimOn };
+            changed = true;
+        }
+
+        if (next.RimEnabled)
+        {
+            var rimInt = next.RimIntensity;
+            Ui.Label("Rim intensity");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-rimint", ref rimInt, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { RimIntensity = rimInt };
+                changed = true;
+            }
+
+            var rimCol = next.RimColor;
+            Ui.Label("Rim colour");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-dl-rimcol", ref rimCol))
+            {
+                next = next with { RimColor = rimCol };
+                changed = true;
+            }
+
+            var rimAng = next.RimAngleDegrees;
+            Ui.Label("Rim azimuth");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-rimang", ref rimAng, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { RimAngleDegrees = rimAng };
+                changed = true;
+            }
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-dl-advanced"))
+        {
+            var aoPow = next.AoPower;
+            Ui.Label("AO contrast");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-aopow", ref aoPow, 0.5f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AoPower = aoPow };
+                changed = true;
+            }
+
+            var aoBias = next.AoBias;
+            Ui.Label("Self-shadow bias");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-aobias", ref aoBias, 0f, 0.25f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AoBias = aoBias };
+                changed = true;
+            }
+
+            var aoThick = next.AoThickness;
+            Ui.Label("Limb thickness relief");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-aothick", ref aoThick, 0.10f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AoThickness = aoThick };
+                changed = true;
+            }
+
+            if (next.RimEnabled)
+            {
+                var rimPow = next.RimPower;
+                Ui.Label("Rim sharpness");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##fx-dl-rimpow", ref rimPow, 1f, 8f, "%.1f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { RimPower = rimPow };
+                    changed = true;
+                }
+
+                var linkBright = next.RimLinkBrightestLight;
+                if (Ui.Checkbox("Link rim direction to brightest light##fx-dl-rimlink", ref linkBright))
+                {
+                    next = next with { RimLinkBrightestLight = linkBright };
+                    changed = true;
+                }
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-dl-debug", DepthLightDebugNames[Math.Clamp(dbgIdx, 0, DepthLightDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < DepthLightDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{DepthLightDebugNames[i]}##fx-dl-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (DepthLightDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetDepthLighting(next);
     }
 
     private void DrawDepthBackdrop(PoseSession session, PostFxController fx)
@@ -599,6 +773,239 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (changed)
             problem = fx.SetHeightFog(next);
+    }
+
+    private void DrawParticles(PoseSession session, PostFxController fx)
+    {
+        var s = fx.Particles;
+        var host = session.PostFxHost;
+        Ui.SectionHeader("Atmospheric particles", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable GPU particles##fx-pt-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("Depth-occluded instanced floating dust motes, petals, snow, embers, rain streaks, or bokeh orbs.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetParticles(next);
+            return;
+        }
+
+        if (host.LastParticleProblem is { } ptErr)
+            Ui.Banner("fx-pt-problem", Severity.Warning, ptErr);
+
+        var firstPreset = true;
+        foreach (var name in ParticlePresets.Names)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-pt-preset-{shortName}"))
+                problem = fx.ApplyParticlePreset(name);
+            Ui.Tooltip($"Apply the {name} particle preset.");
+        }
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+        if (ImGui.SmallButton("Reset##fx-pt-reset"))
+        {
+            next = ParticleSettings.Default with { Enabled = true };
+            changed = true;
+        }
+
+        var styleIdx = (int)next.Style;
+        Ui.Label("Style");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##fx-pt-style", ParticleStyleNames[Math.Clamp(styleIdx, 0, ParticleStyleNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < ParticleStyleNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{ParticleStyleNames[i]}##fx-pt-style-{i}", i == styleIdx))
+                {
+                    next = next with { Style = (ParticleStyle)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        var count = next.Count;
+        Ui.Label("Particle count");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderInt("##fx-pt-count", ref count, 16, 1024))
+        {
+            next = next with { Count = count };
+            changed = true;
+        }
+
+        var size = next.Size;
+        Ui.Label("Particle size (m)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-pt-size", ref size, 0.008f, 0.30f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Size = size };
+            changed = true;
+        }
+
+        var opacity = next.Opacity;
+        Ui.Label("Opacity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-pt-opacity", ref opacity, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Opacity = opacity };
+            changed = true;
+        }
+
+        var speed = next.Speed;
+        Ui.Label("Motion speed");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-pt-speed", ref speed, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Speed = speed };
+            changed = true;
+        }
+
+        var freeze = next.FreezeTime;
+        if (Ui.Checkbox("Freeze motion (GPose pause)##fx-pt-freeze", ref freeze))
+        {
+            next = next with { FreezeTime = freeze };
+            changed = true;
+        }
+
+        if (next.FreezeTime)
+        {
+            var phase = next.TimePhase;
+            Ui.Label("Scrub phase");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-pt-phase", ref phase, 0f, 20f, "%.2f s", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { TimePhase = phase };
+                changed = true;
+            }
+        }
+
+        if (ImGui.TreeNode("Advanced###fx-pt-advanced"))
+        {
+            var anchorIdx = (int)next.Anchor;
+            Ui.Label("Anchor box around");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-pt-anchor", ParticleAnchorNames[Math.Clamp(anchorIdx, 0, ParticleAnchorNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < ParticleAnchorNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{ParticleAnchorNames[i]}##fx-pt-anchor-{i}", i == anchorIdx))
+                    {
+                        next = next with { Anchor = (ParticleAnchor)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            var col = next.Color;
+            Ui.Label("Primary colour");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-pt-col1", ref col))
+            {
+                next = next with { Color = col };
+                changed = true;
+            }
+
+            var col2 = next.SecondaryColor;
+            Ui.Label("Secondary colour");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##fx-pt-col2", ref col2))
+            {
+                next = next with { SecondaryColor = col2 };
+                changed = true;
+            }
+
+            var bright = next.Brightness;
+            Ui.Label("Brightness");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-pt-bright", ref bright, 0.1f, 6f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Brightness = bright };
+                changed = true;
+            }
+
+            var add = next.Additive;
+            if (Ui.Checkbox("Additive glow blend##fx-pt-add", ref add))
+            {
+                next = next with { Additive = add };
+                changed = true;
+            }
+
+            var dSoft = next.DepthSoftness;
+            Ui.Label("Depth fade softness (m)");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-pt-dsoft", ref dSoft, 0.02f, 2f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { DepthSoftness = dSoft };
+                changed = true;
+            }
+
+            var spriteCur = next.SpriteFile ?? "Procedural";
+            Ui.Label("Custom sprite PNG");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-pt-sprite", spriteCur))
+            {
+                closeOnEscape();
+                if (ImGui.Selectable("Procedural##fx-pt-sprite-none", next.SpriteFile == null))
+                {
+                    next = next with { SpriteFile = null };
+                    changed = true;
+                }
+                foreach (var f in host.SpriteFiles)
+                {
+                    if (ImGui.Selectable($"{f}##fx-pt-sprite-{f}", string.Equals(f, next.SpriteFile, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        next = next with { SpriteFile = f };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+            if (Ui.IconTextButton(FontAwesomeIcon.Sync, "Refresh##fx-pt-refresh", "Rescan Sprites folder."))
+                host.RefreshAssetLists();
+            if (host.SpritesFolder != null)
+            {
+                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.FolderOpen, "Open folder"));
+                if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder##fx-pt-folder", "Open the Sprites folder in Explorer."))
+                    OpenFolder(host.SpritesFolder);
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-pt-debug", ParticleDebugNames[Math.Clamp(dbgIdx, 0, ParticleDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < ParticleDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{ParticleDebugNames[i]}##fx-pt-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (ParticleDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetParticles(next);
     }
 
     private void DrawBloomFlare(PostFxController fx)

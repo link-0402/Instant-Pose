@@ -15,7 +15,9 @@ internal sealed record PostFxRecord(
     BackdropSettings? Backdrop = null,
     ColorGradeSettings? ColorGrade = null,
     HeightFogSettings? HeightFog = null,
-    BloomFlareSettings? BloomFlare = null)
+    BloomFlareSettings? BloomFlare = null,
+    DepthLightingSettings? DepthLighting = null,
+    ParticleSettings? Particles = null)
 {
     public bool HoldsAnything =>
         GodRays is { Enabled: true } ||
@@ -23,7 +25,9 @@ internal sealed record PostFxRecord(
         Backdrop is { Enabled: true } ||
         ColorGrade is { Enabled: true } ||
         HeightFog is { Enabled: true } ||
-        BloomFlare is { Enabled: true };
+        BloomFlare is { Enabled: true } ||
+        DepthLighting is { Enabled: true } ||
+        Particles is { Enabled: true };
 }
 
 internal static class PostFxRecords
@@ -34,10 +38,14 @@ internal static class PostFxRecords
 
     public static string? Problem(PostFxRecord record)
     {
+        if (record.DepthLighting is { } dl && DepthLightingProblem(dl) is { } dlWhy)
+            return $"Contact AO & Rim: {dlWhy}";
         if (record.Backdrop is { } bd && BackdropProblem(bd) is { } bdWhy)
             return $"Depth backdrop: {bdWhy}";
         if (record.HeightFog is { } fog && HeightFogProblem(fog) is { } fogWhy)
             return $"Height fog: {fogWhy}";
+        if (record.Particles is { } pt && ParticleProblem(pt) is { } ptWhy)
+            return $"Particles: {ptWhy}";
         if (record.GodRays is { } gr && GodRayProblem(gr) is { } why)
             return $"God rays: {why}";
         if (record.BloomFlare is { } bloom && BloomFlareProblem(bloom) is { } bloomWhy)
@@ -46,6 +54,29 @@ internal static class PostFxRecords
             return $"Bokeh DoF: {dofWhy}";
         if (record.ColorGrade is { } cg && ColorGradeProblem(cg) is { } cgWhy)
             return $"Color grading: {cgWhy}";
+        return null;
+    }
+
+    private static string? DepthLightingProblem(DepthLightingSettings s)
+    {
+        if (!Finite(s.AoStrength) || !Finite(s.AoRadiusMeters) || !Finite(s.AoBias) ||
+            !Finite(s.AoPower) || !Finite(s.AoThickness) || !Finite(s.BilateralSharpness) ||
+            !Finite(s.RimIntensity) || !Finite(s.RimPower) || !Finite(s.RimColor) ||
+            !Finite(s.RimAngleDegrees) || !Finite(s.RimElevationDegrees) || !Finite(s.RimMaxDistance))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
+        return null;
+    }
+
+    private static string? ParticleProblem(ParticleSettings s)
+    {
+        if (!Finite(s.Size) || !Finite(s.Opacity) || !Finite(s.Speed) || !Finite(s.Swirl) ||
+            !Finite(s.VolumeRadius) || !Finite(s.VolumeHeight) || !Finite(s.DepthSoftness) ||
+            !Finite(s.Color) || !Finite(s.SecondaryColor) || !Finite(s.Brightness) || !Finite(s.TimePhase))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.Style) || !Enum.IsDefined(s.Anchor) || !Enum.IsDefined(s.DebugView))
+            return "contains an unknown enum value.";
         return null;
     }
 
@@ -155,6 +186,57 @@ internal static class PostFxRecords
     public static JsonObject Write(PostFxRecord record)
     {
         var root = new JsonObject { ["Version"] = Version };
+        if (record.DepthLighting is { Enabled: true } dl)
+        {
+            var clean = dl.Sanitize();
+            root["DepthLighting"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["AoStrength"] = clean.AoStrength,
+                ["AoRadiusMeters"] = clean.AoRadiusMeters,
+                ["AoBias"] = clean.AoBias,
+                ["AoPower"] = clean.AoPower,
+                ["AoThickness"] = clean.AoThickness,
+                ["Directions"] = clean.Directions,
+                ["Steps"] = clean.Steps,
+                ["BilateralSharpness"] = clean.BilateralSharpness,
+                ["RimEnabled"] = clean.RimEnabled,
+                ["RimIntensity"] = clean.RimIntensity,
+                ["RimPower"] = clean.RimPower,
+                ["RimColor"] = new JsonArray(clean.RimColor.X, clean.RimColor.Y, clean.RimColor.Z),
+                ["RimAngleDegrees"] = clean.RimAngleDegrees,
+                ["RimElevationDegrees"] = clean.RimElevationDegrees,
+                ["RimMaxDistance"] = clean.RimMaxDistance,
+                ["RimLinkBrightestLight"] = clean.RimLinkBrightestLight,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
+        if (record.Particles is { Enabled: true } pt)
+        {
+            var clean = pt.Sanitize();
+            root["Particles"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["Style"] = clean.Style.ToString(),
+                ["Anchor"] = clean.Anchor.ToString(),
+                ["Count"] = clean.Count,
+                ["Size"] = clean.Size,
+                ["Opacity"] = clean.Opacity,
+                ["Speed"] = clean.Speed,
+                ["Swirl"] = clean.Swirl,
+                ["VolumeRadius"] = clean.VolumeRadius,
+                ["VolumeHeight"] = clean.VolumeHeight,
+                ["DepthSoftness"] = clean.DepthSoftness,
+                ["Color"] = new JsonArray(clean.Color.X, clean.Color.Y, clean.Color.Z),
+                ["SecondaryColor"] = new JsonArray(clean.SecondaryColor.X, clean.SecondaryColor.Y, clean.SecondaryColor.Z),
+                ["Brightness"] = clean.Brightness,
+                ["Additive"] = clean.Additive,
+                ["FreezeTime"] = clean.FreezeTime,
+                ["TimePhase"] = clean.TimePhase,
+                ["SpriteFile"] = SafeFileName(clean.SpriteFile),
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
         if (record.Backdrop is { Enabled: true } bd)
         {
             var clean = bd.Sanitize();
@@ -448,7 +530,39 @@ internal static class PostFxRecords
             }
         }
 
-        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare);
+        DepthLightingSettings? depthLighting = null;
+        if (root["DepthLighting"] is { } dlNode)
+        {
+            if (dlNode is not JsonObject dlObj)
+            {
+                problem = "DepthLighting must be an object";
+                return null;
+            }
+            depthLighting = ReadDepthLighting(dlObj, out var dlProblem);
+            if (depthLighting == null)
+            {
+                problem = $"DepthLighting: {dlProblem}";
+                return null;
+            }
+        }
+
+        ParticleSettings? particles = null;
+        if (root["Particles"] is { } ptNode)
+        {
+            if (ptNode is not JsonObject ptObj)
+            {
+                problem = "Particles must be an object";
+                return null;
+            }
+            particles = ReadParticles(ptObj, out var ptProblem);
+            if (particles == null)
+            {
+                problem = $"Particles: {ptProblem}";
+                return null;
+            }
+        }
+
+        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -792,6 +906,136 @@ internal static class PostFxRecords
             FlareTint = tint,
             FlareUseLightColor = ReadJsonBool(bf, "FlareUseLightColor", def.FlareUseLightColor),
             FlareOcclusionTolerance = fTol,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static DepthLightingSettings? ReadDepthLighting(JsonObject dl, out string? problem)
+    {
+        var def = DepthLightingSettings.Default;
+        var dbg = def.DebugView;
+        if (dl["DebugView"] is JsonValue dvNode && dvNode.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var rimCol = def.RimColor;
+        if (dl["RimColor"] is { } rcNode && !ReadVec3(rcNode, out rimCol)) { problem = "invalid RimColor"; return null; }
+
+        if (ReadJsonFloat(dl, "AoStrength", def.AoStrength) is not { } aoStr ||
+            ReadJsonFloat(dl, "AoRadiusMeters", def.AoRadiusMeters) is not { } aoRad ||
+            ReadJsonFloat(dl, "AoBias", def.AoBias) is not { } aoBias ||
+            ReadJsonFloat(dl, "AoPower", def.AoPower) is not { } aoPow ||
+            ReadJsonFloat(dl, "AoThickness", def.AoThickness) is not { } aoThick ||
+            ReadJsonFloat(dl, "BilateralSharpness", def.BilateralSharpness) is not { } sharp ||
+            ReadJsonFloat(dl, "RimIntensity", def.RimIntensity) is not { } rInt ||
+            ReadJsonFloat(dl, "RimPower", def.RimPower) is not { } rPow ||
+            ReadJsonFloat(dl, "RimAngleDegrees", def.RimAngleDegrees) is not { } rAng ||
+            ReadJsonFloat(dl, "RimElevationDegrees", def.RimElevationDegrees) is not { } rEl ||
+            ReadJsonFloat(dl, "RimMaxDistance", def.RimMaxDistance) is not { } rMax)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        int ReadInt(string key, int fallback) => dl[key] is JsonValue v && v.TryGetValue<int>(out var iv) ? iv : fallback;
+
+        problem = null;
+        return new DepthLightingSettings
+        {
+            Enabled = ReadJsonBool(dl, "Enabled", false),
+            AoStrength = aoStr,
+            AoRadiusMeters = aoRad,
+            AoBias = aoBias,
+            AoPower = aoPow,
+            AoThickness = aoThick,
+            Directions = ReadInt("Directions", def.Directions),
+            Steps = ReadInt("Steps", def.Steps),
+            BilateralSharpness = sharp,
+            RimEnabled = ReadJsonBool(dl, "RimEnabled", def.RimEnabled),
+            RimIntensity = rInt,
+            RimPower = rPow,
+            RimColor = rimCol,
+            RimAngleDegrees = rAng,
+            RimElevationDegrees = rEl,
+            RimMaxDistance = rMax,
+            RimLinkBrightestLight = ReadJsonBool(dl, "RimLinkBrightestLight", def.RimLinkBrightestLight),
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static ParticleSettings? ReadParticles(JsonObject pt, out string? problem)
+    {
+        var def = ParticleSettings.Default;
+        var style = def.Style;
+        if (pt["Style"] is JsonValue sv && sv.TryGetValue<string>(out var stStr) &&
+            (!Enum.TryParse(stStr, ignoreCase: true, out style) || !Enum.IsDefined(style)))
+        {
+            problem = $"unknown style '{stStr}'";
+            return null;
+        }
+
+        var anchor = def.Anchor;
+        if (pt["Anchor"] is JsonValue av && av.TryGetValue<string>(out var ancStr) &&
+            (!Enum.TryParse(ancStr, ignoreCase: true, out anchor) || !Enum.IsDefined(anchor)))
+        {
+            problem = $"unknown anchor '{ancStr}'";
+            return null;
+        }
+
+        var dbg = def.DebugView;
+        if (pt["DebugView"] is JsonValue dvNode && dvNode.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var col = def.Color;
+        if (pt["Color"] is { } cNode && !ReadVec3(cNode, out col)) { problem = "invalid Color"; return null; }
+        var sec = def.SecondaryColor;
+        if (pt["SecondaryColor"] is { } sNode && !ReadVec3(sNode, out sec)) { problem = "invalid SecondaryColor"; return null; }
+
+        if (ReadJsonFloat(pt, "Size", def.Size) is not { } size ||
+            ReadJsonFloat(pt, "Opacity", def.Opacity) is not { } opacity ||
+            ReadJsonFloat(pt, "Speed", def.Speed) is not { } speed ||
+            ReadJsonFloat(pt, "Swirl", def.Swirl) is not { } swirl ||
+            ReadJsonFloat(pt, "VolumeRadius", def.VolumeRadius) is not { } vRad ||
+            ReadJsonFloat(pt, "VolumeHeight", def.VolumeHeight) is not { } vHeight ||
+            ReadJsonFloat(pt, "DepthSoftness", def.DepthSoftness) is not { } dSoft ||
+            ReadJsonFloat(pt, "Brightness", def.Brightness) is not { } bright ||
+            ReadJsonFloat(pt, "TimePhase", def.TimePhase) is not { } phase)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        int ReadInt(string key, int fallback) => pt[key] is JsonValue v && v.TryGetValue<int>(out var iv) ? iv : fallback;
+        string? sprite = pt["SpriteFile"] is JsonValue spv && spv.TryGetValue<string>(out var spStr) ? SafeFileName(spStr) : null;
+
+        problem = null;
+        return new ParticleSettings
+        {
+            Enabled = ReadJsonBool(pt, "Enabled", false),
+            Style = style,
+            Anchor = anchor,
+            Count = ReadInt("Count", def.Count),
+            Size = size,
+            Opacity = opacity,
+            Speed = speed,
+            Swirl = swirl,
+            VolumeRadius = vRad,
+            VolumeHeight = vHeight,
+            DepthSoftness = dSoft,
+            Color = col,
+            SecondaryColor = sec,
+            Brightness = bright,
+            Additive = ReadJsonBool(pt, "Additive", def.Additive),
+            FreezeTime = ReadJsonBool(pt, "FreezeTime", def.FreezeTime),
+            TimePhase = phase,
+            SpriteFile = sprite,
             DebugView = dbg,
         }.Sanitize();
     }

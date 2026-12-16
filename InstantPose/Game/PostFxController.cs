@@ -30,8 +30,10 @@ internal sealed class PostFxController(IPostFxHost host)
 {
     public const string NotInGPose = "Enter GPose to use post-processing effects.";
 
+    public DepthLightingSettings DepthLighting { get; private set; } = DepthLightingSettings.Default;
     public BackdropSettings Backdrop { get; private set; } = BackdropSettings.Default;
     public HeightFogSettings HeightFog { get; private set; } = HeightFogSettings.Default;
+    public ParticleSettings Particles { get; private set; } = ParticleSettings.Default;
     public GodRaySettings GodRays { get; private set; } = GodRaySettings.Default;
     public BloomFlareSettings BloomFlare { get; private set; } = BloomFlareSettings.Default;
     public DofSettings BokehDof { get; private set; } = DofSettings.Default;
@@ -39,18 +41,38 @@ internal sealed class PostFxController(IPostFxHost host)
     public bool Bypass { get; private set; }
 
     public bool AnyEnabled =>
-        Backdrop.Enabled || HeightFog.Enabled || GodRays.Enabled ||
-        BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled;
+        DepthLighting.Enabled || Backdrop.Enabled || HeightFog.Enabled || Particles.Enabled ||
+        GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled;
 
     public int ActiveCount =>
+        (DepthLighting.Enabled ? 1 : 0) +
         (Backdrop.Enabled ? 1 : 0) +
         (HeightFog.Enabled ? 1 : 0) +
+        (Particles.Enabled ? 1 : 0) +
         (GodRays.Enabled ? 1 : 0) +
         (BloomFlare.Enabled ? 1 : 0) +
         (BokehDof.Enabled ? 1 : 0) +
         (ColorGrade.Enabled ? 1 : 0);
 
     public PostFxStatus Status => host.Status;
+
+    public string? SetDepthLighting(DepthLightingSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        DepthLighting = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplyDepthLightingPreset(string name)
+    {
+        if (DepthLightingPresets.Apply(DepthLighting, name) is not { } next)
+            return $"Unknown contact AO preset '{name}'.";
+        return SetDepthLighting(next);
+    }
 
     public string? SetBackdrop(BackdropSettings next)
     {
@@ -86,6 +108,24 @@ internal sealed class PostFxController(IPostFxHost host)
         if (HeightFogPresets.Apply(HeightFog, name) is not { } next)
             return $"Unknown height fog preset '{name}'.";
         return SetHeightFog(next);
+    }
+
+    public string? SetParticles(ParticleSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        Particles = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
+    public string? ApplyParticlePreset(string name)
+    {
+        if (ParticlePresets.Apply(Particles, name) is not { } next)
+            return $"Unknown particle preset '{name}'.";
+        return SetParticles(next);
     }
 
     public string? SetGodRays(GodRaySettings next)
@@ -174,7 +214,9 @@ internal sealed class PostFxController(IPostFxHost host)
             Backdrop.Enabled ? Backdrop : null,
             ColorGrade.Enabled ? ColorGrade : null,
             HeightFog.Enabled ? HeightFog : null,
-            BloomFlare.Enabled ? BloomFlare : null);
+            BloomFlare.Enabled ? BloomFlare : null,
+            DepthLighting.Enabled ? DepthLighting : null,
+            Particles.Enabled ? Particles : null);
         return record.HoldsAnything ? record : null;
     }
 
@@ -185,8 +227,10 @@ internal sealed class PostFxController(IPostFxHost host)
         if (PostFxRecords.Problem(record) is { } invalid)
             return $"Couldn't apply effects: {invalid}";
 
+        DepthLighting = record.DepthLighting is { Enabled: true } dl ? dl.Sanitize() : DepthLightingSettings.Default;
         Backdrop = record.Backdrop is { Enabled: true } bd ? bd.Sanitize() : BackdropSettings.Default;
         HeightFog = record.HeightFog is { Enabled: true } fog ? fog.Sanitize() : HeightFogSettings.Default;
+        Particles = record.Particles is { Enabled: true } pt ? pt.Sanitize() : ParticleSettings.Default;
         GodRays = record.GodRays is { Enabled: true } gr ? gr.Sanitize() : GodRaySettings.Default;
         BloomFlare = record.BloomFlare is { Enabled: true } bf ? bf.Sanitize() : BloomFlareSettings.Default;
         BokehDof = record.BokehDof is { Enabled: true } dof ? dof.Sanitize() : DofSettings.Default;
@@ -198,8 +242,10 @@ internal sealed class PostFxController(IPostFxHost host)
 
     public void ResetAll()
     {
+        DepthLighting = DepthLightingSettings.Default;
         Backdrop = BackdropSettings.Default;
         HeightFog = HeightFogSettings.Default;
+        Particles = ParticleSettings.Default;
         GodRays = GodRaySettings.Default;
         BloomFlare = BloomFlareSettings.Default;
         BokehDof = DofSettings.Default;

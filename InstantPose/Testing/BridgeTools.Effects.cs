@@ -21,11 +21,17 @@ internal sealed partial class BridgeTools
                 var hasBypass = arguments["bypass"] is JsonValue bv && bv.TryGetValue<bool>(out var bypassVal);
                 var bypassFlag = hasBypass && arguments["bypass"]!.GetValue<bool>();
 
+                JsonObject? dlObj = arguments["depthLight"] as JsonObject;
+                var hasDl = dlObj != null;
+
                 JsonObject? bdObj = arguments["backdrop"] as JsonObject;
                 var hasBd = bdObj != null;
 
                 JsonObject? fogObj = arguments["fog"] as JsonObject;
                 var hasFog = fogObj != null;
+
+                JsonObject? ptObj = arguments["particles"] as JsonObject;
+                var hasPt = ptObj != null;
 
                 JsonObject? bloomObj = arguments["bloom"] as JsonObject;
                 var hasBloom = bloomObj != null;
@@ -49,6 +55,8 @@ internal sealed partial class BridgeTools
 
                 return OnFramework(() =>
                 {
+                    if (hasDl)
+                        Refuse(session.PostFx.SetDepthLighting(ReadDepthLightingSettings(dlObj!, session.PostFx.DepthLighting)));
                     if (hasBd)
                     {
                         var nextBd = ReadBackdropSettings(bdObj!, session.PostFx.Backdrop);
@@ -65,6 +73,8 @@ internal sealed partial class BridgeTools
                             nextFog = nextFog with { FloorY = floorY };
                         Refuse(session.PostFx.SetHeightFog(nextFog));
                     }
+                    if (hasPt)
+                        Refuse(session.PostFx.SetParticles(ReadParticleSettings(ptObj!, session.PostFx.Particles)));
                     if (hasGr)
                     {
                         var next = ReadGodRaySettings(grObj ?? arguments, session.PostFx.GodRays);
@@ -151,8 +161,10 @@ internal sealed partial class BridgeTools
     private JsonObject EffectsNode(string message)
     {
         var fx = session.PostFx;
+        var dl = fx.DepthLighting;
         var bd = fx.Backdrop;
         var fog = fx.HeightFog;
+        var pt = fx.Particles;
         var s = fx.GodRays;
         var bf = fx.BloomFlare;
         var dof = fx.BokehDof;
@@ -165,6 +177,15 @@ internal sealed partial class BridgeTools
             ["gposing"] = session.GPose.IsGPosing,
             ["bypass"] = fx.Bypass,
             ["activeCount"] = fx.ActiveCount,
+            ["depthLight"] = new JsonObject
+            {
+                ["enabled"] = dl.Enabled,
+                ["aoStrength"] = Finite(dl.AoStrength),
+                ["aoRadiusMeters"] = Finite(dl.AoRadiusMeters),
+                ["rimEnabled"] = dl.RimEnabled,
+                ["rimIntensity"] = Finite(dl.RimIntensity),
+                ["debugView"] = dl.DebugView.ToString(),
+            },
             ["backdrop"] = new JsonObject
             {
                 ["enabled"] = bd.Enabled,
@@ -188,6 +209,19 @@ internal sealed partial class BridgeTools
                 ["lightScatterStrength"] = Finite(fog.LightScatterStrength),
                 ["linkLights"] = fog.LinkLights,
                 ["debugView"] = fog.DebugView.ToString(),
+            },
+            ["particles"] = new JsonObject
+            {
+                ["enabled"] = pt.Enabled,
+                ["style"] = pt.Style.ToString(),
+                ["anchor"] = pt.Anchor.ToString(),
+                ["count"] = pt.Count,
+                ["size"] = Finite(pt.Size),
+                ["opacity"] = Finite(pt.Opacity),
+                ["freezeTime"] = pt.FreezeTime,
+                ["spriteFile"] = pt.SpriteFile,
+                ["problem"] = host.LastParticleProblem,
+                ["debugView"] = pt.DebugView.ToString(),
             },
             ["godrays"] = new JsonObject
             {
@@ -557,6 +591,74 @@ internal sealed partial class BridgeTools
             FlareGhosts = FloatArg("flareGhosts", current.FlareGhosts),
             FlareUseLightColor = BoolArg("flareUseLightColor", current.FlareUseLightColor),
             FlareOcclusionTolerance = FloatArg("flareOcclusionTolerance", current.FlareOcclusionTolerance),
+            DebugView = dbg,
+        };
+    }
+
+    private static DepthLightingSettings ReadDepthLightingSettings(JsonObject obj, DepthLightingSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = DepthLightingPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown depthLight preset '{presetName}'.");
+
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown depthLight.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            AoStrength = FloatArg("aoStrength", current.AoStrength),
+            AoRadiusMeters = FloatArg("aoRadiusMeters", current.AoRadiusMeters),
+            AoBias = FloatArg("aoBias", current.AoBias),
+            AoPower = FloatArg("aoPower", current.AoPower),
+            RimEnabled = BoolArg("rimEnabled", current.RimEnabled),
+            RimIntensity = FloatArg("rimIntensity", current.RimIntensity),
+            RimPower = FloatArg("rimPower", current.RimPower),
+            RimAngleDegrees = FloatArg("rimAngleDegrees", current.RimAngleDegrees),
+            RimLinkBrightestLight = BoolArg("rimLinkBrightestLight", current.RimLinkBrightestLight),
+            DebugView = dbg,
+        };
+    }
+
+    private static ParticleSettings ReadParticleSettings(JsonObject obj, ParticleSettings current)
+    {
+        if (String(obj, "preset") is { } presetName)
+            current = ParticlePresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown particles preset '{presetName}'.");
+
+        var style = current.Style;
+        if (String(obj, "style") is { } stText && !Enum.TryParse(stText, ignoreCase: true, out style))
+            throw new ArgumentException($"Unknown particles.style '{stText}'.");
+
+        var anchor = current.Anchor;
+        if (String(obj, "anchor") is { } ancText && !Enum.TryParse(ancText, ignoreCase: true, out anchor))
+            throw new ArgumentException($"Unknown particles.anchor '{ancText}'.");
+
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
+            throw new ArgumentException($"Unknown particles.debugView '{dbgText}'.");
+
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            Style = style,
+            Anchor = anchor,
+            Count = Int(obj, "count") ?? current.Count,
+            Size = FloatArg("size", current.Size),
+            Opacity = FloatArg("opacity", current.Opacity),
+            Speed = FloatArg("speed", current.Speed),
+            Swirl = FloatArg("swirl", current.Swirl),
+            DepthSoftness = FloatArg("depthSoftness", current.DepthSoftness),
+            Brightness = FloatArg("brightness", current.Brightness),
+            Additive = BoolArg("additive", current.Additive),
+            FreezeTime = BoolArg("freezeTime", current.FreezeTime),
+            TimePhase = FloatArg("timePhase", current.TimePhase),
+            SpriteFile = obj.ContainsKey("spriteFile") ? String(obj, "spriteFile") : current.SpriteFile,
             DebugView = dbg,
         };
     }

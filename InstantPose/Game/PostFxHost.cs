@@ -29,8 +29,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private readonly Lock stateLock = new();
     private readonly Lock renderLock = new();
     private DepthBackdropPass? backdropPass;
+    private ParticlePass? particlePass;
     private ColorGradePass? colorGradePass;
     private string[] backdropFiles = [];
+    private string[] spriteFiles = [];
     private string[] lutFiles = [];
 
     private Hook<OMSetRenderTargetsDelegate>? omHook;
@@ -70,6 +72,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private bool lastEyeTargetResolved;
     private bool lastBackdropImageLoaded;
     private string? lastBackdropProblem;
+    private string? lastParticleProblem;
     private bool lastLutLoaded;
     private int lastLutSize;
     private string? lastGradeProblem;
@@ -117,16 +120,20 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         this.hooks = hooks;
         this.log = log;
         BackdropsFolder = configFolder != null ? Path.Combine(configFolder, "Backdrops") : null;
+        SpritesFolder = configFolder != null ? Path.Combine(configFolder, "Sprites") : null;
         LutsFolder = configFolder != null ? Path.Combine(configFolder, "LUTs") : null;
         RefreshAssetLists();
     }
 
     public string? BackdropsFolder { get; }
+    public string? SpritesFolder { get; }
     public string? LutsFolder { get; }
     public IReadOnlyList<string> BackdropFiles => backdropFiles;
+    public IReadOnlyList<string> SpriteFiles => spriteFiles;
     public IReadOnlyList<string> LutFiles => lutFiles;
     public bool LastBackdropImageLoaded => lastBackdropImageLoaded;
     public string? LastBackdropProblem => lastBackdropProblem;
+    public string? LastParticleProblem => lastParticleProblem;
     public bool LastLutLoaded => lastLutLoaded;
     public int LastLutSize => lastLutSize;
     public string? LastGradeProblem => lastGradeProblem;
@@ -134,6 +141,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     public void RefreshAssetLists()
     {
         backdropFiles = ScanFolder(BackdropsFolder, ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff");
+        spriteFiles = ScanFolder(SpritesFolder, ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff");
         lutFiles = ScanFolder(LutsFolder, ".cube");
     }
 
@@ -383,10 +391,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var lutPath = ResolveAssetPath(cg.LutFile, LutsFolder);
         var builtGrade = ColorGradeMath.Build(cg, width, height, totalSeconds);
 
+        var dl = controller.DepthLighting;
         var fog = controller.HeightFog;
+        var pt = controller.Particles;
         var bf = controller.BloomFlare;
         List<FogLightInput>? sceneLights = null;
-        if ((fog.Enabled && fog.LinkLights) || (bf.Enabled && bf.EnableFlares))
+        if ((fog.Enabled && fog.LinkLights) || (bf.Enabled && bf.EnableFlares) || (dl.Enabled && dl.RimEnabled && dl.RimLinkBrightestLight))
         {
             sceneLights = [];
             foreach (var view in lights.Views)
@@ -398,9 +408,23 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             }
         }
 
+        FogLightInput? brightestLight = sceneLights is { Count: > 0 }
+            ? sceneLights.OrderByDescending(l => l.Intensity).First()
+            : null;
+        var actorAnchor = pt.Enabled && pt.Anchor == ParticleAnchor.SelectedActor
+            ? resolveEyeWorld?.Invoke(null)
+            : null;
+
+        var builtDl = DepthLightingMath.Build(
+            dl, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
+            camera: camera, brightestLight: brightestLight);
         var builtFog = HeightFogMath.Build(
             fog, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
             camera: camera, timeSeconds: totalSeconds, lights: sceneLights);
+        var spritePath = ResolveAssetPath(pt.SpriteFile, SpritesFolder);
+        var builtParticles = ParticleMath.Build(
+            pt, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ,
+            camera: camera, actorAnchorWorld: actorAnchor, elapsedSeconds: totalSeconds);
         var builtBloom = BloomFlareMath.Build(
             bf, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ,
             camera: camera, lights: sceneLights);
@@ -421,6 +445,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             Projection = camera?.Projection ?? Matrix4x4.Identity,
             InvViewProj = invViewProj,
             CameraPos = camPos,
+            DepthLightingActive = dl.Enabled && depthTex != 0,
+            DepthLighting = builtDl,
             BackdropActive = bd.Enabled && depthTex != 0,
             Backdrop = builtBackdrop,
             BackdropImagePath = bdPath,
@@ -428,6 +454,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             BackdropImageScale = bd.ImageScale,
             HeightFogActive = fog.Enabled,
             HeightFog = builtFog,
+            ParticlesActive = pt.Enabled,
+            Particles = builtParticles,
+            ParticleSpritePath = spritePath,
             GodRaysActive = gr.Enabled,
             GodRays = builtGodRays,
             BloomFlareActive = bf.Enabled,
@@ -441,6 +470,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
         lastBackdropImageLoaded = backdropPass?.HasLoadedImage ?? false;
         lastBackdropProblem = backdropPass?.Problem;
+        lastParticleProblem = particlePass?.Problem;
         lastLutLoaded = colorGradePass?.HasLoadedLut ?? false;
         lastLutSize = colorGradePass?.LoadedLutSize ?? 0;
         lastGradeProblem = colorGradePass?.Problem;
@@ -483,6 +513,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             pipeline?.Dispose();
             pipeline = null;
             backdropPass = null;
+            particlePass = null;
             colorGradePass = null;
             cachedBackbufferTex = 0;
         }
@@ -523,9 +554,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         {
             pipeline = new PostFxPipeline(targetDevice);
             backdropPass = new DepthBackdropPass();
+            particlePass = new ParticlePass();
             colorGradePass = new ColorGradePass();
+            pipeline.Register(new DepthLightingPass());
             pipeline.Register(backdropPass);
             pipeline.Register(new HeightFogPass());
+            pipeline.Register(particlePass);
             pipeline.Register(new GodRayPass());
             pipeline.Register(new BloomFlarePass());
             pipeline.Register(new BokehDofPass());
