@@ -274,10 +274,11 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         return true;
     }
 
-    /// <summary>Leaves the lobby, if in one, or stops reconnecting to it; its code is forgotten.</summary>
+    /// <summary>Leaves the lobby, if in one, or stops reconnecting to it; its code, problem and note are forgotten.</summary>
     public void Leave()
     {
         Close(null);
+        Problem = Note = null;
         // Left for good: your spawns get new ids on the next join (a lost connection keeps them for a join of the same lobby).
         ids.ForgetSpawns();
     }

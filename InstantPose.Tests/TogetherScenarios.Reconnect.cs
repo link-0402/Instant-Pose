@@ -311,9 +311,13 @@ internal static partial class TogetherScenarios
         Assertions.Check(b.Session.State == TogetherState.Joined && a.Session.Members.Count == 2, "and she is back");
         DropWire(relay, b);
         Tick([b], 1);
+        b.Session.Join("not a code", b.Me);
+        Assertions.Require(b.Session.Problem != null && b.Session.Note != null, "a problem and the last note showing");
         b.Session.Leave();
         Assertions.Check(b.Session.State == TogetherState.Idle && b.Session.Code == null && b.Session.LobbyId == null && b.Session.Lost == null,
             "her leave while reconnecting: idle, the code forgotten");
+        Assertions.Check(b.Session.Problem == null && b.Session.Note == null,
+            $"and the lobby's problem and note with it ({b.Session.Problem}; {b.Session.Note})");
         Tick(players, 60);
         Assertions.Check(b.Session.State == TogetherState.Idle && a.Session.Members.Count == 1, "no try after it");
         a.Session.Dispose();
