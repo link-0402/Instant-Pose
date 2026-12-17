@@ -132,54 +132,12 @@ public class ReShadeLinkTests
         Assert.Equal(status.PreviewWidth, received.PreviewWidth);
         Assert.Equal(status.PreviewHeight, received.PreviewHeight);
 
-        Assert.True(link.HdrAddonSupported);
-        var hdrState = new WrpHdrState
-        {
-            Size = 64,
-            Flags = WrpHdrFlags.Active,
-            UiPaperWhiteNits = 185.5f,
-            Sequence = 42,
-        };
-        link.UpdateHdr(hdrState);
-        var getHdrState = (delegate* unmanaged<WrpHdrState*, void>)NativeLibrary.GetExport(module, "WRP_Test_GetHdrState");
-        WrpHdrState publishedHdr = default;
-        getHdrState(&publishedHdr);
-        Assert.Equal(64u, publishedHdr.Size);
-        Assert.Equal(WrpHdrFlags.Active, publishedHdr.Flags);
-        Assert.True(MathF.Abs(publishedHdr.UiPaperWhiteNits - 185.5f) < 0.01f);
-        Assert.Equal(42ul, publishedHdr.Sequence);
-
-        var setHdrStatus = (delegate* unmanaged<WrpHdrStatus*, void>)NativeLibrary.GetExport(module, "WRP_Test_SetHdrStatus");
-        var expectedHdr = new WrpHdrStatus
-        {
-            Size = 64,
-            Flags = WrpHdrFlags.SwapchainScRgb | WrpHdrFlags.DisplayHdr | WrpHdrFlags.DecodeRan,
-            Tick = 987654,
-            DisplayMinNits = 0.0f,
-            DisplayMaxNits = 410.0f,
-            DisplayMaxFullFrameNits = 350.0f,
-            ActiveUiPaperWhiteNits = 185.5f,
-            Width = 3440,
-            Height = 1440,
-        };
-        setHdrStatus(&expectedHdr);
-        link.RefreshHdrStatus();
-        var receivedHdr = link.LastHdrStatus;
-        Assert.Equal(expectedHdr.Flags, receivedHdr.Flags);
-        Assert.Equal(expectedHdr.Tick, receivedHdr.Tick);
-        Assert.True(MathF.Abs(receivedHdr.DisplayMaxNits - 410.0f) < 0.01f);
-        Assert.True(MathF.Abs(receivedHdr.DisplayMaxFullFrameNits - 350.0f) < 0.01f);
-        Assert.True(MathF.Abs(receivedHdr.ActiveUiPaperWhiteNits - 185.5f) < 0.01f);
-        Assert.Equal(3440u, receivedHdr.Width);
-        Assert.Equal(1440u, receivedHdr.Height);
+        Assert.False(link.HdrAddonSupported);
 
         link.Dispose();
         getState(&published);
         Assert.Equal(64u, published.Size);
         Assert.Equal(0u, published.Flags);
-        getHdrState(&publishedHdr);
-        Assert.Equal(64u, publishedHdr.Size);
-        Assert.Equal(0u, publishedHdr.Flags);
     }
 
     /// <summary>A file under the repository root (the folder holding InstantPose.slnx, above the tests' output or the working folder), or null.</summary>

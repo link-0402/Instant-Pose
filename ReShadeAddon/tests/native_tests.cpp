@@ -2,9 +2,6 @@
 #include "geometry.hpp"
 #include "order.hpp"
 #include "depth.hpp"
-#include "hdr_shader.hpp"
-#include <Windows.h>
-#include <d3dcompiler.h>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -33,27 +30,6 @@ static void link_tests() {
     WrpStatus out {}; WRP_GetStatus(&out);
     CHECK(out.size == 64 && out.sequence == 7 && out.preview_width == 2560);
     WRP_Publish(nullptr); WRP_GetStatus(nullptr);                                        // no crash
-
-    CHECK(sizeof(WrpHdrState) == 64 && sizeof(WrpHdrStatus) == 64);
-    CHECK(offsetof(WrpHdrState, ui_paper_white_nits) == 8 && offsetof(WrpHdrState, sequence) == 16);
-    CHECK(offsetof(WrpHdrStatus, tick) == 8 && offsetof(WrpHdrStatus, display_min_nits) == 16);
-    CHECK(offsetof(WrpHdrStatus, width) == 32 && offsetof(WrpHdrStatus, height) == 36);
-    CHECK(WRP_HdrApiVersion() == 1);
-    WrpHdrState hs {}; hs.size = 64; hs.flags = wrp::hdr_state_active;
-    hs.ui_paper_white_nits = 180.0f; hs.sequence = 11;
-    wrp::publish_hdr_at(hs, 100);
-    CHECK(wrp::current_hdr_state(1100).flags == hs.flags && wrp::current_hdr_state(1100).ui_paper_white_nits == 180.0f);
-    CHECK(wrp::current_hdr_state(1101).flags == 0 && wrp::current_hdr_state(1101).size == 64);
-    CHECK(wrp::current_hdr_state(99).flags == 0);
-    CHECK(wrp::hdr_plugin_connected(1100) && !wrp::hdr_plugin_connected(1101));
-    WrpHdrState hbad = hs; hbad.size = 32; hbad.flags = 0; wrp::publish_hdr_at(hbad, 200);
-    CHECK(wrp::current_hdr_state(300).flags == hs.flags);
-    WrpHdrStatus hst {}; hst.flags = wrp::hdr_status_swapchain_scrgb | wrp::hdr_status_display_hdr;
-    hst.display_max_nits = 410.0f; hst.active_ui_paper_white_nits = 180.0f; hst.width = 3440; hst.height = 1440;
-    wrp::set_hdr_status(hst);
-    WrpHdrStatus hout {}; WRP_GetHdrStatus(&hout);
-    CHECK(hout.size == 64 && hout.display_max_nits == 410.0f && hout.width == 3440 && hout.height == 1440);
-    WRP_PublishHdr(nullptr); WRP_GetHdrStatus(nullptr); WRP_SetHdrStartup(1, 160.0f);
 }
 
 static void geometry_tests() {
@@ -122,43 +98,10 @@ static void depth_tests() {
     CHECK(decide_binding(depth_binding {}, false, 1, 2, 5) == bind_action::none);
 }
 
-static void hdr_shader_compile_tests() {
-    HMODULE mod = GetModuleHandleW(L"d3dcompiler_47.dll");
-    if (mod == nullptr) mod = LoadLibraryW(L"d3dcompiler_47.dll");
-    CHECK(mod != nullptr);
-    auto p_compile = reinterpret_cast<pD3DCompile>(GetProcAddress(mod, "D3DCompile"));
-    CHECK(p_compile != nullptr);
-
-    struct target_entry { const char *entry; const char *profile; };
-    const target_entry entries[] = {
-        { "VS_Main", "vs_5_0" },
-        { "PS_ClampForSdrFx", "ps_5_0" },
-        { "PS_RestoreAndDecode", "ps_5_0" },
-        { "PS_DecodeOnly", "ps_5_0" },
-    };
-    for (const auto &e : entries) {
-        ID3DBlob *blob = nullptr;
-        ID3DBlob *err = nullptr;
-        const HRESULT hr = p_compile(
-            wrp::g_hdr_present_hlsl,
-            std::strlen(wrp::g_hdr_present_hlsl),
-            "InstantPoseHdrPresent.hlsl",
-            nullptr, nullptr, e.entry, e.profile, 0, 0, &blob, &err);
-        if (err != nullptr) {
-            if (FAILED(hr))
-                std::cerr << static_cast<const char *>(err->GetBufferPointer()) << "\n";
-            err->Release();
-        }
-        CHECK(SUCCEEDED(hr) && blob != nullptr && blob->GetBufferSize() > 0);
-        blob->Release();
-    }
-}
-
 int main() {
     link_tests();
     geometry_tests();
     order_tests();
     depth_tests();
-    hdr_shader_compile_tests();
     std::cout << "Companion native checks passed\n";
 }

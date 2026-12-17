@@ -1,5 +1,4 @@
 #include "companion_data.hpp"
-#include "hdr.hpp"
 #include "order.hpp"
 #include "preview.hpp"
 #include <atomic>
@@ -53,29 +52,21 @@ void on_destroy(effect_runtime *runtime) {
 }
 
 // Fires inside Present before ReShade renders effects.
-void on_present(command_queue *queue, swapchain *swapchain, const rect *, const rect *, uint32_t, const rect *) {
-    if (queue == nullptr || swapchain->get_device()->get_api() != device_api::d3d11) return;
+void on_present(command_queue *, swapchain *swapchain, const rect *, const rect *, uint32_t, const rect *) {
+    if (swapchain->get_device()->get_api() != device_api::d3d11) return;
     // Present-event swap chains without our runtime data are not effect runtimes.
     auto *const d = swapchain->get_private_data<companion_data>();
     if (d == nullptr) return;
     d->frame_state = wrp::current_state(GetTickCount64());
-    wrp::hdr_on_present_begin(*d);
     wrp::depth_present(swapchain, *d, pin_supported(swapchain->get_device()));
 }
 
-void on_begin_effects(effect_runtime *runtime, command_list *cmd_list, resource_view rtv, resource_view) {
+void on_begin_effects(effect_runtime *runtime, command_list *, resource_view, resource_view) {
     auto *const d = data(runtime);
     if (d == nullptr) return;
-    wrp::hdr_begin_effects(runtime, cmd_list, rtv, *d);
     if (!d->handles_valid) wrp::resolve_handles(runtime, *d);
     wrp::depth_begin(runtime, *d, pin_supported(runtime->get_device()));
     wrp::preview_begin(runtime, *d);
-}
-
-void on_finish_effects(effect_runtime *runtime, command_list *cmd_list, resource_view rtv, resource_view) {
-    auto *const d = data(runtime);
-    if (d == nullptr) return;
-    wrp::hdr_finish_effects(runtime, cmd_list, rtv, *d);
 }
 
 void on_render_technique(effect_runtime *runtime, effect_technique technique, command_list *, resource_view, resource_view) {
@@ -105,7 +96,6 @@ void keep_order(effect_runtime *runtime, companion_data &d) {
 void on_reshade_present(effect_runtime *runtime) {
     auto *const d = data(runtime);
     if (d == nullptr) return;
-    wrp::hdr_present_fallback(runtime, *d);
     keep_order(runtime, *d);
     // Only the runtime presenting the plugin's back buffer reports.
     uint32_t width = 0, height = 0;
@@ -200,31 +190,24 @@ void draw_panel(effect_runtime *runtime) {
         ImGui::TextWrapped("InstantPose.addonfx is not loaded. Install it in reshade-shaders/Shaders/InstantPose and reload effects.");
     if (d->old_shader)
         ImGui::TextWrapped("An old WindowResize+ shader is still installed. Delete reshade-shaders/Shaders/WindowResizePlus and reload effects.");
-    wrp::hdr_draw_panel(*d);
     ImGui::Separator();
-    ImGui::TextWrapped("Settings are in Instant Pose's Window size and Settings windows. Keep Generic Depth enabled.");
+    ImGui::TextWrapped("Settings are in Instant Pose's Window size window. Keep Generic Depth enabled.");
 }
 }
 
 extern "C" __declspec(dllexport) const char *NAME = "Instant Pose";
-extern "C" __declspec(dllexport) const char *DESCRIPTION = "Upgrades FFXIV to native scRGB HDR, pins and rescales depth for Generic Depth, and shows a fitted preview for Instant Pose.";
-extern "C" __declspec(dllexport) const char *VERSION = "1.1.1";
+extern "C" __declspec(dllexport) const char *DESCRIPTION = "Pins and rescales FFXIV depth for Generic Depth and shows a fitted full-frame preview for Instant Pose's window size.";
+extern "C" __declspec(dllexport) const char *VERSION = "1.0.0";
 
 // Registration lives in AddonInit/AddonUninit rather than DllMain. ReShade calls these even
 // for a module that stays loaded (the plugin pins it), so after ReShade reloads its add-ons
 // Generic Depth is registered again before this add-on and its callbacks keep running first.
 extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE reshade_module) {
     if (!reshade::register_addon(addon_module, reshade_module)) return false;
-    wrp::hdr_init_config();
-    reshade::register_event<reshade::addon_event::create_swapchain>(wrp::hdr_on_create_swapchain);
-    reshade::register_event<reshade::addon_event::init_swapchain>(wrp::hdr_on_init_swapchain);
-    reshade::register_event<reshade::addon_event::destroy_swapchain>(wrp::hdr_on_destroy_swapchain);
-    reshade::register_event<reshade::addon_event::create_resource_view>(wrp::hdr_on_create_resource_view);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(on_init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_destroy);
     reshade::register_event<reshade::addon_event::present>(on_present);
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(on_begin_effects);
-    reshade::register_event<reshade::addon_event::reshade_finish_effects>(on_finish_effects);
     reshade::register_event<reshade::addon_event::reshade_render_technique>(on_render_technique);
     reshade::register_event<reshade::addon_event::reshade_overlay>(on_overlay);
     reshade::register_event<reshade::addon_event::reshade_present>(on_reshade_present);
@@ -236,7 +219,6 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE re
 }
 
 extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon_module, HMODULE reshade_module) {
-    wrp::hdr_shutdown();
     reshade::unregister_addon(addon_module, reshade_module);
 }
 
