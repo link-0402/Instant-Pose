@@ -97,7 +97,7 @@ internal sealed class TogetherWindow : ToolWindow
     /// <summary>Create lobby, Join with a code, and the relay's address.</summary>
     private void DrawOutside(TogetherSession lobby)
     {
-        var relayProblem = TogetherTexts.RelayProblem(config.TogetherRelay, Configuration.DefaultTogetherRelay);
+        var relayProblem = TogetherTexts.RelayProblem(config.TogetherRelay);
         var me = identity();
         if (relayProblem != null)
             Ui.HintWrapped(relayProblem);

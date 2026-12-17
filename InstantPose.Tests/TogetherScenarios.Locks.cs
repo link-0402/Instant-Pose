@@ -224,14 +224,13 @@ internal static partial class TogetherScenarios
 
     static void TogetherWindowTexts()
     {
-        const string placeholder = "wss://instantpose-together.example.workers.dev";
-        Assertions.Check(TogetherTexts.RelayProblem(placeholder, placeholder)?.StartsWith("GPose Together isn't set up yet", StringComparison.Ordinal) == true &&
-                         TogetherTexts.RelayProblem("  ", placeholder) != null,
-            "the placeholder or nothing: not set up yet, Create and Join greyed");
-        Assertions.Check(TogetherTexts.RelayProblem("not an address", placeholder) is { } bad && bad.Contains("wss://", StringComparison.Ordinal),
+        Assertions.Check(TogetherTexts.RelayProblem("  ")?.StartsWith("GPose Together isn't set up yet", StringComparison.Ordinal) == true,
+            "no address: not set up yet, Create and Join greyed");
+        Assertions.Check(TogetherTexts.RelayProblem("not an address") is { } bad && bad.Contains("wss://", StringComparison.Ordinal),
             "not a relay address: said");
-        Assertions.Check(TogetherTexts.RelayProblem("wss://relay.example.net", placeholder) == null && TogetherTexts.RelayProblem("https://relay.example.net/", placeholder) == null,
-            "a wss:// (or https://) address reads");
+        Assertions.Check(TogetherTexts.RelayProblem("wss://relay.example.net") == null && TogetherTexts.RelayProblem("https://relay.example.net/") == null &&
+                         TogetherTexts.RelayProblem(Configuration.DefaultTogetherRelay) == null,
+            "a wss:// (or https://) address reads, the deployed default too");
         Assertions.Check(TogetherTexts.Hidden("ABCD-EFGH-1234") == "••••-••••-••••", $"the code hidden: dots, its dashes kept ({TogetherTexts.Hidden("ABCD-EFGH-1234")})");
         Func<uint, string?> worlds = world => world == 402 ? "Alpha" : null;
         Assertions.Check(TogetherTexts.Who("Ada", 402, worlds) == "Ada (Alpha)" && TogetherTexts.Who("Ada", 9999, worlds) == "Ada (9999)" &&

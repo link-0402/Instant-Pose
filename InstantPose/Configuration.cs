@@ -219,13 +219,22 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>
     /// GPose Together's relay (gpose-together-map section 3.7): its address, <c>wss://</c> (or <c>https://</c>, read as <c>wss://</c>), without the
-    /// <c>/v1/lobby/</c> path. The default is a placeholder until the relay is deployed; a self-hosted relay goes here. Nothing connects until a
-    /// lobby is created or joined.
+    /// <c>/v1/lobby/</c> path. The default is the deployed relay; a self-hosted relay goes here. Nothing connects until a lobby is created or
+    /// joined. The placeholder earlier builds saved reads as the default.
     /// </summary>
-    public string TogetherRelay { get; set; } = DefaultTogetherRelay;
+    public string TogetherRelay
+    {
+        get => togetherRelay;
+        set => togetherRelay = value == PlaceholderTogetherRelay ? DefaultTogetherRelay : value;
+    }
 
-    /// <summary>The placeholder relay address, until the deployed relay's <c>*.workers.dev</c> address replaces it.</summary>
-    public const string DefaultTogetherRelay = "wss://instantpose-together.example.workers.dev";
+    private string togetherRelay = DefaultTogetherRelay;
+
+    /// <summary>The deployed relay (relay/, Cloudflare Workers).</summary>
+    public const string DefaultTogetherRelay = "wss://instantpose-together.instantpose-together-relay.workers.dev";
+
+    /// <summary>The placeholder address builds before the relay's deploy had as their default, and saved.</summary>
+    public const string PlaceholderTogetherRelay = "wss://instantpose-together.example.workers.dev";
 }
 
 /// <summary>

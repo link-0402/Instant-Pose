@@ -169,7 +169,11 @@ internal static partial class TogetherScenarios
                          WebSocketTransport.LobbyUri("http://192.168.1.20:8787", id) == null,
             "ws and http only to a relay on this machine (localhost, 127.0.0.0/8, ::1), never across the network");
         Assertions.Check(WebSocketTransport.LobbyUri(Configuration.DefaultTogetherRelay, id) != null && new Configuration().TogetherRelay == Configuration.DefaultTogetherRelay,
-            "the configuration's placeholder relay is an address");
+            "the configuration's default relay is an address");
+        var saved = System.Text.Json.JsonSerializer.Deserialize<Configuration>($"{{\"TogetherRelay\":\"{Configuration.PlaceholderTogetherRelay}\"}}")!;
+        var own = System.Text.Json.JsonSerializer.Deserialize<Configuration>("{\"TogetherRelay\":\"wss://relay.example.net\"}")!;
+        Assertions.Check(saved.TogetherRelay == Configuration.DefaultTogetherRelay && own.TogetherRelay == "wss://relay.example.net",
+            $"a saved placeholder reads as the deployed relay ({saved.TogetherRelay}); a relay of one's own stays");
     }
 
     /// <summary>A raw client of the loopback relay: what it received, in order.</summary>
