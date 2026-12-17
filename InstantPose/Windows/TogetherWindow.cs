@@ -197,6 +197,23 @@ internal sealed class TogetherWindow : ToolWindow
             DrawRole(lobby, member, you);
             ImGui.PopID();
         }
+        // The relay lists the members again only once you are back; meanwhile the stand-ins stay, listed below.
+        if (lobby.State == TogetherState.Reconnecting)
+            Ui.HintWrapped("The members show again once you're back in the lobby.");
+        // A stand-in whose member isn't in the lobby now: kept for their return (or until you are back).
+        foreach (var held in stands?.Statuses.Where(standIn => lobby.Member(standIn.Member) == null) ?? [])
+        {
+            ImGui.PushID($"held-{held.Member}");
+            ImGui.AlignTextToFramePadding();
+            Ui.Icon(FontAwesomeIcon.UserClock, p.Muted);
+            ImGui.SameLine();
+            Ui.Muted(view.Name(held.Member, held.Name));
+            ImGui.SameLine();
+            Ui.Hint(held.Text);
+            if (held.Held)
+                Ui.Tooltip($"Kept for {StandIns.HoldMilliseconds / 1000} s for them to come back.");
+            ImGui.PopID();
+        }
 
         ImGui.Spacing();
         if (!lobby.IsController && lobby.State == TogetherState.Joined)
@@ -210,7 +227,7 @@ internal sealed class TogetherWindow : ToolWindow
             var follow = scene.Follow;
             if (Ui.Checkbox("Follow the controller", ref follow))
                 scene.Follow = follow;
-            Ui.Hint("Applies the controller's environment, studio set, stage and void mode here.");
+            Ui.HintWrapped("Applies the controller's environment, studio set, stage and void mode here.");
         }
     }
 

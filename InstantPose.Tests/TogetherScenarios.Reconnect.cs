@@ -112,6 +112,8 @@ internal static partial class TogetherScenarios
         // Dropped again; while Bea is away Ada deletes her spawn: the snapshot's tombstone deletes it once she is back.
         DropWire(relay, b);
         Tick([b], 1);
+        Assertions.Check(b.Session.State == TogetherState.Reconnecting && b.Session.Note == null,
+            $"dropped again: the last \"Back in the lobby\" note goes ({b.Session.Note})");
         aWorld.Own.Remove(Spawn);
         Tick([a], 3);
         Tick(players, 25);
@@ -309,10 +311,11 @@ internal static partial class TogetherScenarios
         Assertions.Check(b.Session.State == TogetherState.Reconnecting && b.Session.NextTry == 0, "joining the same lobby meanwhile: the next try goes now");
         Tick(players, 3);
         Assertions.Check(b.Session.State == TogetherState.Joined && a.Session.Members.Count == 2, "and she is back");
-        DropWire(relay, b);
-        Tick([b], 1);
         b.Session.Join("not a code", b.Me);
         Assertions.Require(b.Session.Problem != null && b.Session.Note != null, "a problem and the last note showing");
+        DropWire(relay, b);
+        Tick([b], 1);
+        Assertions.Check(b.Session.Note == null && b.Session.Problem != null, "dropped: the note goes, the problem stays for now");
         b.Session.Leave();
         Assertions.Check(b.Session.State == TogetherState.Idle && b.Session.Code == null && b.Session.LobbyId == null && b.Session.Lost == null,
             "her leave while reconnecting: idle, the code forgotten");

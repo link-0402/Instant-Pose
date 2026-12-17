@@ -63,9 +63,12 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
         if (text == null || !hideNames() || session() is not { } lobby)
             return text;
         foreach (var ((name, world), member) in lobby.Named.OrderByDescending(entry => entry.Key.Name.Length))
-            text = text.Replace($"{name} ({world})", $"Member {member}", StringComparison.Ordinal).Replace(name, $"Member {member}", StringComparison.Ordinal);
+            text = text.Replace(lobby.Who(name, world), $"Member {member}", StringComparison.Ordinal).Replace(name, $"Member {member}", StringComparison.Ordinal);
         return text;
     }
+
+    /// <summary>A name for a member who may have left (a stand-in held for their return): <paramref name="name"/>, or "Member N" while Hide player names is on.</summary>
+    public string Name(int member, string name) => hideNames() ? $"Member {member}" : name;
 
     private string Name(TogetherSession lobby, int member) => !hideNames() && lobby.Member(member)?.Hello is { } hello ? hello.Name : $"Member {member}";
 
@@ -99,6 +102,10 @@ internal static class TogetherTexts
         TogetherState.Closed => "Closed",
         _ => "Not in a lobby",
     };
+
+    /// <summary>A character named with their home world: by the world's name from <paramref name="worldName"/>, else its number.</summary>
+    public static string Who(string name, uint world, Func<uint, string?>? worldName) =>
+        worldName?.Invoke(world) is { Length: > 0 } named ? $"{name} ({named})" : $"{name} ({world})";
 
     /// <summary>A lobby code shown hidden: its groups kept, every character a dot.</summary>
     public static string Hidden(string code) => new([.. code.Select(character => character == '-' ? '-' : '•')]);

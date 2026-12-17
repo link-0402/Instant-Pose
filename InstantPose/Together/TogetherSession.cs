@@ -97,7 +97,7 @@ internal enum DropReason
 /// controller to each newcomer; without one those kinds are ignored. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed partial class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
-    SceneSync? scene = null)
+    SceneSync? scene = null, Func<uint, string?>? worldName = null)
     : IDisposable
 {
     /// <summary>The frames a second sent at most, and the most sent at once after a quiet spell.</summary>
@@ -207,6 +207,9 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     public IReadOnlyList<TogetherMember> Members => [.. members.Values.OrderBy(member => member.Order)];
 
     public TogetherMember? Member(int id) => members.GetValueOrDefault(id);
+
+    /// <summary>A character as the session's texts name it: "Name (World)", the home world by its name where the game's data gives one.</summary>
+    public string Who(string name, uint world) => TogetherTexts.Who(name, world, worldName);
 
     /// <summary>The members asking you for the controller role, oldest first; only while you hold it.</summary>
     public IReadOnlyList<int> ControlRequests => requests;
@@ -520,6 +523,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         {
             reconnectSince = now;
             Tries = 0;
+            // A note from the connection lost ("Back in the lobby", a declined request) is past: the state line says what goes on now.
+            Note = null;
         }
         // Each connection of yours the relay may still list (a second drop within its liveness check leaves two).
         if (You != 0)
@@ -740,7 +745,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         {
             var conflict = member.Id == You ? ids.SelfConflicted : ids.InConflict(member.Id);
             if (conflict && !member.Conflict && member.Id != You && member.Hello is { } hello)
-                Problem = $"{hello.Name} ({hello.World}) is in the lobby twice, or someone uses that name: that character isn't synced until one of them leaves.";
+                Problem = $"{Who(hello.Name, hello.World)} is in the lobby twice, or someone uses that name: that character isn't synced until one of them leaves.";
             member.Conflict = conflict;
         }
     }
@@ -915,7 +920,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         if (character == ids.Self && members.TryGetValue(You, out var self))
         {
             if (Newer(member, self))
-                Problem = $"Another connection in this lobby claims your character, {hello.Name} ({hello.World}): the others take that one as you now, so your " +
+                Problem = $"Another connection in this lobby claims your character, {Who(hello.Name, hello.World)}: the others take that one as you now, so your " +
                           "changes don't reach them. If that isn't you, leave and join again.";
             Supersede(member.Id);
             return true;

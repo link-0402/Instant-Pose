@@ -111,7 +111,9 @@ internal static partial class TogetherScenarios
         Assertions.Check(masked.Shown("Another connection in this lobby claims your character, Ada (40): leave and join again.") == $"Another connection in this lobby claims your character, Member {a.Session.You}: leave and join again." &&
                          masked.Shown("Ada declined your request for the controller role.") == $"Member {a.Session.You} declined your request for the controller role.",
             "Hide player names: the session's problem and note masked too");
+        Assertions.Check(masked.Name(99, "Cid") == "Member 99", "a member who left (a held stand-in): masked as Member N");
         hide = false;
+        Assertions.Check(masked.Name(99, "Cid") == "Cid", "and named when names show");
         Assertions.Check(masked.Mark(SceneKind.Light, bLight) == "Ada editing", "the setting read live: turned off, her name again");
         Assertions.Check(masked.Shown("Ada declined your request for the controller role.") == "Ada declined your request for the controller role.", "and the note unmasked");
 
@@ -231,6 +233,10 @@ internal static partial class TogetherScenarios
         Assertions.Check(TogetherTexts.RelayProblem("wss://relay.example.net", placeholder) == null && TogetherTexts.RelayProblem("https://relay.example.net/", placeholder) == null,
             "a wss:// (or https://) address reads");
         Assertions.Check(TogetherTexts.Hidden("ABCD-EFGH-1234") == "••••-••••-••••", $"the code hidden: dots, its dashes kept ({TogetherTexts.Hidden("ABCD-EFGH-1234")})");
+        Func<uint, string?> worlds = world => world == 402 ? "Alpha" : null;
+        Assertions.Check(TogetherTexts.Who("Ada", 402, worlds) == "Ada (Alpha)" && TogetherTexts.Who("Ada", 9999, worlds) == "Ada (9999)" &&
+                         TogetherTexts.Who("Ada", 402, null) == "Ada (402)",
+            $"a character with their home world by name, its number when no name is known ({TogetherTexts.Who("Ada", 402, worlds)})");
 
         var relay = new LoopbackRelay(() => Epoch);
         var (a, b) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2));
