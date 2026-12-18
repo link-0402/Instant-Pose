@@ -60,6 +60,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private uint currentSceneHeight;
     private bool wantGBufCapture;
     private bool depthFellBack;
+    private readonly SceneSizeGate sceneSizeGate = new();
 
     // Render-thread per-frame Pre-UI state
     private nint cachedBackbufferTex;
@@ -297,6 +298,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         {
             active = false;
             bypassSnapshot = false;
+            sceneSizeGate.Reset();
             currentDepthTex = 0;
             currentSolidDepthTex = 0;
             wantGBufCapture = false;
@@ -344,6 +346,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var kernelDev = KernelDevice.Instance();
         if (kernelDev == null || kernelDev->RequestResolutionChange != 0)
         {
+            sceneSizeGate.Reset();
             lock (stateLock)
                 active = false;
             return;
@@ -366,6 +369,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var depthScale = depthSel is { Width: > 0, Height: > 0, SceneWidth: > 0, SceneHeight: > 0 } ds
             ? new Vector2((float)ds.SceneWidth / ds.Width, (float)ds.SceneHeight / ds.Height)
             : Vector2.One;
+        var sizeSettled = sceneSizeGate.Settled(sceneW, sceneH);
 
         var isOrtho = camera is { Projection: var proj } && PoseGizmo.IsOrtho(proj);
         var reversedZ = !isOrtho;
@@ -599,7 +603,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             currentSceneHeight = sceneH;
             wantGBufCapture = wantGBuf;
             depthFellBack = depthSel?.FellBack ?? false;
-            active = true;
+            // false on the first tick after a size flip: see SceneSizeGate.
+            active = sizeSettled;
         }
     }
 

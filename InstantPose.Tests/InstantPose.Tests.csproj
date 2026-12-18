@@ -15,6 +15,7 @@
   <!-- The plugin's pure files, compiled in directly: they use no Dalamud or FFXIVClientStructs type. -->
   <ItemGroup>
     <Compile Include="..\InstantPose\Game\GPoseIndices.cs" Link="Plugin\GPoseIndices.cs" />
+    <Compile Include="..\InstantPose\Game\SceneSizeGate.cs" Link="Plugin\SceneSizeGate.cs" />
     <Compile Include="..\InstantPose\Game\YourCopy.cs" Link="Plugin\YourCopy.cs" />
     <Compile Include="..\InstantPose\Game\ActorSpawns.cs" Link="Plugin\ActorSpawns.cs" />
     <Compile Include="..\InstantPose\Game\ActorSpawns.Mcdf.cs" Link="Plugin\ActorSpawns.Mcdf.cs" />

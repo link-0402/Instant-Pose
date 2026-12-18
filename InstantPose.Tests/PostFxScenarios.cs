@@ -14,6 +14,18 @@ internal static class PostFxScenarios
         Scenarios.Run(SceneRecordBackwardCompatibility);
         Scenarios.Run(PresetStoreCrud);
         Scenarios.Run(ControllerLifecycle);
+        Scenarios.Run(SceneSizeGateSkipsFlip);
+    }
+
+    static void SceneSizeGateSkipsFlip()
+    {
+        var gate = new SceneSizeGate();
+        Assertions.Check(!gate.Settled(3439, 1439), "scene size gate: first tick holds off");
+        Assertions.Check(gate.Settled(3439, 1439), "scene size gate: same size draws");
+        Assertions.Check(!gate.Settled(2293, 960), "scene size gate: DLSS size flip holds one tick");
+        Assertions.Check(gate.Settled(2293, 960), "scene size gate: draws again once settled");
+        gate.Reset();
+        Assertions.Check(!gate.Settled(2293, 960), "scene size gate: tick after reset holds off");
     }
 
     static void RecordRoundtripAndClipboard()
