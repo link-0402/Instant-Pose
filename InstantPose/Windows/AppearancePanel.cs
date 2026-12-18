@@ -259,7 +259,6 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
             ImGui.EndCombo();
         }
         Ui.Tooltip("The race and tribe. A change redraws the actor; a face, hair or other choice the new tribe lacks becomes its first.");
-        DrawBodyType(edit, tribe, sex);
 
         ImGui.Spacing();
         DrawSlider(edit, CustomizeIndex.Height, "Height");
@@ -297,23 +296,6 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         DrawList(edit, CustomizeIndex.Jaw, "Jaw");
         if (edit.Feature(ActorLook.TailShape) is { Kind: MenuKind.List })
             DrawList(edit, ActorLook.TailShape, "Ears");
-    }
-
-    private void DrawBodyType(Editing edit, byte tribe, byte sex)
-    {
-        var now = edit[ActorLook.BodyType];
-        var allowed = LookSanitizer.BodyTypes(tribe, sex);
-        Ui.Label("Body", "Normal for everyone; old and young for some tribes. A change redraws the actor.");
-        using (Ui.Disabled(allowed.Length < 2 && allowed.Contains(now)))
-        {
-            if (!ImGui.BeginCombo("##appearance-body", BodyTypeName(now)))
-                return;
-        }
-        closeOnEscape();
-        foreach (var type in allowed)
-            if (ImGui.Selectable(BodyTypeName(type), type == now) && type != now)
-                Write(edit, (ActorLook.BodyType, type));
-        ImGui.EndCombo();
     }
 
     /// <summary>A 0 to 100 slider under the game's name for the byte; each new whole value is set while dragged.</summary>
@@ -600,12 +582,4 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
 
     private static string TribeName(byte tribe) =>
         tribe is >= 1 and <= 16 ? $"{RaceNames[LookSanitizer.RaceOf(tribe) - 1]}: {TribeNames[tribe - 1]}" : $"Tribe {tribe}";
-
-    private static string BodyTypeName(byte type) => type switch
-    {
-        LookSanitizer.Normal => "Normal",
-        LookSanitizer.Old => "Old",
-        LookSanitizer.Young => "Young",
-        _ => $"Body type {type}",
-    };
 }
