@@ -13,7 +13,8 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class EffectsPanel(Action closeOnEscape)
 {
-    private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO only", "Rim only"];
+    private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO visibility", "Rim only", "AO applied", "AO masks (sky, hair, faded)", "AO normals"];
+    private static readonly string[] AoQualityNames = ["Performance", "Balanced", "Quality"];
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
     private static readonly string[] BackdropFitNames = ["Cover", "Contain", "Stretch"];
     private static readonly string[] BackdropDebugNames = ["Final", "Matte only"];
@@ -172,7 +173,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                     listDirty = true;
                 }
                 ImGui.SameLine();
-                var open = ImGui.TreeNode($"{l.Name} ({ShaderLightTypeNames[(int)l.Type]})###hdr");
+                var open = ImGui.TreeNode($"{l.Name} ({ShaderLightTypeNames[(int)l.Type]})###fx-sl-node");
                 if (places != null)
                 {
                     ImGui.SameLine();
@@ -509,12 +510,12 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var changed = false;
 
         var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable contact AO & rim##fx-dl-on", ref enabled))
+        if (Ui.Checkbox("Enable contact shadows & rim##fx-dl-on", ref enabled))
         {
             next = next with { Enabled = enabled };
             changed = true;
         }
-        Ui.Tooltip("Depth-reconstructed GTAO contact shadows under boots, skirts & props plus an editorial silhouette rim light. Uses smooth G-Buffer normals automatically when available.");
+        Ui.Tooltip("Screen-space contact shadows (ambient occlusion) under feet, in folds and where props meet, and an editorial silhouette rim light. Each half has its own switch below.");
 
         if (!s.Enabled)
         {
@@ -523,129 +524,21 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             return;
         }
 
-        var firstPreset = true;
-        foreach (var name in DepthLightingPresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-dl-preset-{shortName}"))
-                problem = fx.ApplyDepthLightingPreset(name);
-            Ui.Tooltip($"Apply the {name} contact AO & rim preset.");
-        }
         UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
         if (ImGui.SmallButton("Reset##fx-dl-reset"))
         {
             next = DepthLightingSettings.Default with { Enabled = true };
             changed = true;
         }
+        Ui.Tooltip("Reset contact shadows and rim light to their defaults.");
 
-        var aoStr = next.AoStrength;
-        Ui.Label("Contact shadow strength");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dl-aostr", ref aoStr, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        DrawContactShadows(fx, ref next, ref changed);
+        DrawRimLight(fx, ref next, ref changed);
+
+        if (ImGui.TreeNode("Debug view###fx-dl-advanced"))
         {
-            next = next with { AoStrength = aoStr };
-            changed = true;
-        }
-
-        var aoRad = next.AoRadiusMeters;
-        Ui.Label("Contact radius (m)");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-dl-aorad", ref aoRad, 0.10f, 2.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { AoRadiusMeters = aoRad };
-            changed = true;
-        }
-
-        var rimOn = next.RimEnabled;
-        if (Ui.Checkbox("Silhouette rim light##fx-dl-rimon", ref rimOn))
-        {
-            next = next with { RimEnabled = rimOn };
-            changed = true;
-        }
-
-        if (next.RimEnabled)
-        {
-            var rimInt = next.RimIntensity;
-            Ui.Label("Rim intensity");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-rimint", ref rimInt, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { RimIntensity = rimInt };
-                changed = true;
-            }
-
-            var rimCol = next.RimColor;
-            Ui.Label("Rim colour");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-dl-rimcol", ref rimCol))
-            {
-                next = next with { RimColor = rimCol };
-                changed = true;
-            }
-
-            var rimAng = next.RimAngleDegrees;
-            Ui.Label("Rim azimuth");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-rimang", ref rimAng, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { RimAngleDegrees = rimAng };
-                changed = true;
-            }
-        }
-
-        if (ImGui.TreeNode("Advanced###fx-dl-advanced"))
-        {
-            var aoPow = next.AoPower;
-            Ui.Label("AO contrast");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-aopow", ref aoPow, 0.5f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AoPower = aoPow };
-                changed = true;
-            }
-
-            var aoBias = next.AoBias;
-            Ui.Label("Self-shadow bias");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-aobias", ref aoBias, 0f, 0.25f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AoBias = aoBias };
-                changed = true;
-            }
-
-            var aoThick = next.AoThickness;
-            Ui.Label("Limb thickness relief");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-dl-aothick", ref aoThick, 0.10f, 3f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { AoThickness = aoThick };
-                changed = true;
-            }
-
-            if (next.RimEnabled)
-            {
-                var rimPow = next.RimPower;
-                Ui.Label("Rim sharpness");
-                ImGui.SetNextItemWidth(-1);
-                if (ImGui.SliderFloat("##fx-dl-rimpow", ref rimPow, 1f, 8f, "%.1f", ImGuiSliderFlags.AlwaysClamp))
-                {
-                    next = next with { RimPower = rimPow };
-                    changed = true;
-                }
-
-                var linkBright = next.RimLinkBrightestLight;
-                if (Ui.Checkbox("Link rim direction to brightest light##fx-dl-rimlink", ref linkBright))
-                {
-                    next = next with { RimLinkBrightestLight = linkBright };
-                    changed = true;
-                }
-            }
-
             var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
+            Ui.Label("Debug view", "Shows one stage on its own; no later effect is drawn over it.");
             ImGui.SetNextItemWidth(-1);
             if (ImGui.BeginCombo("##fx-dl-debug", DepthLightDebugNames[Math.Clamp(dbgIdx, 0, DepthLightDebugNames.Length - 1)]))
             {
@@ -660,7 +553,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 }
                 ImGui.EndCombo();
             }
-
             ImGui.TreePop();
         }
 
@@ -791,6 +683,205 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (changed)
             problem = fx.SetDropShadow(next);
+    }
+
+    private void DrawContactShadows(PostFxController fx, ref DepthLightingSettings next, ref bool changed)
+    {
+        var aoOn = next.AoEnabled;
+        if (Ui.Checkbox("Contact shadows (AO)##fx-dl-aoon", ref aoOn))
+        {
+            next = next with { AoEnabled = aoOn };
+            changed = true;
+        }
+        Ui.Tooltip("Darkens ambient light where surfaces crowd each other: creases, contact under feet and hands, folds of cloth. Drawn before shader lights and bounce light, so their light isn't darkened.");
+        if (!next.AoEnabled)
+            return;
+
+        ImGui.Indent();
+        var firstPreset = true;
+        foreach (var name in DepthLightingPresets.AoNames)
+        {
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(name));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{name}##fx-dl-aopreset-{name}"))
+                problem = fx.ApplyDepthLightingPreset(name);
+            Ui.Tooltip(name switch
+            {
+                "Contact" => "Tight contact shadows (0.25 m) with thin occluders: feet, hands, folds.",
+                "Studio" => "Balanced portrait AO (0.6 m).",
+                "Grounded" => "Room-scale grounding for interiors (1.2 m): furniture and walls darken the floor near them.",
+                _ => "Gentle AO at the highest quality, with strong highlight protection.",
+            });
+        }
+
+        var aoStr = next.AoStrength;
+        Ui.Label("Strength", "1 is the measured occlusion; higher deepens it, lower softens it.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dl-aostr", ref aoStr, 0f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { AoStrength = aoStr };
+            changed = true;
+        }
+
+        var aoRad = next.AoRadiusMeters;
+        Ui.Label("Radius (m)", "How far around a point other surfaces can shadow it, in metres.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dl-aorad", ref aoRad, 0.10f, 2.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { AoRadiusMeters = aoRad };
+            changed = true;
+        }
+
+        var aoThick = next.AoThicknessMeters;
+        Ui.Label("Thickness (m)", "How deep things are taken to be behind their visible face. Thin keeps hair, fingers and poles from casting dark halos on what's behind them; thick makes walls and furniture occlude fully.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dl-aothick", ref aoThick, 0.02f, 1.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic))
+        {
+            next = next with { AoThicknessMeters = aoThick };
+            changed = true;
+        }
+
+        var qIdx = (int)next.AoQuality;
+        Ui.Label("Quality", "Performance: half resolution, 2 slices x 4 steps. Balanced: render resolution, 2 x 6. Quality: render resolution, 3 x 8. A still camera refines the result over a few frames at any setting.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.BeginCombo("##fx-dl-aoq", AoQualityNames[Math.Clamp(qIdx, 0, AoQualityNames.Length - 1)]))
+        {
+            closeOnEscape();
+            for (var i = 0; i < AoQualityNames.Length; i++)
+            {
+                if (ImGui.Selectable($"{AoQualityNames[i]}##fx-dl-aoq-{i}", i == qIdx))
+                {
+                    next = next with { AoQuality = (AoQuality)i };
+                    changed = true;
+                }
+            }
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.TreeNode("More###fx-dl-ao-more"))
+        {
+            var protect = next.AoProtectHighlights;
+            Ui.Label("Protect highlights", "A heuristic: where a pixel is much brighter than its albedo it is taken to be lit directly (sun, lamps, speculars, glow) and keeps its light. It can also spare bright surfaces that are only ambient-lit.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-aoprot", ref protect, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AoProtectHighlights = protect };
+                changed = true;
+            }
+
+            var bounce = next.AoColoredBounce;
+            if (Ui.Checkbox("Coloured bounce##fx-dl-aobounce", ref bounce))
+            {
+                next = next with { AoColoredBounce = bounce };
+                changed = true;
+            }
+            Ui.Tooltip("Light bouncing between bright surfaces lifts their shadows and tints them with the surface colour; dark surfaces keep the full shadow. Needs the G-Buffer.");
+
+            var hair = next.AoHairAmount;
+            Ui.Label("On hair", "How much contact shadow hair receives where it is in front of the body. Hair strands make noisy depth, so less is cleaner.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-aohair", ref hair, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AoHairAmount = hair };
+                changed = true;
+            }
+
+            var fadeStart = next.AoFadeStartMeters;
+            Ui.Label("Fade from (m)", "The AO starts fading out at this distance from the camera.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-aofade0", ref fadeStart, 0.5f, 500f, "%.1f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AoFadeStartMeters = fadeStart, AoFadeEndMeters = MathF.Max(next.AoFadeEndMeters, fadeStart + 0.5f) };
+                changed = true;
+            }
+
+            var fadeEnd = next.AoFadeEndMeters;
+            Ui.Label("Gone by (m)", "Beyond this distance there is no AO.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-aofade1", ref fadeEnd, 1f, 1000f, "%.1f m", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { AoFadeEndMeters = fadeEnd, AoFadeStartMeters = MathF.Min(next.AoFadeStartMeters, MathF.Max(0.5f, fadeEnd - 0.5f)) };
+                changed = true;
+            }
+
+            ImGui.TreePop();
+        }
+        ImGui.Unindent();
+    }
+
+    private void DrawRimLight(PostFxController fx, ref DepthLightingSettings next, ref bool changed)
+    {
+        var rimOn = next.RimEnabled;
+        if (Ui.Checkbox("Silhouette rim light##fx-dl-rimon", ref rimOn))
+        {
+            next = next with { RimEnabled = rimOn };
+            changed = true;
+        }
+        Ui.Tooltip("Adds a Fresnel rim of light along silhouettes, from a direction you pick or the brightest light. Uses the G-Buffer's smooth normals when available.");
+        if (!next.RimEnabled)
+            return;
+
+        ImGui.Indent();
+        var firstPreset = true;
+        foreach (var name in DepthLightingPresets.RimNames)
+        {
+            var shortName = name.Split(' ')[0];
+            if (!firstPreset)
+                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+            firstPreset = false;
+            if (ImGui.SmallButton($"{shortName}##fx-dl-rimpreset-{shortName}"))
+                problem = fx.ApplyDepthLightingPreset(name);
+            Ui.Tooltip($"Apply the {name} rim preset.");
+        }
+
+        var rimInt = next.RimIntensity;
+        Ui.Label("Rim intensity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dl-rimint", ref rimInt, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { RimIntensity = rimInt };
+            changed = true;
+        }
+
+        var rimCol = next.RimColor;
+        Ui.Label("Rim colour");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.ColorEdit3("##fx-dl-rimcol", ref rimCol))
+        {
+            next = next with { RimColor = rimCol };
+            changed = true;
+        }
+
+        var rimAng = next.RimAngleDegrees;
+        Ui.Label("Rim azimuth");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-dl-rimang", ref rimAng, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { RimAngleDegrees = rimAng };
+            changed = true;
+        }
+
+        if (ImGui.TreeNode("More###fx-dl-rim-more"))
+        {
+            var rimPow = next.RimPower;
+            Ui.Label("Rim sharpness");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-dl-rimpow", ref rimPow, 1f, 8f, "%.1f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { RimPower = rimPow };
+                changed = true;
+            }
+
+            var linkBright = next.RimLinkBrightestLight;
+            if (Ui.Checkbox("Link rim direction to brightest light##fx-dl-rimlink", ref linkBright))
+            {
+                next = next with { RimLinkBrightestLight = linkBright };
+                changed = true;
+            }
+            ImGui.TreePop();
+        }
+        ImGui.Unindent();
     }
 
     private void DrawDepthBackdrop(PoseSession session, PostFxController fx)

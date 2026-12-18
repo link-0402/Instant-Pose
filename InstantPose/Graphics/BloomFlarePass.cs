@@ -34,6 +34,8 @@ internal sealed unsafe class BloomFlarePass : IPostFxPass
     public bool IsActive(in PostFxFrameData frame) =>
         frame.BloomFlareActive && (frame.BloomFlare.Intensity > 0f || frame.BloomFlare.Halation > 0f || frame.BloomFlare.FlareIntensity > 0f);
 
+    public bool ShowsDebugView(in PostFxFrameData frame) => frame.BloomFlare.DebugView != 0u;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame))

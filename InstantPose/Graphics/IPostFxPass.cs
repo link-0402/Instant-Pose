@@ -27,6 +27,8 @@ internal struct PostFxFrameData
     public Vector3 CameraPos { get; set; }
 
     // Effect payloads
+    public bool AmbientOcclusionActive { get; set; }
+    public AoFrameParams AmbientOcclusion { get; set; }
     public bool DepthLightingActive { get; set; }
     public DepthLightingFrameParams DepthLighting { get; set; }
     public bool BackdropActive { get; set; }
@@ -94,6 +96,9 @@ internal readonly unsafe struct PostFxExecContext
     public nint RasterNone { get; init; }
     public nint SceneCopySrv { get; init; }
     public nint DepthSrv { get; init; }
+    /// <summary>The depth texture's size (0 without depth); times <see cref="PostFxFrameData.DepthScale"/> it is the render resolution.</summary>
+    public uint DepthWidth { get; init; }
+    public uint DepthHeight { get; init; }
     public nint SolidDepthSrv { get; init; }
     public nint GBufNormalSrv { get; init; }
     public nint GBufMaterialSrv { get; init; }
@@ -181,6 +186,8 @@ internal interface IPostFxPass : IDisposable
     int Order { get; }
     string? Problem { get; }
     bool IsActive(in PostFxFrameData frame);
+    /// <summary>True when this frame's output is a debug view; the pipeline then runs no later pass over it.</summary>
+    bool ShowsDebugView(in PostFxFrameData frame) => false;
     bool Execute(in PostFxExecContext ctx);
     void ReleaseTargets();
 }

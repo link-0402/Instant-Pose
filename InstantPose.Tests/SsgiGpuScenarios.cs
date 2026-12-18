@@ -22,6 +22,7 @@ internal static unsafe class SsgiGpuScenarios
             return;
 
         using var pipeline = new PostFxPipeline(device);
+        pipeline.Register(new AmbientOcclusionPass());
         pipeline.Register(new ShaderLightsPass());
         pipeline.Register(new SsgiPass());
         pipeline.Register(new DepthLightingPass());
@@ -107,7 +108,7 @@ internal static unsafe class SsgiGpuScenarios
             Assertions.Check(pxGi.R > pxGi.G + 20 && pxGi.R > pxGi.B + 20,
                 $"SSGI bounces bright red wall onto nearby white surface (R={pxGi.R}, G={pxGi.G}, B={pxGi.B})");
 
-            // 2. Full 10-pass chain (Phase 9b ShaderLights+SSGI + all 8 Tier 1 passes)
+            // 2. Full 11-pass chain (AO + Phase 9b ShaderLights+SSGI + all 8 Tier 1 passes)
             D3D11Interop.SafeRelease(ref colorTex); colorTex = CreateRgba8FromBytes(device, W, H, giColor);
             var chainFrame = new PostFxFrameData
             {
@@ -121,6 +122,7 @@ internal static unsafe class SsgiGpuScenarios
                     Lights = [new ShaderLightItem { Id = "k", Name = "Key", Position = new(0, 2, 3), Intensity = 3f }],
                 }, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
                 SsgiActive = true, Ssgi = SsgiMath.Build(SsgiSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
+                AmbientOcclusionActive = true, AmbientOcclusion = DepthLightingMath.BuildAo(DepthLightingSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)),
                 DepthLightingActive = true, DepthLighting = DepthLightingMath.Build(DepthLightingSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj)),
                 BackdropActive = true, Backdrop = BackdropMath.Build(BackdropSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, view),
                 HeightFogActive = true, HeightFog = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true }, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 0f),
@@ -130,8 +132,8 @@ internal static unsafe class SsgiGpuScenarios
                 DofActive = true, Dof = DofMath.Build(DofSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 4f),
                 ColorGradeActive = true, ColorGrade = ColorGradeMath.Build(ColorGradeSettings.Default with { Enabled = true }, W, H, 0f),
             };
-            Assertions.Check(pipeline.Render(context, colorTex, depthTex, chainFrame, captures) && pipeline.LastActivePassCount == 10 && pipeline.Problem == null,
-                $"Full 10-pass PostFx chain renders cleanly (passes={pipeline.LastActivePassCount}, err={pipeline.Problem})");
+            Assertions.Check(pipeline.Render(context, colorTex, depthTex, chainFrame, captures) && pipeline.LastActivePassCount == 11 && pipeline.Problem == null,
+                $"Full 11-pass PostFx chain renders cleanly (passes={pipeline.LastActivePassCount}, err={pipeline.Problem})");
         }
         finally
         {

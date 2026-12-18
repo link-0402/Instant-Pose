@@ -8,7 +8,7 @@ namespace InstantPose.Tests;
 /// <summary>
 /// Real D3D11 WARP GPU verification of <see cref="ParticlePass"/> inside <see cref="PostFxPipeline"/>:
 /// zero-vertex-buffer DrawInstanced quad rendering, soft depth occlusion against 1m foreground vs 20m background,
-/// and the full 8-pass Tier 1 chain (`DepthLighting -> Backdrop -> HeightFog -> Particles -> GodRays -> BloomFlare -> BokehDof -> ColorGrade`).
+/// and the full 9-pass Tier 1 chain (`AmbientOcclusion -> DepthLighting -> Backdrop -> HeightFog -> Particles -> GodRays -> BloomFlare -> BokehDof -> ColorGrade`).
 /// </summary>
 internal static unsafe class ParticleGpuScenarios
 {
@@ -27,6 +27,7 @@ internal static unsafe class ParticleGpuScenarios
             return;
 
         using var pipeline = new PostFxPipeline(device);
+        pipeline.Register(new AmbientOcclusionPass());
         pipeline.Register(new DepthLightingPass());
         pipeline.Register(new DepthBackdropPass());
         pipeline.Register(new HeightFogPass());
@@ -91,7 +92,7 @@ internal static unsafe class ParticleGpuScenarios
                 Assertions.Check(maxRight > 120 && maxLeft <= 5,
                     $"Particles WARP renders bright orbs behind 20m air (rightMax={maxRight}) while occluding behind 1m wall (leftMax={maxLeft})");
 
-                // 2. Full 8-pass Tier 1 chain: DepthLighting + Backdrop + HeightFog + Particles + GodRays + BloomFlare + BokehDof + ColorGrade
+                // 2. Full 9-pass Tier 1 chain: AO + DepthLighting + Backdrop + HeightFog + Particles + GodRays + BloomFlare + BokehDof + ColorGrade
                 D3D11Interop.SafeRelease(ref colorTex);
                 colorTex = CreateColorTexture(device, W, H, MakeSolidColor(W, H, 120, 140, 160));
                 var dl = DepthLightingMath.Build(DepthLightingSettings.Default with { Enabled = true, RimEnabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj));
@@ -102,8 +103,10 @@ internal static unsafe class ParticleGpuScenarios
                 var dof = DofMath.Build(DofSettings.Default with { Enabled = true, FocusMode = DofFocusMode.Manual, ManualDistance = 2f }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj), 2f);
                 var grade = ColorGradeMath.Build(ColorGradeSettings.Default with { Enabled = true, ExposureEv = 0.1f, VignetteAmount = 0.25f }, W, H, 0f);
 
-                var allEight = baseFrame with
+                var ao = DepthLightingMath.BuildAo(DepthLightingSettings.Default with { Enabled = true }, W, H, 0.1f, 1000f, Vector2.One, true, true, false, (view, proj));
+                var allNine = baseFrame with
                 {
+                    AmbientOcclusionActive = true, AmbientOcclusion = ao,
                     DepthLightingActive = true, DepthLighting = dl,
                     BackdropActive = true, Backdrop = bd,
                     HeightFogActive = true, HeightFog = fog,
@@ -114,8 +117,8 @@ internal static unsafe class ParticleGpuScenarios
                     ColorGradeActive = true, ColorGrade = grade,
                 };
 
-                Assertions.Check(pipeline.Render(context, colorTex, depthTex, allEight) && pipeline.LastActivePassCount == 8 && pipeline.Problem == null,
-                    $"Full 8-pass Tier 1 PostFx chain executes cleanly (passes={pipeline.LastActivePassCount}, err={pipeline.Problem})");
+                Assertions.Check(pipeline.Render(context, colorTex, depthTex, allNine) && pipeline.LastActivePassCount == 9 && pipeline.Problem == null,
+                    $"Full 9-pass Tier 1 PostFx chain executes cleanly (passes={pipeline.LastActivePassCount}, err={pipeline.Problem})");
             }
             finally
             {

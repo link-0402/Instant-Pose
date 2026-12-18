@@ -22,6 +22,8 @@ internal sealed unsafe class ShaderLightsPass : IPostFxPass
     public bool IsActive(in PostFxFrameData frame) =>
         frame.ShaderLightsActive && frame.HasDepth && frame.ShaderLights.LightCount > 0;
 
+    public bool ShowsDebugView(in PostFxFrameData frame) => frame.ShaderLights.DebugView != 0u;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame) || ctx.DepthSrv == 0 ||

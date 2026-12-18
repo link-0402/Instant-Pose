@@ -207,8 +207,16 @@ internal sealed partial class BridgeTools
             ["depthLight"] = new JsonObject
             {
                 ["enabled"] = dl.Enabled,
+                ["aoEnabled"] = dl.AoEnabled,
                 ["aoStrength"] = Finite(dl.AoStrength),
                 ["aoRadiusMeters"] = Finite(dl.AoRadiusMeters),
+                ["aoThicknessMeters"] = Finite(dl.AoThicknessMeters),
+                ["aoQuality"] = dl.AoQuality.ToString(),
+                ["aoFadeStartMeters"] = Finite(dl.AoFadeStartMeters),
+                ["aoFadeEndMeters"] = Finite(dl.AoFadeEndMeters),
+                ["aoProtectHighlights"] = Finite(dl.AoProtectHighlights),
+                ["aoColoredBounce"] = dl.AoColoredBounce,
+                ["aoHairAmount"] = Finite(dl.AoHairAmount),
                 ["rimEnabled"] = dl.RimEnabled,
                 ["rimIntensity"] = Finite(dl.RimIntensity),
                 ["debugView"] = dl.DebugView.ToString(),
@@ -815,16 +823,26 @@ internal sealed partial class BridgeTools
         if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
             throw new ArgumentException($"Unknown depthLight.debugView '{dbgText}'.");
 
+        var quality = current.AoQuality;
+        if (String(obj, "aoQuality") is { } qText && (!Enum.TryParse(qText, ignoreCase: true, out quality) || !Enum.IsDefined(quality)))
+            throw new ArgumentException($"Unknown depthLight.aoQuality '{qText}': Performance, Balanced or Quality.");
+
         bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
         float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
 
         return current with
         {
             Enabled = BoolArg("enabled", current.Enabled),
+            AoEnabled = BoolArg("aoEnabled", current.AoEnabled),
             AoStrength = FloatArg("aoStrength", current.AoStrength),
             AoRadiusMeters = FloatArg("aoRadiusMeters", current.AoRadiusMeters),
-            AoBias = FloatArg("aoBias", current.AoBias),
-            AoPower = FloatArg("aoPower", current.AoPower),
+            AoThicknessMeters = FloatArg("aoThicknessMeters", current.AoThicknessMeters),
+            AoQuality = quality,
+            AoFadeStartMeters = FloatArg("aoFadeStartMeters", current.AoFadeStartMeters),
+            AoFadeEndMeters = FloatArg("aoFadeEndMeters", current.AoFadeEndMeters),
+            AoProtectHighlights = FloatArg("aoProtectHighlights", current.AoProtectHighlights),
+            AoColoredBounce = BoolArg("aoColoredBounce", current.AoColoredBounce),
+            AoHairAmount = FloatArg("aoHairAmount", current.AoHairAmount),
             RimEnabled = BoolArg("rimEnabled", current.RimEnabled),
             RimIntensity = FloatArg("rimIntensity", current.RimIntensity),
             RimPower = FloatArg("rimPower", current.RimPower),

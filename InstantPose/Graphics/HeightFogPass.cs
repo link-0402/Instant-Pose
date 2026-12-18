@@ -20,6 +20,8 @@ internal sealed unsafe class HeightFogPass : IPostFxPass
 
     public bool IsActive(in PostFxFrameData frame) => frame.HeightFogActive && frame.HeightFog.MaxOpacity > 0f;
 
+    public bool ShowsDebugView(in PostFxFrameData frame) => frame.HeightFog.DebugView != 0u;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame))

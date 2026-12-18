@@ -122,11 +122,14 @@ internal static class PostFxRecords
 
     private static string? DepthLightingProblem(DepthLightingSettings s)
     {
-        if (!Finite(s.AoStrength) || !Finite(s.AoRadiusMeters) || !Finite(s.AoBias) ||
-            !Finite(s.AoPower) || !Finite(s.AoThickness) || !Finite(s.BilateralSharpness) ||
+        if (!Finite(s.AoStrength) || !Finite(s.AoRadiusMeters) || !Finite(s.AoThicknessMeters) ||
+            !Finite(s.AoFadeStartMeters) || !Finite(s.AoFadeEndMeters) || !Finite(s.AoProtectHighlights) ||
+            !Finite(s.AoHairAmount) ||
             !Finite(s.RimIntensity) || !Finite(s.RimPower) || !Finite(s.RimColor) ||
             !Finite(s.RimAngleDegrees) || !Finite(s.RimElevationDegrees) || !Finite(s.RimMaxDistance))
             return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.AoQuality))
+            return $"unknown AO quality '{s.AoQuality}'.";
         if (!Enum.IsDefined(s.DebugView))
             return $"unknown debug view '{s.DebugView}'.";
         return null;
@@ -255,14 +258,16 @@ internal static class PostFxRecords
             root["DepthLighting"] = new JsonObject
             {
                 ["Enabled"] = clean.Enabled,
+                ["AoEnabled"] = clean.AoEnabled,
                 ["AoStrength"] = clean.AoStrength,
                 ["AoRadiusMeters"] = clean.AoRadiusMeters,
-                ["AoBias"] = clean.AoBias,
-                ["AoPower"] = clean.AoPower,
-                ["AoThickness"] = clean.AoThickness,
-                ["Directions"] = clean.Directions,
-                ["Steps"] = clean.Steps,
-                ["BilateralSharpness"] = clean.BilateralSharpness,
+                ["AoThicknessMeters"] = clean.AoThicknessMeters,
+                ["AoQuality"] = clean.AoQuality.ToString(),
+                ["AoFadeStartMeters"] = clean.AoFadeStartMeters,
+                ["AoFadeEndMeters"] = clean.AoFadeEndMeters,
+                ["AoProtectHighlights"] = clean.AoProtectHighlights,
+                ["AoColoredBounce"] = clean.AoColoredBounce,
+                ["AoHairAmount"] = clean.AoHairAmount,
                 ["RimEnabled"] = clean.RimEnabled,
                 ["RimIntensity"] = clean.RimIntensity,
                 ["RimPower"] = clean.RimPower,
@@ -1134,12 +1139,25 @@ internal static class PostFxRecords
         var rimCol = def.RimColor;
         if (dl["RimColor"] is { } rcNode && !ReadVec3(rcNode, out rimCol)) { problem = "invalid RimColor"; return null; }
 
-        if (ReadJsonFloat(dl, "AoStrength", def.AoStrength) is not { } aoStr ||
+        // Records from before the visibility-bitmask AO have no AoQuality. Their AO was on wherever it had a strength, their
+        // strength scaled a different curve (0.65 was the default look, as 1.0 is now), their Directions x Steps sets the
+        // quality, and their AoThickness was a range factor rather than metres, so it isn't carried over.
+        var aoQuality = def.AoQuality;
+        var oldAo = dl["AoQuality"] is null;
+        if (!oldAo && (dl["AoQuality"] is not JsonValue qNode || !qNode.TryGetValue<string>(out var qStr) ||
+            !Enum.TryParse(qStr, ignoreCase: true, out aoQuality) || !Enum.IsDefined(aoQuality)))
+        {
+            problem = "unknown AO quality";
+            return null;
+        }
+
+        if (ReadJsonFloat(dl, "AoStrength", oldAo ? 0.65f : def.AoStrength) is not { } aoStr ||
             ReadJsonFloat(dl, "AoRadiusMeters", def.AoRadiusMeters) is not { } aoRad ||
-            ReadJsonFloat(dl, "AoBias", def.AoBias) is not { } aoBias ||
-            ReadJsonFloat(dl, "AoPower", def.AoPower) is not { } aoPow ||
-            ReadJsonFloat(dl, "AoThickness", def.AoThickness) is not { } aoThick ||
-            ReadJsonFloat(dl, "BilateralSharpness", def.BilateralSharpness) is not { } sharp ||
+            ReadJsonFloat(dl, "AoThicknessMeters", def.AoThicknessMeters) is not { } aoThick ||
+            ReadJsonFloat(dl, "AoFadeStartMeters", def.AoFadeStartMeters) is not { } aoFadeStart ||
+            ReadJsonFloat(dl, "AoFadeEndMeters", def.AoFadeEndMeters) is not { } aoFadeEnd ||
+            ReadJsonFloat(dl, "AoProtectHighlights", def.AoProtectHighlights) is not { } aoProtect ||
+            ReadJsonFloat(dl, "AoHairAmount", def.AoHairAmount) is not { } aoHair ||
             ReadJsonFloat(dl, "RimIntensity", def.RimIntensity) is not { } rInt ||
             ReadJsonFloat(dl, "RimPower", def.RimPower) is not { } rPow ||
             ReadJsonFloat(dl, "RimAngleDegrees", def.RimAngleDegrees) is not { } rAng ||
@@ -1152,18 +1170,30 @@ internal static class PostFxRecords
 
         int ReadInt(string key, int fallback) => dl[key] is JsonValue v && v.TryGetValue<int>(out var iv) ? iv : fallback;
 
+        var aoEnabled = ReadJsonBool(dl, "AoEnabled", def.AoEnabled);
+        if (oldAo)
+        {
+            aoEnabled = aoStr > 0f;
+            // A rim-only record (strength 0) gets the default, so switching AO on later shows something.
+            aoStr = aoEnabled ? aoStr / 0.65f : def.AoStrength;
+            var taps = ReadInt("Directions", 3) * ReadInt("Steps", 4);
+            aoQuality = taps <= 8 ? AoQuality.Performance : taps >= 20 ? AoQuality.Quality : AoQuality.Balanced;
+        }
+
         problem = null;
         return new DepthLightingSettings
         {
             Enabled = ReadJsonBool(dl, "Enabled", false),
+            AoEnabled = aoEnabled,
             AoStrength = aoStr,
             AoRadiusMeters = aoRad,
-            AoBias = aoBias,
-            AoPower = aoPow,
-            AoThickness = aoThick,
-            Directions = ReadInt("Directions", def.Directions),
-            Steps = ReadInt("Steps", def.Steps),
-            BilateralSharpness = sharp,
+            AoThicknessMeters = aoThick,
+            AoQuality = aoQuality,
+            AoFadeStartMeters = aoFadeStart,
+            AoFadeEndMeters = aoFadeEnd,
+            AoProtectHighlights = aoProtect,
+            AoColoredBounce = ReadJsonBool(dl, "AoColoredBounce", def.AoColoredBounce),
+            AoHairAmount = aoHair,
             RimEnabled = ReadJsonBool(dl, "RimEnabled", def.RimEnabled),
             RimIntensity = rInt,
             RimPower = rPow,

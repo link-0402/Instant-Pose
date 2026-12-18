@@ -23,6 +23,8 @@ internal sealed unsafe class DepthBackdropPass : IPostFxPass
 
     public bool IsActive(in PostFxFrameData frame) => frame.BackdropActive && frame.Backdrop.Opacity > 0f;
 
+    public bool ShowsDebugView(in PostFxFrameData frame) => frame.Backdrop.DebugView != 0u;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame))

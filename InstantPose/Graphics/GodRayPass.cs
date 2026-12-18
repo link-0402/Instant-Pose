@@ -35,6 +35,8 @@ internal sealed unsafe class GodRayPass : IPostFxPass
 
     public bool IsActive(in PostFxFrameData frame) => frame.GodRaysActive;
 
+    public bool ShowsDebugView(in PostFxFrameData frame) => frame.GodRays.DebugView != 0u;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !ctx.Frame.GodRaysActive)

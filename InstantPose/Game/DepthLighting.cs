@@ -3,12 +3,27 @@ using System.Runtime.InteropServices;
 
 namespace InstantPose.Game;
 
+/// <summary>
+/// Debug views of "Contact shadows &amp; rim". <see cref="NormalsOnly"/> and <see cref="RimOnly"/> come from the rim pass (Order 200),
+/// the AO views from the AO pass (Order 110). The first four keep their values so older records keep loading.
+/// </summary>
 internal enum DepthLightDebugView
 {
     Final = 0,
     NormalsOnly = 1,
     AOOnly = 2,
     RimOnly = 3,
+    AoApplied = 4,
+    AoMasks = 5,
+    AoNormals = 6,
+}
+
+/// <summary>AO cost: slices, steps per side and the resolution it runs at (see <see cref="DepthLightingMath.AoQualityShape"/>).</summary>
+internal enum AoQuality
+{
+    Performance = 0,
+    Balanced = 1,
+    Quality = 2,
 }
 
 [Flags]
@@ -24,8 +39,23 @@ internal enum DepthLightFlags : uint
     HasSolidDepth = 1u << 6,
 }
 
+[Flags]
+internal enum AoFlags : uint
+{
+    None = 0,
+    ReversedZ = 1u << 0,
+    HasDepth = 1u << 1,
+    IsOrtho = 1u << 2,
+    HalfRes = 1u << 3,
+    UseGBufferNormals = 1u << 4,
+    UseHairGBuffer = 1u << 5,
+    HasSolidDepth = 1u << 6,
+    HasAlbedo = 1u << 7,
+}
+
 /// <summary>
-/// Settings for Depth-Reconstructed Contact Shadows (GTAO) and Silhouette Rim Lighting (Order 200).
+/// Settings for contact shadows (screen-space AO with a visibility bitmask, Order 110) and the silhouette rim light (Order 200).
+/// <see cref="Enabled"/> is the section's switch; <see cref="AoEnabled"/> and <see cref="RimEnabled"/> switch its two halves.
 /// Pure C# compiled into both InstantPose and InstantPose.Tests.
 /// </summary>
 internal sealed record DepthLightingSettings
@@ -33,14 +63,20 @@ internal sealed record DepthLightingSettings
     public static readonly DepthLightingSettings Default = new();
 
     public bool Enabled { get; init; }
-    public float AoStrength { get; init; } = 0.65f;
-    public float AoRadiusMeters { get; init; } = 0.55f;
-    public float AoBias { get; init; } = 0.04f;
-    public float AoPower { get; init; } = 1.40f;
-    public float AoThickness { get; init; } = 0.50f;
-    public int Directions { get; init; } = 3;
-    public int Steps { get; init; } = 4;
-    public float BilateralSharpness { get; init; } = 18.0f;
+
+    public bool AoEnabled { get; init; } = true;
+    /// <summary>Exponent on the visibility: 1 is the measured AO, above 1 deepens it.</summary>
+    public float AoStrength { get; init; } = 1.0f;
+    public float AoRadiusMeters { get; init; } = 0.60f;
+    /// <summary>How deep an occluder is assumed to be behind its front face; thinner lets light past hair, fingers and poles.</summary>
+    public float AoThicknessMeters { get; init; } = 0.25f;
+    public AoQuality AoQuality { get; init; } = AoQuality.Balanced;
+    public float AoFadeStartMeters { get; init; } = 25f;
+    public float AoFadeEndMeters { get; init; } = 80f;
+    public float AoProtectHighlights { get; init; } = 0.5f;
+    public bool AoColoredBounce { get; init; } = true;
+    /// <summary>How much AO hair receives where hair is in front of the body (0 none, 1 full).</summary>
+    public float AoHairAmount { get; init; } = 0.5f;
 
     public bool RimEnabled { get; init; }
     public float RimIntensity { get; init; } = 0.85f;
@@ -64,16 +100,17 @@ internal sealed record DepthLightingSettings
             ClampF(c.Z, 0f, 1f, fallback.Z));
 
         var dbg = Enum.IsDefined(DebugView) ? DebugView : DepthLightDebugView.Final;
+        var fadeStart = ClampF(AoFadeStartMeters, 0.5f, 500f, 25f);
         return this with
         {
-            AoStrength = ClampF(AoStrength, 0f, 2.0f, 0.65f),
-            AoRadiusMeters = ClampF(AoRadiusMeters, 0.10f, 2.5f, 0.55f),
-            AoBias = ClampF(AoBias, 0f, 0.25f, 0.04f),
-            AoPower = ClampF(AoPower, 0.5f, 4.0f, 1.40f),
-            AoThickness = ClampF(AoThickness, 0.10f, 3.0f, 0.50f),
-            Directions = Math.Clamp(Directions, 2, 4),
-            Steps = Math.Clamp(Steps, 2, 6),
-            BilateralSharpness = ClampF(BilateralSharpness, 1f, 60f, 18.0f),
+            AoStrength = ClampF(AoStrength, 0f, 2.0f, 1.0f),
+            AoRadiusMeters = ClampF(AoRadiusMeters, 0.10f, 2.5f, 0.60f),
+            AoThicknessMeters = ClampF(AoThicknessMeters, 0.02f, 1.5f, 0.25f),
+            AoQuality = Enum.IsDefined(AoQuality) ? AoQuality : AoQuality.Balanced,
+            AoFadeStartMeters = fadeStart,
+            AoFadeEndMeters = ClampF(AoFadeEndMeters, fadeStart + 0.5f, 1000f, Math.Max(80f, fadeStart + 0.5f)),
+            AoProtectHighlights = ClampF(AoProtectHighlights, 0f, 1f, 0.5f),
+            AoHairAmount = ClampF(AoHairAmount, 0f, 1f, 0.5f),
             RimIntensity = ClampF(RimIntensity, 0f, 4.0f, 0.85f),
             RimPower = ClampF(RimPower, 1.0f, 8.0f, 3.2f),
             RimColor = ClampColor(RimColor, Default.RimColor),
@@ -83,36 +120,33 @@ internal sealed record DepthLightingSettings
             DebugView = dbg,
         };
     }
+
+    /// <summary>True for the debug views the AO pass draws.</summary>
+    public static bool IsAoView(DepthLightDebugView v) =>
+        v is DepthLightDebugView.AOOnly or DepthLightDebugView.AoApplied or DepthLightDebugView.AoMasks or DepthLightDebugView.AoNormals;
+
+    /// <summary>True for the debug views the rim pass draws.</summary>
+    public static bool IsRimView(DepthLightDebugView v) =>
+        v is DepthLightDebugView.NormalsOnly or DepthLightDebugView.RimOnly;
 }
 
-/// <summary>Contact shadow and silhouette rim presets.</summary>
+/// <summary>Contact shadow presets (AO fields only) and silhouette rim presets (rim fields only).</summary>
 internal static class DepthLightingPresets
 {
-    public static readonly string[] Names = ["Subtle Grounding", "Studio Contact AO", "Editorial Rim", "Dramatic Backlight"];
+    public static readonly string[] AoNames = ["Contact", "Studio", "Grounded", "Clean"];
+    public static readonly string[] RimNames = ["Editorial Rim", "Dramatic Backlight"];
+    public static readonly string[] Names = [.. AoNames, .. RimNames];
 
     public static DepthLightingSettings? Apply(DepthLightingSettings current, string name) => name switch
     {
-        "Subtle Grounding" => current with
-        {
-            AoStrength = 0.50f,
-            AoRadiusMeters = 0.45f,
-            AoPower = 1.30f,
-            RimEnabled = false,
-        },
-        "Studio Contact AO" => current with
-        {
-            AoStrength = 0.90f,
-            AoRadiusMeters = 0.65f,
-            AoPower = 1.65f,
-            AoThickness = 0.60f,
-            Directions = 4,
-            Steps = 5,
-            RimEnabled = false,
-        },
+        // Tight contact under feet, hands and folds; thin occluders let light past hair and fingers.
+        "Contact" => Ao(current, 1.20f, 0.25f, 0.08f, AoQuality.Balanced, 0.5f),
+        "Studio" => Ao(current, 1.0f, 0.60f, 0.25f, AoQuality.Balanced, 0.5f),
+        // Room-scale grounding for interiors: furniture and walls darken the floor near them.
+        "Grounded" => Ao(current, 1.15f, 1.20f, 0.50f, AoQuality.Balanced, 0.5f),
+        "Clean" => Ao(current, 0.70f, 0.60f, 0.25f, AoQuality.Quality, 0.9f),
         "Editorial Rim" => current with
         {
-            AoStrength = 0.55f,
-            AoRadiusMeters = 0.50f,
             RimEnabled = true,
             RimIntensity = 0.95f,
             RimPower = 3.4f,
@@ -120,8 +154,6 @@ internal static class DepthLightingPresets
         },
         "Dramatic Backlight" => current with
         {
-            AoStrength = 0.75f,
-            AoRadiusMeters = 0.60f,
             RimEnabled = true,
             RimIntensity = 1.85f,
             RimPower = 2.6f,
@@ -129,17 +161,26 @@ internal static class DepthLightingPresets
         },
         _ => null,
     };
+
+    /// <summary>Every AO preset sets the same fields, so one never keeps another's leftovers.</summary>
+    private static DepthLightingSettings Ao(DepthLightingSettings current, float strength, float radius, float thickness, AoQuality quality, float protect) =>
+        current with
+        {
+            AoEnabled = true,
+            AoStrength = strength,
+            AoRadiusMeters = radius,
+            AoThicknessMeters = thickness,
+            AoQuality = quality,
+            AoProtectHighlights = protect,
+        };
 }
 
-/// <summary>192-byte constant buffer matching HLSL <c>DepthLightingConstants</c> (12 x float4).</summary>
+/// <summary>160-byte constant buffer matching HLSL <c>DepthLightingConstants</c> (10 x float4) of the rim pass.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct DepthLightingFrameParams
 {
     public Vector2 ScreenSize;
     public Vector2 InvScreenSize;
-
-    public Vector2 HalfSize;
-    public Vector2 InvHalfSize;
 
     public Vector2 DepthScale;
     public float InvProjX;
@@ -148,25 +189,65 @@ internal struct DepthLightingFrameParams
     public float NearPlane;
     public float FarPlane;
     public float ProjM11;
-    public float BilateralSharpness;
+    public float NormalSharpness;
 
-    public float AoStrength;
-    public float AoRadiusMeters;
-    public float AoBias;
-    public float AoPower;
-
-    public float AoThickness;
     public float RimIntensity;
     public float RimPower;
     public float RimMaxDistance;
+    public float HairGBufScaleX;
 
     public Vector3 RimColorLin;
-    public float ReservedF;
+    public float HairGBufScaleY;
 
     public Vector3 RimDirView;
-    public float ReservedF2;
+    public float ReservedF;
 
-    public uint Directions;
+    public uint Flags;
+    public uint DebugView;
+    public uint ReservedU0;
+    public uint ReservedU1;
+
+    public Vector3 CamRight;
+    public float GBufScaleX;
+
+    public Vector3 CamUp;
+    public float GBufScaleY;
+
+    public Vector3 CamForward;
+    public float ReservedF2;
+}
+
+/// <summary>176-byte constant buffer matching HLSL <c>AoConstants</c> (11 x float4) of the AO pass.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct AoFrameParams
+{
+    // Filled in by the pass: output size and AO target size.
+    public Vector2 OutSize;
+    public Vector2 InvOutSize;
+
+    public Vector2 AoSize;
+    public Vector2 InvAoSize;
+
+    public Vector2 DepthScale;
+    public float InvProjX;
+    public float InvProjY;
+
+    public float NearPlane;
+    public float FarPlane;
+    public float ProjM11;
+    public float ProjM22;
+
+    public float Strength;
+    public float RadiusMeters;
+    public float ThicknessMeters;
+    public float HairAmount;
+
+    public float FadeStartMeters;
+    public float FadeEndMeters;
+    public float ProtectHighlights;
+    public float ColoredBounce;
+
+    public uint Slices;
     public uint Steps;
     public uint Flags;
     public uint DebugView;
@@ -178,11 +259,25 @@ internal struct DepthLightingFrameParams
     public float GBufScaleY;
 
     public Vector3 CamForward;
-    public float ReservedF3;
+    public float HairGBufScaleX;
+
+    // Filled in by the pass: temporal accumulation state.
+    public float NoiseIndex;
+    public float TemporalBlend;
+    public float HistoryValid;
+    public float HairGBufScaleY;
 }
 
 internal static class DepthLightingMath
 {
+    /// <summary>Slices, steps per side and whether the AO runs at half the render resolution, for a quality level.</summary>
+    public static (uint Slices, uint Steps, bool HalfRes) AoQualityShape(AoQuality q) => q switch
+    {
+        AoQuality.Performance => (2u, 4u, true),
+        AoQuality.Quality => (3u, 8u, false),
+        _ => (2u, 6u, false),
+    };
+
     public static Vector3 AngleToViewDirection(float azimuthDeg, float elevDeg)
     {
         var az = azimuthDeg * (MathF.PI / 180f);
@@ -192,6 +287,7 @@ internal static class DepthLightingMath
         return Vector3.Normalize(new Vector3(MathF.Sin(az) * cEl, MathF.Sin(el), MathF.Cos(az) * cEl * 0.45f));
     }
 
+    /// <summary>The rim pass's constants.</summary>
     public static DepthLightingFrameParams Build(
         DepthLightingSettings settings,
         uint width,
@@ -208,27 +304,8 @@ internal static class DepthLightingMath
         var s = settings.Sanitize();
         var w = Math.Max(1u, width);
         var h = Math.Max(1u, height);
-        var hw = Math.Max(1u, w / 2u);
-        var hh = Math.Max(1u, h / 2u);
-        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
-        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
-        var dScale = new Vector2(
-            float.IsFinite(depthScale.X) && depthScale.X > 0.01f ? Math.Clamp(depthScale.X, 0.05f, 1f) : 1f,
-            float.IsFinite(depthScale.Y) && depthScale.Y > 0.01f ? Math.Clamp(depthScale.Y, 0.05f, 1f) : 1f);
-
-        var projM11 = 1.732f;
-        var invProjX = 1f / projM11;
-        var invProjY = 1f / (projM11 * ((float)w / h));
-        if (camera is { Projection: var proj })
-        {
-            if (float.IsFinite(proj.M11) && MathF.Abs(proj.M11) > 1e-4f)
-            {
-                projM11 = proj.M11;
-                invProjX = 1f / proj.M11;
-            }
-            if (float.IsFinite(proj.M22) && MathF.Abs(proj.M22) > 1e-4f)
-                invProjY = 1f / proj.M22;
-        }
+        var (safeNear, safeFar, dScale) = SafePlanes(nearPlane, farPlane, depthScale);
+        var (projM11, _, invProjX, invProjY) = Projection(camera, w, h);
 
         static Vector3 SrgbToLin(Vector3 c) => new(
             MathF.Pow(Math.Clamp(c.X, 0f, 1f), 2.2f),
@@ -254,6 +331,129 @@ internal static class DepthLightingMath
         if (isOrtho) flags |= DepthLightFlags.IsOrtho;
         if (s.RimEnabled && s.RimIntensity > 0f) flags |= DepthLightFlags.RimEnabled;
 
+        var (camRight, camUp, camForward) = CameraBasis(camera);
+
+        return new DepthLightingFrameParams
+        {
+            ScreenSize = new Vector2(w, h),
+            InvScreenSize = new Vector2(1f / w, 1f / h),
+            DepthScale = dScale,
+            InvProjX = invProjX,
+            InvProjY = invProjY,
+            NearPlane = safeNear,
+            FarPlane = safeFar,
+            ProjM11 = projM11,
+            NormalSharpness = 18.0f,
+            RimIntensity = s.Enabled && s.RimEnabled ? s.RimIntensity : 0f,
+            RimPower = s.RimPower,
+            RimMaxDistance = s.RimMaxDistance,
+            HairGBufScaleX = 1f,
+            RimColorLin = rimColorLin,
+            HairGBufScaleY = 1f,
+            RimDirView = rimDirView,
+            Flags = (uint)flags,
+            DebugView = (uint)s.DebugView,
+            CamRight = camRight,
+            GBufScaleX = 1f,
+            CamUp = camUp,
+            GBufScaleY = 1f,
+            CamForward = camForward,
+        };
+    }
+
+    /// <summary>The AO pass's constants; the pass adds the target sizes, the G-Buffer scales and the temporal state.</summary>
+    public static AoFrameParams BuildAo(
+        DepthLightingSettings settings,
+        uint width,
+        uint height,
+        float nearPlane,
+        float farPlane,
+        Vector2 depthScale,
+        bool hasDepth,
+        bool reversedZ,
+        bool isOrtho,
+        (Matrix4x4 View, Matrix4x4 Projection)? camera)
+    {
+        var s = settings.Sanitize();
+        var w = Math.Max(1u, width);
+        var h = Math.Max(1u, height);
+        var (safeNear, safeFar, dScale) = SafePlanes(nearPlane, farPlane, depthScale);
+        var (projM11, projM22, invProjX, invProjY) = Projection(camera, w, h);
+        var (slices, steps, halfRes) = AoQualityShape(s.AoQuality);
+
+        var flags = AoFlags.None;
+        if (reversedZ) flags |= AoFlags.ReversedZ;
+        if (hasDepth) flags |= AoFlags.HasDepth;
+        if (isOrtho) flags |= AoFlags.IsOrtho;
+        if (halfRes) flags |= AoFlags.HalfRes;
+
+        var (camRight, camUp, camForward) = CameraBasis(camera);
+        var on = s.Enabled && (s.AoEnabled || DepthLightingSettings.IsAoView(s.DebugView));
+
+        return new AoFrameParams
+        {
+            OutSize = new Vector2(w, h),
+            InvOutSize = new Vector2(1f / w, 1f / h),
+            AoSize = new Vector2(w, h),
+            InvAoSize = new Vector2(1f / w, 1f / h),
+            DepthScale = dScale,
+            InvProjX = invProjX,
+            InvProjY = invProjY,
+            NearPlane = safeNear,
+            FarPlane = safeFar,
+            ProjM11 = projM11,
+            ProjM22 = projM22,
+            Strength = on ? s.AoStrength : 0f,
+            RadiusMeters = s.AoRadiusMeters,
+            ThicknessMeters = s.AoThicknessMeters,
+            HairAmount = s.AoHairAmount,
+            FadeStartMeters = s.AoFadeStartMeters,
+            FadeEndMeters = s.AoFadeEndMeters,
+            ProtectHighlights = s.AoProtectHighlights,
+            ColoredBounce = s.AoColoredBounce ? 1f : 0f,
+            Slices = slices,
+            Steps = steps,
+            Flags = (uint)flags,
+            DebugView = (uint)s.DebugView,
+            CamRight = camRight,
+            GBufScaleX = 1f,
+            CamUp = camUp,
+            GBufScaleY = 1f,
+            CamForward = camForward,
+            HairGBufScaleX = 1f,
+            NoiseIndex = 0f,
+            TemporalBlend = 1f,
+            HistoryValid = 0f,
+            HairGBufScaleY = 1f,
+        };
+    }
+
+    private static (float Near, float Far, Vector2 DepthScale) SafePlanes(float nearPlane, float farPlane, Vector2 depthScale)
+    {
+        var safeNear = float.IsFinite(nearPlane) && nearPlane > 1e-4f ? nearPlane : 0.1f;
+        var safeFar = float.IsFinite(farPlane) && farPlane > safeNear ? farPlane : 1000f;
+        var dScale = new Vector2(
+            float.IsFinite(depthScale.X) && depthScale.X > 0.01f ? Math.Clamp(depthScale.X, 0.05f, 1f) : 1f,
+            float.IsFinite(depthScale.Y) && depthScale.Y > 0.01f ? Math.Clamp(depthScale.Y, 0.05f, 1f) : 1f);
+        return (safeNear, safeFar, dScale);
+    }
+
+    private static (float M11, float M22, float InvProjX, float InvProjY) Projection((Matrix4x4 View, Matrix4x4 Projection)? camera, uint w, uint h)
+    {
+        var m11 = 1.732f;
+        var m22 = m11 * ((float)w / h);
+        if (camera is { Projection: var proj })
+        {
+            if (float.IsFinite(proj.M11) && MathF.Abs(proj.M11) > 1e-4f)
+                m11 = proj.M11;
+            if (float.IsFinite(proj.M22) && MathF.Abs(proj.M22) > 1e-4f)
+                m22 = proj.M22;
+        }
+        return (m11, m22, 1f / m11, 1f / m22);
+    }
+
+    private static (Vector3 Right, Vector3 Up, Vector3 Forward) CameraBasis((Matrix4x4 View, Matrix4x4 Projection)? camera)
+    {
         var camRight = Vector3.UnitX;
         var camUp = Vector3.UnitY;
         var camForward = -Vector3.UnitZ;
@@ -263,42 +463,7 @@ internal static class DepthLightingMath
             camUp = SafeNorm(new Vector3(invCam.M21, invCam.M22, invCam.M23), Vector3.UnitY);
             camForward = SafeNorm(new Vector3(-invCam.M31, -invCam.M32, -invCam.M33), -Vector3.UnitZ);
         }
-
-        return new DepthLightingFrameParams
-        {
-            ScreenSize = new Vector2(w, h),
-            InvScreenSize = new Vector2(1f / w, 1f / h),
-            HalfSize = new Vector2(hw, hh),
-            InvHalfSize = new Vector2(1f / hw, 1f / hh),
-            DepthScale = dScale,
-            InvProjX = invProjX,
-            InvProjY = invProjY,
-            NearPlane = safeNear,
-            FarPlane = safeFar,
-            ProjM11 = projM11,
-            BilateralSharpness = s.BilateralSharpness,
-            AoStrength = s.Enabled ? s.AoStrength : 0f,
-            AoRadiusMeters = s.AoRadiusMeters,
-            AoBias = s.AoBias,
-            AoPower = s.AoPower,
-            AoThickness = s.AoThickness,
-            RimIntensity = s.Enabled && s.RimEnabled ? s.RimIntensity : 0f,
-            RimPower = s.RimPower,
-            RimMaxDistance = s.RimMaxDistance,
-            RimColorLin = rimColorLin,
-            RimDirView = rimDirView,
-            Directions = (uint)s.Directions,
-            Steps = (uint)s.Steps,
-            Flags = (uint)flags,
-            DebugView = (uint)s.DebugView,
-            CamRight = camRight,
-            GBufScaleX = 1f,
-            CamUp = camUp,
-            GBufScaleY = 1f,
-            CamForward = camForward,
-            ReservedF2 = 1f,
-            ReservedF3 = 1f,
-        };
+        return (camRight, camUp, camForward);
     }
 
     private static Vector3 SafeNorm(Vector3 v, Vector3 fallback)

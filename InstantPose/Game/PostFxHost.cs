@@ -515,6 +515,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var builtDl = DepthLightingMath.Build(
             dl, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
             camera: camera, brightestLight: brightestLight);
+        var builtAo = DepthLightingMath.BuildAo(
+            dl, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
+            camera: camera);
         var builtFog = HeightFogMath.Build(
             fog, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
             camera: camera, timeSeconds: totalSeconds, lights: sceneLights);
@@ -553,7 +556,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             Projection = camera?.Projection ?? Matrix4x4.Identity,
             InvViewProj = invViewProj,
             CameraPos = camPos,
-            DepthLightingActive = dl.Enabled && depthTex != 0,
+            AmbientOcclusionActive = dl.Enabled && depthTex != 0 && (dl.AoEnabled || DepthLightingSettings.IsAoView(dl.DebugView)),
+            AmbientOcclusion = builtAo,
+            DepthLightingActive = dl.Enabled && depthTex != 0 && (dl.RimEnabled || DepthLightingSettings.IsRimView(dl.DebugView)),
             DepthLighting = builtDl,
             BackdropActive = bd.Enabled && depthTex != 0,
             Backdrop = builtBackdrop,
@@ -686,6 +691,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             dropShadowPass = new DropShadowPass();
             particlePass = new ParticlePass();
             colorGradePass = new ColorGradePass();
+            pipeline.Register(new AmbientOcclusionPass());
             pipeline.Register(new ShaderLightsPass());
             pipeline.Register(new SsgiPass());
             pipeline.Register(new DepthLightingPass());

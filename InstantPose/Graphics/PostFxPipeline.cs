@@ -408,6 +408,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                     RasterNone = rasterNone,
                     SceneCopySrv = colorCopySrv,
                     DepthSrv = depthSrv,
+                    DepthWidth = depthSrv != 0 ? LastDepthWidth : 0,
+                    DepthHeight = depthSrv != 0 ? LastDepthHeight : 0,
                     SolidDepthSrv = solidDepthSrv,
                     GBufNormalSrv = gbufAvailable ? captures.GBufferNormalSrv : 0,
                     GBufMaterialSrv = gbufAvailable ? captures.GBufferMaterialSrv : 0,
@@ -422,7 +424,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                     Frame = effectiveFrame,
                 };
 
-                if (pass.Execute(ctx))
+                var executed = pass.Execute(ctx);
+                if (executed)
                 {
                     (currentSrv, nextSrv) = (nextSrv, currentSrv);
                     (currentRtv, nextRtv) = (nextRtv, currentRtv);
@@ -434,6 +437,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
                 D3D11Interop.ContextOMSetRenderTargets(context, 0, null, 0);
                 D3D11Interop.ContextPSSetShaderResources(context, 0, 9, nullSrvs);
+
+                // A debug view shows one pass's output as it is: no later pass tints, fogs or grades it.
+                if (executed && pass.ShowsDebugView(effectiveFrame))
+                    break;
             }
 
             // Final Linear -> sRGB blit onto swapchain backbuffer

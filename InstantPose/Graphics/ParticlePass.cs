@@ -26,6 +26,8 @@ internal sealed unsafe class ParticlePass : IPostFxPass
     public bool IsActive(in PostFxFrameData frame) =>
         frame.ParticlesActive && frame.Particles.Opacity > 0f && frame.Particles.Count > 0;
 
+    public bool ShowsDebugView(in PostFxFrameData frame) => frame.Particles.DebugView != 0u;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame))
