@@ -199,12 +199,6 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>The window size feature (from WindowResize+): target size, hotkeys, frame limit and the ReShade add-on's preview and depth.</summary>
     public Resize.WindowSizeSettings WindowSize { get; set; } = new();
 
-    /// <summary>Always-on native scRGB HDR display output settings.</summary>
-    public Game.NativeHdrSettings NativeHdr { get; set; } = new();
-
-    /// <summary>Optional custom folder for built-in HDR10 PNG / OpenEXR screenshots; null uses Pictures\InstantPose HDR.</summary>
-    public string? HdrScreenshotFolder { get; set; }
-
     /// <summary>The folder pose from picture reads its model files from, one the user picked that has them; null for the plugin's own (<c>ImagePose</c> in its config folder).</summary>
     public string? ImagePoseFolder { get; set; }
 

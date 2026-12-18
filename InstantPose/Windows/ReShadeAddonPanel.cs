@@ -109,10 +109,9 @@ internal sealed class ReShadeAddonPanel
 
     public void Draw()
     {
-        Ui.HintWrapped("An optional ReShade add-on for Instant Pose. It upgrades FFXIV to native scRGB HDR (when Windows HDR is on), " +
-                       "shows oversized window frames fitted to the monitor with game UI clicks following them, and keeps ReShade's depth " +
-                       "on the game's real depth buffer (including under DLSS). ReShade screenshots stay full size and export in HDR when HDR is active. " +
-                       "It needs ReShade 6.8.0 with full add-on support and DirectX 11.");
+        Ui.HintWrapped("An optional ReShade add-on for the window size. While the game window is larger than your monitor it shows the whole " +
+                       "frame fitted to the monitor, with game UI clicks following it, and it keeps ReShade's depth on the game's real depth buffer, " +
+                       "also under DLSS. ReShade screenshots stay full size. It needs ReShade 6.8.0 with full add-on support and the game in DirectX 11.");
         ImGui.Spacing();
         var found = Current();
         if (found == null)

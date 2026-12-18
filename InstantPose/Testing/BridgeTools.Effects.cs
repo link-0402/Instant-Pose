@@ -53,18 +53,14 @@ internal sealed partial class BridgeTools
                 JsonObject? gradeObj = arguments["grade"] as JsonObject;
                 var hasGrade = gradeObj != null;
 
-                JsonObject? hdrObj = arguments["hdr"] as JsonObject;
                 JsonObject? gbufObj = arguments["gbuffer"] as JsonObject;
-                var hasEngineHooks = hdrObj != null || gbufObj != null;
+                var hasEngineHooks = gbufObj != null;
 
                 JsonObject? slObj = arguments["shaderLights"] as JsonObject;
                 var hasShaderLights = slObj != null;
 
                 JsonObject? ssgiObj = arguments["ssgi"] as JsonObject;
                 var hasSsgi = ssgiObj != null;
-
-                JsonObject? ssrObj = arguments["ssr"] as JsonObject;
-                var hasSsr = ssrObj != null;
 
                 return OnFramework(() =>
                 {
@@ -110,15 +106,13 @@ internal sealed partial class BridgeTools
                     }
                     if (hasEngineHooks)
                     {
-                        var nextHooks = ReadEngineHooksSettings(hdrObj, gbufObj, session.PostFx.EngineHooks);
+                        var nextHooks = ReadEngineHooksSettings(gbufObj, session.PostFx.EngineHooks);
                         Refuse(session.PostFx.SetEngineHooks(nextHooks));
                     }
                     if (hasShaderLights)
                         Refuse(session.PostFx.SetShaderLights(ReadShaderLightsSettings(slObj!, session.PostFx.ShaderLights)));
                     if (hasSsgi)
                         Refuse(session.PostFx.SetSsgi(ReadSsgiSettings(ssgiObj!, session.PostFx.Ssgi)));
-                    if (hasSsr)
-                        Refuse(session.PostFx.SetSsr(ReadSsrSettings(ssrObj!, session.PostFx.Ssr)));
                     if (hasBypass)
                         session.PostFx.SetBypass(bypassFlag);
                     if (session.PostFx.AnyEnabled)
@@ -139,27 +133,6 @@ internal sealed partial class BridgeTools
                 if (arguments["request"] is JsonValue reqV && reqV.TryGetValue<bool>(out var req) && req)
                     session.PostFxHost.RequestFrameTrace();
                 return OnFramework(EffectsTraceNode);
-
-            case "hdr_screenshot":
-            {
-                var fmtStr = String(arguments, "format") ?? "png";
-                var fmt = fmtStr.Equals("exr", StringComparison.OrdinalIgnoreCase)
-                    ? Graphics.HdrScreenshotFormat.OpenExr
-                    : Graphics.HdrScreenshotFormat.Hdr10Png;
-                var explicitPath = String(arguments, "path");
-                return OnFramework(() =>
-                {
-                    var outPath = session.PostFxHost.RequestHdrScreenshot(fmt, null, explicitPath);
-                    var nh = session.ReadNativeHdr?.Invoke();
-                    session.PostFxHost.Tick(session.PostFx, session.Lights, session.ResolveFocusEyeWorld, 0f, 0f, nh, session.ReadAddonLink?.Invoke()?.LastHdrStatus);
-                    return new JsonObject
-                    {
-                        ["message"] = $"Requested {fmt} screenshot.",
-                        ["path"] = outPath,
-                        ["pending"] = session.PostFxHost.HasPendingHdrScreenshot,
-                    };
-                });
-            }
 
             case "preset_list":
                 return OnFramework(() => EffectsPresetsNode("Effects presets."));
@@ -199,7 +172,7 @@ internal sealed partial class BridgeTools
             }
 
             default:
-                throw new ArgumentException($"Unknown effects action '{action}': get, set, off, trace, hdr_screenshot, preset_list, preset_save, preset_apply or preset_delete.");
+                throw new ArgumentException($"Unknown effects action '{action}': get, set, off, trace, preset_list, preset_save, preset_apply or preset_delete.");
         }
     }
 
@@ -217,7 +190,6 @@ internal sealed partial class BridgeTools
         var eh = fx.EngineHooks;
         var sl = fx.ShaderLights;
         var gi = fx.Ssgi;
-        var sr = fx.Ssr;
         var st = fx.Status;
         var host = session.PostFxHost;
         return new JsonObject
@@ -341,32 +313,6 @@ internal sealed partial class BridgeTools
                 ["vignetteAmount"] = Finite(cg.VignetteAmount),
                 ["debugView"] = cg.DebugView.ToString(),
             },
-            ["hdr"] = new JsonObject
-            {
-                ["enabled"] = eh.UsePreTonemapHdr,
-                ["debugView"] = eh.HdrDebugView.ToString(),
-                ["active"] = st.HdrActive,
-                ["width"] = st.HdrWidth,
-                ["height"] = st.HdrHeight,
-                ["fellBack"] = st.HdrFellBack,
-            },
-            ["nativeHdr"] = new JsonObject
-            {
-                ["enabled"] = session.ReadNativeHdr?.Invoke().Enabled ?? false,
-                ["bypass"] = session.ReadNativeHdr?.Invoke().Bypass ?? false,
-                ["swapchainScRgb"] = host.SwapchainIsScRgb,
-                ["nativeHdrOutput"] = host.LastUsedNativeHdrOutput,
-                ["dlssActive"] = host.LastDlssActive,
-                ["displayHdrActive"] = host.LastDisplayHdrActive,
-                ["displayMaxNits"] = Finite(host.LastDisplayMaxNits),
-                ["addonDecodeRan"] = ((session.ReadAddonLink?.Invoke()?.LastHdrStatus.Flags ?? 0) & Resize.WrpHdrFlags.DecodeRan) != 0,
-                ["addonShaderError"] = ((session.ReadAddonLink?.Invoke()?.LastHdrStatus.Flags ?? 0) & Resize.WrpHdrFlags.ShaderError) != 0,
-                ["hdrCaptureActive"] = st.HdrActive,
-                ["hdrCaptureSize"] = $"{st.HdrWidth}x{st.HdrHeight}",
-                ["screenshotBusy"] = host.HdrScreenshotBusy,
-                ["lastScreenshotPath"] = host.LastHdrScreenshotPath,
-                ["lastScreenshotProblem"] = host.LastHdrScreenshotProblem,
-            },
             ["gbuffer"] = new JsonObject
             {
                 ["enabled"] = eh.CaptureGBuffer,
@@ -391,14 +337,6 @@ internal sealed partial class BridgeTools
                 ["radiusMeters"] = Finite(gi.RadiusMeters),
                 ["saturation"] = Finite(gi.Saturation),
                 ["debugView"] = gi.DebugView.ToString(),
-            },
-            ["ssr"] = new JsonObject
-            {
-                ["enabled"] = sr.Enabled,
-                ["intensity"] = Finite(sr.Intensity),
-                ["maxRoughness"] = Finite(sr.MaxRoughness),
-                ["floorBoost"] = Finite(sr.FloorBoost),
-                ["debugView"] = sr.DebugView.ToString(),
             },
             ["status"] = new JsonObject
             {
@@ -457,7 +395,6 @@ internal sealed partial class BridgeTools
             ["depthBindFlags"] = $"0x{t.DepthBindFlags:X}",
             ["entries"] = new JsonArray(interesting),
             ["gbufferSamples"] = new JsonArray(t.GBufferSamples.Select(s => (JsonNode)s).ToArray()),
-            ["hdrSamples"] = new JsonArray(t.HdrSamples.Select(s => (JsonNode)s).ToArray()),
             ["normalProbe"] = t.NormalProbe is { } np ? new JsonObject
             {
                 ["valid"] = np.Valid,
@@ -474,17 +411,9 @@ internal sealed partial class BridgeTools
         };
     }
 
-    private static EngineHooksSettings ReadEngineHooksSettings(JsonObject? hdrObj, JsonObject? gbufObj, EngineHooksSettings current)
+    private static EngineHooksSettings ReadEngineHooksSettings(JsonObject? gbufObj, EngineHooksSettings current)
     {
         var next = current;
-        if (hdrObj != null)
-        {
-            var hdrDbg = next.HdrDebugView;
-            if (String(hdrObj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out hdrDbg))
-                throw new ArgumentException($"Unknown hdr.debugView '{dbgText}'.");
-            var useHdr = hdrObj["enabled"] is JsonValue hv && hv.TryGetValue<bool>(out var hb) ? hb : next.UsePreTonemapHdr;
-            next = next with { UsePreTonemapHdr = useHdr, HdrDebugView = hdrDbg };
-        }
         if (gbufObj != null)
         {
             var gbufDbg = next.GBufferDebugView;
@@ -575,27 +504,6 @@ internal sealed partial class BridgeTools
             RadiusMeters = FloatArg("radiusMeters", current.RadiusMeters),
             Saturation = FloatArg("saturation", current.Saturation),
             Directions = Int(obj, "directions") ?? current.Directions,
-            Steps = Int(obj, "steps") ?? current.Steps,
-            DebugView = dbg,
-        };
-    }
-
-    private static SsrSettings ReadSsrSettings(JsonObject obj, SsrSettings current)
-    {
-        if (String(obj, "preset") is { } presetName)
-            current = SsrPresets.Apply(current, presetName) ?? throw new ArgumentException($"Unknown SSR preset '{presetName}'.");
-        var dbg = current.DebugView;
-        if (String(obj, "debugView") is { } dbgText && !Enum.TryParse(dbgText, ignoreCase: true, out dbg))
-            throw new ArgumentException($"Unknown ssr.debugView '{dbgText}'.");
-        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
-        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
-        return current with
-        {
-            Enabled = BoolArg("enabled", current.Enabled),
-            Intensity = FloatArg("intensity", current.Intensity),
-            MaxRoughness = FloatArg("maxRoughness", current.MaxRoughness),
-            FloorBoost = FloatArg("floorBoost", current.FloorBoost),
-            MaxDistance = FloatArg("maxDistance", current.MaxDistance),
             Steps = Int(obj, "steps") ?? current.Steps,
             DebugView = dbg,
         };

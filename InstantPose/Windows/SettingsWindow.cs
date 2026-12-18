@@ -19,24 +19,14 @@ namespace InstantPose.Windows;
 internal sealed class SettingsWindow : ToolWindow
 {
     // The tabs, by position: the strip's ids are the positions, so the names may change.
-    private static readonly string[] Tabs = ["General", "Native HDR", "Gizmo & overlay", "Hotkeys", "Plugins", "Debug"];
-    private const int GeneralTab = 0, HdrTab = 1, OverlayTab = 2, HotkeysTab = 3, PluginsTab = 4;
-    private static readonly string[] HdrTonemapNames = ["Hermite Neutral", "HDR AgX", "HDR ACES", "Soft Clip"];
-    private static readonly string[] HdrDebugNames = ["Final", "HDR heatmap (>1.0)", "HDR raw", "Nits heatmap"];
+    private static readonly string[] Tabs = ["General", "Gizmo & overlay", "Hotkeys", "Plugins", "Debug"];
+    private const int GeneralTab = 0, OverlayTab = 1, HotkeysTab = 2, PluginsTab = 3;
 
     private readonly PosingWindow posing;
     private readonly DebugView debug = new();
 
     // The tab shown; the window opens on General.
     private int tab = GeneralTab;
-    private bool keepTabOnOpen;
-
-    private Func<NativeHdrSettings>? getNativeHdr;
-    private Action<NativeHdrSettings>? saveNativeHdr;
-    private Func<string?>? getHdrShotFolder;
-    private Action<string?>? saveHdrShotFolder;
-    private Func<Resize.ReShadeLink?>? getAddonLink;
-    private bool startupUpgradeNote;
 
     // Whether Copy support info was clicked, for its note.
     private bool supportCopied;
@@ -52,27 +42,6 @@ internal sealed class SettingsWindow : ToolWindow
 
     /// <summary>Opens the first-time setup (General tab's button); set by the plugin.</summary>
     public Action? OpenSetup { get; set; }
-
-    internal void BindHdr(
-        Func<NativeHdrSettings> getHdr,
-        Action<NativeHdrSettings> saveHdr,
-        Func<string?> getShotFolder,
-        Action<string?> saveShotFolder,
-        Func<Resize.ReShadeLink?> getLink)
-    {
-        getNativeHdr = getHdr;
-        saveNativeHdr = saveHdr;
-        getHdrShotFolder = getShotFolder;
-        saveHdrShotFolder = saveShotFolder;
-        getAddonLink = getLink;
-    }
-
-    public void OpenHdrTab()
-    {
-        tab = HdrTab;
-        keepTabOnOpen = true;
-        IsOpen = true;
-    }
 
     public SettingsWindow(PosingWindow posing)
         : base("Instant Pose settings###instantpose-settings")
@@ -105,9 +74,6 @@ internal sealed class SettingsWindow : ToolWindow
                 case GeneralTab:
                     DrawGeneral(editor);
                     break;
-                case HdrTab:
-                    DrawNativeHdr(editor);
-                    break;
                 case OverlayTab:
                     DrawGizmo(editor);
                     ImGui.Spacing();
@@ -128,14 +94,8 @@ internal sealed class SettingsWindow : ToolWindow
         ImGui.EndChild();
     }
 
-    /// <summary>Each time the window opens, it shows General unless opened directly onto Native HDR.</summary>
-    public override void OnOpen()
-    {
-        if (keepTabOnOpen)
-            keepTabOnOpen = false;
-        else
-            tab = GeneralTab;
-    }
+    /// <summary>Each time the window opens, it shows General.</summary>
+    public override void OnOpen() => tab = GeneralTab;
 
     /// <summary>The gizmo's switches: axis flip, Ctrl snaps and Shift drops, each saved when changed.</summary>
     private static void DrawGizmo(PoseEditor editor)
@@ -499,221 +459,5 @@ internal sealed class SettingsWindow : ToolWindow
                     primary != null && !editor.DotOffsetTable.ContainsKey(primary.Name)))
                 editor.SetDotOffset(primary!.Name, Vector3.Zero);
         }
-    }
-
-    private void DrawNativeHdr(PoseEditor editor)
-    {
-        var nh = (getNativeHdr?.Invoke() ?? NativeHdrSettings.Default).Sanitize();
-        var next = nh;
-        var changed = false;
-        var host = editor.Session.PostFxHost;
-        var st = editor.Session.PostFx.Status;
-        var link = getAddonLink?.Invoke();
-        var palette = Theme.Current.Palette;
-
-        Ui.SectionHeader("Native scRGB HDR status");
-        Ui.StatusDot("Swapchain", host.SwapchainIsScRgb ? palette.Success : palette.Warning,
-            host.SwapchainIsScRgb ? "RGBA16F scRGB active" : "8-bit SDR (update ReShade add-on & restart FFXIV)");
-        Ui.StatusDot("Display", host.LastDisplayHdrActive ? palette.Success : palette.Muted,
-            host.LastDisplayHdrActive ? $"Windows HDR On (peak {host.LastDisplayMaxNits:F0} nits)" : "Windows HDR off or undetected");
-        Ui.StatusDot("Pre-Tonemap", st.HdrActive ? palette.Success : palette.Muted,
-            st.HdrActive ? $"Active ({st.HdrWidth}x{st.HdrHeight}{(host.LastDlssActive ? ", DLSS detail preserved" : "")})" : "Waiting for 3D scene");
-        Ui.HintWrapped(host.SwapchainIsScRgb
-            ? "Always-on Native HDR is active across gameplay and GPose. ReShade's screenshot hotkey automatically captures 16-bit HDR10 PNG / JXL."
-            : "Update InstantPoseReShade.addon64 in Setup or Window size and restart FFXIV once Windows HDR is turned on to enable scRGB display output.");
-
-        ImGui.Spacing();
-        Ui.SectionHeader("Display output");
-        var enabled = next.Enabled;
-        if (Ui.Checkbox("Enable Native HDR (Always On)##hdr-enabled", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
-        Ui.Tooltip("Captures FFXIV's internal pre-tonemap linear HDR buffer and outputs full HDR luminance in live gameplay and GPose.");
-
-        var bypass = next.Bypass;
-        ImGui.SameLine();
-        if (Ui.ToggleButton("Compare SDR##hdr-bypass", ref bypass, enabled: next.Enabled))
-        {
-            next = next with { Bypass = bypass };
-            changed = true;
-        }
-
-        var startup = next.UpgradeSwapchainOnStartup;
-        if (Ui.Checkbox("Upgrade FFXIV swapchain on startup##hdr-startup", ref startup))
-        {
-            next = next with { UpgradeSwapchainOnStartup = startup };
-            changed = true;
-            link?.SetHdrStartup(startup, next.UiPaperWhiteNits);
-            startupUpgradeNote = true;
-        }
-        Ui.Tooltip("Configured in ReShade.ini ([InstantPoseHDR]). Upgrades FFXIV to FLIP_DISCARD + R16G16B16A16_FLOAT when Windows HDR is active.");
-        if (startupUpgradeNote)
-            Ui.Hint("Startup swapchain setting saved; takes effect on next game launch.");
-
-        var scale = Theme.Current.Metrics.Scale;
-        var sliderW = MathF.Max(180f, ImGui.GetContentRegionAvail().X - 180f * scale);
-
-        var autoPeak = next.AutoPeakFromDisplay;
-        if (Ui.Checkbox("Auto peak from display##hdr-autopeak", ref autoPeak))
-        {
-            next = next with { AutoPeakFromDisplay = autoPeak };
-            changed = true;
-        }
-        var effectivePeak = NativeHdrMath.EffectivePeakNits(next, host.LastDisplayMaxNits);
-        using (Ui.Disabled(next.AutoPeakFromDisplay && host.LastDisplayMaxNits >= NativeHdrSettings.MinPeakNits))
-        {
-            var peak = next.AutoPeakFromDisplay && host.LastDisplayMaxNits >= NativeHdrSettings.MinPeakNits ? effectivePeak : next.PeakNits;
-            Ui.Label("Peak brightness");
-            ImGui.SetNextItemWidth(sliderW);
-            if (ImGui.SliderFloat("##hdr-peak", ref peak, NativeHdrSettings.MinPeakNits, NativeHdrSettings.MaxPeakNits, "%.0f nits"))
-            {
-                next = next with { PeakNits = peak };
-                changed = true;
-            }
-        }
-
-        var gameWhite = next.GamePaperWhiteNits;
-        Ui.Label("Game paper white", "Luminance of diffuse white (1.0) in the 3D scene.");
-        ImGui.SetNextItemWidth(sliderW);
-        if (ImGui.SliderFloat("##hdr-game-white", ref gameWhite, NativeHdrSettings.MinGamePaperWhiteNits, NativeHdrSettings.MaxGamePaperWhiteNits, "%.0f nits"))
-        {
-            next = next with { GamePaperWhiteNits = gameWhite };
-            changed = true;
-        }
-
-        var uiWhite = next.UiPaperWhiteNits;
-        Ui.Label("UI brightness", "Brightness of FFXIV HUD, chat, nameplates, and Dalamud windows.");
-        ImGui.SetNextItemWidth(sliderW);
-        if (ImGui.SliderFloat("##hdr-ui-white", ref uiWhite, NativeHdrSettings.MinUiPaperWhiteNits, NativeHdrSettings.MaxUiPaperWhiteNits, "%.0f nits"))
-        {
-            next = next with { UiPaperWhiteNits = uiWhite };
-            changed = true;
-        }
-        if (ImGui.IsItemDeactivatedAfterEdit())
-            link?.SetHdrStartup(next.UpgradeSwapchainOnStartup, next.UiPaperWhiteNits);
-
-        ImGui.Spacing();
-        Ui.SectionHeader("Tonemap & detail");
-        var tm = (int)next.Tonemapper;
-        Ui.Label("Tonemapper");
-        ImGui.SetNextItemWidth(sliderW);
-        if (Ui.Combo("##hdr-tonemap", ref tm, HdrTonemapNames))
-        {
-            next = next with { Tonemapper = (NativeHdrTonemapper)tm };
-            changed = true;
-        }
-
-        var ev = next.ExposureEv;
-        Ui.Label("Exposure");
-        ImGui.SetNextItemWidth(sliderW);
-        if (ImGui.SliderFloat("##hdr-ev", ref ev, -2.0f, 2.0f, "%.2f EV"))
-        {
-            next = next with { ExposureEv = ev };
-            changed = true;
-        }
-
-        var contrast = next.Contrast;
-        Ui.Label("Contrast");
-        ImGui.SetNextItemWidth(sliderW);
-        if (ImGui.SliderFloat("##hdr-contrast", ref contrast, -0.5f, 0.5f, "%.2f"))
-        {
-            next = next with { Contrast = contrast };
-            changed = true;
-        }
-
-        var hiSat = next.HighlightSaturation;
-        Ui.Label("Highlight saturation");
-        ImGui.SetNextItemWidth(sliderW);
-        if (ImGui.SliderFloat("##hdr-hisat", ref hiSat, -0.5f, 0.5f, "%.2f"))
-        {
-            next = next with { HighlightSaturation = hiSat };
-            changed = true;
-        }
-
-        var gamut = next.GamutExpansion;
-        Ui.Label("Gamut expansion", "Gently expands vivid colors toward wide-gamut Rec.2020.");
-        ImGui.SetNextItemWidth(sliderW);
-        if (ImGui.SliderFloat("##hdr-gamut", ref gamut, 0f, 0.5f, "%.2f"))
-        {
-            next = next with { GamutExpansion = gamut };
-            changed = true;
-        }
-
-        var blackFloor = next.BlackFloor;
-        Ui.Label("Black floor");
-        ImGui.SetNextItemWidth(sliderW);
-        if (ImGui.SliderFloat("##hdr-black", ref blackFloor, -0.02f, 0.02f, "%.4f"))
-        {
-            next = next with { BlackFloor = blackFloor };
-            changed = true;
-        }
-
-        var dlss = next.DlssDetailPreservation;
-        if (Ui.Checkbox("DLSS detail preservation##hdr-dlss", ref dlss))
-        {
-            next = next with { DlssDetailPreservation = dlss };
-            changed = true;
-        }
-        Ui.Tooltip("Transfers sharp full-resolution DLSS edge detail onto the internal pre-tonemap HDR buffer.");
-
-        var dbg = (int)next.DebugView;
-        Ui.Label("Debug view");
-        ImGui.SetNextItemWidth(sliderW);
-        if (Ui.Combo("##hdr-dbg", ref dbg, HdrDebugNames))
-        {
-            next = next with { DebugView = (HdrDebugView)dbg };
-            changed = true;
-        }
-
-        if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset HDR defaults##hdr-reset"))
-        {
-            next = NativeHdrSettings.Default;
-            changed = true;
-            link?.SetHdrStartup(next.UpgradeSwapchainOnStartup, next.UiPaperWhiteNits);
-        }
-
-        if (changed)
-            saveNativeHdr?.Invoke(next.Sanitize());
-
-        ImGui.Spacing();
-        Ui.SectionHeader("HDR screenshots");
-        var customFolder = getHdrShotFolder?.Invoke();
-        var activeFolder = string.IsNullOrWhiteSpace(customFolder) ? host.DefaultHdrScreenshotsFolder : customFolder!;
-        Ui.HintWrapped($"Folder: {activeFolder}");
-
-        if (Ui.IconTextButton(FontAwesomeIcon.Camera, "Save HDR10 PNG (cICP)##hdr-shot-png",
-                "Saves a 16-bit BT.2020 PQ HDR10 PNG directly from the linear HDR scene (works with or without scRGB swapchain).",
-                enabled: !host.HdrScreenshotBusy))
-            host.RequestHdrScreenshot(Graphics.HdrScreenshotFormat.Hdr10Png, customFolder);
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.FileImage, "Save OpenEXR (.exr)##hdr-shot-exr",
-                "Saves an uncompressed half-float linear scRGB OpenEXR image.",
-                enabled: !host.HdrScreenshotBusy))
-            host.RequestHdrScreenshot(Graphics.HdrScreenshotFormat.OpenExr, customFolder);
-        ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder##hdr-shot-open"))
-        {
-            try
-            {
-                Directory.CreateDirectory(activeFolder);
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(activeFolder) { UseShellExecute = true });
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        if (host.HdrScreenshotBusy)
-        {
-            Ui.Spinner();
-            ImGui.SameLine();
-            Ui.Hint("Encoding HDR screenshot...");
-        }
-        else if (host.LastHdrScreenshotProblem is { } shotErr)
-            Ui.Banner("hdr-shot-err", Severity.Warning, shotErr);
-        else if (host.LastHdrScreenshotPath is { } shotOk)
-            Ui.HintWrapped($"Saved: {shotOk}");
     }
 }

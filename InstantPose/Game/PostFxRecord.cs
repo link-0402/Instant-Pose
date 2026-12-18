@@ -20,8 +20,7 @@ internal sealed record PostFxRecord(
     ParticleSettings? Particles = null,
     EngineHooksSettings? EngineHooks = null,
     ShaderLightsSettings? ShaderLights = null,
-    SsgiSettings? Ssgi = null,
-    SsrSettings? Ssr = null)
+    SsgiSettings? Ssgi = null)
 {
     public bool HoldsAnything =>
         GodRays is { Enabled: true } ||
@@ -34,8 +33,7 @@ internal sealed record PostFxRecord(
         Particles is { Enabled: true } ||
         EngineHooks is { AnyEnabled: true } ||
         ShaderLights is { Enabled: true } ||
-        Ssgi is { Enabled: true } ||
-        Ssr is { Enabled: true };
+        Ssgi is { Enabled: true };
 }
 
 internal static class PostFxRecords
@@ -68,8 +66,6 @@ internal static class PostFxRecords
             return $"Shader lights: {slWhy}";
         if (record.Ssgi is { } gi && SsgiProblem(gi) is { } giWhy)
             return $"SSGI: {giWhy}";
-        if (record.Ssr is { } sr && SsrProblem(sr) is { } srWhy)
-            return $"SSR: {srWhy}";
         return null;
     }
 
@@ -103,20 +99,8 @@ internal static class PostFxRecords
         return null;
     }
 
-    private static string? SsrProblem(SsrSettings s)
-    {
-        if (!Finite(s.Intensity) || !Finite(s.MaxRoughness) || !Finite(s.FloorBoost) ||
-            !Finite(s.MaxDistance) || !Finite(s.Thickness) || !Finite(s.EdgeFade) || !Finite(s.FresnelBias))
-            return "contains a non-finite number.";
-        if (!Enum.IsDefined(s.DebugView))
-            return $"unknown debug view '{s.DebugView}'.";
-        return null;
-    }
-
     private static string? EngineHooksProblem(EngineHooksSettings s)
     {
-        if (!Enum.IsDefined(s.HdrDebugView))
-            return $"unknown HDR debug view '{s.HdrDebugView}'.";
         if (!Enum.IsDefined(s.GBufferDebugView))
             return $"unknown G-Buffer debug view '{s.GBufferDebugView}'.";
         return null;
@@ -488,8 +472,6 @@ internal static class PostFxRecords
             var clean = eh.Sanitize();
             root["EngineHooks"] = new JsonObject
             {
-                ["UsePreTonemapHdr"] = clean.UsePreTonemapHdr,
-                ["HdrDebugView"] = clean.HdrDebugView.ToString(),
                 ["CaptureGBuffer"] = clean.CaptureGBuffer,
                 ["GBufferDebugView"] = clean.GBufferDebugView.ToString(),
             };
@@ -546,23 +528,6 @@ internal static class PostFxRecords
                 ["Saturation"] = clean.Saturation,
                 ["BilateralSharpness"] = clean.BilateralSharpness,
                 ["MaxLuma"] = clean.MaxLuma,
-                ["DebugView"] = clean.DebugView.ToString(),
-            };
-        }
-        if (record.Ssr is { Enabled: true } sr)
-        {
-            var clean = sr.Sanitize();
-            root["Ssr"] = new JsonObject
-            {
-                ["Enabled"] = clean.Enabled,
-                ["Intensity"] = clean.Intensity,
-                ["MaxRoughness"] = clean.MaxRoughness,
-                ["FloorBoost"] = clean.FloorBoost,
-                ["MaxDistance"] = clean.MaxDistance,
-                ["Thickness"] = clean.Thickness,
-                ["Steps"] = clean.Steps,
-                ["EdgeFade"] = clean.EdgeFade,
-                ["FresnelBias"] = clean.FresnelBias,
                 ["DebugView"] = clean.DebugView.ToString(),
             };
         }
@@ -758,23 +723,8 @@ internal static class PostFxRecords
             }
         }
 
-        SsrSettings? ssr = null;
-        if (root["Ssr"] is { } srNode)
-        {
-            if (srNode is not JsonObject srObj)
-            {
-                problem = "Ssr must be an object";
-                return null;
-            }
-            ssr = ReadSsr(srObj, out var srProblem);
-            if (ssr == null)
-            {
-                problem = $"Ssr: {srProblem}";
-                return null;
-            }
-        }
-
-        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles, engineHooks, shaderLights, ssgi, ssr);
+        // Records from before SSR was removed may still hold an "Ssr" block; it is ignored like any other unknown key.
+        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles, engineHooks, shaderLights, ssgi);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -1472,15 +1422,9 @@ internal static class PostFxRecords
 
     private static EngineHooksSettings? ReadEngineHooks(JsonObject eh, out string? problem)
     {
+        // Records from before the Pre-Tonemap HDR capture was removed may still hold "UsePreTonemapHdr" and "HdrDebugView";
+        // they are not read, so any old value loads.
         var def = EngineHooksSettings.Default;
-        var hdrDbg = def.HdrDebugView;
-        if (eh["HdrDebugView"] is JsonValue hv && hv.TryGetValue<string>(out var hdrStr) &&
-            (!Enum.TryParse(hdrStr, ignoreCase: true, out hdrDbg) || !Enum.IsDefined(hdrDbg)))
-        {
-            problem = $"unknown HdrDebugView '{hdrStr}'";
-            return null;
-        }
-
         var gbufDbg = def.GBufferDebugView;
         if (eh["GBufferDebugView"] is JsonValue gv && gv.TryGetValue<string>(out var gbufStr) &&
             (!Enum.TryParse(gbufStr, ignoreCase: true, out gbufDbg) || !Enum.IsDefined(gbufDbg)))
@@ -1492,8 +1436,6 @@ internal static class PostFxRecords
         problem = null;
         return new EngineHooksSettings
         {
-            UsePreTonemapHdr = ReadJsonBool(eh, "UsePreTonemapHdr", false),
-            HdrDebugView = hdrDbg,
             CaptureGBuffer = ReadJsonBool(eh, "CaptureGBuffer", false),
             GBufferDebugView = gbufDbg,
         }.Sanitize();
@@ -1630,46 +1572,6 @@ internal static class PostFxRecords
             Saturation = sat,
             BilateralSharpness = sharp,
             MaxLuma = maxLuma,
-            DebugView = dbg,
-        }.Sanitize();
-    }
-
-    private static SsrSettings? ReadSsr(JsonObject o, out string? problem)
-    {
-        var def = SsrSettings.Default;
-        var dbg = def.DebugView;
-        if (o["DebugView"] is JsonValue dv && dv.TryGetValue<string>(out var dbgStr) &&
-            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
-        {
-            problem = $"unknown debug view '{dbgStr}'";
-            return null;
-        }
-        int ReadInt(string key, int fb) => o[key] is JsonValue iv && iv.TryGetValue<int>(out var n) ? n : fb;
-
-        if (ReadJsonFloat(o, "Intensity", def.Intensity) is not { } intensity ||
-            ReadJsonFloat(o, "MaxRoughness", def.MaxRoughness) is not { } maxRough ||
-            ReadJsonFloat(o, "FloorBoost", def.FloorBoost) is not { } floorBoost ||
-            ReadJsonFloat(o, "MaxDistance", def.MaxDistance) is not { } maxDist ||
-            ReadJsonFloat(o, "Thickness", def.Thickness) is not { } thick ||
-            ReadJsonFloat(o, "EdgeFade", def.EdgeFade) is not { } edgeFade ||
-            ReadJsonFloat(o, "FresnelBias", def.FresnelBias) is not { } fresnel)
-        {
-            problem = "invalid float value";
-            return null;
-        }
-
-        problem = null;
-        return new SsrSettings
-        {
-            Enabled = ReadJsonBool(o, "Enabled", false),
-            Intensity = intensity,
-            MaxRoughness = maxRough,
-            FloorBoost = floorBoost,
-            MaxDistance = maxDist,
-            Thickness = thick,
-            Steps = ReadInt("Steps", def.Steps),
-            EdgeFade = edgeFade,
-            FresnelBias = fresnel,
             DebugView = dbg,
         }.Sanitize();
     }
@@ -1863,8 +1765,12 @@ internal sealed class PostFxPresetStore
             if (item is JsonObject entry &&
                 entry["Name"] is JsonValue value && value.TryGetValue<string>(out var name) && NameProblem(name) == null &&
                 list.All(p => !Same(p.Name, name)) &&
-                PostFxRecords.Read(entry["Effects"], out _) is { HoldsAnything: true } record)
-                list.Add(new PostFxPreset(name.Trim(), record));
+                PostFxRecords.Read(entry["Effects"], out _) is { } record)
+            {
+                // A preset that held only a removed effect (SSR) reads cleanly but empty: it is dropped quietly, not reported as unreadable.
+                if (record.HoldsAnything)
+                    list.Add(new PostFxPreset(name.Trim(), record));
+            }
             else
                 skipped++;
         }

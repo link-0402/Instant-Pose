@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Nodes;
 using InstantPose.Game;
 using InstantPose.Tests.Support;
 
@@ -11,6 +12,7 @@ internal static class ShaderLightsScenarios
         Scenarios.Run(SanitizeBoundsAndMax24Lights);
         Scenarios.Run(PresetsBuildAndApplyCleanly);
         Scenarios.Run(PostFxRecordRoundtripsPhase9bSettings);
+        Scenarios.Run(OldRecordsWithSsrStillLoad);
     }
 
     static void SanitizeBoundsAndMax24Lights()
@@ -49,9 +51,6 @@ internal static class ShaderLightsScenarios
 
         var ssgi = new SsgiSettings { Intensity = 99f, Directions = 50, Steps = 1, DebugView = (SsgiDebugView)7 }.Sanitize();
         Assertions.Check(ssgi.Directions == 12 && ssgi.Steps == 2 && ssgi.DebugView == SsgiDebugView.Final, "SsgiSettings sanitize bounds");
-
-        var ssr = new SsrSettings { MaxRoughness = 9f, Steps = 100, EdgeFade = 0f, DebugView = (SsrDebugView)9 }.Sanitize();
-        Assertions.Check(ssr.MaxRoughness <= 1f && ssr.Steps == 64 && ssr.EdgeFade >= 0.02f && ssr.DebugView == SsrDebugView.Final, "SsrSettings sanitize bounds");
     }
 
     static void PresetsBuildAndApplyCleanly()
@@ -60,8 +59,7 @@ internal static class ShaderLightsScenarios
         Assertions.Check(studio is { Enabled: true, Lights.Length: 3 }, "Three-Point Studio adds Key, Fill and Rim");
 
         var gi = SsgiPresets.Apply(SsgiSettings.Default with { Enabled = true }, "Warm Studio GI");
-        var sr = SsrPresets.Apply(SsrSettings.Default with { Enabled = true }, "Polished Marble");
-        Assertions.Check(gi is { Intensity: > 1.0f } && sr is { FloorBoost: > 0.5f }, "SSGI & SSR presets apply cleanly");
+        Assertions.Check(gi is { Intensity: > 1.0f }, "SSGI presets apply cleanly");
     }
 
     static void PostFxRecordRoundtripsPhase9bSettings()
@@ -76,8 +74,7 @@ internal static class ShaderLightsScenarios
                     new ShaderLightItem { Id = "k1", Name = "Key", Type = ShaderLightType.Spot, Position = new(1, 2, 3), Intensity = 5.5f }
                 ],
             },
-            Ssgi: new SsgiSettings { Enabled = true, Intensity = 1.25f, RadiusMeters = 2.2f },
-            Ssr: new SsrSettings { Enabled = true, Intensity = 0.9f, FloorBoost = 0.6f });
+            Ssgi: new SsgiSettings { Enabled = true, Intensity = 1.25f, RadiusMeters = 2.2f });
 
         Assertions.Check(rec.HoldsAnything, "PostFxRecord HoldsAnything with Phase 9b active");
         var txt = PostFxRecords.ToText(rec, out var err);
@@ -88,7 +85,40 @@ internal static class ShaderLightsScenarios
             "ShaderLights item roundtrips cleanly");
         Assertions.Check(back.Ssgi is { Enabled: true } && MathF.Abs(back.Ssgi.RadiusMeters - 2.2f) < 1e-4f,
             "Ssgi roundtrips cleanly");
-        Assertions.Check(back.Ssr is { Enabled: true } && MathF.Abs(back.Ssr.FloorBoost - 0.6f) < 1e-4f,
-            "Ssr roundtrips cleanly");
+    }
+
+    // An "Ssr" block as PostFxRecords.Write produced it before SSR was removed.
+    const string OldSsrBlock =
+        "\"Ssr\":{\"Enabled\":true,\"Intensity\":0.9,\"MaxRoughness\":0.55,\"FloorBoost\":0.6,\"MaxDistance\":16,\"Thickness\":0.35," +
+        "\"Steps\":28,\"EdgeFade\":0.14,\"FresnelBias\":0.06,\"DebugView\":\"Final\"}";
+    const string MixedEffects = "{\"Version\":1,\"Ssgi\":{\"Enabled\":true,\"RadiusMeters\":2.2}," + OldSsrBlock + "}";
+    const string SsrOnlyEffects = "{\"Version\":1," + OldSsrBlock + "}";
+
+    static void OldRecordsWithSsrStillLoad()
+    {
+        var mixed = PostFxRecords.Read(JsonNode.Parse(MixedEffects), out var mixedErr);
+        Assertions.Check(mixed is { Ssgi: { Enabled: true } } && mixedErr == null && MathF.Abs(mixed.Ssgi.RadiusMeters - 2.2f) < 1e-4f,
+            "Old record with SSR and SSGI reads cleanly, keeping SSGI");
+
+        var ssrOnly = PostFxRecords.Read(JsonNode.Parse(SsrOnlyEffects), out var ssrOnlyErr);
+        Assertions.Check(ssrOnly is { HoldsAnything: false } && ssrOnlyErr == null, "Old SSR-only record reads cleanly as holding nothing");
+
+        var temp = Path.Combine(Path.GetTempPath(), "ip-effects-presets-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var file = Path.Combine(temp, PostFxPresetStore.FileName);
+            File.WriteAllText(file,
+                "{\"Version\":1,\"Presets\":[{\"Name\":\"Mixed\",\"Effects\":" + MixedEffects + "},{\"Name\":\"Floor only\",\"Effects\":" + SsrOnlyEffects + "}]}");
+            var warnings = new List<string>();
+            var store = new PostFxPresetStore(temp, warnings.Add);
+            Assertions.Check(store.Problem == null && warnings.Count == 0 && store.Presets.Count == 1 && store.Find("Mixed") is { Record.Ssgi.Enabled: true },
+                $"Old EffectsPresets.json with SSR loads without a problem, the SSR-only preset dropped quietly ({store.Problem})");
+            Assertions.Check(Directory.GetFiles(temp).SequenceEqual([file]), "Old EffectsPresets.json with SSR is not backed up as unreadable");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
     }
 }

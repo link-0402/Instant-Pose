@@ -151,7 +151,7 @@ internal sealed class PosingWindow : ToolWindow
         escape = new EscapeGuard(keys, () => EscapeRanThisFrame);
         ActorPresets = new PresetPanel(CloseOnEscape);
         World = new WorldPanel(textures, data, CloseOnEscape);
-        Effects = new EffectsPanel(CloseOnEscape, () => OpenHdrSettings?.Invoke());
+        Effects = new EffectsPanel(CloseOnEscape);
         lights = new LightPanel(textures, CloseOnEscape, keys);
         ActorPanel = new ActorPanel(this);
         Size = new Vector2(640, 660);
@@ -202,10 +202,7 @@ internal sealed class PosingWindow : ToolWindow
     internal WorldPanel World { get; }
 
     /// <summary>The native Pre-UI post-processing effects editor, separate from the World panel.</summary>
-    public EffectsPanel Effects { get; }
-
-    /// <summary>Opens Settings on the Native HDR tab; set by the plugin.</summary>
-    public Action? OpenHdrSettings { get; set; }
+    internal EffectsPanel Effects { get; }
 
     /// <summary>The actor presets, which the actor presets window draws.</summary>
     internal PresetPanel ActorPresets { get; }

@@ -13,10 +13,6 @@ internal sealed record PostFxStatus(
     bool HasDepth,
     bool DepthFellBack,
     string? Problem,
-    bool HdrActive = false,
-    uint HdrWidth = 0,
-    uint HdrHeight = 0,
-    bool HdrFellBack = false,
     bool GBufferActive = false,
     uint GBufferWidth = 0,
     uint GBufferHeight = 0);
@@ -48,13 +44,12 @@ internal sealed class PostFxController(IPostFxHost host)
     public EngineHooksSettings EngineHooks { get; private set; } = EngineHooksSettings.Default;
     public ShaderLightsSettings ShaderLights { get; private set; } = ShaderLightsSettings.Default;
     public SsgiSettings Ssgi { get; private set; } = SsgiSettings.Default;
-    public SsrSettings Ssr { get; private set; } = SsrSettings.Default;
     public bool Bypass { get; private set; }
 
     public bool AnyEnabled =>
         DepthLighting.Enabled || Backdrop.Enabled || HeightFog.Enabled || Particles.Enabled ||
         GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled ||
-        EngineHooks.AnyEnabled || ShaderLights.Enabled || Ssgi.Enabled || Ssr.Enabled;
+        EngineHooks.AnyEnabled || ShaderLights.Enabled || Ssgi.Enabled;
 
     public int ActiveCount =>
         (DepthLighting.Enabled ? 1 : 0) +
@@ -67,8 +62,7 @@ internal sealed class PostFxController(IPostFxHost host)
         (ColorGrade.Enabled ? 1 : 0) +
         (EngineHooks.AnyEnabled ? 1 : 0) +
         (ShaderLights.Enabled ? 1 : 0) +
-        (Ssgi.Enabled ? 1 : 0) +
-        (Ssr.Enabled ? 1 : 0);
+        (Ssgi.Enabled ? 1 : 0);
 
     public PostFxStatus Status => host.Status;
 
@@ -256,24 +250,6 @@ internal sealed class PostFxController(IPostFxHost host)
         return SetSsgi(next);
     }
 
-    public string? SetSsr(SsrSettings next)
-    {
-        var clean = next.Sanitize();
-        if (clean.Enabled && !host.InGPose)
-            return NotInGPose;
-
-        Ssr = clean;
-        Sync();
-        return host.Status.Problem;
-    }
-
-    public string? ApplySsrPreset(string name)
-    {
-        if (SsrPresets.Apply(Ssr, name) is not { } next)
-            return $"Unknown SSR preset '{name}'.";
-        return SetSsr(next);
-    }
-
     public void SetBypass(bool bypass)
     {
         Bypass = bypass;
@@ -293,8 +269,7 @@ internal sealed class PostFxController(IPostFxHost host)
             Particles.Enabled ? Particles : null,
             EngineHooks.AnyEnabled ? EngineHooks : null,
             ShaderLights.Enabled ? ShaderLights : null,
-            Ssgi.Enabled ? Ssgi : null,
-            Ssr.Enabled ? Ssr : null);
+            Ssgi.Enabled ? Ssgi : null);
         return record.HoldsAnything ? record : null;
     }
 
@@ -316,7 +291,6 @@ internal sealed class PostFxController(IPostFxHost host)
         EngineHooks = record.EngineHooks is { AnyEnabled: true } eh ? eh.Sanitize() : EngineHooksSettings.Default;
         ShaderLights = record.ShaderLights is { Enabled: true } sl ? sl.Sanitize() : ShaderLightsSettings.Default;
         Ssgi = record.Ssgi is { Enabled: true } gi ? gi.Sanitize() : SsgiSettings.Default;
-        Ssr = record.Ssr is { Enabled: true } sr ? sr.Sanitize() : SsrSettings.Default;
         Bypass = false;
         Sync();
         return host.Status.Problem;
@@ -335,7 +309,6 @@ internal sealed class PostFxController(IPostFxHost host)
         EngineHooks = EngineHooksSettings.Default;
         ShaderLights = ShaderLightsSettings.Default;
         Ssgi = SsgiSettings.Default;
-        Ssr = SsrSettings.Default;
         Bypass = false;
         host.Disable();
     }

@@ -132,8 +132,6 @@ public class ReShadeLinkTests
         Assert.Equal(status.PreviewWidth, received.PreviewWidth);
         Assert.Equal(status.PreviewHeight, received.PreviewHeight);
 
-        Assert.False(link.HdrAddonSupported);
-
         link.Dispose();
         getState(&published);
         Assert.Equal(64u, published.Size);

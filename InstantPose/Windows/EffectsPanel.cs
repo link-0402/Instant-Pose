@@ -11,7 +11,7 @@ namespace InstantPose.Windows;
 /// Dedicated editor for all native Direct3D 11 Pre-UI post-processing effects (separate from native FFXIV <see cref="WorldPanel"/>).
 /// Owns A/B bypass ("Compare original"), clipboard Copy/Paste, <c>EffectsPresets.json</c> presets, and each effect module.
 /// </summary>
-internal sealed class EffectsPanel(Action closeOnEscape, Action? openHdrSettings = null)
+internal sealed class EffectsPanel(Action closeOnEscape)
 {
     private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO only", "Rim only"];
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
@@ -29,12 +29,10 @@ internal sealed class EffectsPanel(Action closeOnEscape, Action? openHdrSettings
     private static readonly string[] DofDebugNames = ["Final", "Focus peaking", "CoC heatmap"];
     private static readonly string[] TonemapNames = ["None", "ACES Fitted", "AgX Soft"];
     private static readonly string[] GradeDebugNames = ["Final", "Before / After split"];
-    private static readonly string[] HdrDebugNames = ["Final", "HDR heatmap (>1.0)", "HDR raw", "Nits heatmap"];
     private static readonly string[] GBufferDebugNames = ["Final", "Normals (RT0)", "Material/ORM (RT1)", "Albedo (RT2)"];
     private static readonly string[] ShaderLightTypeNames = ["Point", "Spot", "Area softbox"];
     private static readonly string[] ShaderLightDebugNames = ["Final", "Lighting only", "Shadows only"];
     private static readonly string[] SsgiDebugNames = ["Final", "Bounce only", "Raw bounce"];
-    private static readonly string[] SsrDebugNames = ["Final", "Reflection only", "Hit mask"];
 
     private string? problem;
     private string presetName = string.Empty;
@@ -84,7 +82,6 @@ internal sealed class EffectsPanel(Action closeOnEscape, Action? openHdrSettings
         DrawEngineHooks(fx);
         DrawShaderLights(session, fx, places);
         DrawSsgi(fx);
-        DrawSsr(fx);
     }
 
     private void DrawShaderLights(PoseSession session, PostFxController fx, PlaceGizmos? places)
@@ -430,88 +427,6 @@ internal sealed class EffectsPanel(Action closeOnEscape, Action? openHdrSettings
             problem = fx.SetSsgi(next);
     }
 
-    private void DrawSsr(PostFxController fx)
-    {
-        var s = fx.Ssr;
-        Ui.SectionHeader("Floor & glossy SSR", s.Enabled ? "On" : "Off");
-
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable screen-space reflections##fx-ssr-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
-        Ui.Tooltip("Half-res raymarched reflections for smooth surfaces and studio floors. Auto-enables G-Buffer capture.");
-
-        if (!s.Enabled)
-        {
-            if (changed)
-                problem = fx.SetSsr(next);
-            return;
-        }
-
-        var firstPreset = true;
-        foreach (var preset in SsrPresets.Names)
-        {
-            var shortName = preset.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-ssr-preset-{shortName}"))
-                problem = fx.ApplySsrPreset(preset);
-        }
-
-        var intensity = next.Intensity;
-        Ui.Label("Reflection intensity");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ssr-int", ref intensity, 0f, 2.5f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Intensity = intensity };
-            changed = true;
-        }
-
-        var maxRough = next.MaxRoughness;
-        Ui.Label("Max roughness");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ssr-rough", ref maxRough, 0.05f, 1.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { MaxRoughness = maxRough };
-            changed = true;
-        }
-
-        var floorBoost = next.FloorBoost;
-        Ui.Label("Studio floor sheen");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-ssr-floor", ref floorBoost, 0f, 1.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { FloorBoost = floorBoost };
-            changed = true;
-        }
-
-        var dbg = (int)next.DebugView;
-        Ui.Label("Debug view");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.BeginCombo("##fx-ssr-dbg", SsrDebugNames[Math.Clamp(dbg, 0, SsrDebugNames.Length - 1)]))
-        {
-            closeOnEscape();
-            for (var i = 0; i < SsrDebugNames.Length; i++)
-            {
-                if (ImGui.Selectable($"{SsrDebugNames[i]}##fx-ssr-d{i}", i == dbg))
-                {
-                    next = next with { DebugView = (SsrDebugView)i };
-                    changed = true;
-                }
-            }
-            ImGui.EndCombo();
-        }
-
-        if (changed)
-            problem = fx.SetSsr(next);
-    }
-
     private static (Vector3 Anchor, Vector3 Forward) ResolveLightAnchor(PoseSession session)
     {
         var fwd = -Vector3.UnitZ;
@@ -545,50 +460,13 @@ internal sealed class EffectsPanel(Action closeOnEscape, Action? openHdrSettings
         var next = s;
         var changed = false;
 
-        var useHdr = next.UsePreTonemapHdr;
-        if (Ui.Checkbox("[Experimental] Use Pre-Tonemap Linear HDR##fx-eh-hdr", ref useHdr))
-        {
-            next = next with { UsePreTonemapHdr = useHdr };
-            changed = true;
-        }
-        Ui.Tooltip("Captures FFXIV's RGBA16F scene buffer before its built-in tonemapper so exposure and highlight rolloff keep >1.0 HDR range. Falls back to SDR automatically if unavailable.");
-
-        if (next.UsePreTonemapHdr)
-        {
-            var hdrDbg = (int)next.HdrDebugView;
-            Ui.Label("HDR debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-eh-hdr-dbg", HdrDebugNames[Math.Clamp(hdrDbg, 0, HdrDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < HdrDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{HdrDebugNames[i]}##fx-eh-hdr-dbg-{i}", i == hdrDbg))
-                    {
-                        next = next with { HdrDebugView = (HdrDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
-            var hdrLine = st.HdrActive
-                ? $"HDR capture active ({st.HdrWidth}x{st.HdrHeight})."
-                : st.HdrFellBack
-                    ? "HDR capture fell back to SDR (target not matched this frame)."
-                    : "HDR capture waiting for next frame...";
-            Ui.HintWrapped(hdrLine);
-        }
-        if (openHdrSettings != null && Ui.IconTextButton(FontAwesomeIcon.Sun, "Open Native HDR Settings##fx-open-hdr"))
-            openHdrSettings();
-
         var capGbuf = next.CaptureGBuffer;
         if (Ui.Checkbox("[Experimental] Capture G-Buffer MRTs##fx-eh-gbuf", ref capGbuf))
         {
             next = next with { CaptureGBuffer = capGbuf };
             changed = true;
         }
-        Ui.Tooltip("Captures FFXIV's opaque solid G-Buffer (Normals, Material/ORM, Albedo) for inspection and upcoming PBR shader lights / SSGI / SSR.");
+        Ui.Tooltip("Captures FFXIV's opaque solid G-Buffer (Normals, Material/ORM, Albedo) for inspection and upcoming PBR shader lights / SSGI.");
 
         if (next.CaptureGBuffer)
         {

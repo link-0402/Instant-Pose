@@ -102,9 +102,8 @@ internal sealed class WindowSizer : IAsyncDisposable
     /// <summary>The cap the last tick was paced to (the lower of the general cap and the cap while larger), 0 when none.</summary>
     public int PacedFps { get; private set; }
 
-    /// <summary>The ReShade add-on's link, for the setup's loaded check and Native HDR status/sync.</summary>
+    /// <summary>The ReShade add-on's link, for the setup's loaded check.</summary>
     public LinkState LinkState => link.State;
-    internal ReShadeLink AddonLink => link;
 
     private void Start()
     {

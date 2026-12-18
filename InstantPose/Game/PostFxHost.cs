@@ -57,7 +57,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private nint currentSolidDepthTex;
     private uint currentSceneWidth;
     private uint currentSceneHeight;
-    private bool wantHdrCapture;
     private bool wantGBufCapture;
     private bool depthFellBack;
 
@@ -66,13 +65,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private bool seen3dThisFrame;
     private bool inBackbufferBlit;
     private bool renderedThisFrame;
-    private readonly HdrCaptureTracker hdrTracker = new();
     private readonly GBufferCaptureTracker gbufTracker = new();
     private readonly GBufferCaptureTracker hairGBufTracker = new(captureLast: true);
-    private HdrCaptureResources? hdrCapture;
     private GBufferCaptureResources? gbufCapture;
     private GBufferCaptureResources? hairGBufCapture;
-    private nint hdrTrackedRtv0;
     private nint gbufTrackedRtv0, gbufTrackedRtv1, gbufTrackedRtv2;
     private nint hairGBufTrackedRtv0, hairGBufTrackedRtv1, hairGBufTrackedRtv2;
 
@@ -82,14 +78,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private long fallbackFrames;
     private bool lastWasPreUi;
     private string? lastProblem;
-    private bool lastHdrActive;
-    private uint lastHdrWidth, lastHdrHeight;
-    private bool lastHdrFellBack;
-    private bool lastSwapchainIsScRgb;
-    private bool lastUsedNativeHdrOutput;
-    private bool lastDlssActive;
-    private bool lastDisplayHdrActive;
-    private float lastDisplayMaxNits;
     private bool lastGBufActive;
     private uint lastGBufWidth, lastGBufHeight;
     private float smoothedFocusDist = 3.0f;
@@ -103,14 +91,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private int lastLutSize;
     private string? lastGradeProblem;
 
-    // Native HDR screenshot capture queue
-    private sealed record PendingHdrShot(HdrScreenshotFormat Format, string Path);
-    private PendingHdrShot? pendingScreenshot;
-    private int shotWaitFrames;
-    private int hdrScreenshotSaving;
-    private string? lastHdrScreenshotPath;
-    private string? lastHdrScreenshotProblem;
-
     // Live frame diagnostics (zero render-thread allocation unless trace captured)
     public volatile bool ForcePresent;
     private volatile int traceRequested; // 0=idle, 1=armed, 2=recording, 3=done
@@ -123,15 +103,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private int tracePrevOmIndex = -1;
     private uint tracePrevNumViews;
     private bool tracePrevHadSceneDepth;
-    private bool tracePrevHdrCandidate;
     private uint tracePrevWidth;
     private uint tracePrevHeight;
     private nint tracePrevRtv0, tracePrevRtv1, tracePrevRtv2, tracePrevRtv3, tracePrevRtv4, tracePrevDsvTex;
     private uint tracePrevFmt0, tracePrevFmt1, tracePrevFmt2, tracePrevFmt3, tracePrevFmt4;
-    private nint traceLastHdrRtv0;
     private readonly OmTraceEntry[] traceBuffer = new OmTraceEntry[512];
     private readonly List<string> traceGBufSamples = new();
-    private readonly List<string> traceHdrSamples = new();
     private FrameTraceSnapshot? lastTrace;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -172,7 +149,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         uint DepthBindFlags,
         OmTraceEntry[] Entries,
         string[] GBufferSamples,
-        string[] HdrSamples,
         NormalProbeResult? NormalProbe = null);
 
     public PostFxHost(Func<bool> inGPose, HookFactory hooks, IPluginLog log, string? configFolder = null)
@@ -183,17 +159,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         BackdropsFolder = configFolder != null ? Path.Combine(configFolder, "Backdrops") : null;
         SpritesFolder = configFolder != null ? Path.Combine(configFolder, "Sprites") : null;
         LutsFolder = configFolder != null ? Path.Combine(configFolder, "LUTs") : null;
-        var pics = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-        DefaultHdrScreenshotsFolder = !string.IsNullOrWhiteSpace(pics)
-            ? Path.Combine(pics, "InstantPose HDR")
-            : (configFolder != null ? Path.Combine(configFolder, "HdrScreenshots") : Path.Combine(Path.GetTempPath(), "InstantPose HDR"));
         RefreshAssetLists();
     }
 
     public string? BackdropsFolder { get; }
     public string? SpritesFolder { get; }
     public string? LutsFolder { get; }
-    public string DefaultHdrScreenshotsFolder { get; }
     public IReadOnlyList<string> BackdropFiles => backdropFiles;
     public IReadOnlyList<string> SpriteFiles => spriteFiles;
     public IReadOnlyList<string> LutFiles => lutFiles;
@@ -203,26 +174,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     public bool LastLutLoaded => lastLutLoaded;
     public int LastLutSize => lastLutSize;
     public string? LastGradeProblem => lastGradeProblem;
-    public bool HasPendingHdrScreenshot => Volatile.Read(ref pendingScreenshot) != null;
-    public bool SwapchainIsScRgb => lastSwapchainIsScRgb;
-    public bool LastUsedNativeHdrOutput => lastUsedNativeHdrOutput;
-    public bool LastDlssActive => lastDlssActive;
-    public bool LastDisplayHdrActive => lastDisplayHdrActive;
-    public float LastDisplayMaxNits => lastDisplayMaxNits;
-    public bool HdrScreenshotBusy => Volatile.Read(ref hdrScreenshotSaving) != 0;
-    public string? LastHdrScreenshotPath => lastHdrScreenshotPath;
-    public string? LastHdrScreenshotProblem => lastHdrScreenshotProblem;
-
-    public string RequestHdrScreenshot(HdrScreenshotFormat format, string? customFolder = null, string? explicitPath = null)
-    {
-        var ext = format == HdrScreenshotFormat.OpenExr ? ".exr" : ".png";
-        var folder = string.IsNullOrWhiteSpace(customFolder) ? DefaultHdrScreenshotsFolder : customFolder.Trim();
-        var path = explicitPath ?? Path.Combine(folder, $"ffxiv_hdr_{DateTime.Now:yyyyMMdd_HHmmss_fff}{ext}");
-        lastHdrScreenshotProblem = null;
-        shotWaitFrames = 0;
-        Interlocked.Exchange(ref pendingScreenshot, new PendingHdrShot(format, path));
-        return path;
-    }
 
     public void RefreshAssetLists()
     {
@@ -288,10 +239,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 p?.LastRenderHadDepth ?? false,
                 depthFellBack,
                 lastProblem ?? p?.Problem,
-                lastHdrActive,
-                lastHdrWidth,
-                lastHdrHeight,
-                lastHdrFellBack,
                 lastGBufActive,
                 lastGBufWidth,
                 lastGBufHeight);
@@ -338,7 +285,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             bypassSnapshot = false;
             currentDepthTex = 0;
             currentSolidDepthTex = 0;
-            wantHdrCapture = false;
             wantGBufCapture = false;
         }
         if (hooksEnabled)
@@ -350,19 +296,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             inBackbufferBlit = false;
             renderedThisFrame = false;
             lastWasPreUi = false;
-            lastHdrActive = false;
-            lastHdrWidth = 0;
-            lastHdrHeight = 0;
-            lastHdrFellBack = false;
-            lastUsedNativeHdrOutput = false;
             lastGBufActive = false;
             lastGBufWidth = 0;
             lastGBufHeight = 0;
             ReleaseTrackedCapturePointers();
-            hdrTracker.BeginFrame();
             gbufTracker.BeginFrame();
             hairGBufTracker.BeginFrame();
-            hdrCapture?.ReleaseTargets();
             gbufCapture?.ReleaseTargets();
             hairGBufCapture?.ReleaseTargets();
             pipeline?.ReleaseTargets();
@@ -371,37 +310,13 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
     /// <summary>
     /// Samples live FFXIV camera, depth target, and linked scene entities on the framework thread and publishes GPU constants.
-    /// Runs in GPose for PostFX passes and outside GPose whenever Native HDR (or an HDR screenshot) is active.
     /// </summary>
-    public void Tick(
-        PostFxController controller,
-        LightList lights,
-        Func<int?, Vector3?>? resolveEyeWorld,
-        float dt,
-        float totalSeconds,
-        NativeHdrSettings? nativeHdr = null,
-        Resize.WrpHdrStatus? addonHdrStatus = null)
+    public void Tick(PostFxController controller, LightList lights, Func<int?, Vector3?>? resolveEyeWorld, float dt, float totalSeconds)
     {
         if (disposed)
             return;
 
-        if (addonHdrStatus is { Size: > 0 } hs)
-        {
-            lastDisplayHdrActive = (hs.Flags & Resize.WrpHdrFlags.DisplayHdr) != 0;
-            if (float.IsFinite(hs.DisplayMaxNits) && hs.DisplayMaxNits > 0f)
-                lastDisplayMaxNits = hs.DisplayMaxNits;
-            if ((hs.Flags & Resize.WrpHdrFlags.SwapchainScRgb) != 0)
-                lastSwapchainIsScRgb = true;
-        }
-
-        var bbScRgb = DetectSwapchainIsScRgb() || (addonHdrStatus is { Size: > 0 } hs2 && (hs2.Flags & Resize.WrpHdrFlags.SwapchainScRgb) != 0);
-        var nh = (nativeHdr ?? NativeHdrSettings.Default).Sanitize();
-        var gposing = inGPose();
-        var gposeFxActive = gposing && controller.AnyEnabled;
-        var pendingShot = Volatile.Read(ref pendingScreenshot) != null;
-        var nativeHdrWanted = (nh.Enabled && !nh.Bypass && bbScRgb) || pendingShot;
-
-        if (!gposeFxActive && !nativeHdrWanted)
+        if (!controller.AnyEnabled || !inGPose())
         {
             Disable();
             return;
@@ -424,50 +339,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         if (width < 16 || height < 16)
             return;
 
-        var solidSel = depthTarget.Read(DepthMode.Solid);
-        var solidDepthTex = solidSel is { Resource: not 0 } ssel ? (nint)ssel.Resource : 0;
-
-        if (!gposeFxActive)
-        {
-            var sceneW0 = solidSel is { SceneWidth: > 0 } ssW ? ssW.SceneWidth : width;
-            var sceneH0 = solidSel is { SceneHeight: > 0 } ssH ? ssH.SceneHeight : height;
-            var dlss0 = sceneW0 > 0 && sceneH0 > 0 && (sceneW0 < width || sceneH0 < height);
-            lastDlssActive = dlss0;
-            var liveFrame = new PostFxFrameData
-            {
-                Width = width,
-                Height = height,
-                TimeSeconds = totalSeconds,
-                DepthScale = Vector2.One,
-                Bypass = false,
-                UsePreTonemapHdr = true,
-                HdrDebugView = nh.DebugView,
-                NativeHdrActive = nh.Enabled && !nh.Bypass && bbScRgb,
-                NativeHdr = NativeHdrMath.Build(nh, lastDisplayMaxNits),
-                SwapchainIsScRgb = bbScRgb,
-                DlssActive = dlss0,
-            };
-
-            lock (stateLock)
-            {
-                currentFrame = liveFrame;
-                bypassSnapshot = nh.Bypass;
-                currentDepthTex = solidDepthTex;
-                currentSolidDepthTex = solidDepthTex;
-                currentSceneWidth = sceneW0;
-                currentSceneHeight = sceneH0;
-                wantHdrCapture = true;
-                wantGBufCapture = false;
-                depthFellBack = false;
-                active = true;
-            }
-            return;
-        }
-
         var camera = GameCamera.Read();
         var (nearPlane, farPlane) = ReadPlanes();
         var depthSel = depthTarget.Read(DepthMode.WithHairStrands);
         var depthTex = depthSel is { Resource: not 0 } sel ? (nint)sel.Resource : 0;
+        var solidSel = depthTarget.Read(DepthMode.Solid);
+        var solidDepthTex = solidSel is { Resource: not 0 } ssel ? (nint)ssel.Resource : 0;
         var sceneW = depthSel is { SceneWidth: > 0 } dsW ? dsW.SceneWidth : width;
         var sceneH = depthSel is { SceneHeight: > 0 } dsH ? dsH.SceneHeight : height;
         var eh = controller.EngineHooks;
@@ -575,8 +452,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var bf = controller.BloomFlare;
         var sl = controller.ShaderLights;
         var ssgi = controller.Ssgi;
-        var ssr = controller.Ssr;
-        var wantGBuf = eh.CaptureGBuffer || dl.Enabled || sl.Enabled || ssgi.Enabled || ssr.Enabled;
+        var wantGBuf = eh.CaptureGBuffer || dl.Enabled || sl.Enabled || ssgi.Enabled;
         List<FogLightInput>? sceneLights = null;
         List<ShaderLightInput>? nativeShaderLights = null;
         if ((fog.Enabled && fog.LinkLights) || (bf.Enabled && bf.EnableFlares) || (dl.Enabled && dl.RimEnabled && dl.RimLinkBrightestLight) || (sl.Enabled && sl.IncludeNativeLights))
@@ -636,12 +512,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var builtSsgi = SsgiMath.Build(
             ssgi, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
             reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
-        var builtSsr = SsrMath.Build(
-            ssr, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
-            reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
-
-        var dlss = sceneW > 0 && sceneH > 0 && (sceneW < width || sceneH < height);
-        lastDlssActive = dlss;
 
         var frame = new PostFxFrameData
         {
@@ -680,20 +550,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ColorGradeActive = cg.Enabled,
             ColorGrade = builtGrade,
             LutFilePath = lutPath,
-            UsePreTonemapHdr = eh.UsePreTonemapHdr || nativeHdrWanted,
-            HdrDebugView = eh.UsePreTonemapHdr && eh.HdrDebugView != HdrDebugView.Final ? eh.HdrDebugView : nh.DebugView,
-            NativeHdrActive = nh.Enabled && !nh.Bypass && bbScRgb,
-            NativeHdr = NativeHdrMath.Build(nh, lastDisplayMaxNits),
-            SwapchainIsScRgb = bbScRgb,
-            DlssActive = dlss,
             CaptureGBuffer = wantGBuf,
             GBufferDebugView = eh.GBufferDebugView,
             ShaderLightsActive = sl.Enabled && depthTex != 0 && builtShaderLights.LightCount > 0,
             ShaderLights = builtShaderLights,
             SsgiActive = ssgi.Enabled && depthTex != 0,
             Ssgi = builtSsgi,
-            SsrActive = ssr.Enabled && depthTex != 0,
-            Ssr = builtSsr,
         };
 
         lastBackdropImageLoaded = backdropPass?.HasLoadedImage ?? false;
@@ -711,7 +573,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             currentSolidDepthTex = solidDepthTex;
             currentSceneWidth = sceneW;
             currentSceneHeight = sceneH;
-            wantHdrCapture = frame.UsePreTonemapHdr;
             wantGBufCapture = wantGBuf;
             depthFellBack = depthSel?.FellBack ?? false;
             active = true;
@@ -744,8 +605,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         lock (renderLock)
         {
             ReleaseTrackedCapturePointers();
-            hdrCapture?.Dispose();
-            hdrCapture = null;
             gbufCapture?.Dispose();
             gbufCapture = null;
             hairGBufCapture?.Dispose();
@@ -798,7 +657,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             colorGradePass = new ColorGradePass();
             pipeline.Register(new ShaderLightsPass());
             pipeline.Register(new SsgiPass());
-            pipeline.Register(new SsrPass());
             pipeline.Register(new DepthLightingPass());
             pipeline.Register(backdropPass);
             pipeline.Register(new HeightFogPass());
@@ -839,31 +697,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         ReleaseTrackedCapturePointers();
     }
 
-    private bool DetectSwapchainIsScRgb()
-    {
-        var sc = targetSwapChain;
-        if (sc == 0)
-        {
-            var kd = KernelDevice.Instance();
-            if (kd != null && kd->SwapChain != null)
-                sc = (nint)kd->SwapChain->DXGISwapChain;
-        }
-        if (sc != 0 && D3D11Interop.SwapChainGetBuffer(sc, 0, D3D11Interop.IidID3D11Texture2D, out var bb) >= 0 && bb != 0)
-        {
-            try
-            {
-                D3D11Interop.Texture2DGetDesc(bb, out var desc);
-                lastSwapchainIsScRgb = desc.Format == D3D11Interop.DxgiFormatR16G16B16A16Float;
-                return lastSwapchainIsScRgb;
-            }
-            finally
-            {
-                D3D11Interop.SafeRelease(ref bb);
-            }
-        }
-        return lastSwapchainIsScRgb;
-    }
-
     private void RefreshBackbufferPointer()
     {
         if (targetSwapChain == 0)
@@ -871,8 +704,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         if (D3D11Interop.SwapChainGetBuffer(targetSwapChain, 0, D3D11Interop.IidID3D11Texture2D, out var bb) >= 0 && bb != 0)
         {
             cachedBackbufferTex = bb;
-            D3D11Interop.Texture2DGetDesc(bb, out var desc);
-            lastSwapchainIsScRgb = desc.Format == D3D11Interop.DxgiFormatR16G16B16A16Float;
             D3D11Interop.SafeRelease(ref bb);
         }
     }
@@ -893,7 +724,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         nint solidDepthTex;
         uint sceneW;
         uint sceneH;
-        bool needHdr;
         bool needGBuf;
         lock (stateLock)
         {
@@ -902,7 +732,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             solidDepthTex = currentSolidDepthTex;
             sceneW = currentSceneWidth;
             sceneH = currentSceneHeight;
-            needHdr = wantHdrCapture;
             needGBuf = wantGBufCapture;
         }
 
@@ -920,19 +749,17 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             if (pDepthStencilView != 0)
                 D3D11Interop.ViewGetResource(pDepthStencilView, out dsvTex);
             var tracing = traceRequested == 2;
-            var hdrInspect = needHdr && !hdrTracker.CapturedThisFrame && !renderedThisFrame && seen3dThisFrame &&
-                             (hdrTracker.TrackingRtv0 != 0 || (dsvTex == 0 && numViews == 1));
             var gbufInspect = needGBuf && !gbufTracker.CapturedThisFrame && !renderedThisFrame && solidDepthTex != 0 &&
                               (gbufTracker.Tracking || (dsvTex == solidDepthTex && numViews >= 4));
             var hairGBufInspect = needGBuf && !hairGBufTracker.CapturedThisFrame && !renderedThisFrame &&
                                   depthTex != 0 && depthTex != solidDepthTex &&
                                   (hairGBufTracker.Tracking || (dsvTex == depthTex && numViews >= 4));
-            var needRtv0 = tracing || hdrInspect || gbufInspect || hairGBufInspect ||
+            var needRtv0 = tracing || gbufInspect || hairGBufInspect ||
                            (seen3dThisFrame && !renderedThisFrame && dsvTex == 0 && cachedBackbufferTex != 0);
             if (needRtv0 && ppRenderTargetViews != null && numViews > 0 && ppRenderTargetViews[0] != 0)
             {
                 D3D11Interop.ViewGetResource(ppRenderTargetViews[0], out rtv0Tex);
-                if ((tracing || hdrInspect || gbufInspect || hairGBufInspect) && TryGetTexture2DDesc(rtv0Tex, out var d0))
+                if ((tracing || gbufInspect || hairGBufInspect) && TryGetTexture2DDesc(rtv0Tex, out var d0))
                 {
                     fmt0 = d0.Format;
                     w0 = d0.Width;
@@ -970,31 +797,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
             var minW = (uint)Math.Max(16, (int)(sceneW * 0.85f));
             var minH = (uint)Math.Max(16, (int)(sceneH * 0.85f));
-
-            if (needHdr)
-            {
-                var hdrAct = hdrTracker.OnBind(
-                    numViews, rtv0Tex, dsvTex, fmt0, w0, h0, cachedBackbufferTex, minW, minH,
-                    seen3dThisFrame, renderedThisFrame, out _, out _, out _, out _);
-                if (hdrAct == HdrBindAction.TrackCurrent && rtv0Tex != 0)
-                {
-                    D3D11Interop.SafeRelease(ref hdrTrackedRtv0);
-                    D3D11Interop.AddRef(rtv0Tex);
-                    hdrTrackedRtv0 = rtv0Tex;
-                }
-                else if (hdrAct == HdrBindAction.CopyTracked && hdrTrackedRtv0 != 0)
-                {
-                    lock (renderLock)
-                    {
-                        if (!disposed && targetDevice != 0)
-                        {
-                            hdrCapture ??= new HdrCaptureResources(targetDevice);
-                            hdrCapture.CopyFrom(context, hdrTrackedRtv0);
-                        }
-                    }
-                    D3D11Interop.SafeRelease(ref hdrTrackedRtv0);
-                }
-            }
 
             if (needGBuf)
             {
@@ -1117,19 +919,16 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             {
                 var bbW = pipeline is { Width: > 0 } ? (uint)pipeline.Width : 3440u;
                 var gbufCand = dsvTex != 0 && numViews >= 3 && w0 >= bbW && traceGBufSamples.Count < 24;
-                var hdrCand = !renderedThisFrame && numViews >= 1 && rtv0Tex != 0 && rtv0Tex != cachedBackbufferTex && (fmt0 == 10 || fmt0 == 26 || fmt0 == 24) && w0 >= bbW && traceHdrSamples.Count < 80;
                 if (tracePrevOmIndex >= 0)
                 {
                     tracePrevOmIndex = traceOmCount;
                     if (gbufCand) tracePrevHadSceneDepth = true;
-                    if (hdrCand) tracePrevHdrCandidate = true;
                 }
-                else if (gbufCand || hdrCand)
+                else if (gbufCand)
                 {
                     tracePrevOmIndex = traceOmCount;
                     tracePrevNumViews = numViews;
                     tracePrevHadSceneDepth = gbufCand;
-                    tracePrevHdrCandidate = hdrCand;
                     tracePrevWidth = w0;
                     tracePrevHeight = h0;
                     tracePrevFmt0 = fmt0;
@@ -1205,9 +1004,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     var copy = new OmTraceEntry[count];
                     Array.Copy(traceBuffer, copy, count);
                     var gbufCopy = traceGBufSamples.ToArray();
-                    var hdrCopy = traceHdrSamples.ToArray();
                     traceGBufSamples.Clear();
-                    traceHdrSamples.Clear();
                     var p = pipeline;
                     lock (renderLock)
                     {
@@ -1227,7 +1024,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                             p?.LastDepthBindFlags ?? 0,
                             copy,
                             gbufCopy,
-                            hdrCopy,
                             normalProbe);
                         traceRequested = 3;
                     }
@@ -1235,20 +1031,16 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 else if (traceRequested == 1)
                 {
                     ReleaseTraceTrackedTargets();
-                    traceLastHdrRtv0 = 0;
                     traceOmCount = 0;
                     traceRanAtOmIndex = -1;
                     traceRanAtPresent = false;
                     traceGBufSamples.Clear();
-                    traceHdrSamples.Clear();
                     traceRequested = 2;
                 }
 
                 ReleaseTrackedCapturePointers();
-                hdrTracker.BeginFrame();
                 gbufTracker.BeginFrame();
                 hairGBufTracker.BeginFrame();
-                hdrCapture?.BeginFrame();
                 gbufCapture?.BeginFrame();
                 hairGBufCapture?.BeginFrame();
             }
@@ -1278,10 +1070,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 {
                     ReleaseTraceTrackedTargets();
                     ReleaseTrackedCapturePointers();
-                    hdrTracker.BeginFrame();
                     gbufTracker.BeginFrame();
                     hairGBufTracker.BeginFrame();
-                    hdrCapture?.ReleaseTargets();
                     gbufCapture?.ReleaseTargets();
                     hairGBufCapture?.ReleaseTargets();
                     cachedBackbufferTex = 0;
@@ -1319,7 +1109,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         tracePrevOmIndex = -1;
         tracePrevNumViews = 0;
         tracePrevHadSceneDepth = false;
-        tracePrevHdrCandidate = false;
         tracePrevDsvTex = 0;
         D3D11Interop.SafeRelease(ref tracePrevRtv0);
         D3D11Interop.SafeRelease(ref tracePrevRtv1);
@@ -1348,14 +1137,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                         sb.Append($" RT{i}(0x{texs[i]:X},fmt={fmts[i]})={SampleTexCenterStats(ctx, texs[i])}");
                 }
                 traceGBufSamples.Add(sb.ToString());
-            }
-
-            if (tracePrevHdrCandidate && tracePrevRtv0 != 0 && traceHdrSamples.Count < 80
-                && (tracePrevOmIndex >= 210 || tracePrevRtv0 != traceLastHdrRtv0))
-            {
-                traceLastHdrRtv0 = tracePrevRtv0;
-                traceHdrSamples.Add(
-                    $"#{tracePrevOmIndex} ({tracePrevWidth}x{tracePrevHeight}, rtv0=0x{tracePrevRtv0:X}, fmt={tracePrevFmt0}, dsv=0x{tracePrevDsvTex:X}, views={tracePrevNumViews}): {SampleTexCenterStats(ctx, tracePrevRtv0)}");
             }
         }
         finally
@@ -1572,7 +1353,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
     private void ReleaseTrackedCapturePointers()
     {
-        D3D11Interop.SafeRelease(ref hdrTrackedRtv0);
         ReleaseGBufTrackedPointers();
         ReleaseHairGBufTrackedPointers();
     }
@@ -1764,12 +1544,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             if (disposed || pipeline == null || cachedBackbufferTex == 0)
                 return;
 
-            var hdrReady = frame.UsePreTonemapHdr && hdrCapture is { HasCaptureThisFrame: true, Srv: not 0 };
             var gbufReady = frame.CaptureGBuffer && gbufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
             var hairGBufReady = frame.CaptureGBuffer && hairGBufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
-            var hdrScale = hdrReady && sceneW > 0 && sceneH > 0 && hdrCapture!.Width > 0 && hdrCapture.Height > 0
-                ? new Vector2(Math.Clamp((float)sceneW / hdrCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / hdrCapture.Height, 0.05f, 1f))
-                : Vector2.One;
             var gbufScale = gbufReady && sceneW > 0 && sceneH > 0 && gbufCapture!.Width > 0 && gbufCapture.Height > 0
                 ? new Vector2(Math.Clamp((float)sceneW / gbufCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / gbufCapture.Height, 0.05f, 1f))
                 : Vector2.One;
@@ -1778,10 +1554,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 : Vector2.One;
             var captures = new PostFxCaptureInputs
             {
-                HdrSrv = hdrReady ? hdrCapture!.Srv : 0,
-                HdrWidth = hdrReady ? hdrCapture!.Width : 0,
-                HdrHeight = hdrReady ? hdrCapture!.Height : 0,
-                HdrScale = hdrScale,
                 GBufferNormalSrv = gbufReady ? gbufCapture!.NormalSrv : 0,
                 GBufferMaterialSrv = gbufReady ? gbufCapture!.MaterialSrv : 0,
                 GBufferAlbedoSrv = gbufReady ? gbufCapture!.AlbedoSrv : 0,
@@ -1796,13 +1568,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 HairGBufferScale = hairGBufScale,
             };
 
-            var pendingShot = Volatile.Read(ref pendingScreenshot);
-            var captureShot = pendingShot != null && hdrReady;
-
             inOurRender = true;
             try
             {
-                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex, captureShot, out var capturedNits))
+                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex))
                 {
                     Interlocked.Increment(ref framesRendered);
                     if (isPreUi)
@@ -1810,30 +1579,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     else
                         Interlocked.Increment(ref fallbackFrames);
                     lastWasPreUi = isPreUi;
-                    lastHdrActive = pipeline.LastUsedHdrInput;
-                    lastUsedNativeHdrOutput = pipeline.LastUsedNativeHdrOutput;
-                    lastHdrWidth = captures.HdrWidth;
-                    lastHdrHeight = captures.HdrHeight;
-                    lastHdrFellBack = frame.UsePreTonemapHdr && !pipeline.LastUsedHdrInput;
-                    lastSwapchainIsScRgb = pipeline.LastBackbufferFormat == D3D11Interop.DxgiFormatR16G16B16A16Float;
                     lastGBufActive = pipeline.LastRenderHadGBuffer;
                     lastGBufWidth = captures.GBufferWidth;
                     lastGBufHeight = captures.GBufferHeight;
-                    lastProblem = pipeline.Problem ?? hdrCapture?.Problem ?? gbufCapture?.Problem ?? hairGBufCapture?.Problem;
-
-                    if (captureShot && capturedNits != null && Interlocked.CompareExchange(ref pendingScreenshot, null, pendingShot) == pendingShot)
-                    {
-                        shotWaitFrames = 0;
-                        var shotW = pipeline.Width;
-                        var shotH = pipeline.Height;
-                        StartSaveHdrScreenshot(pendingShot!, shotW, shotH, capturedNits);
-                    }
-                    else if (pendingShot != null && !hdrReady && ++shotWaitFrames > 45)
-                    {
-                        if (Interlocked.CompareExchange(ref pendingScreenshot, null, pendingShot) == pendingShot)
-                            lastHdrScreenshotProblem = "No 3D HDR scene buffer captured (enter gameplay or GPose).";
-                        shotWaitFrames = 0;
-                    }
+                    lastProblem = pipeline.Problem ?? gbufCapture?.Problem ?? hairGBufCapture?.Problem;
                 }
                 else
                 {
@@ -1861,35 +1610,5 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var near = float.IsFinite(render->NearPlane) && render->NearPlane > 1e-4f ? render->NearPlane : 0.1f;
         var far = float.IsFinite(render->FarPlane) && render->FarPlane > near ? render->FarPlane : 1000f;
         return (near, far);
-    }
-
-    private void StartSaveHdrScreenshot(PendingHdrShot shot, uint width, uint height, Half[] pixelsNits)
-    {
-        Interlocked.Increment(ref hdrScreenshotSaving);
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                var dir = Path.GetDirectoryName(shot.Path);
-                if (!string.IsNullOrWhiteSpace(dir))
-                    Directory.CreateDirectory(dir);
-                using var fs = new FileStream(shot.Path, FileMode.Create, FileAccess.Write, FileShare.None);
-                if (shot.Format == HdrScreenshotFormat.OpenExr)
-                    HdrScreenshotWriter.WriteOpenExr(fs, width, height, pixelsNits);
-                else
-                    HdrScreenshotWriter.WriteHdr10Png(fs, width, height, pixelsNits);
-                lastHdrScreenshotPath = shot.Path;
-                lastHdrScreenshotProblem = null;
-            }
-            catch (Exception ex)
-            {
-                lastHdrScreenshotProblem = $"HDR screenshot save failed: {ex.Message}";
-                log.Warning(ex, "HDR screenshot save failed.");
-            }
-            finally
-            {
-                Interlocked.Decrement(ref hdrScreenshotSaving);
-            }
-        });
     }
 }

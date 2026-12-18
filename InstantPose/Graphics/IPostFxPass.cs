@@ -48,28 +48,16 @@ internal struct PostFxFrameData
     public bool ColorGradeActive { get; set; }
     public ColorGradeFrameParams ColorGrade { get; set; }
     public string? LutFilePath { get; set; }
-    public bool UsePreTonemapHdr { get; set; }
-    public HdrDebugView HdrDebugView { get; set; }
-    public bool NativeHdrActive { get; set; }
-    public NativeHdrFrameParams NativeHdr { get; set; }
-    public bool SwapchainIsScRgb { get; set; }
-    public bool DlssActive { get; set; }
     public bool CaptureGBuffer { get; set; }
     public GBufferDebugView GBufferDebugView { get; set; }
     public bool ShaderLightsActive { get; set; }
     public ShaderLightsFrameParams ShaderLights { get; set; }
     public bool SsgiActive { get; set; }
     public SsgiFrameParams Ssgi { get; set; }
-    public bool SsrActive { get; set; }
-    public SsrFrameParams Ssr { get; set; }
 }
 
 internal readonly struct PostFxCaptureInputs
 {
-    public nint HdrSrv { get; init; }
-    public uint HdrWidth { get; init; }
-    public uint HdrHeight { get; init; }
-    public Vector2 HdrScale { get; init; }
     public nint GBufferNormalSrv { get; init; }
     public nint GBufferMaterialSrv { get; init; }
     public nint GBufferAlbedoSrv { get; init; }
@@ -105,8 +93,6 @@ internal readonly unsafe struct PostFxExecContext
     public nint SceneCopySrv { get; init; }
     public nint DepthSrv { get; init; }
     public nint SolidDepthSrv { get; init; }
-    public nint HdrSrv { get; init; }
-    public Vector2 HdrScale { get; init; }
     public nint GBufNormalSrv { get; init; }
     public nint GBufMaterialSrv { get; init; }
     public nint GBufAlbedoSrv { get; init; }
