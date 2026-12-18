@@ -13,7 +13,7 @@ namespace InstantPose.Graphics;
 internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
 {
     private const int MaxBlendFrames = 16;
-    private const int SrvCount = 9;
+    private const int SrvCount = 10;
 
     private nint device;
     private bool disposed;
@@ -162,21 +162,23 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         Clear(srvs);
         Draw(context, rtvA, psMain, srvs);
 
-        // 2. A-trous at 1, 2 and 4 texels: A -> B -> A -> B
+        // 2. A-trous at 1, 2 and 4 texels: A -> B -> the history target written next -> B. A keeps the raw AO, whose
+        // spread the temporal pass reads.
+        var read = histWritten;
+        var write = 1 - histWritten;
         Clear(srvs);
         srvs[4] = srvA;
         Draw(context, rtvB, psAtrous1, srvs);
         srvs[4] = srvB;
-        Draw(context, rtvA, psAtrous2, srvs);
-        srvs[4] = srvA;
+        Draw(context, histRtv[write], psAtrous2, srvs);
+        srvs[4] = histSrv[write];
         Draw(context, rtvB, psAtrous4, srvs);
 
         // 3. Accumulate B with the previous history into the other history target
-        var read = histWritten;
-        var write = 1 - histWritten;
         Clear(srvs);
         srvs[4] = srvB;
         srvs[5] = histSrv[read];
+        srvs[9] = srvA;
         Draw(context, histRtv[write], psTemporal, srvs);
         histWritten = write;
 

@@ -21,6 +21,10 @@ internal static unsafe class DepthLightingGpuScenarios
         Scenarios.Run(VerifyAoGBufferCompositeWarp);
         Scenarios.Run(VerifyAoRunsUnderShaderLightsWarp);
         Scenarios.Run(VerifyAoDebugBypassAndTemporalWarp);
+        Scenarios.Run(VerifyAoConvexSurfacesWarp);
+        Scenarios.Run(VerifyAoMovingCreaseWarp);
+        Scenarios.Run(VerifyAoDitheredHairWarp);
+        Scenarios.Run(VerifyAoAtGameScaleWarp);
         Scenarios.Run(VerifyGBufferHairNormalAndDlssRimBilateralWarp);
     }
 
@@ -404,6 +408,320 @@ internal static unsafe class DepthLightingGpuScenarios
         }
     }
 
+    /// <summary>Convex surfaces never occlude themselves: a ball on a floor, smooth, drawn as a mesh with smooth normals, and
+    /// with normal-mapped normals, keeps its open side white at the defaults and at Contact; the floor at the contact darkens.</summary>
+    static void VerifyAoConvexSurfacesWarp()
+    {
+        using var rig = AoRig.Create("convex");
+        if (rig == null)
+            return;
+        var studio = DepthLightingSettings.Default with { DebugView = DepthLightDebugView.AOOnly };
+        var contact = DepthLightingPresets.Apply(DepthLightingSettings.Default, "Contact")! with { DebugView = DepthLightDebugView.AOOnly };
+        foreach (var (name, facets, bump) in new[] { ("smooth", 0, 0f), ("mesh", 9, 0f), ("normal-mapped", 0, 25f) })
+        {
+            var (depth, normal, onBall) = rig.BallOnFloor(2f, 0.5f, facets, bump);
+            using var gb = rig.GBufferPx((x, y) => normal[y * rig.W + x], 200);
+            bool Open(int x, int y) => onBall[y * rig.W + x] && normal[y * rig.W + x] is { Z: > 0.4f, Y: > 0.15f };
+            // The floor just in front of where the ball rests: the lowest ball texels of the centre columns, 1 to 3 below.
+            bool Contact(int x, int y)
+            {
+                if (onBall[y * rig.W + x] || Math.Abs(x - rig.W / 2) > 6)
+                    return false;
+                for (var k = 1; k <= 3; k++)
+                    if (y - k >= 0 && onBall[(y - k) * rig.W + x])
+                        return true;
+                return false;
+            }
+            foreach (var (label, s) in new[] { ("default", studio), ("Contact", contact) })
+            {
+                var px = rig.Render(depth, s, captures: gb.Captures);
+                var open = rig.Stats(px, Open);
+                var floor = rig.Stats(px, Contact);
+                Assertions.Check(open.Mean >= 0.97f && open.P5 >= 0.93f && floor.Mean < 0.85f,
+                    $"A {name} ball at {label} doesn't shadow itself (open side mean {open.Mean:F3}, p5 {open.P5:F3}, {open.Count} px) and darkens the floor it rests on ({floor.Mean:F3})");
+            }
+        }
+    }
+
+    /// <summary>A crease moving across the screen with the camera still (an animated actor): the AO at the crease changes
+    /// little from frame to frame and leaves no dark trail behind it.</summary>
+    static void VerifyAoMovingCreaseWarp()
+    {
+        using var rig = AoRig.Create("moving crease");
+        if (rig == null)
+            return;
+        var s = DepthLightingSettings.Default with { DebugView = DepthLightDebugView.AOOnly };
+        var depthTex = CreateDepthTexture(rig.Device, rig.W, rig.H, rig.VCorner(1f));
+        try
+        {
+            foreach (var speed in new[] { 0f, 1f, 3f })
+            {
+                rig.Ao.ResetHistory();
+                var frames = new List<byte[]>();
+                var shifts = new List<int>();
+                const int count = 16;
+                for (var f = 0; f < count; f++)
+                {
+                    var shift = (int)(-12f + speed * f);
+                    var frameTex = CreateDepthTexture(rig.Device, rig.W, rig.H, rig.VCorner(1f, shiftPx: shift));
+                    D3D11Interop.ContextCopyResource(rig.Context, depthTex, frameTex);
+                    D3D11Interop.SafeRelease(ref frameTex);
+                    frames.Add(rig.Render(depthTex, s, keepHistory: true));
+                    shifts.Add(shift);
+                }
+                var kept = rig.Ao.AccumulatedFrames;
+                static float Lin(byte b) => MathF.Pow(b / 255f, 2.2f);
+
+                // Per pixel, at the same place on the moving crease (its line and 2 px either side), frame to frame.
+                var change = 0f;
+                var n = 0;
+                for (var f = 8; f < count; f++)
+                {
+                    for (var k = -2; k <= 2; k++)
+                    {
+                        var x1 = 80 + shifts[f] + k;
+                        var x0 = 80 + shifts[f - 1] + k;
+                        for (var y = 40; y < 88; y++)
+                        {
+                            change += MathF.Abs(Lin(frames[f][(y * rig.W + x1) * 4]) - Lin(frames[f - 1][(y * rig.W + x0) * 4]));
+                            n++;
+                        }
+                    }
+                }
+                change /= n;
+
+                // Against a fresh frame of the last position: the crease reads about the same (no lag), and behind it (where
+                // it came from, past 3 px) the wall is no darker (no trail).
+                var last = frames[^1];
+                var fresh = rig.Render(depthTex, s);
+                var c = 80 + shifts[^1];
+                var crease = rig.Mean(last, c - 1, c + 1, 40, 88);
+                var freshCrease = rig.Mean(fresh, c - 1, c + 1, 40, 88);
+                var ghost = 0f;
+                for (var x = c - 16; x <= c - 4; x++)
+                    ghost = MathF.Max(ghost, rig.Mean(fresh, x, x + 1, 40, 88) - rig.Mean(last, x, x + 1, 40, 88));
+                // Reported, not held to 3 px: without motion vectors the whole AO falloff around the crease lags by a
+                // frame or two, so the field reads up to a few hundredths dark far behind the line itself.
+                var trail = Enumerable.Range(1, 16).Where(k => rig.Mean(fresh, c - k, c - k + 1, 40, 88) - rig.Mean(last, c - k, c - k + 1, 40, 88) > 0.02f).DefaultIfEmpty(0).Max();
+                Assertions.Check(change < (speed == 0f ? 0.01f : 0.03f) && ghost < 0.045f && Math.Abs(crease - freshCrease) < 0.06f && kept == count,
+                    $"A crease moving {speed} px a frame keeps its AO steady (mean per-pixel change {change:F4} a frame; crease {crease:F3}, fresh frame {freshCrease:F3}) with no trail behind it (largest darkening past 3 px {ghost:F3}, over 0.02 to {trail} px); history kept {kept} frames");
+            }
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref depthTex);
+        }
+    }
+
+    /// <summary>Hair drawn as a dither pattern of strands over a flat wall gets no speckle from the holes between them.</summary>
+    static void VerifyAoDitheredHairWarp()
+    {
+        using var rig = AoRig.Create("dithered hair");
+        if (rig == null)
+            return;
+        var s = DepthLightingSettings.Default with { DebugView = DepthLightDebugView.AOOnly };
+        bool Patch(int x, int y) => x >= 48 && x < 112 && y >= 32 && y < 96;
+        foreach (var threshold in new[] { 8, 12, 4 })
+        {
+            var (hairDepth, solid) = rig.DitheredHairOnWall(2f, threshold);
+            bool Strand(int x, int y) => Patch(x, y) && hairDepth[y * rig.W + x] != solid[y * rig.W + x];
+            bool Hole(int x, int y) => Patch(x, y) && hairDepth[y * rig.W + x] == solid[y * rig.W + x];
+            void Check(string how, byte[] px)
+            {
+                var strands = rig.Stats(px, Strand);
+                var holes = rig.Stats(px, Hole);
+                var all = rig.Stats(px, Patch);
+                // Sparse hair (a quarter of the texels) leaves holes with fewer than three hair sides: they stay the wall
+                // behind, shadowed by the strands, so only the strands are held to it there.
+                var holesOk = threshold < 8 || (all.Std < 0.06f && holes.Mean >= 0.85f);
+                Assertions.Check(strands.Mean >= 0.9f && strands.P5 >= 0.8f && holesOk,
+                    $"Dithered hair ({threshold}/16 coverage) over a wall has no AO speckle {how} (strands mean {strands.Mean:F3}, p5 {strands.P5:F3}; holes mean {holes.Mean:F3}; whole patch std {all.Std:F3})");
+            }
+            using (var gb = rig.GBufferPx((_, _) => Vector3.UnitZ, 200, (_, _) => Vector3.UnitZ))
+                Check("with a hair G-Buffer", rig.Render(hairDepth, s, captures: gb.Captures, solidDepth: solid));
+            Check("from depth alone", rig.Render(hairDepth, s, solidDepth: solid));
+        }
+    }
+
+    /// <summary>At a game-like pixel scale (960x768, so the radius spans hundreds of pixels): a torso with a normal-mapped
+    /// G-Buffer doesn't shadow itself; a groove and an armpit moving under a still camera hold steady and stay near what a
+    /// still, accumulated frame gives, and an arm sweeping over the torso leaves no trail; a wall base has no blotches that change from frame to frame. WARP's single frames
+    /// are far less noisy than the game's, so the flicker numbers here are a floor, not the game's figures.</summary>
+    static void VerifyAoAtGameScaleWarp()
+    {
+        using var rig = AoRig.Create("game scale", w: 960, h: 768);
+        if (rig == null)
+            return;
+        var studio = DepthLightingSettings.Default with { DebugView = DepthLightDebugView.AOOnly };
+        var contact = DepthLightingPresets.Apply(DepthLightingSettings.Default, "Contact")! with { DebugView = DepthLightDebugView.AOOnly };
+        (float, float, float, float) torso = (0f, -1.2f, 0.14f, 0.4f);
+
+        // 1. A torso (r 14 cm, 1.2 m away) whose G-Buffer normals a normal map tilts by up to 25 degrees in patches.
+        foreach (var tilt in new[] { 0f, 25f })
+        {
+            var (depth, normal, id) = rig.Cylinders(-0.9f, 3f, tilt, 0f, 0f, torso);
+            using var gb = rig.GBufferPx((x, y) => normal[y * rig.W + x], 200);
+            bool Front(int x, int y) => id[y * rig.W + x] == 3 && Math.Abs(x - rig.W / 2) < 40 && Math.Abs(y - rig.H / 2) < 150;
+            foreach (var (label, s) in new[] { ("default", studio), ("Contact", contact) })
+            {
+                var open = rig.Stats(rig.Render(depth, s, captures: gb.Captures), Front);
+                Assertions.Check(open.Mean >= 0.99f && open.P5 >= 0.97f,
+                    $"A torso with {tilt} degree normal-map tilt at {label} doesn't shadow itself (front mean {open.Mean:F3}, p5 {open.P5:F3})");
+            }
+        }
+
+        var tex = CreateDepthTexture(rig.Device, rig.W, rig.H, new float[rig.W * rig.H]);
+        try
+        {
+            void Show(float[] d)
+            {
+                var t = CreateDepthTexture(rig.Device, rig.W, rig.H, d);
+                D3D11Interop.ContextCopyResource(rig.Context, tex, t);
+                D3D11Interop.SafeRelease(ref t);
+            }
+            static float Lin(byte b) => MathF.Pow(b / 255f, 2.2f);
+
+            // 2. Two thighs touching, moving 3 px a frame sideways: per pixel at the same place on the groove.
+            var pxWorld = 2f * 1.2f / (rig.Projection.M11 * rig.W);
+            rig.Ao.ResetHistory();
+            var frames = new List<byte[]>();
+            var shifts = new List<int>();
+            for (var f = 0; f < 12; f++)
+            {
+                var sh = 3 * f - 15;
+                var dx = sh * pxWorld;
+                Show(rig.Cylinders(-0.9f, 3f, 0f, 0f, 0f, (-0.075f + dx, -1.2f, 0.075f, 0.2f), (0.075f + dx, -1.2f, 0.075f, 0.2f)).Depth);
+                frames.Add(rig.Render(tex, studio, keepHistory: true));
+                shifts.Add(sh);
+            }
+            var change = 0f;
+            var n = 0;
+            for (var f = 4; f < frames.Count; f++)
+            {
+                for (var k = -3; k <= 3; k++)
+                {
+                    for (var y = rig.H / 2 - 100; y < rig.H / 2 + 100; y++)
+                    {
+                        change += MathF.Abs(Lin(frames[f][(y * rig.W + rig.W / 2 + shifts[f] + k) * 4]) - Lin(frames[f - 1][(y * rig.W + rig.W / 2 + shifts[f - 1] + k) * 4]));
+                        n++;
+                    }
+                }
+            }
+            var groove = rig.Mean(frames[^1], rig.W / 2 + shifts[^1] - 3, rig.W / 2 + shifts[^1] + 4, rig.H / 2 - 100, rig.H / 2 + 100);
+            Assertions.Check(change / n < 0.01f && groove < 0.45f,
+                $"A groove moving 3 px a frame holds steady (mean per-pixel change {change / n:F4} a frame) and dark ({groove:F3})");
+
+            // 3. An armpit (an arm 1 cm from the torso, the skin normal-mapped with patches and grain): the skin sliding
+            // under the pixels 2 px a frame, then the arm swinging in 1.5 mm a frame. Torso and arm pixels near the gap
+            // that show the same object in both frames, 2 px from any edge.
+            var x0 = rig.W / 2 + (int)(0.12f / 1.2f * rig.Projection.M11 * rig.W / 2);
+            var x1 = rig.W / 2 + (int)(0.17f / 1.2f * rig.Projection.M11 * rig.W / 2);
+            (float Mean, float P95) Change(byte[] a, byte[] b, int[] idA, int[] idB)
+            {
+                var d = new List<float>();
+                for (var y = rig.H / 2 - 100; y < rig.H / 2 + 100; y += 2)
+                {
+                    for (var x = x0; x < x1; x++)
+                    {
+                        var same = true;
+                        for (var k = -2; k <= 2; k++)
+                            same &= idA[y * rig.W + x + k] == idB[y * rig.W + x] && idB[y * rig.W + x + k] == idB[y * rig.W + x];
+                        if (same)
+                            d.Add(MathF.Abs(Lin(a[(y * rig.W + x) * 4]) - Lin(b[(y * rig.W + x) * 4])));
+                    }
+                }
+                d.Sort();
+                return (d.Average(), d[(int)(d.Count * 0.95f)]);
+            }
+            var (still, stillN, _) = rig.Cylinders(-0.9f, 3f, 25f, 0f, 15f, torso, (0.195f, -1.2f, 0.045f, 0.35f));
+            rig.Ao.ResetHistory();
+            Show(still);
+            byte[] reference = [];
+            using (var gbStill = rig.GBufferPx((x, y) => stillN[y * rig.W + x], 200))
+                for (var f = 0; f < 16; f++)
+                    reference = rig.Render(tex, studio, captures: gbStill.Captures, keepHistory: true);
+            var armpitStill = rig.Mean(reference, x0, x1, rig.H / 2 - 100, rig.H / 2 + 100);
+            foreach (var what in new[] { "the skin sliding", "the arm moving" })
+            {
+                rig.Ao.ResetHistory();
+                frames.Clear();
+                var ids = new List<int[]>();
+                for (var f = 0; f < 12; f++)
+                {
+                    var slide = what == "the skin sliding" ? 2f * f : 0f;
+                    var armX = what == "the arm moving" ? 0.195f + 0.0015f * (f - 11) : 0.195f;
+                    var (d, nrm, id) = rig.Cylinders(-0.9f, 3f, 25f, slide, 15f, torso, (armX, -1.2f, 0.045f, 0.35f));
+                    ids.Add(id);
+                    Show(d);
+                    using var gb = rig.GBufferPx((x, y) => nrm[y * rig.W + x], 200);
+                    frames.Add(rig.Render(tex, studio, captures: gb.Captures, keepHistory: true));
+                }
+                var sum = 0f;
+                var p95 = 0f;
+                for (var f = 6; f < 12; f++)
+                {
+                    var c = Change(frames[f], frames[f - 1], ids[f], ids[f - 1]);
+                    sum += c.Mean;
+                    p95 = MathF.Max(p95, c.P95);
+                }
+                var armpit = rig.Mean(frames[^1], x0, x1, rig.H / 2 - 100, rig.H / 2 + 100);
+                Assertions.Check(sum / 6f < 0.02f && p95 < 0.05f && Math.Abs(armpit - armpitStill) < 0.05f,
+                    $"An armpit with {what} holds steady (mean per-pixel change {sum / 6f:F3} a frame, worst p95 {p95:F3}) near the still result ({armpit:F3} vs {armpitStill:F3})");
+            }
+
+            // 4. An arm hanging 2 mm in front of the torso (its silhouette a 4% depth step over the torso) sweeping across it
+            // 3 px a frame. Against a fresh frame of where it ends, per column: how far behind its trailing edge (torso it
+            // uncovered) and inside its leading edge (arm over torso it covered) the result still differs by over 0.02.
+            // Behind it the arm's broad contact shadow on the still torso lags by a frame or so (no motion vectors), so
+            // that side is held to its size (main's temporal: 0.045 at most past 3 px, 0.016 inside), not to 3 px.
+            var pxArm = 2f * 1.02f / (rig.Projection.M11 * rig.W);
+            rig.Ao.ResetHistory();
+            byte[] swept = [];
+            int[] sweptId = [];
+            for (var f = 0; f < 16; f++)
+            {
+                var (d, _, id) = rig.Cylinders(-0.9f, 3f, 0f, 0f, 0f, torso, (-0.06f + 3 * f * pxArm, -1.018f, 0.04f, 0.3f));
+                Show(d);
+                swept = rig.Render(tex, studio, keepHistory: true);
+                sweptId = id;
+            }
+            var freshSwept = rig.Render(tex, studio);
+            var row = (rig.H / 2) * rig.W;
+            var left = Enumerable.Range(0, rig.W).First(x => sweptId[row + x] == 4);
+            var right = Enumerable.Range(0, rig.W).Last(x => sweptId[row + x] == 4);
+            float ColumnDiff(int x) => MathF.Abs(rig.Mean(swept, x, x + 1, rig.H / 2 - 80, rig.H / 2 + 80) - rig.Mean(freshSwept, x, x + 1, rig.H / 2 - 80, rig.H / 2 + 80));
+            var behind = Enumerable.Range(1, 12).Where(k => ColumnDiff(left - k) > 0.02f).DefaultIfEmpty(0).Max();
+            var inside = Enumerable.Range(0, 12).Where(k => ColumnDiff(right - k) > 0.02f).DefaultIfEmpty(-1).Max() + 1;
+            var worstBehind = Enumerable.Range(4, 9).Max(k => ColumnDiff(left - k));
+            var worstInside = Enumerable.Range(3, 9).Max(k => ColumnDiff(right - k));
+            Assertions.Check(inside <= 3 && worstBehind < 0.04f && worstInside < 0.012f,
+                $"An arm sweeping over the torso leaves no trail beyond a frame of lag (over 0.02 off a fresh frame for {behind} px behind it and {inside} px inside its leading edge; past 3 px at most {worstBehind:F3} behind, {worstInside:F3} inside)");
+
+            // 5. The wall base (the floor meets the wall 3 m away) left of the torso, Balanced: the spread of 16 px block
+            // means along it is the geometry's (the same on every frame and after accumulating), not noise blotches.
+            Show(rig.Cylinders(-0.9f, 3f, 0f, 0f, 0f, torso).Depth);
+            var baseRow = (int)((1f + 0.9f / 3f * rig.Projection.M22) / 2f * rig.H);
+            float BlockSpread(byte[] px)
+            {
+                var means = new List<float>();
+                for (var bx = 16; bx + 16 <= rig.W / 2 - 120; bx += 16)
+                    means.Add(rig.Mean(px, bx, bx + 16, baseRow - 8, baseRow));
+                var m = means.Average();
+                return MathF.Sqrt(means.Select(v => (v - m) * (v - m)).Average());
+            }
+            rig.Ao.ResetHistory();
+            var spreads = new List<float>();
+            for (var f = 0; f < 8; f++)
+                spreads.Add(BlockSpread(rig.Render(tex, studio, keepHistory: true)));
+            Assertions.Check(spreads.Max() - spreads.Min() < 0.003f,
+                $"A wall base has no blotches that change from frame to frame (block spread {spreads.Min():F4} to {spreads.Max():F4} over 8 frames)");
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref tex);
+        }
+    }
+
     static void VerifyGBufferHairNormalAndDlssRimBilateralWarp()
     {
         var hr = D3D11Interop.D3D11CreateDevice(
@@ -536,8 +854,8 @@ internal static unsafe class DepthLightingGpuScenarios
     /// <summary>A WARP device with the AO pass (and optionally height fog after it), its scenes and its readbacks.</summary>
     private sealed class AoRig : IDisposable
     {
-        public readonly int W = 160;
-        public readonly int H = 128;
+        public readonly int W;
+        public readonly int H;
         public nint Device;
         public nint Context;
         public readonly PostFxPipeline Pipeline;
@@ -545,8 +863,10 @@ internal static unsafe class DepthLightingGpuScenarios
         private readonly Matrix4x4 proj;
         private nint staging;
 
-        private AoRig(nint device, nint context, bool withFog, bool withLights)
+        private AoRig(nint device, nint context, bool withFog, bool withLights, int w, int h)
         {
+            W = w;
+            H = h;
             Device = device;
             Context = context;
             Pipeline = new PostFxPipeline(device);
@@ -559,13 +879,13 @@ internal static unsafe class DepthLightingGpuScenarios
             staging = CreateStagingTexture(device, W, H);
         }
 
-        public static AoRig? Create(string what, bool withFog = false, bool withLights = false)
+        public static AoRig? Create(string what, bool withFog = false, bool withLights = false, int w = 160, int h = 128)
         {
             var hr = D3D11Interop.D3D11CreateDevice(
                 0, D3D11Interop.D3DDriverTypeWarp, 0, 0, null, 0, D3D11Interop.D3D11SdkVersion,
                 out var device, out _, out var context);
             Assertions.Check(hr >= 0 && device != 0 && context != 0, $"AO WARP device created for {what} (hr=0x{hr:X8})");
-            return hr >= 0 && device != 0 && context != 0 ? new AoRig(device, context, withFog, withLights) : null;
+            return hr >= 0 && device != 0 && context != 0 ? new AoRig(device, context, withFog, withLights, w, h) : null;
         }
 
         public Matrix4x4 Projection => proj;
@@ -664,7 +984,7 @@ internal static unsafe class DepthLightingGpuScenarios
         /// <summary>Two vertical walls meeting in a 90 degree inside corner 2 m away down the screen's centre column, each at
         /// 45 degrees to the view. In the top-left <paramref name="scale"/> of the texture (DLSS); hairStrip puts the
         /// columns in it 3 cm nearer, as hair in front of the corner.</summary>
-        public float[] VCorner(float scale, (int From, int To)? hairStrip = null)
+        public float[] VCorner(float scale, (int From, int To)? hairStrip = null, float shiftPx = 0f)
         {
             var d = new float[W * H];
             var aw = W * scale;
@@ -678,13 +998,208 @@ internal static unsafe class DepthLightingGpuScenarios
                         d[y * W + x] = 0.1f / 20f;
                         continue;
                     }
-                    var z = 2f / (1f + MathF.Abs(RayX((x + 0.5f) / aw)));
+                    var z = 2f / (1f + MathF.Abs(RayX((x + 0.5f - shiftPx) / aw)));
                     if (hairStrip is { } hs && x >= hs.From && x < hs.To)
                         z -= 0.03f;
                     d[y * W + x] = 0.1f / z;
                 }
             }
             return d;
+        }
+
+        /// <summary>A ball resting on a floor, the camera level with it: centre (0, -0.15, -<paramref name="dist"/>), radius
+        /// <paramref name="r"/>, floor at its bottom. <paramref name="facets"/> above 0 draws the ball as a mesh (the
+        /// circumscribed polyhedron of that many latitude bands) while the normals stay smooth, as a G-Buffer's do; the
+        /// normals are bent by up to <paramref name="bumpDeg"/> degrees of a normal map.</summary>
+        public (float[] Depth, Vector3[] Normal, bool[] OnBall) BallOnFloor(float dist, float r, int facets, float bumpDeg)
+        {
+            var c = new Vector3(0f, -0.15f, -dist);
+            var floorY = c.Y - r;
+            var planes = new List<Vector3>();
+            for (var i = 0; i < facets; i++)
+            {
+                var lat = MathF.PI * ((i + 0.5f) / facets - 0.5f);
+                var bands = 2 * facets;
+                for (var j = 0; j < bands; j++)
+                {
+                    var lon = 2f * MathF.PI * (j + 0.5f * (i % 2)) / bands;
+                    planes.Add(new Vector3(MathF.Cos(lat) * MathF.Cos(lon), MathF.Sin(lat), MathF.Cos(lat) * MathF.Sin(lon)));
+                }
+            }
+            if (facets > 0)
+            {
+                planes.Add(Vector3.UnitY);
+                planes.Add(-Vector3.UnitY);
+            }
+            var depth = new float[W * H];
+            var normal = new Vector3[W * H];
+            var onBall = new bool[W * H];
+            var bumpScale = MathF.Tan(bumpDeg * MathF.PI / 180f);
+            for (var y = 0; y < H; y++)
+            {
+                for (var x = 0; x < W; x++)
+                {
+                    var d = new Vector3(RayX((x + 0.5f) / W), RayY((y + 0.5f) / H), -1f);
+                    var t = float.MaxValue;
+                    if (facets <= 0)
+                    {
+                        var a = d.LengthSquared();
+                        var b = Vector3.Dot(d, c);
+                        var disc = b * b - a * (c.LengthSquared() - r * r);
+                        if (disc >= 0f)
+                            t = (b - MathF.Sqrt(disc)) / a;
+                    }
+                    else
+                    {
+                        float enter = 0f, exit = float.MaxValue;
+                        foreach (var u in planes)
+                        {
+                            var du = Vector3.Dot(d, u);
+                            var lim = (r + Vector3.Dot(c, u)) / du;
+                            if (du < 0f) enter = MathF.Max(enter, lim);
+                            else if (du > 0f) exit = MathF.Min(exit, lim);
+                        }
+                        if (enter > 0f && enter <= exit)
+                            t = enter;
+                    }
+                    var ball = t < float.MaxValue && t * d.Y >= floorY;
+                    var i = y * W + x;
+                    if (ball)
+                    {
+                        var n = Vector3.Normalize(t * d - c);
+                        if (bumpScale > 0f)
+                        {
+                            // Coherent patches, as a normal map's muscle and fold detail.
+                            var u = (x + 0.5f) / W;
+                            var v = (y + 0.5f) / H;
+                            var bump = new Vector3(MathF.Sin(MathF.Tau * (12f * u + 5f * v)), MathF.Sin(MathF.Tau * (9f * v - 4f * u) + 1f), 0f);
+                            n = Vector3.Normalize(n + bumpScale * bump);
+                        }
+                        depth[i] = 0.1f / t;
+                        normal[i] = n;
+                        onBall[i] = true;
+                    }
+                    else if (d.Y < 0f)
+                    {
+                        depth[i] = 0.1f / (floorY / d.Y);
+                        normal[i] = Vector3.UnitY;
+                    }
+                    else
+                    {
+                        depth[i] = 0f;
+                        normal[i] = Vector3.Zero;
+                    }
+                }
+            }
+            return (depth, normal, onBall);
+        }
+
+        /// <summary>Upright cylinders (x, z of the axis, radius, top y) standing on a floor at <paramref name="floorY"/> in
+        /// front of a wall at z = -<paramref name="wallDist"/>, the camera at the origin looking down -z. Normals are smooth;
+        /// <paramref name="tiltDeg"/> bends the cylinders' by a normal map of coherent patches (about 12 across the screen),
+        /// moved <paramref name="patternShiftPx"/> to the right (skin sliding under a still pixel); <paramref name="grainDeg"/> adds
+        /// per-texel grain of up to that many degrees.
+        /// Object ids: 0 sky, 1 floor, 2 wall, 3 + i cylinder i.</summary>
+        public (float[] Depth, Vector3[] Normal, int[] Id) Cylinders(float floorY, float wallDist, float tiltDeg, float patternShiftPx, float grainDeg,
+            params (float X, float Z, float R, float Top)[] cyl)
+        {
+            var depth = new float[W * H];
+            var normal = new Vector3[W * H];
+            var id = new int[W * H];
+            var tilt = MathF.Tan(tiltDeg * MathF.PI / 180f);
+            for (var y = 0; y < H; y++)
+            {
+                for (var x = 0; x < W; x++)
+                {
+                    var u = (x + 0.5f) / W;
+                    var v = (y + 0.5f) / H;
+                    var d = new Vector3(RayX(u), RayY(v), -1f);
+                    var best = wallDist;
+                    var n = Vector3.UnitZ;
+                    var hit = 2;
+                    if (d.Y < 0f && floorY / d.Y < best)
+                    {
+                        best = floorY / d.Y;
+                        n = Vector3.UnitY;
+                        hit = 1;
+                    }
+                    for (var i = 0; i < cyl.Length; i++)
+                    {
+                        var (cx, cz, r, top) = cyl[i];
+                        var a = d.X * d.X + d.Z * d.Z;
+                        var b = d.X * cx + d.Z * cz;
+                        var disc = b * b - a * (cx * cx + cz * cz - r * r);
+                        if (disc < 0f)
+                            continue;
+                        var t = (b - MathF.Sqrt(disc)) / a;
+                        var py = t * d.Y;
+                        if (t <= 0f || t >= best || py < floorY || py > top)
+                            continue;
+                        best = t;
+                        n = Vector3.Normalize(new Vector3(t * d.X - cx, 0f, t * d.Z - cz));
+                        if (tilt > 0f)
+                        {
+                            var pu = u - patternShiftPx / W;
+                            var ta = MathF.Sin(MathF.Tau * (12f * pu + 5f * v));
+                            var tb = MathF.Sin(MathF.Tau * (9f * v - 4f * pu) + 1f);
+                            n = Vector3.Normalize(n + tilt * (ta * Vector3.Normalize(new Vector3(-n.Z, 0f, n.X)) + tb * Vector3.UnitY));
+                        }
+                        if (grainDeg > 0f)
+                        {
+                            // Per-texel grain (pores), moving with the pattern.
+                            var gx = x - (int)patternShiftPx;
+                            var ha = MathF.Sin(gx * 12.9898f + y * 78.233f) * 43758.5453f;
+                            var hb = MathF.Sin(gx * 39.3468f + y * 11.135f) * 24634.6345f;
+                            var g = MathF.Tan(grainDeg * MathF.PI / 180f) * 2f;
+                            n = Vector3.Normalize(n + g * ((ha - MathF.Floor(ha) - 0.5f) * Vector3.Normalize(new Vector3(-n.Z, 0f, n.X)) + (hb - MathF.Floor(hb) - 0.5f) * Vector3.UnitY));
+                        }
+                        hit = 3 + i;
+                    }
+                    var k = y * W + x;
+                    depth[k] = 0.1f / best;
+                    normal[k] = n;
+                    id[k] = hit;
+                }
+            }
+            return (depth, normal, id);
+        }
+
+        /// <summary>A wall facing the camera at <paramref name="z"/> with a patch of dithered hair 3 cm in front of it over
+        /// columns 40 to 119 and rows 24 to 103: hair-inclusive depth is the hair layer on a 4x4 ordered-dither pattern
+        /// (<paramref name="threshold"/> of 16 texels; 8 is a checkerboard) and the wall in the holes, as the game draws
+        /// hair strands.</summary>
+        public (float[] HairDepth, float[] SolidDepth) DitheredHairOnWall(float z, int threshold = 8)
+        {
+            int[] bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+            var hairDepth = new float[W * H];
+            var solid = new float[W * H];
+            for (var y = 0; y < H; y++)
+            {
+                for (var x = 0; x < W; x++)
+                {
+                    var i = y * W + x;
+                    solid[i] = 0.1f / z;
+                    var inPatch = x >= 40 && x < 120 && y >= 24 && y < 104;
+                    hairDepth[i] = inPatch && bayer[(y % 4) * 4 + x % 4] < threshold ? 0.1f / (z - 0.03f) : solid[i];
+                }
+            }
+            return (hairDepth, solid);
+        }
+
+        /// <summary>Linear mean and standard deviation of the red channel over the pixels <paramref name="pick"/> accepts.</summary>
+        public (float Mean, float Std, float P5, int Count) Stats(byte[] rgba, Func<int, int, bool> pick)
+        {
+            var values = new List<float>();
+            for (var y = 0; y < H; y++)
+                for (var x = 0; x < W; x++)
+                    if (pick(x, y))
+                        values.Add(MathF.Pow(rgba[(y * W + x) * 4] / 255f, 2.2f));
+            if (values.Count == 0)
+                return (0f, 0f, 0f, 0);
+            var mean = values.Average();
+            var std = MathF.Sqrt(values.Select(v => (v - mean) * (v - mean)).Average());
+            values.Sort();
+            return (mean, std, values[(int)(values.Count * 0.05f)], values.Count);
         }
 
         public float[] FlatWallWithSky(float z, int skyFromX)
@@ -725,7 +1240,12 @@ internal static unsafe class DepthLightingGpuScenarios
 
         public GBufferSet GBuffer(Func<int, Vector3> normalAtColumn, Func<int, byte> albedoAtColumn, Vector2? scale = null,
             Func<int, Vector3>? hairNormalAtColumn = null, Func<int, byte>? hairAlbedoAtColumn = null) =>
-            new(this, normalAtColumn, albedoAtColumn, scale ?? Vector2.One, hairNormalAtColumn, hairAlbedoAtColumn);
+            new(this, (x, _) => normalAtColumn(x), albedoAtColumn, scale ?? Vector2.One,
+                hairNormalAtColumn != null ? (x, _) => hairNormalAtColumn(x) : null, hairAlbedoAtColumn);
+
+        /// <summary>A G-Buffer with a normal per pixel (and per pixel for the hair capture too).</summary>
+        public GBufferSet GBufferPx(Func<int, int, Vector3> normalAt, byte albedo, Func<int, int, Vector3>? hairNormalAt = null) =>
+            new(this, normalAt, _ => albedo, Vector2.One, hairNormalAt, null);
     }
 
     /// <summary>RT0 normals and RT2 albedo per texel column (view = world here), copied into a G-Buffer capture; optionally a
@@ -737,8 +1257,8 @@ internal static unsafe class DepthLightingGpuScenarios
         private nint rt0, rt1, rt2, hairRt0, hairRt2;
         public PostFxCaptureInputs Captures { get; }
 
-        public GBufferSet(AoRig rig, Func<int, Vector3> normalAtColumn, Func<int, byte> albedoAtColumn, Vector2 scale,
-            Func<int, Vector3>? hairNormalAtColumn, Func<int, byte>? hairAlbedoAtColumn)
+        public GBufferSet(AoRig rig, Func<int, int, Vector3> normalAt, Func<int, byte> albedoAtColumn, Vector2 scale,
+            Func<int, int, Vector3>? hairNormalAt, Func<int, byte>? hairAlbedoAtColumn)
         {
             var w = rig.W;
             var h = rig.H;
@@ -755,14 +1275,14 @@ internal static unsafe class DepthLightingGpuScenarios
                     alb[i + 3] = 255;
                 }
             }
-            rt0 = CreateBgra8Texture(rig.Device, w, h, Normals(w, h, normalAtColumn));
+            rt0 = CreateBgra8Texture(rig.Device, w, h, Normals(w, h, normalAt));
             rt1 = CreateBgra8Texture(rig.Device, w, h, mat);
             rt2 = CreateBgra8Texture(rig.Device, w, h, alb);
             gbuf = new GBufferCaptureResources(rig.Device);
             Assertions.Check(gbuf.CopyFrom(rig.Context, rt0, rt1, rt2), "AO test G-Buffer copied");
-            if (hairNormalAtColumn != null)
+            if (hairNormalAt != null)
             {
-                hairRt0 = CreateBgra8Texture(rig.Device, w, h, Normals(w, h, hairNormalAtColumn));
+                hairRt0 = CreateBgra8Texture(rig.Device, w, h, Normals(w, h, hairNormalAt));
                 if (hairAlbedoAtColumn != null)
                 {
                     var hairAlb = new byte[w * h * 4];
@@ -797,7 +1317,7 @@ internal static unsafe class DepthLightingGpuScenarios
             };
         }
 
-        private static byte[] Normals(int w, int h, Func<int, Vector3> normalAtColumn)
+        private static byte[] Normals(int w, int h, Func<int, int, Vector3> normalAt)
         {
             var nrm = new byte[w * h * 4];
             for (var y = 0; y < h; y++)
@@ -805,7 +1325,7 @@ internal static unsafe class DepthLightingGpuScenarios
                 for (var x = 0; x < w; x++)
                 {
                     var i = (y * w + x) * 4;
-                    var n = normalAtColumn(x);
+                    var n = normalAt(x, y);
                     nrm[i + 0] = (byte)Math.Clamp(MathF.Round((n.Z * 0.5f + 0.5f) * 255f), 0, 255);
                     nrm[i + 1] = (byte)Math.Clamp(MathF.Round((n.Y * 0.5f + 0.5f) * 255f), 0, 255);
                     nrm[i + 2] = (byte)Math.Clamp(MathF.Round((n.X * 0.5f + 0.5f) * 255f), 0, 255);

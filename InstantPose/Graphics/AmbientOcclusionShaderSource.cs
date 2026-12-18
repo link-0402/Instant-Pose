@@ -42,6 +42,7 @@ Texture2D<float4> HistoryTex    : register(t5);
 Texture2D<float4> InputTex      : register(t6);
 Texture2D<float4> AlbedoTex     : register(t7); // RT2: albedo
 Texture2D<float4> HairAlbedoTex : register(t8); // hair capture's RT2: cleared to 127 grey, a = 1 where hair was drawn
+Texture2D<float4> RawAoTex      : register(t9); // the main pass's AO before the a-trous passes (temporal pass only)
 
 SamplerState LinearClamp : register(s0);
 SamplerState PointClamp  : register(s1);
@@ -162,28 +163,16 @@ bool ReadGBufNormal(Texture2D<float4> tex, float2 uv, float2 scale, out float3 n
     return true;
 }
 
-// The surface normal from depth alone. Raw depth is linear in screen space across a plane, so on each axis the side whose
-// next two texels continue the line through the centre lies on the centre's surface; that side is used, which keeps
-// silhouettes and creases from bending the normal.
-float3 DepthNormal(float2 uv, float3 pC, float rawC, float2 stepUv)
+// Depth with dithered hair read as one layer: the game draws hair as a dither pattern whose holes show what is behind it,
+// so a texel takes the nearest of itself and its four neighbours.
+float FrontRawAt(float2 uv, float2 stepUv)
 {
-    float2 ox = float2(stepUv.x, 0.0);
-    float2 oy = float2(0.0, stepUv.y);
-    float rL1 = RawDepthAt(DepthTex, uv - ox);
-    float rL2 = RawDepthAt(DepthTex, uv - 2.0 * ox);
-    float rR1 = RawDepthAt(DepthTex, uv + ox);
-    float rR2 = RawDepthAt(DepthTex, uv + 2.0 * ox);
-    float rU1 = RawDepthAt(DepthTex, uv - oy);
-    float rU2 = RawDepthAt(DepthTex, uv - 2.0 * oy);
-    float rD1 = RawDepthAt(DepthTex, uv + oy);
-    float rD2 = RawDepthAt(DepthTex, uv + 2.0 * oy);
-    bool useR = abs(2.0 * rR1 - rR2 - rawC) < abs(2.0 * rL1 - rL2 - rawC);
-    bool useU = abs(2.0 * rU1 - rU2 - rawC) < abs(2.0 * rD1 - rD2 - rawC);
-    float3 dx = useR ? ViewPosAt(uv + ox, LinearZ(rR1)) - pC : pC - ViewPosAt(uv - ox, LinearZ(rL1));
-    float3 dy = useU ? ViewPosAt(uv - oy, LinearZ(rU1)) - pC : pC - ViewPosAt(uv + oy, LinearZ(rD1));
-    float3 n = cross(dx, dy);
-    float len2 = dot(n, n);
-    return len2 > 1e-14 ? n * rsqrt(len2) : float3(0.0, 0.0, 1.0);
+    float c = RawDepthAt(DepthTex, uv);
+    float l = RawDepthAt(DepthTex, uv - float2(stepUv.x, 0.0));
+    float r = RawDepthAt(DepthTex, uv + float2(stepUv.x, 0.0));
+    float u = RawDepthAt(DepthTex, uv - float2(0.0, stepUv.y));
+    float d = RawDepthAt(DepthTex, uv + float2(0.0, stepUv.y));
+    return HasFlag(FLAG_REVERSED_Z) ? max(max(c, max(l, r)), max(u, d)) : min(min(c, min(l, r)), min(u, d));
 }
 
 // 1 where hair is drawn in front of the body or the scene, 0 elsewhere.
@@ -196,12 +185,73 @@ float HairMask(float2 uv, float z)
     return smoothstep(0.002 + 0.002 * z, 0.006 + 0.004 * z, zSolid - z);
 }
 
+// A depth tap for a normal; on the hair layer a texel without hair (a hole in the dither, or past the hair's edge) takes
+// the nearest of its neighbours instead.
+float NormalTapRaw(float2 uv, float2 stepUv, bool hairLayer)
+{
+    float r = RawDepthAt(DepthTex, uv);
+    if (hairLayer && (IsSky(r) || HairMask(uv, LinearZ(r)) < 0.5))
+        r = FrontRawAt(uv, stepUv);
+    return r;
+}
+
+// The surface normal from depth alone (from the hair layer's depth when front is set). Raw depth is linear in screen
+// space across a plane, so on each axis the side whose next two texels continue the line through the centre lies on the
+// centre's surface; that side is used, which keeps silhouettes and creases from bending the normal.
+float3 DepthNormal(float2 uv, float3 pC, float rawC, float2 stepUv, bool front)
+{
+    float2 ox = float2(stepUv.x, 0.0);
+    float2 oy = float2(0.0, stepUv.y);
+    float rL1 = NormalTapRaw(uv - ox, stepUv, front);
+    float rL2 = NormalTapRaw(uv - 2.0 * ox, stepUv, front);
+    float rR1 = NormalTapRaw(uv + ox, stepUv, front);
+    float rR2 = NormalTapRaw(uv + 2.0 * ox, stepUv, front);
+    float rU1 = NormalTapRaw(uv - oy, stepUv, front);
+    float rU2 = NormalTapRaw(uv - 2.0 * oy, stepUv, front);
+    float rD1 = NormalTapRaw(uv + oy, stepUv, front);
+    float rD2 = NormalTapRaw(uv + 2.0 * oy, stepUv, front);
+    bool useR = abs(2.0 * rR1 - rR2 - rawC) < abs(2.0 * rL1 - rL2 - rawC);
+    bool useU = abs(2.0 * rU1 - rU2 - rawC) < abs(2.0 * rD1 - rD2 - rawC);
+    float3 dx = useR ? ViewPosAt(uv + ox, LinearZ(rR1)) - pC : pC - ViewPosAt(uv - ox, LinearZ(rL1));
+    float3 dy = useU ? ViewPosAt(uv - oy, LinearZ(rU1)) - pC : pC - ViewPosAt(uv + oy, LinearZ(rD1));
+    float3 n = cross(dx, dy);
+    float len2 = dot(n, n);
+    return len2 > 1e-14 ? n * rsqrt(len2) : float3(0.0, 0.0, 1.0);
+}
+
+// A texel showing through dithered hair: no hair of its own, but hair in front of it on at least three of its four sides.
+// It is given the hair's depth (the nearest of those sides) so the hair reads as one surface, not a speckle of hair and
+// holes.
+bool HairHole(float2 uv, float z, float2 stepUv, out float zHair)
+{
+    zHair = z;
+    if (!HasFlag(FLAG_HAS_SOLID_DEPTH))
+        return false;
+    uint count = 0u;
+    [unroll]
+    for (uint k = 0u; k < 4u; k++)
+    {
+        float2 o = k < 2u ? float2(k == 0u ? stepUv.x : -stepUv.x, 0.0) : float2(0.0, k == 2u ? stepUv.y : -stepUv.y);
+        float r = RawDepthAt(DepthTex, uv + o);
+        if (IsSky(r))
+            continue;
+        float zN = LinearZ(r);
+        if (zN < z && HairMask(uv + o, zN) > 0.5)
+        {
+            count++;
+            zHair = min(zHair, zN);
+        }
+    }
+    return count >= 3u;
+}
+
 // The normal the AO uses: the G-Buffer's (hair's own where hair is in front) where it agrees with the surface the depth
 // describes, the depth normal where it doesn't. Strong normal maps tilt the G-Buffer normal far from the surface, and a
-// tilted normal shadows its own flat ground.
-float3 ReceiverNormal(float2 uv, float3 p, float raw, float3 V, bool hair, float2 stepUv)
+// tilted normal shadows its own flat ground. On hair the depth normal comes from the hair layer: across a dither pattern
+// the texel-to-texel depth steps between strands and holes. nD is the depth normal, facing the viewer.
+float3 ReceiverNormal(float2 uv, float3 p, float raw, float3 V, bool hair, float2 stepUv, out float3 nD)
 {
-    float3 nD = DepthNormal(uv, p, raw, stepUv);
+    nD = DepthNormal(uv, p, hair ? NormalTapRaw(uv, stepUv, true) : raw, stepUv, hair);
     if (dot(nD, V) < 0.0)
         nD = -nD;
 
@@ -276,10 +326,18 @@ float4 PS_AoMain(VSOut i) : SV_Target
     if (z >= Plane0.y * 0.999)
         return float4(1.0, 0.0, 0.0, 0.0);
 
+    float2 stepUv = 1.0 / max(depthSize * Proj0.xy, float2(1.0, 1.0));
+    bool hair = HairMask(uv, z) > 0.5;
+    float zHair;
+    if (!hair && HairHole(uv, z, stepUv, zHair))
+    {
+        hair = true;
+        z = zHair;
+    }
     float3 p = ViewPosAt(uv, z);
     float3 V = ViewVector(p);
-    float2 stepUv = 1.0 / max(depthSize * Proj0.xy, float2(1.0, 1.0));
-    float3 n = ReceiverNormal(uv, p, raw, V, HairMask(uv, z) > 0.5, stepUv);
+    float3 nGeo;
+    float3 n = ReceiverNormal(uv, p, raw, V, hair, stepUv, nGeo);
 
     // Radius in AO pixels: clamped so close-ups don't sample across the screen and distant ground still gets a few
     // pixels, and faded out where the true radius covers too few pixels to say anything.
@@ -290,6 +348,9 @@ float4 PS_AoMain(VSOut i) : SV_Target
     float radiusPxC = clamp(radiusPx, 4.0, 0.25 * Size0.x);
     float radiusM = Ao0.y * radiusPxC / radiusPx;
     float thickness = Ao0.z;
+    // Half a depth texel at this distance: how far a sample on the receiver's own surface can stray from its tangent plane.
+    float texelM = Proj0.z * stepUv.x * (HasFlag(FLAG_IS_ORTHO) ? 2.0 : 2.0 * z);
+    float planeTol = 0.5 * texelM;
 
     uint slices = clamp(Flags0.x, 1u, 4u);
     uint steps = clamp(Flags0.y, 2u, 12u);
@@ -344,6 +405,11 @@ float4 PS_AoMain(VSOut i) : SV_Target
                 float3 delta = ViewPosAt(sUv, LinearZ(sRaw)) - p;
                 float dist = length(delta);
                 if (dist < 1e-5 || dist > radiusM)
+                    continue;
+                // Only what rises above the receiver's own tangent plane, taken from depth rather than from the normal-
+                // mapped shading normal, can occlude it (with about 3 degrees to spare): a convex surface never shadows
+                // itself, however its normal map tilts the hemisphere.
+                if (dot(delta, nGeo) <= planeTol + 0.05 * dist)
                     continue;
                 float3 deltaBack = delta - V * thickness;
                 float hFront = sgn * acos(clamp(dot(delta, V) / dist, -1.0, 1.0));
@@ -401,34 +467,73 @@ float4 PS_Atrous2(VSOut i) : SV_Target { return Atrous(i.Uv, 2.0); }
 float4 PS_Atrous4(VSOut i) : SV_Target { return Atrous(i.Uv, 4.0); }
 
 // Accumulation while the camera holds still (no motion vectors: the pass resets the history when the camera moves).
-// Pixels whose depth or normal changed start over; history is clamped near the current neighbourhood against ghosts.
+// A pixel whose surface was replaced (a disocclusion: its depth jumped by more than 5%, or by more than 2% to a depth no
+// neighbour has) starts over. One whose surface moved under it (an animated actor: the depth or the normal changed a
+// little), or whose history the clamp below had to pull in, keeps its history at a lower weight (the frame counts for at
+// least 35%), which still steadies the noise without dragging the AO along. The history is clamped to what this frame
+// allows around the pixel: the range of the filtered neighbourhood on the same surface (within 2% of its depth), widened
+// by the error the filtered frame can still carry (a third of the raw AO's spread there) and, on a still surface, by 0.02.
 float4 PS_Temporal(VSOut i) : SV_Target
 {
     float4 cur = AoTex.SampleLevel(PointClamp, i.Uv, 0);
     if (Temp0.z < 0.5 || cur.y <= 0.0)
         return cur;
     float4 hist = HistoryTex.SampleLevel(PointClamp, i.Uv, 0);
-    if (hist.y <= 0.0 || abs(hist.y - cur.y) > 0.02 * cur.y || dot(GuideNormal(hist), GuideNormal(cur)) < 0.9)
+    float dz = abs(hist.y - cur.y) / cur.y;
+    if (hist.y <= 0.0 || dz > 0.05)
         return cur;
 
     float lo = cur.x;
     float hi = cur.x;
+    float zLo = cur.y;
+    float zHi = cur.y;
+    float m1 = 0.0;
+    float m2 = 0.0;
+    float count = 0.0;
+    float sameTol = 0.02 * cur.y;
     [unroll]
     for (int y = -1; y <= 1; y++)
     {
         [unroll]
         for (int x = -1; x <= 1; x++)
         {
-            float4 t = AoTex.SampleLevel(PointClamp, i.Uv + float2(x, y) * Size0.zw, 0);
+            float2 tUv = i.Uv + float2(x, y) * Size0.zw;
+            float4 t = AoTex.SampleLevel(PointClamp, tUv, 0);
             if (t.y > 0.0)
+            {
+                zLo = min(zLo, t.y);
+                zHi = max(zHi, t.y);
+            }
+            if (t.y > 0.0 && abs(t.y - cur.y) < sameTol)
             {
                 lo = min(lo, t.x);
                 hi = max(hi, t.x);
             }
+            float4 r = RawAoTex.SampleLevel(PointClamp, tUv, 0);
+            if (r.y > 0.0 && abs(r.y - cur.y) < sameTol)
+            {
+                m1 += r.x;
+                m2 += r.x * r.x;
+                count += 1.0;
+            }
         }
     }
-    float h = clamp(hist.x, lo - 0.03, hi + 0.03);
-    return float4(lerp(h, cur.x, Temp0.y), cur.yzw);
+    // Past 2% the depth must be one a neighbour has now (a surface sliding under the pixel brings its history's depth
+    // along); a depth no neighbour has is a surface that was replaced.
+    if (dz > 0.02 && (hist.y < zLo - 0.005 * cur.y || hist.y > zHi + 0.005 * cur.y))
+        return cur;
+
+    // Below about 0.2% of depth and 8 degrees of normal (sub-pixel jitter) the surface counts as still.
+    float moved = max(saturate((dz - 0.002) / 0.01), saturate((1.0 - dot(GuideNormal(hist), GuideNormal(cur)) - 0.01) / 0.09));
+
+    float mean = count > 0.0 ? m1 / count : cur.x;
+    float spread = count > 0.0 ? sqrt(max(m2 / count - mean * mean, 0.0)) : 0.0;
+    float margin = lerp(0.02, 0.005, moved) + spread / 3.0;
+    float h = clamp(hist.x, lo - margin, hi + margin);
+    // A history the clamp had to pull in is out of date (an occluder moved near a still surface): it gives way as fast.
+    float clipped = saturate(abs(hist.x - h) / 0.02);
+    float blend = lerp(Temp0.y, max(Temp0.y, 0.35), max(moved, clipped));
+    return float4(lerp(h, cur.x, blend), cur.yzw);
 }
 
 // AO at an output pixel from the four nearest AO texels, weighted by depth and normal so it doesn't bleed across edges.
@@ -525,7 +630,16 @@ float4 PS_AoComposite(VSOut i) : SV_Target
     float3 V = ViewVector(p);
     float2 stepUv = 1.0 / max(DepthSize(DepthTex) * Proj0.xy, float2(1.0, 1.0));
     float hair = HairMask(i.Uv, z);
-    float3 n = ReceiverNormal(i.Uv, p, raw, V, hair > 0.5, stepUv);
+    float zHair;
+    if (hair < 0.5 && HairHole(i.Uv, z, stepUv, zHair))
+    {
+        hair = 1.0;
+        z = zHair;
+        p = ViewPosAt(i.Uv, z);
+        V = ViewVector(p);
+    }
+    float3 nGeo;
+    float3 n = ReceiverNormal(i.Uv, p, raw, V, hair > 0.5, stepUv, nGeo);
     if (dbg == VIEW_AO_NORMAL)
         return float4(n * 0.5 + 0.5, src.a);
 
