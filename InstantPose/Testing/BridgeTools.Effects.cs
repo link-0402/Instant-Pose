@@ -62,6 +62,9 @@ internal sealed partial class BridgeTools
                 JsonObject? ssgiObj = arguments["ssgi"] as JsonObject;
                 var hasSsgi = ssgiObj != null;
 
+                JsonObject? dsObj = arguments["dropShadow"] as JsonObject;
+                var hasDropShadow = dsObj != null;
+
                 return OnFramework(() =>
                 {
                     if (hasDl)
@@ -113,6 +116,8 @@ internal sealed partial class BridgeTools
                         Refuse(session.PostFx.SetShaderLights(ReadShaderLightsSettings(slObj!, session.PostFx.ShaderLights)));
                     if (hasSsgi)
                         Refuse(session.PostFx.SetSsgi(ReadSsgiSettings(ssgiObj!, session.PostFx.Ssgi)));
+                    if (hasDropShadow)
+                        Refuse(session.PostFx.SetDropShadow(ReadDropShadowSettings(dsObj!, session.PostFx.DropShadow)));
                     if (hasBypass)
                         session.PostFx.SetBypass(bypassFlag);
                     if (session.PostFx.AnyEnabled)
@@ -190,6 +195,7 @@ internal sealed partial class BridgeTools
         var eh = fx.EngineHooks;
         var sl = fx.ShaderLights;
         var gi = fx.Ssgi;
+        var ds = fx.DropShadow;
         var st = fx.Status;
         var host = session.PostFxHost;
         return new JsonObject
@@ -337,6 +343,22 @@ internal sealed partial class BridgeTools
                 ["radiusMeters"] = Finite(gi.RadiusMeters),
                 ["saturation"] = Finite(gi.Saturation),
                 ["debugView"] = gi.DebugView.ToString(),
+            },
+            ["dropShadow"] = new JsonObject
+            {
+                ["enabled"] = ds.Enabled,
+                ["color"] = Floats(ds.Color),
+                ["opacity"] = Finite(ds.Opacity),
+                ["angle"] = Finite(ds.AngleDegrees),
+                ["distance"] = Finite(ds.DistanceMeters),
+                ["softness"] = Finite(ds.SoftnessMeters),
+                ["outline"] = Finite(ds.OutlineMeters),
+                ["margin"] = Finite(ds.MarginMeters),
+                ["floorOffset"] = Finite(ds.FloorOffsetMeters),
+                ["behindSubjectOnly"] = ds.BehindSubjectOnly,
+                ["debugView"] = ds.DebugView.ToString(),
+                ["boxCount"] = host.LastDropShadowBoxCount,
+                ["problem"] = host.LastDropShadowProblem,
             },
             ["status"] = new JsonObject
             {
@@ -505,6 +527,37 @@ internal sealed partial class BridgeTools
             Saturation = FloatArg("saturation", current.Saturation),
             Directions = Int(obj, "directions") ?? current.Directions,
             Steps = Int(obj, "steps") ?? current.Steps,
+            DebugView = dbg,
+        };
+    }
+
+    private static DropShadowSettings ReadDropShadowSettings(JsonObject obj, DropShadowSettings current)
+    {
+        var dbg = current.DebugView;
+        if (String(obj, "debugView") is { } dbgText && (!Enum.TryParse(dbgText, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+            throw new ArgumentException($"Unknown dropShadow.debugView '{dbgText}'.");
+        bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+        float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
+
+        var color = current.Color;
+        if (obj["color"] is JsonArray c && c.Count >= 3 &&
+            c[0] is JsonValue c0 && c0.TryGetValue<double>(out var r) &&
+            c[1] is JsonValue c1 && c1.TryGetValue<double>(out var g) &&
+            c[2] is JsonValue c2 && c2.TryGetValue<double>(out var bl))
+            color = new System.Numerics.Vector3((float)r, (float)g, (float)bl);
+
+        return current with
+        {
+            Enabled = BoolArg("enabled", current.Enabled),
+            Color = color,
+            Opacity = FloatArg("opacity", current.Opacity),
+            AngleDegrees = FloatArg("angle", current.AngleDegrees),
+            DistanceMeters = FloatArg("distance", current.DistanceMeters),
+            SoftnessMeters = FloatArg("softness", current.SoftnessMeters),
+            OutlineMeters = FloatArg("outline", current.OutlineMeters),
+            MarginMeters = FloatArg("margin", current.MarginMeters),
+            FloorOffsetMeters = FloatArg("floorOffset", current.FloorOffsetMeters),
+            BehindSubjectOnly = BoolArg("behindSubjectOnly", current.BehindSubjectOnly),
             DebugView = dbg,
         };
     }

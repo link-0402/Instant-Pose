@@ -44,12 +44,13 @@ internal sealed class PostFxController(IPostFxHost host)
     public EngineHooksSettings EngineHooks { get; private set; } = EngineHooksSettings.Default;
     public ShaderLightsSettings ShaderLights { get; private set; } = ShaderLightsSettings.Default;
     public SsgiSettings Ssgi { get; private set; } = SsgiSettings.Default;
+    public DropShadowSettings DropShadow { get; private set; } = DropShadowSettings.Default;
     public bool Bypass { get; private set; }
 
     public bool AnyEnabled =>
         DepthLighting.Enabled || Backdrop.Enabled || HeightFog.Enabled || Particles.Enabled ||
         GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled ||
-        EngineHooks.AnyEnabled || ShaderLights.Enabled || Ssgi.Enabled;
+        EngineHooks.AnyEnabled || ShaderLights.Enabled || Ssgi.Enabled || DropShadow.Enabled;
 
     public int ActiveCount =>
         (DepthLighting.Enabled ? 1 : 0) +
@@ -62,7 +63,8 @@ internal sealed class PostFxController(IPostFxHost host)
         (ColorGrade.Enabled ? 1 : 0) +
         (EngineHooks.AnyEnabled ? 1 : 0) +
         (ShaderLights.Enabled ? 1 : 0) +
-        (Ssgi.Enabled ? 1 : 0);
+        (Ssgi.Enabled ? 1 : 0) +
+        (DropShadow.Enabled ? 1 : 0);
 
     public PostFxStatus Status => host.Status;
 
@@ -250,6 +252,17 @@ internal sealed class PostFxController(IPostFxHost host)
         return SetSsgi(next);
     }
 
+    public string? SetDropShadow(DropShadowSettings next)
+    {
+        var clean = next.Sanitize();
+        if (clean.Enabled && !host.InGPose)
+            return NotInGPose;
+
+        DropShadow = clean;
+        Sync();
+        return host.Status.Problem;
+    }
+
     public void SetBypass(bool bypass)
     {
         Bypass = bypass;
@@ -269,7 +282,8 @@ internal sealed class PostFxController(IPostFxHost host)
             Particles.Enabled ? Particles : null,
             EngineHooks.AnyEnabled ? EngineHooks : null,
             ShaderLights.Enabled ? ShaderLights : null,
-            Ssgi.Enabled ? Ssgi : null);
+            Ssgi.Enabled ? Ssgi : null,
+            DropShadow.Enabled ? DropShadow : null);
         return record.HoldsAnything ? record : null;
     }
 
@@ -291,6 +305,7 @@ internal sealed class PostFxController(IPostFxHost host)
         EngineHooks = record.EngineHooks is { AnyEnabled: true } eh ? eh.Sanitize() : EngineHooksSettings.Default;
         ShaderLights = record.ShaderLights is { Enabled: true } sl ? sl.Sanitize() : ShaderLightsSettings.Default;
         Ssgi = record.Ssgi is { Enabled: true } gi ? gi.Sanitize() : SsgiSettings.Default;
+        DropShadow = record.DropShadow is { Enabled: true } ds ? ds.Sanitize() : DropShadowSettings.Default;
         Bypass = false;
         Sync();
         return host.Status.Problem;
@@ -309,6 +324,7 @@ internal sealed class PostFxController(IPostFxHost host)
         EngineHooks = EngineHooksSettings.Default;
         ShaderLights = ShaderLightsSettings.Default;
         Ssgi = SsgiSettings.Default;
+        DropShadow = DropShadowSettings.Default;
         Bypass = false;
         host.Disable();
     }

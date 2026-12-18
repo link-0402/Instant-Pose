@@ -73,6 +73,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         DrawPresets(session, fx);
         DrawDepthLighting(fx);
         DrawDepthBackdrop(session, fx);
+        DrawDropShadow(session, fx);
         DrawHeightFog(session, fx);
         DrawParticles(session, fx);
         DrawGodRays(session, fx, places);
@@ -665,6 +666,131 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (changed)
             problem = fx.SetDepthLighting(next);
+    }
+
+    private void DrawDropShadow(PoseSession session, PostFxController fx)
+    {
+        var s = fx.DropShadow;
+        var host = session.PostFxHost;
+        Ui.SectionHeader("Drop shadow", s.Enabled ? "On" : "Off");
+
+        var next = s;
+        var changed = false;
+
+        var enabled = s.Enabled;
+        if (Ui.Checkbox("Enable drop shadow##fx-ds-on", ref enabled))
+        {
+            next = next with { Enabled = enabled };
+            changed = true;
+        }
+        Ui.Tooltip("A soft offset shadow of your actors, cast onto whatever is behind them.");
+
+        if (!s.Enabled)
+        {
+            if (changed)
+                problem = fx.SetDropShadow(next);
+            return;
+        }
+
+        if (host.LastDropShadowProblem is { } dsErr)
+            Ui.Banner("fx-ds-problem", Severity.Warning, dsErr);
+        Ui.HintWrapped("Follows the picked actors, or the focus actor when none is picked.");
+
+        var color = next.Color;
+        Ui.Label("Colour");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.ColorEdit3("##fx-ds-color", ref color))
+        {
+            next = next with { Color = color };
+            changed = true;
+        }
+
+        var opacity = next.Opacity;
+        Ui.Label("Opacity");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ds-opacity", ref opacity, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { Opacity = opacity };
+            changed = true;
+        }
+
+        var angle = next.AngleDegrees;
+        Ui.Label("Angle", "The way the shadow falls on screen: 0° right, 90° down, 180° left, 270° up.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ds-angle", ref angle, 0f, 360f, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { AngleDegrees = angle };
+            changed = true;
+        }
+
+        var distance = next.DistanceMeters;
+        Ui.Label("Distance (m)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ds-distance", ref distance, 0f, 2f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { DistanceMeters = distance };
+            changed = true;
+        }
+
+        var softness = next.SoftnessMeters;
+        Ui.Label("Softness (m)");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ds-softness", ref softness, 0f, 0.5f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { SoftnessMeters = softness };
+            changed = true;
+        }
+
+        var outline = next.OutlineMeters;
+        Ui.Label("Outline width (m)", "Grows the shadow evenly around the actor. With Distance 0 and Softness 0 it is a crisp outline.");
+        ImGui.SetNextItemWidth(-1);
+        if (ImGui.SliderFloat("##fx-ds-outline", ref outline, 0f, 0.30f, "%.3f m", ImGuiSliderFlags.AlwaysClamp))
+        {
+            next = next with { OutlineMeters = outline };
+            changed = true;
+        }
+
+        if (ImGui.TreeNode("Subject key###fx-ds-key"))
+        {
+            var margin = next.MarginMeters;
+            Ui.Label("Margin (m)", "How far around the actor's bones still counts as the actor (hair, clothes, held items).");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-ds-margin", ref margin, 0f, 1f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { MarginMeters = margin };
+                changed = true;
+            }
+
+            var floorOffset = next.FloorOffsetMeters;
+            Ui.Label("Floor offset (m)", "Where the actor is cut from the floor, above their feet; raise it if the floor casts a shadow too.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##fx-ds-floor", ref floorOffset, -0.5f, 0.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { FloorOffsetMeters = floorOffset };
+                changed = true;
+            }
+
+            var behind = next.BehindSubjectOnly;
+            if (Ui.Checkbox("Only behind the subject##fx-ds-behind", ref behind))
+            {
+                next = next with { BehindSubjectOnly = behind };
+                changed = true;
+            }
+            Ui.Tooltip("Keep the shadow off anything nearer the camera than the actor.");
+
+            var matte = next.DebugView == DropShadowDebugView.Matte;
+            if (Ui.Checkbox("Show matte##fx-ds-matte", ref matte))
+            {
+                next = next with { DebugView = matte ? DropShadowDebugView.Matte : DropShadowDebugView.Final };
+                changed = true;
+            }
+            Ui.Tooltip("Show what counts as the actor in white, to tune the margin and floor offset.");
+
+            ImGui.TreePop();
+        }
+
+        if (changed)
+            problem = fx.SetDropShadow(next);
     }
 
     private void DrawDepthBackdrop(PoseSession session, PostFxController fx)

@@ -54,6 +54,8 @@ internal struct PostFxFrameData
     public ShaderLightsFrameParams ShaderLights { get; set; }
     public bool SsgiActive { get; set; }
     public SsgiFrameParams Ssgi { get; set; }
+    public bool DropShadowActive { get; set; }
+    public DropShadowFrameParams DropShadow { get; set; }
 }
 
 internal readonly struct PostFxCaptureInputs

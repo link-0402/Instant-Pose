@@ -158,6 +158,7 @@ internal sealed class PoseSession : IDisposable
             Darken = new DarkenSurroundings(WorldSections, WorldWaterHousing);
             PostFxHost = new PostFxHost(() => GPose.IsGPosing, hooks, log, pluginInterface.GetPluginConfigDirectory());
             PostFx = new PostFxController(PostFxHost);
+            PostFxHost.ResolveDropShadowSubjects = ResolveDropShadowSubjects;
             PostFxPresets = new PostFxPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             EnvironmentPresets = new EnvironmentPresetStore(pluginInterface.GetPluginConfigDirectory(), EnvironmentPresetStore.LoadBuiltIn(message => log.Warning(message)), message => log.Warning(message));
             FestivalSheet = LoadFestivals(log);
@@ -448,6 +449,86 @@ internal sealed class PoseSession : IDisposable
         if (idx < 0 || Tracker.Find(idx) is not { } actor)
             return null;
         return Gaze.AimPoint(new ActorId(actor.ObjectIndex, actor.Address));
+    }
+
+    private static readonly SkeletonSlot[] DropShadowSlots = [SkeletonSlot.Body, SkeletonSlot.MainHand, SkeletonSlot.OffHand, SkeletonSlot.Prop, SkeletonSlot.Ornament];
+    private readonly LiveSlot dropShadowSlot = new();
+    private Vector3[] dropShadowBones = new Vector3[256];
+
+    /// <summary>
+    /// The Drop Shadow's subjects: each picked actor (up to four), else the one focus actor <see cref="ResolveFocusEyeWorld"/> would use.
+    /// Each box spans the actor's live bones in every slot read (body, weapons, prop, ornament) grown by the margin; the floor is its feet.
+    /// Framework thread only.
+    /// </summary>
+    public DropShadowSubjects ResolveDropShadowSubjects()
+    {
+        var subjects = default(DropShadowSubjects);
+        var margin = PostFx.DropShadow.MarginMeters;
+        if (Picks.Picked.Count > 0)
+        {
+            foreach (var picked in Picks.Picked)
+            {
+                if (subjects.Count >= DropShadowSubjects.Max)
+                    break;
+                AddDropShadowSubject(ref subjects, picked, margin);
+            }
+            return subjects;
+        }
+
+        var idx = PosedActor?.Invoke() is { } posedIdx and >= 0 ? posedIdx
+            : StageGame.GPoseTargetIndex is var targetIdx and >= 0 ? targetIdx
+            : YourCopy.Index;
+        if (idx >= 0 && Tracker.Find(idx) is { } actor)
+            AddDropShadowSubject(ref subjects, new ActorId(actor.ObjectIndex, actor.Address), margin);
+        return subjects;
+    }
+
+    private unsafe void AddDropShadowSubject(ref DropShadowSubjects subjects, ActorId id, float margin)
+    {
+        if (Tracker.Resolve(id) == 0 || Tracker.Find(id.ObjectIndex) is not { } actor)
+            return;
+        var character = Tracker.Validate(actor);
+        if (character == null)
+            return;
+        // An actor not drawn (hidden with the eye, or still loading) gets no box.
+        var drawn = character->GameObject.DrawObject;
+        if (drawn == null || !drawn->IsVisible)
+            return;
+        // The feet as Gaze's aim point reads them (the draw object's position); the floor is the real ground under them, without the draw
+        // offset Simple Heels raises them by (as ActorActions.Place reads it).
+        var feet = (Vector3)drawn->Object.Position;
+        var floorY = feet.Y - character->GameObject.DrawOffset.Y;
+        // Hidden weapon slots (their hide bits, bit 0 main hand, 1 off hand, 2 the system slot Brio's prop uses) and a hidden ornament add no bones.
+        var weaponsHidden = ActorActions.WeaponSlotsHidden(character);
+        var ornamentDrawn = character->OrnamentData.OrnamentObject == null ? null : character->OrnamentData.OrnamentObject->DrawObject;
+
+        var count = 0;
+        foreach (var slotKind in DropShadowSlots)
+        {
+            var slotHidden = slotKind switch
+            {
+                SkeletonSlot.MainHand => (weaponsHidden & 1) != 0,
+                SkeletonSlot.OffHand => (weaponsHidden & 2) != 0,
+                SkeletonSlot.Prop => (weaponsHidden & 4) != 0,
+                SkeletonSlot.Ornament => ornamentDrawn != null && !ornamentDrawn->IsVisible,
+                _ => false,
+            };
+            if (slotHidden || !Writer.ReadLive(id.ObjectIndex, slotKind, dropShadowSlot) || dropShadowSlot.Model is not { } model)
+                continue;
+            var world = Camera.PoseGizmo.World(dropShadowSlot.Position, dropShadowSlot.Rotation, dropShadowSlot.Scale);
+            for (var p = 0; p < model.Partials.Count; p++)
+            {
+                if (dropShadowSlot.Partial(p) is not { } transforms)
+                    continue;
+                if (count + transforms.Length > dropShadowBones.Length)
+                    Array.Resize(ref dropShadowBones, Math.Max(dropShadowBones.Length * 2, count + transforms.Length));
+                foreach (var t in transforms)
+                    dropShadowBones[count++] = Vector3.Transform(t.Position, world);
+            }
+        }
+
+        var box = DropShadowMath.BoundsFromBones(dropShadowBones.AsSpan(0, count), margin) ?? DropShadowMath.DefaultBox(feet, actor.Scale);
+        subjects.Add(box.Min, box.Max, floorY);
     }
 
     /// <summary>Computes a depth cutoff 0.8 m behind the active/selected actor for Depth Backdrops.</summary>

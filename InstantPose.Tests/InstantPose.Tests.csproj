@@ -69,6 +69,7 @@
     <Compile Include="..\InstantPose\Game\EngineHooks.cs" Link="Plugin\EngineHooks.cs" />
     <Compile Include="..\InstantPose\Game\ShaderLights.cs" Link="Plugin\ShaderLights.cs" />
     <Compile Include="..\InstantPose\Game\Ssgi.cs" Link="Plugin\Ssgi.cs" />
+    <Compile Include="..\InstantPose\Game\DropShadow.cs" Link="Plugin\DropShadow.cs" />
     <Compile Include="..\InstantPose\Game\PostFxRecord.cs" Link="Plugin\PostFxRecord.cs" />
     <Compile Include="..\InstantPose\Game\PostFxController.cs" Link="Plugin\PostFxController.cs" />
     <Compile Include="..\InstantPose\Graphics\D3D11Interop.cs" Link="Plugin\Graphics\D3D11Interop.cs" />
@@ -86,6 +87,8 @@
     <Compile Include="..\InstantPose\Graphics\DepthBackdropPass.cs" Link="Plugin\Graphics\DepthBackdropPass.cs" />
     <Compile Include="..\InstantPose\Graphics\HeightFogShaderSource.cs" Link="Plugin\Graphics\HeightFogShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\HeightFogPass.cs" Link="Plugin\Graphics\HeightFogPass.cs" />
+    <Compile Include="..\InstantPose\Graphics\DropShadowShaderSource.cs" Link="Plugin\Graphics\DropShadowShaderSource.cs" />
+    <Compile Include="..\InstantPose\Graphics\DropShadowPass.cs" Link="Plugin\Graphics\DropShadowPass.cs" />
     <Compile Include="..\InstantPose\Graphics\ParticleShaderSource.cs" Link="Plugin\Graphics\ParticleShaderSource.cs" />
     <Compile Include="..\InstantPose\Graphics\ParticlePass.cs" Link="Plugin\Graphics\ParticlePass.cs" />
     <Compile Include="..\InstantPose\Graphics\GodRayShaderSource.cs" Link="Plugin\Graphics\GodRayShaderSource.cs" />

@@ -31,6 +31,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private readonly Lock stateLock = new();
     private readonly Lock renderLock = new();
     private DepthBackdropPass? backdropPass;
+    private DropShadowPass? dropShadowPass;
     private ParticlePass? particlePass;
     private ColorGradePass? colorGradePass;
     private string[] backdropFiles = [];
@@ -86,6 +87,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private bool lastEyeTargetResolved;
     private bool lastBackdropImageLoaded;
     private string? lastBackdropProblem;
+    private string? lastDropShadowProblem;
+    private int lastDropShadowBoxCount;
     private string? lastParticleProblem;
     private bool lastLutLoaded;
     private int lastLutSize;
@@ -170,6 +173,17 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     public IReadOnlyList<string> LutFiles => lutFiles;
     public bool LastBackdropImageLoaded => lastBackdropImageLoaded;
     public string? LastBackdropProblem => lastBackdropProblem;
+    public string? LastDropShadowProblem => lastDropShadowProblem;
+
+    /// <summary>The subject boxes the last tick gave the Drop Shadow (0 while it is off or nothing resolved).</summary>
+    public int LastDropShadowBoxCount => lastDropShadowBoxCount;
+
+    /// <summary>
+    /// The Drop Shadow's subject boxes, read from the game on the framework thread; called by <see cref="Tick"/> only while the effect is on.
+    /// Set once by the session, so every Tick caller shares it.
+    /// </summary>
+    public Func<DropShadowSubjects>? ResolveDropShadowSubjects { get; set; }
+
     public string? LastParticleProblem => lastParticleProblem;
     public bool LastLutLoaded => lastLutLoaded;
     public int LastLutSize => lastLutSize;
@@ -318,6 +332,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
 
         if (!controller.AnyEnabled || !inGPose())
         {
+            lastDropShadowBoxCount = 0;
             Disable();
             return;
         }
@@ -512,6 +527,11 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         var builtSsgi = SsgiMath.Build(
             ssgi, width, height, nearPlane, farPlane, depthScale, Vector2.One, hasDepth: depthTex != 0, hasGBuffer: false,
             reversedZ: reversedZ, isOrtho: isOrtho, camera: camera);
+        var dsh = controller.DropShadow;
+        var subjects = dsh.Enabled && ResolveDropShadowSubjects is { } resolveSubjects ? resolveSubjects() : default;
+        var builtDropShadow = DropShadowMath.Build(
+            dsh, subjects, width, height, nearPlane, farPlane, depthScale, hasDepth: depthTex != 0, reversedZ: reversedZ, isOrtho: isOrtho,
+            camera: camera);
 
         var frame = new PostFxFrameData
         {
@@ -556,10 +576,14 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ShaderLights = builtShaderLights,
             SsgiActive = ssgi.Enabled && depthTex != 0,
             Ssgi = builtSsgi,
+            DropShadowActive = dsh.Enabled && depthTex != 0,
+            DropShadow = builtDropShadow,
         };
 
         lastBackdropImageLoaded = backdropPass?.HasLoadedImage ?? false;
         lastBackdropProblem = backdropPass?.Problem;
+        lastDropShadowProblem = dropShadowPass?.Problem;
+        lastDropShadowBoxCount = (int)builtDropShadow.BoxCount;
         lastParticleProblem = particlePass?.Problem;
         lastLutLoaded = colorGradePass?.HasLoadedLut ?? false;
         lastLutSize = colorGradePass?.LoadedLutSize ?? 0;
@@ -612,6 +636,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             pipeline?.Dispose();
             pipeline = null;
             backdropPass = null;
+            dropShadowPass = null;
             particlePass = null;
             colorGradePass = null;
             cachedBackbufferTex = 0;
@@ -653,12 +678,14 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         {
             pipeline = new PostFxPipeline(targetDevice);
             backdropPass = new DepthBackdropPass();
+            dropShadowPass = new DropShadowPass();
             particlePass = new ParticlePass();
             colorGradePass = new ColorGradePass();
             pipeline.Register(new ShaderLightsPass());
             pipeline.Register(new SsgiPass());
             pipeline.Register(new DepthLightingPass());
             pipeline.Register(backdropPass);
+            pipeline.Register(dropShadowPass);
             pipeline.Register(new HeightFogPass());
             pipeline.Register(particlePass);
             pipeline.Register(new GodRayPass());

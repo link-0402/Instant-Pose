@@ -20,7 +20,8 @@ internal sealed record PostFxRecord(
     ParticleSettings? Particles = null,
     EngineHooksSettings? EngineHooks = null,
     ShaderLightsSettings? ShaderLights = null,
-    SsgiSettings? Ssgi = null)
+    SsgiSettings? Ssgi = null,
+    DropShadowSettings? DropShadow = null)
 {
     public bool HoldsAnything =>
         GodRays is { Enabled: true } ||
@@ -33,7 +34,8 @@ internal sealed record PostFxRecord(
         Particles is { Enabled: true } ||
         EngineHooks is { AnyEnabled: true } ||
         ShaderLights is { Enabled: true } ||
-        Ssgi is { Enabled: true };
+        Ssgi is { Enabled: true } ||
+        DropShadow is { Enabled: true };
 }
 
 internal static class PostFxRecords
@@ -66,6 +68,18 @@ internal static class PostFxRecords
             return $"Shader lights: {slWhy}";
         if (record.Ssgi is { } gi && SsgiProblem(gi) is { } giWhy)
             return $"SSGI: {giWhy}";
+        if (record.DropShadow is { } ds && DropShadowProblem(ds) is { } dsWhy)
+            return $"Drop shadow: {dsWhy}";
+        return null;
+    }
+
+    private static string? DropShadowProblem(DropShadowSettings s)
+    {
+        if (!Finite(s.Color) || !Finite(s.Opacity) || !Finite(s.AngleDegrees) || !Finite(s.DistanceMeters) ||
+            !Finite(s.SoftnessMeters) || !Finite(s.OutlineMeters) || !Finite(s.MarginMeters) || !Finite(s.FloorOffsetMeters))
+            return "contains a non-finite number.";
+        if (!Enum.IsDefined(s.DebugView))
+            return $"unknown debug view '{s.DebugView}'.";
         return null;
     }
 
@@ -531,6 +545,24 @@ internal static class PostFxRecords
                 ["DebugView"] = clean.DebugView.ToString(),
             };
         }
+        if (record.DropShadow is { Enabled: true } ds)
+        {
+            var clean = ds.Sanitize();
+            root["DropShadow"] = new JsonObject
+            {
+                ["Enabled"] = clean.Enabled,
+                ["Color"] = new JsonArray(clean.Color.X, clean.Color.Y, clean.Color.Z),
+                ["Opacity"] = clean.Opacity,
+                ["AngleDegrees"] = clean.AngleDegrees,
+                ["DistanceMeters"] = clean.DistanceMeters,
+                ["SoftnessMeters"] = clean.SoftnessMeters,
+                ["OutlineMeters"] = clean.OutlineMeters,
+                ["MarginMeters"] = clean.MarginMeters,
+                ["FloorOffsetMeters"] = clean.FloorOffsetMeters,
+                ["BehindSubjectOnly"] = clean.BehindSubjectOnly,
+                ["DebugView"] = clean.DebugView.ToString(),
+            };
+        }
         return root;
     }
 
@@ -723,8 +755,24 @@ internal static class PostFxRecords
             }
         }
 
+        DropShadowSettings? dropShadow = null;
+        if (root["DropShadow"] is { } dsNode)
+        {
+            if (dsNode is not JsonObject dsObj)
+            {
+                problem = "DropShadow must be an object";
+                return null;
+            }
+            dropShadow = ReadDropShadow(dsObj, out var dsProblem);
+            if (dropShadow == null)
+            {
+                problem = $"DropShadow: {dsProblem}";
+                return null;
+            }
+        }
+
         // Records from before SSR was removed may still hold an "Ssr" block; it is ignored like any other unknown key.
-        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles, engineHooks, shaderLights, ssgi);
+        var record = new PostFxRecord(godRays, bokehDof, backdrop, colorGrade, heightFog, bloomFlare, depthLighting, particles, engineHooks, shaderLights, ssgi, dropShadow);
         if (Problem(record) is { } check)
         {
             problem = check;
@@ -1572,6 +1620,53 @@ internal static class PostFxRecords
             Saturation = sat,
             BilateralSharpness = sharp,
             MaxLuma = maxLuma,
+            DebugView = dbg,
+        }.Sanitize();
+    }
+
+    private static DropShadowSettings? ReadDropShadow(JsonObject o, out string? problem)
+    {
+        var def = DropShadowSettings.Default;
+        var dbg = def.DebugView;
+        if (o["DebugView"] is JsonValue dv && dv.TryGetValue<string>(out var dbgStr) &&
+            (!Enum.TryParse(dbgStr, ignoreCase: true, out dbg) || !Enum.IsDefined(dbg)))
+        {
+            problem = $"unknown debug view '{dbgStr}'";
+            return null;
+        }
+
+        var color = def.Color;
+        if (o["Color"] is { } colorNode && !ReadVec3(colorNode, out color))
+        {
+            problem = "invalid Color";
+            return null;
+        }
+
+        if (ReadJsonFloat(o, "Opacity", def.Opacity) is not { } opacity ||
+            ReadJsonFloat(o, "AngleDegrees", def.AngleDegrees) is not { } angle ||
+            ReadJsonFloat(o, "DistanceMeters", def.DistanceMeters) is not { } distance ||
+            ReadJsonFloat(o, "SoftnessMeters", def.SoftnessMeters) is not { } softness ||
+            ReadJsonFloat(o, "OutlineMeters", def.OutlineMeters) is not { } outline ||
+            ReadJsonFloat(o, "MarginMeters", def.MarginMeters) is not { } margin ||
+            ReadJsonFloat(o, "FloorOffsetMeters", def.FloorOffsetMeters) is not { } floorOffset)
+        {
+            problem = "invalid float value";
+            return null;
+        }
+
+        problem = null;
+        return new DropShadowSettings
+        {
+            Enabled = ReadJsonBool(o, "Enabled", false),
+            Color = color,
+            Opacity = opacity,
+            AngleDegrees = angle,
+            DistanceMeters = distance,
+            SoftnessMeters = softness,
+            OutlineMeters = outline,
+            MarginMeters = margin,
+            FloorOffsetMeters = floorOffset,
+            BehindSubjectOnly = ReadJsonBool(o, "BehindSubjectOnly", def.BehindSubjectOnly),
             DebugView = dbg,
         }.Sanitize();
     }
