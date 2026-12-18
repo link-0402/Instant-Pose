@@ -126,16 +126,19 @@ float2 ProjectViewToUv(float3 vPos)
 }
 
 // Opaque G-Buffer as measured in game: RT0 = world normal (2c-1) with a = character shader ID + 32 or 128 on environment;
-// sky is (0,0,0) with a = 255. RT1 = (specular/cavity-like, roughness, metalness, 0): RT1.r is no AO (0 on foliage), and
-// RT1.b is metalness only on environment pixels (skin rows hold a constant 0.6, hair 0.18). RT2 albedo is gamma 2.
+// sky is (0,0,0) with a = 255. RT1 = (specular/cavity-like, roughness, metalness, 0): RT1.r is no AO (0 on foliage). The
+// game reads RT1.b as metalness on every row without SSS, backscatter or fur; skin, hair, fur and eye rows put other data
+// there (skin a constant 0.6, hair 0.18). RT2 albedo is gamma 2.
 bool IsGBufferSky(float4 rt0)
 {
     return rt0.a > 0.998 && dot(rt0.rgb, rt0.rgb) < 1e-5;
 }
 
-bool IsEnvironmentPixel(float4 rt0)
+// Character shader IDs (RT0.a * 255 - 32) whose RT1.b isn't metalness: skin 1, hair 3, fur 5, eyes 15.
+bool HasNonMetalRt1B(float4 rt0)
 {
-    return abs(rt0.a * 255.0 - 128.0) < 0.5;
+    uint id = (uint)round(rt0.a * 255.0);
+    return id == 33u || id == 35u || id == 37u || id == 47u;
 }
 
 float3 AlbedoLinear(float3 rt2)
@@ -323,7 +326,7 @@ float4 PS_ShaderLights(VSOut i) : SV_Target
             float3 mat = GBufMaterialTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufMaterialTex), 0).rgb;
             float3 albedoLin = AlbedoLinear(GBufAlbedoTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufAlbedoTex), 0).rgb);
             float roughness = CamUp0.w > 1e-3 ? saturate(CamUp0.w) : clamp(mat.g, 0.06, 0.98);
-            float metallic = IsEnvironmentPixel(rt0) ? saturate(mat.b) : 0.0;
+            float metallic = HasNonMetalRt1B(rt0) ? 0.0 : saturate(mat.b);
 
             float3 pView = ViewPosAt(i.Uv, zSolid);
             float3 pWorld = CamPos0.xyz + pView.x * CamRight0.xyz + pView.y * CamUp0.xyz + (-pView.z) * CamFwd0.xyz;

@@ -13,7 +13,7 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class EffectsPanel(Action closeOnEscape)
 {
-    private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO visibility", "Rim only", "AO applied", "AO masks (sky, hair, faded)", "AO normals"];
+    private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO visibility", "Rim only", "AO applied", "AO masks (red protected, green hair, blue faded, white sky)", "AO normals"];
     private static readonly string[] AoQualityNames = ["Performance", "Balanced", "Quality"];
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
     private static readonly string[] BackdropFitNames = ["Cover", "Contain", "Stretch"];
@@ -773,7 +773,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             ImGui.EndCombo();
         }
 
-        if (fx.Status is { FramesRendered: > 0, GBufferActive: false })
+        // Hooked: effects are drawing now (Disable unhooks outside GPose); FramesRendered alone never resets.
+        if (fx.Status is { Hooked: true, FramesRendered: > 0, GBufferActive: false })
             Ui.HintWrapped("No G-Buffer this frame: AO takes normals from depth alone, coloured bounce is off, and highlight protection assumes a mid-grey surface.");
 
         if (ImGui.TreeNode("More###fx-dl-ao-more"))

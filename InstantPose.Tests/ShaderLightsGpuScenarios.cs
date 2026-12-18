@@ -14,8 +14,8 @@ internal static unsafe class ShaderLightsGpuScenarios
         Scenarios.Run(VerifyShaderLightsMaterialDecodeWarp);
     }
 
-    /// <summary>The G-Buffer as measured in game (vault: Opaque G-Buffer Layout): RT1.r isn't AO, RT1.b is metalness on
-    /// environment pixels only (RT0.a 128), sky is RT0 (0,0,0) with a 255 or raw depth 0.</summary>
+    /// <summary>The G-Buffer as measured in game (vault: Opaque G-Buffer Layout): RT1.r isn't AO, RT1.b is metalness except
+    /// on skin, hair, fur and eye rows, sky is RT0 (0,0,0) with a 255 or raw depth 0.</summary>
     static void VerifyShaderLightsMaterialDecodeWarp()
     {
         var hr = D3D11Interop.D3D11CreateDevice(
@@ -120,6 +120,12 @@ internal static unsafe class ShaderLightsGpuScenarios
             var goldDielectric = Render(128, (254, 100, 0), goldAlbedo, lighting, wallTex);
             Assertions.Check(MaxDiff(gold, goldDielectric) > 12,
                 $"Environment gold (RT0.a 128, RT1.b 0.62) is metal (differs from the dielectric by {MaxDiff(gold, goldDielectric)})");
+
+            // Character gear (shader ID 0, RT0.a 32) has no SSS row, so its RT1.b is metalness too.
+            var gear = Render(32, (254, 100, 158), goldAlbedo, lighting, wallTex);
+            var gearDielectric = Render(32, (254, 100, 0), goldAlbedo, lighting, wallTex);
+            Assertions.Check(MaxDiff(gear, gearDielectric) > 12 && MaxDiff(gear, gold) <= 2,
+                $"Gear-like metal (RT0.a 32, RT1.b 0.62) is metal like environment gold (differs from the dielectric by {MaxDiff(gear, gearDielectric)}, from gold by {MaxDiff(gear, gold)})");
 
             // Sky: the G-Buffer's sky marker gets no light even over valid depth, and raw depth 0 leaves the frame as it was.
             var gbufSky = Render(255, (0, 0, 0), ((byte)0, (byte)0, (byte)0), lighting, wallTex, normal: ((byte)0, (byte)0, (byte)0));

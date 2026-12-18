@@ -217,6 +217,9 @@ internal sealed partial class BridgeTools
                 ["aoProtectHighlights"] = Finite(dl.AoProtectHighlights),
                 ["aoColoredBounce"] = dl.AoColoredBounce,
                 ["aoHairAmount"] = Finite(dl.AoHairAmount),
+                // Frames in the AO history and whether the last drawn frame started it over: a still camera should climb.
+                ["aoAccumulatedFrames"] = st.AoAccumulatedFrames,
+                ["aoHistoryReset"] = st.AoHistoryReset,
                 ["rimEnabled"] = dl.RimEnabled,
                 ["rimIntensity"] = Finite(dl.RimIntensity),
                 ["debugView"] = dl.DebugView.ToString(),

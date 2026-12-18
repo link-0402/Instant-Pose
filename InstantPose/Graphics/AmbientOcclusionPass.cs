@@ -13,11 +13,12 @@ namespace InstantPose.Graphics;
 internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
 {
     private const int MaxBlendFrames = 16;
-    private const int SrvCount = 8;
+    private const int SrvCount = 9;
 
     private nint device;
     private bool disposed;
     private bool compiled;
+    private bool compileFailed;
     private nint psMain;
     private nint psAtrous1;
     private nint psAtrous2;
@@ -36,7 +37,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
     private int histWritten;
 
     private int accumulated;
-    private bool skipped;
+    private long lastFrameIndex = -1;
     private HistoryKey? lastKey;
 
     public string Id => "ambientOcclusion";
@@ -46,20 +47,16 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
     /// <summary>Frames in the history, this one included; 1 right after a reset.</summary>
     public int AccumulatedFrames => accumulated;
 
+    /// <summary>The last drawn frame started its history over (camera or settings changed, or AO missed a frame).</summary>
+    public bool LastHistoryReset { get; private set; }
+
     public void ResetHistory()
     {
         accumulated = 0;
         lastKey = null;
     }
 
-    public bool IsActive(in PostFxFrameData frame)
-    {
-        var on = frame.AmbientOcclusionActive && frame.HasDepth;
-        // A frame drawn without AO leaves the history behind the scene: start over when AO comes back.
-        if (!on)
-            skipped = true;
-        return on;
-    }
+    public bool IsActive(in PostFxFrameData frame) => frame.AmbientOcclusionActive && frame.HasDepth;
 
     public bool ShowsDebugView(in PostFxFrameData frame) =>
         DepthLightingSettings.IsAoView((DepthLightDebugView)frame.AmbientOcclusion.DebugView);
@@ -70,6 +67,8 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
             return false;
         if (!EnsureCompiled(ctx))
             return false;
+        // A failed target creation is reported for the frame it happened in, not forever.
+        Problem = null;
 
         var cb = ctx.Frame.AmbientOcclusion;
         var (aoW, aoH) = TargetSize(ctx, cb.DepthScale, (cb.Flags & (uint)AoFlags.HalfRes) != 0);
@@ -89,22 +88,28 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
             cb.Flags |= (uint)AoFlags.UseGBufferNormals;
         if (ctx.GBufAlbedoSrv != 0)
             cb.Flags |= (uint)AoFlags.HasAlbedo;
-        if (ctx.HairGBufNormalSrv != 0)
+        if (ctx.HairGBufNormalSrv != 0 || ctx.HairGBufAlbedoSrv != 0)
         {
-            cb.Flags |= (uint)AoFlags.UseHairGBuffer;
             cb.HairGBufScaleX = ctx.HairGBufferScale.X > 0.01f ? ctx.HairGBufferScale.X : cb.GBufScaleX;
             cb.HairGBufScaleY = ctx.HairGBufferScale.Y > 0.01f ? ctx.HairGBufferScale.Y : cb.GBufScaleY;
         }
+        if (ctx.HairGBufNormalSrv != 0)
+            cb.Flags |= (uint)AoFlags.UseHairGBuffer;
+        if (ctx.HairGBufAlbedoSrv != 0)
+            cb.Flags |= (uint)AoFlags.HasHairAlbedo;
         var hasSolid = ctx.SolidDepthSrv != 0 && ctx.SolidDepthSrv != ctx.DepthSrv;
         if (hasSolid)
             cb.Flags |= (uint)AoFlags.HasSolidDepth;
 
-        // Without motion vectors the history only holds while nothing that shapes the raw AO changes.
+        // Without motion vectors the history only holds while nothing that shapes the raw AO changes, and only over
+        // consecutive frames: a frame without AO (bypass, a G-Buffer view, a failed draw) leaves it behind the scene.
         var key = new HistoryKey(ctx.Frame.View, ctx.Frame.Projection, aoW, aoH, cb.DepthScale, cb.RadiusMeters,
             cb.ThicknessMeters, cb.Slices, cb.Steps, cb.Flags, ctx.DepthSrv);
-        if (skipped || lastKey is not { } last || !last.Matches(key))
+        var reset = ctx.FrameIndex != lastFrameIndex + 1 || lastKey is not { } last || !last.Matches(key);
+        if (reset)
             accumulated = 0;
-        skipped = false;
+        LastHistoryReset = reset;
+        lastFrameIndex = ctx.FrameIndex;
         lastKey = key;
         accumulated = Math.Min(accumulated + 1, 1 << 20);
         cb.NoiseIndex = (accumulated - 1) % 64;
@@ -143,6 +148,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         var solidSrv = hasSolid ? ctx.SolidDepthSrv : ctx.DepthSrv;
         var normalSrv = ctx.GBufNormalSrv;
         var hairNormalSrv = ctx.HairGBufNormalSrv;
+        var hairAlbedoSrv = ctx.HairGBufAlbedoSrv;
         void Clear(nint* s)
         {
             for (var k = 0; k < SrvCount; k++) s[k] = 0;
@@ -180,6 +186,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         srvs[4] = histSrv[write];
         srvs[6] = ctx.InputSrv;
         srvs[7] = ctx.GBufAlbedoSrv;
+        srvs[8] = hairAlbedoSrv;
         Draw(context, ctx.OutputRtv, psComposite, srvs);
         return true;
     }
@@ -235,6 +242,13 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
             return;
         disposed = true;
         ReleaseTargets();
+        ReleaseShaders();
+        D3D11Interop.SafeRelease(ref device);
+        compiled = false;
+    }
+
+    private void ReleaseShaders()
+    {
         D3D11Interop.SafeRelease(ref psMain);
         D3D11Interop.SafeRelease(ref psAtrous1);
         D3D11Interop.SafeRelease(ref psAtrous2);
@@ -242,23 +256,25 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         D3D11Interop.SafeRelease(ref psTemporal);
         D3D11Interop.SafeRelease(ref psComposite);
         D3D11Interop.SafeRelease(ref cbuffer);
-        D3D11Interop.SafeRelease(ref device);
-        compiled = false;
     }
 
+    /// <summary>Compiles once. A failure releases what was made, stays reported and isn't retried every frame (the source
+    /// is a constant, so a retry would fail the same way on the render thread).</summary>
     private bool EnsureCompiled(in PostFxExecContext ctx)
     {
         if (compiled)
             return true;
+        if (compileFailed)
+            return false;
         if (device == 0)
         {
             D3D11Interop.AddRef(ctx.Device);
             device = ctx.Device;
         }
 
-        Problem = null;
         const string src = AmbientOcclusionShaderSource.Hlsl;
         const string name = "InstantPoseAmbientOcclusion.hlsl";
+        string? problem = null;
         if (!ctx.CompilePixelShader(src, name, "PS_AoMain", out psMain, out var err) ||
             !ctx.CompilePixelShader(src, name, "PS_Atrous1", out psAtrous1, out err) ||
             !ctx.CompilePixelShader(src, name, "PS_Atrous2", out psAtrous2, out err) ||
@@ -266,20 +282,26 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
             !ctx.CompilePixelShader(src, name, "PS_Temporal", out psTemporal, out err) ||
             !ctx.CompilePixelShader(src, name, "PS_AoComposite", out psComposite, out err))
         {
-            Problem = err;
-            return false;
+            problem = err;
+        }
+        else
+        {
+            var cbDesc = new D3D11Interop.D3D11BufferDesc
+            {
+                ByteWidth = (uint)Marshal.SizeOf<AoFrameParams>(),
+                Usage = D3D11Interop.D3D11UsageDefault,
+                BindFlags = D3D11Interop.D3D11BindConstantBuffer,
+            };
+            var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
+            if (hr < 0)
+                problem = $"CreateBuffer (AO cb) failed: 0x{hr:X8}";
         }
 
-        var cbDesc = new D3D11Interop.D3D11BufferDesc
+        if (problem != null)
         {
-            ByteWidth = (uint)Marshal.SizeOf<AoFrameParams>(),
-            Usage = D3D11Interop.D3D11UsageDefault,
-            BindFlags = D3D11Interop.D3D11BindConstantBuffer,
-        };
-        var hr = D3D11Interop.DeviceCreateBuffer(device, cbDesc, null, out cbuffer);
-        if (hr < 0)
-        {
-            Problem = $"CreateBuffer (AO cb) failed: 0x{hr:X8}";
+            ReleaseShaders();
+            compileFailed = true;
+            Problem = problem;
             return false;
         }
 
@@ -367,14 +389,18 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         public bool Matches(in HistoryKey other) =>
             Width == other.Width && Height == other.Height && DepthScale == other.DepthScale && Radius == other.Radius &&
             Thickness == other.Thickness && Slices == other.Slices && Steps == other.Steps && Flags == other.Flags &&
-            DepthSrv == other.DepthSrv && Near(View, other.View) && Near(Projection, other.Projection);
+            DepthSrv == other.DepthSrv && Near(View, other.View, false) && Near(Projection, other.Projection, true);
 
-        private static bool Near(Matrix4x4 a, Matrix4x4 b)
+        /// <param name="skipJitter">Leave out M31 and M32, where DLSS and TAA put their per-frame sub-pixel offsets; the
+        /// history would otherwise start over every frame.</param>
+        private static bool Near(Matrix4x4 a, Matrix4x4 b, bool skipJitter)
         {
             for (var r = 0; r < 4; r++)
             {
                 for (var c = 0; c < 4; c++)
                 {
+                    if (skipJitter && r == 2 && c < 2)
+                        continue;
                     var x = a[r, c];
                     if (MathF.Abs(x - b[r, c]) > 1e-4f * MathF.Max(1f, MathF.Abs(x)))
                         return false;

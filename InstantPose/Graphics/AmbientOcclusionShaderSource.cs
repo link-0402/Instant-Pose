@@ -41,6 +41,7 @@ Texture2D<float4> AoTex         : register(t4);
 Texture2D<float4> HistoryTex    : register(t5);
 Texture2D<float4> InputTex      : register(t6);
 Texture2D<float4> AlbedoTex     : register(t7); // RT2: albedo
+Texture2D<float4> HairAlbedoTex : register(t8); // hair capture's RT2: cleared to 127 grey, a = 1 where hair was drawn
 
 SamplerState LinearClamp : register(s0);
 SamplerState PointClamp  : register(s1);
@@ -53,6 +54,7 @@ static const uint FLAG_USE_GBUF_NORMALS = 1u << 4;
 static const uint FLAG_USE_HAIR_GBUF    = 1u << 5;
 static const uint FLAG_HAS_SOLID_DEPTH  = 1u << 6;
 static const uint FLAG_HAS_ALBEDO       = 1u << 7;
+static const uint FLAG_HAS_HAIR_ALBEDO  = 1u << 8;
 
 static const uint VIEW_AO        = 2u;
 static const uint VIEW_APPLIED   = 4u;
@@ -465,14 +467,27 @@ float UpsampleAo(float2 uv, float z, float3 n)
     return wSum > 1e-5 ? sum / wSum : best;
 }
 
-float3 AlbedoLinear(float2 uv)
+float4 SampleGBuf(Texture2D<float4> tex, float2 uv, float2 scale)
 {
     uint w = 1u, h = 1u;
-    AlbedoTex.GetDimensions(w, h);
+    tex.GetDimensions(w, h);
     float2 halfTexel = 0.5 / max(float2(w, h), float2(1.0, 1.0));
-    float2 s = max(float2(BasisR.w, BasisU.w), float2(0.05, 0.05));
+    float2 s = max(scale, float2(0.05, 0.05));
     float2 gUv = clamp(uv * s, halfTexel, max(s - halfTexel, halfTexel));
-    return pow(saturate(AlbedoTex.SampleLevel(PointClamp, gUv, 0).rgb), ALBEDO_GAMMA);
+    return tex.SampleLevel(PointClamp, gUv, 0);
+}
+
+// The surface's linear albedo: the hair capture's on hair it covers, the opaque RT2 everywhere else.
+float3 AlbedoLinear(float2 uv, bool hair)
+{
+    float3 enc = SampleGBuf(AlbedoTex, uv, float2(BasisR.w, BasisU.w)).rgb;
+    if (hair && HasFlag(FLAG_HAS_HAIR_ALBEDO))
+    {
+        float4 h = SampleGBuf(HairAlbedoTex, uv, float2(BasisF.w, Temp0.w));
+        if (h.a > 0.5)
+            enc = h.rgb;
+    }
+    return pow(saturate(enc), ALBEDO_GAMMA);
 }
 
 // Light bouncing between nearby surfaces of a bright albedo lifts their occlusion (Jimenez et al. 2016, multi-bounce fit).
@@ -497,7 +512,7 @@ float4 PS_AoComposite(VSOut i) : SV_Target
     if (!HasFlag(FLAG_HAS_DEPTH) || IsSky(raw))
     {
         if (dbg == VIEW_MASKS)
-            return float4(1.0, 0.0, 0.0, src.a);
+            return float4(1.0, 1.0, 1.0, src.a);
         if (dbg == VIEW_AO || dbg == VIEW_APPLIED)
             return float4(1.0, 1.0, 1.0, src.a);
         if (dbg == VIEW_AO_NORMAL)
@@ -519,13 +534,21 @@ float4 PS_AoComposite(VSOut i) : SV_Target
         return float4(vis, vis, vis, src.a);
 
     bool hasAlbedo = HasFlag(FLAG_HAS_ALBEDO);
-    float3 albedo = hasAlbedo ? AlbedoLinear(i.Uv) : float3(0.5, 0.5, 0.5);
+    float3 albedo = hasAlbedo ? AlbedoLinear(i.Uv, hair > 0.5) : float3(0.5, 0.5, 0.5);
     float3 occlusion = Ao1.w > 0.5 && hasAlbedo ? MultiBounce(vis, albedo) : vis.xxx;
 
-    // Highlight protection, a heuristic: AO only darkens ambient light, so a pixel much brighter than its albedo is taken
-    // to be lit directly (sun, lamps, speculars, emissives) and keeps its light.
-    float lit = Luma(src.rgb) / max(Luma(albedo), 0.02);
-    float protect = Ao1.z * smoothstep(1.25, 3.0, lit);
+    // Highlight protection, a heuristic: AO only darkens ambient light, so a pixel brighter than its albedo is taken to be
+    // lit directly (sun, lamps, speculars, emissives) and keeps its light. The frame here is SDR (at most 1), so a light
+    // albedo can never be much brighter than itself: lit-ness is read two ways and the larger wins.
+    //   exposure: colour / albedo, for dark albedos that have room to read 1.25x to 3x their albedo;
+    //   headroom: how far the colour has gone from the albedo towards white, for light ones (white cloth at 0.9 over a
+    //   0.81 albedo has used half of the room it had).
+    float lumaSrc = Luma(src.rgb);
+    float lumaAlb = clamp(Luma(albedo), 0.02, 0.98);
+    float exposure = smoothstep(1.25, 3.0, lumaSrc / lumaAlb);
+    // Without a G-Buffer the albedo is a guess, and headroom over a guess would protect every light pixel.
+    float headroom = hasAlbedo ? smoothstep(0.10, 0.45, (lumaSrc - lumaAlb) / (1.0 - lumaAlb)) : 0.0;
+    float protect = Ao1.z * max(exposure, headroom);
     float distFade = 1.0 - smoothstep(Ao1.x, Ao1.y, z);
     float keep = distFade * (1.0 - protect);
     float apply = keep * lerp(1.0, Ao0.w, hair);
@@ -534,7 +557,7 @@ float4 PS_AoComposite(VSOut i) : SV_Target
     if (dbg == VIEW_APPLIED)
         return float4(factor, src.a);
     if (dbg == VIEW_MASKS)
-        return float4(0.0, hair, 1.0 - keep, src.a);
+        return float4(protect, hair, 1.0 - distFade, src.a);
     return float4(src.rgb * factor, src.a);
 }
 """;

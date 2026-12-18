@@ -135,8 +135,10 @@ internal static unsafe class DepthLightingGpuScenarios
         var skyPx = Pixel(wallFinal, rig.W, 140, 60);
         Assertions.Check(skyPx == (90, 160, 210), $"Final leaves sky pixels exactly as they were ({skyPx})");
         var masks = rig.Render(wall, s with { DebugView = DepthLightDebugView.AoMasks });
-        Assertions.Check(Pixel(masks, rig.W, 140, 60).R == 255 && Pixel(masks, rig.W, 40, 60).R == 0,
-            "AO masks mark the sky in red only where depth is 0");
+        var maskSky = Pixel(masks, rig.W, 140, 60);
+        var maskWall = Pixel(masks, rig.W, 40, 60);
+        Assertions.Check(maskSky == (255, 255, 255) && maskWall.G == 0 && maskWall.B == 0,
+            $"AO masks show the sky white (all masked) only where depth is 0 ({maskSky}), the near wall neither hair nor faded ({maskWall})");
 
         // 3. Distance fade: with the fade over by 1.0 m, the crease (1.2 to 2 m away) gets no AO.
         var faded = rig.Render(rig.VCorner(1f), s with { DebugView = DepthLightDebugView.AoApplied, AoFadeStartMeters = 0.5f, AoFadeEndMeters = 1.0f });
@@ -225,6 +227,27 @@ internal static unsafe class DepthLightingGpuScenarios
                 $"Highlight protection keeps a brightly lit crease ({kept:F3}) that AO would otherwise darken ({unprotected:F3})");
         }
 
+        // 3b. The frame is SDR here, so light albedos can't read far above themselves: lit-ness is also read as how far the
+        // colour has gone from the albedo towards white. Output values are linear, all below 1.
+        var protectView = applied with { AoProtectHighlights = 1f, AoColoredBounce = false };
+        float Factor(byte albedo, float outputLinear, float protect = 1f)
+        {
+            var b = (byte)Math.Round(255f * MathF.Pow(outputLinear, 1f / 2.2f));
+            using var gb = rig.GBuffer(CornerNormal, _ => albedo);
+            return rig.Mean(rig.Render(corner, protectView with { AoProtectHighlights = protect }, captures: gb.Captures,
+                color: MakeSolidColor(rig.W, rig.H, b, b, b)), 77, 83, 50, 78);
+        }
+        var bare = Factor(230, 0.9f, protect: 0f);
+        var sunWhite = Factor(230, 0.9f);   // white cloth, albedo 0.81, in sun
+        var shadeWhite = Factor(230, 0.78f); // the same cloth in ambient light, below its albedo
+        var sunPale = Factor(179, 0.8f);    // pale skin-like albedo 0.49
+        var sunGrey = Factor(128, 0.6f);    // mid grey, albedo 0.25
+        var dimGrey = Factor(128, 0.2f);
+        Assertions.Check(sunWhite > 0.95f && sunPale > 0.95f && sunGrey > 0.95f && bare < 0.8f,
+            $"Protection reaches sunlit light materials in SDR (white 0.9: {sunWhite:F3}, pale 0.8: {sunPale:F3}, grey 0.6: {sunGrey:F3}; unprotected {bare:F3})");
+        Assertions.Check(shadeWhite < bare + 0.03f && dimGrey < bare + 0.03f,
+            $"Protection leaves ambient-lit pixels to the AO (white cloth at 0.78: {shadeWhite:F3}, dim grey at 0.2: {dimGrey:F3}; unprotected {bare:F3})");
+
         // 4. Hair: where hair depth is in front of the solid depth, Hair amount scales the AO; the masks show it in green.
         var hairDepth = rig.VCorner(1f, hairStrip: (70, 90));
         var hair0 = rig.Mean(rig.Render(hairDepth, applied with { AoHairAmount = 0f }, solidDepth: corner), 77, 83, 50, 78);
@@ -233,6 +256,18 @@ internal static unsafe class DepthLightingGpuScenarios
         Assertions.Check(hair0 > 0.97f && hair1 < 0.75f, $"Hair amount 0 leaves hair without AO ({hair0:F3}); 1 gives it the full crease ({hair1:F3})");
         Assertions.Check(Pixel(masks, rig.W, 80, 60).G > 200 && Pixel(masks, rig.W, 40, 60).G < 10,
             $"AO masks mark hair in green ({Pixel(masks, rig.W, 80, 60).G} in the strip, {Pixel(masks, rig.W, 40, 60).G} beside it)");
+
+        // 4b. Hair bounces its own albedo (the hair capture's RT2 where it covers), not the body's behind it.
+        var hairBounce = applied with { AoHairAmount = 1f };
+        float darkHair, whiteHair, noHairCapture;
+        using (var gb = rig.GBuffer(CornerNormal, _ => 255, hairNormalAtColumn: CornerNormal, hairAlbedoAtColumn: _ => 40))
+            darkHair = rig.Mean(rig.Render(hairDepth, hairBounce, captures: gb.Captures, solidDepth: corner), 77, 83, 50, 78);
+        using (var gb = rig.GBuffer(CornerNormal, _ => 255, hairNormalAtColumn: CornerNormal))
+            whiteHair = rig.Mean(rig.Render(hairDepth, hairBounce, captures: gb.Captures, solidDepth: corner), 77, 83, 50, 78);
+        using (var gb = rig.GBuffer(CornerNormal, _ => 255))
+            noHairCapture = rig.Mean(rig.Render(hairDepth, hairBounce, captures: gb.Captures, solidDepth: corner), 77, 83, 50, 78);
+        Assertions.Check(darkHair < whiteHair - 0.08f && MathF.Abs(noHairCapture - whiteHair) < 0.03f,
+            $"Dark hair over a white body keeps its crease ({darkHair:F3} vs white hair {whiteHair:F3}); without a hair capture the body's albedo is used ({noHairCapture:F3})");
 
         // 5. DLSS 0.67 with a G-Buffer and a hair G-Buffer: normals, albedo and hair all read through the sub-rect.
         var sub = new Vector2(0.67f, 0.67f);
@@ -338,6 +373,25 @@ internal static unsafe class DepthLightingGpuScenarios
             var nowOpen = rig.Mean(changed, 76, 84, 40, 88);
             Assertions.Check(rig.Ao.AccumulatedFrames == 9 && nowOpen > 0.97f,
                 $"Pixels whose depth changed drop their history ({rig.Ao.AccumulatedFrames} frames kept, the old crease now reads {nowOpen:F3})");
+
+            // DLSS/TAA jitter lives in M31/M32 of the projection: it changes every frame without resetting the history.
+            rig.Ao.ResetHistory();
+            for (var f = 0; f < 6; f++)
+            {
+                var jittered = rig.Projection;
+                jittered.M31 = (f % 2 == 0 ? 0.5f : -0.5f) / rig.W;
+                jittered.M32 = (f % 3 - 1) * 0.5f / rig.H;
+                rig.Render(depthTex, s, keepHistory: true, projection: jittered);
+            }
+            Assertions.Check(rig.Ao.AccumulatedFrames == 6 && !rig.Ao.LastHistoryReset,
+                $"Projection jitter (M31/M32) keeps the AO history ({rig.Ao.AccumulatedFrames} frames)");
+
+            // A frame drawn without AO (here bypassed) leaves the history behind the scene: the next frame starts over.
+            rig.Render(depthTex, s, keepHistory: true, bypass: true);
+            rig.Render(depthTex, s, keepHistory: true);
+            Assertions.Check(rig.Ao.AccumulatedFrames == 1 && rig.Ao.LastHistoryReset,
+                $"A frame without AO resets its history ({rig.Ao.AccumulatedFrames})");
+
             rig.Render(depthTex, s, keepHistory: true, view: Matrix4x4.CreateTranslation(0.05f, 0f, 0f));
             Assertions.Check(rig.Ao.AccumulatedFrames == 1, $"Moving the camera resets the AO history ({rig.Ao.AccumulatedFrames})");
             rig.Render(depthTex, s with { AoRadiusMeters = 0.9f }, keepHistory: true, view: Matrix4x4.CreateTranslation(0.05f, 0f, 0f));
@@ -514,6 +568,8 @@ internal static unsafe class DepthLightingGpuScenarios
             return hr >= 0 && device != 0 && context != 0 ? new AoRig(device, context, withFog, withLights) : null;
         }
 
+        public Matrix4x4 Projection => proj;
+
         public ShaderLightsFrameParams Lights(params ShaderLightItem[] lights) => ShaderLightsMath.Build(
             ShaderLightsSettings.Default with { Enabled = true, Lights = [.. lights] },
             (uint)W, (uint)H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (Matrix4x4.Identity, proj));
@@ -544,19 +600,20 @@ internal static unsafe class DepthLightingGpuScenarios
 
         public byte[] Render(nint depthTex, DepthLightingSettings s, Vector2? scale = null, byte[]? color = null,
             PostFxCaptureInputs captures = default, nint solidTex = 0, bool fog = false, bool keepHistory = false,
-            Matrix4x4? view = null, ShaderLightsFrameParams? lights = null)
+            Matrix4x4? view = null, ShaderLightsFrameParams? lights = null, Matrix4x4? projection = null, bool bypass = false)
         {
             if (!keepHistory)
                 Ao.ResetHistory();
             var sc = scale ?? Vector2.One;
             var v = view ?? Matrix4x4.Identity;
+            var pr = projection ?? proj;
             var frame = new PostFxFrameData
             {
                 Width = (uint)W, Height = (uint)H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = sc,
-                HasDepth = true, ReversedZ = true, View = v, Projection = proj,
+                HasDepth = true, ReversedZ = true, View = v, Projection = pr, Bypass = bypass,
                 CaptureGBuffer = captures.GBufferNormalSrv != 0,
                 AmbientOcclusionActive = true,
-                AmbientOcclusion = DepthLightingMath.BuildAo(s with { Enabled = true }, (uint)W, (uint)H, 0.1f, 1000f, sc, true, true, false, (v, proj)),
+                AmbientOcclusion = DepthLightingMath.BuildAo(s with { Enabled = true }, (uint)W, (uint)H, 0.1f, 1000f, sc, true, true, false, (v, pr)),
                 HeightFogActive = fog,
                 HeightFog = HeightFogMath.Build(HeightFogSettings.Default with { Enabled = true, Density = 0.5f, StartDistance = 0f, NoiseAmount = 0f },
                     0.1f, 1000f, sc, true, true, false, (v, proj), 0f),
@@ -667,8 +724,8 @@ internal static unsafe class DepthLightingGpuScenarios
         }
 
         public GBufferSet GBuffer(Func<int, Vector3> normalAtColumn, Func<int, byte> albedoAtColumn, Vector2? scale = null,
-            Func<int, Vector3>? hairNormalAtColumn = null) =>
-            new(this, normalAtColumn, albedoAtColumn, scale ?? Vector2.One, hairNormalAtColumn);
+            Func<int, Vector3>? hairNormalAtColumn = null, Func<int, byte>? hairAlbedoAtColumn = null) =>
+            new(this, normalAtColumn, albedoAtColumn, scale ?? Vector2.One, hairNormalAtColumn, hairAlbedoAtColumn);
     }
 
     /// <summary>RT0 normals and RT2 albedo per texel column (view = world here), copied into a G-Buffer capture; optionally a
@@ -677,11 +734,11 @@ internal static unsafe class DepthLightingGpuScenarios
     {
         private readonly GBufferCaptureResources gbuf;
         private readonly GBufferCaptureResources? hairGbuf;
-        private nint rt0, rt1, rt2, hairRt0;
+        private nint rt0, rt1, rt2, hairRt0, hairRt2;
         public PostFxCaptureInputs Captures { get; }
 
         public GBufferSet(AoRig rig, Func<int, Vector3> normalAtColumn, Func<int, byte> albedoAtColumn, Vector2 scale,
-            Func<int, Vector3>? hairNormalAtColumn)
+            Func<int, Vector3>? hairNormalAtColumn, Func<int, byte>? hairAlbedoAtColumn)
         {
             var w = rig.W;
             var h = rig.H;
@@ -706,8 +763,22 @@ internal static unsafe class DepthLightingGpuScenarios
             if (hairNormalAtColumn != null)
             {
                 hairRt0 = CreateBgra8Texture(rig.Device, w, h, Normals(w, h, hairNormalAtColumn));
+                if (hairAlbedoAtColumn != null)
+                {
+                    var hairAlb = new byte[w * h * 4];
+                    for (var y = 0; y < h; y++)
+                    {
+                        for (var x = 0; x < w; x++)
+                        {
+                            var i = (y * w + x) * 4;
+                            hairAlb[i + 0] = hairAlb[i + 1] = hairAlb[i + 2] = hairAlbedoAtColumn(x);
+                            hairAlb[i + 3] = 255;
+                        }
+                    }
+                    hairRt2 = CreateBgra8Texture(rig.Device, w, h, hairAlb);
+                }
                 hairGbuf = new GBufferCaptureResources(rig.Device);
-                Assertions.Check(hairGbuf.CopyFrom(rig.Context, hairRt0, rt1, rt2), "AO test hair G-Buffer copied");
+                Assertions.Check(hairGbuf.CopyFrom(rig.Context, hairRt0, rt1, hairRt2 != 0 ? hairRt2 : rt2), "AO test hair G-Buffer copied");
             }
             Captures = new PostFxCaptureInputs
             {
@@ -748,6 +819,7 @@ internal static unsafe class DepthLightingGpuScenarios
         {
             hairGbuf?.Dispose();
             gbuf.Dispose();
+            D3D11Interop.SafeRelease(ref hairRt2);
             D3D11Interop.SafeRelease(ref hairRt0);
             D3D11Interop.SafeRelease(ref rt2);
             D3D11Interop.SafeRelease(ref rt1);

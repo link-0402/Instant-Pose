@@ -129,6 +129,8 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         device = d3d11Device;
     }
 
+    private long frameIndex;
+
     public string? Problem { get; private set; }
     public uint Width => targetWidth;
     public uint Height => targetHeight;
@@ -266,6 +268,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
 
     public bool Render(nint context, nint backbufferTex, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures = default, nint solidDepthTex = 0)
     {
+        frameIndex++;
+        // An early return below publishes "no G-Buffer, nothing waiting", never the last frame's values.
+        LastRenderHadGBuffer = false;
+        LastWaitingForGBuffer = false;
         if (disposed || device == 0 || context == 0 || backbufferTex == 0)
             return false;
         if (!EnsureInitialized())
@@ -417,6 +423,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
                     DepthSrv = depthSrv,
                     DepthWidth = depthSrv != 0 ? LastDepthWidth : 0,
                     DepthHeight = depthSrv != 0 ? LastDepthHeight : 0,
+                    FrameIndex = frameIndex,
                     SolidDepthSrv = solidDepthSrv,
                     GBufNormalSrv = gbufAvailable ? captures.GBufferNormalSrv : 0,
                     GBufMaterialSrv = gbufAvailable ? captures.GBufferMaterialSrv : 0,

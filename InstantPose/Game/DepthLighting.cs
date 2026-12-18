@@ -51,6 +51,7 @@ internal enum AoFlags : uint
     UseHairGBuffer = 1u << 5,
     HasSolidDepth = 1u << 6,
     HasAlbedo = 1u << 7,
+    HasHairAlbedo = 1u << 8,
 }
 
 /// <summary>

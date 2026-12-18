@@ -99,6 +99,9 @@ internal readonly unsafe struct PostFxExecContext
     /// <summary>The depth texture's size (0 without depth); times <see cref="PostFxFrameData.DepthScale"/> it is the render resolution.</summary>
     public uint DepthWidth { get; init; }
     public uint DepthHeight { get; init; }
+    /// <summary>Counts every <see cref="PostFxPipeline.Render"/> call, including ones that draw no pass, so a pass can tell
+    /// whether it also ran on the frame before.</summary>
+    public long FrameIndex { get; init; }
     public nint SolidDepthSrv { get; init; }
     public nint GBufNormalSrv { get; init; }
     public nint GBufMaterialSrv { get; init; }

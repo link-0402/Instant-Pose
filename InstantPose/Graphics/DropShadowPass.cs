@@ -34,6 +34,8 @@ internal sealed unsafe class DropShadowPass : IPostFxPass
 
     public bool IsActive(in PostFxFrameData frame) => frame.DropShadowActive && frame.DropShadow.Opacity > 0f && frame.DropShadow.BoxCount > 0;
 
+    public bool ShowsDebugView(in PostFxFrameData frame) => frame.DropShadow.DebugView != 0u;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame) || ctx.DepthSrv == 0)

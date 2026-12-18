@@ -16,7 +16,9 @@ internal sealed record PostFxStatus(
     bool GBufferActive = false,
     uint GBufferWidth = 0,
     uint GBufferHeight = 0,
-    bool GBufferWaiting = false);
+    bool GBufferWaiting = false,
+    int AoAccumulatedFrames = 0,
+    bool AoHistoryReset = false);
 
 internal interface IPostFxHost
 {
