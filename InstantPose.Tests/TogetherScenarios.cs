@@ -168,12 +168,12 @@ internal static partial class TogetherScenarios
                          WebSocketTransport.LobbyUri("ws://[::1]:8787", id) != null && WebSocketTransport.LobbyUri("ws://relay.example.net", id) == null &&
                          WebSocketTransport.LobbyUri("http://192.168.1.20:8787", id) == null,
             "ws and http only to a relay on this machine (localhost, 127.0.0.0/8, ::1), never across the network");
-        Assertions.Check(WebSocketTransport.LobbyUri(Configuration.DefaultTogetherRelay, id) != null && new Configuration().TogetherRelay == Configuration.DefaultTogetherRelay,
-            "the configuration's default relay is an address");
-        var saved = System.Text.Json.JsonSerializer.Deserialize<Configuration>($"{{\"TogetherRelay\":\"{Configuration.PlaceholderTogetherRelay}\"}}")!;
-        var own = System.Text.Json.JsonSerializer.Deserialize<Configuration>("{\"TogetherRelay\":\"wss://relay.example.net\"}")!;
-        Assertions.Check(saved.TogetherRelay == Configuration.DefaultTogetherRelay && own.TogetherRelay == "wss://relay.example.net",
-            $"a saved placeholder reads as the deployed relay ({saved.TogetherRelay}); a relay of one's own stays");
+        Assertions.Check(WebSocketTransport.LobbyUri(Configuration.TogetherRelay, id)?.ToString() ==
+                         $"wss://instantpose-together.instantpose-together-relay.workers.dev/v1/lobby/{id}",
+            $"the fixed relay is the deployed Cloudflare one, over wss ({WebSocketTransport.LobbyUri(Configuration.TogetherRelay, id)})");
+        var saved = System.Text.Json.JsonSerializer.Deserialize<Configuration>("{\"TogetherRelay\":\"wss://relay.example.net\"}");
+        Assertions.Check(saved != null && !System.Text.Json.JsonSerializer.Serialize(saved).Contains("TogetherRelay", StringComparison.Ordinal),
+            "a relay an earlier build saved is no longer read, and no longer saved");
     }
 
     /// <summary>A raw client of the loopback relay: what it received, in order.</summary>

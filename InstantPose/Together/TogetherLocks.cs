@@ -84,14 +84,6 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
 /// <summary>The GPose Together window's words, kept here so the offline tests reach them. No game access.</summary>
 internal static class TogetherTexts
 {
-    /// <summary>Why no lobby can be made or joined on the relay address: none, or not a relay address; null when it reads.</summary>
-    public static string? RelayProblem(string relay) =>
-        string.IsNullOrWhiteSpace(relay)
-            ? "GPose Together isn't set up yet: it needs a relay address. Enter one below to create or join a lobby."
-            : WebSocketTransport.LobbyUri(relay.Trim(), new string('0', 32)) == null
-                ? "That isn't a relay address: it starts with wss:// (ws:// only for a relay on this PC)."
-                : null;
-
     /// <summary>The session's state in a short line: joined, reconnecting with its try, or waiting for the controller's snapshot.</summary>
     public static string State(TogetherSession session) => session.State switch
     {

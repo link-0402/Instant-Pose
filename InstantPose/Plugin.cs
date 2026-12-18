@@ -489,9 +489,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null, remote);
         var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message));
         var dev = togetherDev = new Together.TogetherDev(standIns, standInGame, this.objects, TogetherIdentity, posingWindow.Charas!) { Actors = remote };
-        together = new Together.TogetherSession(lobbyId => dev.Connect(lobbyId) ?? (Together.WebSocketTransport.LobbyUri(configuration.TogetherRelay, lobbyId) is { } uri
+        together = new Together.TogetherSession(lobbyId => dev.Connect(lobbyId) ?? (Together.WebSocketTransport.LobbyUri(Configuration.TogetherRelay, lobbyId) is { } uri
             ? new Together.WebSocketTransport(uri)
-            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {configuration.TogetherRelay}")), ids, feed, apply, scene: scene,
+            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {Configuration.TogetherRelay}")), ids, feed, apply, scene: scene,
             worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null);
         dev.Session = together;
         // The soft locks as the editors read them (G5b): another member's lock greys a light, prop or camera here and refuses its edits.

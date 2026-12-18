@@ -27,7 +27,6 @@ internal sealed class TogetherWindow : ToolWindow
     private readonly Action? endGhost;
 
     private string code = string.Empty;
-    private string relay;
     private bool showCode;
     // The session's state last drawn: a change of it (joined, closed, left) hides the code again and empties the join field.
     private TogetherState? drawnState;
@@ -46,7 +45,6 @@ internal sealed class TogetherWindow : ToolWindow
         this.identity = identity;
         this.endGhost = endGhost;
         escape = new EscapeGuard(keys, () => posing.EscapeRanThisFrame);
-        relay = config.TogetherRelay;
         Size = new Vector2(360, 480);
         SizeCondition = ImGuiCond.FirstUseEver;
         IsOpen = config.ShowTogetherWindow;
@@ -94,16 +92,13 @@ internal sealed class TogetherWindow : ToolWindow
             DrawOutside(lobby);
     }
 
-    /// <summary>Create lobby, Join with a code, and the relay's address.</summary>
+    /// <summary>Create lobby and Join with a code. The relay is fixed (<see cref="Configuration.TogetherRelay"/>).</summary>
     private void DrawOutside(TogetherSession lobby)
     {
-        var relayProblem = TogetherTexts.RelayProblem(config.TogetherRelay);
         var me = identity();
-        if (relayProblem != null)
-            Ui.HintWrapped(relayProblem);
-        else if (me == null)
+        if (me == null)
             Ui.HintWrapped("Log in to create or join a lobby.");
-        var ready = relayProblem == null && me != null;
+        var ready = me != null;
         Ui.SectionHeader("Lobby");
         if (Ui.PrimaryButton("Create lobby", FontAwesomeIcon.Plus, ready))
         {
@@ -126,18 +121,6 @@ internal sealed class TogetherWindow : ToolWindow
             lobby.Join(code, me);
             Forget();
         }
-
-        ImGui.Spacing();
-        Ui.SectionHeader("Relay");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.InputTextWithHint("##together-relay", Configuration.DefaultTogetherRelay, ref relay, 256, ImGuiInputTextFlags.EnterReturnsTrue) ||
-            ImGui.IsItemDeactivatedAfterEdit())
-        {
-            config.TogetherRelay = relay.Trim().Length == 0 ? Configuration.DefaultTogetherRelay : relay.Trim();
-            relay = config.TogetherRelay;
-            save();
-        }
-        Ui.Tooltip("The server that passes changes between the players in a lobby. It sees only encrypted data.");
     }
 
     /// <summary>The code, Leave, the state, the members, the controller role and Follow.</summary>

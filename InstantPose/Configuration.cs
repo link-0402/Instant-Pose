@@ -218,23 +218,11 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<uint, StageLayerSet> StageLayerSets { get; set; } = [];
 
     /// <summary>
-    /// GPose Together's relay (gpose-together-map section 3.7): its address, <c>wss://</c> (or <c>https://</c>, read as <c>wss://</c>), without the
-    /// <c>/v1/lobby/</c> path. The default is the deployed relay; a self-hosted relay goes here. Nothing connects until a lobby is created or
-    /// joined. The placeholder earlier builds saved reads as the default.
+    /// GPose Together's relay (gpose-together-map section 3.7, relay/ on Cloudflare Workers): its address without the <c>/v1/lobby/</c> path.
+    /// Fixed, not a setting: no build offers a way to change it. The <c>TogetherRelay</c> key earlier builds saved is no longer read. Nothing
+    /// connects until a lobby is created or joined.
     /// </summary>
-    public string TogetherRelay
-    {
-        get => togetherRelay;
-        set => togetherRelay = value == PlaceholderTogetherRelay ? DefaultTogetherRelay : value;
-    }
-
-    private string togetherRelay = DefaultTogetherRelay;
-
-    /// <summary>The deployed relay (relay/, Cloudflare Workers).</summary>
-    public const string DefaultTogetherRelay = "wss://instantpose-together.instantpose-together-relay.workers.dev";
-
-    /// <summary>The placeholder address builds before the relay's deploy had as their default, and saved.</summary>
-    public const string PlaceholderTogetherRelay = "wss://instantpose-together.example.workers.dev";
+    public const string TogetherRelay = "wss://instantpose-together.instantpose-together-relay.workers.dev";
 }
 
 /// <summary>
