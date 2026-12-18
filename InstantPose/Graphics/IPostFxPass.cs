@@ -188,6 +188,8 @@ internal interface IPostFxPass : IDisposable
     bool IsActive(in PostFxFrameData frame);
     /// <summary>True when this frame's output is a debug view; the pipeline then runs no later pass over it.</summary>
     bool ShowsDebugView(in PostFxFrameData frame) => false;
+    /// <summary>True when the pass draws nothing without a captured G-Buffer; the pipeline reports frames that lack one.</summary>
+    bool NeedsGBuffer(in PostFxFrameData frame) => false;
     bool Execute(in PostFxExecContext ctx);
     void ReleaseTargets();
 }

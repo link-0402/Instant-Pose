@@ -332,6 +332,7 @@ internal sealed partial class BridgeTools
                 ["enabled"] = eh.CaptureGBuffer,
                 ["debugView"] = eh.GBufferDebugView.ToString(),
                 ["active"] = st.GBufferActive,
+                ["waiting"] = st.GBufferWaiting,
                 ["width"] = st.GBufferWidth,
                 ["height"] = st.GBufferHeight,
             },

@@ -15,7 +15,8 @@ internal sealed record PostFxStatus(
     string? Problem,
     bool GBufferActive = false,
     uint GBufferWidth = 0,
-    uint GBufferHeight = 0);
+    uint GBufferHeight = 0,
+    bool GBufferWaiting = false);
 
 internal interface IPostFxHost
 {

@@ -11,6 +11,147 @@ internal static unsafe class ShaderLightsGpuScenarios
     {
         Scenarios.Run(VerifyShaderLightsShadowAndDepthNormalUpgradeWarp);
         Scenarios.Run(VerifyShaderLightsHairOpacityTwoLayerWarp);
+        Scenarios.Run(VerifyShaderLightsMaterialDecodeWarp);
+    }
+
+    /// <summary>The G-Buffer as measured in game (vault: Opaque G-Buffer Layout): RT1.r isn't AO, RT1.b is metalness on
+    /// environment pixels only (RT0.a 128), sky is RT0 (0,0,0) with a 255 or raw depth 0.</summary>
+    static void VerifyShaderLightsMaterialDecodeWarp()
+    {
+        var hr = D3D11Interop.D3D11CreateDevice(
+            0, D3D11Interop.D3DDriverTypeWarp, 0, 0, null, 0, D3D11Interop.D3D11SdkVersion,
+            out var device, out _, out var context);
+        Assertions.Check(hr >= 0 && device != 0 && context != 0, $"ShaderLights material WARP device created (hr=0x{hr:X8})");
+        if (hr < 0 || device == 0 || context == 0)
+            return;
+
+        using var pipeline = new PostFxPipeline(device);
+        pipeline.Register(new ShaderLightsPass());
+        using var gbuf = new GBufferCaptureResources(device);
+
+        const int W = 64;
+        const int H = 64;
+        var view = Matrix4x4.CreateLookAt(new Vector3(0f, 0f, 5f), Vector3.Zero, Vector3.UnitY);
+        var proj = new Matrix4x4 { M11 = 2.0f, M22 = 2.0f, M33 = 0f, M34 = -1f, M43 = 0.1f };
+        var wall = new float[W * H];
+        Array.Fill(wall, 0.02f);
+        var sky = new float[W * H];
+
+        var light = new ShaderLightItem
+        {
+            Id = "m", Name = "Key", Type = ShaderLightType.Point,
+            Position = new Vector3(0f, 0f, 1.4f), Color = Vector3.One,
+            Intensity = 4.0f, Range = 6.0f, CastShadows = false,
+        };
+        PostFxFrameData Frame(ShaderLightDebugView dbg) => new()
+        {
+            Width = W, Height = H, NearPlane = 0.1f, FarPlane = 1000f, DepthScale = Vector2.One,
+            HasDepth = true, ReversedZ = true, CaptureGBuffer = true,
+            ShaderLightsActive = true,
+            ShaderLights = ShaderLightsMath.Build(ShaderLightsSettings.Default with { Enabled = true, DebugView = dbg, Lights = [light] },
+                W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
+        };
+        var lighting = Frame(ShaderLightDebugView.LightingOnly);
+        var final = Frame(ShaderLightDebugView.Final);
+
+        var wallTex = CreateDepthTexture(device, W, H, wall);
+        var skyTex = CreateDepthTexture(device, W, H, sky);
+        var staging = CreateStagingRgba8(device, W, H);
+        try
+        {
+            // One uniform G-Buffer per render; RT0 faces the camera unless given (BGRA order throughout).
+            byte[] Render(byte rt0A, (byte R, byte G, byte B) rt1, (byte R, byte G, byte B) albedo, in PostFxFrameData frame,
+                nint depth, bool withGBuffer = true, (byte B, byte G, byte R)? normal = null)
+            {
+                var n = normal ?? ((byte)255, (byte)128, (byte)128);
+                var t0 = CreateBgra8A(device, W, H, n.B, n.G, n.R, rt0A);
+                var t1 = CreateBgra8A(device, W, H, rt1.B, rt1.G, rt1.R, 0);
+                var t2 = CreateBgra8A(device, W, H, albedo.B, albedo.G, albedo.R, 255);
+                var color = CreateRgba8(device, W, H, 15, 15, 15);
+                try
+                {
+                    gbuf.CopyFrom(context, t0, t1, t2);
+                    var captures = withGBuffer
+                        ? new PostFxCaptureInputs
+                        {
+                            GBufferNormalSrv = gbuf.NormalSrv, GBufferMaterialSrv = gbuf.MaterialSrv, GBufferAlbedoSrv = gbuf.AlbedoSrv,
+                            GBufferWidth = gbuf.Width, GBufferHeight = gbuf.Height, GBufferScale = Vector2.One,
+                        }
+                        : default;
+                    pipeline.Render(context, color, depth, frame, captures);
+                    return ReadBack(context, color, staging, W, H);
+                }
+                finally
+                {
+                    D3D11Interop.SafeRelease(ref color);
+                    D3D11Interop.SafeRelease(ref t2);
+                    D3D11Interop.SafeRelease(ref t1);
+                    D3D11Interop.SafeRelease(ref t0);
+                }
+            }
+            int MaxDiff(byte[] a, byte[] b)
+            {
+                var m = 0;
+                foreach (var (x, y) in new[] { (W / 2, H / 2), (10, H / 2), (W / 2, 8) })
+                {
+                    var pa = Pixel(a, W, x, y);
+                    var pb = Pixel(b, W, x, y);
+                    m = Math.Max(m, Math.Max(Math.Abs(pa.R - pb.R), Math.Max(Math.Abs(pa.G - pb.G), Math.Abs(pa.B - pb.B))));
+                }
+                return m;
+            }
+            var grey = ((byte)181, (byte)181, (byte)181);
+
+            // Foliage writes RT1.r = 0; it is no AO, so the leaf is lit like stone with RT1.r = 254.
+            var foliage = Render(128, (0, 153, 0), grey, lighting, wallTex);
+            var stone = Render(128, (254, 153, 0), grey, lighting, wallTex);
+            Assertions.Check(Pixel(foliage, W, W / 2, H / 2).R > 60 && MaxDiff(foliage, stone) <= 2,
+                $"A foliage-like pixel (RT1.r 0) is lit by a shader light ({Pixel(foliage, W, W / 2, H / 2).R}) like one with RT1.r 254 (max difference {MaxDiff(foliage, stone)})");
+
+            // Skin rows keep a constant 0.6 in RT1.b that isn't metalness.
+            var skin = Render(33, (165, 128, 153), grey, lighting, wallTex);
+            var skinDielectric = Render(33, (165, 128, 0), grey, lighting, wallTex);
+            Assertions.Check(MaxDiff(skin, skinDielectric) <= 2,
+                $"A skin-like pixel (RT0.a 33, RT1.b 0.6) isn't treated as metal (max difference {MaxDiff(skin, skinDielectric)})");
+
+            // Environment gold: RT1.b 0.62 is metalness there.
+            var goldAlbedo = ((byte)230, (byte)190, (byte)90);
+            var gold = Render(128, (254, 100, 158), goldAlbedo, lighting, wallTex);
+            var goldDielectric = Render(128, (254, 100, 0), goldAlbedo, lighting, wallTex);
+            Assertions.Check(MaxDiff(gold, goldDielectric) > 12,
+                $"Environment gold (RT0.a 128, RT1.b 0.62) is metal (differs from the dielectric by {MaxDiff(gold, goldDielectric)})");
+
+            // Sky: the G-Buffer's sky marker gets no light even over valid depth, and raw depth 0 leaves the frame as it was.
+            var gbufSky = Render(255, (0, 0, 0), ((byte)0, (byte)0, (byte)0), lighting, wallTex, normal: ((byte)0, (byte)0, (byte)0));
+            var depthSky = Render(255, (0, 0, 0), ((byte)0, (byte)0, (byte)0), final, skyTex, normal: ((byte)0, (byte)0, (byte)0));
+            var gbufSkyPx = Pixel(gbufSky, W, W / 2, H / 2);
+            var depthSkyPx = Pixel(depthSky, W, W / 2, H / 2);
+            Assertions.Check(gbufSkyPx.R + gbufSkyPx.G + gbufSkyPx.B == 0 && Math.Abs(depthSkyPx.R - 15) <= 1 && Math.Abs(depthSkyPx.B - 15) <= 1,
+                $"Sky stays untouched (G-Buffer sky lit {gbufSkyPx}, depth sky {depthSkyPx} vs 15)");
+
+            // No G-Buffer this frame: the pass draws nothing and the pipeline says it is waiting for one.
+            var none = Render(128, (0, 153, 0), grey, final, wallTex, withGBuffer: false);
+            var waiting = pipeline.LastWaitingForGBuffer && !pipeline.LastRenderHadGBuffer;
+            var nonePx = Pixel(none, W, W / 2, H / 2);
+            Render(128, (0, 153, 0), grey, final, wallTex);
+            Assertions.Check(waiting && Math.Abs(nonePx.R - 15) <= 1 && !pipeline.LastWaitingForGBuffer,
+                $"Without a captured G-Buffer shader lights report waiting for it ({waiting}) and leave the frame ({nonePx}); with one the status clears");
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref staging);
+            D3D11Interop.SafeRelease(ref skyTex);
+            D3D11Interop.SafeRelease(ref wallTex);
+            D3D11Interop.SafeRelease(ref context);
+            D3D11Interop.SafeRelease(ref device);
+        }
+    }
+
+    private static nint CreateBgra8A(nint device, int w, int h, byte b, byte g, byte r, byte a)
+    {
+        var data = new byte[w * h * 4];
+        for (var i = 0; i < data.Length; i += 4) { data[i] = b; data[i + 1] = g; data[i + 2] = r; data[i + 3] = a; }
+        return CreateBgra8Bytes(device, w, h, data);
     }
 
     static void VerifyShaderLightsShadowAndDepthNormalUpgradeWarp()

@@ -32,6 +32,8 @@ internal sealed unsafe class SsgiPass : IPostFxPass
 
     public bool ShowsDebugView(in PostFxFrameData frame) => frame.Ssgi.DebugView != 0u;
 
+    public bool NeedsGBuffer(in PostFxFrameData frame) => true;
+
     public bool Execute(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame) || ctx.DepthSrv == 0 || ctx.GBufNormalSrv == 0 || ctx.GBufAlbedoSrv == 0)

@@ -34,7 +34,7 @@ internal sealed unsafe class BokehDofPass : IPostFxPass
 
     public bool IsActive(in PostFxFrameData frame) => frame.DofActive && frame.Dof.MaxBlurPx > 0f;
 
-    public bool ShowsDebugView(in PostFxFrameData frame) => frame.Dof.DebugView != 0u;
+    // No ShowsDebugView: focus peaking is a framing aid over the finished look, so the colour grade still runs after it.
 
     public bool Execute(in PostFxExecContext ctx)
     {

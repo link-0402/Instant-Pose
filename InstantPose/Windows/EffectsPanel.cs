@@ -108,6 +108,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 problem = fx.SetShaderLights(next);
             return;
         }
+        DrawGBufferStatus(fx.Status, "fx-sl-gbuf", "shader lights");
 
         var (anchor, camFwd) = ResolveLightAnchor(session);
         if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add light##fx-sl-add", "Add a shader PBR light in front of the camera.",
@@ -369,6 +370,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 problem = fx.SetSsgi(next);
             return;
         }
+        DrawGBufferStatus(fx.Status, "fx-gi-gbuf", "bounce light");
 
         var firstPreset = true;
         foreach (var preset in SsgiPresets.Names)
@@ -427,6 +429,18 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (changed)
             problem = fx.SetSsgi(next);
+    }
+
+    /// <summary>The G-Buffer line under a section that can't draw without it (shader lights, SSGI); shown without the
+    /// Experimental captures being open.</summary>
+    private static void DrawGBufferStatus(PostFxStatus st, string id, string what)
+    {
+        if (st.GBufferWaiting)
+            Ui.Banner(id, Severity.Warning, $"G-Buffer not captured this frame, so {what} can't draw. It is captured while the game draws the 3D scene; if this stays, the capture didn't find the scene's G-Buffer pass.");
+        else if (st.GBufferActive)
+            Ui.HintWrapped($"G-Buffer captured ({st.GBufferWidth}x{st.GBufferHeight}).");
+        else
+            Ui.HintWrapped("Waiting for the G-Buffer...");
     }
 
     private static (Vector3 Anchor, Vector3 Forward) ResolveLightAnchor(PoseSession session)
@@ -758,6 +772,9 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             }
             ImGui.EndCombo();
         }
+
+        if (fx.Status is { FramesRendered: > 0, GBufferActive: false })
+            Ui.HintWrapped("No G-Buffer this frame: AO takes normals from depth alone, coloured bounce is off, and highlight protection assumes a mid-grey surface.");
 
         if (ImGui.TreeNode("More###fx-dl-ao-more"))
         {

@@ -143,6 +143,9 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
     public uint LastDepthBindFlags { get; private set; }
 
     public bool LastRenderHadGBuffer { get; private set; }
+    /// <summary>The last frame had an active pass that needs the G-Buffer (shader lights, SSGI) but no G-Buffer was captured,
+    /// so that pass drew nothing.</summary>
+    public bool LastWaitingForGBuffer { get; private set; }
     public IReadOnlyList<IPostFxPass> Passes => passes;
 
     public void Register(IPostFxPass pass)
@@ -308,15 +311,19 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         }
 
         var activePasses = 0;
+        var waitingForGBuffer = false;
         if (!frame.Bypass)
         {
             for (var i = 0; i < passes.Count; i++)
             {
-                if (passes[i].IsActive(frame))
-                    activePasses++;
+                if (!passes[i].IsActive(frame))
+                    continue;
+                activePasses++;
+                waitingForGBuffer |= !gbufAvailable && passes[i].NeedsGBuffer(frame);
             }
         }
         LastActivePassCount = activePasses;
+        LastWaitingForGBuffer = waitingForGBuffer;
 
         if (frame.Bypass || (activePasses == 0 && (debugMode == 0 || debugSrv == 0)))
             return true;

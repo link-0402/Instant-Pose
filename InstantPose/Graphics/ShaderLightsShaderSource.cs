@@ -125,6 +125,25 @@ float2 ProjectViewToUv(float3 vPos)
     return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
 
+// Opaque G-Buffer as measured in game: RT0 = world normal (2c-1) with a = character shader ID + 32 or 128 on environment;
+// sky is (0,0,0) with a = 255. RT1 = (specular/cavity-like, roughness, metalness, 0): RT1.r is no AO (0 on foliage), and
+// RT1.b is metalness only on environment pixels (skin rows hold a constant 0.6, hair 0.18). RT2 albedo is gamma 2.
+bool IsGBufferSky(float4 rt0)
+{
+    return rt0.a > 0.998 && dot(rt0.rgb, rt0.rgb) < 1e-5;
+}
+
+bool IsEnvironmentPixel(float4 rt0)
+{
+    return abs(rt0.a * 255.0 - 128.0) < 0.5;
+}
+
+float3 AlbedoLinear(float3 rt2)
+{
+    float3 a = saturate(rt2);
+    return a * a;
+}
+
 float IGN(float2 pixelPos)
 {
     return frac(52.9829189 * frac(dot(pixelPos, float2(0.06711056, 0.00583715))));
@@ -293,20 +312,18 @@ float4 PS_ShaderLights(VSOut i) : SV_Target
 
     if (zSolid < Plane0.y * 0.95)
     {
-        float3 encN = GBufNormalTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufNormalTex), 0).rgb;
-        float3 nW = encN * 2.0 - 1.0;
+        float4 rt0 = GBufNormalTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufNormalTex), 0);
+        float3 nW = rt0.rgb * 2.0 - 1.0;
         float nLen2 = dot(nW, nW);
-        if (nLen2 >= 0.05)
+        if (!IsGBufferSky(rt0) && nLen2 > 1e-4)
         {
             hasSolid = true;
             nW *= rsqrt(nLen2);
 
             float3 mat = GBufMaterialTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufMaterialTex), 0).rgb;
-            float3 albSrgb = GBufAlbedoTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufAlbedoTex), 0).rgb;
-            float ao = saturate(mat.r * 0.65 + 0.35);
+            float3 albedoLin = AlbedoLinear(GBufAlbedoTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufAlbedoTex), 0).rgb);
             float roughness = CamUp0.w > 1e-3 ? saturate(CamUp0.w) : clamp(mat.g, 0.06, 0.98);
-            float metallic = saturate(mat.b);
-            float3 albedoLin = pow(max(albSrgb, 0.002), 2.2);
+            float metallic = IsEnvironmentPixel(rt0) ? saturate(mat.b) : 0.0;
 
             float3 pView = ViewPosAt(i.Uv, zSolid);
             float3 pWorld = CamPos0.xyz + pView.x * CamRight0.xyz + pView.y * CamUp0.xyz + (-pView.z) * CamFwd0.xyz;
@@ -318,7 +335,7 @@ float4 PS_ShaderLights(VSOut i) : SV_Target
                 accumSolid += EvaluateLight(Lights[k], pWorld, pView, nW, vWorld, albedoLin, roughness, metallic, jitter, sh);
                 minShadowSolid = min(minShadowSolid, sh);
             }
-            accumSolid *= CamFwd0.w * ao;
+            accumSolid *= CamFwd0.w;
         }
     }
 
@@ -386,10 +403,10 @@ float4 PS_ShaderLights(VSOut i) : SV_Target
             float3 hairAlbSrgb = hAlbSum / hairW;
             float avgZHair = hZSum / hairW;
 
-            float hairAo = saturate(hairMat.r * 0.65 + 0.35);
+            // The hair capture's RT0.a is coverage, not a shader ID; hair is never metal (its RT1.b row holds 0.18).
             float hairRoughness = CamUp0.w > 1e-3 ? saturate(CamUp0.w) : clamp(hairMat.g, 0.12, 0.98);
-            float hairMetallic = saturate(hairMat.b);
-            float3 hairAlbedoLin = pow(max(hairAlbSrgb, 0.002), 2.2);
+            float hairMetallic = 0.0;
+            float3 hairAlbedoLin = AlbedoLinear(hairAlbSrgb);
 
             float3 pViewH = ViewPosAt(i.Uv, avgZHair);
             float3 pWorldH = CamPos0.xyz + pViewH.x * CamRight0.xyz + pViewH.y * CamUp0.xyz + (-pViewH.z) * CamFwd0.xyz;
@@ -403,7 +420,7 @@ float4 PS_ShaderLights(VSOut i) : SV_Target
                 accumHair += EvaluateLight(Lights[k], pWorldH, pViewH, hairNw, vWorldH, hairAlbedoLin, hairRoughness, hairMetallic, jitter, sh);
                 minShadowHair = min(minShadowHair, sh);
             }
-            accumHair *= CamFwd0.w * hairAo;
+            accumHair *= CamFwd0.w;
 
             accum = accumHair * hairCov + accumSolid * (1.0 - hairCov);
             minShadow = lerp(minShadowSolid, minShadowHair, hairCov);

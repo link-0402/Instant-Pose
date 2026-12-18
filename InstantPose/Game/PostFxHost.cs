@@ -81,6 +81,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     private bool lastWasPreUi;
     private string? lastProblem;
     private bool lastGBufActive;
+    private bool lastGBufWaiting;
     private uint lastGBufWidth, lastGBufHeight;
     private float smoothedFocusDist = 3.0f;
     private float lastFocusDistanceMeters = 3.0f;
@@ -256,7 +257,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 lastProblem ?? p?.Problem,
                 lastGBufActive,
                 lastGBufWidth,
-                lastGBufHeight);
+                lastGBufHeight,
+                lastGBufWaiting);
         }
     }
 
@@ -313,6 +315,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             renderedThisFrame = false;
             lastWasPreUi = false;
             lastGBufActive = false;
+            lastGBufWaiting = false;
             lastGBufWidth = 0;
             lastGBufHeight = 0;
             ReleaseTrackedCapturePointers();
@@ -841,27 +844,32 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 var gbufAct = gbufTracker.OnBind(
                     numViews, rtv0Tex, rtv1Tex, rtv2Tex, dsvTex, w0, h0, solidDepthTex, minW, minH,
                     renderedThisFrame, out _, out _, out _);
+                // The tracked pointers hold references; Disable() releases them from the framework thread, so swapping,
+                // copying and releasing them all happen under renderLock.
                 if (gbufAct == GBufferBindAction.TrackCurrent && rtv0Tex != 0 && rtv1Tex != 0 && rtv2Tex != 0)
-                {
-                    ReleaseGBufTrackedPointers();
-                    D3D11Interop.AddRef(rtv0Tex);
-                    D3D11Interop.AddRef(rtv1Tex);
-                    D3D11Interop.AddRef(rtv2Tex);
-                    gbufTrackedRtv0 = rtv0Tex;
-                    gbufTrackedRtv1 = rtv1Tex;
-                    gbufTrackedRtv2 = rtv2Tex;
-                }
-                else if (gbufAct == GBufferBindAction.CopyTracked && gbufTrackedRtv0 != 0 && gbufTrackedRtv1 != 0 && gbufTrackedRtv2 != 0)
                 {
                     lock (renderLock)
                     {
-                        if (!disposed && targetDevice != 0)
+                        ReleaseGBufTrackedPointers();
+                        D3D11Interop.AddRef(rtv0Tex);
+                        D3D11Interop.AddRef(rtv1Tex);
+                        D3D11Interop.AddRef(rtv2Tex);
+                        gbufTrackedRtv0 = rtv0Tex;
+                        gbufTrackedRtv1 = rtv1Tex;
+                        gbufTrackedRtv2 = rtv2Tex;
+                    }
+                }
+                else if (gbufAct == GBufferBindAction.CopyTracked)
+                {
+                    lock (renderLock)
+                    {
+                        if (!disposed && targetDevice != 0 && gbufTrackedRtv0 != 0 && gbufTrackedRtv1 != 0 && gbufTrackedRtv2 != 0)
                         {
                             gbufCapture ??= new GBufferCaptureResources(targetDevice);
                             gbufCapture.CopyFrom(context, gbufTrackedRtv0, gbufTrackedRtv1, gbufTrackedRtv2);
                         }
+                        ReleaseGBufTrackedPointers();
                     }
-                    ReleaseGBufTrackedPointers();
                 }
 
                 if (depthTex != 0 && depthTex != solidDepthTex)
@@ -871,25 +879,28 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                         renderedThisFrame, out _, out _, out _);
                     if (hairAct == GBufferBindAction.TrackCurrent && rtv0Tex != 0 && rtv1Tex != 0 && rtv2Tex != 0)
                     {
-                        ReleaseHairGBufTrackedPointers();
-                        D3D11Interop.AddRef(rtv0Tex);
-                        D3D11Interop.AddRef(rtv1Tex);
-                        D3D11Interop.AddRef(rtv2Tex);
-                        hairGBufTrackedRtv0 = rtv0Tex;
-                        hairGBufTrackedRtv1 = rtv1Tex;
-                        hairGBufTrackedRtv2 = rtv2Tex;
+                        lock (renderLock)
+                        {
+                            ReleaseHairGBufTrackedPointers();
+                            D3D11Interop.AddRef(rtv0Tex);
+                            D3D11Interop.AddRef(rtv1Tex);
+                            D3D11Interop.AddRef(rtv2Tex);
+                            hairGBufTrackedRtv0 = rtv0Tex;
+                            hairGBufTrackedRtv1 = rtv1Tex;
+                            hairGBufTrackedRtv2 = rtv2Tex;
+                        }
                     }
-                    else if (hairAct == GBufferBindAction.CopyTracked && hairGBufTrackedRtv0 != 0 && hairGBufTrackedRtv1 != 0 && hairGBufTrackedRtv2 != 0)
+                    else if (hairAct == GBufferBindAction.CopyTracked)
                     {
                         lock (renderLock)
                         {
-                            if (!disposed && targetDevice != 0)
+                            if (!disposed && targetDevice != 0 && hairGBufTrackedRtv0 != 0 && hairGBufTrackedRtv1 != 0 && hairGBufTrackedRtv2 != 0)
                             {
                                 hairGBufCapture ??= new GBufferCaptureResources(targetDevice);
                                 hairGBufCapture.CopyFrom(context, hairGBufTrackedRtv0, hairGBufTrackedRtv1, hairGBufTrackedRtv2);
                             }
+                            ReleaseHairGBufTrackedPointers();
                         }
-                        ReleaseHairGBufTrackedPointers();
                     }
                 }
             }
@@ -1375,24 +1386,35 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         return (1f + man / 32f) * MathF.Pow(2f, exp - 15);
     }
 
+    // The tracked G-Buffer pointers are swapped on the render thread and released from the framework thread too
+    // (Disable, DisableHooks), so every touch takes renderLock (re-entrant) and a game texture is released exactly once.
     private void ReleaseGBufTrackedPointers()
     {
-        D3D11Interop.SafeRelease(ref gbufTrackedRtv0);
-        D3D11Interop.SafeRelease(ref gbufTrackedRtv1);
-        D3D11Interop.SafeRelease(ref gbufTrackedRtv2);
+        lock (renderLock)
+        {
+            D3D11Interop.SafeRelease(ref gbufTrackedRtv0);
+            D3D11Interop.SafeRelease(ref gbufTrackedRtv1);
+            D3D11Interop.SafeRelease(ref gbufTrackedRtv2);
+        }
     }
 
     private void ReleaseHairGBufTrackedPointers()
     {
-        D3D11Interop.SafeRelease(ref hairGBufTrackedRtv0);
-        D3D11Interop.SafeRelease(ref hairGBufTrackedRtv1);
-        D3D11Interop.SafeRelease(ref hairGBufTrackedRtv2);
+        lock (renderLock)
+        {
+            D3D11Interop.SafeRelease(ref hairGBufTrackedRtv0);
+            D3D11Interop.SafeRelease(ref hairGBufTrackedRtv1);
+            D3D11Interop.SafeRelease(ref hairGBufTrackedRtv2);
+        }
     }
 
     private void ReleaseTrackedCapturePointers()
     {
-        ReleaseGBufTrackedPointers();
-        ReleaseHairGBufTrackedPointers();
+        lock (renderLock)
+        {
+            ReleaseGBufTrackedPointers();
+            ReleaseHairGBufTrackedPointers();
+        }
     }
 
     private NormalProbeResult? SampleCenterNormalProbe(nint ctx)
@@ -1609,7 +1631,13 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             inOurRender = true;
             try
             {
-                if (pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex))
+                var rendered = pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex);
+                // G-Buffer status follows every frame, also one where a pass failed, so the panel never shows a stale line.
+                lastGBufActive = pipeline.LastRenderHadGBuffer;
+                lastGBufWaiting = pipeline.LastWaitingForGBuffer;
+                lastGBufWidth = captures.GBufferWidth;
+                lastGBufHeight = captures.GBufferHeight;
+                if (rendered)
                 {
                     Interlocked.Increment(ref framesRendered);
                     if (isPreUi)
@@ -1617,9 +1645,6 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     else
                         Interlocked.Increment(ref fallbackFrames);
                     lastWasPreUi = isPreUi;
-                    lastGBufActive = pipeline.LastRenderHadGBuffer;
-                    lastGBufWidth = captures.GBufferWidth;
-                    lastGBufHeight = captures.GBufferHeight;
                     lastProblem = pipeline.Problem ?? gbufCapture?.Problem ?? hairGBufCapture?.Problem;
                 }
                 else

@@ -14,6 +14,10 @@ namespace InstantPose.Graphics;
 internal static class AmbientOcclusionShaderSource
 {
     public const string Hlsl = """
+// Written for Instant Pose from the papers, no code taken from their sample implementations:
+//   Jimenez, Wu, Pesce, Jarabo 2016, "Practical Real-Time Strategies for Accurate Indirect Occlusion" (GTAO: slices
+//   around the view vector, projected normal, cosine-weighted slice integral, and the multi-bounce fit);
+//   Therrien, Levesque, Gilet 2023, "Screen Space Indirect Lighting with Visibility Bitmask" (sector bitmask, thickness).
 cbuffer AoConstants : register(b0)
 {
     float4 Out0;    // OutW, OutH, InvOutW, InvOutH

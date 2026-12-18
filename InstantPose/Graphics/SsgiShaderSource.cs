@@ -85,12 +85,14 @@ float2 ClampGBufUv(float2 uv, Texture2D<float4> tex)
     return clamp(uv * scale, halfTexel, max(scale - halfTexel, halfTexel));
 }
 
+// RT0 = world normal (2c-1); sky is (0,0,0) with a = 255 (measured in game). RT2 albedo is gamma 2.
 bool TrySampleViewNormal(float2 uv, out float3 nView)
 {
-    float3 enc = GBufNormalTex.SampleLevel(PointClamp, ClampGBufUv(uv, GBufNormalTex), 0).rgb;
-    float3 nW = enc * 2.0 - 1.0;
+    float4 rt0 = GBufNormalTex.SampleLevel(PointClamp, ClampGBufUv(uv, GBufNormalTex), 0);
+    float3 nW = rt0.rgb * 2.0 - 1.0;
     float len2 = dot(nW, nW);
-    if (len2 < 0.05)
+    bool sky = rt0.a > 0.998 && dot(rt0.rgb, rt0.rgb) < 1e-5;
+    if (sky || len2 < 1e-4)
     {
         nView = float3(0.0, 0.0, 1.0);
         return false;
@@ -254,8 +256,8 @@ float4 PS_SsgiCombine(VSOut i) : SV_Target
     if (Flags0.w == 2u) // RawBounce
         return float4(max(rawBounce, 0.0), src.a);
 
-    float3 albSrgb = GBufAlbedoTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufAlbedoTex), 0).rgb;
-    float3 albedoLin = pow(max(albSrgb, 0.04), 2.2);
+    float3 albEnc = saturate(GBufAlbedoTex.SampleLevel(PointClamp, ClampGBufUv(i.Uv, GBufAlbedoTex), 0).rgb);
+    float3 albedoLin = albEnc * albEnc;
     float3 bounce = rawBounce * (albedoLin * 1.45 + 0.08);
     if (Flags0.w == 1u) // BounceOnly
         return float4(max(bounce, 0.0), src.a);

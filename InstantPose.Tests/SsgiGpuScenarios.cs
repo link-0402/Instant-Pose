@@ -108,7 +108,54 @@ internal static unsafe class SsgiGpuScenarios
             Assertions.Check(pxGi.R > pxGi.G + 20 && pxGi.R > pxGi.B + 20,
                 $"SSGI bounces bright red wall onto nearby white surface (R={pxGi.R}, G={pxGi.G}, B={pxGi.B})");
 
-            // 2. Full 11-pass chain (AO + Phase 9b ShaderLights+SSGI + all 8 Tier 1 passes)
+            // 2. No G-Buffer this frame: SSGI draws nothing and the pipeline reports it is waiting for one.
+            D3D11Interop.SafeRelease(ref colorTex); colorTex = CreateRgba8FromBytes(device, W, H, giColor);
+            pipeline.Render(context, colorTex, depthTex, frameGi, default);
+            var giWaiting = pipeline.LastWaitingForGBuffer && !pipeline.LastRenderHadGBuffer;
+            var giNone = Pixel(ReadBack(context, colorTex, staging, W, H), W, W / 2 + 6, H / 2);
+            Assertions.Check(giWaiting && Math.Abs(giNone.R - 40) <= 1 && Math.Abs(giNone.G - 40) <= 1,
+                $"Without a captured G-Buffer SSGI reports waiting for it ({giWaiting}) and leaves the frame ({giNone})");
+
+            // 3. Sky (raw depth 0, RT0 (0,0,0) with a 255) in the top rows stays exactly as it was in the final image.
+            var skyDepth = (float[])giDepth.Clone();
+            var skyRt0 = (byte[])giRt0.Clone();
+            for (var y = 0; y < 16; y++)
+            {
+                for (var x = 0; x < W; x++)
+                {
+                    skyDepth[y * W + x] = 0f;
+                    var i = (y * W + x) * 4;
+                    skyRt0[i] = skyRt0[i + 1] = skyRt0[i + 2] = 0;
+                    skyRt0[i + 3] = 255;
+                }
+            }
+            var skyDepthTex = CreateDepthTexture(device, W, H, skyDepth);
+            var skyRt0Tex = CreateBgra8FromBytes(device, W, H, skyRt0);
+            try
+            {
+                gbuf.CopyFrom(context, skyRt0Tex, rt1, rt2);
+                D3D11Interop.SafeRelease(ref colorTex); colorTex = CreateRgba8FromBytes(device, W, H, giColor);
+                var finalGi = frameGi with
+                {
+                    Ssgi = SsgiMath.Build(ssgiSettings with { DebugView = SsgiDebugView.Final }, W, H, 0.1f, 1000f, Vector2.One, Vector2.One, true, true, true, false, (view, proj)),
+                };
+                pipeline.Render(context, colorTex, skyDepthTex, finalGi, captures);
+                var skyOut = ReadBack(context, colorTex, staging, W, H);
+                var skyMax = 0;
+                for (var y = 0; y < 16; y++)
+                    for (var x = 0; x < W; x++)
+                        for (var c = 0; c < 3; c++)
+                            skyMax = Math.Max(skyMax, Math.Abs(skyOut[(y * W + x) * 4 + c] - giColor[(y * W + x) * 4 + c]));
+                Assertions.Check(skyMax <= 1, $"SSGI leaves the sky untouched (largest change {skyMax})");
+                gbuf.CopyFrom(context, rt0, rt1, rt2);
+            }
+            finally
+            {
+                D3D11Interop.SafeRelease(ref skyRt0Tex);
+                D3D11Interop.SafeRelease(ref skyDepthTex);
+            }
+
+            // 4. Full 11-pass chain (AO + Phase 9b ShaderLights+SSGI + all 8 Tier 1 passes)
             D3D11Interop.SafeRelease(ref colorTex); colorTex = CreateRgba8FromBytes(device, W, H, giColor);
             var chainFrame = new PostFxFrameData
             {
