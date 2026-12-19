@@ -223,7 +223,7 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public (int? Light, string? Problem) AddLight(LightRecord light)
     {
-        var (view, problem) = session.Lights.Load(light.Values, light.Visible, light.Name, light.Gobo);
+        var (view, problem) = session.Lights.Load(light.Values, light.Visible, light.Name, light.Gobo, fixture: light.Fixture);
         return (view?.Id, problem);
     }
 

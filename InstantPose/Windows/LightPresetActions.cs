@@ -22,7 +22,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
     {
         bool visible;
         LightRead? read;
-        string? gobo = null;
+        string? gobo = null, fixture = null;
         if (id is { } light)
         {
             if (session.Lights.Find(light) is not { } view)
@@ -34,6 +34,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
             read = session.Lights.Read(light);
             visible = !view.Hidden;
             gobo = view.Gobo;
+            fixture = view.Fixture;
         }
         else
         {
@@ -43,7 +44,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
         if (read is not { } now)
             return (null, "That light is gone.");
         var anchor = Anchor();
-        var record = LightRecords.From(name.Trim(), now.Values, visible, anchor.Anchor, anchor.Spot, gobo);
+        var record = LightRecords.From(name.Trim(), now.Values, visible, anchor.Anchor, anchor.Spot, gobo, fixture);
         return LightRecords.Problem(record) is { } why ? (null, $"Couldn't save the light as a preset: {why}") : (record, null);
     }
 
@@ -69,7 +70,7 @@ internal sealed class LightPresetActions(PoseSession session, CameraPresetAction
             return (null, LightPresetStore.NoPreset, anchor);
         if (LightRecords.Place(record, anchor.Anchor == CameraAnchor.None ? null : anchor.Spot) is not { } values)
             return (null, LightRecords.NoAnchor, anchor);
-        var (light, problem) = session.Lights.Load(values, record.Visible, gobo: record.Gobo);
+        var (light, problem) = session.Lights.Load(values, record.Visible, gobo: record.Gobo, fixture: record.Fixture);
         return (light, problem, anchor);
     }
 }

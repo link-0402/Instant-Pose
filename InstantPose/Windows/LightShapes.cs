@@ -98,8 +98,9 @@ internal static class LightShapes
                 }
                 break;
             case LightShapeId.FlatLight:
-                var halfX = x * .5f;
-                var halfY = y * .5f;
+                // The lit rectangle: about 1 x 1 m per unit of the scale (S0 probe 4).
+                var halfX = x * (.5f * Side(light.Scale.X));
+                var halfY = y * (.5f * Side(light.Scale.Y));
                 strokes.Add(new LightStroke(Quad(position, halfX, halfY), LightStrokeKind.Shape));
                 strokes.Add(new LightStroke([position, position + z * Size], LightStrokeKind.Shape));
                 if (selected)
@@ -277,6 +278,9 @@ internal static class LightShapes
 
     /// <summary>Half a full angle in degrees, as radians, held to 0 to <see cref="MostAngle"/>; 0 when not finite.</summary>
     private static float Half(float degrees) => float.IsFinite(degrees) ? Math.Clamp(degrees * .5f * MathF.PI / 180f, 0, MostAngle) : 0;
+
+    /// <summary>A flat light's side from its scale: its size, 1 when it isn't finite.</summary>
+    private static float Side(float scale) => float.IsFinite(scale) ? MathF.Abs(scale) : 1;
 
     /// <summary>An angle in radians held to within <see cref="MostAngle"/> of 0; 0 when not finite.</summary>
     private static float Angle(float radians) => float.IsFinite(radians) ? Math.Clamp(radians, -MostAngle, MostAngle) : 0;

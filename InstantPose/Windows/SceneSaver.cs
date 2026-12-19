@@ -168,7 +168,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             row.Member ?? (session.Names.Player(row.Id) ? session.Names.Get(row.Id) : null), row.Creator)).ToList();
         var lightList = session.Lights;
         // A studio set's matching lights belong to the set, a duty stage's lights to the stage, not the scene.
-        var lights = lightList.Views.Where(view => !view.Unsaved).Select(view =>new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo)).ToList();
+        var lights = lightList.Views.Where(view => !view.Unsaved).Select(view =>new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo, view.Fixture)).ToList();
         var cameraList = session.Cameras;
         var cameras = cameraList.Cameras.Select(camera =>
         {

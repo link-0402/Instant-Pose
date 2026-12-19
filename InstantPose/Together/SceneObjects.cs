@@ -30,7 +30,8 @@ internal interface ISceneActors
 
 /// <summary>
 /// GPose Together's scene objects on Instant Pose's own lists (<see cref="ISceneGame"/>), through the calls a scene load makes
-/// (<c>SceneLoading</c>): a light as <see cref="LightRecords"/> writes it (its label, values, on or off, texture), made with
+/// (<c>SceneLoading</c>): a light as <see cref="LightRecords"/> writes it (its label, values with the scale, on or off, texture, fixture's name;
+/// a member from before the scale sends none, which reads as 1 by 1), made with
 /// <see cref="LightList.Load"/> and changed with its setters; a prop as <see cref="PropRecords"/> writes it, made with <see cref="PropSpawns.Add"/>
 /// and changed with its setters; a camera entry as <see cref="CameraRecords"/> writes it, its orbit and tracking left out (they name actors this
 /// client's own way), read as shown (the camera you look through is the view now), made with <see cref="CameraList.Keep"/> without a switch,
@@ -75,7 +76,7 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             case SceneKind.Light:
                 if (lights.Find(local) is not { } light || lights.Read(local) is not { } read)
                     return null;
-                var lightRecord = LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero, light.Gobo) with
+                var lightRecord = LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero, light.Gobo, light.Fixture) with
                 {
                     Link = Link(BoneLinkTarget.Light(local)),
                 };
@@ -165,6 +166,7 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
                 // A texture that doesn't go on leaves the light as it is, as when it is made: what the game took is read back.
                 if (lights.Find(id)?.Gobo != record.Gobo)
                     _ = record.Gobo is { } gobo ? lights.SetGobo(id, gobo) : lights.ClearGobo(id);
+                lights.NameFixture(id, record.Fixture);
                 made = id;
                 Link(BoneLinkTarget.Light(id), record.Link);
                 return ApplyResult.Applied;
@@ -173,7 +175,7 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             Delete(SceneKind.Light, id);
         }
         // A texture or a turn off that didn't go on leaves the light made: what the game took is read back as it is.
-        if (lights.Load(record.Values, record.Visible, record.Name, record.Gobo).Light is not { } loaded)
+        if (lights.Load(record.Values, record.Visible, record.Name, record.Gobo, fixture: record.Fixture).Light is not { } loaded)
             return ApplyResult.Failed;
         made = loaded.Id;
         Link(BoneLinkTarget.Light(made), record.Link);

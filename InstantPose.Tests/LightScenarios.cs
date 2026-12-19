@@ -80,7 +80,7 @@ internal static class LightScenarios
         new Vector3(5, 6, 7), Quaternion.Identity);
 
     private static readonly LightValues Edit = new(1, 3, new Vector3(9, 9, 9), 7f, 0.5f, 5f, 2, new Vector2(3, 4), 2f, 60f, 4f, 99f, 10f,
-        new Vector3(-1, -2, -3), Quaternion.CreateFromYawPitchRoll(1, 0, 0));
+        new Vector3(-1, -2, -3), Quaternion.CreateFromYawPitchRoll(1, 0, 0)) { Scale = new Vector2(2, 3) };
 
     /// <summary>
     /// A game holding lights by address, ours and GPose's camera lights in three slots; every call in order, and any touch of an address that
@@ -633,11 +633,12 @@ internal static class LightScenarios
     static void ShownPerShape()
     {
         const LightFields spot = LightFields.SpotLightAngleDegrees | LightFields.AngularFalloffDegrees;
-        const LightFields skew = LightFields.FlatLightSkewAngleDegrees;
-        Assertions.Check(LightDefaults.Shown(1) == (LightFields.All & ~LightFields.Range & ~spot & ~skew), "world: no range, no spot fields, no skew");
-        Assertions.Check(LightDefaults.Shown(2) == (LightFields.All & ~spot & ~skew), "point: no spot fields, no skew");
-        Assertions.Check(LightDefaults.Shown(3) == (LightFields.All & ~skew), "spot: its angle and angular falloff, no skew");
-        Assertions.Check(LightDefaults.Shown(4) == (LightFields.All & ~spot), "flat: its skew, no spot fields");
+        const LightFields skew = LightFields.FlatLightSkewAngleDegrees | LightFields.Scale;
+        Assertions.Check(LightDefaults.Shown(1) == (LightFields.All & ~LightFields.Range & ~spot & ~skew), "world: no range, no spot fields, no skew or scale");
+        Assertions.Check(LightDefaults.Shown(2) == (LightFields.All & ~spot & ~skew), "point: no spot fields, no skew or scale");
+        Assertions.Check(LightDefaults.Shown(3) == (LightFields.All & ~skew), "spot: its angle and angular falloff, no skew or scale");
+        Assertions.Check(LightDefaults.Shown(4) == (LightFields.All & ~LightFields.SpotLightAngleDegrees),
+            "flat: its skew, scale and angular falloff (its edge softness), no spot angle (it does nothing on a flat light, S0)");
         const LightFields common = LightFields.LightFlags | LightFields.LightShape | LightFields.Color | LightFields.Intensity | LightFields.FalloffType
             | LightFields.FalloffFactor | LightFields.ShadowPlaneNear | LightFields.ShadowPlaneFar | LightFields.CharacterShadowRange
             | LightFields.Position | LightFields.Rotation;

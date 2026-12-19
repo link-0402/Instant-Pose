@@ -36,7 +36,8 @@ internal enum LightFields
     CharacterShadowRange = 1 << 12,
     Position = 1 << 13,
     Rotation = 1 << 14,
-    All = (1 << 15) - 1,
+    Scale = 1 << 15,
+    All = (1 << 16) - 1,
 }
 
 /// <summary>How a camera light is turned off: ClientStructs' <c>EventGPoseController.DisableCameraLight</c>, or the toggle Brio and Ktisis call.</summary>
@@ -49,7 +50,7 @@ internal enum CameraLightMethod
 /// <summary>
 /// The render light's fields Instant Pose writes, by ClientStructs' <c>Render.Light</c> names (<c>LightFlags</c> +0x18, <c>LightShape</c> +0x1C,
 /// <c>ColorIntensity</c> +0x28 as colour and intensity, the shadow planes +0x60, <c>FalloffType</c> +0x68, the flat light's skew +0x70, the
-/// falloff, spot angle, angular falloff, range and character shadow range +0x80 to +0x90), with the scene light's position and turn.
+/// falloff, spot angle, angular falloff, range and character shadow range +0x80 to +0x90), with the scene light's position, turn and scale.
 /// </summary>
 internal readonly record struct LightValues(uint LightFlags, uint LightShape, Vector3 Color, float Intensity, float ShadowPlaneNear, float ShadowPlaneFar,
     uint FalloffType, Vector2 FlatLightSkewAngleDegrees, float FalloffFactor, float SpotLightAngleDegrees, float AngularFalloffDegrees, float Range,
@@ -57,6 +58,13 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
 {
     /// <summary>The highest <c>Render.LightFlags</c> bit ClientStructs names: SpecularHighlights 1 to SSAO_Omnishadows 32.</summary>
     public const uint KnownFlags = 63;
+
+    /// <summary>
+    /// The scene light's scale X and Y (its Z is left as the game holds it). A flat light lights a sharp rectangle of about 1 x 1 m per unit of
+    /// X and Y (S0 probe 4, 2026-12-19); other shapes' use of it is unmeasured. 1 by 1 for values made with the constructor; zero in a
+    /// <c>default</c>, which a write that doesn't take <see cref="LightFields.Scale"/> never reads.
+    /// </summary>
+    public Vector2 Scale { get; init; } = Vector2.One;
 
     /// <summary>These values with <paramref name="fields"/> taken from <paramref name="other"/>.</summary>
     public LightValues With(LightValues other, LightFields fields) => new(
@@ -74,11 +82,15 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
         Take(fields, LightFields.Range) ? other.Range : Range,
         Take(fields, LightFields.CharacterShadowRange) ? other.CharacterShadowRange : CharacterShadowRange,
         Take(fields, LightFields.Position) ? other.Position : Position,
-        Take(fields, LightFields.Rotation) ? other.Rotation : Rotation);
+        Take(fields, LightFields.Rotation) ? other.Rotation : Rotation)
+    {
+        Scale = Take(fields, LightFields.Scale) ? other.Scale : Scale,
+    };
 
     /// <summary>
     /// Why <paramref name="fields"/> of these values can't be written, or null: a number that isn't finite, a shape outside 1 to 4, a flag
-    /// ClientStructs doesn't name, a falloff type outside linear, quadratic and cubic, or a zero turn.
+    /// ClientStructs doesn't name, a falloff type outside linear, quadratic and cubic, or a zero turn. A scale only has to be finite: a world
+    /// light's scene object may hold any, and an import copies it.
     /// </summary>
     public string? Problem(LightFields fields)
     {
@@ -98,7 +110,8 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
             || Take(fields, LightFields.AngularFalloffDegrees) && !float.IsFinite(AngularFalloffDegrees)
             || Take(fields, LightFields.Range) && !float.IsFinite(Range)
             || Take(fields, LightFields.CharacterShadowRange) && !float.IsFinite(CharacterShadowRange)
-            || Take(fields, LightFields.Position) && !Finite(Position.X, Position.Y, Position.Z))
+            || Take(fields, LightFields.Position) && !Finite(Position.X, Position.Y, Position.Z)
+            || Take(fields, LightFields.Scale) && !Finite(Scale.X, Scale.Y))
             return "Enter valid numbers.";
         if (Take(fields, LightFields.Rotation) && !(Finite(Rotation.X, Rotation.Y, Rotation.Z, Rotation.W) && Rotation.LengthSquared() > 1e-12f))
             return "The rotation is invalid.";
@@ -199,8 +212,8 @@ internal static class LightDefaults
     public static LightFields Resettable(uint shape) => FieldsFor(shape) & ~(LightFields.LightShape | LightFields.Position | LightFields.Rotation);
 
     /// <summary>
-    /// The fields the light editor shows for a light of the shape: a world light has no range, only a spot light its spot angle and angular
-    /// falloff, only a flat light its skew.
+    /// The fields the light editor shows for a light of the shape: a world light has no range, only a spot light its spot angle, a spot or flat
+    /// light its angular falloff (a flat light's edge softness, S0 probe 4), only a flat light its skew and its scale (the lit rectangle's size).
     /// </summary>
     public static LightFields Shown(uint shape)
     {
@@ -208,9 +221,11 @@ internal static class LightDefaults
         if (shape == (uint)LightShapeId.WorldLight)
             fields &= ~LightFields.Range;
         if (shape != (uint)LightShapeId.SpotLight)
-            fields &= ~(LightFields.SpotLightAngleDegrees | LightFields.AngularFalloffDegrees);
+            fields &= ~LightFields.SpotLightAngleDegrees;
+        if (shape is not ((uint)LightShapeId.SpotLight or (uint)LightShapeId.FlatLight))
+            fields &= ~LightFields.AngularFalloffDegrees;
         if (shape != (uint)LightShapeId.FlatLight)
-            fields &= ~LightFields.FlatLightSkewAngleDegrees;
+            fields &= ~(LightFields.FlatLightSkewAngleDegrees | LightFields.Scale);
         return fields;
     }
 
@@ -324,10 +339,11 @@ internal interface ILightGame
 /// A light Instant Pose made, as the list shows it: its id (never used again in the session), its label, its game address (an identity key
 /// only), whether it was turned off, whether it was imported from a world light, that import while its original is still kept hidden, and the
 /// texture path it was given (P9.7; null for none), and whether it is a studio set's matching light (<see cref="StudioSets"/>) or a duty
-/// stage's light (<see cref="WorldStage"/>): the set's or the stage's, so no scene, autosave, lighting setup or light preset takes it.
+/// stage's light (<see cref="WorldStage"/>): the set's or the stage's, so no scene, autosave, lighting setup or light preset takes it. A light made
+/// as a fixture keeps the fixture's name (<see cref="LightFixtures"/>), which the editor shows while the light still matches it.
 /// </summary>
 internal sealed record LightView(int Id, string Label, nint Address, bool Hidden, bool Imported = false, LightImport? Import = null, string? Gobo = null,
-    bool Studio = false, bool Stage = false)
+    bool Studio = false, bool Stage = false, string? Fixture = null)
 {
     /// <summary>Whether the light belongs to a studio set or a stage, so it is left out of scenes, autosaves, lighting setups and light presets.</summary>
     public bool Unsaved => Studio || Stage;
@@ -404,6 +420,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
         /// <summary>The texture path given by <see cref="SetGobo"/>; null for none.</summary>
         public string? Gobo { get; set; }
+
+        /// <summary>The fixture it was made as or given (<see cref="LightFixtures"/>); null for none.</summary>
+        public string? Fixture { get; set; }
 
         /// <summary>The clock when <see cref="PollGobos"/> began asking the game to hand its texture over; null when it doesn't.</summary>
         public long? GoboPolling { get; set; }
@@ -614,6 +633,47 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         return Make(values with { Position = pose.Position, Rotation = LightAim.From(pose) }, LightDefaults.FieldsFor(shape));
     }
 
+    /// <summary>Makes a light of the fixture at the camera, looking where it looks, with the fixture's values (<see cref="LightFixture.Values"/>). The light, or null with why not.</summary>
+    public (LightView? Light, string? Problem) Add(LightFixture fixture)
+    {
+        if (!game.InGPose)
+            return (null, NotInGPose);
+        if (!LightDefaults.Spawnable(fixture.Shape))
+            return (null, LightDefaults.ShapeRefused(fixture.Shape));
+        if (game.CameraPose is not { } pose || !FreeCameraMotion.Finite(pose))
+            return (null, NoCamera);
+        var (made, problem) = Make(fixture.Values() with { Position = pose.Position, Rotation = LightAim.From(pose) }, LightDefaults.FieldsFor(fixture.Shape));
+        if (made == null)
+            return (null, problem);
+        Get(made.Id)!.Fixture = fixture.Name;
+        return (Find(made.Id), null);
+    }
+
+    /// <summary>
+    /// Gives the light the fixture's fields (<see cref="FixtureFields"/>: its shape, switches, colour, intensity, falloff type, angles, range, skew
+    /// and scale; never its position or rotation) and remembers the fixture. Why not, or null.
+    /// </summary>
+    public string? SetFixture(int id, LightFixture fixture)
+    {
+        if (Set(id, fixture.Values(), FixtureFields) is { } problem)
+            return problem;
+        Get(id)!.Fixture = fixture.Name;
+        return null;
+    }
+
+    /// <summary>The fields <see cref="SetFixture"/> writes.</summary>
+    public const LightFields FixtureFields = LightFields.LightShape | LightFields.LightFlags | LightFields.Color | LightFields.Intensity | LightFields.FalloffType
+        | LightFields.SpotLightAngleDegrees | LightFields.AngularFalloffDegrees | LightFields.Range | LightFields.FlatLightSkewAngleDegrees | LightFields.Scale;
+
+    /// <summary>Remembers the fixture's name for the light (null for none; a scene's or another GPose Together member's, as saved) without writing a field. False for an unknown light.</summary>
+    public bool NameFixture(int id, string? fixture)
+    {
+        if (Get(id) is not { } light)
+            return false;
+        light.Fixture = LightFixtures.Find(fixture)?.Name;
+        return true;
+    }
+
     /// <summary>
     /// Makes a new light with every field of the light (flags, falloff type and skew included), at its place and turn, switched on whatever
     /// the source's state, and given the source's texture (<see cref="SetGobo"/>) when it has one. The light, or null with why not; a light
@@ -628,8 +688,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         if (!game.Alive(light.Address) || game.Read(light.Address) is not { } read)
             return (null, Gone(light));
         var (made, problem) = Make(read.Values, LightFields.All);
+        if (made != null)
+            Get(made.Id)!.Fixture = light.Fixture;
         if (made == null || light.Gobo is not { } gobo)
-            return (made, problem);
+            return (made == null ? null : Find(made.Id), problem);
         var texture = SetGobo(made.Id, gobo);
         return (Find(made.Id), texture);
     }
@@ -638,16 +700,18 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     /// Makes a new light with every field of the values (a preset's, placed: <see cref="LightRecords.Place"/>), labelled <paramref name="label"/>
     /// (a scene's saved label; "Light N" without one), then turns it off when <paramref name="visible"/> is false and gives it the texture
     /// <paramref name="gobo"/> (<see cref="SetGobo"/>) when there is one; <paramref name="studio"/> marks a studio set's light and
-    /// <paramref name="stage"/> a duty stage's. The light, or null with why not; a light made whose turn off or texture failed comes with that problem.
+    /// <paramref name="stage"/> a duty stage's; <paramref name="fixture"/> is the fixture's name it was saved with (<see cref="NameFixture"/>). The
+    /// light, or null with why not; a light made whose turn off or texture failed comes with that problem.
     /// </summary>
     public (LightView? Light, string? Problem) Load(LightValues values, bool visible, string? label = null, string? gobo = null, bool studio = false,
-        bool stage = false)
+        bool stage = false, string? fixture = null)
     {
         if (!game.InGPose)
             return (null, NotInGPose);
         var (made, problem) = Make(values, LightFields.All, label: label, studio: studio, stage: stage);
         if (made == null)
             return (made, problem);
+        NameFixture(made.Id, fixture);
         var off = visible ? null : SetVisible(made.Id, false);
         var texture = gobo == null ? null : SetGobo(made.Id, gobo);
         return (Find(made.Id), off ?? texture);
@@ -1240,5 +1304,6 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     private static string NotOn(int index) =>
         $"{CameraLabel(index)} isn't on, or can't be detected until a light has been added.";
 
-    private static LightView View(Light light) => new(light.Id, light.Label, light.Address, light.Hidden, light.Imported, light.Import, light.Gobo, light.Studio, light.Stage);
+    private static LightView View(Light light) =>
+        new(light.Id, light.Label, light.Address, light.Hidden, light.Imported, light.Import, light.Gobo, light.Studio, light.Stage, light.Fixture);
 }

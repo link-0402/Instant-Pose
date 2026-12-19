@@ -11,10 +11,11 @@ namespace InstantPose.Game;
 /// <see cref="CameraRecord"/>'s (Brio's light presets relative to the anchor's position, <c>Services/Models/LightDTO.cs</c>): the position
 /// relative to the GPose target or your GPose character, the turn the world's. Presets keep it in their file; P8's scene files embed the same
 /// JSON. A scene's light attached to a bone keeps its <paramref name="Link"/> (P9.5); a preset never keeps one. A spot or flat light's texture
-/// keeps its game path as <paramref name="Gobo"/> (P9.7), in presets and scenes alike.
+/// keeps its game path as <paramref name="Gobo"/> (P9.7), in presets and scenes alike. A light made as a fixture keeps the fixture's name as
+/// <paramref name="Fixture"/> (L1), for the editor's Fixture row only: the values stay the truth.
 /// </summary>
 internal sealed record LightRecord(string Name, LightValues Values, bool Visible = true, CameraAnchor Anchor = CameraAnchor.None, BoneLinkRecord? Link = null,
-    string? Gobo = null);
+    string? Gobo = null, string? Fixture = null);
 
 /// <summary>
 /// <see cref="LightRecord"/>'s maths and JSON, with no file and no game: a light's values made relative to an anchor and placed back by
@@ -27,7 +28,9 @@ internal sealed record LightRecord(string Name, LightValues Values, bool Visible
 /// (<see cref="BoneLinkRecords"/>): a record without the key reads as unlinked, so older files read as before at the same version, and one
 /// whose link can't be used is refused. The texture is optional the same way (<c>Gobo</c>, a path or null): one that isn't a path
 /// <see cref="GoboPaths"/> takes, or on a light that isn't spot or flat, is refused; whether the game has the file is asked when it is loaded.
-/// The offline tests compile this file.
+/// The scale (L1, <c>Scale</c>, X and Y) is optional too: a record without it reads as 1 by 1, so files, presets, setups and GPose Together
+/// members from before it read as before at the same version; one that isn't two finite numbers is refused. The fixture's name (<c>Fixture</c>,
+/// text or null) is optional; a name the catalog doesn't know isn't refused, it shows as Custom. The offline tests compile this file.
 /// </summary>
 internal static class LightRecords
 {
@@ -35,14 +38,19 @@ internal static class LightRecords
 
     public const string GoboKey = "Gobo";
 
+    public const string ScaleKey = "Scale";
+
+    public const string FixtureKey = "Fixture";
+
     public const string NoAnchor = "This preset is placed relative to an actor, but there's no GPose target or character.";
 
     /// <summary>
     /// The record of a light with <paramref name="values"/> and the texture <paramref name="gobo"/>, its position made relative to
-    /// <paramref name="anchor"/>'s spot (none: kept as the world's).
+    /// <paramref name="anchor"/>'s spot (none: kept as the world's); the light's <paramref name="fixture"/> is kept only while the values still
+    /// match it (<see cref="LightFixtures.Kept"/>).
     /// </summary>
-    public static LightRecord From(string name, LightValues values, bool visible, CameraAnchor anchor, Vector3 spot, string? gobo = null) =>
-        new(name, values with { Position = values.Position - At(anchor, spot) }, visible, anchor, Gobo: gobo);
+    public static LightRecord From(string name, LightValues values, bool visible, CameraAnchor anchor, Vector3 spot, string? gobo = null, string? fixture = null) =>
+        new(name, values with { Position = values.Position - At(anchor, spot) }, visible, anchor, Gobo: gobo, Fixture: LightFixtures.Kept(fixture, values));
 
     /// <summary>
     /// The record's values in the world, placed by <paramref name="spot"/> (the anchor's position now; ignored for a record with no anchor). Null
@@ -100,8 +108,10 @@ internal static class LightRecords
             ["CharacterShadowRange"] = v.CharacterShadowRange,
             ["Position"] = CameraRecords.Array(v.Position),
             ["Rotation"] = new JsonArray(v.Rotation.X, v.Rotation.Y, v.Rotation.Z, v.Rotation.W),
+            [ScaleKey] = CameraRecords.Array(v.Scale),
             [BoneLinkRecords.Key] = BoneLinkRecords.Write(record.Link),
             [GoboKey] = record.Gobo,
+            [FixtureKey] = record.Fixture,
         };
     }
 
@@ -131,8 +141,10 @@ internal static class LightRecords
                 CameraRecords.Number(root, "ShadowPlaneNear"), CameraRecords.Number(root, "ShadowPlaneFar"), CameraRecords.Required(root, "FalloffType").GetValue<uint>(),
                 skew, CameraRecords.Number(root, "FalloffFactor"), CameraRecords.Number(root, "SpotLightAngleDegrees"), CameraRecords.Number(root, "AngularFalloffDegrees"),
                 CameraRecords.Number(root, "Range"), CameraRecords.Number(root, "CharacterShadowRange"), CameraRecords.Vector3Of(root, "Position"),
-                new Quaternion(turn[0], turn[1], turn[2], turn[3])), CameraRecords.Required(root, "Visible").GetValue<bool>(), anchor, BoneLinkRecords.Read(root),
-                root.TryGetPropertyValue(GoboKey, out var gobo) && gobo != null ? gobo.GetValue<string>() : null);
+                new Quaternion(turn[0], turn[1], turn[2], turn[3])) { Scale = root.TryGetPropertyValue(ScaleKey, out var scale) && scale != null ? CameraRecords.Vector2Of(root, ScaleKey) : Vector2.One },
+                CameraRecords.Required(root, "Visible").GetValue<bool>(), anchor, BoneLinkRecords.Read(root),
+                root.TryGetPropertyValue(GoboKey, out var gobo) && gobo != null ? gobo.GetValue<string>() : null,
+                root.TryGetPropertyValue(FixtureKey, out var fixture) && fixture != null ? fixture.GetValue<string>() : null);
             if (Problem(record) is { } why)
                 return Refuse(why.TrimEnd('.'), out problem);
             return record;

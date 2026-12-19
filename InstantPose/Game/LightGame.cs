@@ -186,8 +186,10 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
             return null;
         return new LightRead(new LightValues((uint)render->LightFlags, (uint)render->LightShape, render->Color, render->Intensity,
             render->ShadowPlaneNear, render->ShadowPlaneFar, (uint)render->FalloffType, render->FlatLightSkewAngleDegrees, render->FalloffFactor,
-            render->SpotLightAngleDegrees, render->AngularFalloffDegrees, render->Range, render->CharacterShadowRange, light->Position, light->Rotation),
-            light->ObjectFlags, Drawn(light));
+            render->SpotLightAngleDegrees, render->AngularFalloffDegrees, render->Range, render->CharacterShadowRange, light->Position, light->Rotation)
+            {
+                Scale = new Vector2(light->Scale.X, light->Scale.Y),
+            }, light->ObjectFlags, Drawn(light));
     }
 
     /// <summary>The draw object's flags byte; <c>IsVisible</c> is its bits 0x09 both set (ClientStructs).</summary>
@@ -239,6 +241,10 @@ internal sealed unsafe partial class LightGame(Func<bool> gposing, Func<bool> un
             light->Position = values.Position;
         if (Has(LightFields.Rotation))
             light->Rotation = Quaternion.Normalize(values.Rotation);
+        // The scene object's scale X and Y, which the render light reads through its transform; Z is left as the game holds it (a flat light
+        // ignores it, S0 probe 4).
+        if (Has(LightFields.Scale))
+            light->Scale = new Vector3(values.Scale.X, values.Scale.Y, light->Scale.Z);
         Refresh(light);
         return true;
     }

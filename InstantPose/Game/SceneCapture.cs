@@ -17,8 +17,8 @@ internal readonly record struct ActorPlace(Vector3 Drawn, Vector3 DrawOffset, fl
 internal sealed record CaptureActor(ActorId Id, ActorKind Kind, string GameName, string? Rename, ActorPlace? Place, ModelPose? Model, bool Hidden,
     SpawnView? Spawn = null, ExpressionWeights? Expressions = null, string? Member = null, string? Creator = null);
 
-/// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id and its texture path.</summary>
-internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null);
+/// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id, its texture path and its fixture's name.</summary>
+internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null, string? Fixture = null);
 
 /// <summary>One camera of the camera editor: its name and kind, its setup and view as a switch would save them (null when they can't be read), its free state, whether it is current, and its list's id.</summary>
 internal sealed record CaptureCamera(string Name, CameraKind Kind, CameraSetup? Setup, CameraView? View, FreeState Free, bool Current, int Id = 0);
@@ -223,7 +223,7 @@ internal static class SceneCapture
                 left.Add($"Skipped {light.Label}: it's gone.");
                 continue;
             }
-            var record = into.Light(LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero, light.Gobo)) with
+            var record = into.Light(LightRecords.From(light.Label, read.Values, !light.Hidden, CameraAnchor.None, Vector3.Zero, light.Gobo, light.Fixture)) with
             {
                 Link = Link(BoneLinkTarget.Light(light.Id), light.Label, input.Links, ids, left),
             };

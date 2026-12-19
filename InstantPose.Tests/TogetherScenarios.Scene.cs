@@ -21,6 +21,7 @@ internal static partial class TogetherScenarios
     static void RunScene()
     {
         Scenarios.Run(SceneCodec);
+        Scenarios.Run(SceneLightScale);
         Scenarios.Run(SceneRoundTrip);
         Scenarios.Run(SceneNoEcho);
         Scenarios.Run(SceneLocksDeferNewer);
@@ -332,6 +333,33 @@ internal static partial class TogetherScenarios
                          TogetherCodec.Decode("""{"v":1,"k":"env","s":{"Version":99}}"""u8) == null &&
                          TogetherCodec.Decode("""{"v":1,"k":"stage","s":{"Id":null,"Radius":5,"Sky":false,"Layers":[1.5]}}"""u8) == null,
             "refused: a chunk index past its count, too many chunks, a void that isn't true or false, an environment it can't read, a layer that isn't whole");
+    }
+
+    /// <summary>
+    /// A light's scale and fixture in its scene record (L1): read from the light, made and changed on another member's side with them; a record
+    /// from a member before the scale (no Scale, no Fixture) makes or sets the light at 1 by 1 with no fixture.
+    /// </summary>
+    static void SceneLightScale()
+    {
+        var a = new SceneRig(new SyncIds(new Resolver()), () => 0, _ => { });
+        var b = new SceneRig(new SyncIds(new Resolver()), () => 0, _ => { });
+        var strip = a.Lights.Add(LightFixtures.Find("Strip softbox")!).Light!;
+        var record = a.Objects.Read(SceneKind.Light, strip.Id)!;
+        Assertions.Check(record[LightRecords.ScaleKey] is JsonArray { Count: 2 } scale && (float)scale[0]! == 0.3f && (float)scale[1]! == 1.6f &&
+                         (string?)record[LightRecords.FixtureKey] == "Strip softbox", "read: the light's scale and fixture in its record");
+        Assertions.Check(b.Objects.Apply(SceneKind.Light, null, record, out var made) == ApplyResult.Applied &&
+                         b.Lights.Read(made)!.Value.Values.Scale == new Vector2(0.3f, 1.6f) && b.Lights.Find(made) is { Fixture: "Strip softbox" },
+            "made on the other side with the scale and the fixture");
+        Assertions.Check(b.Objects.Read(SceneKind.Light, made)!.ToJsonString() == record.ToJsonString(), "read back there as sent: nothing to echo");
+
+        var old = (JsonObject)record.DeepClone();
+        old.Remove(LightRecords.ScaleKey);
+        old.Remove(LightRecords.FixtureKey);
+        Assertions.Check(b.Objects.Apply(SceneKind.Light, made, old, out var same) == ApplyResult.Applied && same == made &&
+                         b.Lights.Read(made)!.Value.Values.Scale == Vector2.One && b.Lights.Find(made) is { Fixture: null },
+            "changed by a member from before the scale: 1 by 1, no fixture, the same light");
+        Assertions.Check(b.Objects.Apply(SceneKind.Light, null, old, out var fresh) == ApplyResult.Applied && b.Lights.Read(fresh)!.Value.Values.Scale == Vector2.One,
+            "made from such a record: 1 by 1");
     }
 
     static void SceneRoundTrip()

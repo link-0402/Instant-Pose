@@ -43,25 +43,52 @@ internal sealed partial class BridgeTools
             }
             case "spawn":
             {
-                var shape = ShapeArgument(arguments["shape"]) ?? throw new ArgumentException("spawn: give shape, 1 to 4 or a name (WorldLight, PointLight, SpotLight, FlatLight).");
-                var made = OnFramework(() =>
+                if (FixtureArgument(arguments) is { } fixture)
+                {
+                    var made = OnFramework(() =>
+                    {
+                        var (light, why) = session.Lights.Add(fixture);
+                        return light ?? throw new ArgumentException(why);
+                    });
+                    return LightsChange(arguments, $"Made light {made.Id} ({made.Label}, the fixture {fixture.Name}) at the camera.", made.Id, null);
+                }
+                var shape = ShapeArgument(arguments["shape"]) ?? throw new ArgumentException("spawn: give shape, 1 to 4 or a name (WorldLight, PointLight, SpotLight, FlatLight), or fixture (a name fixtures lists).");
+                var spawned = OnFramework(() =>
                 {
                     var (light, why) = session.Lights.Add(shape);
                     return light ?? throw new ArgumentException(why);
                 });
-                return LightsChange(arguments, $"Made light {made.Id} ({made.Label}, {ShapeName(shape)}) at the camera.", made.Id, null);
+                return LightsChange(arguments, $"Made light {spawned.Id} ({spawned.Label}, {ShapeName(shape)}) at the camera.", spawned.Id, null);
             }
             case "set":
             {
-                var (values, fields) = LightValuesArgument(arguments);
+                var fixture = FixtureArgument(arguments);
+                var (values, fields) = fixture == null || arguments["values"] != null ? LightValuesArgument(arguments) : (default, LightFields.None);
                 var (id, camera) = LightTarget(arguments);
+                if (fixture != null && camera != null)
+                    throw new ArgumentException("set: a fixture goes on a light Instant Pose made (id), not a camera light.");
                 var message = OnFramework(() =>
                 {
-                    Refuse(camera is { } index ? session.Lights.SetCamera(index, values, fields) : session.HeldBy(InstantPose.Together.SceneKind.Light, id!.Value) ?? session.Lights.Set(id.Value, values, fields));
-                    return $"{(camera is { } slot ? LightList.CameraLabel(slot) : $"Light {id}")}: set {fields}.";
+                    // The fixture first, then any values given over it.
+                    if (fixture != null)
+                        Refuse(session.HeldBy(InstantPose.Together.SceneKind.Light, id!.Value) ?? session.Lights.SetFixture(id.Value, fixture));
+                    if (fields != LightFields.None)
+                        Refuse(camera is { } index ? session.Lights.SetCamera(index, values, fields) : session.HeldBy(InstantPose.Together.SceneKind.Light, id!.Value) ?? session.Lights.Set(id.Value, values, fields));
+                    return $"{(camera is { } slot ? LightList.CameraLabel(slot) : $"Light {id}")}: set {(fixture != null ? $"the fixture {fixture.Name}" : string.Empty)}"
+                        + $"{(fixture != null && fields != LightFields.None ? ", then " : string.Empty)}{(fields != LightFields.None ? fields.ToString() : string.Empty)}.";
                 });
                 return LightsChange(arguments, message, id, camera);
             }
+            case "fixtures":
+                return new JsonObject
+                {
+                    ["fixtures"] = new JsonArray([.. LightFixtures.All.Select(fixture => (JsonNode)new JsonObject
+                    {
+                        ["name"] = fixture.Name,
+                        ["shape"] = ShapeName(fixture.Shape),
+                        ["values"] = LightValuesNode(fixture.Values()),
+                    })]),
+                };
             case "clone":
             {
                 var (id, camera) = LightTarget(arguments);
@@ -286,7 +313,7 @@ internal sealed partial class BridgeTools
                     })]),
                 });
             default:
-                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, clone, move_to_camera, visible, delete, camera_light, probe, world, import, "
+                throw new ArgumentException($"Unknown action '{action}': get, spawn, set, fixtures, clone, move_to_camera, visible, delete, camera_light, probe, world, import, "
                     + "preset_list, preset_save, preset_load, preset_delete, record, attach, detach, gobo_set, gobo_clear, gobo_update or gobo_list.");
         }
     }
@@ -441,6 +468,8 @@ internal sealed partial class BridgeTools
             ["link"] = BoneLinkNode(BoneLinkTarget.Light(view.Id)),
             ["gobo"] = view.Gobo,
             ["texture"] = TextureNode(view.Address),
+            ["fixture"] = view.Fixture,
+            ["fixtureShown"] = session.Lights.Read(view.Id) is { } read ? LightFixtures.Shown(view.Fixture, read.Values) : null,
         };
         Summarise(node, view.Address, full);
         return node;
@@ -645,12 +674,22 @@ internal sealed partial class BridgeTools
 
     private static JsonObject LightReadNode(nint address, LightRead read)
     {
-        var v = read.Values;
-        return new JsonObject
+        var node = new JsonObject
         {
             ["address"] = Hex(address),
             ["visible"] = read.Visible,
             ["objectFlags"] = $"0x{read.ObjectFlags:X}",
+        };
+        foreach (var (key, value) in LightValuesNode(read.Values).ToArray())
+            node[key] = value?.DeepClone();
+        return node;
+    }
+
+    /// <summary>The values by <c>Render.Light</c>'s names, with the scene light's Position, Rotation and Scale (X and Y).</summary>
+    private static JsonObject LightValuesNode(LightValues v)
+    {
+        return new JsonObject
+        {
             ["LightFlags"] = v.LightFlags,
             ["LightShape"] = ShapeName(v.LightShape),
             ["Color"] = new JsonArray(Finite(v.Color.X), Finite(v.Color.Y), Finite(v.Color.Z)),
@@ -666,8 +705,17 @@ internal sealed partial class BridgeTools
             ["CharacterShadowRange"] = Finite(v.CharacterShadowRange),
             ["Position"] = Vector(v.Position),
             ["Rotation"] = Quaternion(v.Rotation),
+            ["Scale"] = new JsonArray(Finite(v.Scale.X), Finite(v.Scale.Y)),
         };
     }
+
+    /// <summary>fixture: a name from the catalog (case ignored; fixtures lists them), or null when not given.</summary>
+    private static LightFixture? FixtureArgument(JsonObject arguments) => String(arguments, "fixture") switch
+    {
+        null => null,
+        var name => LightFixtures.Find(name)
+            ?? throw new ArgumentException($"fixture: unknown '{name}': {string.Join(", ", LightFixtures.All.Select(fixture => fixture.Name))}."),
+    };
 
     private static string ShapeName(uint shape) => Enum.IsDefined((LightShapeId)shape) ? ((LightShapeId)shape).ToString() : shape.ToString();
 
@@ -705,7 +753,8 @@ internal sealed partial class BridgeTools
     {
         if (arguments["values"] is not JsonObject given || given.Count == 0)
             throw new ArgumentException("set: give values {field: value}: LightFlags, LightShape, Color, Intensity, ShadowPlaneNear, ShadowPlaneFar, FalloffType, "
-                + "FlatLightSkewAngleDegrees, FalloffFactor, SpotLightAngleDegrees, AngularFalloffDegrees, Range, CharacterShadowRange, Position, Rotation.");
+                + "FlatLightSkewAngleDegrees, FalloffFactor, SpotLightAngleDegrees, AngularFalloffDegrees, Range, CharacterShadowRange, Position, Rotation, Scale [x, y]; "
+                + "or fixture.");
         var values = default(LightValues);
         var fields = LightFields.None;
         foreach (var (name, node) in given)
@@ -730,6 +779,7 @@ internal sealed partial class BridgeTools
                 LightFields.CharacterShadowRange => values with { CharacterShadowRange = Numbers(node, name, 1)[0] },
                 LightFields.Position => values with { Position = Numbers(node, name, 3) is var p ? new Vector3(p[0], p[1], p[2]) : default },
                 LightFields.Rotation => values with { Rotation = RotationArgument(node) },
+                LightFields.Scale => values with { Scale = Numbers(node, name, 2) is var x ? new Vector2(x[0], x[1]) : default },
                 _ => throw new ArgumentException($"set: unknown field '{name}'."),
             };
             fields |= field;

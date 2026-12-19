@@ -35,7 +35,7 @@ internal static class LightRecordScenarios
     private static readonly Quaternion Turn = Quaternion.Normalize(new Quaternion(Third, -Tenth, 0.7f, 0.6f));
 
     private static readonly LightValues Awkward = new(LightValues.KnownFlags, (uint)LightShapeId.FlatLight, new Vector3(Third, Large, Tiny), Small, -0f, 17.000002f, 2,
-        new Vector2(-Third, 1.5707963f), Tenth, 179.99998f, 0.5f, 999.99994f, 110f, new Vector3(-12345.678f, Third, -0f), Turn);
+        new Vector2(-Third, 1.5707963f), Tenth, 179.99998f, 0.5f, 999.99994f, 110f, new Vector3(-12345.678f, Third, -0f), Turn) { Scale = new Vector2(Third, 1.6f) };
 
     private static readonly LightRecord KeyLight = new("Key light", Awkward, false, CameraAnchor.Target);
 
@@ -53,10 +53,10 @@ internal static class LightRecordScenarios
         Bits(a.ShadowPlaneNear, b.ShadowPlaneNear) && Bits(a.ShadowPlaneFar, b.ShadowPlaneFar) && a.FalloffType == b.FalloffType &&
         Bits(a.FlatLightSkewAngleDegrees, b.FlatLightSkewAngleDegrees) && Bits(a.FalloffFactor, b.FalloffFactor) && Bits(a.SpotLightAngleDegrees, b.SpotLightAngleDegrees) &&
         Bits(a.AngularFalloffDegrees, b.AngularFalloffDegrees) && Bits(a.Range, b.Range) && Bits(a.CharacterShadowRange, b.CharacterShadowRange) &&
-        Bits(a.Position, b.Position) && Bits(a.Rotation, b.Rotation);
+        Bits(a.Position, b.Position) && Bits(a.Rotation, b.Rotation) && Bits(a.Scale, b.Scale);
 
     private static bool SameBits(LightRecord a, LightRecord b) =>
-        a.Name == b.Name && a.Visible == b.Visible && a.Anchor == b.Anchor && SameBits(a.Values, b.Values);
+        a.Name == b.Name && a.Visible == b.Visible && a.Anchor == b.Anchor && a.Fixture == b.Fixture && SameBits(a.Values, b.Values);
 
     /// <summary>Written to text and read back, as a file holds it.</summary>
     private static LightRecord? Through(LightRecord record, out string? problem) =>

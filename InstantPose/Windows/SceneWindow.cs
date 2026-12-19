@@ -603,6 +603,19 @@ internal sealed class SceneWindow : ToolWindow
                 }
             }
             ImGui.Separator();
+            Ui.Hint("Fixtures");
+            foreach (var fixture in LightFixtures.All)
+            {
+                if (UiHelpers.MenuItem($"{fixture.Name}##fixture", null, $"{fixture.Help}\nAdded at the camera, facing where it faces."))
+                {
+                    var made = lights.Add(fixture);
+                    posing.Lights.Made(made);
+                    problem = made.Problem;
+                    if (made.Light != null)
+                        Show(ScenePick.Light);
+                }
+            }
+            ImGui.Separator();
             if (UiHelpers.MenuItem("Lighting setup...", null, "Place a set of lights around an actor's head, facing the camera."))
                 opening = SetupsPopup;
             ImGui.EndPopup();

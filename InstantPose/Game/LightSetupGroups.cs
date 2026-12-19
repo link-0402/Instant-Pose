@@ -90,7 +90,7 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
         var notes = new List<string>();
         foreach (var light in setup.Lights)
         {
-            var (view, problem) = lights.Load(LightSetupMath.Place(light.Values, centre, yaw, 1), light.Visible, light.Name, light.Gobo);
+            var (view, problem) = lights.Load(LightSetupMath.Place(light.Values, centre, yaw, 1), light.Visible, light.Name, light.Gobo, fixture: light.Fixture);
             if (view == null)
             {
                 Undo(made, null);
@@ -208,7 +208,8 @@ internal sealed class LightSetupGroups(LightList lights, SceneTree tree)
             // A studio set's matching light belongs to the set, a duty stage's light to the stage: never saved in a setup.
             if (lights.Find(id) is not { Unsaved: false } view || lights.Read(id) is not { } read)
                 continue;
-            records.Add(new LightRecord(view.Label, LightSetupMath.Capture(read.Values, group.Centre, group.Front, group.Size), !view.Hidden, Gobo: view.Gobo));
+            records.Add(new LightRecord(view.Label, LightSetupMath.Capture(read.Values, group.Centre, group.Front, group.Size), !view.Hidden, Gobo: view.Gobo,
+                Fixture: LightFixtures.Kept(view.Fixture, read.Values)));
         }
         if (records.Count == 0)
             return (null, NoLights);

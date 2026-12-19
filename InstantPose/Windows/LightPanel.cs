@@ -396,7 +396,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
                         problem = lights.RestoreCamera(camera.Index, LightFields.All);
                     Ui.HintWrapped("GPose's own camera light: turn it off in GPose's menu; changes reset when you leave GPose.");
                 }
-                DrawLight(lights, shape);
+                DrawLight(session, editor, view, shape);
                 // A camera light is GPose's own: only a light made here takes a texture.
                 if (pick.Id is { } own)
                     DrawTexture(session, own, view?.Gobo, shape);
@@ -405,9 +405,25 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         ImGui.PopID();
     }
 
-    private void DrawLight(LightList lights, uint shape)
+    /// <summary>
+    /// The Light tab's fields: for a light made its fixture (<see cref="LightFixtures"/>: picking one sets its fields; Custom once one of them is
+    /// changed), then the shape, the colour with its temperature, the intensity, the falloff type (a change keeps the subject's head as bright,
+    /// <see cref="LightFixtures.KeepLevel"/>), and the fields the shape shows.
+    /// </summary>
+    private void DrawLight(PoseSession session, PoseEditor? editor, LightView? view, uint shape)
     {
+        var lights = session.Lights;
         var shown = LightDefaults.Shown(shape);
+        // A camera light is GPose's own: only a light made here is given a fixture.
+        if (view != null)
+        {
+            var current = LightFixtures.Shown(view.Fixture, live);
+            var names = LightFixtures.All.Select(fixture => fixture.Name).ToArray();
+            Ui.Label("Fixture", "Sets the light up as a studio or household light. Shows Custom once you change its look.");
+            ImGui.SetNextItemWidth(RowWidth());
+            if (Choice("##fixture", current, names, Array.IndexOf(names, current)) is { } chosen)
+                problem = heldBy(view.Id) ?? lights.SetFixture(view.Id, LightFixtures.All[chosen]);
+        }
         if (PickRow("Shape", "Point shines all round, spot in a cone, flat from an area, world in one direction like the sun.", LightFields.LightShape,
                 lights, () => Choice("##shape", ShapeName(shape) + (LightDefaults.Spawnable(shape) ? string.Empty : $" ({shape})"), Shapes.Select(ShapeName).ToArray(),
                     Array.IndexOf(Shapes, shape)) is { } index ? Shapes[index] : (uint?)null) is { } newShape)
@@ -417,14 +433,21 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         if (Row("Colour", "Channels can go above 1 for a brighter light (a new light starts at 20).\nCtrl+click a box to type a value.", LightFields.Color, lights,
                 () => ImGui.ColorEdit3("##color", ref color, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr)))
             Write(lights, live with { Color = color }, LightFields.Color);
+        DrawKelvin(lights);
         var intensity = live.Intensity;
         if (Row("Intensity", null, LightFields.Intensity, lights, () => ImGui.DragFloat("##intensity", ref intensity, .01f, 0, 100, "%.3f")))
             Write(lights, live with { Intensity = intensity }, LightFields.Intensity);
 
         var falloffType = live.FalloffType;
-        if (PickRow("Falloff type", "The curve the light fades along with distance.", LightFields.FalloffType, lights,
+        if (PickRow("Falloff type", "The curve the light fades along with distance. Changing it keeps the actor's face as bright.", LightFields.FalloffType, lights,
                 () => Choice("##falloff-type", falloffType < FalloffNames.Length ? FalloffNames[falloffType] : $"Type {falloffType}", FalloffNames, (int)Math.Min(falloffType, int.MaxValue)) is { } type ? (uint)type : (uint?)null) is { } newType)
-            Write(lights, live with { FalloffType = newType }, LightFields.FalloffType);
+        {
+            // The subject's level kept: the intensity rescaled for the distance to the head (none read: the intensity stays).
+            var kept = SubjectHead(session, editor, live.Position) is { } head
+                ? LightFixtures.KeepLevel(live.Intensity, live.FalloffType, newType, Vector3.Distance(live.Position, head))
+                : live.Intensity;
+            Write(lights, live with { FalloffType = newType, Intensity = kept }, LightFields.FalloffType | LightFields.Intensity);
+        }
         var falloff = live.FalloffFactor;
         if (Row("Falloff", "How quickly the light fades with distance.", LightFields.FalloffFactor, lights, () => ImGui.DragFloat("##falloff", ref falloff, .01f, 0, 1000, "%.3f")))
             Write(lights, live with { FalloffFactor = falloff }, LightFields.FalloffFactor);
@@ -443,9 +466,16 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         if ((shown & LightFields.AngularFalloffDegrees) != 0)
         {
             var angular = live.AngularFalloffDegrees;
-            if (Row("Edge softness", "How gradually the cone's edge fades.", LightFields.AngularFalloffDegrees, lights,
+            if (Row("Edge softness", "How gradually the light's edge fades.", LightFields.AngularFalloffDegrees, lights,
                     () => ImGui.SliderFloat("##angular-falloff", ref angular, 0, 180, "%.1f°")))
                 Write(lights, live with { AngularFalloffDegrees = angular }, LightFields.AngularFalloffDegrees);
+        }
+        if ((shown & LightFields.Scale) != 0)
+        {
+            var scale = live.Scale;
+            if (Row("Size", "Width and height of the lit area, about 1 m each at 1.", LightFields.Scale, lights,
+                    () => ImGui.DragFloat2("##scale", ref scale, .01f, .01f, 20f, "%.2f")))
+                Write(lights, live with { Scale = scale }, LightFields.Scale);
         }
         if ((shown & LightFields.FlatLightSkewAngleDegrees) != 0)
         {
@@ -564,7 +594,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     private T? PickRow<T>(string label, string? help, LightFields field, LightList lights, Func<T?> widget) where T : struct
     {
         Ui.Label(label, help);
-        ImGui.SetNextItemWidth(MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X));
+        ImGui.SetNextItemWidth(RowWidth());
         var value = widget();
         ImGui.SameLine();
         if (Ui.IconButton($"reset-{field}", FontAwesomeIcon.UndoAlt, ResetHelp(), CanReset(field)))
@@ -574,6 +604,47 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
 
     private bool Row(string label, string? help, LightFields field, LightList lights, Func<bool> widget) =>
         PickRow<bool>(label, help, field, lights, () => widget() ? true : null) == true;
+
+    /// <summary>A row's widget width: what is left beside its reset button.</summary>
+    private static float RowWidth() =>
+        MathF.Max(40 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X);
+
+    // The colour temperature while its slider is held: read back from the colour it would fight the drag.
+    private Pick? kelvinFor;
+    private float kelvinHeld;
+
+    /// <summary>
+    /// The colour temperature (<see cref="LightKelvin"/>, 1900 to 10000 K): the colour's hue set to the temperature, its luminance kept. It shows
+    /// the temperature nearest the colour's hue; the Colour row's reset resets it too.
+    /// </summary>
+    private void DrawKelvin(LightList lights)
+    {
+        Ui.Label("Colour temperature", "Warm (low) to cool (high). Keeps the light as bright.");
+        ImGui.SetNextItemWidth(RowWidth());
+        var kelvin = kelvinFor == editing ? kelvinHeld : LightKelvin.Of(live.Color) ?? 6600f;
+        if (ImGui.SliderFloat("##kelvin", ref kelvin, LightKelvin.Min, LightKelvin.Max, "%.0f K"))
+            Write(lights, live with { Color = LightKelvin.Retint(live.Color, kelvin) }, LightFields.Color);
+        kelvinFor = ImGui.IsItemActive() ? editing : null;
+        kelvinHeld = kelvin;
+    }
+
+    /// <summary>
+    /// The head whose level the Falloff type row keeps: the posed actor's, else the tracked actor's nearest the light; null when none reads.
+    /// </summary>
+    private static Vector3? SubjectHead(PoseSession session, PoseEditor? editor, Vector3 light)
+    {
+        if (session.Bones is not { } bones)
+            return null;
+        if (editor?.Actor is { } posed && bones.Bone(new ActorId(posed.ObjectIndex, posed.Address), LightSetupActions.HeadBone) is { } head
+            && CameraMaths.Finite(head.Position))
+            return head.Position;
+        Vector3? nearest = null;
+        foreach (var actor in session.Tracker.Actors)
+            if (bones.Bone(new ActorId(actor.ObjectIndex, actor.Address), LightSetupActions.HeadBone) is { } other && CameraMaths.Finite(other.Position)
+                && (nearest is not { } best || Vector3.Distance(light, other.Position) < Vector3.Distance(light, best)))
+                nearest = other.Position;
+        return nearest;
+    }
 
     /// <summary>The reset button's tooltip: the field (or <paramref name="what"/>) back to GPose's value for a camera light, else a new light's of its shape.</summary>
     private string ResetHelp(string what = "") => editing.Camera != null
