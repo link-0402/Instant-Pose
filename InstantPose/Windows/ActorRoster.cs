@@ -369,7 +369,9 @@ internal sealed class ActorRoster : IDisposable
         session.Picks.Click(row.Id, ctrl, shift, [.. shown.Select(other => other.Id)]);
         if (ctrl || shift)
             return null;
-        return editor.PickActor(row.Index) ? null : "Finish the current edit first.";
+        return editor.PickActor(row.Index) ? null
+            : editor.Theirs(row.Index) ? "A GPose Together member poses this actor; it can't be posed here."
+            : "Finish the current edit first.";
     }
 
     /// <summary>Each framework tick, after the session's: the GPose target and the posed actor kept together as the two settings say.</summary>

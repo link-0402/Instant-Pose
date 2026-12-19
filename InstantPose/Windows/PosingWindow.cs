@@ -82,9 +82,12 @@ internal sealed class PosingWindow : ToolWindow
     private int[] actorIndices = [];
     private nint[] actorAddresses = [];
     private string[] actorLabels = [];
+    // The picker's own entries: the actors above less GPose Together members' (never posed here).
+    private int[] pickIndices = [];
+    private string[] pickLabels = [];
     private int actorNamesVersion = -1;
-    // The Hide player names setting and which actors were players when the picker's labels were made.
-    private (bool Hide, long Players) actorNamesHidden;
+    // The Hide player names setting, which actors were players and which were GPose Together members' when the picker's labels were made.
+    private (bool Hide, long Players, long Theirs) actorNamesHidden;
 
     // The shown tree, made again when the body's partials change.
     private Skeleton? treeModel;
@@ -701,23 +704,31 @@ internal sealed class PosingWindow : ToolWindow
         var actors = session.Tracker.Actors;
         var names = session.Names;
         var players = 0L;
+        var theirs = 0L;
         for (var i = 0; i < actors.Count; i++)
+        {
             if (actors[i].IsPlayer)
                 players |= 1L << (i & 63);
-        var hidden = (session.HidePlayerNames, players);
+            if (editor.Theirs(actors[i].ObjectIndex))
+                theirs |= 1L << (i & 63);
+        }
+        var hidden = (session.HidePlayerNames, players, theirs);
         if (!SameActors(actors) || actorNamesVersion != names.Version || actorNamesHidden != hidden)
         {
             actorIndices = actors.Select(a => a.ObjectIndex).ToArray();
             actorAddresses = actors.Select(a => a.Address).ToArray();
             actorLabels = actors.Select(session.PickerLabel).ToArray();
+            var ours = Enumerable.Range(0, actorIndices.Length).Where(i => !editor.Theirs(actorIndices[i])).ToArray();
+            pickIndices = ours.Select(i => actorIndices[i]).ToArray();
+            pickLabels = ours.Select(i => actorLabels[i]).ToArray();
             actorNamesVersion = names.Version;
             actorNamesHidden = hidden;
         }
-        var index = Array.IndexOf(actorIndices, actor.ObjectIndex);
+        var index = Array.IndexOf(pickIndices, actor.ObjectIndex);
         ImGui.SetNextItemWidth(width);
         using (Ui.Disabled(editor.Editing))
-            if (Ui.Combo("##actor", ref index, actorLabels) && (uint)index < (uint)actorIndices.Length)
-                editor.PickActor(actorIndices[index]);
+            if (Ui.Combo("##actor", ref index, pickLabels) && (uint)index < (uint)pickIndices.Length)
+                editor.PickActor(pickIndices[index]);
         if (editor.Editing)
             Ui.Tooltip("Finish the current edit first.");
     }

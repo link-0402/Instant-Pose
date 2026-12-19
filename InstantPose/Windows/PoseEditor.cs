@@ -124,6 +124,12 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>Whether the actor at an object index is a GPose Together stand-in (left out of freeze-all); null while Together isn't running.</summary>
     public Func<int, bool>? StandIn { get; set; }
 
+    /// <summary>
+    /// Whether the actor at the index is a GPose Together member's (a stand-in or their spawn): its pose comes from them and local edits never
+    /// reach them, so the editor never takes it.
+    /// </summary>
+    public bool Theirs(int objectIndex) => StandIn?.Invoke(objectIndex) == true;
+
     /// <summary>The skeleton slot the bone list, the overlay and the bone edits work on.</summary>
     public SkeletonSlot Slot { get; private set; } = SkeletonSlot.Body;
 
@@ -384,9 +390,12 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         ActorPose? actor = null;
         var actors = session.Tracker.Actors;
         foreach (var candidate in actors)
-            if (candidate.ObjectIndex == ActorIndex)
+            if (candidate.ObjectIndex == ActorIndex && !Theirs(candidate.ObjectIndex))
                 actor = candidate;
-        actor ??= session.Tracker.Find(session.YourCopy.Index) ?? (actors.Count > 0 ? actors[0] : null);
+        // A GPose Together member's actor is never taken: the first of ours instead.
+        actor ??= session.Tracker.Find(session.YourCopy.Index) is { } yours && !Theirs(yours.ObjectIndex)
+            ? yours
+            : actors.FirstOrDefault(candidate => !Theirs(candidate.ObjectIndex));
         if ((actor?.ObjectIndex ?? -1) != ActorIndex)
         {
             // The old actor is no longer tracked: the session forgot its model transform and dropped its undo steps, so a change
@@ -622,9 +631,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>Raised when the user picks an actor (<see cref="PickActor"/>), with its object index: the GPose target sync follows it.</summary>
     public event Action<int>? ActorPicked;
 
-    /// <summary>Makes the actor the one to pose; false while this editor's gesture is under way.</summary>
+    /// <summary>Makes the actor the one to pose; false while this editor's gesture is under way, or for a GPose Together member's actor (<see cref="Theirs"/>).</summary>
     public bool SelectActor(int objectIndex)
     {
+        if (Theirs(objectIndex))
+            return false;
         if (objectIndex == ActorIndex)
             return true;
         if (Editing)
