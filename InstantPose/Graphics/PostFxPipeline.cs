@@ -266,7 +266,10 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         return true;
     }
 
-    public bool Render(nint context, nint backbufferTex, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures = default, nint solidDepthTex = 0)
+    /// <param name="aoWrittenToGame">The mid-frame AO went into the game's AO texture this frame and the composite read it
+    /// (<see cref="RenderAoToGame"/>): no AO pass here.</param>
+    public bool Render(nint context, nint backbufferTex, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures = default,
+        nint solidDepthTex = 0, bool aoWrittenToGame = false)
     {
         frameIndex++;
         // An early return below publishes "no G-Buffer, nothing waiting", never the last frame's values.
@@ -316,13 +319,15 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             };
         }
 
+        // The AO already went into the game's own AO texture this frame (mid-frame prototype): no second, end-of-frame AO.
+        var aoDoneMidFrame = aoWrittenToGame;
         var activePasses = 0;
         var waitingForGBuffer = false;
         if (!frame.Bypass)
         {
             for (var i = 0; i < passes.Count; i++)
             {
-                if (!passes[i].IsActive(frame))
+                if (!passes[i].IsActive(frame) || (aoDoneMidFrame && passes[i] is AmbientOcclusionPass))
                     continue;
                 activePasses++;
                 waitingForGBuffer |= !gbufAvailable && passes[i].NeedsGBuffer(frame);
@@ -402,7 +407,7 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
             for (var i = 0; i < passes.Count; i++)
             {
                 var pass = passes[i];
-                if (!pass.IsActive(effectiveFrame))
+                if (!pass.IsActive(effectiveFrame) || (aoDoneMidFrame && pass is AmbientOcclusionPass))
                     continue;
 
                 var ctx = new PostFxExecContext
@@ -474,6 +479,91 @@ float4 PS_LinearToSrgb(VSOut i) : SV_Target
         finally
         {
             backup.RestoreAndRelease(context);
+        }
+    }
+
+    /// <summary>
+    /// Mid-frame AO (debug prototype), called at the game's opaque composite bind: the AO pass writes the game's AO texture
+    /// through <paramref name="gameAoRtv"/> (<see cref="AmbientOcclusionPass.ExecuteToGame"/>), inside a
+    /// <see cref="D3D11FullStateBackup"/> block and without touching the backbuffer. It draws at the frame index the coming
+    /// <see cref="Render"/> takes, so the AO history carries on from frame to frame. That Render runs no AO when told the
+    /// composite read it, and otherwise composites the history this draw already made (no second accumulation).
+    /// </summary>
+    public bool RenderAoToGame(nint context, nint depthTex, in PostFxFrameData frame, in PostFxCaptureInputs captures, nint solidDepthTex,
+        nint gameAoRtv, uint gameAoWidth, uint gameAoHeight, bool multiply)
+    {
+        if (disposed || device == 0 || context == 0 || gameAoRtv == 0 || frame.Bypass || frame.Width < 16 || frame.Height < 16)
+            return false;
+        if (!EnsureInitialized())
+            return false;
+        AmbientOcclusionPass? ao = null;
+        for (var i = 0; i < passes.Count && ao == null; i++)
+            ao = passes[i] as AmbientOcclusionPass;
+        if (ao == null || !ao.IsActive(frame))
+            return false;
+
+        var depthSrv = EnsureDepthSrv(depthTex);
+        if (depthSrv == 0)
+            return false;
+        var solidDepthSrv = solidDepthTex == depthTex
+            ? depthSrv
+            : EnsureDepthSrvCore(solidDepthTex, ref cachedSolidDepthTex, ref cachedSolidDepthSrv, recordMetrics: false);
+        var gbufAvailable = frame.CaptureGBuffer && captures.GBufferNormalSrv != 0;
+        var hairGBufAvailable = frame.CaptureGBuffer && captures.HairGBufferNormalSrv != 0;
+        var index = frameIndex + 1;
+
+        var ctx = new PostFxExecContext
+        {
+            Device = device,
+            Context = context,
+            Width = frame.Width,
+            Height = frame.Height,
+            VsFullscreen = vsFullscreen,
+            SamplerLinear = samplerLinear,
+            SamplerPoint = samplerPoint,
+            BlendOpaque = blendOpaque,
+            BlendAlpha = blendAlpha,
+            BlendAdditive = blendAdditive,
+            DepthDisabled = depthDisabled,
+            RasterNone = rasterNone,
+            DepthSrv = depthSrv,
+            DepthWidth = LastDepthWidth,
+            DepthHeight = LastDepthHeight,
+            FrameIndex = index,
+            SolidDepthSrv = solidDepthSrv,
+            GBufNormalSrv = gbufAvailable ? captures.GBufferNormalSrv : 0,
+            GBufMaterialSrv = gbufAvailable ? captures.GBufferMaterialSrv : 0,
+            GBufAlbedoSrv = gbufAvailable ? captures.GBufferAlbedoSrv : 0,
+            GBufferScale = SanitizeScale(captures.GBufferScale),
+            HairGBufNormalSrv = hairGBufAvailable ? captures.HairGBufferNormalSrv : 0,
+            HairGBufMaterialSrv = hairGBufAvailable ? captures.HairGBufferMaterialSrv : 0,
+            HairGBufAlbedoSrv = hairGBufAvailable ? captures.HairGBufferAlbedoSrv : 0,
+            HairGBufferScale = SanitizeScale(captures.HairGBufferScale),
+            Frame = frame,
+        };
+
+        bool drawn;
+        var backup = D3D11FullStateBackup.Capture(context);
+        try
+        {
+            drawn = ao.ExecuteToGame(ctx, gameAoRtv, gameAoWidth, gameAoHeight, multiply);
+        }
+        finally
+        {
+            backup.RestoreAndRelease(context);
+        }
+        return drawn;
+    }
+
+    /// <summary>The AO pass's problem, for a mid-frame draw that failed.</summary>
+    public string? AoProblem
+    {
+        get
+        {
+            for (var i = 0; i < passes.Count; i++)
+                if (passes[i] is AmbientOcclusionPass ao)
+                    return ao.Problem;
+            return null;
         }
     }
 

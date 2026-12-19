@@ -29,6 +29,8 @@ internal struct PostFxFrameData
     // Effect payloads
     public bool AmbientOcclusionActive { get; set; }
     public AoFrameParams AmbientOcclusion { get; set; }
+    /// <summary>The mid-frame AO mode this frame uses (Off for the end-of-frame path); see <see cref="DepthLightingSettings.EffectiveMidFrame"/>.</summary>
+    public AoMidFrameMode AoMidFrame { get; set; }
     public bool DepthLightingActive { get; set; }
     public DepthLightingFrameParams DepthLighting { get; set; }
     public bool BackdropActive { get; set; }

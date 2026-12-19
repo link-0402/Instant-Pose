@@ -4,7 +4,8 @@ namespace InstantPose.Graphics;
 /// HLSL Shader Model 5.0 contact shadows (Order 110): screen-space ambient occlusion with a visibility bitmask per slice
 /// (after Therrien et al. 2023, "Screen Space Indirect Lighting with Visibility Bitmask", and the slice set-up of GTAO,
 /// Jimenez et al. 2016), denoised by three edge-aware a-trous passes, accumulated over frames while the camera holds still,
-/// and composited with a coloured multi-bounce at output resolution.
+/// and composited with a coloured multi-bounce at output resolution (or, in the mid-frame prototype, written into the game's
+/// own AO texture by <c>PS_AoToGame</c>).
 /// <para>
 /// The AO targets carry a guide next to the visibility: <c>(visibility, linear z, view normal x, view normal y)</c>, with z 0
 /// where nothing was drawn (sky). Every uv is an output-frame uv; depth and G-Buffer reads map it into their active sub-rect
@@ -673,6 +674,28 @@ float4 PS_AoComposite(VSOut i) : SV_Target
     if (dbg == VIEW_MASKS)
         return float4(protect, hair, 1.0 - distFade, src.a);
     return float4(src.rgb * factor, src.a);
+}
+
+// Mid-frame (debug prototype): the AO written into the game's half-resolution AO texture just before the game's opaque
+// composite reads it. The game applies R to ambient light only, linearly; G and B are unused and get the same; A is masked
+// out by the blend state (it darkens all light). The viewport is the texture's part that covers the render sub-rect, so i.Uv
+// is a render uv and a texel's centre sits on the centre of its 2x2 render pixels: the bilinear history read averages them.
+// A min or depth-aware downsample is a later option (the game upsamples this texture without a depth guide, so an average
+// can halo at silhouettes). Strength and distance fade apply as in PS_AoComposite; the coloured bounce and the highlight
+// protection don't, as the game already keeps the AO off direct light.
+// The texture is the opaque layer's AO, but DepthTex holds hair: where hair is in front of the solid depth, and on the sky,
+// ours isn't applied and the game's value stays. The output is premultiplied by how much of ours applies (a): the Replace
+// blend (ONE, INV_SRC_ALPHA) gives lerp(game, vis, a), the Multiply blend (DEST_COLOR, INV_SRC_ALPHA) game * lerp(1, vis, a).
+float4 PS_AoToGame(VSOut i) : SV_Target
+{
+    float raw = RawDepthAt(DepthTex, i.Uv);
+    if (!HasFlag(FLAG_HAS_DEPTH) || IsSky(raw))
+        return float4(0.0, 0.0, 0.0, 0.0);
+    float z = LinearZ(raw);
+    float vis = pow(max(saturate(AoTex.SampleLevel(LinearClamp, i.Uv, 0).x), 1e-4), max(Ao0.x, 0.0));
+    float distFade = 1.0 - smoothstep(Ao1.x, Ao1.y, z);
+    float apply = distFade * (1.0 - HairMask(i.Uv, z));
+    return float4(vis * apply, vis * apply, vis * apply, apply);
 }
 """;
 }

@@ -14,6 +14,7 @@ namespace InstantPose.Windows;
 /// </summary>
 internal sealed class EffectsPanel(Action closeOnEscape)
 {
+    private static readonly string[] AoMidFrameNames = ["Off (end of frame)", "Replace", "Multiply"];
     private static readonly string[] DepthLightDebugNames = ["Final", "Normals", "AO visibility", "Rim only", "AO applied", "AO masks (red protected, green hair, blue faded, white sky)", "AO normals"];
     private static readonly string[] AoQualityNames = ["Performance", "Balanced", "Quality"];
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
@@ -279,6 +280,31 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                     }
                 }
                 ImGui.EndCombo();
+            }
+
+            var midIdx = (int)next.AoMidFrame;
+            Ui.Label("AO in the game's lighting (test)",
+                "Prototype: writes the AO into the game's own AO texture before the game lights the scene, so it darkens ambient " +
+                "light only and transparents, fog and effects draw over it. Replace takes the game's SSAO's place, Multiply adds to it.");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##fx-dl-midframe", AoMidFrameNames[Math.Clamp(midIdx, 0, AoMidFrameNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < AoMidFrameNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{AoMidFrameNames[i]}##fx-dl-mid-{i}", i == midIdx))
+                    {
+                        next = next with { AoMidFrame = (AoMidFrameMode)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+            if (fx.Status.AoMidFrame is { Mode: not AoMidFrameMode.Off } mid)
+            {
+                var tex = mid.GameAoWidth > 0 ? $"game AO {mid.GameAoWidth}x{mid.GameAoHeight} fmt {mid.GameAoFormat}" : "game AO not found yet";
+                Ui.HintWrapped($"Mid-frame {mid.Frames}, validated {mid.Validated}, mismatches {mid.Mismatches}, end of frame {mid.FellBack}; {tex}" +
+                               (mid.Latched ? "; switched off" : "") + (mid.Problem is { } p ? $". {p}" : ""));
             }
             ImGui.TreePop();
         }
@@ -2432,6 +2458,10 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             var passKind = status.Bypass ? "Bypassed" : status.PreUiActive ? "Pre-UI" : (status.FramesRendered > 0 ? "Present fallback" : "waiting");
             var depthText = status.HasDepth ? (status.DepthFellBack ? "solid depth" : "hair depth") : "no depth";
             Ui.HintWrapped($"Render: {passKind}, {status.Width}x{status.Height}, {depthText} ({status.PreUiFrames} pre-UI / {status.FallbackFrames} fallback).");
+            if (status.AoMidFrame is { Mode: not AoMidFrameMode.Off } mid)
+                Ui.HintWrapped($"Mid-frame AO ({mid.Mode}): {mid.Frames} drawn, {mid.Validated} validated, {mid.Mismatches} mismatches, " +
+                               $"{mid.FellBack} at end of frame, game AO {mid.GameAoWidth}x{mid.GameAoHeight} fmt {mid.GameAoFormat}" +
+                               (mid.Latched ? ", switched off" : "") + ".");
             ImGui.TreePop();
         }
 

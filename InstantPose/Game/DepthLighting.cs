@@ -26,6 +26,19 @@ internal enum AoQuality
     Quality = 2,
 }
 
+/// <summary>
+/// Debug prototype: where the AO is applied. <see cref="Off"/> darkens the final image at the end of the frame. The others
+/// write it into the game's own half-resolution AO texture just before the game's opaque composite reads it, so the game
+/// applies it to ambient light only and before glass, water, fog, VFX, bloom and tone mapping: <see cref="Replace"/> in
+/// place of the game's SSAO, <see cref="Multiply"/> on top of it.
+/// </summary>
+internal enum AoMidFrameMode
+{
+    Off = 0,
+    Replace = 1,
+    Multiply = 2,
+}
+
 [Flags]
 internal enum DepthLightFlags : uint
 {
@@ -78,6 +91,9 @@ internal sealed record DepthLightingSettings
     public bool AoColoredBounce { get; init; } = true;
     /// <summary>How much AO hair receives where hair is in front of the body (0 none, 1 full).</summary>
     public float AoHairAmount { get; init; } = 0.5f;
+    /// <summary>Debug prototype: write the AO into the game's AO texture mid-frame (see <see cref="AoMidFrameMode"/>). A test
+    /// switch, not part of a look: effect records and presets don't carry it, so it starts Off every plugin load.</summary>
+    public AoMidFrameMode AoMidFrame { get; init; } = AoMidFrameMode.Off;
 
     public bool RimEnabled { get; init; }
     public float RimIntensity { get; init; } = 0.85f;
@@ -112,6 +128,7 @@ internal sealed record DepthLightingSettings
             AoFadeEndMeters = ClampF(AoFadeEndMeters, fadeStart + 0.5f, 1000f, Math.Max(80f, fadeStart + 0.5f)),
             AoProtectHighlights = ClampF(AoProtectHighlights, 0f, 1f, 0.5f),
             AoHairAmount = ClampF(AoHairAmount, 0f, 1f, 0.5f),
+            AoMidFrame = Enum.IsDefined(AoMidFrame) ? AoMidFrame : AoMidFrameMode.Off,
             RimIntensity = ClampF(RimIntensity, 0f, 4.0f, 0.85f),
             RimPower = ClampF(RimPower, 1.0f, 8.0f, 3.2f),
             RimColor = ClampColor(RimColor, Default.RimColor),
@@ -129,6 +146,16 @@ internal sealed record DepthLightingSettings
     /// <summary>True for the debug views the rim pass draws.</summary>
     public static bool IsRimView(DepthLightDebugView v) =>
         v is DepthLightDebugView.NormalsOnly or DepthLightDebugView.RimOnly;
+
+    /// <summary>
+    /// The mid-frame mode a frame uses: <see cref="AoMidFrame"/> while the AO draws in the final image, Off (the end-of-frame
+    /// path) when the section or its AO is off, an AO or G-Buffer debug view shows instead, effects are bypassed, there is no
+    /// depth, or Present is forced (the backbuffer-only diagnostic).
+    /// </summary>
+    public AoMidFrameMode EffectiveMidFrame(GBufferDebugView gbufferView, bool bypass, bool hasDepth, bool forcePresent) =>
+        Enabled && AoEnabled && !IsAoView(DebugView) && gbufferView == GBufferDebugView.Final && !bypass && hasDepth && !forcePresent
+            ? AoMidFrame
+            : AoMidFrameMode.Off;
 }
 
 /// <summary>Contact shadow presets (AO fields only) and silhouette rim presets (rim fields only).</summary>

@@ -36,6 +36,7 @@ internal static unsafe class D3D11Interop
     public const uint D3D11BlendOne = 2;
     public const uint D3D11BlendSrcAlpha = 5;
     public const uint D3D11BlendInvSrcAlpha = 6;
+    public const uint D3D11BlendDestColor = 9;
     public const uint D3D11FillSolid = 3;
     public const uint D3D11CullNone = 1;
     public const uint D3D11PrimitiveTopologyTriangleList = 4;
@@ -470,6 +471,12 @@ internal static unsafe class D3D11Interop
     public static void ContextIASetInputLayout(nint ctx, nint inputLayout) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, void>)VtblSlot(ctx, 17))(ctx, inputLayout);
 
+    public static void ContextIASetVertexBuffers(nint ctx, uint startSlot, uint numBuffers, nint* buffers, uint* strides, uint* offsets) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, uint*, uint*, void>)VtblSlot(ctx, 18))(ctx, startSlot, numBuffers, buffers, strides, offsets);
+
+    public static void ContextIASetIndexBuffer(nint ctx, nint indexBuffer, uint format, uint offset) =>
+        ((delegate* unmanaged[Stdcall]<nint, nint, uint, uint, void>)VtblSlot(ctx, 19))(ctx, indexBuffer, format, offset);
+
     public static void ContextDrawInstanced(nint ctx, uint vertexCountPerInstance, uint instanceCount, uint startVertexLocation, uint startInstanceLocation) =>
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, uint, uint, void>)VtblSlot(ctx, 21))(
             ctx, vertexCountPerInstance, instanceCount, startVertexLocation, startInstanceLocation);
@@ -544,6 +551,12 @@ internal static unsafe class D3D11Interop
 
     public static void ContextIAGetInputLayout(nint ctx, nint* inputLayout) =>
         ((delegate* unmanaged[Stdcall]<nint, nint*, void>)VtblSlot(ctx, 78))(ctx, inputLayout);
+
+    public static void ContextIAGetVertexBuffers(nint ctx, uint startSlot, uint numBuffers, nint* buffers, uint* strides, uint* offsets) =>
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, uint*, uint*, void>)VtblSlot(ctx, 79))(ctx, startSlot, numBuffers, buffers, strides, offsets);
+
+    public static void ContextIAGetIndexBuffer(nint ctx, nint* indexBuffer, uint* format, uint* offset) =>
+        ((delegate* unmanaged[Stdcall]<nint, nint*, uint*, uint*, void>)VtblSlot(ctx, 80))(ctx, indexBuffer, format, offset);
 
     public static void ContextGSGetShader(nint ctx, nint* gs, nint* classInstances, uint* numClassInstances) =>
         ((delegate* unmanaged[Stdcall]<nint, nint*, nint*, uint*, void>)VtblSlot(ctx, 82))(ctx, gs, classInstances, numClassInstances);

@@ -18,7 +18,26 @@ internal sealed record PostFxStatus(
     uint GBufferHeight = 0,
     bool GBufferWaiting = false,
     int AoAccumulatedFrames = 0,
-    bool AoHistoryReset = false);
+    bool AoHistoryReset = false,
+    AoMidFrameStatus? AoMidFrame = null);
+
+/// <summary>
+/// The mid-frame AO prototype's counters since its mode last changed: frames it wrote the game's AO texture (Frames), frames
+/// the texture read back at the bind after the composite was the cached one (Validated) or wasn't (Mismatches), frames with
+/// the mode on that drew the AO at the end of the frame instead (FellBack), the cached texture's size and DXGI format, and
+/// whether three mismatches in a row switched it off until the mode changes (Latched).
+/// </summary>
+internal sealed record AoMidFrameStatus(
+    AoMidFrameMode Mode,
+    long Frames,
+    long Validated,
+    long Mismatches,
+    long FellBack,
+    uint GameAoWidth,
+    uint GameAoHeight,
+    uint GameAoFormat,
+    bool Latched,
+    string? Problem);
 
 internal interface IPostFxHost
 {
@@ -304,7 +323,11 @@ internal sealed class PostFxController(IPostFxHost host)
         if (PostFxRecords.Problem(record) is { } invalid)
             return $"Couldn't apply effects: {invalid}";
 
-        DepthLighting = record.DepthLighting is { Enabled: true } dl ? dl.Sanitize() : DepthLightingSettings.Default;
+        // The mid-frame AO mode is a debug switch, not part of a look: records don't carry it and loading one keeps it.
+        DepthLighting = (record.DepthLighting is { Enabled: true } dl ? dl.Sanitize() : DepthLightingSettings.Default) with
+        {
+            AoMidFrame = DepthLighting.AoMidFrame,
+        };
         Backdrop = record.Backdrop is { Enabled: true } bd ? bd.Sanitize() : BackdropSettings.Default;
         Particles = record.Particles is { Enabled: true } pt ? pt.Sanitize() : ParticleSettings.Default;
         GodRays = record.GodRays is { Enabled: true } gr ? gr.Sanitize() : GodRaySettings.Default;

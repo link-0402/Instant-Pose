@@ -76,6 +76,21 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     // Bumped by Disable() under renderLock; an OM detour that read an older value tracks nothing.
     private int captureGeneration;
 
+    // Mid-frame AO (debug prototype): render-thread state, touched under renderLock like the G-Buffer pointers. The game's AO
+    // texture is found one frame late (at the bind after the composite) and held with our RTV on it across frames.
+    private readonly CompositeBindTracker compositeTracker = new();
+    private nint gameAoTex;
+    private nint gameAoRtv;
+    private uint gameAoWidth, gameAoHeight, gameAoFormat;
+    // Our AO is in the game's AO texture this frame and the bind after the composite found that texture there: the
+    // end-of-frame Render then draws no AO of its own.
+    private bool midFrameThisFrame;
+    private readonly GameAoValidator gameAoValidator = new();
+    private string? midFrameProblem;
+    private long midFrameFrames, midFrameFellBack;
+    // Framework thread: the setting the counters and the latch belong to.
+    private AoMidFrameMode midFrameSetting;
+
     // Telemetry
     private long framesRendered;
     private long preUiFrames;
@@ -245,6 +260,20 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         {
             var p = pipeline;
             var ao = p?.Passes.OfType<AmbientOcclusionPass>().FirstOrDefault();
+            AoMidFrameMode midMode;
+            lock (stateLock)
+                midMode = active ? currentFrame.AoMidFrame : AoMidFrameMode.Off;
+            var mid = new AoMidFrameStatus(
+                midMode,
+                Interlocked.Read(ref midFrameFrames),
+                gameAoValidator.Validated,
+                gameAoValidator.Mismatches,
+                Interlocked.Read(ref midFrameFellBack),
+                gameAoWidth,
+                gameAoHeight,
+                gameAoFormat,
+                gameAoValidator.Latched,
+                midFrameProblem);
             return new PostFxStatus(
                 hooksEnabled,
                 lastWasPreUi,
@@ -263,7 +292,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 lastGBufHeight,
                 lastGBufWaiting,
                 ao?.AccumulatedFrames ?? 0,
-                ao?.LastHistoryReset ?? false);
+                ao?.LastHistoryReset ?? false,
+                mid);
         }
     }
 
@@ -327,6 +357,10 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ReleaseTrackedCapturePointers();
             gbufTracker.BeginFrame();
             hairGBufTracker.BeginFrame();
+            compositeTracker.BeginFrame();
+            midFrameThisFrame = false;
+            ReleaseGameAo();
+            gameAoValidator.Forget();
             gbufCapture?.ReleaseTargets();
             hairGBufCapture?.ReleaseTargets();
             pipeline?.ReleaseTargets();
@@ -567,6 +601,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             CameraPos = camPos,
             AmbientOcclusionActive = dl.Enabled && depthTex != 0 && (dl.AoEnabled || DepthLightingSettings.IsAoView(dl.DebugView)),
             AmbientOcclusion = builtAo,
+            AoMidFrame = dl.EffectiveMidFrame(eh.GBufferDebugView, controller.Bypass, depthTex != 0 && solidDepthTex != 0, ForcePresent),
             DepthLightingActive = dl.Enabled && depthTex != 0 && (dl.RimEnabled || DepthLightingSettings.IsRimView(dl.DebugView)),
             DepthLighting = builtDl,
             BackdropActive = bd.Enabled && depthTex != 0,
@@ -606,6 +641,14 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         lastLutLoaded = colorGradePass?.HasLoadedLut ?? false;
         lastLutSize = colorGradePass?.LoadedLutSize ?? 0;
         lastGradeProblem = colorGradePass?.Problem;
+
+        // A new mid-frame mode starts its counters over and lifts a latch.
+        if (dl.AoMidFrame != midFrameSetting)
+        {
+            midFrameSetting = dl.AoMidFrame;
+            lock (renderLock)
+                ResetMidFrameAo();
+        }
 
         lock (stateLock)
         {
@@ -648,6 +691,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         lock (renderLock)
         {
             ReleaseTrackedCapturePointers();
+            ReleaseGameAo();
             gbufCapture?.Dispose();
             gbufCapture = null;
             hairGBufCapture?.Dispose();
@@ -774,6 +818,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         uint sceneW;
         uint sceneH;
         bool needGBuf;
+        AoMidFrameMode midMode;
         lock (stateLock)
         {
             isActive = active;
@@ -782,6 +827,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             sceneW = currentSceneWidth;
             sceneH = currentSceneHeight;
             needGBuf = wantGBufCapture;
+            midMode = currentFrame.AoMidFrame;
         }
 
         if (!isActive)
@@ -803,12 +849,17 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             var hairGBufInspect = needGBuf && !hairGBufTracker.CapturedThisFrame && !renderedThisFrame &&
                                   depthTex != 0 && depthTex != solidDepthTex &&
                                   (hairGBufTracker.Tracking || (dsvTex == depthTex && numViews >= 4));
-            var needRtv0 = tracing || gbufInspect || hairGBufInspect ||
+            // Mid-frame AO (debug prototype; nothing here while it is Off): every bind until the composite's next one goes to
+            // the composite tracker, which reads formats and sizes only before the G-Buffer and on 2-view binds after it.
+            var compositeInspect = midMode != AoMidFrameMode.Off && !gameAoValidator.Latched && !renderedThisFrame && solidDepthTex != 0 &&
+                                   !compositeTracker.Finished;
+            var compositeDescs = compositeInspect && (!compositeTracker.GBufferSeen || numViews == 2);
+            var needRtv0 = tracing || gbufInspect || hairGBufInspect || compositeInspect ||
                            (seen3dThisFrame && !renderedThisFrame && dsvTex == 0 && cachedBackbufferTex != 0);
             if (needRtv0 && ppRenderTargetViews != null && numViews > 0 && ppRenderTargetViews[0] != 0)
             {
                 D3D11Interop.ViewGetResource(ppRenderTargetViews[0], out rtv0Tex);
-                if ((tracing || gbufInspect || hairGBufInspect) && TryGetTexture2DDesc(rtv0Tex, out var d0))
+                if ((tracing || gbufInspect || hairGBufInspect || compositeDescs) && TryGetTexture2DDesc(rtv0Tex, out var d0))
                 {
                     fmt0 = d0.Format;
                     w0 = d0.Width;
@@ -839,6 +890,14 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     D3D11Interop.ViewGetResource(ppRenderTargetViews[4], out rtv4Tex);
                     if (TryGetTexture2DDesc(rtv4Tex, out var d4)) fmt4 = d4.Format;
                 }
+            }
+
+            if (compositeDescs && numViews == 2 && ppRenderTargetViews != null && ppRenderTargetViews[1] != 0)
+            {
+                if (rtv1Tex == 0)
+                    D3D11Interop.ViewGetResource(ppRenderTargetViews[1], out rtv1Tex);
+                if (fmt1 == 0 && TryGetTexture2DDesc(rtv1Tex, out var c1))
+                    fmt1 = c1.Format;
             }
 
             if (tracing && tracePrevOmIndex >= 0 && (rtv0Tex != tracePrevRtv0 || dsvTex != tracePrevDsvTex || numViews != tracePrevNumViews))
@@ -906,6 +965,22 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                         }
                     }
                 }
+            }
+
+            // Mid-frame AO: the composite is written for before its bind goes through, so the game's AO texture holds our AO
+            // by the time the composite reads it; the texture itself is read back at the bind after (its SRVs still bound).
+            if (compositeInspect)
+            {
+                var compositeEvent = CompositeBindEvent.None;
+                lock (renderLock)
+                {
+                    if (!disposed && captureGeneration == generation)
+                        compositeEvent = compositeTracker.OnBind(numViews, rtv0Tex, fmt0, w0, h0, fmt1, dsvTex, solidDepthTex, minW, minH);
+                }
+                if (compositeEvent == CompositeBindEvent.Composite)
+                    RunMidFrameAo(context, generation);
+                else if (compositeEvent == CompositeBindEvent.FirstAfterComposite)
+                    CheckGameAoTexture(context, generation);
             }
 
             var isBbPassWithoutDsv = cachedBackbufferTex != 0 && numViews == 1 && dsvTex == 0 && rtv0Tex == cachedBackbufferTex;
@@ -1029,8 +1104,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             try
             {
                 bool isActive;
+                AoMidFrameMode midMode;
                 lock (stateLock)
+                {
                     isActive = active;
+                    midMode = currentFrame.AoMidFrame;
+                }
 
                 if (isActive && !renderedThisFrame && (ForcePresent || inBackbufferBlit || seen3dThisFrame) && cachedBackbufferTex != 0)
                 {
@@ -1103,6 +1182,11 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     hairGBufTracker.BeginFrame();
                     gbufCapture?.BeginFrame();
                     hairGBufCapture?.BeginFrame();
+                    // A frame with the mode on whose AO wasn't drawn mid-frame drew it at the end instead.
+                    if (isActive && midMode != AoMidFrameMode.Off && !gameAoValidator.Latched && !midFrameThisFrame)
+                        Interlocked.Increment(ref midFrameFellBack);
+                    midFrameThisFrame = false;
+                    compositeTracker.BeginFrame();
                 }
             }
             catch (Exception ex)
@@ -1133,6 +1217,11 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                     ReleaseTrackedCapturePointers();
                     gbufTracker.BeginFrame();
                     hairGBufTracker.BeginFrame();
+                    compositeTracker.BeginFrame();
+                    midFrameThisFrame = false;
+                    // The game makes its AO texture again at the new size: found anew, not counted as a mismatch.
+                    ReleaseGameAo();
+                    gameAoValidator.Forget();
                     gbufCapture?.ReleaseTargets();
                     hairGBufCapture?.ReleaseTargets();
                     cachedBackbufferTex = 0;
@@ -1605,6 +1694,34 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         }
     }
 
+    /// <summary>The G-Buffer captures this frame has, for the end-of-frame passes and the mid-frame AO. Under renderLock.</summary>
+    private PostFxCaptureInputs BuildCaptureInputs(in PostFxFrameData frame, uint sceneW, uint sceneH)
+    {
+        var gbufReady = frame.CaptureGBuffer && gbufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
+        var hairGBufReady = frame.CaptureGBuffer && hairGBufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
+        var gbufScale = gbufReady && sceneW > 0 && sceneH > 0 && gbufCapture!.Width > 0 && gbufCapture.Height > 0
+            ? new Vector2(Math.Clamp((float)sceneW / gbufCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / gbufCapture.Height, 0.05f, 1f))
+            : Vector2.One;
+        var hairGBufScale = hairGBufReady && sceneW > 0 && sceneH > 0 && hairGBufCapture!.Width > 0 && hairGBufCapture.Height > 0
+            ? new Vector2(Math.Clamp((float)sceneW / hairGBufCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / hairGBufCapture.Height, 0.05f, 1f))
+            : Vector2.One;
+        return new PostFxCaptureInputs
+        {
+            GBufferNormalSrv = gbufReady ? gbufCapture!.NormalSrv : 0,
+            GBufferMaterialSrv = gbufReady ? gbufCapture!.MaterialSrv : 0,
+            GBufferAlbedoSrv = gbufReady ? gbufCapture!.AlbedoSrv : 0,
+            GBufferWidth = gbufReady ? gbufCapture!.Width : 0,
+            GBufferHeight = gbufReady ? gbufCapture!.Height : 0,
+            GBufferScale = gbufScale,
+            HairGBufferNormalSrv = hairGBufReady ? hairGBufCapture!.NormalSrv : 0,
+            HairGBufferMaterialSrv = hairGBufReady ? hairGBufCapture!.MaterialSrv : 0,
+            HairGBufferAlbedoSrv = hairGBufReady ? hairGBufCapture!.AlbedoSrv : 0,
+            HairGBufferWidth = hairGBufReady ? hairGBufCapture!.Width : 0,
+            HairGBufferHeight = hairGBufReady ? hairGBufCapture!.Height : 0,
+            HairGBufferScale = hairGBufScale,
+        };
+    }
+
     private void RunPostFxPass(nint context, bool isPreUi)
     {
         PostFxFrameData frame;
@@ -1627,34 +1744,12 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             if (disposed || pipeline == null || cachedBackbufferTex == 0)
                 return;
 
-            var gbufReady = frame.CaptureGBuffer && gbufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
-            var hairGBufReady = frame.CaptureGBuffer && hairGBufCapture is { HasCaptureThisFrame: true, NormalSrv: not 0 };
-            var gbufScale = gbufReady && sceneW > 0 && sceneH > 0 && gbufCapture!.Width > 0 && gbufCapture.Height > 0
-                ? new Vector2(Math.Clamp((float)sceneW / gbufCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / gbufCapture.Height, 0.05f, 1f))
-                : Vector2.One;
-            var hairGBufScale = hairGBufReady && sceneW > 0 && sceneH > 0 && hairGBufCapture!.Width > 0 && hairGBufCapture.Height > 0
-                ? new Vector2(Math.Clamp((float)sceneW / hairGBufCapture.Width, 0.05f, 1f), Math.Clamp((float)sceneH / hairGBufCapture.Height, 0.05f, 1f))
-                : Vector2.One;
-            var captures = new PostFxCaptureInputs
-            {
-                GBufferNormalSrv = gbufReady ? gbufCapture!.NormalSrv : 0,
-                GBufferMaterialSrv = gbufReady ? gbufCapture!.MaterialSrv : 0,
-                GBufferAlbedoSrv = gbufReady ? gbufCapture!.AlbedoSrv : 0,
-                GBufferWidth = gbufReady ? gbufCapture!.Width : 0,
-                GBufferHeight = gbufReady ? gbufCapture!.Height : 0,
-                GBufferScale = gbufScale,
-                HairGBufferNormalSrv = hairGBufReady ? hairGBufCapture!.NormalSrv : 0,
-                HairGBufferMaterialSrv = hairGBufReady ? hairGBufCapture!.MaterialSrv : 0,
-                HairGBufferAlbedoSrv = hairGBufReady ? hairGBufCapture!.AlbedoSrv : 0,
-                HairGBufferWidth = hairGBufReady ? hairGBufCapture!.Width : 0,
-                HairGBufferHeight = hairGBufReady ? hairGBufCapture!.Height : 0,
-                HairGBufferScale = hairGBufScale,
-            };
+            var captures = BuildCaptureInputs(frame, sceneW, sceneH);
 
             inOurRender = true;
             try
             {
-                var rendered = pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex);
+                var rendered = pipeline.Render(context, cachedBackbufferTex, depthTex, frame, captures, solidDepthTex, aoWrittenToGame: midFrameThisFrame);
                 // G-Buffer status follows every frame, also one where a pass failed, so the panel never shows a stale line.
                 lastGBufActive = pipeline.LastRenderHadGBuffer;
                 lastGBufWaiting = pipeline.LastWaitingForGBuffer;
@@ -1680,6 +1775,161 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                 inOurRender = false;
             }
         }
+    }
+
+    /// <summary>
+    /// Mid-frame AO, at the game's opaque composite bind (before it goes through): our AO into the game's AO texture found on
+    /// an earlier frame. Nothing is drawn before that texture is known, so the first frame with the mode on ends the usual way.
+    /// </summary>
+    private void RunMidFrameAo(nint context, int generation)
+    {
+        PostFxFrameData frame;
+        nint depthTex;
+        nint solidDepthTex;
+        uint sceneW, sceneH;
+        lock (stateLock)
+        {
+            if (!active)
+                return;
+            frame = currentFrame;
+            depthTex = currentDepthTex;
+            solidDepthTex = currentSolidDepthTex;
+            sceneW = currentSceneWidth;
+            sceneH = currentSceneHeight;
+        }
+        if (frame.AoMidFrame == AoMidFrameMode.Off)
+            return;
+
+        lock (renderLock)
+        {
+            if (disposed || captureGeneration != generation || pipeline == null || gameAoValidator.Latched || gameAoRtv == 0)
+                return;
+
+            var captures = BuildCaptureInputs(frame, sceneW, sceneH);
+            inOurRender = true;
+            try
+            {
+                if (pipeline.RenderAoToGame(context, depthTex, frame, captures, solidDepthTex, gameAoRtv, gameAoWidth, gameAoHeight,
+                        frame.AoMidFrame == AoMidFrameMode.Multiply))
+                {
+                    midFrameThisFrame = true;
+                    midFrameProblem = null;
+                    Interlocked.Increment(ref midFrameFrames);
+                }
+                else if (pipeline.AoProblem is { } problem)
+                {
+                    midFrameProblem = problem;
+                }
+            }
+            finally
+            {
+                inOurRender = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Mid-frame AO, at the bind after the composite: the composite's PS slot 1 is the game's AO texture, judged by
+    /// <see cref="GameAoValidator"/> (first find, validated, mismatch, latched after three in a row) against the backbuffer's
+    /// size; with no backbuffer known yet (just after a resize) a new texture waits a frame. Anything but the texture our AO
+    /// went into withdraws this frame's mid-frame flag, so the end-of-frame Render draws the AO instead.
+    /// </summary>
+    private void CheckGameAoTexture(nint context, int generation)
+    {
+        nint srv = 0;
+        D3D11Interop.ContextPSGetShaderResources(context, 1, 1, &srv);
+        nint tex = 0;
+        if (srv != 0)
+        {
+            D3D11Interop.ViewGetResource(srv, out tex);
+            D3D11Interop.SafeRelease(ref srv);
+        }
+        try
+        {
+            bool? looksRight = null;
+            var bb = cachedBackbufferTex;
+            if (tex == 0 || !TryGetTexture2DDesc(tex, out var desc))
+                looksRight = false;
+            else if (bb != 0 && TryGetTexture2DDesc(bb, out var bbDesc))
+                looksRight = GameAoTexture.LooksLikeGameAo(desc.Format, desc.BindFlags, desc.SampleDesc.Count, desc.Width, desc.Height,
+                    bbDesc.Width, bbDesc.Height);
+
+            lock (renderLock)
+            {
+                if (disposed || captureGeneration != generation || gameAoValidator.Latched)
+                    return;
+                var result = gameAoValidator.Check(tex, looksRight);
+                if (result != GameAoCheck.Validated)
+                    midFrameThisFrame = false;
+                switch (result)
+                {
+                    case GameAoCheck.FirstFind:
+                    case GameAoCheck.Mismatch:
+                        ReleaseGameAo();
+                        if (gameAoValidator.Texture != 0 && !CacheGameAo(gameAoValidator.Texture, out var problem))
+                        {
+                            gameAoValidator.Forget();
+                            midFrameProblem = problem;
+                        }
+                        break;
+                    case GameAoCheck.Latched:
+                        ReleaseGameAo();
+                        midFrameProblem = looksRight == true
+                            ? "Mid-frame AO off: the game's AO texture changed three frames in a row."
+                            : "Mid-frame AO off: the composite's slot 1 wasn't a half-size BGRA8 render target three frames in a row.";
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            D3D11Interop.SafeRelease(ref tex);
+        }
+    }
+    /// <summary>Holds the game's AO texture (one reference) with an RTV on it (<see cref="GameAoTexture.RtvFormat"/>). Under renderLock.</summary>
+    private bool CacheGameAo(nint tex, out string? problem)
+    {
+        problem = null;
+        if (targetDevice == 0 || !TryGetTexture2DDesc(tex, out var desc))
+            return false;
+        var rtvDesc = new D3D11Interop.D3D11RenderTargetViewDesc
+        {
+            Format = GameAoTexture.RtvFormat(desc.Format),
+            ViewDimension = D3D11Interop.D3D11RtvDimensionTexture2D,
+        };
+        var hr = D3D11Interop.DeviceCreateRenderTargetView(targetDevice, tex, &rtvDesc, out var rtv);
+        if (hr < 0 || rtv == 0)
+        {
+            problem = $"CreateRenderTargetView (game AO texture) failed: 0x{hr:X8}";
+            return false;
+        }
+        D3D11Interop.AddRef(tex);
+        gameAoTex = tex;
+        gameAoRtv = rtv;
+        gameAoWidth = desc.Width;
+        gameAoHeight = desc.Height;
+        gameAoFormat = desc.Format;
+        return true;
+    }
+
+    /// <summary>Lets go of the game's AO texture. Under renderLock.</summary>
+    private void ReleaseGameAo()
+    {
+        D3D11Interop.SafeRelease(ref gameAoRtv);
+        D3D11Interop.SafeRelease(ref gameAoTex);
+        gameAoWidth = 0;
+        gameAoHeight = 0;
+        gameAoFormat = 0;
+    }
+
+    /// <summary>A new mid-frame mode: counters from zero, no latch, the texture looked for again. Under renderLock.</summary>
+    private void ResetMidFrameAo()
+    {
+        Interlocked.Exchange(ref midFrameFrames, 0);
+        Interlocked.Exchange(ref midFrameFellBack, 0);
+        gameAoValidator.Reset();
+        midFrameProblem = null;
+        ReleaseGameAo();
     }
 
     private static (float Near, float Far) ReadPlanes()

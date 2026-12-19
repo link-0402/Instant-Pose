@@ -227,6 +227,23 @@ internal sealed partial class BridgeTools
                 // Frames in the AO history and whether the last drawn frame started it over: a still camera should climb.
                 ["aoAccumulatedFrames"] = st.AoAccumulatedFrames,
                 ["aoHistoryReset"] = st.AoHistoryReset,
+                // Debug prototype: the setting, and what the render thread made of it since the mode last changed.
+                ["aoMidFrame"] = dl.AoMidFrame.ToString(),
+                ["aoMidFrameStatus"] = st.AoMidFrame is { } mid
+                    ? new JsonObject
+                    {
+                        ["mode"] = mid.Mode.ToString(),
+                        ["frames"] = mid.Frames,
+                        ["validated"] = mid.Validated,
+                        ["mismatches"] = mid.Mismatches,
+                        ["fellBack"] = mid.FellBack,
+                        ["gameAoWidth"] = mid.GameAoWidth,
+                        ["gameAoHeight"] = mid.GameAoHeight,
+                        ["gameAoFormat"] = mid.GameAoFormat,
+                        ["latched"] = mid.Latched,
+                        ["problem"] = mid.Problem,
+                    }
+                    : null,
                 ["rimEnabled"] = dl.RimEnabled,
                 ["rimIntensity"] = Finite(dl.RimIntensity),
                 ["debugView"] = dl.DebugView.ToString(),
@@ -838,6 +855,10 @@ internal sealed partial class BridgeTools
         if (String(obj, "aoQuality") is { } qText && (!Enum.TryParse(qText, ignoreCase: true, out quality) || !Enum.IsDefined(quality)))
             throw new ArgumentException($"Unknown depthLight.aoQuality '{qText}': Performance, Balanced or Quality.");
 
+        var midFrame = current.AoMidFrame;
+        if (String(obj, "aoMidFrame") is { } mfText && (!Enum.TryParse(mfText, ignoreCase: true, out midFrame) || !Enum.IsDefined(midFrame)))
+            throw new ArgumentException($"Unknown depthLight.aoMidFrame '{mfText}': Off, Replace or Multiply.");
+
         bool BoolArg(string key, bool fallback) => obj[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
         float FloatArg(string key, float fallback) => obj[key] is JsonValue v && v.TryGetValue<double>(out var d) ? (float)d : fallback;
 
@@ -854,6 +875,7 @@ internal sealed partial class BridgeTools
             AoProtectHighlights = FloatArg("aoProtectHighlights", current.AoProtectHighlights),
             AoColoredBounce = BoolArg("aoColoredBounce", current.AoColoredBounce),
             AoHairAmount = FloatArg("aoHairAmount", current.AoHairAmount),
+            AoMidFrame = midFrame,
             RimEnabled = BoolArg("rimEnabled", current.RimEnabled),
             RimIntensity = FloatArg("rimIntensity", current.RimIntensity),
             RimPower = FloatArg("rimPower", current.RimPower),

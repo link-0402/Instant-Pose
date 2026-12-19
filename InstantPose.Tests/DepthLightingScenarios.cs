@@ -110,6 +110,7 @@ internal static class DepthLightingScenarios
             AoProtectHighlights = 0.2f,
             AoColoredBounce = false,
             AoHairAmount = 0.8f,
+            AoMidFrame = AoMidFrameMode.Multiply,
             RimEnabled = true,
             RimIntensity = 1.3f,
             DebugView = DepthLightDebugView.AoMasks,
@@ -129,6 +130,15 @@ internal static class DepthLightingScenarios
         var bad = text!.Replace("\"Quality\"", "\"Ultra\"");
         Assertions.Check(PostFxRecords.FromText(bad, out var badErr) == null && badErr != null,
             "An unknown AO quality is refused");
+
+        // The mid-frame AO mode is a debug switch: records never carry it, and one that does (this branch wrote it for a
+        // while) still loads, the mode ignored.
+        Assertions.Check(!text.Contains("AoMidFrame") && dl.AoMidFrame == AoMidFrameMode.Off,
+            "The mid-frame AO mode isn't saved in effect records and loads Off");
+        var withMid = System.Text.RegularExpressions.Regex.Replace(text, "\"AoHairAmount\"\\s*:", "\"AoMidFrame\": \"Multiply\", \"AoHairAmount\":");
+        var midBack = PostFxRecords.FromText(withMid, out var midErr);
+        Assertions.Check(withMid != text && midErr == null && midBack?.DepthLighting is { AoMidFrame: AoMidFrameMode.Off, AoQuality: AoQuality.Quality },
+            $"A record holding a mid-frame AO mode loads with the mode ignored ({midErr})");
     }
 
     static void OldDepthLightingRecordsLoad()

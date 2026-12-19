@@ -27,6 +27,13 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
     private nint psComposite;
     private nint cbuffer;
 
+    // Mid-frame prototype only, made on its first use.
+    private bool toGameReady;
+    private bool toGameFailed;
+    private nint psToGame;
+    private nint blendToGameReplace;
+    private nint blendToGameMultiply;
+
     private uint aoWidth;
     private uint aoHeight;
     private nint texA, rtvA, srvA;
@@ -62,6 +69,51 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         DepthLightingSettings.IsAoView((DepthLightDebugView)frame.AmbientOcclusion.DebugView);
 
     public bool Execute(in PostFxExecContext ctx)
+    {
+        if (!Accumulate(ctx))
+            return false;
+
+        // 4. Upsample and composite onto the output
+        var fullVp = new D3D11Interop.D3D11Viewport { Width = ctx.Width, Height = ctx.Height, MaxDepth = 1f };
+        D3D11Interop.ContextRSSetViewports(ctx.Context, 1, &fullVp);
+        var srvs = stackalloc nint[SrvCount];
+        Guides(ctx, srvs);
+        srvs[4] = histSrv[histWritten];
+        srvs[6] = ctx.InputSrv;
+        srvs[7] = ctx.GBufAlbedoSrv;
+        srvs[8] = ctx.HairGBufAlbedoSrv;
+        Draw(ctx.Context, ctx.OutputRtv, psComposite, srvs);
+        return true;
+    }
+
+    /// <summary>
+    /// Mid-frame (debug prototype): runs the AO into the history as <see cref="Execute"/> does, then writes it into the game's
+    /// AO texture over <see cref="GameAoTexture.ValidRect"/> instead of compositing it: RGB only (never A), replacing the
+    /// game's AO or, with <paramref name="multiply"/>, multiplying it, both only as far as ours applies (not on hair, the sky
+    /// or past the distance fade). The caller keeps the game's state around it.
+    /// </summary>
+    public bool ExecuteToGame(in PostFxExecContext ctx, nint gameAoRtv, uint gameAoWidth, uint gameAoHeight, bool multiply)
+    {
+        if (gameAoRtv == 0 || gameAoWidth == 0 || gameAoHeight == 0 || !EnsureToGame(ctx) || !Accumulate(ctx))
+            return false;
+
+        var (renderW, renderH) = TargetSize(ctx, ctx.Frame.AmbientOcclusion.DepthScale, half: false);
+        var (vpW, vpH) = GameAoTexture.ValidRect(renderW, renderH, gameAoWidth, gameAoHeight);
+        var vp = new D3D11Interop.D3D11Viewport { Width = vpW, Height = vpH, MaxDepth = 1f };
+        var blendFactor = stackalloc float[4];
+        for (var k = 0; k < 4; k++) blendFactor[k] = 0f;
+        D3D11Interop.ContextOMSetBlendState(ctx.Context, multiply ? blendToGameMultiply : blendToGameReplace, blendFactor, 0xFFFFFFFFu);
+        D3D11Interop.ContextRSSetViewports(ctx.Context, 1, &vp);
+        var srvs = stackalloc nint[SrvCount];
+        Guides(ctx, srvs);
+        srvs[4] = histSrv[histWritten];
+        Draw(ctx.Context, gameAoRtv, psToGame, srvs);
+        return true;
+    }
+
+    /// <summary>Steps 1-3: the raw AO, the a-trous passes and the temporal accumulation into the history target that
+    /// <see cref="histWritten"/> then names. Leaves the AO constants, samplers and fullscreen state bound.</summary>
+    private bool Accumulate(in PostFxExecContext ctx)
     {
         if (disposed || !IsActive(ctx.Frame) || ctx.DepthSrv == 0)
             return false;
@@ -105,13 +157,18 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         // consecutive frames: a frame without AO (bypass, a G-Buffer view, a failed draw) leaves it behind the scene.
         var key = new HistoryKey(ctx.Frame.View, ctx.Frame.Projection, aoW, aoH, cb.DepthScale, cb.RadiusMeters,
             cb.ThicknessMeters, cb.Slices, cb.Steps, cb.Flags, ctx.DepthSrv);
-        var reset = ctx.FrameIndex != lastFrameIndex + 1 || lastKey is not { } last || !last.Matches(key);
-        if (reset)
-            accumulated = 0;
-        LastHistoryReset = reset;
-        lastFrameIndex = ctx.FrameIndex;
-        lastKey = key;
-        accumulated = Math.Min(accumulated + 1, 1 << 20);
+        // Already accumulated this frame (a mid-frame draw the composite didn't take): composite that history, don't add to it.
+        var sameFrame = accumulated > 0 && ctx.FrameIndex == lastFrameIndex && lastKey is { } prev && prev.Matches(key);
+        if (!sameFrame)
+        {
+            var reset = ctx.FrameIndex != lastFrameIndex + 1 || lastKey is not { } last || !last.Matches(key);
+            if (reset)
+                accumulated = 0;
+            LastHistoryReset = reset;
+            lastFrameIndex = ctx.FrameIndex;
+            lastKey = key;
+            accumulated = Math.Min(accumulated + 1, 1 << 20);
+        }
         cb.NoiseIndex = (accumulated - 1) % 64;
         cb.TemporalBlend = MathF.Max(1f / accumulated, 1f / MaxBlendFrames);
         cb.HistoryValid = accumulated > 1 ? 1f : 0f;
@@ -140,33 +197,21 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         D3D11Interop.ContextRSSetState(context, ctx.RasterNone);
         D3D11Interop.ContextRSSetScissorRects(context, 0, null);
 
+        if (sameFrame)
+            return true;
+
         var aoVp = new D3D11Interop.D3D11Viewport { Width = aoW, Height = aoH, MaxDepth = 1f };
-        var fullVp = new D3D11Interop.D3D11Viewport { Width = ctx.Width, Height = ctx.Height, MaxDepth = 1f };
         D3D11Interop.ContextRSSetViewports(context, 1, &aoVp);
 
-        var depthSrv = ctx.DepthSrv;
-        var solidSrv = hasSolid ? ctx.SolidDepthSrv : ctx.DepthSrv;
-        var normalSrv = ctx.GBufNormalSrv;
-        var hairNormalSrv = ctx.HairGBufNormalSrv;
-        var hairAlbedoSrv = ctx.HairGBufAlbedoSrv;
-        void Clear(nint* s)
-        {
-            for (var k = 0; k < SrvCount; k++) s[k] = 0;
-            s[0] = depthSrv;
-            s[1] = solidSrv;
-            s[2] = normalSrv;
-            s[3] = hairNormalSrv;
-        }
-
         // 1. Raw AO and its guide -> A
-        Clear(srvs);
+        Guides(ctx, srvs);
         Draw(context, rtvA, psMain, srvs);
 
         // 2. A-trous at 1, 2 and 4 texels: A -> B -> the history target written next -> B. A keeps the raw AO, whose
         // spread the temporal pass reads.
         var read = histWritten;
         var write = 1 - histWritten;
-        Clear(srvs);
+        Guides(ctx, srvs);
         srvs[4] = srvA;
         Draw(context, rtvB, psAtrous1, srvs);
         srvs[4] = srvB;
@@ -175,22 +220,24 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         Draw(context, rtvB, psAtrous4, srvs);
 
         // 3. Accumulate B with the previous history into the other history target
-        Clear(srvs);
+        Guides(ctx, srvs);
         srvs[4] = srvB;
         srvs[5] = histSrv[read];
         srvs[9] = srvA;
         Draw(context, histRtv[write], psTemporal, srvs);
         histWritten = write;
-
-        // 4. Upsample and composite onto the output
-        D3D11Interop.ContextRSSetViewports(context, 1, &fullVp);
-        Clear(srvs);
-        srvs[4] = histSrv[write];
-        srvs[6] = ctx.InputSrv;
-        srvs[7] = ctx.GBufAlbedoSrv;
-        srvs[8] = hairAlbedoSrv;
-        Draw(context, ctx.OutputRtv, psComposite, srvs);
         return true;
+    }
+
+    /// <summary>Clears the SRV list to the inputs every AO shader reads: depth, solid depth (the depth when there is none),
+    /// and the G-Buffer and hair G-Buffer normals.</summary>
+    private static void Guides(in PostFxExecContext ctx, nint* s)
+    {
+        for (var k = 0; k < SrvCount; k++) s[k] = 0;
+        s[0] = ctx.DepthSrv;
+        s[1] = ctx.SolidDepthSrv != 0 ? ctx.SolidDepthSrv : ctx.DepthSrv;
+        s[2] = ctx.GBufNormalSrv;
+        s[3] = ctx.HairGBufNormalSrv;
     }
 
     private static void Draw(nint context, nint rtv, nint ps, nint* srvs)
@@ -258,6 +305,66 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
         D3D11Interop.SafeRelease(ref psTemporal);
         D3D11Interop.SafeRelease(ref psComposite);
         D3D11Interop.SafeRelease(ref cbuffer);
+        D3D11Interop.SafeRelease(ref psToGame);
+        D3D11Interop.SafeRelease(ref blendToGameReplace);
+        D3D11Interop.SafeRelease(ref blendToGameMultiply);
+        toGameReady = false;
+    }
+
+    /// <summary>The mid-frame shader and its two blend states (RGB only: the game's A must stay as it is), made once; a
+    /// failure stays reported and isn't retried, as in <see cref="EnsureCompiled"/>.</summary>
+    private bool EnsureToGame(in PostFxExecContext ctx)
+    {
+        if (toGameReady)
+            return true;
+        if (toGameFailed || !EnsureCompiled(ctx))
+            return false;
+
+        string? problem = null;
+        if (!ctx.CompilePixelShader(AmbientOcclusionShaderSource.Hlsl, "InstantPoseAmbientOcclusion.hlsl", "PS_AoToGame", out psToGame, out var err))
+        {
+            problem = err;
+        }
+        else
+        {
+            // PS_AoToGame's output is premultiplied by how much of ours applies (a). Replace: ours + game (1 - a), that is
+            // lerp(game, vis, a), so the game's AO stays where ours fades out, on hair and on the sky.
+            var replace = new D3D11Interop.D3D11BlendDesc
+            {
+                Rt0 = new D3D11Interop.D3D11RenderTargetBlendDesc
+                {
+                    BlendEnable = 1,
+                    SrcBlend = D3D11Interop.D3D11BlendOne,
+                    DestBlend = D3D11Interop.D3D11BlendInvSrcAlpha,
+                    BlendOp = 1,
+                    SrcBlendAlpha = D3D11Interop.D3D11BlendZero,
+                    DestBlendAlpha = D3D11Interop.D3D11BlendOne,
+                    BlendOpAlpha = 1,
+                    RenderTargetWriteMask = 0x07,
+                },
+            };
+            // Multiply: game x ours + game (1 - a), that is game x lerp(1, vis, a); the game's AO needs no copy.
+            var multiply = replace;
+            multiply.Rt0.SrcBlend = D3D11Interop.D3D11BlendDestColor;
+            var hr = D3D11Interop.DeviceCreateBlendState(device, replace, out blendToGameReplace);
+            if (hr >= 0)
+                hr = D3D11Interop.DeviceCreateBlendState(device, multiply, out blendToGameMultiply);
+            if (hr < 0)
+                problem = $"CreateBlendState (AO to game) failed: 0x{hr:X8}";
+        }
+
+        if (problem != null)
+        {
+            D3D11Interop.SafeRelease(ref psToGame);
+            D3D11Interop.SafeRelease(ref blendToGameReplace);
+            D3D11Interop.SafeRelease(ref blendToGameMultiply);
+            toGameFailed = true;
+            Problem = problem;
+            return false;
+        }
+
+        toGameReady = true;
+        return true;
     }
 
     /// <summary>Compiles once. A failure releases what was made, stays reported and isn't retried every frame (the source
