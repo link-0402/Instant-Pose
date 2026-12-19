@@ -227,6 +227,7 @@
     <Compile Include="..\InstantPose\Posing\CmpFiles.cs" Link="Plugin\CmpFiles.cs" />
     <Compile Include="..\InstantPose\Posing\LivePoses.cs" Link="Plugin\LivePoses.cs" />
     <Compile Include="..\InstantPose\Posing\PoseLibrary.cs" Link="Plugin\PoseLibrary.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseThumbnailPlan.cs" Link="Plugin\PoseThumbnailPlan.cs" />
     <Compile Include="..\InstantPose\Posing\PoseAutoSaves.cs" Link="Plugin\PoseAutoSaves.cs" />
     <Compile Include="..\InstantPose\Posing\RecycleBin.cs" Link="Plugin\RecycleBin.cs" />
     <Compile Include="..\InstantPose\Windows\PoseLibraryState.cs" Link="Plugin\PoseLibraryState.cs" />

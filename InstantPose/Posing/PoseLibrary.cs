@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace InstantPose.Posing;
 
 /// <summary>A folder or a .pose file as the pose library shows it.</summary>
-/// <param name="Own">Its own picture: a folder's (<see cref="PoseLibrary.FolderPreview"/>), or the image named like a pose beside it.</param>
+/// <param name="Own">Its own picture: a folder's (<see cref="PoseLibrary.FolderTile"/>), or the image named like a pose beside it.</param>
 /// <param name="Shared">For a pose, its folder's picture, shown when it has none of its own (it may hold one, see <see cref="PoseLibrary.EmbeddedImage"/>).</param>
 /// <param name="Added">When it came into its folder: the later of when it was made and last written (UTC), as a copy keeps its old write time.</param>
 /// <param name="Written">When it was last written (UTC), as the scan saw it: the tag cache's key (<see cref="PoseTagCache"/>).</param>
@@ -52,7 +52,7 @@ internal static class PoseLibrary
             token.ThrowIfCancellationRequested();
             var info = new DirectoryInfo(root);
             entries.Add(info.Exists
-                ? new PoseLibraryEntry(root, RootName(root), true, FolderPreview(root, Images(root)), null, Added(info))
+                ? new PoseLibraryEntry(root, RootName(root), true, FolderTile(root, Images(root)), null, Added(info))
                 : new PoseLibraryEntry(root, RootName(root), true, null, null, DateTime.MinValue));
         }
         return entries;
@@ -77,7 +77,7 @@ internal static class PoseLibrary
     }
 
     private static PoseLibraryEntry FolderEntry(DirectoryInfo folder) =>
-        new(folder.FullName, folder.Name, true, FolderPreview(folder.FullName, Images(folder.FullName)), null, Added(folder));
+        new(folder.FullName, folder.Name, true, FolderTile(folder.FullName, Images(folder.FullName)), null, Added(folder));
 
     /// <summary>
     /// The folders and poses in and below <paramref name="folder"/> whose names hold <paramref name="text"/>, at most <paramref name="limit"/>.
@@ -114,28 +114,52 @@ internal static class PoseLibrary
     /// <summary>Adds the poses of one folder, <paramref name="folder"/>, in name order.</summary>
     private static void AddPoses(List<PoseLibraryEntry> entries, string folder, IEnumerable<FileInfo> poses, CancellationToken token)
     {
-        var images = Images(folder);
-        var shared = FolderPreview(folder, images);
+        var files = Images(folder);
+        var shared = FolderPreview(folder, files);
         foreach (var pose in poses.OrderBy(pose => pose.Name, StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
             var name = System.IO.Path.GetFileNameWithoutExtension(pose.Name);
-            entries.Add(new PoseLibraryEntry(pose.FullName, name, false, PosePreview(name, images), shared, Added(pose), pose.LastWriteTimeUtc));
+            entries.Add(new PoseLibraryEntry(pose.FullName, name, false, PosePreview(name, files.Images), shared, Added(pose), pose.LastWriteTimeUtc));
         }
     }
 
-    private static List<string> Images(string folder)
+    /// <summary>The images in <paramref name="folder"/>, and the names of the .pose files there (without their extension).</summary>
+    private static (List<string> Images, HashSet<string> Poses) Images(string folder)
     {
-        try { return [.. Directory.EnumerateFiles(folder, "*", TopLevel).Where(IsImage)]; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+        try
+        {
+            var files = Directory.EnumerateFiles(folder, "*", TopLevel).ToList();
+            return ([.. files.Where(IsImage)],
+                new HashSet<string>(files.Where(file => System.IO.Path.GetExtension(file).Equals(Extension, StringComparison.OrdinalIgnoreCase))
+                    .Select(System.IO.Path.GetFileNameWithoutExtension).OfType<string>(), StringComparer.OrdinalIgnoreCase));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ([], []); }
     }
 
-    /// <summary>A folder's own picture: the image named like the folder, or the only image in it.</summary>
-    public static string? FolderPreview(string folder, IReadOnlyList<string> images)
+    private static string? FolderPreview(string folder, (List<string> Images, HashSet<string> Poses) files) => FolderPreview(folder, files.Images, files.Poses);
+
+    private static string? FolderTile(string folder, (List<string> Images, HashSet<string> Poses) files) => FolderTile(folder, files.Images, files.Poses);
+
+    /// <summary>
+    /// A folder's tile picture: its own (<see cref="FolderPreview"/>), else the first pose's own image by name, so a folder whose poses all have
+    /// thumbnails never goes blank. Its poses still show only <see cref="FolderPreview"/> as theirs.
+    /// </summary>
+    public static string? FolderTile(string folder, IReadOnlyList<string> images, IReadOnlySet<string> poses) =>
+        FolderPreview(folder, images, poses) ?? images.Where(image => poses.Contains(System.IO.Path.GetFileNameWithoutExtension(image)))
+            .Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+
+    /// <summary>
+    /// A folder's own picture: the image named like the folder; else the only image that isn't a pose's own (named like one of its
+    /// <paramref name="poses"/>, a pack's cover beside the thumbnails made for its poses); else, when every image is a pose's, the only image.
+    /// </summary>
+    public static string? FolderPreview(string folder, IReadOnlyList<string> images, IReadOnlySet<string> poses)
     {
         var name = System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(folder));
-        return images.FirstOrDefault(image => string.Equals(System.IO.Path.GetFileNameWithoutExtension(image), name, StringComparison.OrdinalIgnoreCase))
-            ?? (images.Count == 1 ? images[0] : null);
+        if (images.FirstOrDefault(image => string.Equals(System.IO.Path.GetFileNameWithoutExtension(image), name, StringComparison.OrdinalIgnoreCase)) is { } named)
+            return named;
+        var others = images.Where(image => !poses.Contains(System.IO.Path.GetFileNameWithoutExtension(image))).Take(2).ToList();
+        return others.Count == 1 ? others[0] : others.Count == 0 && images.Count == 1 ? images[0] : null;
     }
 
     /// <summary>A pose's own picture: the image of the same name beside it.</summary>

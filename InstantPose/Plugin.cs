@@ -60,6 +60,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private PoseEditor? editor;
     private ImportPreview? import;
     private PoseAutoSaver? autoSaver;
+    private PoseThumbnailJob? thumbnailJob;
     private ActorRoster? roster;
     private FreeCameraKeys? freeKeys;
     private CutsceneKeys? cutsceneKeys;
@@ -279,6 +280,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         if (roster != null)
             framework.Update -= roster.Tick;
         roster?.Dispose();
+        StopThumbnails();
         if (autoSaver != null)
             framework.Update -= autoSaver.Tick;
         autoSaver?.Dispose();
@@ -324,6 +326,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             autoSaver = new PoseAutoSaver(session, import, configuration, settings.Save, browserWindow.Library.AutoSaveRoot, log) { Testing = () => settings.Held };
             framework.Update += autoSaver.Tick;
             session.Tracker.ActorRemoved += autoSaver.ActorRemoved;
+            // Make thumbnails, after the import's tick; it stops while a GPose Together lobby is joined (read on each call: the session starts later).
+            thumbnailJob = new PoseThumbnailJob(session, editor, import, textures, readback, () => gameGui.GameUiHidden, () => together?.InLobby == true, log);
+            framework.Update += thumbnailJob.Tick;
             // After the session's handler, so the tracker has run this tick.
             roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => sceneWindow.IsOpen, log);
             framework.Update += roster.Tick;
@@ -378,6 +383,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             detailsWindow.Import = import;
             browserWindow.Import = import;
             browserWindow.Editor = editor;
+            browserWindow.Thumbnails = thumbnailJob;
             posingWindow.AutoSaver = autoSaver;
             posingWindow.Roster = roster;
             posingWindow.Editor = editor;
@@ -399,6 +405,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             detailsWindow.Import = null;
             browserWindow.Import = null;
             browserWindow.Editor = null;
+            browserWindow.Thumbnails = null;
             posingWindow.AutoSaver = null;
             posingWindow.Roster = null;
             posingWindow.Props = null;
@@ -429,6 +436,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 framework.Update -= roster.Tick;
             roster?.Dispose();
             roster = null;
+            StopThumbnails();
             if (autoSaver != null)
                 framework.Update -= autoSaver.Tick;
             autoSaver?.Dispose();
@@ -775,6 +783,17 @@ public sealed class Plugin : IAsyncDalamudPlugin
             bridgeTools.OtherPlugins = null;
         otherPlugins?.Dispose();
         otherPlugins = null;
+    }
+
+    /// <summary>Make thumbnails' tick let go and its run stopped, its preview cancelled while the import panel is still there.</summary>
+    private void StopThumbnails()
+    {
+        if (thumbnailJob == null)
+            return;
+        browserWindow.Thumbnails = null;
+        framework.Update -= thumbnailJob.Tick;
+        thumbnailJob.Dispose();
+        thumbnailJob = null;
     }
 
     /// <summary>The editor, the import panel and the autosave stop hearing of actors that went.</summary>

@@ -165,6 +165,9 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         // A drag under way: its edits aren't the pose's yet. The autosave runs once it ends. An import's open preview is saved as it shows.
         if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false })
             return "Finish the current edit first.";
+        // Make thumbnails' preview is a pose passing through, never the actor's: the autosave waits for the run.
+        if (import.MakingThumbnails || import.PreviewOnly)
+            return PoseThumbnailPlan.Running;
         marks.Keep(session.Tracker.Actors.Select(actor => actor.ObjectIndex));
         var snapshot = session.Edits.Snapshot;
         var due = session.Tracker.Actors.Where(actor =>
@@ -211,7 +214,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     {
         // A drag begun since: its edits aren't the pose's yet. Nothing is kept; the next autosave tries again. An import's preview begun
         // since is saved as it shows (a pose changed while copied is marked unsaved, below).
-        if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false })
+        if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false } || import.MakingThumbnails || import.PreviewOnly)
         {
             StopCapture();
             Message = "Autosave postponed: an edit started.";

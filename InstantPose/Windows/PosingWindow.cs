@@ -1913,16 +1913,18 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>The source row (Open, the other sources' menu, the library), then what was read: loading, why it couldn't be, or its card.</summary>
     private void DrawImportSource(PoseEditor editor, ImportPreview import)
     {
-        if (Ui.PrimaryButton("Open", FontAwesomeIcon.FolderOpen, !import.Loading))
+        // A Make thumbnails run holds the panel: no other source until it ends.
+        var making = import.MakingThumbnails;
+        if (Ui.PrimaryButton("Open", FontAwesomeIcon.FolderOpen, !import.Loading && !making))
             dialogs.OpenFileDialog("Open pose", "Poses{.pose,.cmp,.livepose},Pose files{.pose},CMTool poses{.cmp},LivePose files{.livepose}", (ok, paths) =>
             {
                 if (ok && paths.Count > 0)
                     import.Load(paths[0]);
             }, 1, import.Folder, false);
-        Ui.Tooltip("Open a .pose (Brio, Ktisis or Anamnesis), .cmp or .livepose file. It shows on the actor at once; Cancel takes it back.");
+        Ui.Tooltip(making ? PoseThumbnailPlan.Running : "Open a .pose (Brio, Ktisis or Anamnesis), .cmp or .livepose file. It shows on the actor at once; Cancel takes it back.");
         ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
-        if (Ui.IconButton("import-sources", FontAwesomeIcon.ChevronDown, "Other sources: the clipboard, another actor, a reference picture, the last import, the A-pose and the T-pose.",
-                !import.Loading))
+        if (Ui.IconButton("import-sources", FontAwesomeIcon.ChevronDown, making ? PoseThumbnailPlan.Running : "Other sources: the clipboard, another actor, a reference picture, the last import, the A-pose and the T-pose.",
+                !import.Loading && !making))
             ImGui.OpenPopup("import-sources-menu");
         DrawImportSources(editor, import);
         UiHelpers.SameLineIfFits(IconTextWidth(FontAwesomeIcon.Images, "Library"));
@@ -2102,6 +2104,8 @@ internal sealed class PosingWindow : ToolWindow
         }
         Ui.Muted(name);
         Ui.AlignRight(buttons);
+        // The run's preview is its own: the browser's Stop ends it.
+        using var making = Ui.Disabled(import.MakingThumbnails);
         if (open)
         {
             if (ImGui.Button("Cancel##import-cancel"))
@@ -2127,23 +2131,25 @@ internal sealed class PosingWindow : ToolWindow
     private void DrawPoseSave(ImportPreview import)
     {
         Ui.SectionHeader("Save the actor's pose");
-        if (Ui.PrimaryButton("Save", FontAwesomeIcon.Save))
+        // During a Make thumbnails run the pose shown is a library pose passing through: nothing is saved or stashed.
+        var making = import.MakingThumbnails;
+        if (Ui.PrimaryButton("Save", FontAwesomeIcon.Save, !making))
             dialogs.SaveFileDialog("Save pose", "Pose files{.pose}", "Pose", PoseFiles.Extension, (ok, file) =>
             {
                 if (ok)
                     exportProblem = import.Export(file);
             }, import.Folder, false);
-        Ui.Tooltip("Save the pose as a .pose file.");
+        Ui.Tooltip(making ? PoseThumbnailPlan.Running : "Save the pose as a .pose file.");
         UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("With details…"));
-        using (Ui.Disabled(Details == null))
+        using (Ui.Disabled(Details == null || making))
             if (ImGui.Button("With details…"))
             {
                 exportProblem = null;
                 Details!.ShowExport();
             }
-        Ui.Tooltip("Save with an author, version, tags, description and thumbnail.");
+        Ui.Tooltip(making ? PoseThumbnailPlan.Running : "Save with an author, version, tags, description and thumbnail.");
         UiHelpers.SameLineIfFits(ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X);
-        if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, "Copy the pose to the clipboard."))
+        if (Ui.IconButton("export-copy", FontAwesomeIcon.Copy, making ? PoseThumbnailPlan.Running : "Copy the pose to the clipboard.", !making))
         {
             if (import.ClipboardText(out var problem) is { } text)
                 ImGui.SetClipboardText(text);
@@ -2152,14 +2158,15 @@ internal sealed class PosingWindow : ToolWindow
 
         ImGui.Spacing();
         Ui.SectionHeader("Stash", "Kept until GPose ends");
-        if (ImGui.Button("Stash edits"))
-        {
-            exportProblem = null;
-            import.StashEdits();
-        }
+        using (Ui.Disabled(making))
+            if (ImGui.Button("Stash edits"))
+            {
+                exportProblem = null;
+                import.StashEdits();
+            }
         Ui.Tooltip("Keep the actor's current edits for later.");
         UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Restore"));
-        using (Ui.Disabled(!import.HasStash))
+        using (Ui.Disabled(!import.HasStash || making))
             if (ImGui.Button("Restore##restore-stash"))
             {
                 exportProblem = null;

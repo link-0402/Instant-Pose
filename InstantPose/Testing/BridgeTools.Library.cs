@@ -1,18 +1,23 @@
 using System.Text.Json.Nodes;
 using InstantPose.Posing;
+using InstantPose.Windows;
 
 namespace InstantPose.Testing;
 
 /// <summary>
 /// The pose library tool: the library's folders and favourites (changed in memory only, never saved to the user's configuration), a
 /// folder listed or searched as the library lists it, a pose's tags read through its cache, a pose picked as a click in the library picks
-/// it (through the pose file panel's preview, the pose applied while it is open), and the autosave run now and listed. An autosave the tool starts goes to a test folder beside
+/// it (through the pose file panel's preview, the pose applied while it is open), Make thumbnails counted, run and stopped, and the autosave run now and listed. An autosave the tool starts goes to a test folder beside
 /// the real one (<see cref="PoseAutoSaver.TestRoot"/>), prunes nothing and leaves the actors' marks alone; reset deletes that folder.
 /// </summary>
 internal sealed partial class BridgeTools
 {
     // The most entries a listing returns.
     private const int ListedEntries = 200;
+
+    // The thumbnails the tool's runs saved, deleted by reset, and the run the tool started last (the job's run count then).
+    private readonly HashSet<string> bridgeThumbnails = new(StringComparer.OrdinalIgnoreCase);
+    private int bridgeThumbnailRun = -1;
 
     /// <summary>Runs on the bridge's worker thread: listings and tags read files there, picks and autosaves wait for frames.</summary>
     private JsonNode LibraryTool(JsonObject arguments)
@@ -131,20 +136,122 @@ internal sealed partial class BridgeTools
                     })]),
                 };
             }
+            case "thumbnails":
+                return ThumbnailsTool(arguments);
             case "reset":
                 return OnFramework(() =>
                 {
                     var released = ReleaseSettings();
+                    var thumbnailsDeleted = DeleteBridgeThumbnails();
                     library.DropUnsaved();
                     var node = LibraryRoots();
                     node["settingsReleased"] = released;
                     node["testFolderDeleted"] = autoSaver.ClearTest();
+                    node["thumbnailsDeleted"] = thumbnailsDeleted;
                     return node;
                 });
             default:
                 throw new ArgumentException($"Unknown action '{action}'.");
         }
     }
+
+    /// <summary>
+    /// Make thumbnails: count lists the poses without a thumbnail in and below a folder (none: every library folder), start counts them and
+    /// starts a run on them as the popup's Start does (its options given, never saved), status reports the run, stop stops it.
+    /// </summary>
+    private JsonNode ThumbnailsTool(JsonObject arguments)
+    {
+        var job = OnFramework(() => browser.Thumbnails) ?? throw new ArgumentException("The posing core hasn't started.");
+        var op = String(arguments, "op") ?? "status";
+        switch (op)
+        {
+            case "count":
+            case "start":
+            {
+                var folder = String(arguments, "path") is { } given ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(given)) : null;
+                var shared = Bool(arguments, "include_shared");
+                var work = OnFramework(() =>
+                {
+                    if (folder != null && browser.Library.RootOf(folder) == null)
+                        throw new ArgumentException("The folder isn't in the library.");
+                    // A run writes beside the poses: only into a folder the tool added (add_root, in memory), never the user's library or the
+                    // autosaves (read-only, the test folder's included: a run there finds nothing).
+                    if (op == "start" && (folder == null || browser.Library.IsSaved(folder) || browser.Library.ReadOnly(folder)))
+                        throw new ArgumentException("A test run writes thumbnails: give a folder added with add_root, not one of the user's library folders.");
+                    return browser.ThumbnailCounting(folder, shared);
+                });
+                var missing = work(CancellationToken.None);
+                if (op == "count")
+                    return new JsonObject
+                    {
+                        ["folder"] = folder,
+                        ["includeShared"] = shared,
+                        ["count"] = missing.Count,
+                        ["poses"] = new JsonArray([.. missing.Take(ListedEntries).Select(pose => (JsonNode)JsonValue.Create(pose))]),
+                    };
+                var wait = arguments["wait"] is JsonValue value && value.TryGetValue<double>(out var seconds) ? (float)seconds : PoseThumbnailPlan.DefaultHairWait;
+                return OnFramework(() =>
+                {
+                    // Every thumbnail this run saves is the tool's, deleted again by reset.
+                    var refused = job.Start(missing, wait, path => bridgeThumbnails.Add(path));
+                    if (refused == null)
+                        bridgeThumbnailRun = job.Runs;
+                    var node = ThumbnailState(job);
+                    node["refused"] = refused;
+                    return node;
+                });
+            }
+            case "status":
+                return OnFramework(() => ThumbnailState(job));
+            case "stop":
+                return OnFramework(() =>
+                {
+                    job.Stop();
+                    return ThumbnailState(job);
+                });
+            default:
+                throw new ArgumentException($"Unknown op '{op}'.");
+        }
+    }
+
+
+    /// <summary>Stops a run of the tool's still going, then deletes every thumbnail its runs saved; how many were deleted. Framework thread.</summary>
+    private int DeleteBridgeThumbnails()
+    {
+        if (browser.Thumbnails is { Running: true } job && job.Runs == bridgeThumbnailRun)
+            job.Stop();
+        var deleted = 0;
+        foreach (var path in bridgeThumbnails)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                    deleted++;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log.Warning(e, $"Couldn't delete the test thumbnail {path}.");
+            }
+        }
+        bridgeThumbnails.Clear();
+        return deleted;
+    }
+
+    private static JsonObject ThumbnailState(PoseThumbnailJob job) => new()
+    {
+        ["running"] = job.Running,
+        ["done"] = job.Done,
+        ["total"] = job.Total,
+        ["made"] = job.Made,
+        ["current"] = job.Current,
+        ["waiting"] = job.Waiting,
+        ["message"] = job.Message,
+        ["refusal"] = job.Refusal,
+        ["skipped"] = new JsonArray([.. job.Skipped.Select(skip => (JsonNode)new JsonObject { ["name"] = skip.Name, ["why"] = skip.Why })]),
+    };
 
     /// <summary>The library's folders (the autosave folder first) and favourites.</summary>
     private JsonObject LibraryRoots()

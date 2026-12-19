@@ -61,6 +61,8 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         !session.GPose.IsGPosing ? "Enter GPose to save a scene."
         // An import's open preview is the pose applied: the scene takes it as it shows.
         : session.Gestures.Active != null || session.Gestures.Group is { Yields: false } ? "Finish the current edit first."
+        // Make thumbnails' poses pass through the actor: none is the scene's.
+        : import.MakingThumbnails ? PoseThumbnailPlan.Running
         : null;
 
     /// <summary>Starts a capture, which the ticks finish; why not in <see cref="Problem"/>.</summary>

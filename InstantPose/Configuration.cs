@@ -118,6 +118,12 @@ public sealed class Configuration : IPluginConfiguration
 
     public const int MinPoseLibraryTile = 64, MaxPoseLibraryTile = 256;
 
+    /// <summary>Whether Make thumbnails also makes one for poses that show their folder's (a pose pack's one picture), off by default.</summary>
+    public bool PoseThumbnailsIncludeShared { get; set; }
+
+    /// <summary>Seconds Make thumbnails waits for hair and cloth to settle after each pose lands (<see cref="Posing.PoseThumbnailPlan.MaxHairWait"/> at most).</summary>
+    public float PoseThumbnailsHairWait { get; set; } = Posing.PoseThumbnailPlan.DefaultHairWait;
+
     /// <summary>Favourite poses, by path relative to their library folder (Brio's <c>Library.Favorites</c>, <see cref="Posing.PoseFavourites"/>).</summary>
     public HashSet<string> PoseFavourites { get; set; } = [];
 

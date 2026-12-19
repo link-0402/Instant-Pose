@@ -76,6 +76,15 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     private int sceneSaves;
     // Escape held since it closed a popup: the window stays open until it is let go.
     private bool escapeHeld;
+    // The note's tooltip (why Make thumbnails skipped poses), null for none.
+    private string? noteTooltip;
+    // Make thumbnails: the poses counted for its popup (folder shown, include option), and the job's writes and runs the tiles were read after.
+    private Task<List<string>>? thumbnailCount;
+    private CancellationTokenSource? thumbnailCountCancel;
+    private (string? Folder, bool Shared)? thumbnailCounted;
+    private int thumbnailWrites;
+    private int thumbnailRuns;
+    private DateTime thumbnailListed;
 
     private static readonly string[] Modes = ["Poses", "Scenes"];
     private const string NotStarted = "Loading…";
@@ -103,6 +112,9 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
     /// <summary>The posing core's editor, once it has started.</summary>
     public PoseEditor? Editor { get; set; }
+
+    /// <summary>Make thumbnails' job, once the posing core has started.</summary>
+    public PoseThumbnailJob? Thumbnails { get; set; }
 
     public PoseLibraryState Library => poseLibrary;
 
@@ -163,6 +175,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     public void Dispose()
     {
         listCancel?.Cancel();
+        thumbnailCountCancel?.Cancel();
         thumbnails.Dispose();
     }
 
@@ -206,6 +219,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             editor.Refresh();
         if (!editor.Session.GPose.IsGPosing)
             return "Enter GPose to pose an actor.";
+        if (Thumbnails is { Running: true })
+            return PoseThumbnailPlan.Running;
         return editor.Actor == null ? "No actor to pose yet." : null;
     }
 
@@ -311,7 +326,16 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 thumbnails.Forget(saved);
             listed = null;
         }
-        var key = (folder, text, favouritesOnly, library.Version, text.Length > 0 ? tagged : 0);
+        // Thumbnails made since: the folder is read again at most once a second while they are written, and once at the end. Each new image
+        // is a new picture to load, so nothing is forgotten.
+        if (Thumbnails is { } job && job.Written != thumbnailWrites && (!job.Running || DateTime.UtcNow - thumbnailListed >= TimeSpan.FromSeconds(1)))
+        {
+            thumbnailWrites = job.Written;
+            thumbnailListed = DateTime.UtcNow;
+            if (!scenes)
+                listed = null;
+        }
+        var key =(folder, text, favouritesOnly, library.Version, text.Length > 0 ? tagged : 0);
         if (!listed.Equals(key))
         {
             listed = key;
@@ -337,10 +361,11 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         listError = null;
     }
 
-    private void Note(string? text, bool warns = true)
+    private void Note(string? text, bool warns = true, string? tooltip = null)
     {
         note = text;
         noteWarns = warns;
+        noteTooltip = tooltip;
     }
 
     private static string ErrorText(Exception? error)
@@ -512,8 +537,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
         var searchWidth = 200 * scale;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        // No favourites among the scenes.
-        var buttons = scenes ? 1 : 2;
+        // No favourites and no thumbnails to make among the scenes.
+        var buttons = scenes ? 1 : 3;
         Ui.AlignRight(searchWidth + (ImGui.GetFrameHeight() + spacing) * buttons);
         if (listing != null)
             Ui.Spinner();
@@ -521,7 +546,10 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             listed = null;
         ImGui.SameLine();
         if (!scenes)
+        {
+            DrawThumbnailsButton();
             DrawFavouritesSwitch();
+        }
         ImGui.SetNextItemWidth(searchWidth);
         if (ImGui.InputTextWithHint("##library-filter", folder == null ? "Search all folders" : "Search this folder", ref filter, 128))
             resetScroll = true;
@@ -555,6 +583,142 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 favouritesOnly ? "Showing favourites only. Click to show all poses." : "Show only favourites, here and in subfolders"))
             resetScroll = true;
         ImGui.SameLine();
+    }
+
+    // ---- Make thumbnails ----
+
+    /// <summary>
+    /// The poses without a thumbnail in and below <paramref name="shown"/> (null: every library folder), the autosaves left out
+    /// (<see cref="PoseThumbnailPlan.Missing"/>): the work to run on a task, over copies of the folders taken now.
+    /// </summary>
+    public Func<CancellationToken, List<string>> ThumbnailCounting(string? shown, bool includeShared)
+    {
+        string[] folders = shown != null ? [shown] : [.. poseLibrary.AllRoots];
+        var library = poseLibrary;
+        return token => PoseThumbnailPlan.Missing(folders, includeShared, library.ReadOnly, token);
+    }
+
+    /// <summary>Counts again, on a task, the poses the popup's run would cover: the folder shown, with the include option as set.</summary>
+    private void CountThumbnails()
+    {
+        thumbnailCountCancel?.Cancel();
+        thumbnailCountCancel?.Dispose();
+        thumbnailCountCancel = new CancellationTokenSource();
+        var token = thumbnailCountCancel.Token;
+        thumbnailCounted = (folder, config.PoseThumbnailsIncludeShared);
+        var work = ThumbnailCounting(folder, config.PoseThumbnailsIncludeShared);
+        thumbnailCount = Task.Run(() => work(token), token);
+    }
+
+    /// <summary>The camera button: opens the popup that counts the poses without a thumbnail here and starts a run on them.</summary>
+    private void DrawThumbnailsButton()
+    {
+        var blocked = Thumbnails is not { } job ? NotStarted
+            : job.Running ? PoseThumbnailPlan.Running
+            : folder != null && poseLibrary.ReadOnly(folder) ? "Autosaves are read-only."
+            : null;
+        if (Ui.IconButton("library-thumbnails", FontAwesomeIcon.Camera, blocked ?? "Make thumbnails for poses without one", blocked == null))
+        {
+            CountThumbnails();
+            ImGui.OpenPopup("##library-thumbnails");
+        }
+        DrawThumbnailsPopup();
+        ImGui.SameLine();
+    }
+
+    /// <summary>The popup: how many poses have no thumbnail here and in subfolders, the two options, then Start and Cancel.</summary>
+    private void DrawThumbnailsPopup()
+    {
+        if (!ImGui.BeginPopup("##library-thumbnails"))
+            return;
+        posing.CloseOnEscape();
+        var palette = Theme.Current.Palette;
+        var scale = Theme.Current.Metrics.Scale;
+        ImGui.TextColored(palette.Text, "Make thumbnails");
+        // Another folder opened, or the option changed: counted again.
+        if (!thumbnailCounted.Equals((folder, config.PoseThumbnailsIncludeShared)))
+            CountThumbnails();
+        var counted = thumbnailCount is { IsCompletedSuccessfully: true } done ? done.Result : null;
+        if (thumbnailCount is { IsCompleted: false })
+        {
+            Ui.Spinner();
+            ImGui.SameLine(0, 4 * scale);
+            ImGui.TextColored(palette.Muted, "Counting…");
+        }
+        else if (counted == null)
+            ImGui.TextColored(palette.Warning, $"Couldn't count the poses: {ErrorText(thumbnailCount?.Exception)}");
+        else
+            ImGui.TextColored(palette.Muted, counted.Count == 0 ? "Every pose here has a thumbnail."
+                : $"{(counted.Count == 1 ? "1 pose" : $"{counted.Count} poses")} {(folder == null ? "in your library" : "here and in subfolders")} " +
+                  $"{(counted.Count == 1 ? "has" : "have")} no thumbnail.");
+
+        var include = config.PoseThumbnailsIncludeShared;
+        if (Ui.Checkbox("Include folder thumbnails", ref include))
+        {
+            config.PoseThumbnailsIncludeShared = include;
+            save();
+        }
+        Ui.Tooltip("Also give poses that show their folder's thumbnail one of their own.");
+        ImGui.SetNextItemWidth(160 * scale);
+        var wait = PoseThumbnailPlan.ClampHairWait(config.PoseThumbnailsHairWait);
+        if (ImGui.SliderFloat("Wait for hair##library-thumbnails-wait", ref wait, 0, PoseThumbnailPlan.MaxHairWait, "%.1f s", ImGuiSliderFlags.AlwaysClamp))
+            config.PoseThumbnailsHairWait = wait;
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            save();
+        Ui.Tooltip("Time for hair and cloth to settle after each pose.");
+        Ui.Hint("Frame the actor first. The camera doesn't move.");
+
+        var refusal = Thumbnails is { } job ? job.Refusal : NotStarted;
+        if (Ui.PrimaryButton("Start##library-thumbnails-start", enabled: refusal == null && counted is { Count: > 0 }) && counted != null)
+        {
+            Note(Thumbnails!.Start(counted, wait));
+            thumbnailRuns = Thumbnails.Runs;
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel##library-thumbnails-cancel"))
+            ImGui.CloseCurrentPopup();
+        if (refusal != null)
+            Ui.Hint(refusal);
+        ImGui.EndPopup();
+    }
+
+    /// <summary>
+    /// The run's progress line with its Stop button, and what it waits for; once it ends, what it made and skipped as the note, the skipped
+    /// poses with why in its tooltip.
+    /// </summary>
+    private void DrawThumbnailsProgress()
+    {
+        if (Thumbnails is not { } job)
+            return;
+        var palette = Theme.Current.Palette;
+        var scale = Theme.Current.Metrics.Scale;
+        if (!job.Running)
+        {
+            // A run ended since this window last drew (it may end while the game's UI is hidden, which hides this window too).
+            if (job.Runs != thumbnailRuns)
+            {
+                thumbnailRuns = job.Runs;
+                Note(job.Message, job.Skipped.Count > 0,
+                    job.Skipped.Count > 0 ? string.Join("\n", job.Skipped.Select(skip => $"{skip.Name}: {skip.Why}")) : null);
+            }
+            return;
+        }
+        Ui.Spinner();
+        ImGui.SameLine(0, 4 * scale);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(palette.Muted, $"Thumbnails {Math.Min(job.Done + 1, job.Total)} of {job.Total}");
+        if (job.Current is { } current)
+            Ui.Tooltip(Path.GetFileNameWithoutExtension(current));
+        ImGui.SameLine();
+        if (ImGui.Button("Stop##library-thumbnails-stop"))
+            job.Stop();
+        if (job.Waiting is { } waiting)
+        {
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(palette.Warning, waiting);
+        }
     }
 
     /// <summary>
@@ -925,9 +1089,13 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         var palette = Theme.Current.Palette;
         var scale = Theme.Current.Metrics.Scale;
         ImGui.Separator();
-        // The pose being read shows with the poses only.
-        var import = scenes ? null : Import;
-        var noted = false;
+        // The pose being read shows with the poses only; while thumbnails are made, the run's line instead.
+        if (!scenes)
+            DrawThumbnailsProgress();
+        var making = !scenes && Thumbnails is { Running: true };
+        var import = scenes || making ? null : Import;
+        // The run's line says why picks are blocked; the import's errors are the run's to skip.
+        var noted = making;
         if (import is { Loading: true } or { Pending: true })
         {
             Ui.Spinner();
@@ -943,6 +1111,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             ImGui.PushTextWrapPos(0);
             ImGui.TextColored(message.Item2 ? palette.Warning : palette.Muted, text);
             ImGui.PopTextWrapPos();
+            if (text == note && noteTooltip != null)
+                Ui.Tooltip(noteTooltip);
         }
 
         if (folder != null && !library.ReadOnly(folder))

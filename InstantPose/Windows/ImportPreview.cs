@@ -85,6 +85,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     private ImportOptions? beforeReapply;
     // Presets changed without saving them (the Bridge tool's), over the saved ones.
     private Dictionary<string, ImportOptions>? unsavedPresets;
+    // Whether the source is Make thumbnails' (LoadPreviewOnly), and whether the open preview began from one: never kept, cancelled instead.
+    private bool previewOnly;
+    private bool groupPreviewOnly;
 
     /// <summary>The file picked last, null before the first and for a source that isn't a file.</summary>
     public string? Path { get; private set; }
@@ -106,7 +109,20 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Why the source couldn't be read, null when it could.</summary>
     public string? Error { get; private set; }
 
-    public ImportOptions Options => unsaved ?? config.ImportOptions;
+    /// <summary>
+    /// The options in use: while Make thumbnails runs its own (<see cref="ThumbnailOptions"/>), else those held without saving them (the
+    /// Bridge tool's, a reapply's), else the saved ones.
+    /// </summary>
+    public ImportOptions Options => MakingThumbnails ? ThumbnailOptions : unsaved ?? config.ImportOptions;
+
+    /// <summary>
+    /// Make thumbnails' options, whatever the user's: every bone (no Face or Body only, no selected bones), rotations, the default categories
+    /// left out, the actor transform not taken (the actor stays where it was framed) and never applied at once.
+    /// </summary>
+    public static readonly ImportOptions ThumbnailOptions = new();
+
+    /// <summary>Whether a Make thumbnails run is under way (<see cref="BeginThumbnails"/>): every other source, export and stash is refused.</summary>
+    public bool MakingThumbnails { get; private set; }
 
     /// <summary>Whether the options are a reapply's: changes to them aren't saved.</summary>
     public bool Reapplied => reapplied;
@@ -119,6 +135,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
 
     /// <summary>Whether a preview waits for the pose to be copied before it begins.</summary>
     public bool Pending => pending;
+
+    /// <summary>Whether this panel's preview is open and its last send reached every partial.</summary>
+    public bool Sent => Previewing && !dirty;
+
+    /// <summary>Whether Make thumbnails' load is being read or previewed (<see cref="LoadPreviewOnly"/>): the pose shown isn't the actor's.</summary>
+    public bool PreviewOnly => previewOnly || Previewing && groupPreviewOnly;
 
     /// <summary>What happened last (applied, cancelled, saved, why not), null before anything.</summary>
     public string? Message { get; private set; }
@@ -213,6 +235,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// </summary>
     public void Load(string path, bool remember = true)
     {
+        if (!Refused())
+            ReadFile(path, remember);
+    }
+
+    private void ReadFile(string path, bool remember)
+    {
         if (remember && System.IO.Path.GetDirectoryName(path) is { Length: > 0 } folder && folder != config.PoseFolder)
         {
             config.PoseFolder = folder;
@@ -229,6 +257,76 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         });
     }
 
+    /// <summary>
+    /// A Make thumbnails run begins (<see cref="PoseThumbnailJob"/>): a preview of the user's open now is kept, as moving on keeps it, one
+    /// waiting to begin is dropped, and until <see cref="EndThumbnails"/> the run's options are in use (<see cref="ThumbnailOptions"/>; the
+    /// user's are set aside, untouched) and every other source, export and stash is refused.
+    /// </summary>
+    public void BeginThumbnails()
+    {
+        if (Previewing && !groupPreviewOnly)
+            Commit();
+        Cancel(null);
+        // A reapply's options go with its source, as a new source's opening drops them.
+        if (reapplied)
+        {
+            unsaved = beforeReapply;
+            reapplied = false;
+        }
+        MakingThumbnails = true;
+        Replan();
+    }
+
+    /// <summary>The run ended: its load cancelled (<see cref="CancelPreviewOnly"/>), the user's options back in use.</summary>
+    public void EndThumbnails()
+    {
+        CancelPreviewOnly();
+        if (!MakingThumbnails)
+            return;
+        MakingThumbnails = false;
+        Replan();
+    }
+
+    /// <summary>
+    /// Make thumbnails' load (<see cref="PoseThumbnailJob"/>, after <see cref="BeginThumbnails"/>): <paramref name="path"/> read as
+    /// <see cref="Load"/> reads it, its folder not remembered, its preview never applied at once and never kept: what would keep it (moving
+    /// on, another tool, Apply) cancels it, so no undo step and no reapply come of it.
+    /// </summary>
+    public void LoadPreviewOnly(string path)
+    {
+        if (Previewing && !groupPreviewOnly)
+            Commit();
+        Cancel(null);
+        ReadFile(path, remember: false);
+        previewOnly = true;
+    }
+
+    /// <summary>
+    /// Ends Make thumbnails' load: its reading stops and its preview, open or waiting, is cancelled (the actor's edits and transform back as
+    /// they were); its source stays, as a plain one. Nothing when the source and the open preview aren't one.
+    /// </summary>
+    public void CancelPreviewOnly()
+    {
+        if (previewOnly)
+        {
+            previewOnly = false;
+            loading?.Cancel();
+            loading = null;
+            Cancel(null);
+        }
+        else if (Previewing && groupPreviewOnly)
+            Cancel(null);
+    }
+
+    /// <summary>Whether a source, export or stash must be refused now, a Make thumbnails run being under way; the panel's message says so.</summary>
+    private bool Refused()
+    {
+        if (!MakingThumbnails)
+            return false;
+        Message = PoseThumbnailPlan.Running;
+        return true;
+    }
+
     /// <summary>A file's bytes as a source, by its extension: a .cmp, a .livepose, or else a .pose.</summary>
     public static ImportSource Parse(string name, byte[] bytes)
     {
@@ -241,8 +339,11 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     }
 
     /// <summary>Reads <paramref name="text"/> (the clipboard's) on a task: Brio's clipboard format or a .pose file's text.</summary>
-    public void Paste(string text) =>
-        Read("Clipboard", null, _ => new ImportSource(SourceKind.Clipboard, "Clipboard", PoseClipboard.Decode(text)));
+    public void Paste(string text)
+    {
+        if (!Refused())
+            Read("Clipboard", null, _ => new ImportSource(SourceKind.Clipboard, "Clipboard", PoseClipboard.Decode(text)));
+    }
 
     /// <summary>
     /// Estimates a pose from a reference picture on a task as the source (<see cref="SourceKind.Image"/>), as a file is read: a new source
@@ -250,6 +351,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// </summary>
     public void LoadPicture(string label, Func<CancellationToken, ImportSource> estimate)
     {
+        if (Refused())
+            return;
         Read(label, null, estimate);
         Working = "Estimating the pose…";
     }
@@ -263,6 +366,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>A source that can't start (a picture waiting, no actor picked): named, <paramref name="why"/> its <see cref="Error"/>, the source shown kept.</summary>
     public void Refuse(string label, string why)
     {
+        if (Refused())
+            return;
         Begin(label, null);
         Failed(why);
     }
@@ -270,6 +375,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Takes Brio's A-pose or T-pose (<see cref="BuiltInPoses"/>).</summary>
     public void LoadBuiltIn(string name)
     {
+        if (Refused())
+            return;
         ImportSource source;
         try
         {
@@ -287,6 +394,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Copies another tracked actor's pose as it shows now (its final pose, through the writer's copies) as the source. False when it isn't tracked.</summary>
     public bool LoadActor(int objectIndex)
     {
+        if (Refused())
+            return false;
         if (session.Tracker.Find(objectIndex) is not { } actor)
             return false;
         Begin(session.ShownName(actor), null);
@@ -306,6 +415,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// </summary>
     public bool Reapply()
     {
+        if (Refused())
+            return false;
         if (Previewing && !MovedOn(true))
         {
             Cancel(null);
@@ -327,6 +438,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Takes a source already read (a built-in pose, a reapply, the Bridge tool's file) as if it had been picked; <paramref name="path"/> for a file.</summary>
     public void Take(ImportSource source, string? path = null)
     {
+        if (Refused())
+            return;
         Begin(source.Label, path);
         Replace();
         Opened(source);
@@ -346,6 +459,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Error = null;
         Message = null;
         Working = null;
+        previewOnly = false;
         Begun++;
     }
 
@@ -421,7 +535,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// </summary>
     public void SetOptions(ImportOptions options, bool persist = true)
     {
-        if (options == Options)
+        // A run's options are its own: the user's stay as they were, unchanged, for after it.
+        if (Refused() || options == Options)
             return;
         if (persist && !reapplied)
         {
@@ -474,7 +589,9 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     }
 
     /// <summary>Saves the options as a preset; the name saved. <see cref="ArgumentException"/> for a bad name.</summary>
-    public string SavePreset(string name, bool persist = true) => ChangePresets(presets => ImportPresets.Save(presets, name, Options), persist);
+    public string SavePreset(string name, bool persist = true) => MakingThumbnails
+        ? throw new ArgumentException(PoseThumbnailPlan.Running)
+        : ChangePresets(presets => ImportPresets.Save(presets, name, Options), persist);
 
     /// <summary>Renames a saved preset. Null when renamed, else why not.</summary>
     public string? RenamePreset(string from, string to, bool persist = true) => ChangePresets(presets => ImportPresets.Rename(presets, from, to), persist);
@@ -498,6 +615,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Opens the preview again after an apply or a cancel. False without a source.</summary>
     public bool Restart()
     {
+        if (Refused())
+            return false;
         if (Source == null || Previewing)
             return false;
         pending = true;
@@ -530,6 +649,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     {
         if (!Previewing || !session.GPose.IsGPosing || session.Tracker.Find(previewActor) == null)
             return false;
+        // Make thumbnails' preview is never the pose applied: whatever would keep it cancels it.
+        if (groupPreviewOnly)
+        {
+            Cancel(null);
+            return false;
+        }
         // The face bones the import writes already hold no expression weight (each send sets them, Send): the step keeps that. Only the
         // store's edits and the weights are pushed, so a group whose partials went stale (a redraw) ends all the same.
         var changed = session.Gestures.EndGroup();
@@ -748,7 +873,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
         Replan();
         pending = true;
         slotWait = 0;
-        applyPending = Options.ApplyOnSelect;
+        applyPending = Options.ApplyOnSelect && !previewOnly;
     }
 
     /// <summary>Another actor's pose being copied: taken as the source once every body partial has a fresh copy, given up after a while or when the panel goes.</summary>
@@ -846,6 +971,7 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
             !session.Gestures.BeginGroup(keys, yields: !applyPending, yieldCommit: () => Commit()))
             return;
         group = session.Gestures.Group;
+        groupPreviewOnly = previewOnly;
         uncopied = 0;
         slotUncopied = 0;
         previewActor = actor.ObjectIndex;
@@ -970,6 +1096,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Keeps the actor's edits in its stash (Brio's "To Stash", as edits); an open preview is kept first, so the stash holds it.</summary>
     public bool StashEdits()
     {
+        if (Refused())
+            return false;
         if (editor.Actor is not { } actor)
             return false;
         Commit();
@@ -983,6 +1111,8 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// <summary>Gives the actor its stashed edits back as one undo step (an open preview is kept first). False when there is no stash or nothing changed.</summary>
     public bool LoadStash()
     {
+        if (Refused())
+            return false;
         if (editor.Actor is not { } actor || !session.Stash.TryGetValue(actor.ObjectIndex, out var stash))
             return false;
         if (session.Gestures.Active != null || editor.ModelEditing)
@@ -1042,6 +1172,12 @@ internal sealed class ImportPreview(PoseSession session, PoseEditor editor, Conf
     /// </summary>
     private PoseFile? Exported(out string? problem)
     {
+        // The pose shown during a Make thumbnails run is a library pose passing through, never the actor's.
+        if (MakingThumbnails)
+        {
+            problem = PoseThumbnailPlan.Running;
+            return null;
+        }
         if (editor.Actor is not { } actor)
         {
             problem = "No actor to save.";

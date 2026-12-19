@@ -18,6 +18,7 @@ internal static class LibraryScenarios
     public static void Run()
     {
         Scenarios.Run(LibraryFolders);
+        Scenarios.Run(FolderThumbnailRule);
         Scenarios.Run(RecycleBinRefusesGone);
         Scenarios.Run(EmbeddedImages);
         Scenarios.Run(FavouritesByRelativePath);
@@ -112,6 +113,50 @@ internal static class LibraryScenarios
             "library: newest first goes by when a pose was made or written, whichever is later; by name otherwise");
         var mixed = PoseLibrary.Sorted(PoseLibrary.List(root, CancellationToken.None), true);
         Assertions.Check(mixed.Take(4).All(entry => entry.Folder) && !mixed[4].Folder, "library: folders come before poses in either order");
+    });
+
+    static void FolderThumbnailRule() => InTemp(root =>
+    {
+        var folder = Path.Combine(root, "Pack");
+        string Image(string name) => Path.Combine(folder, name);
+        HashSet<string> poses = new(["a", "b"], StringComparer.OrdinalIgnoreCase);
+        Assertions.Check(PoseLibrary.FolderPreview(folder, [Image("a.png"), Image("cover.png"), Image("pack.jpg")], poses) == Image("pack.jpg"),
+            "folder thumbnail: the image named like the folder comes first");
+        Assertions.Check(PoseLibrary.FolderPreview(folder, [Image("a.png"), Image("cover.png"), Image("b.png")], poses) == Image("cover.png") &&
+                         PoseLibrary.FolderPreview(folder, [Image("a.png"), Image("cover.png"), Image("back.png")], poses) == null,
+            "folder thumbnail: else the only image that isn't a pose's own, so a pack keeps its cover beside its poses' thumbnails; two such images give none");
+        Assertions.Check(PoseLibrary.FolderPreview(folder, [Image("a.png")], poses) == Image("a.png") &&
+                         PoseLibrary.FolderPreview(folder, [Image("a.png"), Image("b.png")], poses) == null,
+            "folder thumbnail: else, when every image is a pose's, the only one; two poses' images give none");
+
+        // As listed: a cover not named like its folder, kept once thumbnails are made beside its poses.
+        Make(root, "Pack/cover.jpg");
+        Make(root, "Pack/a.pose");
+        Make(root, "Pack/b.pose");
+        Make(root, "Pack/a.png");
+        Make(root, "Pack/b.png");
+        Assertions.Check(PoseLibrary.List(root, CancellationToken.None) is [{ Folder: true, Own: { } cover }] && cover.EndsWith("cover.jpg") &&
+                         PoseLibrary.List(folder, CancellationToken.None) is [{ Own: { } a, Shared: { } shared }, { Own: { } b }] &&
+                         a.EndsWith("a.png") && b.EndsWith("b.png") && shared.EndsWith("cover.jpg"),
+            "folder thumbnail: a pack folder keeps its cover after its poses got thumbnails, and each pose shows its own");
+
+        // The tile falls back to the first pose's image by name; the poses' shared picture keeps the rule.
+        Assertions.Check(PoseLibrary.FolderTile(folder, [Image("b.png"), Image("a.png")], poses) == Image("a.png") &&
+                         PoseLibrary.FolderTile(folder, [Image("a.png"), Image("cover.png"), Image("pack.jpg")], poses) == Image("pack.jpg") &&
+                         PoseLibrary.FolderTile(folder, [Image("cover.png"), Image("back.png")], poses) == null,
+            "folder tile: with no picture of its own, the first pose's image by name; its own first; none without a pose's image");
+        var made = Path.Combine(root, "Made");
+        Make(root, "Made/A.pose");
+        Make(root, "Made/B.pose");
+        Make(root, "Made/C.pose");
+        Make(root, "Made/B.png");
+        Make(root, "Made/A.png");
+        Assertions.Check(PoseLibrary.List(root, CancellationToken.None) is [{ Folder: true, Name: "Made", Own: { } tile }, _] && tile.EndsWith("A.png") &&
+                         PoseLibrary.List(made, CancellationToken.None) is [{ Own: { } first }, { Own: { } second }, { Own: null, Shared: null }] &&
+                         first.EndsWith("A.png") && second.EndsWith("B.png") &&
+                         PoseLibrary.Roots([made], CancellationToken.None) is [{ Own: { } root1 }] && root1.EndsWith("A.png"),
+            "folder tile: a folder whose thumbnails were made for some poses shows the first of them, as a library folder too; " +
+            "the pose without one shows none");
     });
 
     static void RecycleBinRefusesGone()
