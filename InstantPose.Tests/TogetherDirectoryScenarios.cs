@@ -224,7 +224,7 @@ internal static partial class TogetherDirectoryScenarios
         bea.Directory.Join(ann.Tag);
         Wait(people, 300);
         Assertions.Check(ann.Directory.Prompts is [{ Kind: PromptKind.Knock, Name: "Bea", Left: > 59_000 } prompt] && prompt.Tag == bea.Tag &&
-                         TogetherTexts.Prompt(prompt) == "Bea asks to join your lobby." && ann.Notices is ["Bea asks to join your lobby. Open GPose Together to let them in."],
+                         TogetherTexts.Prompt(prompt) == "Bea asks to join your lobby." && ann.Notices is ["Bea asks to join your lobby."],
             "asked first: a Let in / Decline prompt and a notification");
         bea.Directory.Join(ann.Tag);
         Wait(people, 300);
@@ -305,7 +305,7 @@ internal static partial class TogetherDirectoryScenarios
         ann.Directory.Invite(bea.Tag);
         Wait(people, 300);
         Assertions.Check(bea.Directory.Prompts is [{ Kind: PromptKind.Invite, Name: "Ann", Left: > 119_000 } prompt] && TogetherTexts.Prompt(prompt) == "Ann invites you to their lobby." &&
-                         bea.Notices is ["Ann invites you. Open GPose Together to join."],
+                         bea.Notices is ["Ann invites you to their lobby."],
             "the invited get a Join / Dismiss prompt and a notification");
         Assertions.Check(!Says(bea, ann.Session.Code!), "the code isn't shown anywhere");
         bea.Directory.AcceptInvite(bea.Directory.Prompts[0].Tag);
@@ -490,7 +490,7 @@ internal static partial class TogetherDirectoryScenarios
         bea.Directory.Invite(ann.Tag);
         Wait(people, 300);
         Assertions.Check(ann.Directory.Prompts is [{ Name: "Party member 1" } prompt] && TogetherTexts.Prompt(prompt) == "Party member 1 invites you to their lobby." &&
-                         ann.Notices is ["Party member 1 invites you. Open GPose Together to join."],
+                         ann.Notices is ["Party member 1 invites you to their lobby."],
             "a prompt and its notification masked");
         ann.Directory.Join(bea.Tag);
         Wait([ann], 20_100);

@@ -74,11 +74,12 @@ internal sealed record DirectoryPrompt(PromptKind Kind, string Tag, string Name,
 /// Messages are sealed per pair; one from a tag that isn't a contact now, one that doesn't open, and one of a kind this version doesn't know are
 /// dropped. A code from a message is never shown. Names in rows, prompts, problems and notifications read "Party member N" or "Friend N" under
 /// Hide player names (<paramref name="hideNames"/>). Everything happens on the framework thread in <see cref="Tick"/> and the actions. No game
-/// access: the offline tests compile this file.
+/// access: the offline tests compile this file. A prompt opened goes to <paramref name="prompted"/> (its kind, the peer's tag, the notice and how
+/// long it lasts, for a toast that answers it) when given, else its notice to <paramref name="notify"/>.
 /// </summary>
 internal sealed class TogetherDirectory(Func<IDirectoryLink> connect, TogetherSession session, Func<DirectoryContacts?> contacts, Func<TogetherIdentity?> identity,
     Func<bool> listed, Func<bool> askFirst, Func<long>? clockMilliseconds = null, Action<string>? notify = null, Func<bool>? hideNames = null,
-    Func<uint, string?>? worldName = null, Func<uint, string?>? zoneName = null) : IDisposable
+    Func<uint, string?>? worldName = null, Func<uint, string?>? zoneName = null, Action<PromptKind, string, string, long>? prompted = null) : IDisposable
 {
     /// <summary>How often the contacts are read; how long a knock waits for its answer; how long Invite stays greyed; how long a knock and an invite prompt last, in milliseconds.</summary>
     public const long ReadEvery = 2000, KnockWait = 20_000, InvitedFor = 30_000, KnockPromptFor = 60_000, InvitePromptFor = 120_000;
@@ -549,7 +550,7 @@ internal sealed class TogetherDirectory(Func<IDirectoryLink> connect, TogetherSe
         else if (session.Members.Count >= LoopbackRelay.MaxMembers)
             Send(from, new DirectoryMessage(DirectoryMessage.No, Why: DirectoryMessage.Full), quiet);
         else if (ask)
-            Prompt(PromptKind.Knock, from, null, KnockPromptFor, $"{Name(from)} asks to join your lobby. Open GPose Together to let them in.");
+            Prompt(PromptKind.Knock, from, null, KnockPromptFor, $"{Name(from)} asks to join your lobby.");
         else
             Send(from, new DirectoryMessage(DirectoryMessage.Answer, code), quiet);
     }
@@ -581,7 +582,7 @@ internal sealed class TogetherDirectory(Func<IDirectoryLink> connect, TogetherSe
     {
         if (session.InLobby && LobbyCode.Parse(code) is { } bytes && LobbyCode.Display(bytes) == session.Code)
             return;
-        Prompt(PromptKind.Invite, from, code, InvitePromptFor, $"{Name(from)} invites you. Open GPose Together to join.");
+        Prompt(PromptKind.Invite, from, code, InvitePromptFor, $"{Name(from)} invites you to their lobby.");
     }
 
     /// <summary>A prompt of the peer's opened, or one open already renewed (its code the newest, no second notification).</summary>
@@ -595,8 +596,15 @@ internal sealed class TogetherDirectory(Func<IDirectoryLink> connect, TogetherSe
             return;
         }
         prompts.Add((kind, from, code, until));
-        notify?.Invoke(Shown(notice)!);
+        var shown = Shown(notice)!;
+        if (prompted != null)
+            prompted(kind, from, shown, lasts);
+        else
+            notify?.Invoke(shown);
     }
+
+    /// <summary>Whether the peer's prompt of <paramref name="kind"/> is still open (not answered, dismissed or expired).</summary>
+    public bool IsOpen(PromptKind kind, string peerTag) => prompts.Any(prompt => prompt.Kind == kind && prompt.Tag == peerTag);
 
     /// <summary>The peer's prompt of <paramref name="kind"/> closed; its code (an empty string for a knock), or null when none was open.</summary>
     private string? TakePrompt(PromptKind kind, string from)

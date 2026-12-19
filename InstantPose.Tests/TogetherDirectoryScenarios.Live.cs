@@ -217,7 +217,7 @@ internal static partial class TogetherDirectoryScenarios
             $"in a real lobby, Invite on the peer ({Describe(people)})");
         ann.Directory.Invite(cid.Tag);
         Assertions.Check(Until(people, () => cid.Directory.Prompts.Count == 1) && cid.Directory.Prompts[0] is { Kind: PromptKind.Invite, Name: "Ann" } &&
-                         cid.Notices is ["Ann invites you. Open GPose Together to join."] && ann.Directory.Rows is [{ Action: DirectoryAction.Invited }],
+                         cid.Notices is ["Ann invites you to their lobby."] && ann.Directory.Rows is [{ Action: DirectoryAction.Invited }],
             $"the invite arrives as a prompt and a notification; Invited on the inviter's side ({Describe(people)})");
         cid.Directory.AcceptInvite(ann.Tag);
         Assertions.Check(Until(people, () => cid.Session.State == TogetherState.Joined && ann.Session.Members.Count == 2, 10) && cid.Session.LobbyId == ann.Session.LobbyId,
