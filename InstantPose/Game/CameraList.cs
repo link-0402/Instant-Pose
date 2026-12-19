@@ -27,7 +27,10 @@ internal sealed class VirtualCamera(int id, CameraKind kind, string name)
 
     public string Name { get; set; } = name;
 
-    /// <summary>A locked camera ignores edits, and leaving it keeps its saved values rather than the view shown.</summary>
+    /// <summary>
+    /// A locked camera ignores edits, and leaving it keeps its saved values rather than the view shown. A locked game camera holds its view
+    /// against the game's mouse and keys while current (<see cref="CameraControl.Hold"/>).
+    /// </summary>
     public bool Locked { get; set; }
 
     public CameraSetup Setup { get; set; }
@@ -69,9 +72,11 @@ internal readonly record struct CameraReturn(FreePose Pose, float Zoom, float Ro
 /// Bridge after each call, a switch or an undo before theirs). <see cref="Undo"/> and <see cref="Redo"/> set only the fields the step changed,
 /// through the control's setters, so the game's own turns and a free camera's flight since stay; a camera switch, create, delete, rename, lock,
 /// a preset load and the free camera's flight are not steps. A game camera can also fly for a while (<see cref="Fly"/>, the hybrid's flight
-/// without a free camera of its own) and come back as a game camera where it flew to (<see cref="Leave"/>): its offset then puts it there, so
-/// it orbits as before round a centre moved with it, settled over a few updates (<see cref="CameraPlacement"/>, folded in by <see cref="Tick"/>),
-/// and the whole flight is one undo step. No game access: the offline tests compile this file. Framework thread only.
+/// without a free camera of its own) and come back as a game camera where it flew to (<see cref="Leave"/>): its offset (in the camera's own
+/// axes) then puts it there, so it orbits its target as before, the offset turning with it, settled over a few updates
+/// (<see cref="CameraPlacement"/>, folded in by <see cref="Tick"/>), and the whole flight is one undo step. A locked game camera, while
+/// current, holds its view against the game's mouse and keys (<see cref="CameraControl.Hold"/>), from a switch to it or its lock until a
+/// switch away or its unlock. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 internal sealed class CameraList
 {
@@ -350,8 +355,8 @@ internal sealed class CameraList
         Set(from.View.Distance != to.View.Distance, () => control.SetDistance(to.View.Distance));
         Set(from.View.Zoom != to.View.Zoom, () => control.SetZoom(to.View.Zoom));
         Set(from.View.Roll != to.View.Roll, () => control.SetRoll(to.View.Roll));
-        Set(from.Setup.Offset != to.Setup.Offset, () => control.SetOffset(to.Setup.Offset));
-        Set(from.Setup.Fixed != to.Setup.Fixed, () => control.SetFixed(to.Setup.Fixed));
+        // Together, so neither folds into the other on the way (a fixed camera keeps no offset).
+        Set(from.Setup.Offset != to.Setup.Offset || from.Setup.Fixed != to.Setup.Fixed, () => control.SetPosition(to.Setup.Offset, to.Setup.Fixed));
         Set(from.Setup.NoCollision != to.Setup.NoCollision, () => control.SetCollision(!to.Setup.NoCollision));
         Set(from.Setup.Orbit != to.Setup.Orbit, () => control.SetOrbit(to.Setup.Orbit));
         Set(from.Setup.Track != to.Setup.Track, () => control.SetTracking(to.Setup.Track));
@@ -561,7 +566,18 @@ internal sealed class CameraList
         Current = target;
         // An orbit target that went belongs to the camera left.
         Note = null;
+        HoldLocked();
         return null;
+    }
+
+    /// <summary>
+    /// The current camera's view held against the game's input while it is a locked game camera (none can be flown or settling); let go
+    /// otherwise. A hold refused (the update hook can't run it) leaves the lock as it is, edits refused, and says why in <see cref="Note"/>.
+    /// </summary>
+    private void HoldLocked()
+    {
+        if (control.Hold(Current is { Kind: CameraKind.Game, Locked: true, FlownFrom: null, PlaceAt: null }) is { } why)
+            Note = why;
     }
 
     /// <summary>
@@ -627,8 +643,8 @@ internal sealed class CameraList
     }
 
     /// <summary>
-    /// Locks or unlocks a camera. Locking the current one saves the view shown, which it then keeps. Refused on a flown game camera until it has
-    /// settled back.
+    /// Locks or unlocks a camera. Locking the current one saves the view shown, which it then keeps: a game camera's is held against the game's
+    /// mouse and keys until it is unlocked or left. Refused on a flown game camera until it has settled back.
     /// </summary>
     public string? SetLocked(int id, bool locked)
     {
@@ -653,9 +669,11 @@ internal sealed class CameraList
             camera.TrackRest = control.TrackRest;
         }
         camera.Locked = locked;
-        // A locked free camera neither moves nor turns.
+        // A locked free camera neither moves nor turns; a locked game camera holds its view.
         if (camera == Current && control.Flight is { } flying)
             flying.Locked = locked;
+        if (camera == Current)
+            HoldLocked();
         return null;
     }
 

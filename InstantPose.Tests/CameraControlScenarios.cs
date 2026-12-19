@@ -25,6 +25,8 @@ internal static class CameraControlScenarios
         Scenarios.Run(DelimitGivesBaselineBack);
         Scenarios.Run(CollisionTouches);
         Scenarios.Run(PositionMaths);
+        Scenarios.Run(OffsetAxes);
+        Scenarios.Run(RigidOrbit);
         Scenarios.Run(GPoseEnds);
         Scenarios.Run(ResetAll);
         Scenarios.Run(Refusals);
@@ -229,21 +231,84 @@ internal static class CameraControlScenarios
         var position = new Vector3(1, 2, 3);
         var lookAt = new Vector3(1, 1.5f, 6);
         var offset = new Vector3(0.5f, 1, -2);
-        var (moved, movedLook) = CameraMaths.Place(position, lookAt, offset, null);
-        Assertions.Check(Near(moved, position + offset) && Near(movedLook, lookAt + offset), "position: the offset moves the camera and its look-at alike");
+        const float dirH = 0.7f, dirV = -0.3f;
+        var world = CameraMaths.ToWorld(offset, dirH, dirV);
+        var (moved, movedLook) = CameraMaths.Place(position, lookAt, offset, null, dirH, dirV);
+        Assertions.Check(Near(moved, position + world) && Near(movedLook, lookAt + world), "position: the offset, turned by the angles, moves the camera and its look-at alike");
         var at = new Vector3(10, 4, -5);
-        var (placed, placedLook) = CameraMaths.Place(position, lookAt, offset, at);
-        Assertions.Check(Near(placed, at + offset), "position: a fixed position with the offset on it");
+        var (placed, placedLook) = CameraMaths.Place(position, lookAt, Vector3.Zero, at, dirH, dirV);
+        Assertions.Check(Near(placed, at), "position: a fixed camera sits at its fixed position");
         Assertions.Check(Near(placedLook - placed, lookAt - position), "position: the camera looks the same way");
-        Assertions.Check(CameraMaths.Place(position, lookAt, Vector3.Zero, null) == (position, lookAt), "position: nothing set leaves it");
-        // Fixing where it is shown, the offset on it, doesn't move it.
-        var fixedAt = CameraMaths.FixedFrom(moved, offset);
-        Assertions.Check(Near(CameraMaths.Place(new Vector3(7, 7, 7), Vector3.Zero, offset, fixedAt).Position, moved), "position: fixed where shown keeps it there");
+        Assertions.Check(CameraMaths.Place(position, lookAt, Vector3.Zero, null, dirH, dirV) == (position, lookAt), "position: nothing set leaves it");
+        Assertions.Check(CameraMaths.Fold(offset, at, dirH, dirV) is (var none, { } folded) && none == Vector3.Zero && Near(folded, at + world) &&
+                         CameraMaths.Fold(offset, null, dirH, dirV) == (offset, null), "position: a fixed position takes the offset in, turned by the angles; none leaves it");
 
-        var (_, _, hooks, control) = Fixture();
+        var (game, _, hooks, control) = Fixture();
+        game.Change(GPoseCamera, values => values with { DirH = dirH, DirV = dirV });
         control.SetOffset(offset);
-        Assertions.Check(control.FixHere(moved) == null && control.Setup.Fixed is { } held && Near(held, position), "position: the lock takes the offset off");
-        Assertions.Check(hooks.Plan.Fixed == control.Setup.Fixed && hooks.Plan.Offset == offset, "position: the plan carries both");
+        Assertions.Check(control.FixHere(moved) == null && control.Setup.Fixed is { } held && Near(held, moved) && control.Setup.Offset == Vector3.Zero,
+            "position: fixing where it is shown takes the offset into the fixed position");
+        Assertions.Check(hooks.Plan.Fixed == control.Setup.Fixed && hooks.Plan.Offset == Vector3.Zero && hooks.UpdateOn, "position: the plan carries the fixed position alone");
+        // A turn of the fixed camera keeps it where it is: it turns in place.
+        foreach (var (h, v) in new[] { (dirH + 1, dirV), (dirH - 2.2f, 0.5f), (-3f, -1.3f) })
+            Assertions.Check(Near(CameraMaths.Place(new Vector3(7, 7, 7), Vector3.Zero, hooks.Plan.Offset, hooks.Plan.Fixed, h, v).Position, moved),
+                $"position: a fixed camera turned to ({h}, {v}) stays where it is");
+        // An offset on a fixed camera moves the fixed position along the camera's axes now.
+        var nudge = new Vector3(0, 0.5f, 1);
+        Assertions.Check(control.SetOffset(nudge) == null && control.Setup.Offset == Vector3.Zero &&
+                         Near(control.Setup.Fixed!.Value, moved + CameraMaths.ToWorld(nudge, dirH, dirV)), "position: Offset on a fixed camera moves the fixed position");
+        Assertions.Check(control.SetFixed(null) == null && control.Setup is { Fixed: null } unfixed && unfixed.Offset == Vector3.Zero, "position: unfixed, no offset left");
+        // Fixing with an offset set: it goes into the position given.
+        control.SetOffset(offset);
+        Assertions.Check(control.SetFixed(at) == null && control.Setup.Offset == Vector3.Zero && Near(control.Setup.Fixed!.Value, at + world),
+            "position: a fixed position set over an offset takes it in");
+        Assertions.Check(control.SetPosition(offset, null) == null && control.Setup.Offset == offset && control.Setup.Fixed == null &&
+                         control.SetPosition(Vector3.Zero, at) == null && control.Setup.Fixed == at && control.Setup.Offset == Vector3.Zero,
+            "position: both set together as given");
+    }
+
+    /// <summary>The camera's own axes: square to each other, the vault's yaw (DirH - pi) and pitch (DirV), and the round trip through the world.</summary>
+    static void OffsetAxes()
+    {
+        var (right, up, forward) = CameraMaths.Axes(MathF.PI, 0);
+        Assertions.Check(Near(right, -Vector3.UnitX) && Near(up, Vector3.UnitY) && Near(forward, Vector3.UnitZ), "axes: DirH pi looks along +Z, its right -X, its up +Y");
+        (right, up, forward) = CameraMaths.Axes(MathF.PI, 0.4f);
+        Assertions.Check(Near(forward, new Vector3(0, MathF.Sin(0.4f), MathF.Cos(0.4f))) && up.Y > 0 && Near(right, -Vector3.UnitX), "axes: +DirV pitches the look up, the right stays level");
+        Assertions.Check(Near(Vector3.Cross(forward, up), right), "axes: the screen's right is forward x up");
+        foreach (var (h, v) in new[] { (0f, 0f), (0.7f, -0.3f), (-2.9f, 1.2f), (3.1f, -1.45f) })
+        {
+            (right, up, forward) = CameraMaths.Axes(h, v);
+            Assertions.Check(Near(right.Length(), 1) && Near(up.Length(), 1) && Near(forward.Length(), 1) && Near(Vector3.Dot(right, up), 0) &&
+                             Near(Vector3.Dot(right, forward), 0) && Near(Vector3.Dot(up, forward), 0), $"axes: square and a metre long at ({h}, {v})");
+            var local = new Vector3(0.4f, -1.25f, 2.5f);
+            var world = new Vector3(-3, 0.2f, 1.1f);
+            Assertions.Check(Near(CameraMaths.ToLocal(CameraMaths.ToWorld(local, h, v), h, v), local) &&
+                             Near(CameraMaths.ToWorld(CameraMaths.ToLocal(world, h, v), h, v), world), $"axes: local to world and back at ({h}, {v})");
+        }
+    }
+
+    /// <summary>
+    /// The game's orbit as the vault measured it (the camera at the target less the look, yaw DirH - pi and pitch DirV, times the distance)
+    /// with an offset in the camera's own axes: turning DirH and DirV turns the whole rig about the target, its distance to the target and the
+    /// offset's place in the camera's axes the same at every angle.
+    /// </summary>
+    static void RigidOrbit()
+    {
+        var target = new Vector3(3, 1.6f, -2);
+        const float distance = 4;
+        var local = new Vector3(1.2f, 0.5f, -0.8f);
+        float? kept = null;
+        foreach (var (h, v) in new[] { (0.2f, -0.2f), (1.4f, -0.2f), (1.4f, 0.6f), (-2.5f, -1.2f), (3f, 0.1f) })
+        {
+            var look = CameraMaths.Axes(h, v).Forward;
+            var orbit = target - look * distance;
+            var (placed, placedLook) = CameraMaths.Place(orbit, target, local, null, h, v);
+            var from = Vector3.Distance(placed, target);
+            kept ??= from;
+            Assertions.Check(Near(from, kept.Value), $"rigid: the same distance to the target at ({h}, {v})");
+            Assertions.Check(Near(CameraMaths.ToLocal(placed - target, h, v), local - new Vector3(0, 0, distance)), $"rigid: the same place in the camera's axes at ({h}, {v})");
+            Assertions.Check(Near(placedLook - placed, target - orbit), $"rigid: it looks where the orbit looks at ({h}, {v})");
+        }
     }
 
     static void GPoseEnds()

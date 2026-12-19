@@ -231,8 +231,8 @@ internal static class CameraOrthoScenarios
         var record = CameraRecords.From(CameraKind.Game, "Plan", new CameraSetup { Ortho = true, OrthoHeight = 4.25f }, view, default, null, CameraAnchor.None, Vector3.Zero);
         Assertions.Check(record.Setup is { Ortho: true, OrthoHeight: 4.25f }, "record: kept from the setup");
         var json = CameraRecords.Write(record);
-        Assertions.Check(json["Setup"]!["Ortho"]!.GetValue<bool>() && json["Setup"]!["OrthoHeight"]!.GetValue<float>() == 4.25f && json["Version"]!.GetValue<int>() == 1,
-            "record: two keys, the version still 1");
+        Assertions.Check(json["Setup"]!["Ortho"]!.GetValue<bool>() && json["Setup"]!["OrthoHeight"]!.GetValue<float>() == 4.25f && json["Version"]!.GetValue<int>() == CameraRecords.Version,
+            "record: two keys, the version the camera record's own");
         var back = CameraRecords.Read(JsonNode.Parse(json.ToJsonString()), out var problem);
         Assertions.Check(back == record && problem == null, $"record: written and read back the same ({problem})");
         Assertions.Check(CameraRecords.Place(back!, null) is { Setup: { Ortho: true, OrthoHeight: 4.25f } }, "record: placed with it");

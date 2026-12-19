@@ -861,7 +861,8 @@ internal sealed partial class BridgeTools
 
     /// <summary>
     /// A flown game camera's placement: the pose it settles at, the updates measured, the look's yaw and pitch errors at the last one (radians),
-    /// how far the offset moved then (metres), the offset, whether a turn was held at the pitch limits, and whether it is done or gave up.
+    /// how far the offset moved then (metres), the offset in the world's axes and in the camera's own (what the setup takes), whether a turn was
+    /// held at the pitch limits, and whether it is done or gave up.
     /// </summary>
     private static JsonObject PlacementNode(CameraPlacement placement) => new()
     {
@@ -871,6 +872,7 @@ internal sealed partial class BridgeTools
         ["pitchError"] = Round(placement.PitchError),
         ["moved"] = Round(placement.Moved),
         ["offset"] = Vector(placement.Offset),
+        ["local"] = Vector(placement.Local),
         ["blocked"] = placement.Blocked,
         ["done"] = placement.Done,
         ["gaveUp"] = placement.GaveUp,
@@ -989,6 +991,15 @@ internal sealed partial class BridgeTools
                     ["orthoWrites"] = hooks.OrthoWrites,
                     ["needsSceneView"] = plan.NeedsSceneView,
                     ["sceneViewOn"] = hooks.SceneViewOn,
+                    // A locked game camera's view held against the game's input, and the updates it undid (each one moved by the mouse or keys).
+                    ["hold"] = plan.Hold is { } hold ? new JsonObject
+                    {
+                        ["angle"] = Pair(hold.View.Angle),
+                        ["pan"] = Pair(hold.View.Pan),
+                        ["distance"] = Finite(hold.View.Distance),
+                        ["undone"] = hold.Undone,
+                    } : null,
+                    ["holdUndos"] = hooks.HoldUndos,
                 },
             },
             // The free camera flying the game camera (P5.4), null unless one flies.

@@ -121,7 +121,8 @@ internal static class CameraFlyScenarios
         else if (ours && plan.Moves)
         {
             var scene = game.Scenes[GPoseCamera];
-            var (position, lookAt) = CameraMaths.Place(scene.Position, scene.LookAt, plan.Offset, plan.Fixed);
+            var turned = game.Cameras[GPoseCamera];
+            var (position, lookAt) = CameraMaths.Place(scene.Position, scene.LookAt, plan.Offset, plan.Fixed, turned.DirH, turned.DirV);
             game.Scenes[GPoseCamera] = scene with { Position = position, LookAt = lookAt };
         }
         if (ours)
@@ -207,12 +208,17 @@ internal static class CameraFlyScenarios
         Assertions.Check(control.Setup.Offset != Vector3.Zero && control.Setup with { Offset = Vector3.Zero } == before.Setup,
             "round trip: the move is in the offset, nothing else of the setup changed");
         Assertions.Check(list.History.UndoCount(camera.Id) == steps + 1 && list.CanUndo, "round trip: the flight is one undo step");
-        // It still orbits as the game turns it, round the centre moved by the offset.
-        var centre = Centre + control.Setup.Offset;
-        var distance = Vector3.Distance(game.Scenes[GPoseCamera].Position, centre);
+        // The offset kept is the placement's in the camera's own axes: turned by the angles now, the move from the game's view to the pose.
+        var now = game.Cameras[GPoseCamera];
+        Assertions.Check(Near(CameraMaths.ToWorld(control.Setup.Offset, now.DirH, now.DirV), target.Position - Orbit(now).Position),
+            "round trip: the offset is the move in the camera's own axes");
+        // It still orbits the centre as the game turns it, the offset turning with it.
+        var distance = Vector3.Distance(game.Scenes[GPoseCamera].Position, Centre);
         Frame(game, hooks, turnH: 0.3f);
-        Assertions.Check(!At(game, target) && Near(Vector3.Distance(game.Scenes[GPoseCamera].Position, centre), distance),
-            "round trip: the game's turn orbits it round the moved centre");
+        Assertions.Check(!At(game, target) && Near(Vector3.Distance(game.Scenes[GPoseCamera].Position, Centre), distance),
+            "round trip: the game's turn orbits it round the centre itself");
+        Frame(game, hooks, turnH: -1.1f);
+        Assertions.Check(Near(Vector3.Distance(game.Scenes[GPoseCamera].Position, Centre), distance), "round trip: and further round");
     }
 
     static void SteepPitchLiftsLimits()
@@ -260,7 +266,11 @@ internal static class CameraFlyScenarios
         list.Leave();
         Settle(game, hooks, control, list);
         Assertions.Check(At(game, target), "fixed: the view is the flown pose");
-        Assertions.Check(control.Setup.Fixed == fixedAt && Near(control.Setup.Offset, target.Position - fixedAt), "fixed: the fixed position kept, the offset from it");
+        Assertions.Check(control.Setup.Fixed is { } settled && Near(settled, target.Position) && control.Setup.Offset == Vector3.Zero,
+            "fixed: the fixed position is where it flew to, no offset kept");
+        // It turns in place there, as a fixed camera does.
+        Frame(game, hooks, turnH: 0.5f, turnV: 0.1f);
+        Assertions.Check(Near(game.Scenes[GPoseCamera].Position, target.Position), "fixed: a turn keeps it at the flown position");
     }
 
     static void PanReturn()

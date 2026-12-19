@@ -9,8 +9,8 @@ internal readonly record struct LensPlan(float Zoom, float? Distance, string? No
 /// aspect, and the picture shows the camera's FoV plus its offset (<c>Zoom</c>), measured in game (the vault's GPose and Motion Freeze note). So
 /// a focal length f is a vertical FoV of 2 atan(12 / f), the angle across the sensor's 24 mm side, and the offset set is that minus the camera's
 /// own FoV, held inside <see cref="CameraMaths.ZoomRange"/>. Keep framing multiplies the distance by tan(a / 2) / tan(b / 2) when the FoV goes
-/// from a to b, so tan(FoV / 2) × distance, the height the view shows at the target, stays the same. No game access: the offline tests compile
-/// this file.
+/// from a to b, so tan(FoV / 2) × distance, the height the view shows at the target, stays the same; the distance there is the real one to the
+/// target, the offset's forward part taken off. No game access: the offline tests compile this file.
 /// </summary>
 internal static class CameraLens
 {
@@ -43,16 +43,18 @@ internal static class CameraLens
     /// <summary>
     /// The writes for <paramref name="focal"/> millimetres on a camera now at <paramref name="now"/>: the offset that makes the camera's FoV plus it
     /// the lens's (the nearest reachable FoV, said so, when it is outside 1 to 165 degrees) and, with <paramref name="keepFraming"/>, the distance
-    /// times <see cref="DistanceFactor"/> from the FoV now, held inside the camera's distance limits (said so when held).
+    /// set so the camera's real distance to the target (the distance less <paramref name="forward"/>, the offset's forward part, which moves
+    /// the camera toward the target) is times <see cref="DistanceFactor"/> from the FoV now, held inside the camera's distance limits (said so
+    /// when held).
     /// </summary>
-    public static LensPlan Plan(float focal, CameraValues now, bool keepFraming)
+    public static LensPlan Plan(float focal, CameraValues now, bool keepFraming, float forward = 0)
     {
         var wanted = FoV(focal);
         var total = Math.Clamp(wanted, CameraMaths.MinFoV, CameraMaths.MaxFoV);
         var note = total != wanted ? $"{focal:0.#} mm is out of reach, so it's set to {Focal(total):0.#} mm." : null;
         if (!keepFraming)
             return new LensPlan(total - now.FoV, null, note);
-        var want = now.Distance * DistanceFactor(now.FoV + now.Zoom, total);
+        var want = (now.Distance - forward) * DistanceFactor(now.FoV + now.Zoom, total) + forward;
         var distance = CameraMaths.Clamp(want, now.MinDistance, now.MaxDistance);
         if (distance != want)
             note = (note != null ? note + " " : string.Empty) + $"Distance stops at {distance:0.##}, so the framing changes.";
@@ -74,7 +76,7 @@ internal static class CameraLens
             return (refused, null);
         if (control.Live is not { } now)
             return (control.Problem ?? CameraControl.Unreadable, null);
-        var plan = Plan(focal, now, keepFraming);
+        var plan = Plan(focal, now, keepFraming, control.Setup.Offset.Z);
         if (control.SetZoom(plan.Zoom) is { } why)
             return (why, null);
         if (plan.Distance is { } distance && control.SetDistance(distance) is { } held)

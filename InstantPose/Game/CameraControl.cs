@@ -22,7 +22,9 @@ internal enum CameraProperty
 }
 
 /// <summary>
-/// What the user set on the game camera beyond its own fields: the position offset (Brio's) and fixed position (Ktisis's), the lifted
+/// What the user set on the game camera beyond its own fields: the position offset (Brio's, here in the camera's own axes: X the screen's
+/// right, Y its up, Z forward toward the target, <see cref="CameraMaths.ToWorld"/>) and fixed position (Ktisis's; a fixed camera keeps no
+/// offset, <see cref="CameraMaths.Fold"/>), the lifted
 /// distance and pitch limits, collision off, portrait (a quarter turn on the roll), the orbit target (Ktisis's: a tracked actor the camera
 /// turns about in place of the game's target), the tracked bones (Ktisis's tracking, row 106) and the orthographic view with the height it
 /// shows in metres (Ktisis's, row 104; the height 0 while off). The default is nothing set.
@@ -43,17 +45,21 @@ internal readonly record struct CameraView(Vector2 Angle, Vector2 Pan, float Dis
 /// What the camera hooks' detours do, handed over whole so a detour reads one consistent plan: the camera they may change (the baseline's;
 /// 0 for none), where to put it, the pitch limits to hold before the game's update, collision off, the actor to orbit, the free camera
 /// flying it, the cutscene whose view the scene view hook writes, the bones the camera aims at or follows, the orthographic height the
-/// update hook holds (null for the game's perspective), and a flown game camera settling back (its offset taking the setup's place meanwhile).
-/// Each hook is on only while its plan needs it.
+/// update hook holds (null for the game's perspective), a flown game camera settling back (its offset taking the setup's place meanwhile), and
+/// a locked game camera's view held against the game's input. The offset is in the camera's own axes. Each hook is on only while its plan
+/// needs it.
 /// </summary>
 internal sealed record CameraPlan(nint Camera, Vector3 Offset, Vector3? Fixed, Vector2? Pitch, bool NoCollision, ActorId? Orbit = null, FreeFlight? Flight = null,
-    CutsceneView? Cutscene = null, CameraTracking? Tracking = null, float? Ortho = null, CameraPlacement? Placement = null)
+    CutsceneView? Cutscene = null, CameraTracking? Tracking = null, float? Ortho = null, CameraPlacement? Placement = null, CameraHold? Hold = null)
 {
     public static readonly CameraPlan None = new(0, Vector3.Zero, null, null, false);
 
-    /// <summary>The update hook: an offset, a fixed position, widened pitch limits, a free camera, tracked bones, the orthographic view or a placement.</summary>
+    /// <summary>
+    /// The update hook: an offset, a fixed position, widened pitch limits, a free camera, tracked bones, the orthographic view, a placement or a
+    /// held view.
+    /// </summary>
     public bool NeedsUpdate => Camera != 0 && (Offset != Vector3.Zero || Fixed != null || Pitch != null || Flight != null || Tracking != null || Ortho != null ||
-                                               Placement != null);
+                                               Placement != null || Hold != null);
 
     /// <summary>The collision hook: collision off.</summary>
     public bool NeedsCollision => Camera != 0 && NoCollision;
@@ -124,6 +130,76 @@ internal static class CameraOrtho
     }
 }
 
+/// <summary>
+/// A locked game camera holding its saved view against the game's own input (the mouse's turn, pan and zoom, WASD and the arrow keys), as the
+/// camera update hook runs it from the plan (<see cref="CameraPlan.Hold"/>) while nothing else owns the camera (no free camera, cutscene or
+/// placement). Before each game update of the camera, while it is the active one, its angles, pan and distance (the distance the game eases
+/// toward with it) are written as held, so the game's update starts from them. After it, an update that moved any of them (the game's input
+/// that frame) has them written back as held and the scene view put back as the last update that moved none left it, so no turned frame is
+/// shown (as <see cref="FreeFlight"/> keeps the game's own view); an update that moved none keeps its scene view for the next. The offset, the
+/// orthographic view and the tracking then run on top as usual. The fields it writes are touched in the baseline by
+/// <see cref="CameraControl.Hold"/> first. No game access: the offline tests compile this file. Framework thread only.
+/// </summary>
+/// <param name="camera">The camera held: the baseline's.</param>
+/// <param name="view">The view held: its angles, pan and distance (the FoV offset and roll aren't the game's input).</param>
+internal sealed class CameraHold(nint camera, CameraView view)
+{
+    /// <summary>The fields the hold writes.</summary>
+    public const CameraFields Fields = CameraFields.DirH | CameraFields.DirV | CameraFields.Pan | CameraFields.Distance | CameraFields.InterpDistance;
+
+    /// <summary>How far a field may be from the held value after an update for it to count as unmoved (radians or metres).</summary>
+    public const float Still = 1e-5f;
+
+    // The game's scene view after the last update that moved none of the fields: what an update that moved one shows instead.
+    private CameraScene? kept;
+
+    public nint Camera { get; } = camera;
+
+    public CameraView View { get; } = view;
+
+    /// <summary>The updates whose input was undone.</summary>
+    public long Undone { get; private set; }
+
+    private bool Ours(ICameraGame game, nint caller) => caller != 0 && caller == Camera && caller == game.ActiveCamera;
+
+    private CameraValues Held(CameraValues now) =>
+        now with { DirH = View.Angle.X, DirV = View.Angle.Y, Pan = View.Pan, Distance = View.Distance, InterpDistance = View.Distance };
+
+    /// <summary>Whether an update moved any held field: the game's input that frame.</summary>
+    public bool Moved(CameraValues now) =>
+        Off(CameraMaths.Wrap(now.DirH - View.Angle.X)) || Off(now.DirV - View.Angle.Y) || Off(CameraMaths.Wrap(now.Pan.X - View.Pan.X)) ||
+        Off(CameraMaths.Wrap(now.Pan.Y - View.Pan.Y)) || Off(now.Distance - View.Distance) || Off(now.InterpDistance - View.Distance);
+
+    private static bool Off(float by) => !(MathF.Abs(by) <= Still);
+
+    /// <summary>Before the game's update of <paramref name="caller"/>: the held angles, pan and distance written.</summary>
+    public void Before(ICameraGame game, nint caller)
+    {
+        if (Ours(game, caller) && game.Read(caller) is { } now)
+            game.Write(caller, Held(now), Fields);
+    }
+
+    /// <summary>
+    /// After the game's update of <paramref name="caller"/>: an update that moved a held field written back, its scene view the kept one (none kept
+    /// yet: the game's stands this once); one that moved none kept. Whether it undid the update's input.
+    /// </summary>
+    public bool After(ICameraGame game, nint caller)
+    {
+        if (!Ours(game, caller) || game.Read(caller) is not { } now)
+            return false;
+        if (!Moved(now))
+        {
+            kept = game.ReadScene(caller);
+            return false;
+        }
+        game.Write(caller, Held(now), Fields);
+        if (kept is { } scene)
+            game.WriteScene(caller, scene);
+        Undone++;
+        return true;
+    }
+}
+
 /// <summary>The camera hooks as the camera control drives them (<c>CameraHooks</c>). Framework thread only.</summary>
 internal interface ICameraSwitches
 {
@@ -172,18 +248,50 @@ internal static class CameraMaths
     public static float UserRoll(float gameRoll, bool portrait) => Wrap(gameRoll - (portrait ? Quarter : 0));
 
     /// <summary>
-    /// Where the update detour puts the camera after the game's update (Ktisis's <c>EditorCamera.WritePosition</c>; Brio's offset alone in
-    /// <c>CameraService.CameraUpdateDetour</c>): the fixed position, or the game's, plus the offset, with the look-at moved as far, so the
-    /// camera keeps looking the same way.
+    /// The camera's own axes for its angles <paramref name="dirH"/> and <paramref name="dirV"/>, in the world: the screen's right (level, no
+    /// roll), its up and forward, the way the game's orbit looks toward its target (yaw <c>DirH</c> - pi and pitch <c>DirV</c>, as the vault
+    /// measured; <see cref="FreeCameraMotion"/>'s basis). Built from the orbit's angles alone, not the scene's look-at, which pan turns away; so
+    /// a vector in these axes turns with the camera as the game turns it about its target, in yaw and in pitch. Roll and portrait aren't in it.
     /// </summary>
-    public static (Vector3 Position, Vector3 LookAt) Place(Vector3 position, Vector3 lookAt, Vector3 offset, Vector3? fixedAt)
+    public static (Vector3 Right, Vector3 Up, Vector3 Forward) Axes(float dirH, float dirV)
     {
-        var placed = (fixedAt ?? position) + offset;
+        var pose = new FreePose(Vector3.Zero, dirH - MathF.PI, dirV);
+        return (FreeCameraMotion.Right(pose), FreeCameraMotion.Up(pose), FreeCameraMotion.Forward(pose));
+    }
+
+    /// <summary>A vector in the camera's own axes (<see cref="Axes"/>: X right, Y up, Z forward) in the world's.</summary>
+    public static Vector3 ToWorld(Vector3 local, float dirH, float dirV)
+    {
+        var (right, up, forward) = Axes(dirH, dirV);
+        return right * local.X + up * local.Y + forward * local.Z;
+    }
+
+    /// <summary>A vector in the world's axes in the camera's own (<see cref="Axes"/>), so <see cref="ToWorld"/> gives it back.</summary>
+    public static Vector3 ToLocal(Vector3 world, float dirH, float dirV)
+    {
+        var (right, up, forward) = Axes(dirH, dirV);
+        return new Vector3(Vector3.Dot(world, right), Vector3.Dot(world, up), Vector3.Dot(world, forward));
+    }
+
+    /// <summary>
+    /// Where the update detour puts the camera after the game's update (Ktisis's <c>EditorCamera.WritePosition</c>; Brio's offset alone in
+    /// <c>CameraService.CameraUpdateDetour</c>): the fixed position, or else the game's plus the offset turned into the world by the angles the
+    /// game has after its update (<see cref="ToWorld"/>), with the look-at moved as far, so the camera keeps looking the same way. The camera,
+    /// offset and all, so turns about its target as the game turns it, and a fixed camera turns in place: it keeps no offset (<see cref="Fold"/>).
+    /// </summary>
+    public static (Vector3 Position, Vector3 LookAt) Place(Vector3 position, Vector3 lookAt, Vector3 offset, Vector3? fixedAt, float dirH, float dirV)
+    {
+        var placed = fixedAt ?? position + ToWorld(offset, dirH, dirV);
         return (placed, lookAt + (placed - position));
     }
 
-    /// <summary>The fixed position that keeps the camera where it is shown now, the offset on it (Ktisis's <c>CameraWindow.DrawFixedPosition</c>).</summary>
-    public static Vector3 FixedFrom(Vector3 shown, Vector3 offset) => shown - offset;
+    /// <summary>
+    /// An offset and a fixed position as a camera keeps them: with a fixed position, the offset folded into it (turned into the world by
+    /// <paramref name="dirH"/> and <paramref name="dirV"/>) and 0, so the fixed camera sits where the offset put it and turns in place; without,
+    /// both as they are.
+    /// </summary>
+    public static (Vector3 Offset, Vector3? Fixed) Fold(Vector3 offset, Vector3? fixedAt, float dirH, float dirV) =>
+        fixedAt is { } at ? (Vector3.Zero, at + ToWorld(offset, dirH, dirV)) : (offset, null);
 
     /// <summary><paramref name="value"/> held between two limits given either way round.</summary>
     public static float Clamp(float value, float a, float b) => MathF.Min(MathF.Max(value, MathF.Min(a, b)), MathF.Max(a, b));
@@ -213,7 +321,9 @@ internal static class CameraMaths
 /// refused (<see cref="Problem"/>), so no camera, preset or step takes the cutscene's FoV as its own. Every change hands the hooks a new
 /// <see cref="CameraPlan"/>, so each is on only while needed. A flown game camera's return loads it (<see cref="Load"/>) and settles it at the
 /// pose it flew to (<see cref="StartPlacement"/>, a <see cref="CameraPlacement"/> in the plan, its tracking held off meanwhile), and
-/// <see cref="SettlePlacement"/> folds the result into the offset. No game access: the offline tests compile this file. Framework thread only.
+/// <see cref="SettlePlacement"/> folds the result into the offset, in the camera's own axes. A locked game camera's view is held against the
+/// game's input (<see cref="Hold"/>, a <see cref="CameraHold"/> in the plan while nothing else owns the camera). No game access: the offline
+/// tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="bones">The tracked bones, sampled once when a tracking is made, so the camera's first update has a point; none in tests that don't track.</param>
 internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, ICameraSwitches switches, ICameraBones? bones = null)
@@ -227,14 +337,20 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     public const string CutscenePlaying = "A cutscene is playing. Stop it first.";
     public const string CutsceneForFree = "Exit the free camera before playing a cutscene.";
     public const string CutsceneSettling = "Wait for the camera to settle.";
+    public const string HoldUnavailable = "The camera update hook isn't running, so the mouse and keys still move this locked camera. Its settings stay locked.";
 
     private CutsceneView? cutscene;
     // The camera's FoV offset before the cutscene first wrote one, and whether a camera feature had touched it then; null until that write.
     private (float Zoom, bool Touched)? zoomBefore;
     // The tracking handed to the update hook: kept while the setup's tracking and the camera stay the same, so Follow keeps where it began.
     private CameraTracking? tracking;
+    // The locked camera's view held (Hold); in the plan only while nothing else owns the camera.
+    private CameraHold? hold;
 
     public CameraSetup Setup { get; private set; }
+
+    /// <summary>The locked game camera's view held against the game's input now (<see cref="Hold"/>), or null.</summary>
+    public CameraHold? Held => hold;
 
     /// <summary>The free camera flying the game camera now, or null.</summary>
     public FreeFlight? Flight { get; private set; }
@@ -369,36 +485,47 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         return why;
     }
 
-    /// <summary>The offset added to the camera's position, in world axes.</summary>
-    public string? SetOffset(Vector3 offset)
+    /// <summary>
+    /// The offset added to the camera's position, in its own axes (X right, Y up, Z forward toward the target; <see cref="CameraMaths.ToWorld"/>),
+    /// so it turns with the camera and the camera still orbits its target. A fixed camera keeps no offset: there <paramref name="offset"/> moves
+    /// the fixed position instead, along the camera's axes as the angles now turn them, and the offset stays 0.
+    /// </summary>
+    public string? SetOffset(Vector3 offset) => SetPosition(offset, Setup.Fixed);
+
+    /// <summary>
+    /// The fixed position the camera stays at, turning in place there, or null to follow the game's again. An offset set already is folded into
+    /// it (<see cref="CameraMaths.Fold"/>, at the angles now), so the camera sits where the offset put it, and the offset goes to 0.
+    /// </summary>
+    public string? SetFixed(Vector3? position) => SetPosition(Setup.Offset, position);
+
+    /// <summary>
+    /// Fixes the camera where it is <paramref name="shown"/> now (the scene camera's position, the offset already on it), so it doesn't move: the
+    /// fixed position takes the offset's place, which goes to 0.
+    /// </summary>
+    public string? FixHere(Vector3 shown) => SetPosition(Vector3.Zero, shown);
+
+    /// <summary>
+    /// The offset and the fixed position at once (an undo, another member's camera), so a pair saved together comes back as it was rather than
+    /// one folded into the other on the way. Given both, the offset is folded into the fixed position at the angles now
+    /// (<see cref="CameraMaths.Fold"/>), so a fixed camera never keeps an offset; <see cref="SetOffset"/> and <see cref="SetFixed"/> pass the
+    /// other one as it is.
+    /// </summary>
+    public string? SetPosition(Vector3 offset, Vector3? fixedAt)
     {
         if (Flight != null)
             return NotForFree;
-        if (!CameraMaths.Finite(offset))
+        if (!CameraMaths.Finite(offset) || fixedAt is { } at && !CameraMaths.Finite(at))
             return NotFinite;
         if (Problem is { } why)
             return why;
-        Setup = Setup with { Offset = offset };
+        var now = fixedAt != null && offset != Vector3.Zero ? game.Read(game.ActiveCamera) : null;
+        if (fixedAt != null && offset != Vector3.Zero && now == null)
+            return Unreadable;
+        var (folded, fixedFolded) = CameraMaths.Fold(offset, fixedAt, now?.DirH ?? 0, now?.DirV ?? 0);
+        Setup = Setup with { Offset = folded, Fixed = fixedFolded };
         Sync();
         return null;
     }
-
-    /// <summary>The fixed position the camera stays at (the offset still added), or null to follow the game's again.</summary>
-    public string? SetFixed(Vector3? position)
-    {
-        if (Flight != null)
-            return NotForFree;
-        if (position is { } at && !CameraMaths.Finite(at))
-            return NotFinite;
-        if (Problem is { } why)
-            return why;
-        Setup = Setup with { Fixed = position };
-        Sync();
-        return null;
-    }
-
-    /// <summary>Fixes the camera where it is <paramref name="shown"/> now (the scene camera's position, the offset on it), so it doesn't move.</summary>
-    public string? FixHere(Vector3 shown) => SetFixed(CameraMaths.FixedFrom(shown, Setup.Offset));
 
     /// <summary>
     /// Lifts the distance limits to <see cref="CameraMaths.WideDistance"/>, or puts the baseline's back, the distance brought inside them when
@@ -600,6 +727,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         Setup = default;
         Flight = null;
         Placement = null;
+        hold = null;
         Sync();
         baseline.PutBack(CameraFields.All);
         ClampDistance();
@@ -613,7 +741,8 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     /// while lifted: Brio's leak); then the target's lifted limits, its view held inside the limits it now has (the roll with portrait's
     /// quarter turn on it), its collide distances touched when its collision is off, and one plan for the hooks. One write after the put-back.
     /// Its tracking is made anew, Follow keeping <paramref name="trackRest"/> (the offset the camera had when it was left; null takes a new one).
-    /// An orthographic target writes its height with the rest (held inside the slider's range); a perspective one leaves the put-back's.
+    /// An orthographic target writes its height with the rest (held inside the slider's range); a perspective one leaves the put-back's. A held
+    /// view is let go (the camera list holds the target's again when it is locked).
     /// </summary>
     public string? Load(CameraSetup setup, CameraView view, Vector3? trackRest = null)
     {
@@ -632,6 +761,9 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
                      (setup.DelimitPitch ? CameraFields.DirVMin | CameraFields.DirVMax : CameraFields.None) |
                      (setup.Ortho ? CameraFields.Ortho : CameraFields.None);
         setup = setup with { OrthoHeight = setup.Ortho ? CameraOrtho.Clamp(setup.OrthoHeight) : 0 };
+        // A fixed camera keeps no offset: one given with it (a hand-written record) goes into the fixed position at the view's angles.
+        var (offset, fixedAt) = CameraMaths.Fold(setup.Offset, setup.Fixed, view.Angle.X, view.Angle.Y);
+        setup = setup with { Offset = offset, Fixed = fixedAt };
         // The detour writes the collide distances while collision is off: touched here, so the restore covers them.
         if (!baseline.Touch(fields | (setup.NoCollision ? CameraFields.Collide : CameraFields.None)))
             return OtherCamera;
@@ -657,6 +789,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         Setup = setup;
         Flight = null;
         Placement = null;
+        hold = null;
         Sync(true, trackRest);
         return null;
     }
@@ -692,6 +825,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         Setup = new CameraSetup { Portrait = setup.Portrait };
         Flight = flight;
         Placement = null;
+        hold = null;
         Sync();
         return null;
     }
@@ -716,17 +850,55 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     }
 
     /// <summary>
-    /// A placement that is done folded into the setup: its offset the setup's, the placement dropped and the tracking made anew (Follow takes a
-    /// new rest). False while none is done.
+    /// A placement that is done folded into the setup: its offset in the camera's own axes (<see cref="CameraPlacement.Local"/>, turned by the
+    /// angles of the update it was done on, which turned none) the setup's, the placement dropped and the tracking made anew (Follow takes a new
+    /// rest). A fixed camera keeps no offset: its fixed position becomes where the placement put it, so it turns in place there. False while none
+    /// is done.
     /// </summary>
     public bool SettlePlacement()
     {
         if (Placement is not { Done: true } done)
             return false;
         Placement = null;
-        Setup = Setup with { Offset = done.Offset };
+        Setup = Setup.Fixed is { } at ? Setup with { Fixed = at + done.Offset, Offset = Vector3.Zero } : Setup with { Offset = done.Local };
         Sync(true);
         return true;
+    }
+
+    /// <summary>
+    /// A locked game camera's view held against the game's input (the mouse, WASD and the arrow keys), or let go: on, the view now (its angles,
+    /// pan and distance as the camera has them) handed to the update hook as a <see cref="CameraHold"/>, its fields touched first; it stays in the
+    /// plan while nothing else owns the camera (a free camera, a cutscene, a placement), and goes with a camera switch (<see cref="Load"/>,
+    /// <see cref="Fly"/>, <see cref="ToDefault"/>) and <see cref="Clear"/>. On while held already keeps the view held. Refused while the update
+    /// hook can't run it (<see cref="ICameraSwitches.FlightProblem"/>, <see cref="HoldUnavailable"/>). Why not, or null.
+    /// </summary>
+    public string? Hold(bool on)
+    {
+        if (!on)
+        {
+            if (hold != null)
+            {
+                hold = null;
+                Sync();
+            }
+            return null;
+        }
+        if (hold != null)
+            return null;
+        if (Flight != null)
+            return NotForFree;
+        if (Problem is { } why)
+            return why;
+        // The update hook runs the hold as it runs a free camera: what keeps one from flying keeps the view from being held.
+        if (switches.FlightProblem != null)
+            return HoldUnavailable;
+        if (View is not { } view)
+            return Unreadable;
+        if (!baseline.Touch(CameraHold.Fields))
+            return OtherCamera;
+        hold = new CameraHold(baseline.Address, view);
+        Sync();
+        return null;
     }
 
     /// <summary>The free camera's pose (position, yaw and pitch), the pitch held short of straight up or down.</summary>
@@ -848,6 +1020,7 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
         Setup = default;
         Flight = null;
         Placement = null;
+        hold = null;
         Sync();
         if (Problem != null || baseline.Values is not { } found || game.Read(game.ActiveCamera) is not { } now)
             return;
@@ -899,7 +1072,8 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
     /// The hooks get the plan of the setup now: the baseline's camera, the offset, the fixed position, the held pitch limits, collision, the
     /// orbit, the free camera, the cutscene, the orthographic height, the tracking (Aim or Follow on a game camera; the same one kept while nothing about it changed, and
     /// made anew with <paramref name="rest"/> for a camera switch, <paramref name="fresh"/>; a new one sampled at once; none while a placement
-    /// settles) and the placement. A free camera the plan no longer has lands once the hooks have let it go.
+    /// settles), the placement and the held view (only while no free camera, cutscene or placement owns the camera). A free camera the plan no
+    /// longer has lands once the hooks have let it go.
     /// </summary>
     private void Sync(bool fresh = false, Vector3? rest = null)
     {
@@ -916,7 +1090,8 @@ internal sealed class CameraControl(ICameraGame game, CameraBaseline baseline, I
                 tracking.Sample(bones);
         }
         Plan = new CameraPlan(camera, Setup.Offset, Setup.Fixed, Setup.DelimitPitch ? CameraMaths.WidePitch : null, Setup.NoCollision,
-            Setup.Orbit, Flight, cutscene, tracking, camera != 0 && Setup.Ortho ? Setup.OrthoHeight : null, Placement);
+            Setup.Orbit, Flight, cutscene, tracking, camera != 0 && Setup.Ortho ? Setup.OrthoHeight : null, Placement,
+            camera != 0 && Flight == null && cutscene == null && Placement == null ? hold : null);
         switches.Apply(Plan);
         if (landed != null && landed != Flight)
             landed.Land(game);

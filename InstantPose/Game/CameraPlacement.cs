@@ -14,15 +14,16 @@ namespace InstantPose.Game;
 /// update that needed no turn (both off by less than <see cref="Settled"/>) and found the game's position still (the offset moved less than
 /// <see cref="Still"/> since the update before: no easing of the distance or collision's pull-in under way), or after <see cref="MaxFrames"/>;
 /// never on one that turned the angles, so the offset belongs to the angles kept. With Aim tracking, which owns the look, the angles aren't
-/// turned and only the position has to be still. <see cref="CameraList.Tick"/> folds it into the camera's offset
-/// (<see cref="CameraControl.SettlePlacement"/>), once the camera can be set; until then each update moves the camera by the offset found.
-/// No game access: the offline tests compile this file. Framework thread only.
+/// turned and only the position has to be still. The offset is measured in the world's axes and kept in the camera's own too
+/// (<see cref="Local"/>, turned by the angles the game had for that update, <see cref="CameraMaths.ToLocal"/>). <see cref="CameraList.Tick"/>
+/// folds that into the camera's offset (<see cref="CameraControl.SettlePlacement"/>), once the camera can be set; until then each update moves
+/// the camera by it as the setup's would, turned by the angles then. No game access: the offline tests compile this file. Framework thread only.
 /// </summary>
 /// <param name="camera">The camera placed: the baseline's.</param>
 /// <param name="target">Where the camera goes: its position and the yaw and pitch it looks at.</param>
-/// <param name="offset">The setup's offset, which stands until the first update measures one.</param>
+/// <param name="local">The setup's offset (the camera's own axes), which stands until the first update measures one.</param>
 /// <param name="aims">Aim tracking is on: only the position is placed.</param>
-internal sealed class CameraPlacement(nint camera, FreePose target, Vector3 offset, bool aims)
+internal sealed class CameraPlacement(nint camera, FreePose target, Vector3 local, bool aims)
 {
     /// <summary>The updates it turns the angles for at most.</summary>
     public const int MaxFrames = 20;
@@ -42,8 +43,14 @@ internal sealed class CameraPlacement(nint camera, FreePose target, Vector3 offs
 
     public FreePose Target { get; } = target;
 
-    /// <summary>The offset that puts the camera at the target's position, as of the last update.</summary>
-    public Vector3 Offset { get; private set; } = offset;
+    /// <summary>The offset that puts the camera at the target's position, in the world's axes, as of the last update; zero before the first.</summary>
+    public Vector3 Offset { get; private set; }
+
+    /// <summary>
+    /// <see cref="Offset"/> in the camera's own axes, turned by the angles the game had for the last update measured (before any turn it wrote
+    /// for the next): what the setup takes once it is done. The setup's until the first update.
+    /// </summary>
+    public Vector3 Local { get; private set; } = local;
 
     /// <summary>The updates measured so far.</summary>
     public int Frames { get; private set; }
@@ -66,26 +73,31 @@ internal sealed class CameraPlacement(nint camera, FreePose target, Vector3 offs
 
     /// <summary>
     /// After the game's update of <paramref name="caller"/>: the camera put at the target's position, its look measured and its angles turned.
-    /// Once done, until <see cref="CameraList.Tick"/> folds it into the setup, the camera only moved by the last offset, as the setup's would.
+    /// Once done, until <see cref="CameraList.Tick"/> folds it into the setup, the camera only moved by <see cref="Local"/> turned by the angles
+    /// now, as the setup's would; a fixed camera held at its fixed position moved by <see cref="Offset"/>, as its setup's will be.
     /// </summary>
     public void After(ICameraGame game, nint caller, Vector3? fixedAt)
     {
-        if (caller == 0 || caller != Camera || caller != game.ActiveCamera || game.ReadScene(caller) is not { } scene)
+        if (caller == 0 || caller != Camera || caller != game.ActiveCamera || game.ReadScene(caller) is not { } scene || game.Read(caller) is not { } now)
             return;
         if (Done)
         {
-            var (at, lookTo) = CameraMaths.Place(scene.Position, scene.LookAt, Offset, fixedAt);
+            // A fixed camera settles at the fixed position moved by the world offset (the setup takes that as its fixed position).
+            var (at, lookTo) = fixedAt is { } still
+                ? CameraMaths.Place(scene.Position, scene.LookAt, Vector3.Zero, still + Offset, now.DirH, now.DirV)
+                : CameraMaths.Place(scene.Position, scene.LookAt, Local, null, now.DirH, now.DirV);
+            if (fixedAt == null)
+                Offset = at - scene.Position;
             game.WriteScene(caller, scene with { Position = at, LookAt = lookTo });
             return;
         }
-        if (game.Read(caller) is not { } now)
-            return;
         Frames++;
         var offset = Target.Position - (fixedAt ?? scene.Position);
         Moved = Frames > 1 ? Vector3.Distance(offset, Offset) : 0;
         Offset = offset;
-        var (position, lookAt) = CameraMaths.Place(scene.Position, scene.LookAt, offset, fixedAt);
-        game.WriteScene(caller, scene with { Position = position, LookAt = lookAt });
+        Local = CameraMaths.ToLocal(offset, now.DirH, now.DirV);
+        var placed = (fixedAt ?? scene.Position) + offset;
+        game.WriteScene(caller, scene with { Position = placed, LookAt = scene.LookAt + (placed - scene.Position) });
         var settled = aims;
         if (!aims)
         {

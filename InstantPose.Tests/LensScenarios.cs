@@ -20,6 +20,7 @@ internal static class LensScenarios
         Scenarios.Run(OutOfReach);
         Scenarios.Run(KeepFramingFactor);
         Scenarios.Run(ApplyOnCamera);
+        Scenarios.Run(ApplyWithOffset);
         Scenarios.Run(OneUndoStep);
         Scenarios.Run(Disabled);
     }
@@ -96,6 +97,21 @@ internal static class LensScenarios
             "framing: a distance past the limit is held there and says so");
         var near = CameraLens.Plan(18, start with { Distance = 2 }, true);
         Assertions.Check(near.Distance == Found.MinDistance && near.Note != null, "framing: and at the near limit");
+        // An offset forward toward the target: the real distance to it (the distance less the offset's forward part) keeps the framing.
+        var forward = CameraLens.Plan(85, start with { Distance = 6 }, true, 1.5f);
+        Assertions.Check(forward.Distance is { } d && Near(MathF.Tan(CameraLens.FoV(85) / 2) * (d - 1.5f), MathF.Tan(CameraLens.FoV(50) / 2) * (6 - 1.5f)),
+            "framing: with an offset forward, the real distance to the target keeps the framing");
+    }
+
+    static void ApplyWithOffset()
+    {
+        var (game, control) = Fixture(Found with { Distance = 6 });
+        Assertions.Check(control.SetOffset(new Vector3(0.3f, 0, 2)) == null, "apply offset: an offset toward the target");
+        var before = game.Cameras[GPoseCamera];
+        Assertions.Check(CameraLens.Apply(control, 85, true).Problem == null, "apply offset: taken");
+        var now = game.Cameras[GPoseCamera];
+        Assertions.Check(Near(MathF.Tan((now.FoV + now.Zoom) / 2) * (now.Distance - 2), MathF.Tan((before.FoV + before.Zoom) / 2) * (before.Distance - 2)),
+            "apply offset: the framing at the target stays, the offset's forward part counted");
     }
 
     static void ApplyOnCamera()

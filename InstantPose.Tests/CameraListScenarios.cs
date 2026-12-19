@@ -27,6 +27,22 @@ internal static class CameraListScenarios
         Scenarios.Run(OrbitChoice);
         Scenarios.Run(OrbitGoneOnce);
         Scenarios.Run(TakeRemoteWritesWhatDiffers);
+        Scenarios.Run(FixUndoKeepsOffset);
+    }
+
+    /// <summary>Fixing takes the offset into the fixed position; undo gives the offset back and the camera unfixed, redo the fixed position alone.</summary>
+    private static void FixUndoKeepsOffset()
+    {
+        var (game, _, _, control, list) = Fixture();
+        var offset = new Vector3(0.5f, 0.25f, -1);
+        list.Edit(camera => camera.SetOffset(offset));
+        list.Commit();
+        var shown = game.Scenes[GPoseCamera].Position + new Vector3(0, 0.1f, 0);
+        Assertions.Check(list.Edit(camera => camera.FixHere(shown)) == null && control.Setup.Fixed == shown && control.Setup.Offset == Vector3.Zero,
+            "fix: fixed where shown, the offset in it");
+        list.Commit();
+        Assertions.Check(list.Undo() == null && control.Setup.Fixed == null && control.Setup.Offset == offset, "fix: undo gives the offset back, unfixed");
+        Assertions.Check(list.Redo() == null && control.Setup.Fixed == shown && control.Setup.Offset == Vector3.Zero, "fix: redo fixes it again, no offset");
     }
 
     /// <summary>

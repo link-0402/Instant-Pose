@@ -21,6 +21,7 @@ internal static class CameraRecordScenarios
         Scenarios.Run(RoundTripFree);
         Scenarios.Run(AnchorMaths);
         Scenarios.Run(Refusals);
+        Scenarios.Run(WorldOffsetVersion);
         Scenarios.Run(SaveAndLoadThroughList);
         Scenarios.Run(Store);
         Scenarios.Run(StoreOverlayNeverWrites);
@@ -145,7 +146,7 @@ internal static class CameraRecordScenarios
             spoil(json);
             return CameraRecords.Read(JsonNode.Parse(json.ToJsonString()), out var problem) == null ? problem : null;
         }
-        Assertions.Check(Problem(json => json["Version"] = 2)?.Contains("newer") == true, "refused: a newer version");
+        Assertions.Check(Problem(json => json["Version"] = CameraRecords.Version + 1)?.Contains("newer") == true, "refused: a newer version");
         Assertions.Check(Problem(json => json["Version"] = 0) != null, "refused: version 0");
         Assertions.Check(Problem(json => json["Kind"] = "Default") != null && Problem(json => json["Kind"] = "game") != null, "refused: a kind other than Game or Free");
         Assertions.Check(Problem(json => json["Name"] = "   ") != null && Problem(json => json.Remove("Name")) != null, "refused: an empty or missing name");
@@ -164,22 +165,64 @@ internal static class CameraRecordScenarios
         Assertions.Check(Problem(_ => { }) == null, "refused: nothing, when nothing is spoilt");
     }
 
+    /// <summary>
+    /// A version 1 record, whose offset is the world's, read with its offset in the camera's own axes by the record's view angles, so the camera
+    /// shows where it did; a record written now is version 2 with the offset as it is.
+    /// </summary>
+    static void WorldOffsetVersion()
+    {
+        var world = new Vector3(1.5f, -0.25f, 2);
+        var view = new CameraView(new Vector2(0.9f, -0.35f), new Vector2(0.05f, 0), 6, 0, 0);
+        var record = new CameraRecord(CameraKind.Game, "Old", new CameraSetup { Offset = world, DelimitPitch = true }, view);
+        var json = CameraRecords.Write(record);
+        Assertions.Check((int)json["Version"]! == 2 && CameraRecords.Version == 2, "version: a record is written as version 2");
+        json["Version"] = CameraRecords.WorldOffsetVersion;
+        var old = CameraRecords.Read(JsonNode.Parse(json.ToJsonString()), out var problem);
+        Assertions.Check(problem == null && old != null, $"version: a version 1 record reads ({problem})");
+        var local = old!.Setup.Offset;
+        Assertions.Check(Vector3.Distance(local, CameraMaths.ToLocal(world, view.Angle.X, view.Angle.Y)) < Tolerance &&
+                         Vector3.Distance(CameraMaths.ToWorld(local, view.Angle.X, view.Angle.Y), world) < Tolerance,
+            "version: its world offset in the camera's own axes, the same move at the view it was saved with");
+        Assertions.Check(old.Setup.Fixed == null && old.Setup.DelimitPitch && old.View == view, "version: the rest as it was");
+
+        // A fixed camera keeps no offset: version 1's world offset goes into the fixed position, anchored as it was.
+        var fixedRecord = record with { Setup = record.Setup with { Fixed = new Vector3(4, 5, 6) }, Anchor = CameraAnchor.You };
+        var fixedJson = CameraRecords.Write(fixedRecord);
+        fixedJson["Version"] = CameraRecords.WorldOffsetVersion;
+        var fixedOld = CameraRecords.Read(JsonNode.Parse(fixedJson.ToJsonString()), out _);
+        Assertions.Check(fixedOld is { Setup: { Fixed: { } moved } } && fixedOld.Setup.Offset == Vector3.Zero && Vector3.Distance(moved, new Vector3(4, 5, 6) + world) < Tolerance,
+            "version: a version 1 fixed camera's offset goes into its fixed position, the offset 0");
+        var spot = new Vector3(-20, 1, 7);
+        Assertions.Check(CameraRecords.Place(fixedOld!, spot) is { } placedFixed && Vector3.Distance(placedFixed.Setup.Fixed!.Value, new Vector3(4, 5, 6) + world + spot) < Tolerance,
+            "version: and placed by its anchor, where the old one sat");
+        Assertions.Check(Through(record, out _) is { } now && now.Setup.Offset == world, "version: a version 2 record's offset reads as it is");
+
+        // Loaded into a list: the camera at the saved view, the offset moving it as far as the world's did.
+        var (game, control, list) = Fixture();
+        Assertions.Check(list.Load(old, null, null) == null && control.Setup.Offset == local && game.Cameras[GPoseCamera] is var values &&
+                         Vector3.Distance(CameraMaths.ToWorld(control.Setup.Offset, values.DirH, values.DirV), world) < Tolerance,
+            "version: loaded, the offset moves the camera as far as the old one did");
+    }
+
     static void SaveAndLoadThroughList()
     {
-        // One session: a camera fixed near the anchor, with an offset, an orbit, lifted limits and a view.
-        var (_, _, list) = Fixture();
+        // One session: a camera fixed near the anchor (its offset moving the fixed position, as a fixed camera keeps none), an orbit, lifted
+        // limits and a view.
+        var (first, _, list) = Fixture();
         list.Create();
         list.Edit(camera => camera.SetDelimitDistance(true));
         list.Edit(camera => camera.SetDistance(40));
         list.Edit(camera => camera.SetFixed(new Vector3(12, 3, 4)));
         list.Edit(camera => camera.SetOffset(new Vector3(0, 0.5f, 0)));
+        var lifted = CameraMaths.ToWorld(new Vector3(0, 0.5f, 0), first.Cameras[GPoseCamera].DirH, first.Cameras[GPoseCamera].DirV);
         list.Edit(camera => camera.SetOrbit(Bob));
         list.Edit(camera => camera.SetRoll(0.25f));
         var spot = new Vector3(10, 1, 4);
         var record = list.RecordCurrent("Saved", actor => actor == Bob ? new CameraOrbitLink(false, "Pose One") : null, CameraAnchor.Target, spot);
         Assertions.Check(record is { Kind: CameraKind.Game, Name: "Saved", Anchor: CameraAnchor.Target } && record.Orbit == new CameraOrbitLink(false, "Pose One") &&
-                         record.Setup.DelimitDistance && record.View.Distance == 40 && Vector3.Distance(record.Setup.Fixed!.Value, new Vector3(2, 2, 0)) < Tolerance,
-            "list: the current camera's record holds its setup and view, the orbit by name, the fixed position relative to the anchor");
+                         record.Setup.DelimitDistance && record.View.Distance == 40 && Vector3.Distance(record.Setup.Fixed!.Value, new Vector3(2, 2, 0) + lifted) < Tolerance &&
+                         record.Setup.Offset == Vector3.Zero,
+            "list: the current camera's record holds its setup and view, the orbit by name, the fixed position relative to the anchor, no offset");
 
         // Another session: the record read back from text, placed by another actor, the orbit found under the same name there.
         var (game, control, other) = Fixture();
@@ -190,10 +233,17 @@ internal static class CameraRecordScenarios
             "list: a record with an anchor isn't loaded without one, and nothing is made");
         Assertions.Check(other.Load(read, elsewhere, Alice) == null && other.Cameras.Count == 2 && other.Current is { Kind: CameraKind.Game, Name: "Saved" },
             "list: the record loads as a new camera named after it, made current");
-        Assertions.Check(control.Setup.Fixed is { } at && Vector3.Distance(at, new Vector3(-48, 2, 20)) < Tolerance && control.Setup.Orbit == Alice &&
-                         control.Setup.Offset == new Vector3(0, 0.5f, 0) && control.Setup.DelimitDistance && game.Cameras[GPoseCamera].Distance == 40 &&
+        Assertions.Check(control.Setup.Fixed is { } at && Vector3.Distance(at, new Vector3(-48, 2, 20) + lifted) < Tolerance && control.Setup.Orbit == Alice &&
+                         control.Setup.Offset == Vector3.Zero && control.Setup.DelimitDistance && game.Cameras[GPoseCamera].Distance == 40 &&
                          MathF.Abs(control.View!.Value.Roll - 0.25f) < Tolerance,
-            "list: it lands by the new anchor with the orbit found there, its offset, lifted limits and view written");
+            "list: it lands by the new anchor with the orbit found there, lifted limits and view written");
+
+        // A setup that brings both (a hand-written record): the offset goes into the fixed position on the load.
+        var (_, bothControl, bothList) = Fixture();
+        var both = read with { Setup = read.Setup with { Offset = new Vector3(1, 0, 0) } };
+        Assertions.Check(bothList.Load(both, elsewhere, Alice) == null && bothControl.Setup.Offset == Vector3.Zero &&
+                         Vector3.Distance(bothControl.Setup.Fixed!.Value, new Vector3(-48, 2, 20) + lifted + CameraMaths.ToWorld(Vector3.UnitX, both.View.Angle.X, both.View.Angle.Y)) < Tolerance,
+            "list: a fixed camera loaded with an offset takes it into the fixed position");
         Assertions.Check(other.History.UndoCount(other.Current.Id) == 0 && !other.CanUndo, "list: a load isn't an undo step");
 
         // A free camera's record flies from the same place relative to the new anchor.

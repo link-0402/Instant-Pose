@@ -160,18 +160,21 @@ internal sealed partial class CameraPanel
 
         Ui.SectionHeader("Position");
         var offset = setup.Offset;
-        if (Row("Offset", "Moves the camera in the world, keeping its view.", CameraProperty.Offset, list, control,
-                () => ImGui.DragFloat3("##camera-offset", ref offset, .01f, 0, 0, "%.3f m")))
-            Edit(list, camera => camera.SetOffset(offset));
-        var scene = CameraState.Scene(CameraState.ActiveAddress());
         var isFixed = setup.Fixed != null;
-        Ui.Label("Fixed", "Holds the camera at one position while it rotates. Offset still applies.");
+        if (Row("Offset", "Moves the camera right, up and toward the target, along its orbit around the target (roll, portrait and pan aside). " +
+                          "It turns with the camera, so the camera still circles the target.",
+                CameraProperty.Offset, list, control, () => ImGui.DragFloat3("##camera-offset", ref offset, .01f, 0, 0, "%.3f m")))
+            Edit(list, camera => camera.SetOffset(offset));
+        if (isFixed)
+            Ui.Hint("On a fixed camera, Offset moves the fixed position.");
+        var scene = CameraState.Scene(CameraState.ActiveAddress());
+        Ui.Label("Fixed", "Holds the camera at one position, turning in place there. Fixing takes the offset into that position.");
         var fixedOn = isFixed;
         if (UiHelpers.IconToggle("camera-fixed", FontAwesomeIcon.Lock, ref fixedOn,
                 isFixed ? "Follow the game camera again." : "Fix the camera at its current position.", isFixed || scene != null))
             Edit(list, camera => isFixed ? camera.SetFixed(null) : camera.FixHere(scene!.Value.Position));
         ImGui.SameLine();
-        var at = setup.Fixed ?? (scene is { } now ? CameraMaths.FixedFrom(now.Position, setup.Offset) : Vector3.Zero);
+        var at = setup.Fixed ?? scene?.Position ?? Vector3.Zero;
         ImGui.SetNextItemWidth(-1);
         using (Ui.Disabled(!isFixed))
         {
@@ -179,8 +182,9 @@ internal sealed partial class CameraPanel
                 Edit(list, camera => camera.SetFixed(at));
         }
         DrawOrbit(session, list, control);
-        if (session.CameraHooks.UpdateHook.State == HookState.Unavailable && control.Plan.NeedsUpdate)
-            Ui.Banner("camera-update-hook", Severity.Warning, "Offset, fixed position, wider pitch range and bone tracking are unavailable.");
+        if (session.CameraHooks.UpdateHook.State == HookState.Unavailable && (control.Plan.NeedsUpdate || list.Current is { Kind: CameraKind.Game, Locked: true }))
+            Ui.Banner("camera-update-hook", Severity.Warning,
+                "Offset, fixed position, wider pitch range, bone tracking and a locked camera's hold against the mouse and keys are unavailable.");
 
         Ui.SectionHeader("Limits");
         var delimitDistance = setup.DelimitDistance;

@@ -38,8 +38,9 @@ internal sealed record CameraTrackLink(CameraTrackMode Mode, CameraOrbitLink? Ac
 /// height, P9.9's), the view (angle,
 /// pan, distance, FoV offset, the user's roll), and a free camera's pose, speed, Move2D and movement switch. The fixed position and the free
 /// pose's position are relative to <see cref="Anchor"/> (Brio's camera presets relative to the local player, <c>Services/PresetSystem.cs</c>;
-/// Ktisis's scene cameras relative to the actors, <c>Services/Data/SceneDataService.cs</c>); the offset is a move already and stays as it is.
-/// Positions only: the angles and the free camera's yaw stay the world's. Presets keep it in their file; P8's scene files embed the same JSON.
+/// Ktisis's scene cameras relative to the actors, <c>Services/Data/SceneDataService.cs</c>); the offset is in the camera's own axes
+/// (<see cref="CameraSetup.Offset"/>) and stays as it is. Positions only: the angles and the free camera's yaw stay the world's. Presets keep it
+/// in their file; P8's scene files and GPose Together's camera objects embed the same JSON.
 /// </summary>
 internal sealed record CameraRecord(CameraKind Kind, string Name, CameraSetup Setup, CameraView View, FreeState? Free = null, CameraOrbitLink? Orbit = null,
     CameraAnchor Anchor = CameraAnchor.None, CameraTrackLink? Track = null);
@@ -50,11 +51,17 @@ internal sealed record CameraRecord(CameraKind Kind, string Name, CameraSetup Se
 /// is written as JSON writes a float, which reads back to the same float, so a record round-trips exactly; vectors are arrays. A record read
 /// back is refused, with why, for another version, a kind other than Game or Free, an empty name, a missing or non-finite number, or a free
 /// camera without its free part, or tracking with an unknown mode or without sound bone names. Its JSON readers and writers are shared with <see cref="LightRecords"/> and <see cref="EnvironmentRecords"/>.
+/// Version 2 keeps the offset in the camera's own axes; a version 1 record's, in the world's, is read into them by the record's own view
+/// angles, so it shows as it did (a fixed camera's added to its fixed position instead, the offset 0, as a fixed camera keeps none). A plugin
+/// from before refuses a version 2 record as a newer one (GPose Together's members included), so none reads an offset in the wrong axes.
 /// The offline tests compile this file.
 /// </summary>
 internal static class CameraRecords
 {
-    public const int Version = 1;
+    public const int Version = 2;
+
+    /// <summary>The first version, whose offset was in the world's axes.</summary>
+    public const int WorldOffsetVersion = 1;
 
     /// <summary>
     /// The record of a camera of <paramref name="kind"/> (the default camera is kept as a game camera: its view, nothing set) with its live
@@ -144,7 +151,7 @@ internal static class CameraRecords
             if (node is not JsonObject root)
                 return Refuse("it isn't a JSON object", out problem);
             var version = Required(root, "Version").GetValue<int>();
-            if (version != Version)
+            if (version != Version && version != WorldOffsetVersion)
                 return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
             CameraKind? kind = Required(root, "Kind").GetValue<string>() switch
             {
@@ -199,6 +206,11 @@ internal static class CameraRecords
                 Ortho: ortho, OrthoHeight: ortho ? Number(setupNode, "OrthoHeight") : 0);
             var viewNode = Required(root, "View");
             var view = new CameraView(Vector2Of(viewNode, "Angle"), Vector2Of(viewNode, "Pan"), Number(viewNode, "Distance"), Number(viewNode, "Zoom"), Number(viewNode, "Roll"));
+            // Version 1's offset is the world's: into the camera's own axes by the angles it was saved with, so it shows as it did; a fixed
+            // camera keeps no offset, so there it moves the fixed position (in the world, as the anchor moves it: translation only).
+            if (version == WorldOffsetVersion)
+                setup = setup.Fixed is { } fixedAt ? setup with { Fixed = fixedAt + setup.Offset, Offset = Vector3.Zero }
+                    : setup with { Offset = CameraMaths.ToLocal(setup.Offset, view.Angle.X, view.Angle.Y) };
             FreeState? free = null;
             if (kind == CameraKind.Free)
             {

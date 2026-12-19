@@ -21,8 +21,10 @@ internal sealed record CameraScan(string Name, string Source, nint Expected, Sig
 /// address; its detour counts the calls for the active camera apart from the other cameras sharing the table (the vault: index 0 and 3). For
 /// the plan's camera while it is the active one, it holds the lifted pitch limits before the game's update (as Instant Edit's free camera sets
 /// its limits) and puts the camera at the offset or fixed position after it (Ktisis's <c>EditorCamera.WritePosition</c>, Brio's
-/// <c>CameraService.CameraUpdateDetour</c>, which never checks the camera it is given). With a free camera in the plan, its
-/// <see cref="FreeFlight.Before"/> and <see cref="FreeFlight.After"/> run around the game's update instead (Instant Edit's
+/// <c>CameraService.CameraUpdateDetour</c>, which never checks the camera it is given), the offset turned from the camera's own axes by the
+/// angles the game has after its update. With a held view in the plan (a locked game camera), <see cref="CameraHold.Before"/> writes it
+/// before the game's update and <see cref="CameraHold.After"/> undoes an update the game's input moved, before the offset. With a free
+/// camera in the plan, its <see cref="FreeFlight.Before"/> and <see cref="FreeFlight.After"/> run around the game's update instead (Instant Edit's
 /// <c>FreeCamera.Detour</c>), each checking the camera again. With tracked bones in the plan, <see cref="CameraTracking.After"/> aims the camera
 /// at them or moves it with them after the game's update (and after the offset), only on the framework thread, from the bones as sampled after
 /// the pose writer (<see cref="CameraTracking.Sample"/>): no bone or skeleton is read inside the update (Ktisis hooks the look-position
@@ -106,6 +108,7 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
     private long orbitRedirects;
     private long orbitOffThread;
     private long orthoWrites;
+    private long holdUndos;
     // Set by the orbit and update detours on the framework thread, taken by the tick there.
     private ActorId? lostOrbit;
     private ActorId? lostTrack;
@@ -156,6 +159,9 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
 
     /// <summary>The update hook's writes of the orthographic view: each time it found the game's switch or height not the plan's.</summary>
     public long OrthoWrites => Interlocked.Read(ref orthoWrites);
+
+    /// <summary>The update hook's undone updates of a locked game camera: each one an update the game's input moved its held view in.</summary>
+    public long HoldUndos => Interlocked.Read(ref holdUndos);
 
     /// <summary>The scans of the two hooked signatures, made at load.</summary>
     public SignatureScan SceneViewScan => sceneViewScan;
@@ -304,7 +310,10 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
                 ((ClientCamera*)camera)->DirVMax = pitch.Y;
             }
             if (ours)
+            {
+                current.Hold?.Before(game, (nint)camera);
                 current.Flight?.Before(game, (nint)camera);
+            }
         }
         catch (Exception error)
         {
@@ -319,13 +328,17 @@ internal sealed unsafe class CameraHooks : ICameraSwitches, IDisposable
                 Interlocked.Increment(ref activeUpdates);
             else
                 Interlocked.Increment(ref otherUpdates);
+            // A locked game camera: an update the game's input moved is undone, its scene view the last unmoved one's.
+            if (ours && current.Hold is { } hold && hold.After(game, (nint)camera))
+                Interlocked.Increment(ref holdUndos);
             // A flown game camera settling back: its placement measures the game's view and moves the camera by its own offset instead.
             if (ours && current.Placement is { } placement)
                 placement.After(game, (nint)camera, current.Fixed);
-            else if (ours && current.Moves)
+            else if (ours && current.Moves && game.Read((nint)camera) is { } turned)
             {
+                // The offset is in the camera's own axes: turned by the angles the game has after its update.
                 ref var scene = ref camera->SceneCamera;
-                var (position, lookAt) = CameraMaths.Place(scene.Object.Position, scene.LookAtVector, current.Offset, current.Fixed);
+                var (position, lookAt) = CameraMaths.Place(scene.Object.Position, scene.LookAtVector, current.Offset, current.Fixed, turned.DirH, turned.DirV);
                 scene.Object.Position = position;
                 scene.LookAtVector = lookAt;
             }
