@@ -95,7 +95,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     /// <summary>
     /// While another GPose Together member has control of the scene (<see cref="PoseSession.SceneHeldBy"/>): one line at the top of a section
     /// saying who, with Request control (greyed once asked); the caller greys the section's shared controls with the refusal as their tooltip.
-    /// The refusal, or null. The Lights folder panel's Darken surroundings draws it too.
+    /// The refusal, or null. The Lights folder panel's Darken surroundings and the shader lights' editor draw it too.
     /// </summary>
     internal static string? DrawHeld(PoseSession session, string id)
     {
@@ -109,7 +109,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         var asking = together.Asking;
         var label = asking ? "Asked for control" : "Request control";
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Crown, label));
-        if (Ui.IconTextButton(FontAwesomeIcon.Crown, label, "You get control at once: the environment, studio set, stage and void mode follow you.", enabled: !asking))
+        if (Ui.IconTextButton(FontAwesomeIcon.Crown, label, "You get control at once: the environment, studio set, stage, void mode and shader lights follow you.", enabled: !asking))
             together.RequestControl();
         ImGui.PopID();
         return held;

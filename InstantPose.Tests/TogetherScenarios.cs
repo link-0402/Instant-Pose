@@ -942,12 +942,13 @@ internal static partial class TogetherScenarios
                  {
                      env, new StatePayload("studio", SceneStates.Write(new StudioState(null, new Dictionary<string, string>(), false))),
                      new StatePayload("stage", SceneStates.Write(new StageState(null, 30, false, null))), new StatePayload("void", SceneStates.Write(new VoidState(true))),
+                     new StatePayload("fxlights", SceneStates.WriteShaderLights(ShaderLightsSettings.Default)),
                      new SnapPayload(Guid.NewGuid(), 0, 1, "{}"),
                  })
             b.Session.Send(payload);
         Tick(players);
-        Assertions.Check(a.Session.Dropped(DropReason.ControllerOnly) == 5 && c.Session.Dropped(DropReason.ControllerOnly) == 5 && a.Session.Ignored == 0,
-            "env, studio, stage, void and snap from a member without the role: dropped");
+        Assertions.Check(a.Session.Dropped(DropReason.ControllerOnly) == 6 && c.Session.Dropped(DropReason.ControllerOnly) == 6 && a.Session.Ignored == 0,
+            "env, studio, stage, void, fxlights and snap from a member without the role: dropped");
         a.Session.Send(env);
         a.Session.Send(new ScenePayload(SceneKind.Prop, Guid.NewGuid(), true, a.Session.You, null));
         b.Session.Send(new OtherPayload("sparkle"));

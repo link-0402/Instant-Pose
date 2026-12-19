@@ -10,7 +10,9 @@ namespace InstantPose.Together;
 /// (<see cref="WorldVoid"/>); the studio set by its layout, variant choices and matching lights (<see cref="StudioSets"/>), placed where the
 /// controller placed it; the stage by its id, radius, duty sky and a generated stage's layers (<see cref="WorldStage"/>; the layers held for the
 /// lobby only, never in the settings, <see cref="WorldStage.SetLobbyLayers"/>), shown at the controller's offset (v1 lobbies share one instance,
-/// so one world place is the same place for everyone). Waits outside GPose and while the stage's duty is still read. Framework thread only.
+/// so one world place is the same place for everyone); the shader lights (<see cref="ShaderLightsSettings"/>) as an effects record writes them,
+/// at their world places, off as the default state and the debug view never shared (each player's own viewing aid, kept on an apply). Waits
+/// outside GPose and while the stage's duty is still read. Framework thread only.
 /// </summary>
 internal sealed class TogetherStates(PoseSession session) : ISceneStates
 {
@@ -36,6 +38,8 @@ internal sealed class TogetherStates(PoseSession session) : ISceneStates
                 var stage = session.Stage;
                 int[]? layers = stage.Scene?.Layers is { } shown ? [.. shown.Select((layer, index) => (layer, index)).Where(each => each.layer.On).Select(each => each.index)] : null;
                 return SceneStates.Write(new StageState(stage.Scene?.Id ?? stage.PendingShow, stage.Radius, stage.DutySky, layers, stage.Scene != null ? stage.Offset : null));
+            case "fxlights":
+                return SceneStates.WriteShaderLights(session.PostFx.ShaderLights);
             default:
                 return null;
         }
@@ -51,8 +55,18 @@ internal sealed class TogetherStates(PoseSession session) : ISceneStates
             "void" => Void(state),
             "studio" => Studio(state),
             "stage" => Stage(state),
+            "fxlights" => ShaderLights(state),
             _ => ApplyResult.Failed,
         };
+    }
+
+    private ApplyResult ShaderLights(JsonObject state)
+    {
+        var fx = session.PostFx;
+        // Your own debug view stays: it is never the lobby's.
+        if (SceneStates.ReadShaderLights(state, fx.ShaderLights.DebugView) is not { } want)
+            return ApplyResult.Failed;
+        return fx.SetShaderLights(want) == PostFxController.NotInGPose ? ApplyResult.Deferred : ApplyResult.Applied;
     }
 
     private ApplyResult Environment(JsonObject state)

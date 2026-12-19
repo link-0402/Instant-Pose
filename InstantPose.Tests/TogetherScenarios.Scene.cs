@@ -48,6 +48,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneControllerFollowOff);
         Scenarios.Run(SceneRetriesSpaced);
         Scenarios.Run(SceneRateLimitedResent);
+        Scenarios.Run(SceneShaderLightsState);
+        Scenarios.Run(SceneShaderLightsFollow);
     }
 
     /// <summary>A game holding lights by address.</summary>
@@ -159,7 +161,11 @@ internal static partial class TogetherScenarios
             ["void"] = SceneStates.Write(new VoidState(false)),
             ["studio"] = SceneStates.Write(new StudioState(null, new Dictionary<string, string>(), false)),
             ["stage"] = SceneStates.Write(new StageState(null, 30, false, null)),
+            ["fxlights"] = SceneStates.WriteShaderLights(ShaderLightsSettings.Default),
         };
+
+        /// <summary>Set: the shader lights held as the effects controller holds them, read and applied as TogetherStates does, in place of <see cref="Now"/>'s.</summary>
+        public ShaderLightsSettings? ShaderLights;
 
         public readonly List<string> Applies = [];
         public bool Ready = true;
@@ -169,7 +175,9 @@ internal static partial class TogetherScenarios
 
         public void Forget() => Forgets++;
 
-        public JsonObject? Read(string kind) => Now.TryGetValue(kind, out var state) ? (JsonObject)state.DeepClone() : null;
+        public JsonObject? Read(string kind) =>
+            kind == "fxlights" && ShaderLights is { } lights ? SceneStates.WriteShaderLights(lights) :
+            Now.TryGetValue(kind, out var state) ? (JsonObject)state.DeepClone() : null;
 
         public ApplyResult Apply(string kind, JsonObject state)
         {
@@ -178,7 +186,10 @@ internal static partial class TogetherScenarios
             Tries++;
             if (Refuse)
                 return ApplyResult.Failed;
-            Now[kind] = (JsonObject)state.DeepClone();
+            if (kind == "fxlights" && ShaderLights is { } own)
+                ShaderLights = (SceneStates.ReadShaderLights(state, own.DebugView) ?? own).Sanitize();
+            else
+                Now[kind] = (JsonObject)state.DeepClone();
             Applies.Add(kind);
             return ApplyResult.Applied;
         }
@@ -464,6 +475,115 @@ internal static partial class TogetherScenarios
             "the controller's environment and stage reach both members");
         Assertions.Check(b.Rig().States.Text("void") == before && b.Rig().Sync.Reverted == 1,
             "the void mode put back stays the lobby's; the controller's other states applied over it put nothing back");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    static ShaderLightItem ShaderLight(int i) => new()
+    {
+        Id = $"light{i:00}", Name = $"Shader Light {i}", Type = (ShaderLightType)(i % 3), Position = new Vector3(100.25f + i, 2.5f, -300.75f - i),
+        Direction = Vector3.Normalize(new Vector3(0.3f, -0.4f, -0.8f)), Color = new Vector3(1, 0.8f, 0.6f), Intensity = 4.5f, Range = 9, CastShadows = i % 2 == 0,
+    };
+
+    static ShaderLightsSettings ShaderLightsOn(int count) => ShaderLightsSettings.Default with
+    {
+        Enabled = true, IncludeNativeLights = true, GlobalIntensity = 1.2f, Lights = [.. Enumerable.Range(1, count).Select(ShaderLight)],
+    };
+
+    /// <summary>
+    /// The shader lights' state (<c>fxlights</c>): written as an effects record holds them, its debug view the default and off always the default
+    /// state; round-trips through the codec and reads back with the reader's own debug view; a state the reader refuses is no payload; and
+    /// 24 lights fit one payload and one snapshot chunk, which a newcomer applies.
+    /// </summary>
+    static void SceneShaderLightsState()
+    {
+        var full = ShaderLightsOn(ShaderLightsSettings.MaxLights) with { DebugView = ShaderLightDebugView.ShadowsOnly };
+        var state = SceneStates.WriteShaderLights(full);
+        Assertions.Check(state["DebugView"]!.GetValue<string>() == "Final" && state["Lights"] is JsonArray { Count: ShaderLightsSettings.MaxLights } &&
+                         SceneStates.WriteShaderLights(full with { Enabled = false }).ToJsonString() == SceneStates.WriteShaderLights(ShaderLightsSettings.Default).ToJsonString(),
+            "written: every light, the debug view as its default; off is the default state, whatever lights were kept");
+        Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new StatePayload("fxlights", state))) is StatePayload { StateKind: "fxlights" } back &&
+                         back.State.ToJsonString() == state.ToJsonString() && SceneStates.ReadShaderLights(back.State, ShaderLightDebugView.LightingOnly) is
+                             { Enabled: true, IncludeNativeLights: true, DebugView: ShaderLightDebugView.LightingOnly } read &&
+                         read.Lights.Length == ShaderLightsSettings.MaxLights && read.Lights[23].Position == full.Lights[23].Position && read.Lights[23].Id == "light24" &&
+                         read.Lights[22].Type == full.Lights[22].Type && read.Lights[22].CastShadows == full.Lights[22].CastShadows,
+            "round-trips through the codec, the lights at their world places; read back with the reader's own debug view");
+        Assertions.Check(TogetherCodec.Decode("""{"v":1,"k":"fxlights","s":{"DebugView":"Sparkle"}}"""u8) == null &&
+                         TogetherCodec.Decode("""{"v":1,"k":"fxlights","s":{"Lights":[1]}}"""u8) == null &&
+                         TogetherCodec.Decode("""{"v":1,"k":"fxlights","s":{"GlobalIntensity":"bright"}}"""u8) == null &&
+                         TogetherCodec.Decode("""{"v":1,"k":"fxlights","s":[]}"""u8) == null &&
+                         TogetherCodec.ControllerOnly.Contains("fxlights") && TogetherCodec.Reserved.Contains("fxlights") && SceneKinds.States.Contains("fxlights"),
+            "refused: an unknown debug view, a light that isn't an object, a value that isn't a number, a state that isn't an object; a controller-only state kind");
+        var bytes = TogetherCodec.Encode(new StatePayload("fxlights", state)).Length;
+        Assertions.Check(bytes < SceneSync.MaxSnapBytes, $"24 lights in one payload: {bytes} bytes, under {SceneSync.MaxSnapBytes}");
+
+        long now = 0;
+        var holderStates = new FakeStates { ShaderLights = full };
+        var holder = new SceneSync(new StubScene(), holderStates, () => now);
+        holder.Start(1, 1, false);
+        now += 200;
+        var sent = holder.Take(1).Where(due => due.Payload is StatePayload).ToList();
+        foreach (var first in sent)
+            first.Sent!(50);
+        var chunks = holder.Snapshot(2);
+        Assertions.Check(sent.Count == SceneKinds.States.Length && chunks.Count == 1 &&
+                         chunks.All(chunk => TogetherCodec.Encode(chunk.Payload).Length <= SceneSync.MaxSnapBytes),
+            $"the controller's states, 24 shader lights among them, in one snapshot chunk ({chunks.Count})");
+        var newStates = new FakeStates { ShaderLights = ShaderLightsSettings.Default with { DebugView = ShaderLightDebugView.LightingOnly } };
+        var newcomer = new SceneSync(new StubScene(), newStates, () => now);
+        newcomer.Start(2, 1, true);
+        foreach (var chunk in chunks)
+            newcomer.Receive((SnapPayload)chunk.Payload, [1, 2]);
+        newcomer.Tick(1);
+        Assertions.Check(newStates.ShaderLights is { Enabled: true, DebugView: ShaderLightDebugView.LightingOnly, Lights.Length: ShaderLightsSettings.MaxLights } &&
+                         newcomer.Latest("fxlights")!.ToJsonString() == state.ToJsonString() && newcomer.Pending == 0,
+            "the newcomer applies them from the snapshot, keeping its own debug view");
+    }
+
+    /// <summary>
+    /// The shader lights in a lobby of three: the controller's reach both members, each keeping its own debug view (a change of it is no change
+    /// of the lobby's, never put back); turned off, they go off everywhere; sent by a member without the role, dropped; a member's own change
+    /// put back to the lobby's.
+    /// </summary>
+    static void SceneShaderLightsFollow()
+    {
+        var players = SceneLobby(3);
+        var (a, b, c) = (players[0], players[1], players[2]);
+        foreach (var player in players)
+            player.Rig().States.ShaderLights = ShaderLightsSettings.Default;
+        c.Rig().States.ShaderLights = ShaderLightsSettings.Default with { DebugView = ShaderLightDebugView.ShadowsOnly };
+        Tick(players, 5);
+        a.Rig().States.ShaderLights = ShaderLightsOn(2) with { DebugView = ShaderLightDebugView.LightingOnly };
+        Tick(players, 5);
+        var (aLights, bLights, cLights) = (a.Rig().States.ShaderLights!, b.Rig().States.ShaderLights!, c.Rig().States.ShaderLights!);
+        Assertions.Check(bLights is { Enabled: true, Lights.Length: 2 } && cLights is { Enabled: true, Lights.Length: 2 } &&
+                         bLights.Lights[1].Position == aLights.Lights[1].Position && cLights.Lights[0].Color == aLights.Lights[0].Color && bLights.GlobalIntensity == aLights.GlobalIntensity,
+            "the controller's shader lights reach both members, at the same world places");
+        Assertions.Check(bLights.DebugView == ShaderLightDebugView.Final && cLights.DebugView == ShaderLightDebugView.ShadowsOnly &&
+                         aLights.DebugView == ShaderLightDebugView.LightingOnly && b.Rig().Sync.Latest("fxlights")!["DebugView"]!.GetValue<string>() == "Final",
+            "each keeps its own debug view: the controller's isn't sent");
+
+        var cSent = c.Wire!.Data;
+        c.Rig().States.ShaderLights = cLights with { DebugView = ShaderLightDebugView.LightingOnly };
+        Tick(players, 5);
+        Assertions.Check(c.Rig().States.ShaderLights!.DebugView == ShaderLightDebugView.LightingOnly && c.Rig().Sync.Reverted == 0 && c.Wire.Data == cSent,
+            "a member's own debug view change: kept, not put back, nothing sent");
+
+        a.Rig().States.ShaderLights = aLights with { Enabled = false };
+        Tick(players, 5);
+        Assertions.Check(b.Rig().States.ShaderLights is { Enabled: false } && c.Rig().States.ShaderLights is { Enabled: false, DebugView: ShaderLightDebugView.LightingOnly },
+            "turned off by the controller: off for both members");
+
+        b.Session.Send(new StatePayload("fxlights", SceneStates.WriteShaderLights(ShaderLightsOn(3))));
+        Tick(players, 3);
+        Assertions.Check(a.Session.Dropped(DropReason.ControllerOnly) == 1 && c.Session.Dropped(DropReason.ControllerOnly) == 1 &&
+                         a.Rig().States.ShaderLights is { Enabled: false } && c.Rig().States.ShaderLights is { Enabled: false },
+            "shader lights sent by a member without the role: dropped by both others");
+
+        b.Rig().States.ShaderLights = ShaderLightsOn(1);
+        Tick(players, 5);
+        Assertions.Check(b.Rig().States.ShaderLights is { Enabled: false } && b.Rig().Sync.Reverted == 1 && a.Rig().States.ShaderLights is { Enabled: false },
+            $"a member's own shader lights, following: put back to the lobby's, never sent ({b.Rig().Sync.Reverted} put back)");
         foreach (var player in players)
             player.Session.Dispose();
     }
@@ -818,7 +938,7 @@ internal static partial class TogetherScenarios
             controller.Tick(1);
             now += 200;
             var won =SceneStates.ReadVoid(controller.Latest("void")!)!.On == (wins == "ours");
-            Assertions.Check(sent.Count == 4 && held == SceneStates.Write(new VoidState(true)).ToJsonString() && won && controller.Pending == 0 &&
+            Assertions.Check(sent.Count == SceneKinds.States.Length && held == SceneStates.Write(new VoidState(true)).ToJsonString() && won && controller.Pending == 0 &&
                              SceneStates.ReadVoid(states.Now["void"])!.On == (wins == "ours") && controller.Take(1).Count(due => due.Payload is StatePayload) == 0,
                 $"a state crossing yours ({wins} later): held back until your ack, then the later one is the lobby's, applied here and not sent back");
         }

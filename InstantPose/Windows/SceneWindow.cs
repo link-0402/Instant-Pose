@@ -352,6 +352,9 @@ internal sealed class SceneWindow : ToolWindow
                 case ScenePick.WorldLights:
                     posing.Lights.DrawWorldLights(session);
                     break;
+                case ScenePick.ShaderLights:
+                    posing.ShaderLights.Draw(session, posing.Places);
+                    break;
                 case ScenePick.Camera:
                     posing.Camera.Draw(session, posing.FreeKeys, editor.HotkeyTable, roster, posing.Cutscene, dialogs, editor, posing.Places);
                     break;
@@ -391,6 +394,7 @@ internal sealed class SceneWindow : ToolWindow
             ScenePick.Prop => (FontAwesomeIcon.Cube, "Prop"),
             ScenePick.Light => (FontAwesomeIcon.Lightbulb, "Light"),
             ScenePick.WorldLights => (FontAwesomeIcon.Globe, "Lights"),
+            ScenePick.ShaderLights => (FontAwesomeIcon.Sun, "Lights"),
             ScenePick.LightFolder => (FontAwesomeIcon.FolderOpen, "Lights folder"),
             ScenePick.Camera => (session.Cameras.Current.Kind == CameraKind.Free || session.Cameras.Flying ? FontAwesomeIcon.Plane : FontAwesomeIcon.Video, "Camera"),
             ScenePick.Effects => (FontAwesomeIcon.Magic, "Effects"),
@@ -421,6 +425,7 @@ internal sealed class SceneWindow : ToolWindow
         ScenePick.World => "World",
         ScenePick.Effects => "Effects",
         ScenePick.WorldLights => "World lights",
+        ScenePick.ShaderLights => "Shader lights",
         ScenePick.LightFolder => lightFolders.Folder is { } folder ? session.Tree.Find(folder)?.Name : null,
         _ => null,
     };
@@ -495,7 +500,9 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.TableNextColumn();
         ImGui.Indent(ImGui.GetTreeNodeToLabelSpacing());
         var fx = session.PostFx;
-        var note = fx.Bypass ? "bypassed" : fx.ActiveCount > 0 ? $"{fx.ActiveCount} on" : null;
+        // The shader lights are the Lights group's row: not counted here.
+        var active = fx.ActiveCount - (fx.ShaderLights.Enabled ? 1 : 0);
+        var note = fx.Bypass ? "bypassed" : active > 0 ? $"{active} on" : null;
         if (Row(FontAwesomeIcon.Magic, "Effects", note, posing.Pick == ScenePick.Effects))
             Show(ScenePick.Effects);
         Ui.Tooltip("Native Direct3D 11 Pre-UI post-processing effects (god rays and filters).");
@@ -606,6 +613,7 @@ internal sealed class SceneWindow : ToolWindow
             foreach (var light in cameraLights)
                 DrawCameraLight(light);
             DrawWorldLights();
+            DrawShaderLights();
             if (session.LightGame.VirtualTable == 0)
             {
                 ImGui.TableNextRow();
@@ -1140,6 +1148,29 @@ internal sealed class SceneWindow : ToolWindow
             Show(ScenePick.WorldLights);
         Ui.Tooltip("The zone's lights. Turn them off, or copy them to edit.");
         ImGui.TableNextColumn();
+        ImGui.PopID();
+    }
+
+    /// <summary>
+    /// The shader PBR lights' row (<see cref="ShaderLightsPanel"/>): how many are on, and their switch, greyed while another GPose Together member
+    /// has control of the scene.
+    /// </summary>
+    private void DrawShaderLights()
+    {
+        var fx = session.PostFx;
+        var lights = fx.ShaderLights;
+        ImGui.PushID("shader-lights");
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        if (Row(FontAwesomeIcon.Sun, "Shader lights", ShaderLightsPanel.Note(lights), posing.Pick == ScenePick.ShaderLights))
+            Show(ScenePick.ShaderLights);
+        Ui.Tooltip("Up to 24 PBR lights drawn by Instant Pose on the game's G-Buffer, with contact shadows.");
+        ImGui.TableNextColumn();
+        var held = session.SceneHeldBy();
+        var off = !lights.Enabled;
+        if (UiHelpers.IconToggle("hide", off ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye, ref off,
+                held ?? (off ? "Turn the shader lights on." : "Turn the shader lights off. Their values stay."), enabled: held == null, ghost: true))
+            problem = fx.SetShaderLights(lights with { Enabled = !off });
         ImGui.PopID();
     }
 

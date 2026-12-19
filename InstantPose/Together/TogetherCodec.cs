@@ -52,7 +52,7 @@ internal sealed record ScenePayload(SceneKind Object, Guid Id, bool Delete, int 
     public override string Kind => SceneKinds.Name(Object);
 }
 
-/// <summary><c>env</c>, <c>studio</c>, <c>stage</c> or <c>void</c>: the controller's whole state of it.</summary>
+/// <summary><c>env</c>, <c>studio</c>, <c>stage</c>, <c>void</c> or <c>fxlights</c> (the shader lights): the controller's whole state of it.</summary>
 internal sealed record StatePayload(string StateKind, JsonObject State) : TogetherPayload
 {
     public override string Kind => StateKind;
@@ -93,13 +93,13 @@ internal static class TogetherCodec
     public const float MaxBonePosition = 1000, MaxScale = 100;
 
     /// <summary>The kinds only the scene controller may send; a receiver drops them from anyone else.</summary>
-    public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "studio", "stage", "void", "snap"];
+    public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "studio", "stage", "void", "fxlights", "snap"];
 
     /// <summary>
     /// The scene kinds G1b brings (<c>light</c>, <c>prop</c>, <c>camera</c>, the controller's) and G4b's <c>actor</c>: a session without a scene
     /// sync ignores them.
     /// </summary>
-    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "actor", "env", "studio", "stage", "void", "snap", "snapreq"];
+    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "actor", "env", "studio", "stage", "void", "fxlights", "snap", "snapreq"];
 
     /// <summary>The most chunks a snapshot is read in.</summary>
     public const int MaxSnapChunks = 10_000;
@@ -296,7 +296,7 @@ internal static class TogetherCodec
                     ? new LockPayload(obj, on.GetBoolean())
                     : null,
                 "light" or "prop" or "camera" or "actor" => Scene(root, SceneKinds.Of(kind)!.Value),
-                "env" or "studio" or "stage" or "void" => Node(root, "s") is { } state && ValidState(kind, state) ? new StatePayload(kind, state) : null,
+                "env" or "studio" or "stage" or "void" or "fxlights" => Node(root, "s") is { } state && ValidState(kind, state) ? new StatePayload(kind, state) : null,
                 "snap" => Text(root, "id") is { } snapId && Guid.TryParse(snapId, out var snapGuid) && Number(root, "n") is { } count and > 0 and <= MaxSnapChunks &&
                           Number(root, "i") is { } index && index >= 0 && index < count && Text(root, "d") is { } data
                     ? new SnapPayload(snapGuid, (int)index, (int)count, data)
@@ -323,13 +323,14 @@ internal static class TogetherCodec
         _ => CameraRecords.Read(record, out _) is { Anchor: CameraAnchor.None, Orbit: null, Track: null },
     };
 
-    /// <summary>Whether the state is one its kind reads: an <see cref="EnvironmentRecord"/>, or a <see cref="SceneStates"/> record.</summary>
+    /// <summary>Whether the state is one its kind reads: an <see cref="EnvironmentRecord"/>, or a <see cref="SceneStates"/> record (the shader lights as a <see cref="PostFxRecord"/> holds them).</summary>
     public static bool ValidState(string kind, JsonObject state) => kind switch
     {
         "env" => EnvironmentRecords.Read(state, out _) != null,
         "studio" => SceneStates.ReadStudio(state) != null,
         "stage" => SceneStates.ReadStage(state) != null,
         "void" => SceneStates.ReadVoid(state) != null,
+        "fxlights" => SceneStates.ReadShaderLights(state, default) != null,
         _ => false,
     };
 

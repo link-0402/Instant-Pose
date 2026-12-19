@@ -4,7 +4,8 @@ namespace InstantPose.Windows;
 /// What the main window's details show (R1a, docs/research/ui-redesign-map.md): the kind of part picked in its list. Which actor, prop, light
 /// or camera it is stays the owner's own pick (the posed actor, <c>PropPanel.Picked</c>, <c>LightPanel.Picked</c>, the current camera), which
 /// the overlay, the hotkeys and the GPose target sync change too. LightFolder is a Lights folder (<c>LightFolderPanel.Folder</c>), whose
-/// lighting setup panel the details show (lighting-setups-map L3). Pure; the offline tests compile this file.
+/// lighting setup panel the details show (lighting-setups-map L3). ShaderLights is the Lights group's Shader lights row (the render hook's
+/// G-Buffer lights, <c>ShaderLightsPanel</c>). Pure; the offline tests compile this file.
 /// </summary>
 internal enum ScenePick
 {
@@ -17,6 +18,7 @@ internal enum ScenePick
     Light,
     WorldLights,
     LightFolder,
+    ShaderLights,
 }
 
 /// <summary>

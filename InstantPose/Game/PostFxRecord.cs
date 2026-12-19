@@ -496,43 +496,7 @@ internal static class PostFxRecords
             };
         }
         if (record.ShaderLights is { Enabled: true } sl)
-        {
-            var clean = sl.Sanitize();
-            var arr = new JsonArray();
-            foreach (var l in clean.Lights)
-            {
-                arr.Add(new JsonObject
-                {
-                    ["Id"] = l.Id,
-                    ["Name"] = l.Name,
-                    ["Enabled"] = l.Enabled,
-                    ["Type"] = l.Type.ToString(),
-                    ["Position"] = new JsonArray(l.Position.X, l.Position.Y, l.Position.Z),
-                    ["Direction"] = new JsonArray(l.Direction.X, l.Direction.Y, l.Direction.Z),
-                    ["Color"] = new JsonArray(l.Color.X, l.Color.Y, l.Color.Z),
-                    ["Intensity"] = l.Intensity,
-                    ["Range"] = l.Range,
-                    ["SpotInnerDeg"] = l.SpotInnerDeg,
-                    ["SpotOuterDeg"] = l.SpotOuterDeg,
-                    ["SoftboxRadius"] = l.SoftboxRadius,
-                    ["SpecularScale"] = l.SpecularScale,
-                    ["CastShadows"] = l.CastShadows,
-                });
-            }
-            root["ShaderLights"] = new JsonObject
-            {
-                ["Enabled"] = clean.Enabled,
-                ["IncludeNativeLights"] = clean.IncludeNativeLights,
-                ["GlobalIntensity"] = clean.GlobalIntensity,
-                ["ShadowStrength"] = clean.ShadowStrength,
-                ["ShadowDistance"] = clean.ShadowDistance,
-                ["ShadowBias"] = clean.ShadowBias,
-                ["SssWrap"] = clean.SssWrap,
-                ["RoughnessOverride"] = clean.RoughnessOverride,
-                ["DebugView"] = clean.DebugView.ToString(),
-                ["Lights"] = arr,
-            };
-        }
+            root["ShaderLights"] = WriteShaderLights(sl);
         if (record.Ssgi is { Enabled: true } gi)
         {
             var clean = gi.Sanitize();
@@ -1519,7 +1483,48 @@ internal static class PostFxRecords
         }.Sanitize();
     }
 
-    private static ShaderLightsSettings? ReadShaderLights(JsonObject o, out string? problem)
+    /// <summary>The shader lights as a record's <c>ShaderLights</c> object, sanitized, on or off; GPose Together's <c>fxlights</c> state too.</summary>
+    internal static JsonObject WriteShaderLights(ShaderLightsSettings sl)
+    {
+        var clean = sl.Sanitize();
+        var arr = new JsonArray();
+        foreach (var l in clean.Lights)
+        {
+            arr.Add(new JsonObject
+            {
+                ["Id"] = l.Id,
+                ["Name"] = l.Name,
+                ["Enabled"] = l.Enabled,
+                ["Type"] = l.Type.ToString(),
+                ["Position"] = new JsonArray(l.Position.X, l.Position.Y, l.Position.Z),
+                ["Direction"] = new JsonArray(l.Direction.X, l.Direction.Y, l.Direction.Z),
+                ["Color"] = new JsonArray(l.Color.X, l.Color.Y, l.Color.Z),
+                ["Intensity"] = l.Intensity,
+                ["Range"] = l.Range,
+                ["SpotInnerDeg"] = l.SpotInnerDeg,
+                ["SpotOuterDeg"] = l.SpotOuterDeg,
+                ["SoftboxRadius"] = l.SoftboxRadius,
+                ["SpecularScale"] = l.SpecularScale,
+                ["CastShadows"] = l.CastShadows,
+            });
+        }
+        return new JsonObject
+        {
+            ["Enabled"] = clean.Enabled,
+            ["IncludeNativeLights"] = clean.IncludeNativeLights,
+            ["GlobalIntensity"] = clean.GlobalIntensity,
+            ["ShadowStrength"] = clean.ShadowStrength,
+            ["ShadowDistance"] = clean.ShadowDistance,
+            ["ShadowBias"] = clean.ShadowBias,
+            ["SssWrap"] = clean.SssWrap,
+            ["RoughnessOverride"] = clean.RoughnessOverride,
+            ["DebugView"] = clean.DebugView.ToString(),
+            ["Lights"] = arr,
+        };
+    }
+
+    /// <summary>A record's <c>ShaderLights</c> object read back, sanitized (a missing value is its default); null with the problem when it can't be.</summary>
+    internal static ShaderLightsSettings? ReadShaderLights(JsonObject o, out string? problem)
     {
         var def = ShaderLightsSettings.Default;
         var dbg = def.DebugView;

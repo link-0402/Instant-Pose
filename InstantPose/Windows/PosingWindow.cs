@@ -155,6 +155,7 @@ internal sealed class PosingWindow : ToolWindow
         ActorPresets = new PresetPanel(CloseOnEscape);
         World = new WorldPanel(textures, data, CloseOnEscape);
         Effects = new EffectsPanel(CloseOnEscape);
+        ShaderLights = new ShaderLightsPanel(CloseOnEscape);
         lights = new LightPanel(textures, CloseOnEscape, keys);
         ActorPanel = new ActorPanel(this);
         Size = new Vector2(640, 660);
@@ -206,6 +207,9 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The native Pre-UI post-processing effects editor, separate from the World panel.</summary>
     internal EffectsPanel Effects { get; }
+
+    /// <summary>The shader PBR lights' editor, which the main window's details draw while the Lights group's Shader lights row is picked.</summary>
+    internal ShaderLightsPanel ShaderLights { get; }
 
     /// <summary>The actor presets, which the actor presets window draws.</summary>
     internal PresetPanel ActorPresets { get; }

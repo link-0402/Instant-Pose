@@ -18,8 +18,8 @@ internal enum SceneKind
 /// <summary>The synced kinds' payload names, and the controller's whole-state kinds.</summary>
 internal static class SceneKinds
 {
-    /// <summary>The controller's whole-state kinds (<c>env</c>, <c>void</c>, <c>studio</c>, <c>stage</c>), applied in this order.</summary>
-    public static readonly string[] States = ["env", "void", "studio", "stage"];
+    /// <summary>The controller's whole-state kinds (<c>env</c>, <c>void</c>, <c>studio</c>, <c>stage</c>, <c>fxlights</c>), applied in this order.</summary>
+    public static readonly string[] States = ["env", "void", "studio", "stage", "fxlights"];
 
     public static string Name(SceneKind kind) => kind switch
     {
@@ -85,7 +85,7 @@ internal interface ISceneGame
     bool Viewing(SceneKind kind, int local);
 }
 
-/// <summary>The controller's whole states as the game holds them (the environment, void mode, the studio set, the stage), by their payload kind.</summary>
+/// <summary>The controller's whole states as the game holds them (the environment, void mode, the studio set, the stage, the shader lights), by their payload kind.</summary>
 internal interface ISceneStates
 {
     /// <summary>The state of <paramref name="kind"/> now, or null when it can't be read.</summary>

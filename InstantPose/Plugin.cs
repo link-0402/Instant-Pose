@@ -696,7 +696,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 return $"Gave the controller role to member {to}.";
             case "follow" when together.Scene is { } followed && words.ElementAtOrDefault(2)?.ToLowerInvariant() is "on" or "off":
                 followed.Follow = words[2].Equals("on", StringComparison.OrdinalIgnoreCase);
-                return followed.Follow ? "Following the environment, studio set, stage and void mode of whoever has control." : "Keeping your own environment, studio set, stage and void mode.";
+                return followed.Follow ? "Following the environment, studio set, stage, void mode and shader lights of whoever has control." : "Keeping your own environment, studio set, stage, void mode and shader lights.";
             case "status":
                 var members = string.Join(", ", together.Members.Select(member =>
                     $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Host ? " (host)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));

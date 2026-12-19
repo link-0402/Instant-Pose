@@ -23,7 +23,8 @@ internal sealed record VoidState(bool On);
 /// <summary>
 /// The controller's studio set, stage and void states as JSON (gpose-together-map section 3.10: chosen by id, so every client needs the same Instant
 /// Pose version), each written whole and read back with every key there and of its type, or refused (null). The environment is
-/// <see cref="EnvironmentRecords"/>' own. No game access: the offline tests compile this file.
+/// <see cref="EnvironmentRecords"/>' own, the shader lights <see cref="PostFxRecords"/>' (a missing value read as its default). No game access:
+/// the offline tests compile this file.
 /// </summary>
 internal static class SceneStates
 {
@@ -89,6 +90,17 @@ internal static class SceneStates
     }
 
     public static VoidState? ReadVoid(JsonObject node) => Flag(node, "On") is { } on ? new VoidState(on) : null;
+
+    /// <summary>
+    /// The shader lights as the lobby shares them (<c>fxlights</c>): an effects record's <c>ShaderLights</c> object at their world places, off
+    /// always written as the default (the lights kept while off aren't the lobby's), and the debug view as its default (each player's own).
+    /// </summary>
+    public static JsonObject WriteShaderLights(ShaderLightsSettings lights) =>
+        PostFxRecords.WriteShaderLights(lights.Enabled ? lights with { DebugView = ShaderLightsSettings.Default.DebugView } : ShaderLightsSettings.Default);
+
+    /// <summary>The lobby's shader lights read back with <paramref name="ownDebugView"/> (this player's own, never shared), or null.</summary>
+    public static ShaderLightsSettings? ReadShaderLights(JsonObject node, ShaderLightDebugView ownDebugView) =>
+        PostFxRecords.ReadShaderLights(node, out _) is { } read ? read with { DebugView = ownDebugView } : null;
 
     /// <summary>A text or null under the key (false when it is missing, of another type, empty or too long).</summary>
     private static bool Text(JsonObject node, string name, out string? text)
