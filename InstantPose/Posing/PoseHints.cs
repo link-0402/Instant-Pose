@@ -2,13 +2,17 @@ using System.Numerics;
 
 namespace InstantPose.Posing;
 
-/// <summary>Which way a joint is past its range: its twist about the bone, its swing to the side, its bend, or the neck and head's bend together.</summary>
+/// <summary>
+/// Which way a joint is past its range: its twist about the bone, its swing to the side, its bend, or the neck and head's bend together; or a hand
+/// sunk inside a body (<see cref="Contact.HandInside"/>).
+/// </summary>
 internal enum HintAxis : byte
 {
     Twist,
     Side,
     Bend,
     HeadTilt,
+    Inside,
 }
 
 /// <summary>How far past: <see cref="Warn"/> past the range, <see cref="Bad"/> well past it (<see cref="PoseHints.BadPast"/>).</summary>
@@ -20,9 +24,12 @@ internal enum HintSeverity : byte
 
 /// <summary>
 /// One joint past its range: the bone (<c>j_kubi</c> for the neck and head together), its side, the axis, how many degrees past and how bad;
-/// <paramref name="Backwards"/> for a hinge (elbow, knee) bent the wrong way, past straight.
+/// <paramref name="Backwards"/> for a hinge (elbow, knee) bent the wrong way, past straight. For <see cref="HintAxis.Inside"/> the bone is the
+/// hand, <paramref name="Degrees"/> how many centimetres it lies under the surface, and <paramref name="Owner"/> whose body it is in (null for
+/// the actor's own).
 /// </summary>
-internal readonly record struct PoseHint(string Bone, MotionSide? Side, HintAxis Axis, float Degrees, HintSeverity Severity, bool Backwards = false)
+internal readonly record struct PoseHint(string Bone, MotionSide? Side, HintAxis Axis, float Degrees, HintSeverity Severity, bool Backwards = false,
+    string? Owner = null)
 {
     /// <summary>What Ignore remembers it by: the bone and the axis.</summary>
     public string Key => $"{Bone}:{Axis}";
@@ -149,10 +156,16 @@ internal static class PoseHints
     public static string[] BonesOf(PoseHint hint) => hint.Axis == HintAxis.HeadTilt ? ["j_kubi", "j_kao"] : [hint.Bone];
 
     /// <summary>
+    /// The hints Fix all brings back: every one but a hand inside a body (<see cref="HintAxis.Inside"/>), whose Fix places the palm on the body
+    /// with hand contact's solve, one hand at a time.
+    /// </summary>
+    public static PoseHint[] Fixable(IEnumerable<PoseHint> hints) => [.. hints.Where(hint => hint.Axis != HintAxis.Inside)];
+
+    /// <summary>
     /// <paramref name="model"/> with the bones of <paramref name="hints"/> brought inside their ranges, each on every axis, the bones below them
     /// following (<see cref="NaturalPose.Clamp"/>, scoped to those bones, so the wrists and fingers too); for <see cref="HintAxis.HeadTilt"/> the
     /// neck's and head's bend then shrunk together until they bend <see cref="HeadTiltLimit"/> between them. Bones <paramref name="locked"/> holds
-    /// keep their pose; everything else comes back bit for bit.
+    /// keep their pose; everything else comes back bit for bit. A hand inside a body isn't a range: it is left to its own Fix.
     /// </summary>
     public static MotionTransform[] Fixed(SkeletonDescription skeleton, MotionTransform[] model, IEnumerable<PoseHint> hints, Func<int, bool>? locked = null)
     {
@@ -161,6 +174,8 @@ internal static class PoseHints
         var tilt = false;
         foreach (var hint in hints)
         {
+            if (hint.Axis == HintAxis.Inside)
+                continue;
             if (hint.Axis == HintAxis.HeadTilt)
                 tilt = true;
             else if (index.TryGetValue(hint.Bone, out var bone))
@@ -244,12 +259,14 @@ internal static class PoseHints
         };
     }
 
-    /// <summary>The hint in plain words: "Left elbow bends backwards 18° past its range".</summary>
+    /// <summary>The hint in plain words: "Left elbow bends backwards 18° past its range", "Left hand is 3 cm inside the body".</summary>
     public static string Describe(PoseHint hint)
     {
         var degrees = $"{Math.Max(1, (int)MathF.Round(hint.Degrees))}°";
         if (hint.Axis == HintAxis.HeadTilt)
             return $"Neck and head bend {degrees} too far together";
+        if (hint.Axis == HintAxis.Inside)
+            return $"{(hint.Side == MotionSide.Right ? "Right" : "Left")} hand is {Math.Max(1, (int)MathF.Round(hint.Degrees))} cm inside {hint.Owner ?? "the body"}";
         var name = Name(hint.Bone);
         return hint.Axis switch
         {
@@ -266,7 +283,9 @@ internal static class PoseHints
 /// until GPose ends (<see cref="Clear"/>) or the actor stops being tracked (<see cref="ForgetActor"/>). <see cref="Due"/> says when to check
 /// again: never while a gesture is under way (no flicker mid-drag), once after the edits, the actor or the body's bones changed, and every
 /// <see cref="Interval"/> frames otherwise, as the base pose moves without an edit (an animation played, paused or seeked, a motion freeze,
-/// another plugin). Pure; the offline tests compile this file.
+/// another plugin). The hands inside a body (<see cref="HintAxis.Inside"/>) come from a surface read off the frame (<see cref="StoreInside"/>) and
+/// are kept apart: the checks in between keep them. Pure; the offline tests
+/// compile this file.
 /// </summary>
 internal sealed class PoseHintBook
 {
@@ -276,6 +295,7 @@ internal sealed class PoseHintBook
     private static readonly PoseHint[] None = [];
 
     private readonly Dictionary<int, List<PoseHint>> found = [];
+    private readonly Dictionary<int, List<PoseHint>> inside = [];
     private readonly Dictionary<int, PoseHint[]> shown = [];
     private readonly Dictionary<int, HashSet<string>> ignored = [];
 
@@ -316,6 +336,18 @@ internal sealed class PoseHintBook
         Show(actor);
     }
 
+    /// <summary>
+    /// Keeps the hands' inside check for the actor in place of the last one. Whether it still reads the pose is its schedule's to say
+    /// (<see cref="Contact.InsideSchedule"/>); the checks in between keep it.
+    /// </summary>
+    public void StoreInside(int actor, List<PoseHint> hints)
+    {
+        if (inside.TryGetValue(actor, out var before) && before.SequenceEqual(hints))
+            return;
+        inside[actor] = hints;
+        Show(actor);
+    }
+
     /// <summary>The next <see cref="Due"/> says yes whatever changed (a fix, a test asking).</summary>
     public void Invalidate() => checkedActor = -1;
 
@@ -332,6 +364,7 @@ internal sealed class PoseHintBook
     public void ForgetActor(int actor)
     {
         found.Remove(actor);
+        inside.Remove(actor);
         shown.Remove(actor);
         ignored.Remove(actor);
         if (actor == checkedActor)
@@ -342,6 +375,7 @@ internal sealed class PoseHintBook
     public void Clear()
     {
         found.Clear();
+        inside.Clear();
         shown.Clear();
         ignored.Clear();
         Invalidate();
@@ -349,9 +383,12 @@ internal sealed class PoseHintBook
 
     private void Show(int actor)
     {
-        if (!found.TryGetValue(actor, out var hints))
+        var (joints, hands) = (found.GetValueOrDefault(actor), inside.GetValueOrDefault(actor));
+        if (joints == null && hands == null)
             return;
         var keys = ignored.GetValueOrDefault(actor);
-        shown[actor] = keys == null ? [.. hints] : [.. hints.Where(hint => !keys.Contains(hint.Key))];
+        var all = (joints ?? []).Concat(hands ?? []).Where(hint => keys == null || !keys.Contains(hint.Key)).ToList();
+        all.Sort(PoseHints.Worst);
+        shown[actor] = [.. all];
     }
 }

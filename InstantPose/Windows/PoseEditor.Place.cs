@@ -154,8 +154,11 @@ internal sealed partial class PoseEditor
     }
 
     /// <summary>Whose body a spot is on, as the lists name it; null for the posed actor's own.</summary>
-    public string? PlaceOwner(PlaceSpot spot) =>
-        spot.Actor == ActorIndex ? null : session.Tracker.Find(spot.Actor) is { } actor ? session.PickerLabel(actor) : $"Actor {spot.Actor}";
+    public string? PlaceOwner(PlaceSpot spot) => OwnerName(spot.Actor);
+
+    /// <summary>An actor's name as the lists give it; null for the posed actor.</summary>
+    private string? OwnerName(int objectIndex) =>
+        objectIndex == ActorIndex ? null : session.Tracker.Find(objectIndex) is { } actor ? session.PickerLabel(actor) : $"Actor {objectIndex}";
 
     /// <summary>
     /// Places the active hand on <paramref name="spot"/> (picked on the pick's bodies), as the class says; with <paramref name="stay"/> (Shift) the
@@ -175,14 +178,44 @@ internal sealed partial class PoseEditor
         }
         if (p.Build is not { IsCompletedSuccessfully: true } build)
             return LastGesture = PlaceFailed ? BodyPlace.Unread : BodyPlace.Reading;
+        // Refused before it began: the pick goes on.
+        if (PlaceActiveHand(build, spot, name) is not { } sent)
+            return LastGesture!;
+        var said = LastGesture!;
+        if (stay && sent)
+            (p.Build, p.ReadAfter, p.Hover, p.Said) = (null, session.Writer.Frames + BodyPlace.RereadFrames, null, said);
+        else
+            pick = null;
+        return LastGesture = said;
+    }
+
+    /// <summary>
+    /// The active hand placed on <paramref name="spot"/>, a spot of the bodies <paramref name="build"/> read, as the class says: one gesture named
+    /// <paramref name="name"/>, one undo step. Place on body's click and the Fix of a hand inside a body (<see cref="FixInside"/>) both come here.
+    /// Whether it sent the place (false also when it threw, its gesture cancelled), or null when it was refused before it began; what it said
+    /// is in <see cref="LastGesture"/>.
+    /// </summary>
+    private bool? PlaceActiveHand(Task<SurfaceBuild> build, PlaceSpot spot, string name)
+    {
         if (session.Gestures.Active != null || session.Gestures.Group is { Yields: false } || ModelEditing || Drag != null || BallDragging || FieldEditing ||
             ExpressionDragging)
-            return LastGesture = "Finish the current edit first.";
+        {
+            LastGesture = "Finish the current edit first.";
+            return null;
+        }
         if (Live() is not { } live || live.Partial(0) is not { } drawn || GizmoMatrix() is not { } matrix)
-            return LastGesture = "The pose isn't ready yet. Try again.";
+        {
+            LastGesture = "The pose isn't ready yet. Try again.";
+            return null;
+        }
         var ik = Choice;
+        // Known limit, as Reach to's: a whole arm keeps out of the body's capsules here, never its mesh surface (ArmObstacle, a one-step move).
+        // The click (or an inside hint's Fix) is solved and sent within this call, so it doesn't wait on a cut nor race one.
         if (!GizmoBegin(matrix, DragSource.Tool, contact: false))
-            return LastGesture = "The pose isn't ready yet. Try again.";
+        {
+            LastGesture = "The pose isn't ready yet. Try again.";
+            return null;
+        }
         gestureName = name;
         var world = PoseGizmo.World(live.Position, live.Rotation, live.Scale);
         var contact = NewContact(ik);
@@ -191,9 +224,10 @@ internal sealed partial class PoseEditor
         {
             session.Gestures.Cancel();
             Forget();
-            return LastGesture = "Couldn't place the hand: the actor's scale is invalid.";
+            LastGesture = "Couldn't place the hand: the actor's scale is invalid.";
+            return null;
         }
-        // The pick's bodies, read when it began, seen from where the actor stands now; on whatever the Hand contact box says.
+        // The bodies, read when the pick or the hint's check began, seen from where the actor stands now; on whatever the Hand contact box says.
         contactDrag = contact;
         contactPlaced = true;
         contactWorld = world;
@@ -210,22 +244,17 @@ internal sealed partial class PoseEditor
         }
         catch (Exception e)
         {
-            session.Log.Error(e, "Place on body failed; its gesture was cancelled.");
+            session.Log.Error(e, $"{name} failed; its gesture was cancelled.");
             session.Gestures.Cancel();
             Forget();
-            pick = null;
-            return LastGesture = BodyPlace.Failed;
+            LastGesture = BodyPlace.Failed;
+            return false;
         }
         // A settle that threw keeps the drag's own note.
         if (!sent)
             LastGesture = "Couldn't move the hand: the pose changed. Try again.";
         else if (LastContact is { Full: true } result)
             LastGesture = BodyPlace.Result(result, spot, PlaceOwner(spot));
-        var said = LastGesture!;
-        if (stay && sent)
-            (p.Build, p.ReadAfter, p.Hover, p.Said) = (null, session.Writer.Frames + BodyPlace.RereadFrames, null, said);
-        else
-            pick = null;
-        return LastGesture = said;
+        return sent;
     }
 }

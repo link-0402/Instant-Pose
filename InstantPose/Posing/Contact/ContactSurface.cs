@@ -12,8 +12,8 @@ internal readonly record struct ContactSpot(Vector3 Point, Vector3 Normal, float
 /// A <see cref="BodySurface"/> (world space) seen from one actor's model space, as a hand drag's solve works in it: points go out through
 /// <see cref="World"/> and come back through its inverse, lengths in model units (world metres over the actor's scale, which is uniform). Only the
 /// outer layer counts, so a hand settles on the clothing. Also the body a whole arm keeps out of, for the contact's own scoring
-/// (<see cref="IArmObstacle"/>): the surface was built when the drag began, so it doesn't follow the bones a solve turns. Pure; the offline tests
-/// compile this file.
+/// (<see cref="IArmObstacle"/>): the surface was built when the drag began, so it doesn't follow the bones a solve turns (<see cref="PosedSurface"/>
+/// does, for a whole-arm drag). Pure; the offline tests compile this file.
 /// </summary>
 internal sealed class ContactSurface : IArmObstacle
 {
@@ -71,11 +71,25 @@ internal sealed class ContactSurface : IArmObstacle
     /// normal). With nothing within <paramref name="max"/>, <paramref name="max"/> outside and -<paramref name="max"/> inside, the side told by a
     /// ray (<see cref="Inside"/>).
     /// </summary>
-    public float Signed(Vector3 point, float max)
+    public float Signed(Vector3 point, float max) => Signed(point, max, out _);
+
+    /// <summary>
+    /// <see cref="Signed(Vector3, float)"/>, with the object index of the actor whose surface told it: the closest spot's, or the one the ray left
+    /// through; -1 when nothing did (outside, nothing near).
+    /// </summary>
+    public float Signed(Vector3 point, float max, out int actor) => Signed(point, max, out actor, false);
+
+    /// <summary><see cref="Signed(Vector3, float, out int)"/>, hair passed over with <paramref name="noHair"/> (by the closest spot and the ray alike).</summary>
+    public float Signed(Vector3 point, float max, out int actor, bool noHair)
     {
         var world = Vector3.Transform(point, World);
-        if (Surface.Closest(world, max * Scale) is not { } spot)
-            return Inside(world) ? -max : max;
+        if ((noHair ? Surface.ClosestSkin(world, max * Scale) : Surface.Closest(world, max * Scale)) is not { } spot)
+        {
+            var hit = Leaving(world, noHair);
+            actor = hit?.Actor ?? -1;
+            return hit != null ? -max : max;
+        }
+        actor = spot.Actor;
         var distance = spot.Distance / Scale;
         return Vector3.Dot(world - spot.Point, spot.Normal) < 0 ? -distance : distance;
     }
@@ -90,7 +104,11 @@ internal sealed class ContactSurface : IArmObstacle
     /// Whether <paramref name="world"/> (world space) lies inside a body: the first surface a ray from it meets faces away from it, so the ray
     /// leaves through it. A ray that meets nothing is outside.
     /// </summary>
-    private bool Inside(Vector3 world) => Surface.Raycast(world, InsideRay, InsideReach) is { } hit && Vector3.Dot(hit.Normal, InsideRay) > 0;
+    public bool Inside(Vector3 world) => Leaving(world, false) != null;
+
+    // The spot the inside ray leaves through, or null.
+    private SurfacePoint? Leaving(Vector3 world, bool noHair) =>
+        Surface.Raycast(world, InsideRay, InsideReach, noHair) is { } hit && Vector3.Dot(hit.Normal, InsideRay) > 0 ? hit : null;
 
     public int Parts => 1;
 

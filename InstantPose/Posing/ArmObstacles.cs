@@ -5,7 +5,7 @@ namespace InstantPose.Posing;
 /// <summary>
 /// What a whole-arm reach keeps its arm out of (<see cref="ArmReachSolver"/>): a body made of parts, each asked how deep a ball on the arm
 /// sinks into it in the pose the solve has now, so a part carried by the bones the solve turns moves with them. The capsules here stand in
-/// for the body until its mesh surface can take their place. Pure; the offline tests compile this file.
+/// for the body until its mesh surface is read (<see cref="Contact.PosedSurface"/>). Pure; the offline tests compile this file.
 /// </summary>
 internal interface IArmObstacle
 {

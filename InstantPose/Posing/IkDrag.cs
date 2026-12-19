@@ -130,6 +130,15 @@ internal sealed class IkDrag
     /// </summary>
     public ArmStage ArmCap { get; set; } = ArmStage.Back;
 
+    /// <summary>
+    /// What a whole-arm reach keeps its arm out of: the bodies' mesh surface once the editor has read it (<see cref="Contact.PosedSurface"/>);
+    /// null for the chain's capsules (<see cref="ArmChain.Body"/>).
+    /// </summary>
+    public IArmObstacle? Obstacle { get; set; }
+
+    /// <summary>A whole-arm reach's bones (<see cref="IkMove.ArmReach"/> only), else null.</summary>
+    public ArmChain? Arm => arm;
+
     /// <summary>Every bone a move's solve may change (its chain, the bones it holds, the hips a head drag moves); empty when the move doesn't drag with IK.</summary>
     public ImmutableArray<int> Touches { get; } = [];
 
@@ -208,6 +217,7 @@ internal sealed class IkDrag
         if (Moves == IkMove.None)
             return pose;
         var (start, local, model) = Solving(pose);
+        string? obstacle = null;
         switch (Moves)
         {
             case IkMove.Reach:
@@ -225,7 +235,8 @@ internal sealed class IkDrag
                 HeadSolver.Solve(skeleton, local, model, hips, chain!, aim, anchors.AsSpan(), pose);
                 break;
             case IkMove.ArmReach:
-                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, arm!.Body, BackGazed, ArmCap);
+                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, Obstacle ?? arm!.Body, BackGazed, ArmCap);
+                obstacle = Obstacle != null ? "surface" : arm!.Body != null ? "capsules" : "none";
                 Reached = true;
                 break;
         }
@@ -241,7 +252,7 @@ internal sealed class IkDrag
             _ => "head",
         };
         Last = new IkReport(solver, primary, skeleton.Bones[primary].Name, Names(bent), Names(anchors.Select(anchor => anchor.Bone)), aim,
-            Vector3.Distance(model[primary].Position, aim), anchorMiss, 0);
+            Vector3.Distance(model[primary].Position, aim), anchorMiss, 0, Obstacle: obstacle);
         return Target(pose, start, local, model);
     }
 

@@ -23,11 +23,11 @@ internal readonly record struct IkChoice(bool Ik, bool IkEnabled, bool Drags, st
 
 /// <summary>
 /// What one IK solve did, for the window and the Bridge tool: the solve, the bone it aimed or turned, the bones it may bend, the bones
-/// it held, the aim (moves only), how far the end landed from the aim in metres, how far the held bones moved, and how many degrees
-/// a turn's end fell short of the turn asked for.
+/// it held, the aim (moves only), how far the end landed from the aim in metres, how far the held bones moved, how many degrees
+/// a turn's end fell short of the turn asked for, and for a whole-arm reach what kept the arm out of the body ("capsules", "surface" or "none").
 /// </summary>
 internal sealed record IkReport(string Solver, int End, string EndName, string[] Chain, string[] Anchors, Vector3? Aim, float Miss, float AnchorMiss,
-    float AngleShort, string? TwinEnd = null, Vector3? TwinAim = null, float? TwinMiss = null);
+    float AngleShort, string? TwinEnd = null, Vector3? TwinAim = null, float? TwinMiss = null, string? Obstacle = null);
 
 /// <summary>
 /// When a drag uses IK, after Instant Edit's rules (<c>Ui/TimelineWindowViews.cs</c> <c>DragGizmo</c>, <c>Gizmo</c> and

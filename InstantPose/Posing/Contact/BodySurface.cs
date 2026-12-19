@@ -9,6 +9,17 @@ namespace InstantPose.Posing.Contact;
 internal readonly record struct SurfacePoint(Vector3 Point, Vector3 Normal, int Triangle, string Bone, int Actor, float Distance);
 
 /// <summary>
+/// A surface's triangles cut into groups (<see cref="BodySurface.Group"/>): each triangle's group, and for each group but 0 a grid of its own
+/// and its triangles (the grid's entries index them). Immutable; any thread.
+/// </summary>
+internal sealed class SurfaceGroups(int[] groups, SurfaceCells?[] cells, int[][] triangles)
+{
+    public int[] Groups { get; } = groups;
+    public SurfaceCells?[] Cells { get; } = cells;
+    public int[][] Triangles { get; } = triangles;
+}
+
+/// <summary>
 /// The posed meshes of one or more actors as one triangle soup in world space, for hand contact (step H1 of the contact map): an adaptive
 /// uniform hash grid (<see cref="SurfaceCells"/>, a cell three times the median edge, 1.2 to 5 cm), the closest point to a spot (rings of
 /// cells walked outward), a raycast (the grid walked along the ray), and each triangle's outer-layer flag: a triangle is covered when a ray
@@ -40,6 +51,8 @@ internal sealed class BodySurface
     private readonly string[] boneNames;
     private readonly int[] actors;
     private readonly Vector3[] faceNormals;
+    // Each triangle's bounding sphere: its corners' mean and the farthest corner's distance from it, a cheap bound for the closest-spot search.
+    private readonly Vector4[] spheres;
     private readonly byte[] outer;
     private readonly SurfaceCells cells;
     private readonly Vector3 low;
@@ -66,6 +79,7 @@ internal sealed class BodySurface
         this.actors = actors;
         var count = triangles.Length / 3;
         faceNormals = new Vector3[count];
+        spheres = new Vector4[count];
         outer = new byte[count];
         low = new Vector3(float.MaxValue);
         high = new Vector3(float.MinValue);
@@ -79,6 +93,9 @@ internal sealed class BodySurface
             if (Vector3.Dot(face, normals[a] + normals[b] + normals[c]) < 0)
                 face = -face;
             faceNormals[t] = face;
+            var middle = (positions[a] + positions[b] + positions[c]) / 3;
+            spheres[t] = new Vector4(middle, MathF.Sqrt(MathF.Max(Vector3.DistanceSquared(middle, positions[a]),
+                MathF.Max(Vector3.DistanceSquared(middle, positions[b]), Vector3.DistanceSquared(middle, positions[c])))));
             low = Vector3.Min(low, Vector3.Min(positions[a], Vector3.Min(positions[b], positions[c])));
             high = Vector3.Max(high, Vector3.Max(positions[a], Vector3.Max(positions[b], positions[c])));
         }
@@ -106,8 +123,26 @@ internal sealed class BodySurface
 
     public Vector3 FaceNormal(int triangle) => faceNormals[triangle];
 
+    /// <summary>A triangle's corner's vertex index.</summary>
+    public int CornerVertex(int triangle, int corner) => triangles[triangle * 3 + corner];
+
+    /// <summary>A vertex's normal in the world, zero where it has none.</summary>
+    public Vector3 VertexNormal(int vertex) => normals[vertex];
+
+    /// <summary>A vertex in the world.</summary>
+    public Vector3 Vertex(int vertex) => positions[vertex];
+
     /// <summary>The object index of a triangle's actor.</summary>
     public int ActorOf(int triangle) => actors[triangleActor[triangle]];
+
+    /// <summary>How many bone names the surface's vertices refer to (<see cref="BoneName"/>).</summary>
+    public int BoneCount => boneNames.Length;
+
+    /// <summary>A bone's name by its index in the surface's table.</summary>
+    public string BoneName(int bone) => boneNames[bone];
+
+    /// <summary>The bone with the most weight at a triangle's corner, an index into the surface's table (<see cref="BoneName"/>), -1 for none.</summary>
+    public int CornerBone(int triangle, int corner) => vertexBone[triangles[triangle * 3 + corner]];
 
     public bool IsHair(int triangle) => triangleHair[triangle];
 
@@ -141,7 +176,57 @@ internal sealed class BodySurface
     /// The surface's closest spot to <paramref name="point"/> within <paramref name="maxDistance"/>, on the outer layer only unless
     /// <paramref name="outerOnly"/> is false; null when there is none.
     /// </summary>
-    public SurfacePoint? Closest(Vector3 point, float maxDistance, bool outerOnly = true)
+    public SurfacePoint? Closest(Vector3 point, float maxDistance, bool outerOnly = true) => Closest(point, maxDistance, outerOnly, cells, null, null, 0, -1, false);
+
+    /// <summary><see cref="Closest(Vector3, float, bool)"/> on the outer layer, hair passed over.</summary>
+    public SurfacePoint? ClosestSkin(Vector3 point, float maxDistance) => Closest(point, maxDistance, true, cells, null, null, 0, -1, true);
+
+    /// <summary>
+    /// Grids of their own over the triangles <paramref name="groups"/> (one entry per triangle, 0 to <paramref name="count"/> - 1) puts in each
+    /// group but 0, for <see cref="Closest(Vector3, float, SurfaceGroups, int)"/>: a search of such a group never passes over another's
+    /// triangles. Group 0 (the rest, usually the most) is searched in the surface's own grid, the others' triangles passed over.
+    /// </summary>
+    public SurfaceGroups Group(int[] groups, int count)
+    {
+        var members = new List<int>[count];
+        for (var g = 1; g < count; g++)
+            members[g] = [];
+        for (var t = 0; t < groups.Length; t++)
+            if (groups[t] > 0)
+                members[groups[t]].Add(t);
+        var grids = new SurfaceCells?[count];
+        var maps = new int[count][];
+        for (var g = 1; g < count; g++)
+        {
+            maps[g] = [.. members[g]];
+            var corners = new int[maps[g].Length * 3];
+            for (var i = 0; i < maps[g].Length; i++)
+                for (var c = 0; c < 3; c++)
+                    corners[i * 3 + c] = triangles[maps[g][i] * 3 + c];
+            grids[g] = SurfaceCells.Build(positions, corners, Cell);
+        }
+        return new SurfaceGroups(groups, grids, maps);
+    }
+
+    /// <summary>
+    /// The outer layer's closest spot to <paramref name="point"/> within <paramref name="maxDistance"/> among the triangles of one group of
+    /// <paramref name="grouped"/>; null when there is none. Allocates nothing. <paramref name="hint"/> is a triangle an earlier search of
+    /// the group found (-1 for none): a search near it then starts bounded by it, and it is set to this one's. The spot is the same without it.
+    /// </summary>
+    public SurfacePoint? Closest(Vector3 point, float maxDistance, SurfaceGroups grouped, int group, ref int hint)
+    {
+        var spot = grouped.Cells[group] is { } grid
+            ? Closest(point, maxDistance, true, grid, grouped.Triangles[group], null, group, hint, false)
+            : Closest(point, maxDistance, true, cells, null, grouped.Groups, group, hint, false);
+        if (spot is { } found)
+            hint = found.Triangle;
+        return spot;
+    }
+
+    // Searches `grid`, whose entries are triangles, or indices into `map` when it is given; with `groups`, only the triangles in `group`;
+    // bounded from the start by triangle `hint` (one the search may find) unless it is -1; hair passed over with `noHair`.
+    private SurfacePoint? Closest(Vector3 point, float maxDistance, bool outerOnly, SurfaceCells grid, int[]? map, int[]? groups, int group, int hint,
+        bool noHair)
     {
         if (TriangleCount == 0 || !(maxDistance > 0) || !float.IsFinite(point.X + point.Y + point.Z))
             return null;
@@ -149,15 +234,22 @@ internal sealed class BodySurface
         var outside = Vector3.Max(Vector3.Zero, Vector3.Max(low - point, point - high));
         if (outside.LengthSquared() > maxDistance * maxDistance)
             return null;
-        var size = cells.Size;
-        var (cx, cy, cz) = cells.CellOf(point);
+        var size = grid.Size;
+        var (cx, cy, cz) = grid.CellOf(point);
         var rings = Math.Min(MaxRings, (int)MathF.Ceiling(maxDistance / size));
         var best = maxDistance * maxDistance * 1.000001f;
+        var bestRoot = MathF.Sqrt(best);
         var found = -1;
         var weights = Vector3.Zero;
         var at = Vector3.Zero;
         var visit = Visits.Next(Visits.Query, TriangleCount);
         var seen = Visits.Stamps(Visits.Query);
+        if (hint >= 0 && hint < TriangleCount)
+        {
+            var q = SkinMath.Closest(point, Corner(hint, 0), Corner(hint, 1), Corner(hint, 2), out var w);
+            if (Vector3.DistanceSquared(q, point) is var d2 && d2 < best)
+                (best, bestRoot, found, weights, at) = (d2, MathF.Sqrt(d2), hint, w, q);
+        }
         for (var r = 0; r <= rings; r++)
         {
             for (var dx = -r; dx <= r; dx++)
@@ -165,17 +257,31 @@ internal sealed class BodySurface
                 {
                     var shell = Math.Abs(dx) == r || Math.Abs(dy) == r;
                     for (var dz = -r; dz <= r; dz += shell || r == 0 ? 1 : 2 * r)
-                        foreach (var t in cells.At(cx + dx, cy + dy, cz + dz))
+                    {
+                        // A cell no nearer than the best so far holds nothing closer (the cube's corners past the search's reach, mostly).
+                        if (Gap(point.X, cx + dx, size) + Gap(point.Y, cy + dy, size) + Gap(point.Z, cz + dz, size) > best)
+                            continue;
+                        foreach (var item in grid.At(cx + dx, cy + dy, cz + dz))
                         {
+                            var t = map != null ? map[item] : item;
                             if (seen[t] == visit)
                                 continue;
                             seen[t] = visit;
+                            if (groups != null && groups[t] != group || noHair && triangleHair[t])
+                                continue;
+                            // No nearer than its bounding sphere: past the best so far, no need to find its closest spot.
+                            var sphere = spheres[t];
+                            var bound = bestRoot + sphere.W;
+                            if (Vector3.DistanceSquared(point, new Vector3(sphere.X, sphere.Y, sphere.Z)) > bound * bound)
+                                continue;
                             var q = SkinMath.Closest(point, Corner(t, 0), Corner(t, 1), Corner(t, 2), out var w);
                             var d2 = Vector3.DistanceSquared(q, point);
                             if (d2 >= best || outerOnly && !IsOuter(t))
                                 continue;
                             (best, found, weights, at) = (d2, t, w, q);
+                            bestRoot = MathF.Sqrt(d2);
                         }
+                    }
                 }
             // Every triangle not seen yet lies in cells at least r cells away.
             if (r * size * (r * size) >= best)
@@ -184,16 +290,24 @@ internal sealed class BodySurface
         return found < 0 ? null : Spot(found, at, weights, MathF.Sqrt(best));
     }
 
+    // The squared distance from a coordinate to a cell's span on that axis, the span widened a hair for the grid's rounding.
+    private static float Gap(float at, int cell, float size)
+    {
+        var (from, to) = (cell * size - 1e-5f, (cell + 1) * size + 1e-5f);
+        var gap = at < from ? from - at : at > to ? at - to : 0;
+        return gap * gap;
+    }
+
     /// <summary>
     /// The first spot along the ray from <paramref name="origin"/> within <paramref name="maxDistance"/>, hit from either side, any layer;
     /// null when it misses.
     /// </summary>
-    public SurfacePoint? Raycast(Vector3 origin, Vector3 direction, float maxDistance)
+    public SurfacePoint? Raycast(Vector3 origin, Vector3 direction, float maxDistance, bool noHair = false)
     {
         if (direction.LengthSquared() < 1e-12f)
             return null;
         direction = Vector3.Normalize(direction);
-        if (Cast(origin, direction, maxDistance, -1, cover: false, skip: -1, Visits.Query) is not { } hit)
+        if (Cast(origin, direction, maxDistance, -1, cover: false, skip: -1, Visits.Query, noHair) is not { } hit)
             return null;
         var at = origin + direction * hit.Distance;
         var weights = new Vector3(1 - hit.Barycentric.X - hit.Barycentric.Y, hit.Barycentric.X, hit.Barycentric.Y);
@@ -250,7 +364,7 @@ internal sealed class BodySurface
     /// <paramref name="cover"/> ray only triangles that aren't hair and that it meets from behind.
     /// </summary>
     private (int Triangle, float Distance, Vector2 Barycentric)? Cast(Vector3 origin, Vector3 direction, float maxDistance, int onlyActor, bool cover, int skip,
-        int buffer)
+        int buffer, bool noHair = false)
     {
         if (TriangleCount == 0 || !(maxDistance > 0))
             return null;
@@ -296,7 +410,7 @@ internal sealed class BodySurface
                 if (seen[t] == visit)
                     continue;
                 seen[t] = visit;
-                if (t == skip || onlyActor >= 0 && triangleActor[t] != onlyActor || cover && (triangleHair[t] || Vector3.Dot(faceNormals[t], direction) <= 0))
+                if (t == skip || onlyActor >= 0 && triangleActor[t] != onlyActor || (cover || noHair) && triangleHair[t] || cover && Vector3.Dot(faceNormals[t], direction) <= 0)
                     continue;
                 if (SkinMath.Hit(origin, direction, Corner(t, 0), Corner(t, 1), Corner(t, 2), out var distance, out var at) && distance <= best)
                     (best, found, barycentric) = (distance, t, at);

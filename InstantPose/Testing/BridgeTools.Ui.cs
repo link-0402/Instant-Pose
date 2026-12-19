@@ -56,6 +56,18 @@ internal sealed partial class BridgeTools
                     // The release reports that the bodies couldn't be read.
                 }
             }
+            // A whole arm's cut of the surface into parts, begun once the bodies are in: waited for too, so the solve's obstacle doesn't race it.
+            if (OnFramework(() => editor.ArmSurfaceCut()) is { } cut)
+            {
+                try
+                {
+                    cut.Wait(TimeSpan.FromSeconds(10));
+                }
+                catch (AggregateException)
+                {
+                    // The arm keeps the capsules; ik.last.armSurface says why.
+                }
+            }
         }
         // place_on_body begins the pick on one frame and waits here for its bodies, then places on another. After a Shift place the pick reads
         // them again a couple of the writer's frames on: that read is waited for to begin (up to 3 s), then to end.
@@ -877,6 +889,8 @@ internal sealed partial class BridgeTools
                 ["twinEnd"] = last.TwinEnd,
                 ["twinAim"] = last.TwinAim is { } twinAim ? Vector(twinAim) : null,
                 ["twinMiss"] = last.TwinMiss is { } twinMiss ? Round(twinMiss) : null,
+                ["obstacle"] = last.Obstacle,
+                ["armSurface"] = last.Obstacle != null ? editor.ArmObstacleState : null,
             };
             // Where the writer put the end since: on the body only, as a face's or hair's final pose stands on the body's head. The aim is in
             // the pose without the gaze, so on a body the gaze turned it isn't compared.

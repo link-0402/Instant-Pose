@@ -730,12 +730,13 @@ internal sealed class PosingWindow : ToolWindow
                 ImGui.TableNextColumn();
                 if (ImGui.Button("Select"))
                     select = hint;
-                Ui.Tooltip(hint.Axis == HintAxis.HeadTilt ? "Select the neck and head." : "Select this bone.");
+                Ui.Tooltip(hint.Axis switch { HintAxis.HeadTilt => "Select the neck and head.", HintAxis.Inside => "Select this hand.", _ => "Select this bone." });
                 ImGui.TableNextColumn();
-                using (Ui.Disabled(!editor.CanChange))
+                var refused = editor.FixRefusal(hint);
+                using (Ui.Disabled(!editor.CanChange || refused != null))
                     if (ImGui.Button("Fix"))
                         fix = hint;
-                Ui.Tooltip("Bring this bone back inside its range.");
+                Ui.Tooltip(refused ?? (hint.Axis == HintAxis.Inside ? "Put the palm on the nearest body surface, as Place on body does." : "Bring this bone back inside its range."));
                 ImGui.TableNextColumn();
                 if (ImGui.Button("Ignore"))
                     ignore = hint;
@@ -750,7 +751,7 @@ internal sealed class PosingWindow : ToolWindow
             using (Ui.Disabled(!editor.CanChange))
                 if (ImGui.Button("Fix all##hints-fix-all"))
                     editor.FixAllHints();
-            Ui.Tooltip("Bring every listed bone back inside its range. Locked bones keep their pose.");
+            Ui.Tooltip("Bring every listed bone back inside its range. Locked bones keep their pose. A hand inside a body is left as it is: use its own Fix.");
         }
         if (select is { } picked)
             editor.SelectHint(picked);

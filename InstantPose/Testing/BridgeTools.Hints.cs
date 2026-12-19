@@ -9,7 +9,7 @@ namespace InstantPose.Testing;
 /// </summary>
 internal sealed partial class BridgeTools
 {
-    private static readonly string[] HintAxisNames = ["twist", "side", "bend", "head_tilt"];
+    private static readonly string[] HintAxisNames = ["twist", "side", "bend", "head_tilt", "inside"];
 
     /// <summary>Runs on the bridge's worker thread: waits for the writer to copy the body partial, then acts and replies on the framework thread.</summary>
     private JsonNode HintsTool(JsonObject arguments)
@@ -65,7 +65,7 @@ internal sealed partial class BridgeTools
         var axisText = String(arguments, "axis");
         HintAxis? axis = axisText == null ? null
             : Array.IndexOf(HintAxisNames, axisText) is var at and >= 0 ? (HintAxis)at
-            : throw new ArgumentException($"Unknown axis '{axisText}': twist, side, bend or head_tilt.");
+            : throw new ArgumentException($"Unknown axis '{axisText}': twist, side, bend, head_tilt or inside.");
         foreach (var hint in hints)
             if ((bone == null || hint.Bone == bone) && (axis == null || hint.Axis == axis))
                 return hint;
@@ -85,14 +85,19 @@ internal sealed partial class BridgeTools
             ["rings"] = editor.ShowHintRings,
             ["count"] = hints.Count,
             ["worst"] = hints.Count > 0 ? hints[0].Severity.ToString().ToLowerInvariant() : null,
+            // The hands' inside check reads the bodies off the frame: while it is pending the list shows the last one's.
+            ["insidePending"] = editor.InsidePending,
             ["hints"] = new JsonArray([.. hints.Select(hint => (JsonNode)new JsonObject
             {
                 ["bone"] = hint.Bone,
                 ["side"] = hint.Side?.ToString().ToLowerInvariant(),
                 ["axis"] = HintAxisNames[(int)hint.Axis],
-                ["degrees"] = Round(hint.Degrees),
+                ["degrees"] = hint.Axis != HintAxis.Inside ? Round(hint.Degrees) : null,
+                ["centimetres"] = hint.Axis == HintAxis.Inside ? Round(hint.Degrees) : null,
+                ["owner"] = hint.Owner,
                 ["severity"] = hint.Severity.ToString().ToLowerInvariant(),
                 ["backwards"] = hint.Backwards,
+                ["fixRefusal"] = editor.FixRefusal(hint),
                 ["text"] = PoseHints.Describe(hint),
             })]),
             ["ignored"] = new JsonArray([.. editor.HintBook.IgnoredOn(editor.ActorIndex).Order(StringComparer.Ordinal).Select(key => (JsonNode)key)]),

@@ -378,8 +378,10 @@ internal static class ArmReachSolver
             for (var s = 0; s < samples.Length; s++)
             {
                 var point = Point(samples[s], model);
-                for (var p = 0; p < parts; p++)
-                    worst = Math.Max(worst, Fade(point) * (obstacle!.Depth(p, point, armRadius, model) - allowed[s * parts + p]));
+                // At the aim the body doesn't count: no query (a mesh surface's costs far more than a capsule's).
+                var fade = Fade(point);
+                for (var p = 0; p < parts && fade > 0; p++)
+                    worst = Math.Max(worst, fade * (obstacle!.Depth(p, point, armRadius, model) - allowed[s * parts + p]));
             }
             return worst;
         }
@@ -501,7 +503,7 @@ internal static class ArmReachSolver
                 var point = Point(samples[s], scratch);
                 var fade = Fade(point);
                 for (var p = 0; p < parts; p++)
-                    r[k++] = fade * Math.Max(0, obstacle!.Depth(p, point, armRadius, scratch) - allowed[s * parts + p]) * BodyWeight;
+                    r[k++] = fade > 0 ? fade * Math.Max(0, obstacle!.Depth(p, point, armRadius, scratch) - allowed[s * parts + p]) * BodyWeight : 0;
             }
             var cost = 0d;
             for (var i = 0; i < k; i++)
