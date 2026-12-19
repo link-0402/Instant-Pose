@@ -53,6 +53,10 @@
         <Content Include="Resources\ReShade\InstantPoseReShade.addon64;Resources\ReShade\InstantPose.addonfx;Resources\ReShade\ReShade-LICENSE.md;Resources\ReShade\ImGui-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup>
+        <!-- Dalamud reads a dev plugin's installer icon from images\icon.png beside the DLL (rendered from icon.svg). -->
+        <None Include="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+    <ItemGroup>
         <!-- The studio sets (Game/StudioSets.cs): studio.json from tools/studio-set/make_catalog.py and the models, materials and textures under
              files/, which Penumbra serves from disk. None is needed: without studio.json the World editor says no studio sets are installed. -->
         <Content Include="Resources\Studio\**\*" CopyToOutputDirectory="PreserveNewest" />

@@ -22,8 +22,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
 {
     private const string Command = "/ipose";
 
-    /// <summary>Instant Pose's accent colour, violet #9B7BEA.</summary>
-    private static readonly Vector4 Accent = new(0x9B / 255f, 0x7B / 255f, 0xEA / 255f, 1f);
+    /// <summary>Instant Pose's accent colour, light red #F07C7C; the plugin icon's gradient (icon.svg) ends in it.</summary>
+    private static readonly Vector4 Accent = new(0xF0 / 255f, 0x7C / 255f, 0x7C / 255f, 1f);
 
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly ICommandManager commands;

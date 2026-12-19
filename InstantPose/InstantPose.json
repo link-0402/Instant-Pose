@@ -5,6 +5,7 @@
     "Description": "Pose actors, edit bones and build GPose scenes.",
     "InternalName": "InstantPose",
     "ApplicableVersion": "any",
+    "IconUrl": "https://raw.githubusercontent.com/link-0402/Instant-Pose/main/InstantPose/images/icon.png",
     "Tags": [
         "gpose",
         "pose",
