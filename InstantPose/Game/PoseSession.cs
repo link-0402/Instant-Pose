@@ -610,6 +610,13 @@ internal sealed class PoseSession : IDisposable
     /// <summary>Why the light, prop or camera at the list id can't be edited now (another GPose Together member is editing it), or null.</summary>
     public string? HeldBy(Together.SceneKind kind, int local) => TogetherLocks?.Refusal(kind, local);
 
+    /// <summary>
+    /// Why the environment (time, weather, sections, water), void mode, the studio set and the stage can't be changed now (another GPose Together
+    /// member has control of the scene and you follow it), or null. Every change of them from the UI, the scene loads and the Bridge refuses on
+    /// it; GPose Together's own applies and the world's restores don't.
+    /// </summary>
+    public string? SceneHeldBy() => TogetherLocks?.SceneRefusal();
+
     /// <summary>The name every list and picker shows for the tracked actor (<see cref="ShownNames.Of"/>): its rename, else hidden or the game's.</summary>
     public string ShownName(ActorPose actor) =>
         ShownNames.Of(Names.Get(new ActorId(actor.ObjectIndex, actor.Address), hidePlayerNames()), actor.Name, hidePlayerNames(), actor.IsPlayer, actor.ObjectIndex);

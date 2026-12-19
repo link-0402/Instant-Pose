@@ -120,14 +120,21 @@ internal sealed class LightFolderPanel(LightSetupActions actions)
             Act(actions.MoveToActor(id, subject));
     }
 
+    /// <summary>Darken surroundings: it sets the environment's sections, so it is greyed while another GPose Together member has control of the scene.</summary>
     private void DrawDarken(PoseSession session)
     {
         var darken = session.Darken;
         Ui.SectionHeader("Surroundings");
+        var held = WorldPanel.DrawHeld(session, "light-folder-darken-held");
         var percent = darken.Percent;
         Ui.Label("Darken", "Dims the sun, moon and ambient light, the fog and the clouds for the whole scene.");
-        if (ImGui.SliderFloat("##light-folder-darken", ref percent, 0, DarkenSurroundings.Max, "%.0f%%", ImGuiSliderFlags.AlwaysClamp))
-            Act(darken.Set(percent));
+        using (Ui.Disabled(held != null))
+        {
+            if (ImGui.SliderFloat("##light-folder-darken", ref percent, 0, DarkenSurroundings.Max, "%.0f%%", ImGuiSliderFlags.AlwaysClamp))
+                Act(darken.Set(percent));
+        }
+        if (held != null)
+            Ui.Tooltip(held);
         if (darken.Percent > 0)
             Ui.HintWrapped("The lighting, fog and clouds no longer follow the time of day and weather.");
         if (darken.BrightnessBase != null)

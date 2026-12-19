@@ -9,8 +9,9 @@ namespace InstantPose.Windows;
 /// <summary>
 /// The GPose Together window (G5b, gpose-together-map section 3.14), opened from the main window's toolbar and <c>/ipose together</c>. Out of a
 /// lobby: Create lobby, Join with a code, and the relay address (Create and Join greyed while it is still the placeholder or isn't one). In a
-/// lobby: the code (hidden until shown, with Copy), Leave, the state, the members (you, the controller's crown, a version refused or a
-/// conflict, their stand-in's state, what they are editing), the controller role's request, give, accept and decline, and Follow. The session's
+/// lobby: the code (hidden until shown, with Copy), Leave, the state, the members (you, the crown of whoever has control, the host, a version
+/// refused or a conflict, their stand-in's state, what they are editing), control of the scene as a remote passed between the players (Request
+/// control, granted at once; the host's Take back control; the holder's Give beside each member), and Follow. The session's
 /// problem shows as a banner. A member's name is masked as "Member N" while Hide player names is on (<see cref="TogetherLocks.Name"/>). Drawn
 /// only while the main window is open, as the Appearance window; its open state is saved. Framework thread only.
 /// </summary>
@@ -159,10 +160,12 @@ internal sealed class TogetherWindow : ToolWindow
             ImGui.AlignTextToFramePadding();
             Ui.Icon(controller ? FontAwesomeIcon.Crown : FontAwesomeIcon.User, controller ? p.Accent : p.Muted);
             if (controller)
-                Ui.Tooltip("Controller: sets the environment, studio set, stage and void mode for everyone.");
+                Ui.Tooltip("Has control: sets the environment, studio set, stage and void mode for everyone who follows.");
             ImGui.SameLine();
             ImGui.TextUnformatted(view.Name(member.Id) + (you ? " (you)" : ""));
             var flags = new List<string>();
+            if (member.Id == lobby.Host)
+                flags.Add("host");
             if (member.Refused)
                 flags.Add("other version");
             if (member.Conflict)
@@ -199,10 +202,13 @@ internal sealed class TogetherWindow : ToolWindow
         }
 
         ImGui.Spacing();
+        // Control is a remote: whoever asks gets it at once; the host takes it back the same way.
         if (!lobby.IsController && lobby.State == TogetherState.Joined)
         {
-            if (Ui.IconTextButton(FontAwesomeIcon.Crown, lobby.Asking ? "Asked for control" : "Request control",
-                    "Ask the controller for the role: the environment, studio set, stage and void mode follow you then.", enabled: !lobby.Asking))
+            var host = lobby.You == lobby.Host;
+            if (Ui.IconTextButton(FontAwesomeIcon.Crown, lobby.Asking ? "Asked for control" : host ? "Take back control" : "Request control",
+                    host ? "As the host you get control back at once: the environment, studio set, stage and void mode follow you."
+                        : "You get control at once: the environment, studio set, stage and void mode follow you.", enabled: !lobby.Asking))
                 lobby.RequestControl();
         }
         if (lobby.Scene is { } scene)
@@ -210,7 +216,7 @@ internal sealed class TogetherWindow : ToolWindow
             var follow = scene.Follow;
             if (Ui.Checkbox("Follow the controller", ref follow))
                 scene.Follow = follow;
-            Ui.HintWrapped("Applies the controller's environment, studio set, stage and void mode here.");
+            Ui.HintWrapped("Applies the environment, studio set, stage and void mode of whoever has control here. Off, you keep and change your own; nobody else sees them.");
         }
     }
 
@@ -221,23 +227,13 @@ internal sealed class TogetherWindow : ToolWindow
         code = string.Empty;
     }
 
-    /// <summary>Beside a member, for the controller: Give, and Accept or Decline a request of theirs.</summary>
+    /// <summary>Beside a member, for whoever has control: Give (a request of theirs is granted at once, nothing to answer).</summary>
     private static void DrawRole(TogetherSession lobby, TogetherMember member, bool you)
     {
         if (you || !lobby.IsController || member.Refused || member.Hello == null)
             return;
-        if (lobby.ControlRequests.Contains(member.Id))
-        {
-            ImGui.SameLine();
-            if (Ui.IconTextButton(FontAwesomeIcon.Check, "Accept", "Give them the controller role they asked for."))
-                lobby.AnswerControl(member.Id, true);
-            ImGui.SameLine();
-            if (Ui.IconTextButton(FontAwesomeIcon.Times, "Decline", "Keep the role."))
-                lobby.AnswerControl(member.Id, false);
-            return;
-        }
         UiHelpers.SameLineIfFits(ImGui.GetFrameHeight());
-        if (Ui.GhostIconButton("give", FontAwesomeIcon.Crown, "Give them the controller role."))
+        if (Ui.GhostIconButton("give", FontAwesomeIcon.Crown, "Give them control of the scene."))
             lobby.GiveControl(member.Id);
     }
 }

@@ -9,7 +9,9 @@ internal sealed record TogetherHolder(int Member, string Name, long Age);
 /// <see cref="TogetherSession.LockExpiry"/> (the tick drops it next); why an edit of it is refused then ("{member} is editing this light."), the
 /// row's mark ("{member} editing"), and what each member is doing (presence: "editing Key light", "posing"). A member's name is their hello's,
 /// "Member N" (their member id) while Hide player names is on (<paramref name="hideNames"/>), in the session's problem and note too (<see cref="Shown"/>). <paramref name="label"/> names a light, prop or
-/// camera by its list id as its list shows it. No game access: the offline tests compile this file.
+/// camera by its list id as its list shows it. The scene's shared states (the environment, void mode, the studio set and the stage) follow the
+/// controller role, a remote passed between the players: while another member has it and you follow the scene, every change of them is
+/// refused (<see cref="SceneRefusal"/>). No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> hideNames, Func<SceneKind, int, string?>? label = null)
 {
@@ -28,6 +30,29 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
 
     /// <summary>The list row's mark for the object at the list id while another member edits it, or null.</summary>
     public string? Mark(SceneKind kind, int local) => Holder(kind, local) is { } who ? $"{who.Name} editing" : null;
+
+    /// <summary>
+    /// Who has control of the scene's shared states (the environment, void mode, the studio set, the stage) while a change of them is refused
+    /// here, by name as this UI shows it: in a lobby, another member holding the role while the scene is followed (Follow on); null otherwise
+    /// (not joined, the role yours or still on your own connection from before a drop, Follow off: then your own stay yours).
+    /// </summary>
+    public string? SceneHolder() =>
+        session() is { State: TogetherState.Joined, IsController: false, ControllerIsPastYou: false, Scene.Follow: true } lobby && lobby.Controller != 0
+            ? Name(lobby, lobby.Controller)
+            : null;
+
+    /// <summary>Whether you hold the controller role in a lobby now.</summary>
+    public bool HasControl => session()?.IsController == true;
+
+    /// <summary>Why a change of the environment, void mode, the studio set or the stage is refused (another member has control of the scene), or null.</summary>
+    public string? SceneRefusal() =>
+        SceneHolder() is { } who ? $"{who} has control of the scene. Request control in the GPose Together window to change it." : null;
+
+    /// <summary>Asks for control of the scene (<see cref="TogetherSession.RequestControl"/>): it comes at once.</summary>
+    public void RequestControl() => session()?.RequestControl();
+
+    /// <summary>Whether you asked for control and it hasn't come yet.</summary>
+    public bool Asking => session()?.Asking == true;
 
     /// <summary>The member's name as this UI shows it: their hello's, or "Member N" while Hide player names is on or before their hello.</summary>
     public string Name(int member) => session() is { } lobby ? Name(lobby, member) : $"Member {member}";

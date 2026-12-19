@@ -10,8 +10,8 @@ namespace InstantPose.Together;
 /// and a model transform as that member would, until it leaves; it can also make spawns of its own (G4b: an <c>actor</c> record under a new id,
 /// its maker the member id the relay's welcome gave it) and pose them, and hold soft locks, sent again every <see cref="TogetherSession.LockBeat"/>
 /// unless told not to (G5a). It answers each newcomer with its hello, as a session does; holding the controller role (the one who made the lobby
-/// dropped), it gives it to the newcomer and sends its spawns' records again, since it never sends a snapshot. What it is sent is otherwise read
-/// and dropped. No game access: the offline tests compile this file.
+/// dropped), it gives it to the newcomer and sends its spawns' records again, since it never sends a snapshot, and grants a request for it at once,
+/// as a session does. What it is sent is otherwise read and dropped. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class TogetherGhost : IDisposable
 {
@@ -128,7 +128,7 @@ internal sealed class TogetherGhost : IDisposable
         Send(new LockPayload(obj, on));
     }
 
-    /// <summary>Reads and drops what the relay sent it (but for its welcome's member id, newcomers and the role), and sends its locks again when due; once a tick.</summary>
+    /// <summary>Reads and drops what the relay sent it (but for its welcome's member id, newcomers, the role and requests for it), and sends its locks again when due; once a tick.</summary>
     public void Pump()
     {
         transport.Pump();
@@ -169,6 +169,11 @@ internal sealed class TogetherGhost : IDisposable
                     foreach (var (id, record) in actors)
                         Send(new ScenePayload(SceneKind.Actor, id, false, Member, record));
                 }
+                break;
+            case RelayFrameKind.ControlRequest:
+                // The role is a remote: granted at once, as a session does (a repeated request's second answer the relay refuses, unread here).
+                if (controller == Member && Member != 0)
+                    transport.SendControl(ControlOp.Answer, frame.Id, true);
                 break;
         }
     }

@@ -10,7 +10,7 @@ namespace InstantPose.Testing;
 /// list (read-only) the built-in setups and yours; get (read-only) the Lights folders with their centres and lights, and Darken surroundings;
 /// place a setup (by name from either list, or a record given whole) at the subject; set_centre, size, turn, strength, turn_to_camera and
 /// move_to_actor on a Lights folder; save a folder as your setup, rename and delete yours, each only in the store's unsaved copy
-/// (release_settings drops it, so a test never writes <c>LightSetups.json</c>); darken reads or sets the slider (<see cref="DarkenSurroundings"/>).
+/// (release_settings drops it, so a test never writes <c>LightSetups.json</c>); darken reads or sets the slider (<see cref="DarkenSurroundings"/>), a set refused while another GPose Together member has control of the scene.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -128,6 +128,8 @@ internal sealed partial class BridgeTools
                 {
                     if (!set)
                         return null;
+                    // It sets the environment's sections, which the lobby shares.
+                    SceneRefused();
                     Refuse(session.Darken.Set(value));
                     return $"Darken surroundings set to {session.Darken.Percent} % (held to 0 to 100).";
                 });

@@ -79,7 +79,9 @@ internal enum DropReason
 /// members and their hellos (Instant Pose's version, the character, the protocol), a different version refused here with a clear message (the
 /// newcomer leaves); a hello naming a character an older member names too supersedes that one (a connection left behind by a drop, which the
 /// relay notices only later): it is treated as left here at once and what it still sends is dropped; an older session of yours hearing it
-/// says so and goes on (never kicked by a hello); the scene controller role as the relay's <c>controller</c> frames say, asked for, answered and given; the soft locks each member's
+/// says so and goes on (never kicked by a hello); the scene controller role as the relay's <c>controller</c> frames say, a remote passed between
+/// the players: the lobby's host (<see cref="Host"/>) holds it at first, anyone who asks for it gets it at once (the holder grants every request
+/// unasked, no approval), the host takes it back the same way, and the holder may give it; the soft locks each member's
 /// gestures hold, yours included, yours sent again every <see cref="LockBeat"/> and another member's dropped after <see cref="LockExpiry"/>
 /// without a word from its holder on it; and the pose and model transform changes of the actors each member owns, sent from the
 /// <see cref="ChangeFeed"/> and applied through <see cref="RemoteApply"/>. A change of an actor you own, or of one another member owns, is
@@ -120,7 +122,11 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     private double tokens = SendBurst;
     private long tokensAt;
     private readonly Dictionary<int, TogetherMember> members = [];
-    private readonly List<int> requests = [];
+    // The member a request for the role was granted to, until the role moves (0: none): one grant at a time, since a second answer would come
+    // from a controller who no longer holds the role (the relay drops the other requests on the move; their askers ask the new holder at once).
+    private int granted;
+    // When your request for the role last went (asked again every AskAgain while no answer comes).
+    private long askedAt;
     private readonly Dictionary<string, int> locks = new(StringComparer.Ordinal);
     // When each lock was taken by its holder, and when its holder was last heard on it (yours: last sent).
     private readonly Dictionary<string, (long Since, long Heard)> lockTimes = new(StringComparer.Ordinal);
@@ -180,6 +186,13 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
 
     public bool IsController => State == TogetherState.Joined && You == Controller;
 
+    /// <summary>
+    /// The lobby's host: the member there longest (the lowest join order, you included), who holds the controller role by default and may take it
+    /// back at any time (<see cref="RequestControl"/>, granted at once like anyone's). The relay passes the role to the same member when its
+    /// holder leaves. 0 before the welcome. A host whose connection was made again joined anew, so the role's default passes on with it.
+    /// </summary>
+    public int Host => members.Count == 0 ? 0 : members.Values.MinBy(member => (member.Order, member.Id))!.Id;
+
     /// <summary>Whether the session is in a lobby: joined, or its connection being made again (what came from the lobby is held).</summary>
     public bool InLobby => State is TogetherState.Joined or TogetherState.Reconnecting;
 
@@ -210,9 +223,6 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
 
     /// <summary>A character as the session's texts name it: "Name (World)", the home world by its name where the game's data gives one.</summary>
     public string Who(string name, uint world) => TogetherTexts.Who(name, world, worldName);
-
-    /// <summary>The members asking you for the controller role, oldest first; only while you hold it.</summary>
-    public IReadOnlyList<int> ControlRequests => requests;
 
     /// <summary>The soft locks held now: the object (an actor's sync id, or <c>env</c>) to the member whose gesture holds it.</summary>
     public IReadOnlyDictionary<string, int> Locks => locks;
@@ -287,29 +297,35 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     }
 
     /// <summary>
-    /// Whether you asked for the controller role and no answer came yet: a decline, or any move of the role (the relay drops every open request
-    /// then, without a decline).
+    /// Whether you asked for the controller role and it hasn't come yet: until the role comes to you, or a decline (an older version's). A move
+    /// to someone else drops every open request at the relay, so one that crossed another's grant is asked of the new holder at once; one with
+    /// no answer is asked again every <see cref="AskAgain"/> (a holder whose connection is half-open never answers, and each request has the
+    /// relay check its members' liveness, which passes the role on once the dead connection is found).
     /// </summary>
     public bool Asking { get; private set; }
+
+    /// <summary>How long a request for the role waits for its answer before it is sent again, in milliseconds.</summary>
+    public const long AskAgain = 10_000;
+
+    /// <summary>Whether the role is on one of your own connections from before a drop (the relay hasn't noticed it went): nobody else holds it.</summary>
+    public bool ControllerIsPastYou => Controller != 0 && Controller != You && pastYou.Contains(Controller);
 
     /// <summary>Frames held back by the rate limit, to go on later ticks.</summary>
     public int Held => outbox.Count;
 
-    /// <summary>Asks the controller for the role.</summary>
+    /// <summary>Asks for the role: the holder grants it at once (the host taking it back too).</summary>
     public void RequestControl()
     {
         if (State != TogetherState.Joined || IsController)
             return;
-        Queue(wire => wire.SendControl(ControlOp.Request));
         Asking = true;
+        Ask();
     }
 
-    /// <summary>Hands the role over to <paramref name="member"/>, who asked for it, or declines.</summary>
-    public void AnswerControl(int member, bool accept)
+    private void Ask()
     {
-        if (!IsController || !requests.Remove(member))
-            return;
-        Queue(wire => wire.SendControl(ControlOp.Answer, member, accept));
+        askedAt = clock();
+        Queue(wire => wire.SendControl(ControlOp.Request));
     }
 
     /// <summary>Hands the role over to <paramref name="member"/> unasked.</summary>
@@ -345,12 +361,14 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             return;
         var now = clock();
         ExpireLocks(now);
+        if (Asking && !IsController && now - askedAt >= AskAgain)
+            Ask();
         Flush();
         if (outbox.Count == 0)
         {
             foreach (var payload in feed.Take())
                 Send(payload);
-            foreach (var due in scene?.Take(Controller) ?? [])
+            foreach (var due in scene?.Take(Controller, ControllerIsPastYou) ?? [])
                 Send(due.Payload, due.To, due.Sent);
         }
         // Not while frames are held: a backlog holds the locks' own gives back too, and beats would only add to it.
@@ -500,7 +518,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         early.Clear();
         lastRef = 0;
         members.Clear();
-        requests.Clear();
+        granted = 0;
         locks.Clear();
         lockTimes.Clear();
         lockSeqs.Clear();
@@ -615,10 +633,13 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                     Left(frame.Id);
                 break;
             case RelayFrameKind.Controller:
-                // The relay drops every open request when the role moves.
+                // The relay drops every open request when the role moves: yours, still unanswered, is asked of the new holder at once.
                 Controller = frame.Id;
-                requests.Clear();
-                Asking = false;
+                granted = 0;
+                if (IsController)
+                    Asking = false;
+                else if (Asking)
+                    Ask();
                 // A controller who left hands its objects on here: the left frame came before this one.
                 scene?.Adopt(Controller, members.Keys);
                 // The role moved off your own connections from before a drop: the scene asks the new controller for the snapshot now.
@@ -629,10 +650,15 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 }
                 break;
             case RelayFrameKind.ControlRequest:
-                // A repeated request is sent again by the relay: listed once.
-                if (IsController && !requests.Contains(frame.Id))
-                    requests.Add(frame.Id);
+                // The role is a remote: whoever asks gets it at once, no approval. One grant until the role moves (the relay sends a repeated
+                // request again; another asker's answer would come from a controller who no longer holds it).
+                if (IsController && granted == 0)
+                {
+                    var asker = granted = frame.Id;
+                    Queue(wire => wire.SendControl(ControlOp.Answer, asker, true));
+                }
                 break;
+            // Kept for an older version that still declines.
             case RelayFrameKind.ControlDeclined:
                 Asking = false;
                 Note = $"{Name(frame.Id)} declined your request for the controller role.";
@@ -650,6 +676,9 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 // Rate-limited is a refusal for now (-1: sent again), the others for good (0).
                 if (frame.Ref > 0 && unacked.Remove(frame.Ref, out var refused))
                     refused?.Invoke(frame.Code == "rate-limited" ? -1 : 0);
+                // One without answers a control frame: a grant refused (its asker gone) doesn't hold the next request up.
+                else if (frame.Ref == 0)
+                    granted = 0;
                 break;
         }
     }
@@ -714,7 +743,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     {
         members.Remove(id);
         early.Remove(id);
-        requests.Remove(id);
+        if (granted == id)
+            granted = 0;
         foreach (var obj in locks.Where(held => held.Value == id).Select(held => held.Key).ToArray())
             Unlock(obj);
         apply.Drop(ids.RemoveMember(id));

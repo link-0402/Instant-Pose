@@ -20,6 +20,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(TogetherWindowTexts);
         Scenarios.Run(LocksCrossingGrabs);
         Scenarios.Run(MaskedWithoutTheWindow);
+        Scenarios.Run(SceneRefusalRules);
+        Scenarios.Run(ControlAskedAgain);
     }
 
     /// <summary>Two grabs of one light crossing in flight: the one the relay took first wins on both sides, so only one of them is refused.</summary>
@@ -48,7 +50,7 @@ internal static partial class TogetherScenarios
             player.Session.Dispose();
     }
 
-    /// <summary>Hide player names masks a refusal's and a declined request's names from the session's own record, with no window ever drawn.</summary>
+    /// <summary>Hide player names masks a refusal's names from the session's own record, and who has control of the scene, with no window ever drawn.</summary>
     static void MaskedWithoutTheWindow()
     {
         var relay = new LoopbackRelay(() => Epoch);
@@ -63,15 +65,92 @@ internal static partial class TogetherScenarios
         a.Session.Dispose();
         b.Session.Dispose();
 
-        var (c, d) = (new Player(relay, "Cid", 3), new Player(relay, "Dee", 4));
+        var (c, d) = (new Player(relay, "Cid", 3, scene: true), new Player(relay, "Dee", 4, scene: true));
         var players = Lobby(relay, c, d);
-        d.Session.RequestControl();
-        Tick(players, 2);
-        c.Session.AnswerControl(d.Session.You, false);
-        Tick(players, 2);
         var dView = new TogetherLocks(() => d.Session, () => true);
-        Assertions.Check(d.Session.Note is { } note && note.Contains("Cid") && dView.Shown(note) == $"Member {c.Session.You} declined your request for the controller role.",
-            $"a declined request: masked ({dView.Shown(d.Session.Note)})");
+        Assertions.Check(dView.SceneRefusal() == $"Member {c.Session.You} has control of the scene. Request control in the GPose Together window to change it." &&
+                         dView.SceneHolder() == $"Member {c.Session.You}",
+            $"who has control of the scene: masked ({dView.SceneRefusal()})");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>
+    /// The scene's shared states refused while another member has control and you follow it: not for the holder, with Follow off, out of a lobby
+    /// or without a scene sync; the role taken moves the refusal over.
+    /// </summary>
+    static void SceneRefusalRules()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        var (aView, bView) = (Locks(a), Locks(b));
+        Assertions.Check(bView.SceneRefusal() == null && new TogetherLocks(() => null, () => false).SceneRefusal() == null, "not in a lobby, or no session: nothing refused");
+        var players = Lobby(relay, a, b);
+        Assertions.Check(aView.SceneRefusal() == null && bView.SceneRefusal() == "Ada has control of the scene. Request control in the GPose Together window to change it." &&
+                         bView.SceneHolder() == "Ada", $"Ada holds it: refused to Bea alone, naming her ({bView.SceneRefusal()})");
+        b.Rig().Sync.Follow = false;
+        Assertions.Check(bView.SceneRefusal() == null, "Bea not following: her own scene is hers, nothing refused");
+        b.Rig().Sync.Follow = true;
+        bView.RequestControl();
+        Assertions.Check(bView.Asking, "asked through the lock view");
+        Tick(players);
+        Assertions.Check(bView.SceneRefusal() == null && !bView.Asking && aView.SceneRefusal() == "Bea has control of the scene. Request control in the GPose Together window to change it.",
+            $"the role taken: Bea free, Ada refused ({aView.SceneRefusal()})");
+        DropWire(relay, a);
+        Tick([a], 1);
+        Assertions.Check(a.Session.State == TogetherState.Reconnecting && aView.SceneRefusal() == null, "reconnecting (not joined): nothing refused");
+        foreach (var player in players)
+            player.Session.Dispose();
+
+        var (c, d) = (new Player(relay, "Cid", 3), new Player(relay, "Dee", 4));
+        var poses = Lobby(relay, c, d);
+        Assertions.Check(Locks(d).SceneRefusal() == null, "a session without a scene sync (poses only): nothing to refuse");
+        foreach (var player in poses)
+            player.Session.Dispose();
+
+        // The holder's connection goes half-open and she comes back: the relay still gives the role to her old connection, which is nobody else.
+        var (e, f) = (new Player(relay, "Eve", 5, scene: true), new Player(relay, "Fay", 6, scene: true));
+        var lobby = Lobby(relay, e, f);
+        var old = e.Session.You;
+        DropWire(relay, e, linger: true);
+        Tick(lobby, 25);
+        Assertions.Require(e.Session.State == TogetherState.Joined && e.Session.You != old && e.Session.Controller == old && e.Session.ControllerIsPastYou,
+            "Eve back as a new member, the role still on her old connection");
+        Assertions.Check(Locks(e).SceneRefusal() == null, $"her own old connection holding the role: nothing refused ({Locks(e).SceneRefusal()})");
+        e.Rig().States.Now["void"] = SceneStates.Write(new VoidState(true));
+        Tick(lobby, 5);
+        Assertions.Check(e.Rig().Sync.Reverted == 0 && SceneStates.ReadVoid(e.Rig().States.Now["void"]) is { On: true }, "and her own change isn't put back");
+        foreach (var player in lobby)
+            player.Session.Dispose();
+    }
+
+    /// <summary>
+    /// A request the holder never answers (its connection half-open: what the relay sends it stays unread) is sent again every
+    /// <see cref="TogetherSession.AskAgain"/>, each one having the relay check its members' liveness; the holder reading at last grants it once.
+    /// </summary>
+    static void ControlAskedAgain()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+        var players = Lobby(relay, a, b);
+        a.Wire!.Paused = true;
+        var asked = b.Wire!.Requests;
+        b.Session.RequestControl();
+        var ticks = (int)(TogetherSession.AskAgain / 100);
+        Tick([b], ticks - 1);
+        var early = b.Wire.Requests - asked;
+        Tick([b], 1);
+        var again = b.Wire.Requests - asked;
+        Tick([b], ticks);
+        var third = b.Wire.Requests - asked;
+        Assertions.Check(early == 1 && again == 2 && third == 3 && b.Session.Asking && !b.Session.IsController && Locks(b).Asking,
+            $"unanswered: asked again after {TogetherSession.AskAgain / 1000} s and every {TogetherSession.AskAgain / 1000} s after, still asking ({early}, {again}, {third})");
+        a.Wire.Paused = false;
+        Tick(players);
+        Assertions.Check(players.All(player => player.Session.Controller == b.Session.You) && !b.Session.Asking && players.All(player => player.Session.Problem == null),
+            "the holder reads at last: granted once, the role moves, no relay error");
+        Tick(players, ticks + 1);
+        Assertions.Check(b.Wire.Requests - asked == 3, "holding it: no more requests");
         foreach (var player in players)
             player.Session.Dispose();
     }

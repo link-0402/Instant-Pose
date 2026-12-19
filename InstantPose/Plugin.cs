@@ -593,13 +593,13 @@ public sealed class Plugin : IAsyncDalamudPlugin
     }
 
     /// <summary>
-    /// <c>/ipose together</c>'s sub-commands, a dev entry beside the GPose Together window (G5b): <c>create</c>, <c>join &lt;code&gt;</c>, <c>leave</c>, <c>request</c>,
-    /// <c>give &lt;member&gt;</c>, <c>accept</c> or <c>decline &lt;member&gt;</c>, <c>follow on|off</c>, <c>map &lt;member&gt; &lt;index&gt;|auto</c>
+    /// <c>/ipose together</c>'s sub-commands, a dev entry beside the GPose Together window (G5b): <c>create</c>, <c>join &lt;code&gt;</c>, <c>leave</c>, <c>request</c>
+    /// (granted at once), <c>give &lt;member&gt;</c>, <c>follow on|off</c>, <c>map &lt;member&gt; &lt;index&gt;|auto</c>
     /// (a member's stand-in by hand), <c>ghost start &lt;index|name&gt;</c>, <c>ghost pose &lt;path|json&gt;</c>, <c>ghost model &lt;x y z yaw&gt;</c>
     /// and <c>ghost leave</c> (a made-up member in a lobby on a relay in process, <see cref="Together.TogetherDev"/>), for G5a
     /// <c>ghost lock &lt;actor id|env&gt; on|off [silent]</c>, <c>ghost drop [close] [rejoin]</c>, <c>ghost rejoin</c> and <c>drop [code] [linger]</c>
-    /// (your own connection to a ghost lobby), and <c>status</c> (reconnecting with its try, the scene's synced objects, locks, Follow, changes
-    /// waiting and each member's stand-in too). With nothing the command opens the window instead (<see cref="OnCommand"/>). Returns the chat line.
+    /// (your own connection to a ghost lobby), and <c>status</c> (reconnecting with its try, the host, the scene's synced objects, locks, Follow,
+    /// changes waiting, your own state changes put back and each member's stand-in too). With nothing the command opens the window instead (<see cref="OnCommand"/>). Returns the chat line.
     /// </summary>
     private string TogetherCommand(string[] words)
     {
@@ -657,31 +657,29 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 return dev.DropSelf(Member() ?? Together.LoopbackRelay.TimedOut, words.Skip(2).Any(word => word.Equals("linger", StringComparison.OrdinalIgnoreCase)));
             case "request":
                 together.RequestControl();
-                return "Asked the controller for the role.";
+                return "Asked for control: it comes at once.";
             case "give" when Member() is { } to:
                 together.GiveControl(to);
                 return $"Gave the controller role to member {to}.";
-            case "accept" or "decline" when Member() is { } asker:
-                together.AnswerControl(asker, words[1].Equals("accept", StringComparison.OrdinalIgnoreCase));
-                return "Answered.";
             case "follow" when together.Scene is { } followed && words.ElementAtOrDefault(2)?.ToLowerInvariant() is "on" or "off":
                 followed.Follow = words[2].Equals("on", StringComparison.OrdinalIgnoreCase);
-                return followed.Follow ? "Following the controller's environment, studio set, stage and void mode." : "Keeping your own environment, studio set, stage and void mode.";
+                return followed.Follow ? "Following the environment, studio set, stage and void mode of whoever has control." : "Keeping your own environment, studio set, stage and void mode.";
             case "status":
                 var members = string.Join(", ", together.Members.Select(member =>
-                    $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));
+                    $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Host ? " (host)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));
                 var synced = together.Scene is { } sync
                     ? $" Scene: {sync.Count(Together.SceneKind.Light)} lights, {sync.Count(Together.SceneKind.Prop)} props, {sync.Count(Together.SceneKind.Camera)} cameras, {sync.Count(Together.SceneKind.Actor)} actors; " +
-                      $"{together.Locks.Count} locks ({sync.Locked} yours); Follow {(sync.Follow ? "on" : "off")}; {sync.Pending} waiting to apply." +
+                      $"{together.Locks.Count} locks ({sync.Locked} yours); Follow {(sync.Follow ? "on" : "off")}; {sync.Pending} waiting to apply; " +
+                      $"{sync.Reverted} of your own state changes put back to the lobby's." +
                       $"{(sync.Problem is { } sceneProblem ? $" {sceneProblem}" : "")}"
                     : "";
                 return $"{together.StateText}{(together.Code is { } code ? $" {code}" : "")}{(together.Lost is { } lost ? $" ({lost})" : "")}. Members: {(members.Length > 0 ? members : "none")}." +
-                       $"{(together.ControlRequests.Count > 0 ? $" Asking for control: {string.Join(", ", together.ControlRequests)}." : "")}" +
+                       $"{(together.Asking ? " Asking for control." : "")}" +
                        $"{(together.Held > 0 ? $" {together.Held} frames held by the rate limit." : "")}{synced}{dev.StandInLine()}" +
                        $"{(together.Problem is { } problem ? $" Problem: {problem}" : "")}{(together.Apply.Problem is { } applyProblem ? $" {applyProblem}" : "")}" +
                        $"{(together.Note is { } note ? $" {note}" : "")}";
             default:
-                return "Use /ipose together create, join <code>, leave, request, give <member>, accept <member>, decline <member>, follow on|off, " +
+                return "Use /ipose together create, join <code>, leave, request, give <member>, follow on|off, " +
                        "map <member> <index>|auto, ghost start|pose|model|lock|drop|rejoin|leave, drop [code] [linger] (a ghost lobby only) or status. " +
                        "/ipose together alone opens the window.";
         }

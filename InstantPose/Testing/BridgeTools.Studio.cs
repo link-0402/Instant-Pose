@@ -8,7 +8,8 @@ namespace InstantPose.Testing;
 /// The studio set tool: the catalog, the set placed with what the game holds for each piece (alive, the model's load state, the draw state),
 /// and a set placed, a variant group's choice, the matching lights and a removal, through the same <see cref="StudioSets"/> the World editor
 /// uses. Only names are taken (layout, group, option), never a path: the only files a piece is made from are the catalog's. reload reads the
-/// catalog again from the plugin's own <c>Resources/Studio</c> folder (a scratch catalog dropped there by hand), removing a set placed.
+/// catalog again from the plugin's own <c>Resources/Studio</c> folder (a scratch catalog dropped there by hand), removing a set placed. Every
+/// change is refused while another GPose Together member has control of the scene, with the World editor's words (<see cref="PoseSession.SceneHeldBy"/>).
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -62,10 +63,14 @@ internal sealed partial class BridgeTools
         }
     }
 
-    /// <summary>Runs a change on the framework thread, waits two frames, then replies with the state.</summary>
+    /// <summary>Runs a change on the framework thread (refused while another member has control of the scene), waits two frames, then replies with the state.</summary>
     private JsonNode StudioChange(Func<string> change)
     {
-        var message = OnFramework(change);
+        var message = OnFramework(() =>
+        {
+            SceneRefused();
+            return change();
+        });
         framework.DelayTicks(2).GetAwaiter().GetResult();
         return OnFramework(() => StudioNode(message));
     }

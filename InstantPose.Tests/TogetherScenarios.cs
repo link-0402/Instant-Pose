@@ -28,6 +28,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(RelayLimits);
         Scenarios.Run(HellosAndVersions);
         Scenarios.Run(ControllerRole);
+        Scenarios.Run(GhostGrantsControl);
         Scenarios.Run(LocksShow);
         Scenarios.Run(GestureStreams);
         Scenarios.Run(RealApplyNoEcho);
@@ -380,7 +381,15 @@ internal static partial class TogetherScenarios
             inner.SendData(payload, to, reference);
         }
 
-        public void SendControl(ControlOp op, int? to = null, bool? accept = null) => inner.SendControl(op, to, accept);
+        /// <summary>The requests for the role sent.</summary>
+        public int Requests;
+
+        public void SendControl(ControlOp op, int? to = null, bool? accept = null)
+        {
+            if (op == ControlOp.Request)
+                Requests++;
+            inner.SendControl(op, to, accept);
+        }
 
         /// <summary>While set, what the relay sent stays queued, unread: frames in flight toward this player.</summary>
         public bool Paused;
@@ -696,39 +705,67 @@ internal static partial class TogetherScenarios
         var relay = new LoopbackRelay(() => Epoch);
         var (a, b, c) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2), new Player(relay, "Cid", 3));
         var players = Lobby(relay, a, b, c);
-        Assertions.Check(players.All(player => player.Session.Controller == a.Session.You) && a.Session.IsController && !b.Session.IsController,
-            "the lobby's creator holds the role, as everyone sees");
+        Assertions.Check(players.All(player => player.Session.Controller == a.Session.You && player.Session.Host == a.Session.You) && a.Session.IsController &&
+                         !b.Session.IsController, "the lobby's creator is its host and holds the role, as everyone sees");
         b.Session.RequestControl();
-        Tick(players);
         b.Session.RequestControl();
+        Assertions.Check(b.Session.Asking, "the asker shows asking");
         Tick(players);
-        Assertions.Check(a.Session.ControlRequests.SequenceEqual([b.Session.You]) && b.Session.ControlRequests.Count == 0 && b.Session.Asking,
-            "a request shows on the controller's side only, once though asked twice; the asker shows asking");
-        a.Session.AnswerControl(b.Session.You, false);
-        Tick(players);
-        Assertions.Check(b.Session.Note is { } note && note.Contains("Ada") && note.Contains("declined") && players.All(player => player.Session.Controller == a.Session.You) &&
-                         a.Session.ControlRequests.Count == 0 && !b.Session.Asking, "declined: the asker is told who declined and stops asking, the role stays");
-        b.Session.RequestControl();
+        Assertions.Check(players.All(player => player.Session.Controller == b.Session.You) && b.Session.IsController && !a.Session.IsController && !b.Session.Asking &&
+                         b.Session.Note == null && a.Session.Problem == null && b.Session.Problem == null,
+            "a request reaching the controller is granted at once, once though asked twice: the role went to the asker, no relay error, everyone agrees");
+        // The host and Cid ask at once: the holder grants the host's (sent first), Cid's goes with the move and is asked of the host at once.
+        var cAsked = c.Wire!.Requests;
+        a.Session.RequestControl();
         c.Session.RequestControl();
+        Tick(players, 1);
+        Assertions.Check(c.Session.Controller == a.Session.You && c.Session.Asking && c.Wire.Requests == cAsked + 2,
+            $"the host takes control back the same way; Cid's request crossing it is sent again at once, still asking ({c.Wire.Requests - cAsked} sent)");
         Tick(players);
-        a.Session.AnswerControl(b.Session.You, true);
+        Assertions.Check(players.All(player => player.Session.Controller == c.Session.You) && !a.Session.Asking && !c.Session.Asking && c.Session.Note == null &&
+                         players.All(player => player.Session.Problem == null) && a.Session.Host == a.Session.You && c.Session.Host == a.Session.You,
+            "asked again: Cid gets it from the host, no decline, no relay error; the host stays the host");
+        a.Session.RequestControl();
         Tick(players);
-        Assertions.Check(players.All(player => player.Session.Controller == b.Session.You) && b.Session.IsController && !a.Session.IsController,
-            "accepted: the role went to the asker, everyone agrees");
-        Assertions.Check(!c.Session.Asking && c.Session.Note == null && b.Session.ControlRequests.Count == 0,
-            "the role moving drops the other open request with no decline: Cid stops asking, the new controller has no request listed");
-        a.Session.GiveControl(c.Session.You);
-        Tick(players);
-        Assertions.Check(a.Session.Problem is { } refused && refused.Contains("not-controller") && players.All(player => player.Session.Controller == b.Session.You),
-            "a give from someone without the role: the relay refuses it, the role stays");
+        Assertions.Require(players.All(player => player.Session.Controller == a.Session.You), "the host takes it back");
         b.Session.GiveControl(c.Session.You);
         Tick(players);
-        Assertions.Check(players.All(player => player.Session.Controller == c.Session.You), "given unasked: everyone sees the new controller");
-        c.Session.Leave();
+        Assertions.Check(b.Session.Problem is { } refused && refused.Contains("not-controller") && players.All(player => player.Session.Controller == a.Session.You),
+            "a give from someone without the role: the relay refuses it, the role stays");
+        a.Session.GiveControl(b.Session.You);
         Tick(players);
-        Assertions.Check(a.Session.Controller == a.Session.You && b.Session.Controller == a.Session.You, "the controller left: the role falls to the member in the lobby longest");
+        Assertions.Check(players.All(player => player.Session.Controller == b.Session.You), "given unasked: everyone sees the new controller");
+        a.Session.Leave();
+        Tick(players);
+        Assertions.Check(b.Session.Host == b.Session.You && c.Session.Host == b.Session.You && b.Session.IsController,
+            "the host left: the member there longest is the host now, the role stays with its holder");
+        b.Session.GiveControl(c.Session.You);
+        Tick(players);
+        b.Session.Leave();
+        Tick(players);
+        Assertions.Check(c.Session.Host == c.Session.You && c.Session.IsController, "alone: host and holder");
+        c.Session.Dispose();
+    }
+
+    /// <summary>A ghost member holding the role grants a request for it at once, as a session does.</summary>
+    static void GhostGrantsControl()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        a.Session.Create(a.Me);
+        Tick([a], 1);
+        using var ghost = new TogetherGhost(relay.Connect(a.Session.LobbyId!), LobbyCode.Parse(a.Session.Code)!, new HelloPayload(a.Me.Plugin, "Gus Ghost", 40));
+        Tick([a], 3);
+        ghost.Pump();
+        a.Session.GiveControl(ghost.Member);
+        Tick([a], 2);
+        ghost.Pump();
+        Assertions.Require(a.Session.Controller == ghost.Member && !a.Session.IsController, "the ghost holds the role");
+        a.Session.RequestControl();
+        ghost.Pump();
+        Tick([a], 2);
+        Assertions.Check(a.Session.IsController && !a.Session.Asking && a.Session.Host == a.Session.You, "asked of the ghost: granted at once, back to the host");
         a.Session.Dispose();
-        b.Session.Dispose();
     }
 
     static void LocksShow()

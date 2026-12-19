@@ -115,8 +115,12 @@ internal readonly record struct Outgoing(TogetherPayload Payload, int? To = null
 /// the highest seq. A change also takes the object's soft lock, given back after <see cref="LockIdle"/> with no change; another player's value
 /// waits while you hold it, then the seqs decide. An applied change counts as sent: the record read back at once is the baseline, so nothing
 /// echoes and a change made right after goes out. A delete is kept as a tombstone with its seq. The member who made an object owns it; anyone
-/// may change or delete it; a member's objects pass to the controller when they leave. The controller alone sends the whole states
-/// (<see cref="SceneKinds.States"/>); the others apply the latest while <see cref="Follow"/> is on and keep it otherwise. A newcomer gets a
+/// may change or delete it; a member's objects pass to the controller when they leave. The whole states (<see cref="SceneKinds.States"/>) follow
+/// a remote passed between the players: the controller (the lobby's host by default; anyone who asks gets it at once, and the host can take it
+/// back, <see cref="TogetherSession"/>) alone sends them; the others apply the latest while <see cref="Follow"/> is on and keep it otherwise.
+/// With Follow on the UI refuses their own changes to them (<see cref="TogetherLocks.SceneRefusal"/>); as a backstop for a path it missed, a
+/// state of theirs read different from what was last applied, once no snapshot is owed, goes back to the lobby's on the next tick and is
+/// never sent (<see cref="Reverted"/>). With Follow off they keep and change their own, which nobody else sees. A newcomer gets a
 /// snapshot of everything, each value with its seq, from the controller in <c>snap</c> chunks; while it waits it asks the controller again
 /// (<c>snapreq</c>) when the role moves and once after <see cref="SnapWait"/> with no chunk. Out of GPose nothing is read or sent: GPose's end
 /// takes the game's objects down, so the table forgets their list ids and makes them again once GPose is back (the controller's states too).
@@ -335,6 +339,13 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// <summary>Spawns of yours from before a reload that a snapshot brought, deleted everywhere, since the lobby was joined.</summary>
     public int Swept { get; private set; }
 
+    /// <summary>
+    /// Your own changes to the whole states put back to the lobby's since the lobby was joined (another member has control, Follow on): the
+    /// backstop behind the UI's refusal. A state the game settled on its own after an apply (a stage that finished building) counts too; applying
+    /// it again changes nothing then.
+    /// </summary>
+    public int Reverted { get; private set; }
+
     /// <summary>The last change given up on, or a snapshot that couldn't be read, said in words; null when none.</summary>
     public string? Problem { get; private set; }
 
@@ -363,7 +374,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         snapshotDue = snapshot;
         waitingSince = clock();
         wasInGPose = game.InGPose;
-        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = Swept = 0;
+        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = Swept = Reverted = 0;
         Problem = null;
         // Other members' spawns held over the lost connection: confirmed by the snapshot, or they go; with no snapshot due (the role yours, or
         // alone in the lobby) this table is the lobby's, and they are confirmed now.
@@ -471,16 +482,18 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         snapshotDue = askedAgain = false;
         scannedAt = long.MinValue / 2;
         you = controller = askedController = 0;
-        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = 0;
+        Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = Reverted = 0;
         Problem = null;
         states.Forget();
     }
 
     /// <summary>
     /// The payloads due now: locks given back, a snapshot request while one is owed, then, at most every <see cref="Interval"/> while the game is
-    /// ready, each object's change or delete and, as the controller, each state that changed.
+    /// ready, each object's change or delete and, as the controller, each state that changed. Without the role, following, a state of yours that
+    /// changed since it was applied is put back to the lobby's on the next <see cref="Tick"/> instead (<see cref="Reverted"/>), except while the
+    /// role is on your own connection from before a drop (<paramref name="yoursFromBefore"/>: nobody else has control, so nothing is refused).
     /// </summary>
-    public List<Outgoing> Take(int controllerNow)
+    public List<Outgoing> Take(int controllerNow, bool yoursFromBefore = false)
     {
         Role(controllerNow);
         Watch();
@@ -544,7 +557,19 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         foreach (var entry in entries.Values.Where(entry => entry is { RedoDelete: true, Gone: true, Local: null }).ToArray())
             Deleted(entry, due);
         if (you != controller)
+        {
+            // The remote's backstop: another member has control, so a state of yours that changed since it was applied (a path the UI's refusal
+            // missed) is the lobby's again on the next tick, never sent. Not while the snapshot is owed (it settles the states first), nor while
+            // the role is on your own connection from before a drop (nobody else has control).
+            if (Follow && !snapshotDue && !yoursFromBefore)
+                foreach (var (kind, state) in stateTable)
+                    if (state is { Applied: true, Latest: not null } && states.Read(kind) is { } own && own.ToJsonString() != state.Sent)
+                    {
+                        state.Applied = false;
+                        Reverted++;
+                    }
             return due;
+        }
         foreach (var (kind, state) in stateTable)
         {
             // A state still to be applied (back in GPose) isn't read: what the game holds then is no change.
@@ -634,6 +659,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 continue;
             state.Applied = true;
             state.Refusals = 0;
+            // Without the role, what the game holds after the last refusal is the backstop's baseline: it isn't put back (and refused) for ever.
+            if (you != controller)
+                state.Sent = states.Read(kind)?.ToJsonString();
             GiveUp($"The controller's {kind}", kind);
         }
     }

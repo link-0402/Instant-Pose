@@ -304,22 +304,19 @@ internal static partial class TogetherScenarios
         Player[] players = [a, b, c];
         Assertions.Check(JoinLive(players) && players.All(player => player.Session.Controller == 1), $"three in a fresh lobby, Ada the controller ({Describe(players)})");
         b.Session.RequestControl();
-        Until(players, () => a.Session.ControlRequests.Count > 0);
         b.Session.RequestControl();
-        Settle(players);
-        Assertions.Check(a.Session.ControlRequests.SequenceEqual([2]) && b.Session.ControlRequests.Count == 0 && b.Session.Asking,
-            "a request reaches the controller alone, listed once though asked twice; the asker shows asking");
-        a.Session.AnswerControl(2, false);
-        Assertions.Check(Until(players, () => !b.Session.Asking) && b.Session.Note is { } note && note.Contains("Ada") && note.Contains("declined") &&
-                         players.All(player => player.Session.Controller == 1) && a.Session.ControlRequests.Count == 0,
-            $"declined: Bea is told who declined and stops asking, the role stays ({b.Session.Note})");
-        b.Session.RequestControl();
-        c.Session.RequestControl();
-        Until(players, () => a.Session.ControlRequests.Count == 2);
-        a.Session.AnswerControl(2, true);
         Assertions.Check(Until(players, () => players.All(player => player.Session.Controller == 2)) && b.Session.IsController && !a.Session.IsController &&
-                         !c.Session.Asking && c.Session.Note == null && b.Session.ControlRequests.Count == 0,
-            $"accepted: the role goes to Bea everywhere; Cid's open request is dropped with no decline ({Describe(players)})");
+                         !b.Session.Asking && b.Session.Note == null,
+            $"a request is granted at once, once though asked twice: the role goes to Bea everywhere ({Describe(players)})");
+        Settle(players);
+        Assertions.Check(a.Session.Problem == null && b.Session.Problem == null, $"no relay error from the repeated request ({a.Session.Problem ?? b.Session.Problem})");
+        a.Session.RequestControl();
+        Assertions.Check(Until(players, () => players.All(player => player.Session.Controller == 1)) && players.All(player => player.Session.Host == 1),
+            $"the host takes it back the same way ({Describe(players)})");
+        c.Session.RequestControl();
+        Assertions.Check(Until(players, () => players.All(player => player.Session.Controller == 3)), $"Cid asks: granted at once ({Describe(players)})");
+        c.Session.GiveControl(2);
+        Until(players, () => players.All(player => player.Session.Controller == 2));
         a.Session.GiveControl(3);
         Assertions.Check(Until(players, () => a.Session.Problem != null) && a.Session.Problem!.Contains("not-controller") && players.All(player => player.Session.Controller == 2),
             $"a give from someone without the role: not-controller, the role stays ({a.Session.Problem})");

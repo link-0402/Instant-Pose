@@ -18,9 +18,14 @@ internal static class EnvironmentPresetActions
         return store.Save(name, record, persist) is { } why ? (null, why) : (store.Find(name), null);
     }
 
-    /// <summary>Applies the preset <paramref name="name"/>, a built-in one with <paramref name="builtIn"/>, replacing the environment. What it did, or why not.</summary>
+    /// <summary>
+    /// Applies the preset <paramref name="name"/>, a built-in one with <paramref name="builtIn"/>, replacing the environment. What it did, or why
+    /// not (another GPose Together member has control of the scene, <see cref="PoseSession.SceneHeldBy"/>).
+    /// </summary>
     public static (EnvironmentApplied? Applied, string? Problem) Apply(PoseSession session, string name, bool builtIn, string reason)
     {
+        if (session.SceneHeldBy() is { } held)
+            return (null, held);
         var store = session.EnvironmentPresets;
         if ((builtIn ? store.FindBuiltIn(name) : store.Find(name)) is not { } preset)
             return (null, EnvironmentPresetStore.NoPreset);

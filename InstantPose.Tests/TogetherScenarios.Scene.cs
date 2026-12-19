@@ -25,6 +25,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneNoEcho);
         Scenarios.Run(SceneLocksDeferNewer);
         Scenarios.Run(SceneControllerOnlyStates);
+        Scenarios.Run(SceneRevertsOwnStates);
         Scenarios.Run(SceneFollowOffOn);
         Scenarios.Run(SceneOwnerLeaves);
         Scenarios.Run(SceneJoinSnapshot);
@@ -449,6 +450,8 @@ internal static partial class TogetherScenarios
         Tick(players, 5);
         Assertions.Check(a.Rig().States.Text("void") == before && c.Rig().States.Text("void") == before && a.Rig().Sync.Latest("void") is { } kept &&
                          SceneStates.ReadVoid(kept) is { On: false }, "a member without the role changing its own void mode sends nothing");
+        Assertions.Check(b.Rig().States.Text("void") == before && b.Rig().Sync.Reverted == 1 && a.Rig().Sync.Reverted == 0 && c.Rig().Sync.Reverted == 0,
+            $"and, following, its own void mode is put back to the lobby's ({b.Rig().Sync.Reverted} put back)");
         b.Session.Send(new StatePayload("void", SceneStates.Write(new VoidState(true))));
         Tick(players, 3);
         Assertions.Check(a.Session.Dropped(DropReason.ControllerOnly) == 1 && c.Session.Dropped(DropReason.ControllerOnly) == 1 && c.Rig().States.Text("void") == before,
@@ -459,10 +462,82 @@ internal static partial class TogetherScenarios
         Assertions.Check(b.Rig().States.Text("env") == a.Rig().States.Text("env") && c.Rig().States.Text("env") == a.Rig().States.Text("env") &&
                          b.Rig().States.Text("stage") == a.Rig().States.Text("stage") && c.Rig().States.Text("stage") == a.Rig().States.Text("stage"),
             "the controller's environment and stage reach both members");
-        Assertions.Check(b.Rig().States.Text("void") == SceneStates.Write(new VoidState(true)).ToJsonString(),
-            "a member's own void mode, which the controller never changed, stays its own");
+        Assertions.Check(b.Rig().States.Text("void") == before && b.Rig().Sync.Reverted == 1,
+            "the void mode put back stays the lobby's; the controller's other states applied over it put nothing back");
         foreach (var player in players)
             player.Session.Dispose();
+    }
+
+    /// <summary>
+    /// The remote's backstop on the sync alone (no role): your own change to a state the lobby holds goes back to the lobby's with Follow on and
+    /// is never sent; with Follow off it is kept, unsent; nothing is put back while the snapshot is owed, only once it has settled the states;
+    /// the controller's own change still goes out.
+    /// </summary>
+    static void SceneRevertsOwnStates()
+    {
+        long now = 0;
+        var lobbyVoid = SceneStates.Write(new VoidState(true));
+        var states = new FakeStates();
+        var sync = new SceneSync(new StubScene(), states, () => now);
+        sync.Start(2, 1, false);
+        List<Outgoing> StatesOut(SceneSync from, int controller) => [.. from.Take(controller).Where(due => due.Payload is StatePayload)];
+        sync.Receive(new StatePayload("void", lobbyVoid), 100);
+        sync.Tick(1);
+        now += 200;
+        Assertions.Require(states.Text("void") == lobbyVoid.ToJsonString() && StatesOut(sync, 1).Count == 0 && sync.Reverted == 0,
+            "the controller's void applied: nothing put back, nothing sent");
+        states.Now["void"] = SceneStates.Write(new VoidState(false));
+        now += 200;
+        var sent = StatesOut(sync, 1);
+        sync.Tick(1);
+        Assertions.Check(sent.Count == 0 && sync.Reverted == 1 && states.Text("void") == lobbyVoid.ToJsonString() && sync.Pending == 0,
+            "Follow on, without the role: your own void put back to the lobby's on the next tick, never sent");
+        now += 200;
+        var after = StatesOut(sync, 1);
+        sync.Tick(1);
+        Assertions.Check(after.Count == 0 && sync.Reverted == 1 && states.Applies.Count(kind => kind == "void") == 2, "put back once: read back the same, nothing more");
+
+        sync.Follow = false;
+        states.Now["void"] = SceneStates.Write(new VoidState(false));
+        now += 200;
+        var off = StatesOut(sync, 1);
+        sync.Tick(1);
+        Assertions.Check(off.Count == 0 && sync.Reverted == 1 && SceneStates.ReadVoid(states.Now["void"]) is { On: false },
+            "Follow off: your own void kept, not sent, not put back");
+
+        // A newcomer still owed the snapshot: its own state stays until the snapshot has settled the states, then goes back.
+        var newStates = new FakeStates();
+        var newcomer = new SceneSync(new StubScene(), newStates, () => now);
+        newcomer.Start(3, 1, true);
+        newcomer.Receive(new StatePayload("void", lobbyVoid), 300);
+        newcomer.Tick(1);
+        newStates.Now["void"] = SceneStates.Write(new VoidState(false));
+        now += 200;
+        newcomer.Take(1);
+        newcomer.Tick(1);
+        Assertions.Check(newcomer.AwaitingSnapshot && newcomer.Reverted == 0 && SceneStates.ReadVoid(newStates.Now["void"]) is { On: false },
+            "the snapshot owed: nothing put back yet");
+        var holderStates = new FakeStates();
+        holderStates.Now["void"] = (JsonObject)lobbyVoid.DeepClone();
+        var holder = new SceneSync(new StubScene(), holderStates, () => now);
+        holder.Start(1, 1, false);
+        now += 200;
+        foreach (var first in StatesOut(holder, 1))
+            first.Sent!(50);
+        foreach (var chunk in holder.Snapshot(3))
+            newcomer.Receive((SnapPayload)chunk.Payload, [1, 3]);
+        now += 200;
+        var settled = StatesOut(newcomer, 1);
+        newcomer.Tick(1);
+        Assertions.Check(!newcomer.AwaitingSnapshot && settled.Count == 0 && newcomer.Reverted == 1 && newStates.Text("void") == lobbyVoid.ToJsonString(),
+            $"the snapshot settled: your own void put back then, never sent ({newcomer.Reverted} put back)");
+
+        // The controller's own change goes out as before, nothing put back.
+        holderStates.Now["void"] = SceneStates.Write(new VoidState(false));
+        now += 200;
+        var changed = StatesOut(holder, 1);
+        Assertions.Check(changed is [{ Payload: StatePayload { StateKind: "void" } }] && holder.Reverted == 0 && SceneStates.ReadVoid(holderStates.Now["void"]) is { On: false },
+            "the controller's own change to its void still goes out");
     }
 
     static void SceneFollowOffOn()

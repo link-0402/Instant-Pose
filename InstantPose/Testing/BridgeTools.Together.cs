@@ -99,6 +99,8 @@ internal sealed partial class BridgeTools
             ["ghostLobby"] = dev.GhostLobby,
             ["you"] = session.You,
             ["controller"] = session.Controller,
+            ["host"] = session.Host,
+            ["asking"] = session.Asking,
             ["problem"] = session.Problem,
             ["note"] = session.Note,
             ["reconnect"] = session.State == TogetherState.Reconnecting
@@ -110,6 +112,7 @@ internal sealed partial class BridgeTools
             })]),
             ["heldActors"] = session.Scene?.HeldActors,
             ["swept"] = session.Scene?.Swept,
+            ["reverted"] = session.Scene?.Reverted,
             ["superseded"] = session.Dropped(DropReason.Superseded),
             ["members"] = new JsonArray(session.Members.Select(member => (JsonNode)new JsonObject
             {

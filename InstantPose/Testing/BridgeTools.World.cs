@@ -23,7 +23,10 @@ namespace InstantPose.Testing;
 /// as the World editor's Stage section does, short unless compact is false; stage_on with territory shows a duty's stage (its curated file, else
 /// generated). stage_layout (read only) reads a duty's generated stage in summary (<see cref="StageGenerator"/>). stage_layers reads a duty's
 /// generated stage's layers, turns one on or off (layer, by index or name, and on) or puts the defaults back (reset), as the Stage section's
-/// Layers do, kept for the duty in the settings unsaved (release_settings puts them back).
+/// Layers do, kept for the duty in the settings unsaved (release_settings puts them back). While another GPose Together member has control of
+/// the scene (<see cref="PoseSession.SceneHeldBy"/>), every change the lobby shares (time, weather, sections, water, release_all, the void, the
+/// stage's show, removal, move, duty sky, radius and layers, env_apply, preset_apply) is refused with the same words the World editor shows;
+/// the house, the festivals and the stage's floor, ground, duty weather and animated states aren't shared and go on.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -66,6 +69,7 @@ internal sealed partial class BridgeTools
             case "release_all":
                 return OnFramework(() =>
                 {
+                    SceneRefused();
                     var result = session.WorldLocks.ReleaseAll("instantpose_world release_all");
                     var shown = session.WorldVoid.Restore("instantpose_world release_all");
                     return WorldReply(arguments, scans, $"Released all world: put back {result.Written}, let go {result.LetGo}, left {result.Dropped}; "
@@ -80,6 +84,8 @@ internal sealed partial class BridgeTools
                 return OnFramework(() =>
                 {
                     var scenery = session.WorldVoid;
+                    if (action != "void_get")
+                        SceneRefused();
                     string message;
                     if (action == "void_on")
                     {
@@ -136,6 +142,9 @@ internal sealed partial class BridgeTools
                 return OnFramework(() =>
                 {
                     var stage = session.Stage;
+                    // What the lobby shares of the stage: its show, removal, place, duty sky and radius.
+                    if (action is "stage_on" or "stage_off" or "stage_move" || action == "stage_sky" && skyOn != null || action == "stage_set" && radius != null)
+                        SceneRefused();
                     string message;
                     switch (action)
                     {
@@ -215,6 +224,8 @@ internal sealed partial class BridgeTools
                     var zone = asked is { } given ? (uint)given : stage.Scene?.Territory ?? session.WorldState.Territory;
                     if (stage.Catalog.Scenes.Any(scene => scene.Territory == zone))
                         throw new ArgumentException($"stage_layers: zone {zone}: {WorldStage.HandMade}");
+                    if (reset || layerOn != null)
+                        SceneRefused();
                     string message;
                     if (reset)
                     {
@@ -292,6 +303,7 @@ internal sealed partial class BridgeTools
                 {
                     if (!session.GPose.IsGPosing)
                         throw new ArgumentException(EnvironmentRecords.NotGPosing);
+                    SceneRefused();
                     var applied = EnvironmentRecords.Apply(record, true, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
                     var node = WorldReply(arguments, scans, $"Applied {(applied.Applied == WorldParts.None ? "nothing" : applied.Applied.ToString())}"
                         + $"{(applied.Notes.Count > 0 ? $"; {applied.Notes.Count} part(s) refused" : string.Empty)}.", true);
@@ -803,6 +815,7 @@ internal sealed partial class BridgeTools
     {
         var water = session.WorldWaterHousing;
         var op = String(arguments, "op") ?? throw new ArgumentException("water: give op, freeze or unfreeze.");
+        SceneRefused();
         switch (op)
         {
             case "freeze":
@@ -914,6 +927,7 @@ internal sealed partial class BridgeTools
         var all = string.Equals(name, "all", StringComparison.OrdinalIgnoreCase);
         var sections = all ? WorldParts.Sections : EnvFields.Parse(name) ?? throw new ArgumentException($"section: '{name}' isn't a section: sky, lighting, stars, fog, clouds, rain, dust, wind or all.");
         var op = String(arguments, "op") ?? throw new ArgumentException("section: give op, on, set, off or release.");
+        SceneRefused();
         switch (op)
         {
             case "on":
@@ -1035,6 +1049,7 @@ internal sealed partial class BridgeTools
     {
         var locks = session.WorldLocks;
         var op = String(arguments, "op") ?? throw new ArgumentException("time: give op, lock, set or release.");
+        SceneRefused();
         switch (op)
         {
             case "lock":
@@ -1068,6 +1083,8 @@ internal sealed partial class BridgeTools
     {
         var locks = session.WorldLocks;
         var op = String(arguments, "op") ?? throw new ArgumentException("weather: give op, list, set or release.");
+        if (op != "list")
+            SceneRefused();
         switch (op)
         {
             case "list":
@@ -1091,6 +1108,12 @@ internal sealed partial class BridgeTools
         if (problem != null)
             throw new ArgumentException(problem);
     }
+
+    /// <summary>
+    /// Refuses a change the GPose Together lobby shares (the environment, void mode, the studio set, the stage) while another member has control
+    /// of the scene, with the World editor's words (<see cref="PoseSession.SceneHeldBy"/>). Framework thread.
+    /// </summary>
+    private void SceneRefused() => Refuse(session.SceneHeldBy());
 
     private static string TimeText(long? time) => time is { } t
         ? $"{t} ({EorzeaClock.Text(EorzeaClock.MinuteOfDay(t))}, day {EorzeaClock.DayOfMonth(t)}, month {EorzeaClock.MonthOfYear(t)}, year {EorzeaClock.YearOf(t)})"

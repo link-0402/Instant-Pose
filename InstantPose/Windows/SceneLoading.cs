@@ -241,8 +241,10 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public string? SelectCamera(int camera) => session.Cameras.Select(camera);
 
-    public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment) =>
-        EnvironmentRecords.Apply(environment, session.GPose.IsGPosing, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
+    /// <summary>The scene's environment, unless another GPose Together member has control of the scene: then the lobby's stays, said in a note (the rest still loads).</summary>
+    public EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment) => session.SceneHeldBy() is { } held
+        ? new EnvironmentApplied(WorldParts.None, [$"not applied, the lobby's stays. {held}"])
+        : EnvironmentRecords.Apply(environment, session.GPose.IsGPosing, session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
 
     public string? ApplyEffects(PostFxRecord effects) => session.PostFx.ApplyRecord(effects);
 

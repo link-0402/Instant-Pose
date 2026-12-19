@@ -133,9 +133,19 @@ internal sealed class TogetherStates(PoseSession session) : ISceneStates
         // The lobby's layers, never written to the settings; a duty still being read builds them once it is.
         if (want.Layers is { } layers && StageIds.Territory(want.Id) is { } zone && stage.SetLobbyLayers(zone, layers.ToHashSet()) == WorldStage.Scanning)
             return ApplyResult.Deferred;
-        // The controller's stage still being read there: shown here once it stands, where it stands.
+        // The controller's stage still being read there: shown here once it stands, where it stands (its next record has the place). Until then
+        // the lobby has nothing standing: a show pending here or a stage shown gives way, but for the controller's own pick being read (its
+        // record re-applied here, the backstop's or a role taken back), which then sends its place.
         if (want.At is not { } at)
+        {
+            if (stage.PendingShow != want.Id || session.TogetherLocks?.HasControl != true)
+            {
+                stage.CancelPending();
+                if (stage.On)
+                    stage.Hide();
+            }
             return ApplyResult.Applied;
+        }
         if (stage.Scene?.Id == want.Id)
             return stage.MoveTo(at) == WorldStage.NotGPosing ? ApplyResult.Deferred : ApplyResult.Applied;
         if (stage.PendingShow == want.Id)
