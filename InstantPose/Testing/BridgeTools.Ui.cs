@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Dalamud.Bindings.ImGui;
 using InstantPose.Camera;
 using InstantPose.Posing;
+using InstantPose.Posing.Contact;
 using InstantPose.Windows;
 using NQuaternion = System.Numerics.Quaternion;
 
@@ -39,9 +40,26 @@ internal sealed partial class BridgeTools
             AwaitCapture(bodyKey);
         var full = action == "state" || String(arguments, "detail") == "full";
         var sections = arguments["sections"] is JsonArray wanted ? wanted.Select(name => name?.GetValue<string>() ?? string.Empty).ToHashSet(StringComparer.Ordinal) : null;
+        // ik_drag begins on one frame, waits here for the bodies hand contact reads (the framework thread runs on), then steps and ends.
+        IkDragPlan? plan = null;
+        if (action == "ik_drag")
+        {
+            plan = OnFramework(() => IkDragBegin(arguments));
+            if (OnFramework(() => editor.ContactBuild) is { } build)
+            {
+                try
+                {
+                    build.Wait(TimeSpan.FromSeconds(10));
+                }
+                catch (AggregateException)
+                {
+                    // The release reports that the bodies couldn't be read.
+                }
+            }
+        }
         return OnFramework(() =>
         {
-            var message = UiAction(action, arguments);
+            var message = plan != null ? IkDragSteps(plan) : UiAction(action, arguments);
             var reply = full ? Sections(UiState(message), sections) : UiSummary(message);
             if (action == "reach")
                 reply["reachMiss"] = editor.LastReachMiss is { } miss ? Round(miss) : null;
@@ -157,6 +175,7 @@ internal sealed partial class BridgeTools
                 if (!overlay.Wanted)
                     throw new ArgumentException("The overlay doesn't draw (overlay Off, the window closed or out of GPose): a drag ends when it stops drawing.");
                 var matrix = editor.GizmoMatrix() ?? throw new ArgumentException("No primary bone, or it can't be read this frame.");
+                editor.ContactHeld = Bool(arguments, "alt");
                 if (!editor.GizmoBegin(matrix, DragSource.Tool))
                     throw new ArgumentException(Refusal("The drag didn't begin: a gesture is under way or the pose isn't copied yet."));
                 return "Drag began.";
@@ -178,7 +197,7 @@ internal sealed partial class BridgeTools
             case "ik":
                 return IkSettings(arguments);
             case "ik_drag":
-                return IkDragAction(arguments);
+                return IkDragSteps(IkDragBegin(arguments));
             case "reach":
                 return ReachAction(arguments);
             case "ball":
@@ -533,7 +552,10 @@ internal sealed partial class BridgeTools
         };
     }
 
-    /// <summary>ik: sets the IK box, the Bend slider, the Whole arm and Hold head boxes and the Hold boxes the primary bone's drag shows, as the window's controls do.</summary>
+    /// <summary>
+    /// ik: sets the IK box, the Bend slider, the Whole arm and Hold head boxes, the Hand contact box and its Fit (hand_contact, fit) and the Hold
+    /// boxes the primary bone's drag shows, as the window's controls do.
+    /// </summary>
     private string IkSettings(JsonObject arguments)
     {
         if (arguments["enabled"] is JsonValue)
@@ -544,6 +566,10 @@ internal sealed partial class BridgeTools
             editor.Holds.WholeArm = Bool(arguments, "whole_arm");
         if (arguments["hold_head"] is JsonValue)
             editor.Holds.ArmHoldsHead = Bool(arguments, "hold_head");
+        if (arguments["hand_contact"] is JsonValue)
+            editor.Holds.HandContact = Bool(arguments, "hand_contact");
+        if (String(arguments, "fit") is { } fit)
+            editor.Holds.Fit = ContactFits.Parse(fit) ?? throw new ArgumentException($"Unknown fit '{fit}': {string.Join(", ", ContactFits.Names)}.");
         if (arguments["holds"] is JsonObject holds)
         {
             var choice = editor.Choice;
@@ -558,15 +584,21 @@ internal sealed partial class BridgeTools
                 editor.Holds.Hold(head, name, value is JsonValue held && held.TryGetValue<bool>(out var flag) && flag);
             }
         }
+        // A tool drag under way follows a Hand contact or Fit change at once, as a mouse drag does on its next frame.
+        editor.ContactCheck();
         return "IK set.";
     }
 
     /// <summary>
     /// ik_drag: one gizmo drag through the handlers ImGuizmo's drag calls (begin, steps, end), the gizmo matrix moved by move (model
     /// space) or turned by turn (degrees, turn_space) over steps equal steps. IK runs as the IK box has it. A move is the on-actor gizmo's
-    /// drag; a turn is a rotate drag only the Bridge makes (the window turns with the ball), kept for the IK turn checks.
+    /// drag; a turn is a rotate drag only the Bridge makes (the window turns with the ball), kept for the IK turn checks. alt holds the Hand
+    /// contact modifier for the drag; with contact on, the tool waits after the begin (up to 10 s) for the bodies to be read.
     /// </summary>
-    private string? IkDragAction(JsonObject arguments)
+    private sealed record IkDragPlan(Vector3 Scale, NQuaternion Rotation, Vector3 Position, Vector3 Move, NQuaternion Turn, bool BoneSpace, int Steps);
+
+    /// <summary>ik_drag's begin, see <see cref="IkDragPlan"/>.</summary>
+    private IkDragPlan IkDragBegin(JsonObject arguments)
     {
         if (editor.Drag != null)
             throw new ArgumentException($"A {editor.Drag} drag is under way.");
@@ -584,12 +616,22 @@ internal sealed partial class BridgeTools
         if (space is not ("bone" or "model"))
             throw new ArgumentException($"Unknown turn_space '{space}'.");
         var steps = Math.Max(1, Int(arguments, "steps") ?? 1);
+        editor.ContactHeld = Bool(arguments, "alt");
         if (!editor.GizmoBegin(start, DragSource.Tool, operation))
             throw new ArgumentException(Refusal("The drag didn't begin: a gesture is under way or the pose isn't copied yet."));
+        return new IkDragPlan(scale, rotation, position, move, turn, space == "bone", steps);
+    }
+
+    /// <summary>ik_drag's steps and end, after <see cref="IkDragBegin"/>.</summary>
+    private string? IkDragSteps(IkDragPlan plan)
+    {
+        var (scale, rotation, position, move, turn, boneSpace, steps) = plan;
+        if (editor.Drag != DragSource.Tool)
+            throw new ArgumentException("The drag ended before its steps (the gesture was dropped).");
         for (var i = 1; i <= steps; i++)
         {
             var part = NQuaternion.Slerp(NQuaternion.Identity, turn, (float)i / steps);
-            var turned = space == "bone" ? rotation * part : part * rotation;
+            var turned = boneSpace ? rotation * part : part * rotation;
             var matrix = Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(NQuaternion.Normalize(turned)) *
                          Matrix4x4.CreateTranslation(position + move * i / steps);
             if (!editor.GizmoStep(matrix))
@@ -701,6 +743,10 @@ internal sealed partial class BridgeTools
             ["wholeArm"] = editor.Holds.WholeArm,
             ["holdHead"] = editor.Holds.ArmHoldsHead,
             ["wholeArmTip"] = choice.ArmTip,
+            ["handContactShown"] = choice.Contacts,
+            ["handContact"] = editor.Holds.HandContact,
+            ["fit"] = editor.Holds.Fit.ToString(),
+            ["contact"] = ContactNode(),
             ["motionFrozen"] = editor.MotionFrozen,
             ["faceCameraTurnsHead"] = editor.FaceCameraTurnsHead,
         };
@@ -739,6 +785,40 @@ internal sealed partial class BridgeTools
             node["last"] = solve;
         }
         return node;
+    }
+
+    /// <summary>
+    /// What the last hand-contact solve did (world metres, degrees), how the bodies' read for the drag stands, and the drawn palm's offset from
+    /// the built one the drag measured at its start (model units, in the forearm's frame; Customize+ scale shows it); null before the first.
+    /// </summary>
+    private JsonObject? ContactNode()
+    {
+        var offset = editor.ContactDrawnOffset is { } drawn ? Vector(drawn) : null;
+        if (editor.LastContact is not { } last)
+            return editor.ContactBuild != null || offset != null
+                ? new JsonObject { ["build"] = editor.ContactBuild?.Status.ToString(), ["drawnOffset"] = offset }
+                : null;
+        return new JsonObject
+        {
+            ["drawnOffset"] = offset,
+            ["cutShort"] = last.CutShort,
+            ["snapped"] = last.Snapped,
+            ["full"] = last.Full,
+            ["outOfReach"] = last.OutOfReach,
+            ["distance"] = last.Distance is { } distance ? Round(distance) : null,
+            ["gap"] = last.Gap is { } gap ? Round(gap) : null,
+            ["targetGap"] = Round(last.TargetGap),
+            ["turn"] = last.Turn is { } turn ? Round(turn) : null,
+            ["tilt"] = last.Tilt is { } tilt ? Round(tilt) : null,
+            ["slides"] = last.Slides,
+            ["actor"] = last.Actor,
+            ["bone"] = last.Bone,
+            ["touching"] = new JsonArray(last.Touching.Select(finger => (JsonNode)JsonValue.Create(finger)).ToArray()),
+            ["wristExcess"] = Round(last.WristExcess),
+            ["candidates"] = last.Candidates,
+            ["milliseconds"] = Round((float)last.Milliseconds),
+            ["build"] = editor.ContactBuild?.Status.ToString(),
+        };
     }
 
     /// <summary>The gizmo's matrix moved from <paramref name="current"/> by the turn, move and scale factor the arguments give.</summary>

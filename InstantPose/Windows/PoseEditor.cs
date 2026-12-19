@@ -2,7 +2,8 @@ using System.Numerics;
 using InstantPose.Camera;
 using InstantPose.Game;
 using InstantPose.Posing;
-using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
+using InstantPose.Posing.Contact;
+using Character =FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 
 namespace InstantPose.Windows;
 
@@ -51,6 +52,17 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     // Each changed bone's mirror mode in the gesture's partial (by index), null when no bone of the gesture has one.
     private Func<int, MirrorMode>? twinMode;
     private Func<int, bool>? twinLocked;
+
+    // A hand drag's contact (null when the drag isn't a hand's IK move), the bodies' build it waits for, where the posed actor stood when
+    // that began, the bodies once read (seen from there, before a gaze's turn), the last change a gizmo drag sent (the release solves it in
+    // full), whether the next send is that full solve, and the contact state the last send ran with (on and read, and its Fit).
+    private HandContactDrag? contactDrag;
+    private Task<SurfaceBuild>? contactBuild;
+    private Matrix4x4 contactWorld;
+    private ContactSurface? contactBase;
+    private PoseChange? lastChange;
+    private bool contactFull;
+    private (bool On, ContactFit Fit)? contactSent;
 
     // The IK row, worked out again when the primary bone, its part or the IK box changes.
     private IkChoice choice;
@@ -259,6 +271,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                     Drags = false,
                     Bends = false,
                     Arms = false,
+                    Contacts = false,
                     Holds = DragHold.None,
                     Tip = $"{BoneNames.Readable(wanted.Primary!)} is locked. Unlock it to pose it.",
                 };
@@ -269,6 +282,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                     Drags = false,
                     Bends = false,
                     Arms = false,
+                    Contacts = false,
                     Tip = $"{BoneNames.Readable(held)} is locked and this drag would bend it, so the gizmo moves the bone alone. Unlock it" +
                           (choice.Holds != DragHold.None ? " or untick it." : "."),
                 };
@@ -1156,6 +1170,10 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var twin = twinDrag;
         var twinAt = twinIndex;
         var twinHow = twinDragMode;
+        var contact = ik is { Moves: not IkMove.None } && change.Moves ? ContactNow() : null;
+        if (contactDrag != null)
+            contactSent = contact != null ? (true, Holds.Fit) : (false, ContactFit.Natural);
+        var full = contactFull;
         Vector3? twinAim = null;
         float? primaryMiss = null;
         var sent = session.Gestures.Update(pose =>
@@ -1174,15 +1192,34 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             else if (ik is { Moves: not IkMove.None } && framed.Moves)
             {
                 target = ik.Move(pose, framed.Move, bend);
+                var plainTarget = target;
+                Vector3? settled = null;
+                // The palm settles on a body near it: quick while dragging, in full on release. The bodies are drawn with the gaze's turn of
+                // the chest, which this pose hasn't got: the surface is seen through it, so a spot and the solve agree.
+                if (contact != null)
+                {
+                    contact.Surface = contactBase!.Seen(ContactGaze(view, active.Partial) * contactWorld);
+                    target = contact.Apply(pose, target, pose[primary].Position + framed.Move, bend, full);
+                    settled = contact.Last?.Aim;
+                }
                 if (twin == null)
-                    return mode != null ? PoseMirror.Twinned(active.Partial, pose, target, mode, locked) : target;
+                {
+                    if (mode == null)
+                        return target;
+                    // The twins take the plain drag's change; the contact's hand turn and curl stay on the dragged hand.
+                    var twinned = PoseMirror.Twinned(active.Partial, pose, plainTarget, mode, locked);
+                    return ReferenceEquals(target, plainTarget) || active.Partial.Description is not { } description
+                        ? twinned
+                        : HandContactDrag.Overlay(description, plainTarget, target, twinned);
+                }
                 if (active.Partial.Description is not { } skeleton)
                     return target;
-                // The twin solves to its own aim with its own Bend, as the mirror mode makes them (PoseMirror.TwinAim, TwinBend).
-                twinAim = PoseMirror.TwinAim(skeleton, pose, primary, twinAt, framed.Move, twinHow);
+                // The twin solves to its own aim with its own Bend, as the mirror mode makes them (PoseMirror.TwinAim, TwinBend): the primary's
+                // move as the contact aimed it when it settled, mirrored.
+                twinAim = PoseMirror.TwinAim(skeleton, pose, primary, twinAt, settled is { } wrist ? wrist - pose[primary].Position : framed.Move, twinHow);
                 var both = twin.MoveTo(target, twinAim.Value, PoseMirror.TwinBend(bend, twinHow));
-                // The primary's miss as the twin's solve left it.
-                primaryMiss = Vector3.Distance(both[primary].Position, pose[primary].Position + framed.Move);
+                // The primary's miss as the twin's solve left it, against where it was aimed.
+                primaryMiss = Vector3.Distance(both[primary].Position, settled ?? pose[primary].Position + framed.Move);
                 return both;
             }
             else if (pivot)
@@ -1196,7 +1233,112 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             LastIk = twin?.Last is { } other && twinAim is { } aimed
                 ? solved with { Miss = primaryMiss ?? solved.Miss, TwinEnd = other.EndName, TwinAim = aimed, TwinMiss = other.Miss }
                 : solved;
+        if (sent && contact?.Last is { } touched)
+            LastContact = touched;
         return sent;
+    }
+
+    // ---- Hand contact ----
+
+    /// <summary>How far around the dragged shoulder the bodies are read for hand contact, world metres.</summary>
+    public const float ContactRadius = 1.2f;
+
+    /// <summary>Whether the contact modifier (Alt) is held: it switches the Hand contact box for the drag. The overlay sets it each frame of a mouse drag.</summary>
+    public bool ContactHeld { get; set; }
+
+    /// <summary>What the last hand-contact solve did, for the Bridge tool; null before the first.</summary>
+    public HandContactResult? LastContact { get; private set; }
+
+    /// <summary>The bodies' build the drag under way waits for, null when none began.</summary>
+    public Task<SurfaceBuild>? ContactBuild => contactBuild;
+
+    /// <summary>
+    /// The drag's contact when the box (switched by <see cref="ContactHeld"/>) has it on and the bodies are read; the build begins the first time
+    /// it is on. Null otherwise: the drag is the plain one.
+    /// </summary>
+    private HandContactDrag? ContactNow()
+    {
+        if (contactDrag == null || !Holds.ContactFor(ContactHeld))
+            return null;
+        if (contactBuild == null)
+            BeginContactBuild();
+        if (contactBase == null && contactBuild is { IsCompletedSuccessfully: true } built)
+            contactDrag.Surface = contactBase = new ContactSurface(built.Result.Surface, contactWorld);
+        contactDrag.Fit = Holds.Fit;
+        return contactBase != null ? contactDrag : null;
+    }
+
+    /// <summary>The contact state a send would run with now: on with the bodies read, and the Fit (Natural when off, which doesn't matter then).</summary>
+    private (bool On, ContactFit Fit) ContactState() => ContactNow() != null ? (true, Holds.Fit) : (false, ContactFit.Natural);
+
+    /// <summary>
+    /// Sends the gizmo drag's last change again when the contact state changed since it was sent (Alt pressed or let go, the box or the Fit
+    /// changed, or the bodies came in) without the mouse moving. The overlay calls it each frame of a drag; the release calls it first.
+    /// </summary>
+    public void ContactCheck()
+    {
+        if (Drag != null && contactDrag != null && lastChange is { Moves: true } change && Editing && contactSent != ContactState())
+            Send(change);
+    }
+
+    /// <summary>The drawn palm's offset from the built one the drag measured at its start, in the forearm's frame, model units; null without contact.</summary>
+    public Vector3? ContactDrawnOffset => contactDrag?.Offset;
+
+    /// <summary>A body gaze's turn of the chest the arm hangs from (<see cref="HandContactDrag.Gazed"/>), identity without one.</summary>
+    private static Matrix4x4 ContactGaze(GazeView? view, PartialSkeleton partial) =>
+        view != null && partial.IndexOf(GazeRig.Back) is var chest and >= 0 && chest < view.Built.Length
+            ? HandContactDrag.Gazed(view.Built[chest], view.Shown[chest])
+            : Matrix4x4.Identity;
+
+    /// <summary>
+    /// Reads the bodies near the dragged shoulder (<see cref="ContactRadius"/>), on the thread pool after a copy here: the posed actor without the
+    /// dragged arm (<c>j_ude_a</c> and every bone below it, fingers and the arm's helpers included, and the shoulder pad <c>n_hkata</c> with its
+    /// child bones), and every other tracked actor whose chest is within the radius and 0.8 m more. Read once per drag, never again while it lasts.
+    /// </summary>
+    private void BeginContactBuild()
+    {
+        if (contactDrag == null || contactBuild != null || Live() is not { } shown || shown.Partial(0) is not { } body || contactDrag.Palm.Upper >= body.Length)
+            return;
+        contactWorld = PoseGizmo.World(shown.Position, shown.Rotation, shown.Scale);
+        var shoulder = Vector3.Transform(body[contactDrag.Palm.Upper].Position, contactWorld);
+        var side = contactDrag.Palm.Side == MotionSide.Left ? "_l" : "_r";
+        var requests = new List<SurfaceRequest> { new(ActorIndex, session.Surfaces.WithBonesBelow(ActorIndex, ["j_ude_a" + side, "n_hkata" + side])) };
+        foreach (var other in session.Tracker.Actors)
+            if (other.ObjectIndex != ActorIndex && session.Surfaces.BoneWorld(other.ObjectIndex, "j_sebo_c") is { } chest &&
+                Vector3.Distance(chest, shoulder) <= ContactRadius + .8f)
+                requests.Add(new SurfaceRequest(other.ObjectIndex, new HashSet<string>()));
+        try
+        {
+            contactBuild = session.Surfaces.BuildAsync(requests, shoulder, ContactRadius, outerLayer: true);
+        }
+        catch (Exception e)
+        {
+            contactBuild = Task.FromException<SurfaceBuild>(e);
+        }
+    }
+
+    /// <summary>
+    /// The release of a drag with contact on: the full solve of its last change, sent into the same gesture. The status line to show after, or
+    /// null: out of reach, or the bodies weren't read yet.
+    /// </summary>
+    private string? SettleContact()
+    {
+        if (contactDrag == null || !Holds.ContactFor(ContactHeld) || lastChange is not { Moves: true } change || !Editing)
+            return null;
+        if (ContactNow() == null)
+            return contactBuild is { IsFaulted: true } or { IsCanceled: true }
+                ? $"{gestureName}: done. Hand contact couldn't read the bodies."
+                : $"{gestureName}: done. Hand contact wasn't ready yet.";
+        contactFull = true;
+        try
+        {
+            Send(change);
+        }
+        finally
+        {
+            contactFull = false;
+        }
+        return LastContact is { Full: true, OutOfReach: true } ? HandContactDrag.OutOfReach : null;
     }
 
     private void Finish()
@@ -1219,6 +1361,12 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         twinIndex = -1;
         twinMode = null;
         twinLocked = null;
+        contactDrag = null;
+        contactBuild = null;
+        contactBase = null;
+        contactSent = null;
+        lastChange = null;
+        ContactHeld = false;
         Drag = null;
         BallDragging = false;
         FieldEditing = false;
@@ -1232,9 +1380,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>
     /// A gizmo drag begins from the gizmo's matrix <paramref name="start"/> (model space). The on-actor gizmo only moves
     /// (<paramref name="operation"/> Translate, the default): with IK it drags the bone where it can, else it moves the bone alone. The other
-    /// operations are the Bridge's (a turn solves the joints with IK; a scale never uses it).
+    /// operations are the Bridge's (a turn solves the joints with IK; a scale never uses it). A hand's IK move settles its palm on a body near it
+    /// while the Hand contact box (switched by <see cref="ContactHeld"/>) is on, unless <paramref name="contact"/> is false (Reach to's one-step move):
+    /// the bodies are read from the drag's start, and nothing settles until they are.
     /// </summary>
-    public bool GizmoBegin(Matrix4x4 start, DragSource source, GizmoOperation operation = GizmoOperation.Translate)
+    public bool GizmoBegin(Matrix4x4 start, DragSource source, GizmoOperation operation = GizmoOperation.Translate, bool contact = true)
     {
         var ik = Choice;
         if (Drag != null || !Start("Gizmo", ik.Drags && operation is GizmoOperation.Translate or GizmoOperation.Universal,
@@ -1244,6 +1394,22 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         dragAt = start;
         dragOperation = operation;
         Drag = source;
+        contactDrag = contact && ik.Contacts && Slot == SkeletonSlot.Body && ikDrag is { Moves: IkMove.Reach or IkMove.ArmReach } drag &&
+                      gesture!.Key.Partial == 0 && gesture.Partial.Description is { } skeleton
+            ? HandContactDrag.For(skeleton, primaryIndex, drag, LockedIn(Slot, 0, skeleton))
+            : null;
+        LastContact = null;
+        if (contactDrag != null)
+        {
+            contactDrag.OwnActor = ActorIndex;
+            // The drawn palm against the built one (Customize+ scale shows the hand elsewhere), measured now, while the drawn pose is the start's.
+            var began = gesture!;
+            var view = session.Captures.Latest(began.Key) is { GazeTurned: true } gazed ? GazeView.Of(began.Partial, gazed, began.StartOffsets) : null;
+            if (Live()?.Partial(0) is { } drawn)
+                contactDrag.Offset = HandContactDrag.DrawnOffset(contactDrag.Palm, drawn, began.Start, ContactGaze(view, began.Partial));
+            if (Holds.ContactFor(ContactHeld))
+                BeginContactBuild();
+        }
         return true;
     }
 
@@ -1258,13 +1424,36 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             operation is GizmoOperation.Rotate or GizmoOperation.Universal,
             operation is GizmoOperation.Translate or GizmoOperation.Universal,
             operation == GizmoOperation.Scale);
+        lastChange = change;
         return Send(change);
     }
 
+    /// <summary>
+    /// The drag ends: with hand contact on, its full solve first, in the same undo step; with it switched off since the last frame (Alt let go),
+    /// that frame sent again without it. The drag ends whatever the solve does: one that fails is logged and the last pose sent stays.
+    /// </summary>
     public void GizmoEnd()
     {
-        if (Drag != null)
+        if (Drag == null)
+            return;
+        string? note = null;
+        try
+        {
+            if (!Holds.ContactFor(ContactHeld))
+                ContactCheck();
+            note = SettleContact();
+        }
+        catch (Exception e)
+        {
+            session.Log.Error(e, "Hand contact's solve on release failed; the drag keeps the last pose it sent.");
+            note = $"{gestureName}: done. Hand contact failed, so the hand stays as it was shown.";
+        }
+        finally
+        {
             Finish();
+        }
+        if (note != null)
+            LastGesture = note;
     }
 
     // ---- Reach to ----
@@ -1311,7 +1500,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var matrix = start!.Value;
         if (BoneReach.AimInModel(place!.Value.Position, matrix.Translation, PoseGizmo.World(live!.Position, live.Rotation, live.Scale), gap) is not { } aim)
             return LastGesture = "Can't reach the target: the actor's scale is invalid.";
-        if (!GizmoBegin(matrix, DragSource.Tool))
+        if (!GizmoBegin(matrix, DragSource.Tool, contact: false))
             return LastGesture = "The pose isn't ready yet. Try again.";
         gestureName = name;
         // This gesture's own IK: LastIk still holds an earlier drag's when this one solves none.

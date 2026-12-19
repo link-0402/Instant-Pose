@@ -192,6 +192,9 @@ internal sealed class PoseSession : IDisposable
 
     public GPoseService GPose { get; } = null!;
 
+    /// <summary>The plugin's log, for the editors' failures.</summary>
+    public IPluginLog Log => log;
+
     public ActorTracker Tracker { get; } = null!;
 
     /// <summary>Which tracked actor is your posed copy (usually 201, at a crowded spot 200), worked out again when the tracked actors change.</summary>

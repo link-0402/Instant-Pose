@@ -8,6 +8,7 @@ using Dalamud.Plugin.Services;
 using InstantPose.Camera;
 using InstantPose.Game;
 using InstantPose.Posing;
+using InstantPose.Posing.Contact;
 using LinkUi;
 
 namespace InstantPose.Windows;
@@ -1604,7 +1605,7 @@ internal sealed class PosingWindow : ToolWindow
     /// <summary>
     /// The IK row, after Instant Edit's gizmo row (<c>Ui/Timeline/BoneEditor.cs</c>, <c>DrawGizmoChoice</c>): the IK box with its tip and the
     /// Pivot box, the Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot,
-    /// with a hand's Whole arm box above it.
+    /// with a hand's Whole arm and Hand contact boxes above it.
     /// With no bone selected the IK box shows and sets the IK setting itself.
     /// </summary>
     private void DrawIk(PoseEditor editor)
@@ -1634,6 +1635,8 @@ internal sealed class PosingWindow : ToolWindow
             return;
         if (choice.Arms)
             DrawWholeArm(editor.Holds, choice.ArmTip);
+        if (choice.Contacts)
+            DrawContact(editor.Holds);
         Ui.Label("Bend");
         var bend = editor.DragBend;
         ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
@@ -1661,6 +1664,21 @@ internal sealed class PosingWindow : ToolWindow
         Ui.Tooltip("The head keeps facing the same way while the back leans.");
         if (lockTip != null)
             Ui.HintWrapped(lockTip);
+    }
+
+    /// <summary>A hand drag's Hand contact box (<see cref="HandContactDrag"/>) and its Fit; both kept while the plugin runs, as Whole arm is.</summary>
+    private static void DrawContact(DragHolds holds)
+    {
+        var on = holds.HandContact;
+        if (Ui.Checkbox("Hand contact##drag-contact", ref on))
+            holds.HandContact = on;
+        Ui.Tooltip("The palm settles on a body near it and the fingers curl to touch. Hold Alt to switch this for one drag.");
+        ImGui.SameLine();
+        var fit = (int)holds.Fit;
+        ImGui.SetNextItemWidth(90 * Theme.Current.Metrics.Scale);
+        if (Ui.Combo("##drag-contact-fit", ref fit, ContactFits.Names))
+            holds.Fit = (ContactFit)Math.Clamp(fit, 0, ContactFits.Names.Length - 1);
+        Ui.Tooltip("How close the palm rests: Loose leaves a gap, Pressed presses in.");
     }
 
     /// <summary>

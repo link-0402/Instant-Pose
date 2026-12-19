@@ -271,7 +271,8 @@ internal sealed partial class PosingOverlay : Window
     /// ends it as one undo step. While the mouse is over its handles it takes the click, and the dots under it don't. Ctrl snaps the drag to
     /// steps; Shift during a move (not Ctrl+Shift with the hold snap on, the finer steps) drops it onto the world
     /// surface under the mouse (<see cref="GizmoSnap.Drops"/>), <paramref name="world"/> taking the
-    /// hit back into model space, so with IK a hand reaches for it. Where the ray hits nothing the gizmo stays as dragged.
+    /// hit back into model space, so with IK a hand reaches for it. Where the ray hits nothing the gizmo stays as dragged. Alt held switches a
+    /// hand's Hand contact box for the drag (<see cref="PoseEditor.ContactHeld"/>).
     /// </summary>
     private void DrawGizmo(Matrix4x4 world, Matrix4x4 modelView, Matrix4x4 projection, Matrix4x4 toClip, ImGuiViewportPtr viewport)
     {
@@ -319,6 +320,9 @@ internal sealed partial class PosingOverlay : Window
         // The game must not turn its camera with the drag.
         if (dragging || over)
             ImGui.SetNextFrameWantCaptureMouse(true);
+        // Alt switches the Hand contact box for the drag while it is held; the release keeps the last frame's.
+        if (dragging && free && (editor.Drag == null || editor.Drag == DragSource.Mouse))
+            editor.ContactHeld = keys.Alt;
         if (dragging && free && editor.Drag == null && !editor.GizmoBegin(before, DragSource.Mouse))
         {
             // No gesture could begin (the pose isn't copied yet): ImGuizmo lets go too, so the drag doesn't go on unseen.
@@ -340,6 +344,9 @@ internal sealed partial class PosingOverlay : Window
             matrix.Translation = dropped;
         if (moved || matrix != shown)
             editor.GizmoStep(DotOffsets.Unshown(matrix, shift));
+        else
+            // Alt pressed or let go, or the bodies came in, with the mouse still: the hand follows anyway.
+            editor.ContactCheck();
     }
 
     /// <summary>Ends a mouse drag whose gizmo went away under the mouse, and ImGuizmo's with it so it can't go on later.</summary>

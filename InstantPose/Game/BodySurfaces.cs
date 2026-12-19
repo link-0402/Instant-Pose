@@ -60,6 +60,11 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
     private readonly ModelCache cache = new(file => Read(data, log, file));
     // An actor's loaded file (normalised) and race to the game path it was requested under, from Penumbra's resource list; locked on itself.
     private readonly Dictionary<(int ObjectIndex, string File, ushort Race), string?> gamePaths = [];
+    // An actor's draw object whose resource list came back empty or failed, to when it is asked again (Environment.TickCount64): a hand drag
+    // reads the bodies each time it begins, and the list is a framework-thread call. A redraw makes a new draw object, so it is asked at once.
+    // Locked with gamePaths.
+    private readonly Dictionary<(int ObjectIndex, nint Draw), long> emptyLists = [];
+    private const long EmptyListMs = 10_000;
     private readonly Lock deformerGate = new();
     private readonly Dictionary<(string File, long Length, long Written, ushort Skeleton, ushort Model), (RacialDeformer? Deformer, string? Problem)> deformers = [];
 
@@ -73,7 +78,10 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
         lock (deformerGate)
             deformers.Clear();
         lock (gamePaths)
+        {
             gamePaths.Clear();
+            emptyLists.Clear();
+        }
     }
 
     /// <summary>One actor's surface, see <see cref="BuildAsync(IReadOnlyList{SurfaceRequest}, Vector3, float, bool)"/>.</summary>
@@ -194,7 +202,15 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
                     requested[entry.File] = known;
             if (requested.Count < loaded.Count)
             {
-                var resources = objectIndex is >= 0 and <= ushort.MaxValue ? collections.ResourcePaths((ushort)objectIndex) : null;
+                var (now, draw) = (Environment.TickCount64, (objectIndex, (nint)chara));
+                var asked = !(emptyLists.TryGetValue(draw, out var until) && now < until);
+                var resources = asked && objectIndex is >= 0 and <= ushort.MaxValue ? collections.ResourcePaths((ushort)objectIndex) : null;
+                if (asked && resources is not { Count: > 0 })
+                {
+                    if (emptyLists.Count > 64)
+                        emptyLists.Clear();
+                    emptyLists[draw] = now + EmptyListMs;
+                }
                 if (gamePaths.Count > 1024)
                     gamePaths.Clear();
                 foreach (var entry in loaded.Where(entry => !requested.ContainsKey(entry.File)))
@@ -202,7 +218,7 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
                     var found = resources is { Count: > 0 } ? ModelPaths.GamePathOf(entry.File, resources, race) : null;
                     found ??= ModelPaths.IsDisk(entry.File) ? null : entry.File;
                     requested[entry.File] = found;
-                    // A failed or empty read is asked again next build.
+                    // A failed or empty read isn't kept: it is asked again after a redraw or EmptyListMs.
                     if (resources is { Count: > 0 })
                         gamePaths[(objectIndex, ModelPaths.Normalize(entry.File), race)] = found;
                 }

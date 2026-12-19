@@ -124,6 +124,12 @@ internal sealed class IkDrag
     /// </summary>
     public bool BackGazed { get; set; }
 
+    /// <summary>
+    /// The last stage a whole-arm reach may run (<see cref="ArmReachSolver.Solve"/>): the back at first; hand contact keeps it at the clavicle
+    /// while it settles a palm on the actor's own body.
+    /// </summary>
+    public ArmStage ArmCap { get; set; } = ArmStage.Back;
+
     /// <summary>Every bone a move's solve may change (its chain, the bones it holds, the hips a head drag moves); empty when the move doesn't drag with IK.</summary>
     public ImmutableArray<int> Touches { get; } = [];
 
@@ -219,7 +225,7 @@ internal sealed class IkDrag
                 HeadSolver.Solve(skeleton, local, model, hips, chain!, aim, anchors.AsSpan(), pose);
                 break;
             case IkMove.ArmReach:
-                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, arm!.Body, BackGazed);
+                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, arm!.Body, BackGazed, ArmCap);
                 Reached = true;
                 break;
         }

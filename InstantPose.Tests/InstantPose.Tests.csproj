@@ -292,6 +292,9 @@
     <Compile Include="..\InstantPose\Posing\Contact\SurfaceCells.cs" Link="Plugin\Contact\SurfaceCells.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\BodySurface.cs" Link="Plugin\Contact\BodySurface.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\SurfaceBuilder.cs" Link="Plugin\Contact\SurfaceBuilder.cs" />
+    <!-- H2's palm snap and finger curl (HandContactScenarios.cs). -->
+    <Compile Include="..\InstantPose\Posing\Contact\ContactSurface.cs" Link="Plugin\Contact\ContactSurface.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\HandContact.cs" Link="Plugin\Contact\HandContact.cs" />
   </ItemGroup>
 
   <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->

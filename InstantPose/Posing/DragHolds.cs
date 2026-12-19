@@ -1,11 +1,13 @@
 using System.Collections.Immutable;
+using InstantPose.Posing.Contact;
 
 namespace InstantPose.Posing;
 
 /// <summary>
 /// What a Drag on the hips or the head holds where it is, as the posing window's Hold boxes tick it: both feet and both hands
 /// the skeleton has, then the other selected bones that can hold. Each is ticked unless the user unticked it; a head drag's hands
-/// start unticked. Also a hand drag's Whole arm box and its Hold head box (<see cref="ArmReachSolver"/>). Kept for each drag while the plugin
+/// start unticked. Also a hand drag's Whole arm box and its Hold head box (<see cref="ArmReachSolver"/>), and its Hand contact box with its Fit
+/// (<see cref="HandContactDrag"/>). Kept for each drag while the plugin
 /// runs; not saved. Copied from Instant Edit's <c>Ui/Timeline/DragHolds.cs</c>. Pure; the offline tests compile this file.
 /// </summary>
 internal sealed class DragHolds
@@ -15,6 +17,15 @@ internal sealed class DragHolds
 
     /// <summary>The Hold head box beside it: whether the head keeps its facing when the back helps. On at first.</summary>
     public bool ArmHoldsHead { get; set; } = true;
+
+    /// <summary>The Hand contact box: whether a hand's drag settles its palm on a body near it (<see cref="HandContactDrag"/>). Off at first.</summary>
+    public bool HandContact { get; set; }
+
+    /// <summary>The Fit beside it: how close a settled palm rests.</summary>
+    public ContactFit Fit { get; set; } = ContactFit.Natural;
+
+    /// <summary>Whether a hand's drag settles its palm: the box as ticked, switched for the drag while its modifier (Alt) is <paramref name="held"/>.</summary>
+    public bool ContactFor(bool held) => HandContact != held;
 
     /// <summary>The bones the Hold boxes always offer, when the skeleton has them and they can hold, with their labels.</summary>
     public static readonly ImmutableArray<(string Bone, string Label)> Ends =

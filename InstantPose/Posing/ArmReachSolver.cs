@@ -159,10 +159,12 @@ internal static class ArmReachSolver
     /// from the shoulder than the limb reaches before its soft zone goes on to the clavicle and the back: one the limb can't fold near enough to
     /// (a hand on its own shoulder) keeps the limb's answer. With <paramref name="backGazed"/> (a body gaze turns the chest, aiming it again from
     /// the bones below each frame) the back's stage turns the chest alone, so the gaze's turn stays as it was and the hand lands as shown.
-    /// Returns the stage that settled the aim and the iterations the later stages ran.
+    /// <paramref name="most"/> is the last stage that may run: <see cref="ArmStage.Clavicle"/> keeps the back still (a hand settling on its own
+    /// torso, whose surface wouldn't lean with it). Returns the stage that settled the aim and the iterations the later stages ran.
     /// </summary>
     public static (ArmStage Stage, int Iterations) Solve(SkeletonDescription skeleton, MotionTransform[] local, MotionTransform[] model, ArmChain arm,
-        Vector3 aim, float bend, bool holdHead, ReadOnlySpan<MotionTransform> start, IArmObstacle? obstacle, bool backGazed = false)
+        Vector3 aim, float bend, bool holdHead, ReadOnlySpan<MotionTransform> start, IArmObstacle? obstacle, bool backGazed = false,
+        ArmStage most = ArmStage.Back)
     {
         if (!float.IsFinite(aim.X) || !float.IsFinite(aim.Y) || !float.IsFinite(aim.Z))
             return (ArmStage.Limb, 0);
@@ -179,7 +181,7 @@ internal static class ArmReachSolver
         {
             stage = ArmStage.Clavicle;
             work.Reach(stage, local, model);
-            if (Vector3.Distance(model[arm.Hand].Position, aim) > Reached)
+            if (most >= ArmStage.Back && Vector3.Distance(model[arm.Hand].Position, aim) > Reached)
             {
                 stage = ArmStage.Back;
                 work.Reach(stage, local, model);
