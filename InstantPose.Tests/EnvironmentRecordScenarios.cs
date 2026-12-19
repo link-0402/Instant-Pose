@@ -19,6 +19,7 @@ internal static class EnvironmentRecordScenarios
         Scenarios.Run(RoundTrip);
         Scenarios.Run(Capture);
         Scenarios.Run(Refusals);
+        Scenarios.Run(ClipboardFog);
         Scenarios.Run(EmptyChangesNothing);
         Scenarios.Run(OnlyWhatItHolds);
         Scenarios.Run(OutOfZoneWeatherAlone);
@@ -255,6 +256,40 @@ internal static class EnvironmentRecordScenarios
                          EnvironmentRecords.Problem(new EnvironmentRecord(null, null, [fog with { Section = WorldParts.Water }], false))?.Contains("isn't an environment section") == true &&
                          EnvironmentRecords.Problem(new EnvironmentRecord(null, null, [fog with { Fields = [.. fog.Fields, fog.Fields[0]] }], false)) != null,
             "refused: a record made in code with a section twice, a part that isn't a section, or a field twice");
+    }
+
+    /// <summary>
+    /// The clipboard's height fog: a fog that is on goes with the record under "Fog" without its debug view and reads back the same; a fog that
+    /// is off, none, or a null Fog gives none; the record alone (a fog-only copy) round-trips; the one-out overload still reads text with fog;
+    /// an unreadable Fog refuses the text.
+    /// </summary>
+    private static void ClipboardFog()
+    {
+        var mist = HeightFogSettings.Default with { Enabled = true, Density = 0.2f, FloorY = 12.5f, DebugView = HeightFogDebugView.FogOnly };
+        var text = EnvironmentRecords.ToText(Full(), out var why, mist);
+        var node = JsonNode.Parse(text!)!.AsObject();
+        Assertions.Check(why == null && node["Fog"] is JsonObject block && (string?)block["DebugView"] == nameof(HeightFogDebugView.Final),
+            "clipboard: a fog that is on is copied with the record, without your debug view");
+        var back = EnvironmentRecords.FromText(text!, out var fog, out var problem);
+        Assertions.Check(problem == null && back != null && Text(back) == Text(Full()) && fog == (mist with { DebugView = HeightFogDebugView.Final }).Sanitize(),
+            "clipboard: the record and the fog read back the same");
+        Assertions.Check(EnvironmentRecords.FromText(text!, out var oneOut) != null && oneOut == null, "clipboard: the record-only read still takes text with fog");
+        var off = EnvironmentRecords.ToText(Full(), out _, mist with { Enabled = false });
+        Assertions.Check(!JsonNode.Parse(off!)!.AsObject().ContainsKey("Fog") && !JsonNode.Parse(EnvironmentRecords.ToText(Full(), out _)!)!.AsObject().ContainsKey("Fog"),
+            "clipboard: a fog that is off, or none, isn't copied");
+        Assertions.Check(EnvironmentRecords.FromText(off!, out var none, out _) != null && none == null, "clipboard: text without fog gives no fog");
+        node["Fog"] = null;
+        Assertions.Check(EnvironmentRecords.FromText(node.ToJsonString(), out var nulled, out _) != null && nulled == null, "clipboard: a null Fog gives no fog");
+        var empty = new EnvironmentRecord(null, null, [], false);
+        var fogOnly = EnvironmentRecords.ToText(empty, out _, mist);
+        Assertions.Check(EnvironmentRecords.FromText(fogOnly!, out var only, out _) is { HoldsAnything: false } && only?.Enabled == true,
+            "clipboard: a fog-only copy holds no environment part and the fog");
+        node["Fog"] = "thick";
+        var notObject = EnvironmentRecords.FromText(node.ToJsonString(), out _, out var notObjectWhy);
+        node["Fog"] = JsonNode.Parse("""{"Enabled":true,"DebugView":"Sideways"}""");
+        var badView = EnvironmentRecords.FromText(node.ToJsonString(), out _, out var badViewWhy);
+        Assertions.Check(notObject == null && notObjectWhy?.Contains("Fog") == true && badView == null && badViewWhy?.Contains("Fog") == true,
+            "clipboard: a Fog that isn't an object, or can't be read, refuses the text");
     }
 
     /// <summary>A locked, held, switched-on and frozen world: the time, weather 2, fog with distance 5 and the water.</summary>

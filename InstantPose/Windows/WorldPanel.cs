@@ -124,30 +124,37 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
 
     /// <summary>
     /// Copy and Paste environment (P6.7, <see cref="EnvironmentRecords"/>): what is held here (the locked time, the held weather, the switched-on
-    /// sections, the water freeze; not the house or the festivals, which belong to a place) as text on the clipboard, and a record from the
-    /// clipboard applied: only what it holds is set, a part refused (a weather this zone lacks) is named and the rest still set. Paste is greyed
+    /// sections, the water freeze, the fog when it is on; not the house or the festivals, which belong to a place) as text on the clipboard, and a
+    /// record from the clipboard applied: only what it holds is set (a paste without fog leaves the fog, and your debug view is kept), a part
+    /// refused (a weather this zone lacks) is named and the rest still set. Paste is greyed
     /// while another member has control of the scene (<paramref name="held"/>).
     /// </summary>
     private void DrawCopyPaste(PoseSession session, WorldLocks locks, string? held)
     {
-        var holds = Holds(session);
+        var fog = session.PostFx.HeightFog;
+        var holds = Holds(session) || fog.Enabled;
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Copy, "Copy"));
         if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy", holds
-                    ? "Copy the locked time, weather, water and environment overrides to the clipboard."
-                    : "Lock the time or weather, freeze the water or override a section first.",
+                    ? "Copy the locked time, weather, water, environment overrides and fog to the clipboard."
+                    : EnvironmentPresetStore.Empty,
                 enabled: holds))
         {
             var record = EnvironmentRecords.From(locks, session.WorldSections, session.WorldWaterHousing);
-            if (EnvironmentRecords.ToText(record, out problem) is { } text)
+            if (EnvironmentRecords.ToText(record, out problem, fog) is { } text)
                 ImGui.SetClipboardText(text);
         }
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Paste, "Paste"));
         if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste", held ?? "Apply copied world settings. A weather this zone doesn't have is skipped.", enabled: held == null))
         {
-            if (EnvironmentRecords.FromText(ImGui.GetClipboardText() ?? string.Empty, out problem) is { } record)
+            if (EnvironmentRecords.FromText(ImGui.GetClipboardText() ?? string.Empty, out var pastedFog, out problem) is { } record)
             {
                 var applied = EnvironmentRecords.Apply(record, session.GPose.IsGPosing, locks, session.WorldSections, session.WorldWaterHousing);
-                problem = applied.Notes.Count > 0 ? string.Join("\n", applied.Notes) : null;
+                var notes = applied.Notes.ToList();
+                // Outside GPose the environment's own note already says so.
+                if (pastedFog != null && (session.GPose.IsGPosing || !record.HoldsAnything) &&
+                    FogActions.Set(session, pastedFog with { DebugView = fog.DebugView }) is { } fogWhy)
+                    notes.Add($"Fog: {fogWhy}");
+                problem = notes.Count > 0 ? string.Join("\n", notes) : null;
             }
         }
     }

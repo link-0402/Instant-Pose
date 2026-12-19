@@ -167,16 +167,31 @@ internal static class EnvironmentRecords
         }
     }
 
-    /// <summary>The record as indented JSON text (the clipboard's), or null with why it can't be written.</summary>
-    public static string? ToText(EnvironmentRecord record, out string? problem)
+    /// <summary>
+    /// The record as indented JSON text (the clipboard's), or null with why it can't be written. A <paramref name="fog"/> that is on goes with it
+    /// under a top-level "Fog" key (<see cref="PostFxRecords.WriteHeightFog"/>, without its debug view, which is each client's own).
+    /// </summary>
+    public static string? ToText(EnvironmentRecord record, out string? problem, HeightFogSettings? fog = null)
     {
         problem = Problem(record) is { } why ? $"The environment can't be copied: {why}" : null;
-        return problem == null ? Write(record).ToJsonString(TextOptions) : null;
+        if (problem != null)
+            return null;
+        var root = Write(record);
+        if (fog is { Enabled: true } on)
+            root["Fog"] = PostFxRecords.WriteHeightFog(on with { DebugView = HeightFogDebugView.Final });
+        return root.ToJsonString(TextOptions);
     }
 
     /// <summary>The record in <paramref name="text"/> (the clipboard's), or null with why it can't be read.</summary>
-    public static EnvironmentRecord? FromText(string text, out string? problem)
+    public static EnvironmentRecord? FromText(string text, out string? problem) => FromText(text, out _, out problem);
+
+    /// <summary>
+    /// The record in <paramref name="text"/> (the clipboard's) and the fog it holds (null when it has no "Fog", a null one or one that is off), or
+    /// null with why it can't be read; a "Fog" that can't be read refuses the whole text.
+    /// </summary>
+    public static EnvironmentRecord? FromText(string text, out HeightFogSettings? fog, out string? problem)
     {
+        fog = null;
         JsonNode? node;
         try
         {
@@ -187,7 +202,27 @@ internal static class EnvironmentRecords
             problem = $"The environment record can't be read: it isn't JSON ({e.Message}).";
             return null;
         }
-        return Read(node, out problem);
+        if (Read(node, out problem) is not { } record)
+            return null;
+        if (node is JsonObject root && root["Fog"] is { } fogNode)
+        {
+            if (fogNode is not JsonObject block)
+                return Refuse("Fog isn't an object or null", out problem);
+            HeightFogSettings? read;
+            string? fogWhy;
+            try
+            {
+                read = PostFxRecords.ReadHeightFog(block, out fogWhy);
+            }
+            catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException or InvalidDataException or OverflowException or ArgumentException)
+            {
+                (read, fogWhy) = (null, e.Message);
+            }
+            if (read == null)
+                return Refuse($"Fog: {fogWhy?.TrimEnd('.')}", out problem);
+            fog = read.Enabled ? read with { DebugView = HeightFogDebugView.Final } : null;
+        }
+        return record;
     }
 
     /// <summary>
