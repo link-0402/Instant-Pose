@@ -38,8 +38,10 @@ internal sealed record ArmChain(int Hand, int Forearm, int Upper, int Clavicle, 
 /// Posegraph's <c>BodyReach</c> solved the back, the clavicle, the arm and the wrist together and was switched off for twisting the torso and
 /// the wrist out of range; this one is written from that description, with the guards it lacked.
 /// <list type="bullet">
-/// <item>Staged: the plain limb solve runs first (<see cref="PinSolver.Reach"/>). Only an aim it leaves short goes on, to the clavicle, then the
-/// back on top of what the clavicle gave, so an aim the arm reaches never moves the back and the back takes over smoothly. Those stages are
+/// <item>Staged: the plain limb solve runs first (<see cref="PinSolver.Reach"/>). Only an aim it leaves short goes on, to the clavicle alone, then
+/// as far as the clavicle alone falls short of the aim, or past <see cref="BackFrom"/>, to the back and the clavicle together, starting from the
+/// clavicle's answer with the back's share blended in (stiff at first), so an aim the arm reaches never moves the back and the back takes over
+/// smoothly. Those stages are
 /// damped least squares (Levenberg-Marquardt, the damping adaptive and weighted by each joint's stiffness) over the clavicle's turn, then the
 /// back's, the limb solve placing the arm inside every try, so the elbow goes where the plain drag puts it and the arm never rolls about itself.</item>
 /// <item>Residuals: the hand's position, each joint's turn from the drag's start by stiffness, the ranges (<see cref="JointLimits"/>, taking in
@@ -67,6 +69,15 @@ internal static class ArmReachSolver
 
     /// <summary>How much deeper than at the drag's start the arm may sink into the body before the arm is solved again, in metres.</summary>
     public const float Sinks = .001f;
+
+    /// <summary>
+    /// Over how much of the miss the clavicle alone leaves (past <see cref="Reached"/>) the back's share grows to the whole, so the back joins as
+    /// soon and as much as the clavicle falls short; and how far past the limb's reach (its soft zone's start) the aim lies when the back's share
+    /// also begins to grow with it, over how much farther, so the clavicle doesn't take a long reach alone. Both in metres, blended, never
+    /// switched, so the joints turn on smoothly as the aim moves past reach. While the clavicle reaches and the aim is nearer than
+    /// <see cref="BackFrom"/>, the back keeps its turns bit for bit.
+    /// </summary>
+    public const float BackBand = .02f, BackFrom = .02f, BackSpread = .04f;
 
     /// <summary>The most Levenberg-Marquardt iterations one stage runs.</summary>
     public const int MaxIterations = 30;
@@ -180,11 +191,15 @@ internal static class ArmReachSolver
         if (!within)
         {
             stage = ArmStage.Clavicle;
+            var past = Vector3.Distance(model[arm.Upper].Position, aim) - PinSolver.SoftReach(model, arm.Limb);
             work.Reach(stage, local, model);
-            if (most >= ArmStage.Back && Vector3.Distance(model[arm.Hand].Position, aim) > Reached)
+            // The back comes in over bands, never at a mark: as much as the clavicle alone falls short, and as the aim goes on past reach.
+            var share = MathF.Max(MotionMath.SmoothStep(Math.Clamp((Vector3.Distance(model[arm.Hand].Position, aim) - Reached) / BackBand, 0, 1)),
+                MotionMath.SmoothStep(Math.Clamp((past - BackFrom) / BackSpread, 0, 1)));
+            if (most >= ArmStage.Back && share > 0)
             {
                 stage = ArmStage.Back;
-                work.Reach(stage, local, model);
+                work.Reach(stage, local, model, share);
             }
         }
         if (work.Sinking(model) > Sinks)
@@ -298,7 +313,7 @@ internal static class ArmReachSolver
         private readonly int parts;
         // Each of the small skeleton's bones in the skeleton; the root's local is its model transform.
         private readonly int[] bones;
-        // The locals where the drag began, the ones the stages build on (the clavicle's stage left in), the ones the arm's solve builds on,
+        // The locals where the drag began, the ones the stages build on, the ones the arm's solve builds on,
         // and the ones being tried with their model space.
         private readonly MotionTransform[] begun, basis, kept, locals, models, scratch;
         private readonly PinChain limb;
@@ -387,28 +402,38 @@ internal static class ArmReachSolver
         }
 
         /// <summary>
-        /// A reach stage: the clavicle, or the back on top of where the clavicle's stage left it (so the clavicle gives all it can first, and
-        /// the back takes over smoothly from the last of it), solved with the limb placing the arm inside every try; the pose they give is
-        /// written into <paramref name="local"/> and <paramref name="model"/>.
+        /// A reach stage: the clavicle alone, or the back and the clavicle together (the chest alone with the clavicle under a body gaze), the
+        /// back's posture residual made stiffer by 1 / <paramref name="share"/> (its damping by the square), so that while its share is small
+        /// the pair gives about what the clavicle alone did and the back takes over smoothly; solved with the limb placing the arm inside
+        /// every try. The pose they give is written into <paramref name="local"/> and <paramref name="model"/>.
         /// </summary>
-        public void Reach(ArmStage stage, MotionTransform[] local, MotionTransform[] model)
+        public void Reach(ArmStage stage, MotionTransform[] local, MotionTransform[] model, float share = 1)
         {
-            Joint[] free = stage != ArmStage.Back ? [joints[^1]] : backGazed ? [joints[^2]] : joints[..^1];
-            var damping = free.SelectMany(joint => joint.Axes.Select(_ => joint.Damping)).ToArray();
+            Joint[] free = stage != ArmStage.Back ? [joints[^1]] : backGazed ? [joints[^2], joints[^1]] : joints;
+            var stiffer = stage == ArmStage.Back ? 1 / Math.Max(share, 1e-6f) : 1;
+            var damping = free.SelectMany(joint => joint.Axes.Select(_ => joint.Damping * (ReferenceEquals(joint, joints[^1]) ? 1 : stiffer * stiffer))).ToArray();
             var rows = 3 + free.Length * 4 + samples.Length * parts;
-            var solved = Minimise(new double[damping.Length], damping, rows, (x, r) => Leaning(free, x, r, false));
-            Leaning(free, solved, new double[rows], true);
-            if (stage == ArmStage.Clavicle)
-                basis[joints[^1].Slot] = locals[joints[^1].Slot];
+            // The pair starts where the clavicle alone ended, so the back's share grows from that one answer.
+            var from = new double[damping.Length];
+            if (stage == ArmStage.Back)
+                Array.Copy(clavicle, 0, from, from.Length - clavicle.Length, clavicle.Length);
+            var solved = Minimise(from, damping, rows, (x, r) => Leaning(free, x, r, false, stiffer));
+            if (stage != ArmStage.Back)
+                clavicle = [.. solved];
+            Leaning(free, solved, new double[rows], true, stiffer);
             Write(local, model);
         }
+
+        // The clavicle's unknowns its own stage ended at.
+        private double[] clavicle = [0, 0];
 
         /// <summary>
         /// The residuals of the turns <paramref name="x"/> gives the <paramref name="free"/> joints (each the squashed rotation vector from its
         /// start turn, in its own frame), the limb solved to the aim on top, into <paramref name="r"/>; returns their sum of squares. With
-        /// <paramref name="clamp"/> each joint is also brought into its range and its budget, as the result is.
+        /// <paramref name="clamp"/> each joint is also brought into its range and its budget, as the result is. The back's posture counts
+        /// <paramref name="stiffer"/> times over.
         /// </summary>
-        private double Leaning(Joint[] free, double[] x, double[] r, bool clamp)
+        private double Leaning(Joint[] free, double[] x, double[] r, bool clamp, float stiffer)
         {
             Array.Copy(basis, locals, basis.Length);
             var (c, k) = (0, 3);
@@ -423,7 +448,7 @@ internal static class ArmReachSolver
                     rotation = Kept(joint, rotation);
                 locals[joint.Slot] = locals[joint.Slot] with { Rotation = rotation };
                 // On the unknowns themselves, not the squashed turn, so a joint pressed into its budget still has one best place to be.
-                var posture = vector * joint.Weight;
+                var posture = vector * joint.Weight * (ReferenceEquals(joint, joints[^1]) ? 1 : stiffer);
                 (r[k++], r[k++], r[k++]) = (posture.X, posture.Y, posture.Z);
                 r[k++] = joint.Limit is { } limit ? JointLimits.Excess(limit, JointLimits.Angles(joint.Rest, rotation), joint.StartAngles) * LimitWeight : 0;
             }

@@ -49,6 +49,13 @@ internal static class PoseHints
     /// <summary>Degrees past a range below this aren't worth a hint (float noise, a hair past the edge).</summary>
     public const float MinDegrees = .5f;
 
+    /// <summary>
+    /// How far inside the edge <see cref="Fixed"/> brings an axis past its range, degrees (a tenth of a narrow axis's width at most), and the
+    /// neck and head's bend under <see cref="HeadTiltLimit"/>: the base pose under the edits keeps moving (an idle with no motion freeze), and
+    /// a fix right on the edge would show its hint again a moment later.
+    /// </summary>
+    public const float FixMargin = 2;
+
     /// <summary>Past by more than this many degrees, or <see cref="BadShare"/> of the axis's range when that is more, is Bad.</summary>
     public const float BadMinimum = 15;
 
@@ -162,9 +169,10 @@ internal static class PoseHints
     public static PoseHint[] Fixable(IEnumerable<PoseHint> hints) => [.. hints.Where(hint => hint.Axis != HintAxis.Inside)];
 
     /// <summary>
-    /// <paramref name="model"/> with the bones of <paramref name="hints"/> brought inside their ranges, each on every axis, the bones below them
-    /// following (<see cref="NaturalPose.Clamp"/>, scoped to those bones, so the wrists and fingers too); for <see cref="HintAxis.HeadTilt"/> the
-    /// neck's and head's bend then shrunk together until they bend <see cref="HeadTiltLimit"/> between them. Bones <paramref name="locked"/> holds
+    /// <paramref name="model"/> with the bones of <paramref name="hints"/> brought <see cref="FixMargin"/> inside their ranges, each on every axis
+    /// past, the bones below them following (<see cref="NaturalPose.Clamp"/>, scoped to those bones, so the wrists and fingers too); for
+    /// <see cref="HintAxis.HeadTilt"/> the neck's and head's bend then shrunk together until they bend <see cref="HeadTiltLimit"/> less
+    /// <see cref="FixMargin"/> between them. Bones <paramref name="locked"/> holds
     /// keep their pose; everything else comes back bit for bit. A hand inside a body isn't a range: it is left to its own Fix.
     /// </summary>
     public static MotionTransform[] Fixed(SkeletonDescription skeleton, MotionTransform[] model, IEnumerable<PoseHint> hints, Func<int, bool>? locked = null)
@@ -181,11 +189,11 @@ internal static class PoseHints
             else if (index.TryGetValue(hint.Bone, out var bone))
                 scope.Add(bone);
         }
-        var target = scope.Count > 0 ? NaturalPose.Clamp(skeleton, model, scope, locked).Pose : (MotionTransform[])model.Clone();
+        var target = scope.Count > 0 ? NaturalPose.Clamp(skeleton, model, scope, locked, FixMargin).Pose : (MotionTransform[])model.Clone();
         return tilt ? TiltFixed(skeleton, target, index, locked) : target;
     }
 
-    /// <summary>The neck and head's bend shrunk in proportion until their sum is <see cref="HeadTiltLimit"/>; a locked one keeps its bend and the other takes it all.</summary>
+    /// <summary>The neck and head's bend shrunk in proportion until their sum is <see cref="HeadTiltLimit"/> less <see cref="FixMargin"/>; a locked one keeps its bend and the other takes it all.</summary>
     private static MotionTransform[] TiltFixed(SkeletonDescription skeleton, MotionTransform[] model, Dictionary<string, int> index, Func<int, bool>? locked)
     {
         if (!index.TryGetValue("j_kubi", out var neck) || !index.TryGetValue("j_kao", out var head) || JointLimits.For(skeleton, neck) is not { } neckLimit ||
@@ -195,17 +203,18 @@ internal static class PoseHints
         var (neckRest, headRest) = (skeleton.Bones[neck].Reference.Rotation, skeleton.Bones[head].Reference.Rotation);
         var (neckAngles, headAngles) = (JointLimits.Angles(neckRest, local[neck].Rotation), JointLimits.Angles(headRest, local[head].Rotation));
         var sum = neckAngles.Z + headAngles.Z;
-        if (MathF.Abs(sum) - HeadTiltLimit(sum) <= MinDegrees)
+        // Also when the joints' own fixes brought the sum near the limit: it still goes the margin under.
+        if (MathF.Abs(sum) <= HeadTiltLimit(sum) - FixMargin)
             return model;
-        var wanted = MathF.CopySign(HeadTiltLimit(sum), sum);
+        var wanted = MathF.CopySign(HeadTiltLimit(sum) - FixMargin, sum);
         var (neckHeld, headHeld) = (locked?.Invoke(neck) == true, locked?.Invoke(head) == true);
         if (neckHeld && headHeld)
             return model;
         float neckBend, headBend;
         if (neckHeld)
-            (neckBend, headBend) = (neckAngles.Z, headLimit.SwingZ.Clamp(wanted - neckAngles.Z));
+            (neckBend, headBend) = (neckAngles.Z, Inside(headLimit.SwingZ, wanted - neckAngles.Z));
         else if (headHeld)
-            (neckBend, headBend) = (neckLimit.SwingZ.Clamp(wanted - headAngles.Z), headAngles.Z);
+            (neckBend, headBend) = (Inside(neckLimit.SwingZ, wanted - headAngles.Z), headAngles.Z);
         else
             (neckBend, headBend) = (neckAngles.Z * wanted / sum, headAngles.Z * wanted / sum);
         var target = (MotionTransform[])model.Clone();
@@ -214,6 +223,14 @@ internal static class PoseHints
         // The head is below the neck (parents come first): one refresh from the neck carries both and everything under them.
         PinSolver.Refresh(skeleton, local, target, neck);
         return target;
+    }
+
+    /// <summary><paramref name="value"/> clamped to <paramref name="range"/> (taking in rest) less <see cref="FixMargin"/> at each edge (a tenth of a narrow range's width at most).</summary>
+    private static float Inside(JointRange range, float value)
+    {
+        range = range.Taking(0);
+        var margin = MathF.Min(FixMargin, NaturalPose.MarginShare * (range.Hi - range.Lo));
+        return Math.Clamp(value, range.Lo + margin, range.Hi - margin);
     }
 
     // ---- Wording ----
@@ -259,6 +276,13 @@ internal static class PoseHints
         };
     }
 
+    /// <summary>
+    /// A depth under a body surface in whole centimetres, at least 1: "3 cm", or "more than 10 cm" for one read as deep as the check reads
+    /// (<see cref="Contact.HandInside.Reach"/>), which is all a deeper one reads as.
+    /// </summary>
+    public static string Centimetres(float metres) =>
+        metres >= Contact.HandInside.Reach * .999f ? $"more than {Contact.HandInside.Reach * 100:0} cm" : $"{Math.Max(1, (int)MathF.Round(metres * 100))} cm";
+
     /// <summary>The hint in plain words: "Left elbow bends backwards 18° past its range", "Left hand is 3 cm inside the body".</summary>
     public static string Describe(PoseHint hint)
     {
@@ -266,7 +290,7 @@ internal static class PoseHints
         if (hint.Axis == HintAxis.HeadTilt)
             return $"Neck and head bend {degrees} too far together";
         if (hint.Axis == HintAxis.Inside)
-            return $"{(hint.Side == MotionSide.Right ? "Right" : "Left")} hand is {Math.Max(1, (int)MathF.Round(hint.Degrees))} cm inside {hint.Owner ?? "the body"}";
+            return $"{(hint.Side == MotionSide.Right ? "Right" : "Left")} hand is {Centimetres(hint.Degrees / 100)} inside {hint.Owner ?? "the body"}";
         var name = Name(hint.Bone);
         return hint.Axis switch
         {

@@ -29,6 +29,7 @@ internal static class ArmReachScenarios
         Scenarios.Run(RightHand);
         Scenarios.Run(GameLeftFrames);
         Scenarios.Run(SmoothAlongADrag);
+        Scenarios.Run(HandoverWithoutKinks);
         Scenarios.Run(ReachToWithWholeArm);
         Scenarios.Run(SolveTime);
     }
@@ -473,5 +474,54 @@ internal static class ArmReachScenarios
         var plainMean = clock.Elapsed.TotalMilliseconds / 200;
         Console.WriteLine($"  whole-arm solve (Debug build, whole IkDrag.Move): past reach {far.Mean:F3} ms mean, {far.Worst:F3} ms worst; within reach {near.Mean:F3} ms mean; plain limb {plainMean:F3} ms");
         Assertions.Check(far.Mean < 5, $"a solve past reach takes {far.Mean:F2} ms on average (Debug build)");
+    }
+
+    /// <summary>
+    /// The aim swept outward past reach in steps of 2.95 cm (an in-game drag's) along several directions: the back's and the clavicle's turn per step
+    /// never spikes past about twice its neighbouring steps' (2.5 times, half a degree aside), through the handovers from the limb to the clavicle to
+    /// the back; the arm's joints are printed.
+    /// </summary>
+    static void HandoverWithoutKinks()
+    {
+        var (skeleton, pose, at) = IkScenarios.Setup();
+        var hand = at("j_te_l");
+        var shoulder = pose[at("j_ude_a_l")].Position;
+        var reach = Vector3.Distance(shoulder, pose[at("j_ude_b_l")].Position) + Vector3.Distance(pose[at("j_ude_b_l")].Position, pose[hand].Position);
+        string[] names = ["j_sebo_a", "j_sebo_b", "j_sebo_c", "j_sako_l", "j_ude_a_l", "j_ude_b_l"];
+        foreach (var way in new[] { new Vector3(0.3f, -0.1f, 1), new Vector3(1, 0.1f, 0.2f), new Vector3(0.2f, 0.8f, 0.6f), new Vector3(-0.2f, 0, 1) })
+        {
+            var direction = Vector3.Normalize(way);
+            var ik = Drag(skeleton, at, Whole());
+            var poses = new List<MotionTransform[]>();
+            var stages = new List<string>();
+            for (var i = 0; i <= 16; i++)
+            {
+                poses.Add(ik.Move(pose, shoulder + direction * (reach - 0.06f + 0.0295f * i) - pose[hand].Position, 0));
+                stages.Add(ik.Last!.Solver[11..]);
+            }
+            foreach (var name in names)
+            {
+                var steps = Enumerable.Range(1, poses.Count - 1).Select(i => Turned(skeleton, poses[i - 1], poses[i], at(name))).ToArray();
+                var spikes = Enumerable.Range(0, steps.Length).Where(i =>
+                    steps[i] > 2.5f * MathF.Max(i > 0 ? steps[i - 1] : 0, i + 1 < steps.Length ? steps[i + 1] : 0) + 0.5f).ToArray();
+                var said = $"{way}: {name} turns smoothly step by step ({string.Join(" ", steps.Select(s => s.ToString("F1")))}°" +
+                           (spikes.Length > 0 ? $"; spikes at {string.Join(", ", spikes.Select(s => s + 1))}" : "") + ")";
+                // The arm's own joints are printed, not checked: an elbow near straight turns fast for little reach wherever it straightens.
+                if (name.StartsWith("j_ude", StringComparison.Ordinal))
+                    Console.WriteLine($"  {said}");
+                else
+                    Assertions.Check(spikes.Length == 0, said);
+            }
+            Console.WriteLine($"  {way}: stages {string.Join(" ", stages)}");
+            // In 2 mm steps up to 6 cm past the arm's reach, which the clavicle and the back cover: the hand stays on the aim, never lagging
+            // while the back's share grows and snapping on later.
+            var fine = Drag(skeleton, at, Whole());
+            var misses = Enumerable.Range(0, 41).Select(i =>
+            {
+                fine.Move(pose, shoulder + direction * (reach - 0.02f + 0.002f * i) - pose[hand].Position, 0);
+                return fine.Last!.Miss;
+            }).ToArray();
+            Assertions.Check(misses.Max() <= 0.001f, $"{way}: the hand stays on its aim up to 6 cm past reach (worst miss {misses.Max() * 1000:F2} mm)");
+        }
     }
 }

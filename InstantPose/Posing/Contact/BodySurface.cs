@@ -38,7 +38,10 @@ internal sealed class BodySurface
 
     // The cover ray starts this far off its triangle, so neighbours sharing its edges don't count.
     private const float CoverStart = 0.0005f;
-    private const byte Unknown = 0, Outer = 1, Covered = 2;
+    // How far, metres, a cover ray's ends may lie on one side of a triangle's plane and the triangle still be tested: the plane test only
+    // passes over triangles whose plane the ray can't cross, with a margin far past float noise, so the ray test decides every other one.
+    private const float PlaneSlack = 1e-5f;
+    private const byte Unknown = 0, Outer = 1, CoveredFlag = 2;
     private const int MaxRings = 256;
     private const int MaxSteps = 1 << 16;
 
@@ -51,6 +54,11 @@ internal sealed class BodySurface
     private readonly string[] boneNames;
     private readonly int[] actors;
     private readonly Vector3[] faceNormals;
+    // Each triangle's plane for the cover rays: its face normal and that normal's dot with its first corner taken from its bounding sphere's
+    // centre, so the numbers stay small however far the surface spans or lies from the world's origin.
+    private readonly Vector4[] planes;
+    // Each triangle's actor for the cover rays, -1 for hair (which never covers): one read passes over both.
+    private readonly int[] coverActor;
     // Each triangle's bounding sphere: its corners' mean and the farthest corner's distance from it, a cheap bound for the closest-spot search.
     private readonly Vector4[] spheres;
     private readonly byte[] outer;
@@ -98,6 +106,13 @@ internal sealed class BodySurface
                 MathF.Max(Vector3.DistanceSquared(middle, positions[b]), Vector3.DistanceSquared(middle, positions[c])))));
             low = Vector3.Min(low, Vector3.Min(positions[a], Vector3.Min(positions[b], positions[c])));
             high = Vector3.Max(high, Vector3.Max(positions[a], Vector3.Max(positions[b], positions[c])));
+        }
+        planes = new Vector4[count];
+        coverActor = new int[count];
+        for (var t = 0; t < count; t++)
+        {
+            planes[t] = new Vector4(faceNormals[t], Vector3.Dot(faceNormals[t], new Vector3(spheres[t].X, spheres[t].Y, spheres[t].Z) - positions[triangles[t * 3]]));
+            coverActor[t] = triangleHair[t] ? -1 : triangleActor[t];
         }
         MedianEdge = ContactModel.MedianEdgeOf(positions, triangles);
         Cell = cell ?? Math.Clamp(3 * MedianEdge, MinCell, MaxCell);
@@ -152,15 +167,22 @@ internal sealed class BodySurface
         var known = outer[triangle];
         if (known != Unknown)
             return known == Outer;
-        var face = faceNormals[triangle];
-        var covered = face != Vector3.Zero &&
-                      Cast(Centroid(triangle) + face * CoverStart, face, CoverRay, triangleActor[triangle], cover: true, skip: triangle, Visits.Cover) != null;
-        outer[triangle] = covered ? Covered : Outer;
+        var covered = Covered(triangle);
+        outer[triangle] = covered ? CoveredFlag : Outer;
         return !covered;
     }
 
     /// <summary>Works out every triangle's outer-layer flag, on several threads.</summary>
-    public void ComputeOuterLayer() => Parallel.For(0, TriangleCount, t => IsOuter(t));
+    public void ComputeOuterLayer()
+    {
+        if (TriangleCount == 0)
+            return;
+        Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, TriangleCount, 2048), range =>
+        {
+            for (var t = range.Item1; t < range.Item2; t++)
+                IsOuter(t);
+        });
+    }
 
     /// <summary>How many triangles are known to be outer layer (all are known after <see cref="ComputeOuterLayer"/>).</summary>
     public int OuterCount()
@@ -242,8 +264,8 @@ internal sealed class BodySurface
         var found = -1;
         var weights = Vector3.Zero;
         var at = Vector3.Zero;
-        var visit = Visits.Next(Visits.Query, TriangleCount);
-        var seen = Visits.Stamps(Visits.Query);
+        var visit = Visits.Next(TriangleCount);
+        var seen = Visits.Stamps();
         if (hint >= 0 && hint < TriangleCount)
         {
             var q = SkinMath.Closest(point, Corner(hint, 0), Corner(hint, 1), Corner(hint, 2), out var w);
@@ -307,7 +329,7 @@ internal sealed class BodySurface
         if (direction.LengthSquared() < 1e-12f)
             return null;
         direction = Vector3.Normalize(direction);
-        if (Cast(origin, direction, maxDistance, -1, cover: false, skip: -1, Visits.Query, noHair) is not { } hit)
+        if (Cast(origin, direction, maxDistance, noHair) is not { } hit)
             return null;
         var at = origin + direction * hit.Distance;
         var weights = new Vector3(1 - hit.Barycentric.X - hit.Barycentric.Y, hit.Barycentric.X, hit.Barycentric.Y);
@@ -326,8 +348,8 @@ internal sealed class BodySurface
         var (lx, ly, lz) = cells.CellOf(at.Point - new Vector3(radius));
         var (hx, hy, hz) = cells.CellOf(at.Point + new Vector3(radius));
         var sum = Vector3.Zero;
-        var visit = Visits.Next(Visits.Query, TriangleCount);
-        var seen = Visits.Stamps(Visits.Query);
+        var visit = Visits.Next(TriangleCount);
+        var seen = Visits.Stamps();
         for (var x = lx; x <= hx; x++)
             for (var y = ly; y <= hy; y++)
                 for (var z = lz; z <= hz; z++)
@@ -359,12 +381,92 @@ internal sealed class BodySurface
     }
 
     /// <summary>
-    /// The nearest triangle the ray hits within <paramref name="maxDistance"/>, walking the grid's cells along the ray (Amanatides and Woo):
-    /// only triangles of <paramref name="onlyActor"/> (an index into the actors) when it isn't -1, never <paramref name="skip"/>, and for a
-    /// <paramref name="cover"/> ray only triangles that aren't hair and that it meets from behind.
+    /// Whether <paramref name="triangle"/>'s cover ray (<see cref="CoverRay"/> along its normal from just off its centroid) meets the back of
+    /// another triangle of its actor that isn't hair. It walks the grid's cells as <see cref="Cast"/> does, but from the ray's start rather
+    /// than where it enters the bounds and on to its end rather than where it leaves them (past them lie only empty cells), stops at the first
+    /// hit, passes over a triangle whose plane both its ends lie on one side of before the ray test (<see cref="planes"/>), and marks nothing: a
+    /// triangle in two cells is tested twice, which costs less than the marks. All in plain floats, which an unoptimised (Debug) build runs far
+    /// faster than vector calls: the outer layer is most of a surface's build.
     /// </summary>
-    private (int Triangle, float Distance, Vector2 Barycentric)? Cast(Vector3 origin, Vector3 direction, float maxDistance, int onlyActor, bool cover, int skip,
-        int buffer, bool noHair = false)
+    private bool Covered(int triangle)
+    {
+        var face = faceNormals[triangle];
+        if (face == Vector3.Zero)
+            return false;
+        var origin = Centroid(triangle) + face * CoverStart;
+        var actor = triangleActor[triangle];
+        var size = cells.Size;
+        var (x, y, z) = cells.CellOf(origin);
+        var (dx, dy, dz) = (face.X, face.Y, face.Z);
+
+        int sx = MathF.Sign(dx), sy = MathF.Sign(dy), sz = MathF.Sign(dz);
+        var nx = sx == 0 ? float.PositiveInfinity : ((x + (sx > 0 ? 1 : 0)) * size - origin.X) / dx;
+        var ny = sy == 0 ? float.PositiveInfinity : ((y + (sy > 0 ? 1 : 0)) * size - origin.Y) / dy;
+        var nz = sz == 0 ? float.PositiveInfinity : ((z + (sz > 0 ? 1 : 0)) * size - origin.Z) / dz;
+        var ex = MathF.Abs(dx) < 1e-12f ? float.PositiveInfinity : size / MathF.Abs(dx);
+        var ey = MathF.Abs(dy) < 1e-12f ? float.PositiveInfinity : size / MathF.Abs(dy);
+        var ez = MathF.Abs(dz) < 1e-12f ? float.PositiveInfinity : size / MathF.Abs(dz);
+        var items = cells.Items;
+        for (var steps = 0; steps < MaxSteps; steps++)
+        {
+            cells.Find(x, y, z, out var first, out var end);
+            for (var i = first; i < end; i++)
+            {
+                var t = items[i];
+                if (coverActor[t] != actor || t == triangle)
+                    continue;
+                ref readonly var plane = ref planes[t];
+                var along = plane.X * dx + plane.Y * dy + plane.Z * dz;
+                if (along <= 0)
+                    continue;
+                // Where the ray's ends lie from the plane (through the sphere's centre: n·(origin − centre) + n·(centre − corner)): both in
+                // front, or both behind, and it can't cross it.
+                ref readonly var sphere = ref spheres[t];
+                var (wx, wy, wz) = (sphere.X - origin.X, sphere.Y - origin.Y, sphere.Z - origin.Z);
+                var start = plane.W - (plane.X * wx + plane.Y * wy + plane.Z * wz);
+                if (start > PlaneSlack || start + along * CoverRay < -PlaneSlack)
+                    continue;
+                // Nor can it meet a triangle whose bounding sphere lies off the ray (a plane tilted across it, beside it).
+                var at = Math.Clamp(wx * dx + wy * dy + wz * dz, 0, CoverRay);
+                var (px, py, pz) = (wx - dx * at, wy - dy * at, wz - dz * at);
+                var reach = sphere.W + PlaneSlack;
+                if (px * px + py * py + pz * pz > reach * reach)
+                    continue;
+                var corner = t * 3;
+                if (SkinMath.Hit(origin, face, positions[triangles[corner]], positions[triangles[corner + 1]], positions[triangles[corner + 2]], out var length, out _) &&
+                    length <= CoverRay)
+                    return true;
+            }
+            if (nx <= ny && nx <= nz)
+            {
+                if (nx > CoverRay)
+                    return false;
+                x += sx;
+                nx += ex;
+            }
+            else if (ny <= nz)
+            {
+                if (ny > CoverRay)
+                    return false;
+                y += sy;
+                ny += ey;
+            }
+            else
+            {
+                if (nz > CoverRay)
+                    return false;
+                z += sz;
+                nz += ez;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The nearest triangle the ray hits within <paramref name="maxDistance"/>, walking the grid's cells along the ray (Amanatides and Woo),
+    /// hair passed over with <paramref name="noHair"/>.
+    /// </summary>
+    private (int Triangle, float Distance, Vector2 Barycentric)? Cast(Vector3 origin, Vector3 direction, float maxDistance, bool noHair)
     {
         if (TriangleCount == 0 || !(maxDistance > 0))
             return null;
@@ -401,8 +503,8 @@ internal sealed class BodySurface
         var best = maxDistance;
         var found = -1;
         var barycentric = Vector2.Zero;
-        var visit = Visits.Next(buffer, TriangleCount);
-        var seen = Visits.Stamps(buffer);
+        var visit = Visits.Next(TriangleCount);
+        var seen = Visits.Stamps();
         for (var steps = 0; steps < MaxSteps; steps++)
         {
             foreach (var t in cells.At(x, y, z))
@@ -410,7 +512,7 @@ internal sealed class BodySurface
                 if (seen[t] == visit)
                     continue;
                 seen[t] = visit;
-                if (t == skip || onlyActor >= 0 && triangleActor[t] != onlyActor || (cover || noHair) && triangleHair[t] || cover && Vector3.Dot(faceNormals[t], direction) <= 0)
+                if (noHair && triangleHair[t])
                     continue;
                 if (SkinMath.Hit(origin, direction, Corner(t, 0), Corner(t, 1), Corner(t, 2), out var distance, out var at) && distance <= best)
                     (best, found, barycentric) = (distance, t, at);
@@ -439,35 +541,30 @@ internal sealed class BodySurface
     }
 
     /// <summary>
-    /// The marks that keep a query from testing a triangle twice (a triangle sits in every cell it touches): one array per thread and use,
-    /// stamped with a new number per query, so queries on several threads and the cover rays inside a query never share one.
+    /// The marks that keep a query from testing a triangle twice (a triangle sits in every cell it touches): one array per thread, stamped with
+    /// a new number per query, so queries on several threads never share one. The cover rays inside a query mark nothing.
     /// </summary>
     private static class Visits
     {
-        public const int Query = 0, Cover = 1;
+        [ThreadStatic] private static int[]? stamps;
+        [ThreadStatic] private static int generation;
 
-        [ThreadStatic] private static int[]?[]? stamps;
-        [ThreadStatic] private static int[]? generations;
+        public static int[] Stamps() => stamps!;
 
-        public static int[] Stamps(int buffer) => stamps![buffer]!;
-
-        /// <summary>A fresh stamp for <paramref name="buffer"/>, its array at least <paramref name="count"/> long.</summary>
-        public static int Next(int buffer, int count)
+        /// <summary>A fresh stamp, the array at least <paramref name="count"/> long.</summary>
+        public static int Next(int count)
         {
-            stamps ??= new int[]?[2];
-            generations ??= new int[2];
-            var array = stamps[buffer];
-            if (array == null || array.Length < count)
+            if (stamps == null || stamps.Length < count)
             {
-                stamps[buffer] = new int[Math.Max(count, 1024)];
-                generations[buffer] = 0;
+                stamps = new int[Math.Max(count, 1024)];
+                generation = 0;
             }
-            if (++generations[buffer] == int.MaxValue)
+            if (++generation == int.MaxValue)
             {
-                Array.Clear(stamps[buffer]!);
-                generations[buffer] = 1;
+                Array.Clear(stamps);
+                generation = 1;
             }
-            return generations[buffer];
+            return generation;
         }
     }
 }

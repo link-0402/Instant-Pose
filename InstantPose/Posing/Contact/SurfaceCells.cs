@@ -109,15 +109,31 @@ internal sealed class SurfaceCells
     /// <summary>The triangles listed in a cell; empty for a cell without any.</summary>
     public ReadOnlySpan<int> At(int x, int y, int z)
     {
+        Find(x, y, z, out var from, out var to);
+        return items.AsSpan(from, to - from);
+    }
+
+    /// <summary>Every cell's triangles, one cell after another: <see cref="Find"/> says where a cell's lie. Not to be written.</summary>
+    public int[] Items => items;
+
+    /// <summary>Where a cell's triangles lie in <see cref="Items"/>: from <paramref name="from"/> up to <paramref name="to"/>, none for a cell without any.</summary>
+    public void Find(int x, int y, int z, out int from, out int to)
+    {
         var key = Key(x, y, z);
         var slot = (int)((ulong)(key * unchecked((long)0x9E3779B97F4A7C15)) >> shift);
         while (true)
         {
             var found = keys[slot];
             if (found == key)
-                return items.AsSpan(start[slot], start[slot + 1] - start[slot]);
+            {
+                (from, to) = (start[slot], start[slot + 1]);
+                return;
+            }
             if (found == Empty)
-                return [];
+            {
+                (from, to) = (0, 0);
+                return;
+            }
             slot = (slot + 1) & tableMask;
         }
     }

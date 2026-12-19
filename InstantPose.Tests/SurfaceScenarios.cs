@@ -21,6 +21,7 @@ internal static class SurfaceScenarios
         Scenarios.Run(ClosestMatchesBruteForce);
         Scenarios.Run(RaycastMatchesBruteForce);
         Scenarios.Run(OuterLayerOnNestedShells);
+        Scenarios.Run(OuterLayerMatchesBruteForce);
         Scenarios.Run(HairAndOtherActorsNeverCover);
         Scenarios.Run(FacingSurfacesBothOuter);
         Scenarios.Run(PatchNormalAveragesTheOuterLayer);
@@ -95,6 +96,9 @@ internal static class SurfaceScenarios
             Assertions.Check(wrong == 0 && found > 100, $"closest matches brute force on 2000 random triangles (cell {cell?.ToString() ?? "auto"}; {found} found, {wrong} wrong)");
         }
         Assertions.Check(Plain([], []).Closest(Vector3.Zero, 1) == null, "an empty surface has no closest spot");
+        var empty = Plain([], []);
+        empty.ComputeOuterLayer();
+        Assertions.Check(empty.OuterCount() == 0, "an empty surface's outer layer is worked out without a fault, and is empty");
     }
 
     static void RaycastMatchesBruteForce()
@@ -210,6 +214,57 @@ internal static class SurfaceScenarios
         var eager = Shells((0.10f, 0, false), (0.13f, 0, false));
         eager.ComputeOuterLayer();
         Assertions.Check(eager.OuterCount() == n, "the eager outer layer counts the same");
+    }
+
+    /// <summary>
+    /// The outer layer's fast cover test (the plane and sphere tests before the ray test, the first hit, no marks) against every triangle tried
+    /// by brute force: on random soups, dense and sparse, and on nested shells of two actors with hair, far from the world's origin.
+    /// </summary>
+    static void OuterLayerMatchesBruteForce()
+    {
+        static bool Brute(BodySurface surface, int t)
+        {
+            var face = surface.FaceNormal(t);
+            if (face == Vector3.Zero)
+                return true;
+            var origin = (surface.Corner(t, 0) + surface.Corner(t, 1) + surface.Corner(t, 2)) / 3 + face * 0.0005f;
+            for (var u = 0; u < surface.TriangleCount; u++)
+                if (u != t && surface.ActorOf(u) == surface.ActorOf(t) && !surface.IsHair(u) && Vector3.Dot(surface.FaceNormal(u), face) > 0 &&
+                    SkinMath.Hit(origin, face, surface.Corner(u, 0), surface.Corner(u, 1), surface.Corner(u, 2), out var distance, out _) && distance <= BodySurface.CoverRay)
+                    return false;
+            return true;
+        }
+        var random = new Random(31);
+        var surfaces = new List<(string Name, BodySurface Surface)>
+        {
+            ("a dense soup", Soup(random, 3000, 0.15f, out _, out _)),
+            ("a sparse soup", Soup(random, 3000, 0.4f, out _, out _)),
+            ("nested shells", Shells((0.10f, 0, false), (0.12f, 0, false), (0.14f, 1, false), (0.16f, 0, true), (0.17f, 0, false))),
+        };
+        var (p, n, tris) = Sphere(new Vector3(800, 20, -650), 0.1f, 40, 80);
+        var (q, m, more) = Sphere(new Vector3(800, 20, -650), 0.115f, 40, 80);
+        surfaces.Add(("two shells 1 km from the origin", new BodySurface([.. p, .. q], [.. n, .. m], [.. tris, .. more.Select(v => v + p.Length)],
+            new int[(tris.Length + more.Length) / 3], new bool[(tris.Length + more.Length) / 3], Enumerable.Repeat(-1, p.Length + q.Length).ToArray(), [], [0])));
+        // Two actors 300 m apart in one surface, each two shells: the plane test's numbers mustn't grow with the surface's span.
+        var (positions, normals, corners, owners) = (new List<Vector3>(), new List<Vector3>(), new List<int>(), new List<int>());
+        foreach (var (centre, radius, owner) in new[] { (new Vector3(0, 1, 0), 0.1f, 0), (new Vector3(0, 1, 0), 0.113f, 0), (new Vector3(300, 1.2f, 40), 0.1f, 1),
+                     (new Vector3(300, 1.2f, 40), 0.113f, 1) })
+        {
+            var (sp, sn, st) = Sphere(centre, radius, 40, 80);
+            corners.AddRange(st.Select(v => v + positions.Count));
+            positions.AddRange(sp);
+            normals.AddRange(sn);
+            owners.AddRange(Enumerable.Repeat(owner, st.Length / 3));
+        }
+        surfaces.Add(("two actors 300 m apart", new BodySurface([.. positions], [.. normals], [.. corners], [.. owners], new bool[owners.Count],
+            Enumerable.Repeat(-1, positions.Count).ToArray(), [], [200, 201])));
+        foreach (var (name, surface) in surfaces)
+        {
+            surface.ComputeOuterLayer();
+            var wrong = Enumerable.Range(0, surface.TriangleCount).Count(t => surface.IsOuter(t) != Brute(surface, t));
+            var covered = surface.TriangleCount - surface.OuterCount();
+            Assertions.Check(wrong == 0 && covered > 0, $"the outer layer matches brute force on {name} ({covered} of {surface.TriangleCount} covered, {wrong} wrong)");
+        }
     }
 
     static void HairAndOtherActorsNeverCover()

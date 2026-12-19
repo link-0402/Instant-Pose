@@ -27,6 +27,8 @@ internal static class PlaceOnBodyScenarios
         Scenarios.Run(PlacesThroughABodyGaze);
         Scenarios.Run(PlacesWithTheWholeArm);
         Scenarios.Run(OutOfReachStopsShort);
+        Scenarios.Run(PlacedFingerLiftedOutOfASecondPart);
+        Scenarios.Run(OutOfReachFingerLiftedOut);
         Scenarios.Run(MouseInput);
         Scenarios.Run(PickLifecycle);
         Scenarios.Run(RaysThroughTheCamera);
@@ -233,6 +235,71 @@ internal static class PlaceOnBodyScenarios
         var chest = Pick(surface, new Vector3(0.4f, 1.3f, 0.3f), new Vector3(0.06f, 1.25f, 0.115f), "the own chest");
         var (_, own) = Lands(rig, "j_te_l", surface, chest, "the own chest (whole arm)", holds);
         Assertions.Check(Lean(rig, own) < 0.01f, $"on the actor's own body the back stays ({Lean(rig, own):F2}°)");
+    }
+
+    /// <summary>How deep under <paramref name="surface"/> each fingertip of <paramref name="palm"/>'s hand lies in <paramref name="pose"/>, as the hand inside body hint reads it.</summary>
+    static float[] TipDepths(PalmRig palm, ContactSurface surface, MotionTransform[] pose) =>
+        [.. palm.Fingers.Chains.Select(chain => MathF.Max(0, -surface.Signed(PalmRig.Points(chain, pose)[^1], HandInside.Reach, out _, noHair: true)))];
+
+    /// <summary>
+    /// A palm placed on the chest whose middle fingertip would land 2.3 cm inside a second part of the body (a chin, say): the full solve's lift-out
+    /// bends the finger out, so the hand inside body hint stays quiet, the place is one gesture's solve, and a finger it can't free is named.
+    /// </summary>
+    static void PlacedFingerLiftedOutOfASecondPart()
+    {
+        var rig = Build();
+        var torso = Surface((Torso, 0, "j_sebo_c"));
+        var spot = Pick(torso, new Vector3(0.4f, 1.3f, 1.2f), new Vector3(0.06f, 1.25f, 0.115f), "the chest");
+        var (first, _, _, alone) = Place(rig, "j_te_l", torso, spot);
+        var palm = first.Palm;
+        var middle = palm.Fingers.Chains.First(chain => chain.Finger == HandFinger.Middle);
+        var points = PalmRig.Points(middle, alone);
+        // Over the fingertip, off the chest: it reaches into the torso a little, as a chin pressed down would.
+        var centre = points[^1] + spot.Normal * 0.012f;
+        var body = Surface((Torso, 0, "j_sebo_c"), (Sphere(centre, 0.035f), 0, "j_kao"));
+        var shown = new ContactSurface(body, Matrix4x4.Identity);
+        Assertions.Require(TipDepths(palm, shown, alone).Max() > HandContactDrag.TipInside + 0.005f,
+            $"placed without the chin, a fingertip lies inside it ({TipDepths(palm, shown, alone).Max() * 100:F1} cm)");
+        var (contact, _, _, placed) = Place(rig, "j_te_l", body, spot);
+        var result = contact.Last;
+        Assertions.Require(result is { Snapped: true, OutOfReach: false, Full: true }, $"the palm settles on the chest ({Describe(result)})");
+        var depths = TipDepths(palm, shown, placed);
+        Console.WriteLine($"  placed by a chin: tips {string.Join(", ", depths.Select(depth => $"{depth * 100:F1}"))} cm under, {result!.Milliseconds:F1} ms");
+        Assertions.Check(depths.Max() <= HandContactDrag.TipInside && result.InsideFinger == null, $"no fingertip is left more than 1.5 cm inside ({depths.Max() * 100:F1} cm)");
+        Assertions.Check(HandInside.Check(palm, placed, shown).Hint == null, "and the hand inside body hint has nothing to say");
+        Assertions.Check(Vector3.Distance(palm.CentreOf(placed[palm.Hand]), palm.CentreOf(alone[palm.Hand])) < 0.005f, "the palm still lies where it was placed");
+        Assertions.Check(BodyPlace.Result(result, spot, null) == "Placed on the chest.", $"the status says where ({BodyPlace.Result(result, spot, null)})");
+        Assertions.Check(BodyPlace.Result(result with { InsideFinger = "index", InsideDepth = 0.031f }, spot, null) == "Placed on the chest; the index fingertip is still 3 cm inside." &&
+                         BodyPlace.Result(result with { InsideFinger = "thumb", InsideDepth = 0.02f }, spot, "Lyse") == "Placed on Lyse's chest; the thumb tip is still 2 cm inside.",
+            "a fingertip still inside is named honestly");
+    }
+
+    /// <summary>
+    /// Out of reach the hand stays where the plain reach left it, but for a finger the full solve lifts out of a body part it sank into (the
+    /// thighs, in game, with the search's budget spent): the lift-out runs whether the search reached, slid or was cut short.
+    /// </summary>
+    static void OutOfReachFingerLiftedOut()
+    {
+        var rig = Build();
+        var far = Sphere(new Vector3(0.3f, 1.35f, 1.0f), 0.1f);
+        var first = Surface((Torso, 0, "j_sebo_c"), (far, 1, "j_sebo_c"));
+        var spot = Pick(first, new Vector3(0.3f, 1.35f, 0.5f), new Vector3(0.3f, 1.35f, 1.0f), "a partner a metre away");
+        var (contact, _, plain, _) = Place(rig, "j_te_l", first, spot);
+        var palm = contact.Palm;
+        var ring = palm.Fingers.Chains.First(chain => chain.Finger == HandFinger.Ring);
+        var points = PalmRig.Points(ring, plain);
+        var thigh = Sphere(points[^1] + Vector3.Normalize(points[^1] - points[^2]) * 0.01f, 0.035f);
+        var body = Surface((Torso, 0, "j_sebo_c"), (far, 1, "j_sebo_c"), (thigh, 0, "j_asi_a_l"));
+        var shown = new ContactSurface(body, Matrix4x4.Identity);
+        Assertions.Require(TipDepths(palm, shown, plain).Max() > HandContactDrag.TipInside + 0.005f, "the plain reach leaves a fingertip inside the thigh");
+        var (again, _, plainAgain, placed) = Place(rig, "j_te_l", body, spot);
+        Assertions.Require(again.Last is { OutOfReach: true, Full: true }, $"the spot is still out of reach ({Describe(again.Last)})");
+        var fingers = palm.Fingers.Chains.SelectMany(chain => chain.Bones).ToHashSet();
+        Assertions.Check(Enumerable.Range(0, plain.Length).Where(b => !fingers.Contains(b)).All(b => placed[b] == plainAgain[b]),
+            "the arm and the hand stay as the plain reach left them, bit for bit");
+        var depths = TipDepths(palm, shown, placed);
+        Assertions.Check(depths.Max() <= HandContactDrag.TipInside && again.Last!.InsideFinger == null,
+            $"but no fingertip is left more than 1.5 cm inside ({string.Join(", ", depths.Select(depth => $"{depth * 100:F1}"))} cm)");
     }
 
     static void OutOfReachStopsShort()

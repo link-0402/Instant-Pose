@@ -18,6 +18,9 @@ internal static class NaturalPose
     // Degrees past a range below this are float noise.
     private const float Inside = 1e-3f;
 
+    // The most of an axis's width a margin (Clamp's) takes, so a narrow range keeps room between its edges.
+    internal const float MarginShare = .1f;
+
     /// <summary>Whether <paramref name="name"/> is a wrist or a finger.</summary>
     public static bool IsHand(string name) => Hands.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));
 
@@ -34,10 +37,11 @@ internal static class NaturalPose
     /// null) brought inside its range, parents first, and the bones below following it; with the bones pulled back and how many degrees
     /// each was past its range. A root bone (a face's own <c>j_kao</c>) and a bone <paramref name="locked"/> holds are left alone. Rest is
     /// inside every range, so each range is read as it is, never widened to take in the pose. A pose with nothing past its range comes
-    /// back bit for bit.
+    /// back bit for bit. With a <paramref name="margin"/> (degrees; the hints' Fix) each axis past its range stops that far inside the edge it
+    /// was past, at most <see cref="MarginShare"/> of the axis's width, rather than on it; the axes inside stay as they are.
     /// </summary>
     public static (MotionTransform[] Pose, List<(int Bone, float Excess)> Pulled) Clamp(SkeletonDescription skeleton, MotionTransform[] model,
-        IReadOnlySet<int>? scope, Func<int, bool>? locked = null)
+        IReadOnlySet<int>? scope, Func<int, bool>? locked = null, float margin = 0)
     {
         var target = (MotionTransform[])model.Clone();
         var pulled = new List<(int Bone, float Excess)>();
@@ -52,10 +56,21 @@ internal static class NaturalPose
             var excess = JointLimits.Excess(limit, angles, Vector3.Zero);
             if (excess <= Inside)
                 continue;
-            local[b] = local[b] with { Rotation = JointLimits.FromAngles(rest, JointLimits.Clamp(limit, angles, Vector3.Zero)) };
+            var inside = margin > 0
+                ? new Vector3(Inward(limit.Twist, angles.X, margin), Inward(limit.SwingY, angles.Y, margin), Inward(limit.SwingZ, angles.Z, margin))
+                : JointLimits.Clamp(limit, angles, Vector3.Zero);
+            local[b] = local[b] with { Rotation = JointLimits.FromAngles(rest, inside) };
             PinSolver.Refresh(skeleton, local, target, b);
             pulled.Add((b, excess));
         }
         return (target, pulled);
+    }
+
+    /// <summary><paramref name="value"/> past <paramref name="range"/> brought <paramref name="margin"/> degrees inside the edge it was past (at most <see cref="MarginShare"/> of the width); a value inside stays.</summary>
+    private static float Inward(JointRange range, float value, float margin)
+    {
+        range = range.Taking(0);
+        var inward = Math.Min(margin, MarginShare * (range.Hi - range.Lo));
+        return value < range.Lo ? range.Lo + inward : value > range.Hi ? range.Hi - inward : value;
     }
 }

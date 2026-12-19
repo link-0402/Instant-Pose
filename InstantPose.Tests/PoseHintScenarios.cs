@@ -25,6 +25,7 @@ internal static class PoseHintScenarios
         Scenarios.Run(Wording);
         Scenarios.Run(FixedTouchesOnlyItsBone);
         Scenarios.Run(FixedHeadTiltAndLocks);
+        Scenarios.Run(FixedKeepsAMargin);
         Scenarios.Run(FixAndFixAllOneUndoStepEach);
         Scenarios.Run(OnlyEditedBonesFlagged);
         Scenarios.Run(IgnorePerActorUntilCleared);
@@ -234,25 +235,59 @@ internal static class PoseHintScenarios
         var local = MotionMath.LocalSpace(skeleton, fixedTilt);
         var (neckAngles, headAngles) = (JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, local[neck].Rotation),
             JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, local[head].Rotation));
-        Assertions.Check(hints.Count == 1 && MathF.Abs(neckAngles.Z + headAngles.Z - PoseHints.HeadTiltForward) < .05f && MathF.Abs(neckAngles.Z - headAngles.Z) < .05f,
-            $"the tilt fix shares the cut: {neckAngles.Z:F2} + {headAngles.Z:F2} is 59");
+        Assertions.Check(hints.Count == 1 && MathF.Abs(neckAngles.Z + headAngles.Z - (PoseHints.HeadTiltForward - PoseHints.FixMargin)) < .05f && MathF.Abs(neckAngles.Z - headAngles.Z) < .05f,
+            $"the tilt fix shares the cut: {neckAngles.Z:F2} + {headAngles.Z:F2} is 57, the margin under 59");
         Assertions.Check(MathF.Abs(neckAngles.X - 5) < .05f && MathF.Abs(headAngles.Y - 2) < .05f, "their twists and sideways swings stay");
         Assertions.Check(PoseHints.Check(skeleton, fixedTilt).Count == 0, "and the tilt hint is gone");
         var headHeld = PoseHints.Fixed(skeleton, pose, hints, b => b == head);
         var heldLocal = MotionMath.LocalSpace(skeleton, headHeld);
         Assertions.Check(PoseFixture.Near(heldLocal[head], MotionMath.LocalSpace(skeleton, pose)[head]) &&
-                         MathF.Abs(JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, heldLocal[neck].Rotation).Z - 21) < .05f,
+                         MathF.Abs(JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, heldLocal[neck].Rotation).Z - 19) < .05f,
             "with the head locked the neck takes the whole cut");
         var back = NaturalScenarios.Posed(skeleton, (neck, new(0, 0, -40)), (head, new(0, 0, -40)));
         var backLocal = MotionMath.LocalSpace(skeleton, PoseHints.Fixed(skeleton, back, PoseHints.Check(skeleton, back)));
         Assertions.Check(MathF.Abs(JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, backLocal[neck].Rotation).Z +
-                                   JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, backLocal[head].Rotation).Z + PoseHints.HeadTiltBack) < .05f,
-            "bent back, the fix stops at 65° back");
+                                   JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, backLocal[head].Rotation).Z + PoseHints.HeadTiltBack - PoseHints.FixMargin) < .05f,
+            "bent back, the fix stops at 63° back, the margin under 65°");
         var bent = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, Limit(skeleton, elbow).SwingZ.Hi + 30)));
         var lockedElbow = PoseHints.Fixed(skeleton, bent, PoseHints.Check(skeleton, bent), b => b == elbow);
         Assertions.Check(Same(lockedElbow, bent, Enumerable.Range(0, bent.Length)), "a locked elbow keeps its pose");
     }
 
+    /// <summary>
+    /// Fix stops a margin inside the edge it was past (2°, a tenth of a narrow axis's width at most), so the base pose's idle motion under the
+    /// edits doesn't take the joint past again: right on the edge, 1.5° of drift brings the hint back; after the Fix it doesn't.
+    /// </summary>
+    static void FixedKeepsAMargin()
+    {
+        var (_, skeleton, at) = Setup();
+        var (elbow, wrist) = (at("j_ude_b_l"), at("j_te_l"));
+        var (bend, twist) = (Limit(skeleton, elbow).SwingZ, Limit(skeleton, wrist).Twist);
+        float Margin(JointRange range) => MathF.Min(PoseHints.FixMargin, .1f * (range.Hi - range.Lo));
+        var pose = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + 30)), (wrist, new(twist.Lo - 20, 0, 0)));
+        var local = MotionMath.LocalSpace(skeleton, PoseHints.Fixed(skeleton, pose, PoseHints.Check(skeleton, pose)));
+        var (elbowAngles, wristAngles) = (JointLimits.Angles(skeleton.Bones[elbow].Reference.Rotation, local[elbow].Rotation),
+            JointLimits.Angles(skeleton.Bones[wrist].Reference.Rotation, local[wrist].Rotation));
+        Assertions.Check(MathF.Abs(elbowAngles.Z - (bend.Hi - Margin(bend))) < .05f && MathF.Abs(wristAngles.X - (twist.Lo + Margin(twist))) < .05f,
+            $"Fix stops inside the edge: the elbow bends {elbowAngles.Z:F2}° against {bend.Hi}°, the wrist twists {wristAngles.X:F2}° against {twist.Lo}°");
+        Assertions.Check(MathF.Abs(elbowAngles.X) < .05f && MathF.Abs(elbowAngles.Y) < .05f, "the axes inside their ranges stay");
+        var onEdge = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + 1.5f)));
+        Assertions.Check(PoseHints.Check(skeleton, onEdge).Any(hint => hint.Bone == "j_ude_b_l"), "a fix right on the edge would flash its hint again after 1.5° of idle motion");
+        var drift = .75f * Margin(twist);
+        var idled = NaturalScenarios.Posed(skeleton, (elbow, elbowAngles with { Z = elbowAngles.Z + 1.5f }), (wrist, wristAngles with { X = wristAngles.X - drift }));
+        Assertions.Check(PoseHints.Check(skeleton, idled).Count == 0, $"after the Fix, 1.5° of drift on the elbow and {drift:F2}° on the wrist show no hint");
+        // The neck past its own range and the head bent too: the neck's own fix brings the sum to 58.5°, within the hint's half degree, and the tilt fix still takes it the margin under.
+        var (neck, head) = (at("j_kubi"), at("j_kao"));
+        var nodded = NaturalScenarios.Posed(skeleton, (neck, new(0, 0, Limit(skeleton, neck).SwingZ.Hi + 5)), (head, new(0, 0, PoseHints.HeadTiltForward - .5f + PoseHints.FixMargin - Limit(skeleton, neck).SwingZ.Hi)));
+        var nodHints = PoseHints.Check(skeleton, nodded);
+        var nodLocal = MotionMath.LocalSpace(skeleton, PoseHints.Fixed(skeleton, nodded, nodHints));
+        var nodSum = JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, nodLocal[neck].Rotation).Z + JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, nodLocal[head].Rotation).Z;
+        Assertions.Check(nodHints.Any(hint => hint.Axis == HintAxis.HeadTilt) && nodSum <= PoseHints.HeadTiltForward - PoseHints.FixMargin + .05f,
+            $"with the neck's own fix first, the tilt still ends the margin under its limit ({nodSum:F2}°)");
+        Assertions.Check(PoseHints.Describe(new PoseHint("j_te_l", MotionSide.Left, HintAxis.Inside, 10, HintSeverity.Bad)) == "Left hand is more than 10 cm inside the body" &&
+                         PoseHints.Describe(new PoseHint("j_te_l", MotionSide.Left, HintAxis.Inside, 3.2f, HintSeverity.Warn)) == "Left hand is 3 cm inside the body",
+            "a depth read as deep as the check reads says more than 10 cm");
+    }
     /// <summary>The editor's path: the hints read the base pose with the stored offsets; Fix and Fix all each run one gesture, one undo step.</summary>
     static void FixAndFixAllOneUndoStepEach()
     {

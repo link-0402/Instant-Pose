@@ -141,11 +141,12 @@ internal sealed record PalmRig(MotionSide Side, int Hand, int Forearm, int Upper
 /// and is after (world metres) against the gap asked for, the chosen turn about the normal and tilt (degrees), how often it slid, the spot's
 /// actor and bone, the fingers that touch, how far the wrist is still past its range (degrees), how many palm placements it tried, and its time;
 /// where the settled solve aimed the wrist (model space; null unless it settled), whether the full solve's time budget cut its search short, and
-/// out of reach, how far the palm centre stops from where it was to rest on the spot (world metres).
+/// out of reach, how far the palm centre stops from where it was to rest on the spot (world metres); and the finger whose tip the full solve's
+/// lift-out (<see cref="HandContactDrag.TipInside"/>) couldn't bring out, with how deep it still lies (world metres), null for none.
 /// </summary>
 internal sealed record HandContactResult(bool Snapped, bool Full, bool OutOfReach, float? Distance, float? Gap, float TargetGap, float? Turn, float? Tilt,
     int Slides, int Actor, string? Bone, string[] Touching, float WristExcess, int Candidates, double Milliseconds, Vector3? Aim = null, bool CutShort = false,
-    float? Miss = null);
+    float? Miss = null, string? InsideFinger = null, float InsideDepth = 0);
 
 /// <summary>
 /// Hand contact for one hand drag (step H2 of the contact map): while the box is on, a dragged palm near a body settles on it. The ideas are
@@ -171,6 +172,9 @@ internal sealed record HandContactResult(bool Snapped, bool Full, bool OutOfReac
 /// fingertip touches (closest-point depth of a <see cref="FingerRadius"/> ball, <see cref="FingerTolerance"/>), lifting instead when they start inside;
 /// the thumb's root swings out when it sinks in; a finger closer than a finger's width to its neighbour spreads up to <see cref="MaxSpread"/>°.
 /// The finger and thumb ranges hold, and locked bones keep their pose.</item>
+/// <item>Lift-out (full solve, every time, the budget spent or not, out of reach too): a fingertip still more than <see cref="TipInside"/> under
+/// the surface (any body near, as the hand inside body hint reads it, hair aside), its finger tried bent and lifted across its range in steps
+/// for the least depth of its points; one that still can't get out is named in the result.</item>
 /// </list>
 /// Pure; the offline tests compile this file.
 /// </summary>
@@ -187,6 +191,18 @@ internal sealed class HandContactDrag
 
     /// <summary>A finger's thickness as a ball's radius, and how near the surface its depth must come to count as touching, world metres.</summary>
     public const float FingerRadius = .008f, FingerTolerance = .002f;
+
+    /// <summary>How deep under the surface a fingertip may stay after the full solve before the lift-out moves its finger, world metres: the hand inside body hint's <see cref="HandInside.Warn"/>.</summary>
+    public const float TipInside = HandInside.Warn;
+
+    /// <summary>
+    /// How long the lift-out may take, milliseconds (4 in a Release build, 8 in a Debug one): past it the fingers left are named, not moved.
+    /// </summary>
+#if DEBUG
+    public const double LiftBudget = 8;
+#else
+    public const double LiftBudget = 4;
+#endif
 
     /// <summary>The most a finger spreads away from a neighbour it touches, degrees.</summary>
     public const float MaxSpread = 6;
@@ -378,19 +394,29 @@ internal sealed class HandContactDrag
         }
         if (!best.Reached)
         {
-            // The hand stays as the plain drag left it, and so does the drag's report.
+            // The hand stays as the plain drag left it, and so does the drag's report, but for a finger the full solve lifts out of the body.
             drag.ArmCap = ArmStage.Back;
             drag.MoveTo(pose, aim, bend);
+            var kept = plain;
+            (string Finger, float Depth)? still = null;
+            if (full)
+            {
+                var lifted = (MotionTransform[])plain.Clone();
+                if (LiftOut(surface, lifted, MotionMath.LocalSpace(skeleton, lifted), search.Start, out still))
+                    kept = lifted;
+            }
             Last = new HandContactResult(true, full, true, distance * surface.Scale, null, ContactFits.Gap(Fit), best.Turn, best.Tilt, slides, contact.Actor,
                 contact.Bone, [], 0, search.Tried, watch.Elapsed.TotalMilliseconds, CutShort: search.CutShort,
-                Miss: Vector3.Distance(palm, spot.Point + spot.Normal * gap) * surface.Scale);
-            return plain;
+                Miss: Vector3.Distance(palm, spot.Point + spot.Normal * gap) * surface.Scale, InsideFinger: still?.Finger, InsideDepth: still?.Depth ?? 0);
+            return kept;
         }
         var (target, locals, excess, wrist) = search.Write(best);
-        var touching = full ? Fingers(surface, target, locals, search.Start) : [];
+        (string Finger, float Depth)? inside = null;
+        var touching = full ? Fingers(surface, target, locals, search.Start, out inside) : [];
         var settled = surface.Signed(Palm.CentreOf(target[hand]) + Shift(target), snap) * surface.Scale;
         Last = new HandContactResult(true, full, false, distance * surface.Scale, settled, ContactFits.Gap(Fit), best.Turn, best.Tilt, slides,
-            contact.Actor, contact.Bone, touching, excess, search.Tried, watch.Elapsed.TotalMilliseconds, wrist, search.CutShort);
+            contact.Actor, contact.Bone, touching, excess, search.Tried, watch.Elapsed.TotalMilliseconds, wrist, search.CutShort,
+            InsideFinger: inside?.Finger, InsideDepth: inside?.Depth ?? 0);
         return target;
     }
 
@@ -415,9 +441,9 @@ internal sealed class HandContactDrag
 
     /// <summary>
     /// The fingers settled on the surface, in place in <paramref name="target"/> and <paramref name="locals"/> (kept in step), as the class says; the
-    /// names of the fingers that touch.
+    /// names of the fingers that touch, after the lift-out (<see cref="LiftOut"/>, whose finger still inside is <paramref name="inside"/>).
     /// </summary>
-    private string[] Fingers(ContactSurface surface, MotionTransform[] target, MotionTransform[] locals, MotionTransform[] start)
+    private string[] Fingers(ContactSurface surface, MotionTransform[] target, MotionTransform[] locals, MotionTransform[] start, out (string Finger, float Depth)? inside)
     {
         var (radius, tolerance, press, reach) = (surface.Model(FingerRadius), surface.Model(FingerTolerance), surface.Model(ContactFits.Press(Fit)), surface.Model(.03f));
         // The forearm stays put while the fingers settle, so the drawn hand's shift does too.
@@ -438,17 +464,9 @@ internal sealed class HandContactDrag
             if (joints.Length == 0)
                 continue;
             var from = joints.Select(i => locals[chain.Bones[i]].Rotation).ToArray();
-            // The finger's free joints turned by `angle` degrees about their bend axes from where they were, the root's share most for the thumb.
             float At(float angle)
             {
-                for (var k = 0; k < joints.Length; k++)
-                {
-                    var (i, bone) = (joints[k], chain.Bones[joints[k]]);
-                    var share = chain.Finger == HandFinger.Thumb ? 1 : CurlShares[Math.Min(i, CurlShares.Length - 1)];
-                    var turned = Quaternion.Normalize(from[k] * Quaternion.CreateFromAxisAngle(Vector3.Normalize(chain.BendAxes[i]), share * angle * Rad));
-                    locals[bone] = locals[bone] with { Rotation = Kept(bone, turned, start) };
-                }
-                PinSolver.Refresh(skeleton, locals, target, chain.Bones[0]);
+                Bend(chain, joints, from, angle, target, locals, start);
                 return Depth(chain);
             }
             var depth = Depth(chain);
@@ -468,11 +486,87 @@ internal sealed class HandContactDrag
                 At(0);
         }
         Spread(chains, target, locals, start, radius);
+        LiftOut(surface, target, locals, start, out inside);
         var touching = new List<string>();
         foreach (var chain in chains)
             if (MathF.Abs(Depth(chain) - press) <= tolerance)
                 touching.Add(chain.Finger.ToString().ToLowerInvariant());
         return [.. touching];
+    }
+
+    /// <summary>
+    /// The free joints <paramref name="joints"/> of <paramref name="chain"/> turned by <paramref name="angle"/> degrees about their bend axes from
+    /// <paramref name="from"/> (their turns before), each by its share (the thumb's root wholly), inside their ranges; <paramref name="locals"/> and
+    /// <paramref name="target"/> kept in step.
+    /// </summary>
+    private void Bend(HandChain chain, int[] joints, Quaternion[] from, float angle, MotionTransform[] target, MotionTransform[] locals, MotionTransform[] start)
+    {
+        for (var k = 0; k < joints.Length; k++)
+        {
+            var (i, bone) = (joints[k], chain.Bones[joints[k]]);
+            var share = chain.Finger == HandFinger.Thumb ? 1 : CurlShares[Math.Min(i, CurlShares.Length - 1)];
+            var turned = Quaternion.Normalize(from[k] * Quaternion.CreateFromAxisAngle(Vector3.Normalize(chain.BendAxes[i]), share * angle * Rad));
+            locals[bone] = locals[bone] with { Rotation = Kept(bone, turned, start) };
+        }
+        PinSolver.Refresh(skeleton, locals, target, chain.Bones[0]);
+    }
+
+    /// <summary>
+    /// The lift-out, in place in <paramref name="target"/> and <paramref name="locals"/> (kept in step): each finger whose tip lies more than
+    /// <see cref="TipInside"/> under the surface (as <see cref="HandInside"/> reads it: any body, hair aside) has its free joints tried bent and
+    /// lifted across their range (<see cref="MaxLift"/> back to <see cref="MaxCurl"/>, the thumb's root <see cref="ThumbSwing"/> either way) in
+    /// <see cref="CurlStep"/> steps, the nearest turns first, kept where its points lie least deep and stopped once they are out; the deepest tip
+    /// first, within <see cref="LiftBudget"/>. A tip not under the surface is never moved.
+    /// Whether it moved a finger, and <paramref name="still"/> the finger whose tip is then deepest past <see cref="TipInside"/> with that depth
+    /// (world metres), null for none.
+    /// </summary>
+    private bool LiftOut(ContactSurface surface, MotionTransform[] target, MotionTransform[] locals, MotionTransform[] start, out (string Finger, float Depth)? still)
+    {
+        var (reach, limit) = (surface.Model(HandInside.Reach), surface.Model(TipInside));
+        var shift = Shift(target);
+        float Under(Vector3 point) => MathF.Max(0, -surface.Signed(point + shift, reach, out _, noHair: true));
+        float Deepest(HandChain chain)
+        {
+            var deepest = 0f;
+            foreach (var point in PalmRig.Points(chain, target))
+                deepest = MathF.Max(deepest, Under(point));
+            return deepest;
+        }
+        var moved = false;
+        still = null;
+        var clock = Stopwatch.StartNew();
+        // The deepest tip first, so a budget spent leaves the shallower ones.
+        var inside = Palm.Fingers.Chains.Select(chain => (Chain: chain, Depth: Under(PalmRig.Points(chain, target)[^1]))).Where(item => item.Depth > limit)
+            .OrderByDescending(item => item.Depth).Select(item => item.Chain).ToArray();
+        foreach (var chain in inside)
+        {
+            if (clock.Elapsed.TotalMilliseconds >= LiftBudget)
+                break;
+            var joints = Enumerable.Range(0, chain.Bones.Length).Where(i => locked?.Invoke(chain.Bones[i]) != true).ToArray();
+            if (chain.Finger == HandFinger.Thumb)
+                joints = [.. joints.Where(i => i == 0)];
+            if (joints.Length == 0)
+                continue;
+            var from = joints.Select(i => locals[chain.Bones[i]].Rotation).ToArray();
+            var most = chain.Finger == HandFinger.Thumb ? (ThumbSwing, ThumbSwing) : (MaxLift, MaxCurl);
+            var (best, bestDepth) = (0f, Deepest(chain));
+            // The nearest turns first, either way, until the finger is out or the budget is spent.
+            for (var step = CurlStep; step <= Math.Max(most.Item1, most.Item2) + 1e-3f && bestDepth > limit && clock.Elapsed.TotalMilliseconds < LiftBudget; step += CurlStep)
+                foreach (var angle in new[] { step, -step })
+                {
+                    if (angle < -most.Item1 - 1e-3f || angle > most.Item2 + 1e-3f || bestDepth <= limit)
+                        continue;
+                    Bend(chain, joints, from, angle, target, locals, start);
+                    if (Deepest(chain) is var depth && depth < bestDepth - 1e-6f)
+                        (best, bestDepth) = (angle, depth);
+                }
+            Bend(chain, joints, from, best, target, locals, start);
+            moved |= best != 0;
+        }
+        foreach (var chain in Palm.Fingers.Chains)
+            if (Under(PalmRig.Points(chain, target)[^1]) is var depth && depth > limit && depth * surface.Scale > (still?.Depth ?? 0))
+                still = (chain.Finger.ToString().ToLowerInvariant(), depth * surface.Scale);
+        return moved;
     }
 
     /// <summary>
