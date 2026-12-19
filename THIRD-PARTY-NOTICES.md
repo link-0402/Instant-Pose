@@ -900,6 +900,22 @@ and the cases of `Tests/AnimationRegression/AnimationPreviewFixture.cs`, `Skelet
 the Animation window's calls follow [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision `700705a`:
 `Brio/Capabilities/Actor/ActionTimelineCapability.cs` (`ApplyBaseOverride`, `ResetBaseOverride`, `SetSlotSpeedOverride`, `BlendTimeline`).
 
+From Instant Edit revision `2711664e` (its look picker as of `5026c90e`), the body surface for hand contact:
+`Services/Previews/ModelMeshReader.cs` (LOD 0 of a V6 model: the header's data offsets, the vertex declarations, positions, normals, the skin
+weights through each mesh's bone table with eight in a UShort4 element, the submeshes' attribute masks, the bone names and tables and the
+shapes; without the UVs and material names), in `InstantPose/Posing/Contact/MdlReader.cs`; `Services/Skeletons/RacialDeformer.cs` (the pbd
+reader and the ancestor chain, without the common-ancestor route and the blend), in `InstantPose/Posing/Contact/RacialDeformer.cs`;
+`Services/Materials/Looks/PickMath.cs` (`Ray`, `Hit`, `Skin`, `Bind`, `Joint`, `Matrix`), in `InstantPose/Posing/Contact/SkinMath.cs` and
+`InstantPose/Posing/Contact/SurfaceBuilder.cs`; `Services/Materials/Looks/LookTrace.cs` (`Joints`, `Bones`, `Swaps`, `ModelGamePath`,
+`SlotName`) and `Services/Materials/Looks/LookPicker.cs` (the per-model copy
+on the framework thread, the pbd through the actor's collection and the mod file's race from Penumbra's resource list), in
+`InstantPose/Posing/Contact/ContactModel.cs`, `InstantPose/Posing/Contact/SurfaceBuilder.cs`, `InstantPose/Posing/Contact/ModelPaths.cs` and
+`InstantPose/Game/BodySurfaces.cs`; `Services/ModelVisibility.cs` (hidden gear: the render model's bit 0 at 0x28), in
+`InstantPose/Game/BodySurfaces.cs`; and the model file name pattern of `Services/Skeletons/ModelSkeleton.cs` (`ModelSkeletonPaths.Parse`), in
+`InstantPose/Posing/Contact/ModelPaths.cs`. The surface's grid, outer layer and query rules follow the ideas of
+[Posegraph](https://github.com/extrant/Posegraph)'s `Surface.cs` (a cell three times the median edge, the 8 cm cover ray, hair never
+covering, placeholder meshes over an 8 cm median edge); no Posegraph code was copied.
+
 As Instant Edit's notices say for its motion editor, the gizmo on the posed character adapts
 [Brio](https://github.com/Etheirys/Brio) by Etheirys and contributors (GPL-3.0), revision
 `73e30cb11be94bb3ca72d062c8305a990f58756b`: `UI/Windows/Specialized/PosingOverlayWindow.cs` (the dots and the gizmo)

@@ -279,6 +279,19 @@
     <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
   </ItemGroup>
 
+  <!-- Hand contact's body surface (H1, SurfaceScenarios.cs); Game\BodySurfaces.cs is the game side and stays out. -->
+  <ItemGroup>
+    <Compile Include="..\InstantPose\Posing\Contact\MdlReader.cs" Link="Plugin\Contact\MdlReader.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\RacialDeformer.cs" Link="Plugin\Contact\RacialDeformer.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\SkinMath.cs" Link="Plugin\Contact\SkinMath.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\ModelPaths.cs" Link="Plugin\Contact\ModelPaths.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\ContactModel.cs" Link="Plugin\Contact\ContactModel.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\ModelCache.cs" Link="Plugin\Contact\ModelCache.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\SurfaceCells.cs" Link="Plugin\Contact\SurfaceCells.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\BodySurface.cs" Link="Plugin\Contact\BodySurface.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\SurfaceBuilder.cs" Link="Plugin\Contact\SurfaceBuilder.cs" />
+  </ItemGroup>
+
   <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->
   <ItemGroup>
     <PackageReference Include="K4os.Compression.LZ4.Legacy" Version="1.3.8" />

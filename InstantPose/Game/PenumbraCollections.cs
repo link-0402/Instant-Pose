@@ -232,6 +232,24 @@ internal sealed class PenumbraCollections(IDalamudPluginInterface pi, IPluginLog
     private ResolvePath? resolvePath;
     private ResolveGameObjectPath? resolveThroughObject;
 
+    /// <summary>
+    /// The resources the actor at <paramref name="objectIndex"/> has loaded, each file (a disk path for a mod's redirect, else a game path) with
+    /// the game paths it was loaded under (<c>GetGameObjectResourcePaths</c>), for the body surface to tell which race a mod's model was made
+    /// for, as Instant Edit's look picker does. Null without Penumbra or when it can't be read.
+    /// </summary>
+    public IReadOnlyDictionary<string, HashSet<string>>? ResourcePaths(ushort objectIndex)
+    {
+        try { return (resourcePaths ??= new GetGameObjectResourcePaths(pi)).Invoke(objectIndex) is [{ } paths, ..] ? paths : null; }
+        catch (IpcNotReadyError) { return null; }
+        catch (Exception e)
+        {
+            log.Warning(e, $"Could not read Penumbra's resources of object {objectIndex}.");
+            return null;
+        }
+    }
+
+    private GetGameObjectResourcePaths? resourcePaths;
+
     public AssignOutcome Assign(int objectIndex, Guid? collection, bool allowCreate, bool allowDelete)
     {
         try { return Outcome(setCollection.Invoke(objectIndex, collection, allowCreate, allowDelete).Item1); }

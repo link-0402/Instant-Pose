@@ -78,6 +78,8 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_actors"] = ActorsTool,
             ["instantpose_gaze"] = GazeTool,
             ["instantpose_hints"] = HintsTool,
+            // Builds on the thread pool between its framework-thread copies, so it stays on the bridge's worker thread.
+            ["instantpose_surface"] = SurfaceTool,
             ["instantpose_expression"] = ExpressionTool,
             ["instantpose_status"] = StatusTool,
             ["instantpose_props"] = PropsTool,
@@ -263,6 +265,22 @@ internal sealed partial class BridgeTools : IDisposable
               "bone": { "type": "string", "description": "fix, ignore: the hint's bone, such as j_ude_b_l (j_kubi for head_tilt). Default the worst hint's." },
               "axis": { "type": "string", "enum": ["twist", "side", "bend", "head_tilt"], "description": "fix, ignore: the hint's axis. Default the bone's worst." },
               "enabled": { "type": "boolean", "description": "rings: on or off." } } } },
+          { "name": "instantpose_surface",
+            "description": "The body surface for hand contact (read-only). models lists the models an actor's body draws (slot, file, mod or game, game path, attribute and shape masks, hair, hidden by other gear, race). build skins them from the draw-time pose (racial deformer for other races' gear) into one surface for the actor and any others, trimmed to a sphere, and reports each model (drawn vertices and triangles, median edge, placeholder, kept from the cache, scaling, partial, skinned, used, and triangles dropped for a bone the skeleton lacks or an edge over 0.5 m), the surface's counts, cell and outer layer, and each stage's milliseconds (framework copy, load, read, decode, deformer, skin, grid, outer, total). closest finds the last surface's closest spot to a bone or point (with the query's microseconds over repeats); ray casts from the camera through a screen point. Each hit reports point, normal, patch normal, distance, bone, actor, triangle, outer layer and hair. forget drops the decoded models (for a cold build).",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["models", "build", "closest", "ray", "forget"], "description": "Default models." },
+              "index": { "type": "integer", "description": "models, build: the actor (build: the one whose bones are excluded); closest: the bone's actor. Default: your GPose copy." },
+              "others": { "type": "array", "items": { "type": "integer" }, "description": "build: more actors to put in the surface." },
+              "bone": { "type": "string", "description": "build: the sphere's centre bone (default j_sebo_c); closest: the bone to search from." },
+              "point": { "type": "array", "items": { "type": "number" }, "description": "build, closest: a world point [x, y, z] instead of a bone." },
+              "radius": { "type": "number", "description": "build: the sphere's radius in metres; 0 builds everything. Default 1.2." },
+              "exclude": { "type": "array", "items": { "type": "string" }, "description": "build: bones of the main actor whose triangles stay out." },
+              "exclude_below": { "type": "array", "items": { "type": "string" }, "description": "build: bones of the main actor left out with every bone below them, such as j_ude_a_r for a dragged arm." },
+              "outer": { "type": "boolean", "description": "build: work out every triangle's outer layer in the build (default true); closest: outer layer only (default true)." },
+              "cold": { "type": "boolean", "description": "build: forget the decoded models first." },
+              "repeat": { "type": "integer", "description": "build: builds in a row (1-20, default 1), each total listed; closest: queries for the timing (default 200)." },
+              "max": { "type": "number", "description": "closest: the search distance in metres (default 0.1); ray: the ray's length (default 50)." },
+              "screen": { "type": "array", "items": { "type": "number" }, "description": "ray: the screen point [x, y] in pixels. Default the viewport's centre." } } } },
           { "name": "instantpose_status",
             "description": "Status effects on GPose actors, through the same calls as the Status effects section of the main window's actor details: Brio's Character.GetStatusManager(), StatusManager.AddStatus(id) and StatusManager.RemoveStatus(slot); the 60 slots are read from ClientStructs' Status array. Player characters and battle NPCs only (Brio's rule), in GPose only, with an id from the Status sheet; without the game's AddStatus or RemoveStatus every change is refused (problem). get (read-only, default): whether in GPose, problem, sheet (loaded, rows, problem), added: every actor with statuses Instant Pose added (index, name, statuses: id, name, slot, shown: the game has shown it, false while an add waits up to 30 ticks, waited); with index, actor: tracked, refused (why its statuses can't be changed), statuses: the slots as the game holds them (slot, id, name, param, remaining, source, ours); with lists true, lists: the Status sheet's picker rows (those with a status category; vfx_only, default true, keeps those with a visual effect, Brio's filter) whose name or id holds search, up to limit (default 50): id, name, icon, vfx. add (index, id) adds a status: refused when the actor has it already (it never becomes ours), and counted as ours only once the game shows it. remove (index, id, optional slot) removes a status the actor has, ours or the game's, as Brio's remove button; one of the game's isn't put back. clear takes off the statuses Instant Pose added to the actor at index, or to every actor without index; nothing else. add, remove and clear wait two frames and reply as get with a message. The statuses we added also come off when GPose ends and on unload; one the game took off stops being ours, and an actor that stops being tracked is forgotten with no game call. Only you see them, but in a GPose Together lobby the statuses added to an actor you own (your character, your spawns) reach every member, and theirs land here on their stand-ins and spawns as ours; one added to another member's actor stays local. Statuses aren't a setting: nothing is saved. A refused action replies with error.",
             "inputSchema": { "type": "object", "properties": {
@@ -590,7 +608,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_ipc:list", "instantpose_ipc:plugins", "instantpose_expression:get", "instantpose_lightsetup:list", "instantpose_lightsetup:get",
         "instantpose_world:preset_list", "instantpose_world:void_get", "instantpose_world:stage_get", "instantpose_world:stage_layout", "instantpose_world:godrays_get", "instantpose_effects:get", "instantpose_effects:preset_list", "instantpose_imagepose", "instantpose_studio:state", "instantpose_studio:list",
         // Changes no setting, whatever the action.
-        "instantpose_together",
+        "instantpose_together", "instantpose_surface",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>

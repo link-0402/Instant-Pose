@@ -53,6 +53,7 @@ internal sealed class PoseSession : IDisposable
             Models = new ModelTransformService(Tracker, objects, Transforms, () => GPose.IsGPosing, hooks, log);
             Spawner = new ActorSpawner(Tracker, objects, () => GPose.IsGPosing, () => YourCopy.Index, hooks, log);
             Collections = new PenumbraCollections(pluginInterface, log);
+            Surfaces = new BodySurfaces(framework, data, Tracker, Writer, Collections, log);
             Animations = new AnimationPlayer(Tracker, () => GPose.IsGPosing, new AnimationFit(data, Collections, log), log);
             // A spawn about to be deleted plays nothing more: its playback is forgotten before the game frees it.
             Spawner.BeforeDelete = Animations.ActorGone;
@@ -262,6 +263,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>Penumbra's collection calls for the spawns.</summary>
     public PenumbraCollections Collections { get; } = null!;
+
+    /// <summary>The actors' body surfaces for hand contact, built from their drawn models on the thread pool.</summary>
+    public BodySurfaces Surfaces { get; } = null!;
 
     /// <summary>Glamourer's state calls for the spawns.</summary>
     public GlamourerStates Looks { get; } = null!;
