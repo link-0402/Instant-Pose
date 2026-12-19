@@ -42,7 +42,7 @@ internal interface ISceneActors
 /// file. Framework thread only.
 /// </summary>
 internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraList cameras, BoneLinkList links, Func<bool> inGPose, Func<bool> busy,
-    Func<ActorId, Guid?> linkId, Func<Guid, ActorId?> linkActor, ISceneActors? actors = null) : ISceneGame
+    Func<ActorId, Guid?> linkId, Func<Guid, ActorId?> linkActor, ISceneActors? actors = null, Func<Guid, bool>? returning = null) : ISceneGame
 {
     private readonly Dictionary<BoneLinkTarget, BoneLinkRecord> carried = [];
     // Each followed link as last read, kept while its actor has no sync id for a moment (another member's spawn made again).
@@ -247,7 +247,8 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
     /// <summary>
     /// The light's or prop's bone link for its record (read every scene tick): followed here, by its actor's sync id; else one carried, put on
     /// once its actor is here (another member's spawn ready); a link followed on another member's spawn that isn't here for now (made again
-    /// after a Replace, which drops the link here) is carried as it was last read, so a read meanwhile doesn't take it off for everyone.
+    /// after a Replace, which drops the link here), or on a member's stand-in coming back (<see cref="StandIns.Keeps"/>: made again for a change
+    /// at its source), is carried as it was last read, so a read meanwhile doesn't take it off for everyone.
     /// </summary>
     private BoneLinkRecord? Link(BoneLinkTarget target)
     {
@@ -267,7 +268,7 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             }
             return waiting;
         }
-        if (followed.TryGetValue(target, out var last) && actors?.Held(last.Actor) == true && linkActor(last.Actor) == null)
+        if (followed.TryGetValue(target, out var last) && (actors?.Held(last.Actor) == true || returning?.Invoke(last.Actor) == true) && linkActor(last.Actor) == null)
             return carried[target] = last;
         followed.Remove(target);
         return null;

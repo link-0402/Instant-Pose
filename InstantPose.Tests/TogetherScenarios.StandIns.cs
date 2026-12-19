@@ -53,6 +53,192 @@ internal static partial class TogetherScenarios
         Scenarios.Run(StandInWaitsForBody);
         Scenarios.Run(StandInBodyPoseWaits);
         Scenarios.Run(StandInBodyLateReapplies);
+        Scenarios.Run(StandInRefreshDebounced);
+        Scenarios.Run(StandInRefreshWaitsForSource);
+        Scenarios.Run(StandInRefreshOnLook);
+        Scenarios.Run(StandInRefreshSkipsCopy);
+        Scenarios.Run(StandInRefreshReapplies);
+    }
+
+    /// <summary>A clone of Bea's source at 202, frozen and resolved, on a world whose clock is <paramref name="now"/>.</summary>
+    static (StandInWorld World, StandIns StandIns, TogetherMember[] Bea, List<string> Logged) Refreshing(Func<long> now)
+    {
+        var world = new StandInWorld { InGPose = true, AutoReady = true };
+        world.Sources[("Bea", 40)] = BeaSource;
+        var logged = new List<string>();
+        var standIns = new StandIns(world, now, logged.Add);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        return (world, standIns, bea, logged);
+    }
+
+    const string Refreshed = "GPose Together: member 2's stand-in at 202 is made again: their look changed at its source here.";
+
+    /// <summary>
+    /// A burst of Penumbra redraws of the source (a sync plugin's) gives one clone made again, <see cref="StandIns.RefreshMilliseconds"/> after the
+    /// last, in one tick: the old clone deleted and released, the source shown only to be found and hidden again before the tick ends; then none
+    /// until the source changes again, never within the wait of the last.
+    /// </summary>
+    static void StandInRefreshDebounced()
+    {
+        long now = 0;
+        var (world, standIns, bea, logged) = Refreshing(() => now);
+        var first = world.Live.Single();
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other && world.Clones == 1, "refresh: Bea's clone stands, resolved");
+        for (var redraw = 0; redraw < 10; redraw++)
+        {
+            world.Redrawn.Add(BeaSource);
+            now += 100;
+            standIns.Reconcile(bea);
+        }
+        var last = now;
+        now = last + StandIns.RefreshMilliseconds - 1;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1 && world.Live.Contains(first) && standIns.Resolve("Bea", 40) == Other,
+            "a burst of ten redraws over a second: no clone again within the wait after the last");
+        now = last + StandIns.RefreshMilliseconds;
+        standIns.Reconcile(bea);
+        var second = world.Live.Single();
+        Assertions.Check(world.Clones == 2 && second != first && world.Deleted.SequenceEqual([first]) && world.Released.Contains(first) &&
+                         world.Shown.SequenceEqual([BeaSource]) && world.Hidden.SetEquals([BeaSource]) && standIns.IsStandIn(Other) && standIns.Resolve("Bea", 40) == null,
+            "the wait over: the clone deleted and made again in the same tick, the source shown for the find and hidden again, not resolved yet");
+        Assertions.Check(logged.Count(line => line == Refreshed) == 1, "one line for the refresh, by member id");
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == Other, "the new clone resolves once frozen with its body final, as any clone");
+        for (var tick = 0; tick < 30; tick++)
+        {
+            now += 100;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(world.Clones == 2, "no change at the source since: not made again");
+        world.Redrawn.Add(BeaSource);
+        standIns.Reconcile(bea);
+        var redrawnAt = now;
+        now = redrawnAt + StandIns.RefreshMilliseconds - 1;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 2, "another redraw: not made again before its wait is over");
+        now = redrawnAt + StandIns.RefreshMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 3 && logged.Count(line => line == Refreshed) == 2, "made again once its wait is over");
+    }
+
+    /// <summary>A refresh due waits while the source is being redrawn (not settled) or a scene load runs, and goes in the first tick it may.</summary>
+    static void StandInRefreshWaitsForSource()
+    {
+        long now = 0;
+        var (world, standIns, bea, _) = Refreshing(() => now);
+        world.Redrawn.Add(BeaSource);
+        world.Loading.Add(BeaSource);
+        standIns.Reconcile(bea);
+        for (var tick = 0; tick < 40; tick++)
+        {
+            now += 100;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(world.Clones == 1 && world.Deleted.Count == 0 && standIns.Resolve("Bea", 40) == Other,
+            "the source still loading 4 s on: the clone stays, resolved, not made again");
+        world.Loading.Clear();
+        world.Busy = true;
+        now += 100;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1 && world.Deleted.Count == 0, "settled, but a scene load runs: still not made again (it couldn't be cloned now)");
+        world.Busy = false;
+        now += 100;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 2 && world.Deleted.Count == 1 && world.Hidden.SetEquals([BeaSource]), "the first tick it may: made again, the source hidden");
+    }
+
+    /// <summary>
+    /// A look change at the source with no redraw (Glamourer in place), read by the second's check: the clone made again after the wait; none when
+    /// the clone shows the same change (Glamourer put it on the linked clone too), and none for a look that reads as the clone copied it.
+    /// </summary>
+    static void StandInRefreshOnLook()
+    {
+        long now = 0;
+        var (world, standIns, bea, _) = Refreshing(() => now);
+        var first = world.Live.Single();
+        // The second's check: the look read as the clone copied it.
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1, "look: as the clone copied it, two seconds on: not made again");
+        world.Looks[BeaSource] = "dyed";
+        world.Looks[first] = "dyed";
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        now += StandIns.RefreshMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1, "look: changed at the source and on the clone alike: not made again");
+        world.Looks[BeaSource] = "new outfit";
+        now += StandIns.RetryMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 1, "look: changed at the source only, read: made again only after the wait");
+        now += StandIns.RefreshMilliseconds;
+        standIns.Reconcile(bea);
+        Assertions.Check(world.Clones == 2 && world.Deleted.SequenceEqual([first]), "look: the wait over: made again");
+        for (var tick = 0; tick < 5; tick++)
+        {
+            now += StandIns.RetryMilliseconds;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(world.Clones == 2, "look: the new clone copied the new outfit (the new one reads base, the source as copied): not made again");
+    }
+
+    /// <summary>An adopted GPose copy is never made again nor touched for a change at its overworld character: its look is the game's or another plugin's.</summary>
+    static void StandInRefreshSkipsCopy()
+    {
+        long now = 0;
+        var world = WithBeaCopy();
+        var standIns = new StandIns(world, () => now);
+        var bea = new[] { Member(2, "Bea") };
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        standIns.Reconcile(bea);
+        Assertions.Check(standIns.Resolve("Bea", 40) == BeaCopy.ObjectIndex, "copy: Bea's GPose copy stands in, resolved");
+        world.Looks[BeaSource] = "new outfit";
+        for (var tick = 0; tick < 40; tick++)
+        {
+            world.Redrawn.Add(BeaSource);
+            now += 100;
+            standIns.Reconcile(bea);
+        }
+        Assertions.Check(world.Clones == 0 && world.Deleted.Count == 0 && world.Restored.Count == 0 && world.Adopted.Count == 1 &&
+                         standIns.Resolve("Bea", 40) == BeaCopy.ObjectIndex,
+            "copy: redraws and a new look at the source: no clone, nothing deleted or put back, the copy still stands in");
+    }
+
+    /// <summary>Over the loopback relay: the clone made again for a redraw at the source gets the member's kept pose and model transform again, nothing asked of them.</summary>
+    static void StandInRefreshReapplies()
+    {
+        var relay = new LoopbackRelay(() => Epoch);
+        var a = new Player(relay, "Ada", 1);
+        var (b, world) = WithStandIns(relay, "Bea", 2, sees: a);
+        var players = Lobby(relay, a, b);
+        a.Transforms.Set(You, Origin, new ActorTransform(new Vector3(4, 0, 2), Quaternion.Identity, Vector3.One));
+        a.Frame();
+        a.Gestures.Begin(Key(You));
+        a.TurnHand(0.6f);
+        a.Gestures.End();
+        Tick(players, 3);
+        Assertions.Check(b.StandIns!.Resolve("Ada", 40) == Other && b.Recorder.Poses.Any(pose => pose.Index == Other) && b.Recorder.Models.Any(model => model.Index == Other),
+            "refresh: Ada's pose and model transform landed on her stand-in");
+        var sent = a.Wire!.Data;
+        b.Recorder.Poses.Clear();
+        b.Recorder.Models.Clear();
+        world.Redrawn.Add(BeaSource);
+        Tick(players, 20);
+        Assertions.Check(world.Clones == 2 && b.StandIns.Resolve("Ada", 40) == Other && b.Recorder.Poses.Any(pose => pose.Index == Other) &&
+                         b.Recorder.Models.Any(model => model.Index == Other) && a.Wire.Data == sent,
+            "refresh: the clone made again for a redraw at the source gets the kept pose and model transform again, without Ada sending anything");
+        var poses = b.Recorder.Poses.Count;
+        Tick(players, 5);
+        Assertions.Check(b.Recorder.Poses.Count == poses, "refresh: applied once, not again every tick");
+        a.Session.Dispose();
+        b.Session.Dispose();
     }
 
     /// <summary>
@@ -449,6 +635,49 @@ internal static partial class TogetherScenarios
 
         public void Unfollow(StandInActor spawn) => Links.Add((spawn, null));
 
+        /// <summary>Sources Penumbra redrew, each taken once; the actors' drawn looks (a source's, a clone's), "base" for one not listed; sources not settled (being redrawn).</summary>
+        public readonly HashSet<StandInActor> Redrawn = [];
+        public readonly Dictionary<StandInActor, string> Looks = [];
+        public readonly HashSet<StandInActor> Loading = [];
+
+        public bool TakeRedrawn(StandInActor source) => Redrawn.Remove(source);
+
+        public string? LookPrint(StandInActor actor) => Looks.GetValueOrDefault(actor, "base");
+
+        public bool SourceSettled(StandInActor source) => !Loading.Contains(source);
+
+        /// <summary>
+        /// The stand-ins' drawn looks (<see cref="AppearanceScenarios.Look"/>, a human's, for one not listed), every put asked (<see cref="DressCalls"/>)
+        /// and each that wrote, in order; with <see cref="DressSlips"/> a put writes but never shows (a redraw took it off at once); with
+        /// <see cref="PenumbraOut"/>, or on an actor that isn't one of our clones, a put writes nothing, as the game side's.
+        /// </summary>
+        public readonly Dictionary<StandInActor, InstantPose.Game.ActorLook> Drawn = [];
+        public readonly List<(StandInActor Actor, InstantPose.Game.LookFields Fields)> Dresses = [];
+        public readonly List<StandInActor> DressCalls = [];
+        public bool DressSlips, PenumbraOut;
+
+        public InstantPose.Game.LookRead? ReadLook(StandInActor actor)
+        {
+            var look = Drawn.GetValueOrDefault(actor) ?? AppearanceScenarios.Look();
+            return new InstantPose.Game.LookRead(look, look, true, 1, 0);
+        }
+
+        public (bool Written, InstantPose.Game.LookFields Skipped, string? Problem) Dress(StandInActor actor, InstantPose.Game.ActorLook look, InstantPose.Game.LookFields fields)
+        {
+            DressCalls.Add(actor);
+            if (!Live.Contains(actor))
+                return (false, InstantPose.Game.LookFields.None, "it isn't one of our clones.");
+            if (PenumbraOut)
+                return (false, InstantPose.Game.LookFields.None, "Penumbra isn't available.");
+            Dresses.Add((actor, fields));
+            if (!DressSlips)
+            {
+                Drawn[actor] = look;
+                // Its look print reads the put too, as the game side's does.
+                Looks[actor] = $"dressed {Dresses.Count}";
+            }
+            return (true, InstantPose.Game.LookFields.None, null);
+        }
         public StandInActor? Tracked(int objectIndex) =>
             TrackedActors.TryGetValue(objectIndex, out var actor) ? actor : Live.Where(spawn => spawn.ObjectIndex == objectIndex).Select(spawn => (StandInActor?)spawn).FirstOrDefault();
 

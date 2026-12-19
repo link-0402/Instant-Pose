@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using InstantPose.Game;
@@ -35,6 +36,16 @@ internal sealed record PosePayload(Guid Actor, bool Full, IReadOnlyDictionary<st
 internal sealed record ModelPayload(Guid Actor, ActorTransform Value) : TogetherPayload
 {
     public override string Kind => "model";
+}
+
+/// <summary>
+/// <c>look</c>: the sender's own GPose character's look (<paramref name="Actor"/>, their character's sync id) as a <c>.chara</c> file's JSON under
+/// <c>chara</c>, never any mod file; sent when it changes and to each newcomer, put on their stand-in by every other client. With no
+/// <c>chara</c> (a null <paramref name="Look"/>), withdrawn: the sender left GPose, so their stand-ins go back to their source's look.
+/// </summary>
+internal sealed record LookPayload(Guid Actor, CharaFile? Look) : TogetherPayload
+{
+    public override string Kind => "look";
 }
 
 /// <summary><c>lock</c>: the sender began (<paramref name="On"/>) or ended a gesture on <paramref name="Object"/> (a sync id, or <c>env</c>).</summary>
@@ -217,6 +228,15 @@ internal static class TogetherCodec
                     Numbers(json, model.Value.Scale);
                     json.WriteEndArray();
                     break;
+                case LookPayload look:
+                    json.WriteString("a", look.Actor.ToString("D"));
+                    if (look.Look is { } worn)
+                    {
+                        json.WritePropertyName("chara");
+                        // Throws ArgumentException for a number JSON can't hold: the sender writes the file once first (LookFeed).
+                        json.WriteRawValue(CharaFiles.Write(worn));
+                    }
+                    break;
                 case LockPayload lockPayload:
                     json.WriteString("obj", lockPayload.Object);
                     json.WriteBoolean("on", lockPayload.On);
@@ -292,6 +312,11 @@ internal static class TogetherCodec
                            new ActorTransform(new Vector3(p[0], p[1], p[2]), new Quaternion(r[0], r[1], r[2], r[3]), new Vector3(s[0], s[1], s[2])) is { IsValid: true } value
                     ? new ModelPayload(moved, value.Normalized())
                     : null,
+                "look" => Id(root) is not { } worn ? null
+                    : !root.TryGetProperty("chara", out var chara) ? new LookPayload(worn, null)
+                    : chara.ValueKind == JsonValueKind.Object && CharaFiles.Read(Encoding.UTF8.GetBytes(chara.GetRawText()), out _) is { } file
+                        ? new LookPayload(worn, file)
+                        : null,
                 "lock" => Text(root, "obj") is { Length: > 0 } obj && root.TryGetProperty("on", out var on) && on.ValueKind is JsonValueKind.True or JsonValueKind.False
                     ? new LockPayload(obj, on.GetBoolean())
                     : null,

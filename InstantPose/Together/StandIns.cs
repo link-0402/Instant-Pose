@@ -109,6 +109,34 @@ internal interface IStandInGame
     /// kept for it goes either way.
     /// </summary>
     void Restore(StandInActor copy);
+
+    /// <summary>
+    /// Whether Penumbra redrew the source since this was last asked for it (its <c>GameObjectRedrawn</c>: a sync plugin's new mods, or a Glamourer
+    /// state that needed a redraw), the answer taken: false again until its next redraw.
+    /// </summary>
+    bool TakeRedrawn(StandInActor source);
+
+    /// <summary>
+    /// The actor's drawn look (customize, gear with its dyes, weapons, glasses, model id, the hat, visor and ears toggles) as one text to compare,
+    /// or null when it can't be read. Never what hiding a source changes.
+    /// </summary>
+    string? LookPrint(StandInActor actor);
+
+    /// <summary>Whether the source is still at its index and address, drawn and ready to draw (not being redrawn): a clone made now copies what it shows.</summary>
+    bool SourceSettled(StandInActor source);
+
+    /// <summary>The stand-in's look as read now (what its draw object shows, whether it is a human), or null when it can't be read.</summary>
+    LookRead? ReadLook(StandInActor actor);
+
+    /// <summary>
+    /// Puts <paramref name="fields"/> of <paramref name="look"/> (customize bytes and gear slots only, <see cref="StandInLooks"/>) on our clone's
+    /// draw object in place, with no redraw and nothing written to the character's <c>DrawData</c>, its Penumbra link to its source cut for the
+    /// writes and made again in the same tick, so Glamourer never takes them for its player's. Refused for any actor that isn't one of our
+    /// spawns (an adopted copy carries its player's own name, so Glamourer would take the writes as theirs whatever its link). Whether anything
+    /// was written (not when Penumbra is out, its link can't be read or cut, or the actor isn't ours), the parts left off (a hairstyle with no
+    /// model, a write the game refused), and why something didn't go, or null.
+    /// </summary>
+    (bool Written, LookFields Skipped, string? Problem) Dress(StandInActor actor, ActorLook look, LookFields fields);
 }
 
 /// <summary>Where a member's stand-in stands, for the status.</summary>
@@ -162,7 +190,7 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// none gets an <c>AddWorld</c> clone of their overworld character (found by name and home world among indices 1 to 199, drawn), tried again a
 /// second after a try that found nothing, was refused or landed outside the tracked actors (deleted at once); one that goes by itself (GPose's
 /// end, a scene's Replace) is made again the same way; one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
-/// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
+/// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. A clone whose source changes look here (Penumbra redrew the source, or its look read each second changed where the clone's didn't) is deleted and made again <see cref="RefreshMilliseconds"/> after the last such change, once the source is settled, in one tick, so the source is never drawn meanwhile (not while its member is held); an adopted copy never is (its look is the game's or another plugin's). A member's own look as they send it (<see cref="Look"/>) goes on their resolved clone where it differs, what goes in place only (<see cref="StandInLooks"/>, <see cref="IStandInGame.Dress"/>), again on each new clone and after one loses it, at most <see cref="DressTries"/> puts that wrote per look and clone; never on an adopted copy (it carries its player's own name, so Glamourer would take the writes as theirs); a look withdrawn makes the clone it was put on again. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
 /// applied before the freeze takes is dragged by the animation until the freeze locks it in, and its body final for a tick after that
 /// (<see cref="StandInFreeze.BodyWait"/>, an adopted copy's too), as one applied as the animation attaches lands off; once resolved, a thaw (a status add) never un-resolves
@@ -187,9 +215,22 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     /// <summary>How long a stand-in is kept after its member left, for them to come back under another member id.</summary>
     public const long HoldMilliseconds = 30_000;
 
+    /// <summary>
+    /// How long after the last change seen at a clone's source (a Penumbra redraw of it, or its look read changed) the clone is made again: a
+    /// sync plugin's burst of redraws gives one clone after the last.
+    /// </summary>
+    public const long RefreshMilliseconds = 1500;
+
+    /// <summary>How many times one look is put on one stand-in (a redraw takes it off again) before it is given up on until a new one comes.</summary>
+    public const int DressTries = 3;
+
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Dictionary<int, Entry> entries = [];
+    // Each member's own look as they last sent it, with its file's text, by their character, while they have a stand-in entry.
+    private readonly Dictionary<(string Name, uint World), (CharaFile Look, string Text)> looks = [];
     private bool gposing;
+    // The session's connection is being made again (Hold): no clone is made again for a change at its source meanwhile.
+    private bool holding;
 
     private sealed class Entry(int member, string name, uint world)
     {
@@ -217,6 +258,23 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         // The clock's time from which the clone's link to its source is checked again, and the member's GPose copy looked for again.
         public long LinkDue;
         public long CopyDue;
+        // The source's look as the clone copied it, then as last read; and the clock's time from which the clone is made again (its source
+        // changed on this client), null when it isn't due.
+        public string? SourceLook;
+        public long? RefreshAt;
+        // Whether it is never called off for a look that reads caught up: a Penumbra redraw of the source made it due (new mods read the same
+        // look), or the member withdrew their own look from the clone.
+        public bool RefreshFirm;
+        // The member's own look being put on (by reference: Look keeps the one held for an equal one sent again), the stand-in it was put on,
+        // the puts that wrote there (one that wrote nothing isn't counted), the clock's time of its next read, the parts the game refused or
+        // that were said left off, why the last put wrote nothing (said once), and whether it was given up on.
+        public CharaFile? Dressing;
+        public StandInActor? DressedOn;
+        public int Dresses;
+        public long DressDue;
+        public LookFields Refused;
+        public bool SkipSaid, GaveUp;
+        public string? DressProblem;
         public string? Problem;
         public bool Missing;
         // What the last update threw, logged once, until one succeeds; the next try waits for Due.
@@ -272,6 +330,53 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     }
 
     /// <summary>
+    /// A member's own look as they sent it, by their character (the session's <see cref="TogetherSession.LookReceived"/>): put on their clone
+    /// once it resolves, and again on each new one, kept while they have a stand-in entry; one equal to the look held changes nothing (its puts
+    /// still counted). Null, they withdrew it (out of GPose): dropped, and a clone it was written on made again at once, back to its source's look.
+    /// </summary>
+    public void Look(string name, uint world, CharaFile? look)
+    {
+        if (look == null)
+        {
+            if (!looks.Remove((name, world)))
+                return;
+            log?.Invoke($"GPose Together: member {MemberId(name, world)} withdrew their look.");
+            foreach (var entry in entries.Values.Where(entry => entry.Name == name && entry.World == world))
+            {
+                if (entry.Spawn is { } spawn && entry.DressedOn == spawn && entry.Dresses > 0)
+                {
+                    entry.RefreshAt = clock();
+                    entry.RefreshFirm = true;
+                }
+                entry.Dressing = null;
+                entry.DressedOn = null;
+            }
+            return;
+        }
+        string text;
+        try
+        {
+            text = CharaFiles.Write(look);
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+        if (looks.TryGetValue((name, world), out var held) && held.Text == text)
+            return;
+        looks[(name, world)] = (look, text);
+    }
+
+    private string MemberId(string name, uint world) =>
+        entries.Values.FirstOrDefault(entry => entry.Name == name && entry.World == world)?.Member.ToString() ?? "(no stand-in)";
+
+    /// <summary>
+    /// Whether the character (by its sync id) is a member's with a stand-in entry here, not in conflict: a stand-in that went (made again for a
+    /// change at its source, GPose's end, a Replace) comes back, so a scene link to it is carried meanwhile.
+    /// </summary>
+    public bool Keeps(Guid character) => entries.Values.Any(entry => !entry.Conflict && SyncIds.CharacterId(entry.Name, entry.World) == character);
+
+    /// <summary>
     /// Once a tick on the framework thread, before the session's: joined, the stand-ins made to match its members, one whose member left held
     /// for <see cref="HoldMilliseconds"/>; reconnecting, every one held as it is; out of a lobby, none.
     /// </summary>
@@ -299,6 +404,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     public void Reconcile(IReadOnlyList<TogetherMember> members, bool hold = false)
     {
         gposing = game.InGPose;
+        holding = false;
         var now = clock();
         foreach (var entry in entries.Values.ToArray())
         {
@@ -338,6 +444,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             entry.Conflict = member.Conflict;
             Guarded(entry, () => Step(entry, gposing && !member.Conflict));
         }
+        foreach (var character in looks.Keys.Where(key => !entries.Values.Any(entry => entry.Name == key.Name && entry.World == key.World)).ToArray())
+            looks.Remove(character);
     }
 
     /// <summary>
@@ -347,6 +455,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     public void Hold()
     {
         gposing = game.InGPose;
+        holding = true;
         foreach (var entry in entries.Values.ToArray())
             Guarded(entry, () => Step(entry, gposing && !entry.Conflict));
     }
@@ -412,7 +521,11 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                 // body loads).
                 // An actor mapped by hand (dev and Bridge only) resolves at once, frozen or not, and is never re-applied on a late freeze.
                 if (entry.Adopted)
+                {
                     Settle(entry, hand);
+                    if (entry.Ready)
+                        LeaveOn(entry, hand);
+                }
                 else
                     game.KeepFrozen(hand);
             }
@@ -442,6 +555,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                 {
                     entry.Source = back;
                     entry.LinkDue = at + RetryMilliseconds;
+                    // A redraw heard at the index while the character was away was another's.
+                    game.TakeRedrawn(back);
                     game.Hide(back, entry.Name, entry.World);
                 }
             }
@@ -450,12 +565,47 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                 // Penumbra may drop the link by itself (a reload in GPose resets our spawns' parents): checked each second, made again with no redraw.
                 entry.LinkDue = at + RetryMilliseconds;
                 game.Follow(live, kept);
+                Watch(entry, live, kept, at);
             }
-            // Resolved once its freeze settles too (a clone made in GPose's first moments takes it a second later, measured): what lands before
-            // rides the animation.
-            if (game.Ready(live))
-                Settle(entry, live);
-            return;
+            // Penumbra redrew the source (new mods or a Glamourer state from a sync plugin): the clone keeps what it loaded until made again.
+            if (entry.Source is { } watched && game.TakeRedrawn(watched))
+            {
+                entry.RefreshAt = at + RefreshMilliseconds;
+                entry.RefreshFirm = true;
+            }
+            // Due and the source settled: the clone goes and is made again below in this tick, so the source shown by its going is hidden again
+            // before a frame draws it. The member's pose lands again once the new clone resolves (RemoteApply, as for a Replace), their own look
+            // too (Dress). Not while the member is held (left, or the connection being made again): their kept pose went, so it would come back
+            // unposed; it goes once they are back.
+            var refresh = entry.RefreshAt is { } due && at >= due && entry.Source is { } settled && !game.Busy && !holding && entry.LeftAt == null &&
+                          game.SourceSettled(settled);
+            // A look change the clone caught up on meanwhile (Glamourer put it on the linked clone too): called off. Never for a redraw, whose new
+            // mods read as the same look, nor once the member's own look went on the clone, which then reads as theirs.
+            if (refresh && !entry.RefreshFirm && (entry.DressedOn != live || entry.Dresses == 0) && game.LookPrint(live) is { } shown &&
+                shown == game.LookPrint(entry.Source!.Value))
+            {
+                entry.RefreshAt = null;
+                entry.SourceLook = shown;
+                refresh = false;
+            }
+            if (refresh)
+            {
+                log?.Invoke($"GPose Together: member {entry.Member}'s stand-in at {live.ObjectIndex} is made again: their look changed at its source here.");
+                Remove(entry);
+                entry.Due = 0;
+            }
+            else
+            {
+                // Resolved once its freeze settles too (a clone made in GPose's first moments takes it a second later, measured): what lands
+                // before rides the animation.
+                if (game.Ready(live))
+                {
+                    Settle(entry, live);
+                    if (entry.Ready)
+                        Dress(entry, live);
+                }
+                return;
+            }
         }
         var now = clock();
         // No stand-in: the member's GPose copy is looked for before every clone try, so none is cloned beside it, and at once once a stand-in
@@ -490,6 +640,11 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         entry.Problem = null;
         entry.Source = found;
         entry.LinkDue = now + RetryMilliseconds;
+        // What the clone copied: a change from here on makes it again, a redraw of the source before it is in the copy already.
+        entry.SourceLook = game.LookPrint(found);
+        entry.RefreshAt = null;
+        entry.RefreshFirm = false;
+        game.TakeRedrawn(found);
         game.Hide(found, entry.Name, entry.World);
         log?.Invoke($"GPose Together: {entry.Name}'s stand-in made at {clone.ObjectIndex}, from {found.ObjectIndex}.");
     }
@@ -507,6 +662,85 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         entry.Due = clock() + RetryMilliseconds;
         Remove(entry);
         return true;
+    }
+
+    // The source's look, read once a second while the clone stands: changed since last read (or since the clone copied it) and not shown by the
+    // clone too (Glamourer puts a change it makes in place on the player's linked copies as well), the clone is made again after
+    // RefreshMilliseconds with no change since. A look that can't be read now is no change.
+    private void Watch(Entry entry, StandInActor clone, StandInActor source, long now)
+    {
+        if (game.LookPrint(source) is not { } look)
+            return;
+        if (entry.SourceLook != null && look != entry.SourceLook && look != game.LookPrint(clone))
+            entry.RefreshAt = now + RefreshMilliseconds;
+        entry.SourceLook = look;
+    }
+
+    // The member's own look on their resolved clone (never an adopted copy nor an actor mapped by hand), read each second: what differs and
+    // goes in place is put on, the rest said left off once per look. A put that wrote but the clone lost again (a redraw gives it its source's
+    // look) is put again, at most DressTries such puts per look and clone, then given up on until a new look or another clone comes; one that
+    // wrote nothing (Penumbra out, its link unreadable or not cut) isn't counted, its reason said once.
+    private void Dress(Entry entry, StandInActor actor)
+    {
+        if (!looks.TryGetValue((entry.Name, entry.World), out var held))
+            return;
+        var look = held.Look;
+        if (!ReferenceEquals(entry.Dressing, look) || entry.DressedOn != actor)
+        {
+            entry.Dressing = look;
+            entry.DressedOn = actor;
+            entry.Dresses = 0;
+            entry.DressDue = 0;
+            entry.Refused = LookFields.None;
+            entry.SkipSaid = entry.GaveUp = false;
+            entry.DressProblem = null;
+        }
+        var now = clock();
+        if (entry.GaveUp || now < entry.DressDue)
+            return;
+        entry.DressDue = now + RetryMilliseconds;
+        if (game.ReadLook(actor) is not { } drawn)
+            return;
+        var (put, skipped) = StandInLooks.Plan(look, drawn);
+        put &= ~entry.Refused;
+        if (skipped != LookFields.None && !entry.SkipSaid)
+        {
+            entry.SkipSaid = true;
+            log?.Invoke($"GPose Together: member {entry.Member}'s look: {ActorLook.Describe(skipped)} left off their stand-in at {actor.ObjectIndex} (it would need a redraw).");
+        }
+        if (put == LookFields.None)
+            return;
+        if (entry.Dresses >= DressTries)
+        {
+            entry.GaveUp = true;
+            log?.Invoke($"GPose Together: member {entry.Member}'s look didn't hold on their stand-in at {actor.ObjectIndex} after {DressTries} tries; given up until their next look.");
+            return;
+        }
+        var (written, refused, problem) = game.Dress(actor, drawn.Drawn.Merge(look.Look, put), put);
+        entry.Refused |= refused;
+        if (!written)
+        {
+            if (problem != entry.DressProblem)
+                log?.Invoke($"GPose Together: member {entry.Member}'s look couldn't be put on their stand-in at {actor.ObjectIndex} yet (tried again each second): {problem}");
+            entry.DressProblem = problem;
+            return;
+        }
+        entry.Dresses++;
+        entry.DressProblem = null;
+        log?.Invoke(problem != null ? $"GPose Together: member {entry.Member}'s look on their stand-in at {actor.ObjectIndex}: {problem}"
+            : $"GPose Together: member {entry.Member}'s look put on their stand-in at {actor.ObjectIndex} ({ActorLook.Describe(put & ~refused)}).");
+    }
+
+    // An adopted copy carries its player's own name and home world, so Glamourer takes it for them whatever its Penumbra link: the member's
+    // look is never put on it (a probe owed), said once per look. It goes on again once they are back on a clone.
+    private void LeaveOn(Entry entry, StandInActor copy)
+    {
+        if (!looks.TryGetValue((entry.Name, entry.World), out var held) || ReferenceEquals(entry.Dressing, held.Look) && entry.DressedOn == copy)
+            return;
+        entry.Dressing = held.Look;
+        entry.DressedOn = copy;
+        entry.Dresses = 0;
+        log?.Invoke($"GPose Together: member {entry.Member}'s look left off their GPose copy at {copy.ObjectIndex}: it shows the game's own copy of them.");
     }
 
     // The clone or adopted copy's freeze kept on, read after this tick's toggle: resolved once it settled and its body read final at a tick
@@ -620,6 +854,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             Unmap(entry);
         }
         entries.Clear();
+        looks.Clear();
     }
 
     // The member went, isn't wanted or is mapped (by hand, or to their adopted copy): their clone goes, and its source is shown even when the delete throws. The clone stays
@@ -683,6 +918,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         }
         finally
         {
+            entry.Dressing = null;
+            entry.DressedOn = null;
             game.Release(mapped);
         }
     }

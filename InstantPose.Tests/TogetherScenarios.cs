@@ -46,6 +46,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(ClaimMovesDropQueued);
         RunScene();
         RunStandIns();
+        RunLooks();
         RunLive();
         RunActors();
         RunReconnect();
@@ -551,8 +552,8 @@ internal static partial class TogetherScenarios
         public Counting? Wire;
 
         public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, bool scene = false,
-            IStandInGame? standIns = null, IRemoteActorGame? actors = null)
-            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns, actors: actors)
+            IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null)
+            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns, actors: actors, look: look, away: away)
         {
         }
 
@@ -560,10 +561,11 @@ internal static partial class TogetherScenarios
         /// A player on any relay; <paramref name="clock"/> for the session and the feed instead of <see cref="Now"/> (the live relay's real time);
         /// with <paramref name="scene"/>, a scene sync on its own lists (<see cref="SceneRig"/>); with <paramref name="standIns"/>, the other
         /// members' characters resolve to stand-ins on that game (G3), reconciled before each session tick, never owned; with <paramref name="actors"/>
-        /// (and a scene), the members' spawns are made on that game and yours sync (G4b), stepped before each session tick, never owned.
+        /// (and a scene), the members' spawns are made on that game and yours sync (G4b), stepped before each session tick, never owned; with
+        /// <paramref name="look"/>, your own look read from it and sent (<see cref="LookFeed"/>; withdrawn while <paramref name="away"/>), and the members' looks put on your stand-ins.
         /// </summary>
         public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null,
-            bool scene = false, IStandInGame? standIns = null, IRemoteActorGame? actors = null)
+            bool scene = false, IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null)
         {
             clock ??= () => Now;
             Me = new TogetherIdentity(plugin, name, 40);
@@ -596,9 +598,15 @@ internal static partial class TogetherScenarios
             if (Actors != null)
                 Actors.BodyLate += Apply.Reapply;
             if (scene)
-                Scene = new SceneRig(Ids, clock, Logs.Add, Actors, Game.Owned);
-            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync);
+                Scene = new SceneRig(Ids, clock, Logs.Add, Actors, Game.Owned, StandIns != null ? StandIns.Keeps : null);
+            if (look != null)
+                Looks = new LookFeed(look, away ?? (() => false), clock, Logs.Add);
+            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync, looks: Looks);
+            if (StandIns != null)
+                Session.LookReceived += StandIns.Look;
         }
+
+        public readonly LookFeed? Looks;
 
         public Guid Character => SyncIds.CharacterId(Me.Name, Me.World);
 

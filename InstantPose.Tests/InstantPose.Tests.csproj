@@ -254,6 +254,7 @@
     <Compile Include="..\InstantPose\Together\SceneStates.cs" Link="Plugin\Together\SceneStates.cs" />
     <!-- G3's stand-ins and ghost member (TogetherScenarios.StandIns.cs); StandInGame.cs and TogetherDev.cs are the game side and stay out. -->
     <Compile Include="..\InstantPose\Together\StandIns.cs" Link="Plugin\Together\StandIns.cs" />
+    <Compile Include="..\InstantPose\Together\MemberLooks.cs" Link="Plugin\Together\MemberLooks.cs" />
     <Compile Include="..\InstantPose\Together\StandInFreeze.cs" Link="Plugin\Together\StandInFreeze.cs" />
     <Compile Include="..\InstantPose\Together\TogetherGhost.cs" Link="Plugin\Together\TogetherGhost.cs" />
     <!-- G4b's synced actors (TogetherScenarios.Actors.cs); RemoteActorGame.cs is the game side and stays out. -->

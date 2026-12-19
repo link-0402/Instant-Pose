@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using InstantPose.Game;
 
 namespace InstantPose.Together;
 
@@ -96,12 +97,17 @@ internal enum DropReason
 /// too) are kept, and the join goes as any join does. Everything happens on the framework thread in <see cref="Tick"/>: the transport's frames,
 /// the feed's payloads and the applies. Owns the feed. With a <see cref="SceneSync"/> (G1b, section 3.10) it also carries the
 /// scene: the lights, props and cameras anyone changes, the controller's environment, studio set, stage and void mode, and a snapshot from the
-/// controller to each newcomer; without one those kinds are ignored. No game access: the offline tests compile this file.
+/// controller to each newcomer; without one those kinds are ignored. With a <see cref="LookFeed"/> it sends your own character's look when it
+/// changes (withdrawn out of GPose), after each welcome and to each newcomer, and hands each member's look on their own character to <see cref="LookReceived"/>. No game
+/// access: the offline tests compile this file.
 /// </summary>
 internal sealed partial class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
-    SceneSync? scene = null, Func<uint, string?>? worldName = null)
+    SceneSync? scene = null, Func<uint, string?>? worldName = null, LookFeed? looks = null)
     : IDisposable
 {
+    /// <summary>A member's look on their own character (its name and home world), as they sent it, or null when they withdrew it; raised in <see cref="Tick"/>.</summary>
+    public event Action<string, uint, CharaFile?>? LookReceived;
+
     /// <summary>The frames a second sent at most, and the most sent at once after a quiet spell.</summary>
     public const double SendRate = 50, SendBurst = 100;
 
@@ -368,6 +374,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         {
             foreach (var payload in feed.Take())
                 Send(payload);
+            if (ids.Self is { } wearer && looks != null && looks.Take(out var look))
+                Send(new LookPayload(wearer, look));
             foreach (var due in scene?.Take(Controller, ControllerIsPastYou) ?? [])
                 Send(due.Payload, due.To, due.Sent);
         }
@@ -718,6 +726,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         scene?.Start(You, Controller, members.Count > 1 && Controller != You && !awaitingRole, LobbyId!, ids.Self, awaitingRole);
         scene?.Adopt(Controller, members.Keys);
         Send(Hello());
+        // Your look goes to everyone once more at the next read: those there before you have none of yours yet.
+        looks?.Reset();
     }
 
     /// <summary>
@@ -862,6 +872,16 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 break;
             case PosePayload or ModelPayload:
                 break;
+            // Only on the sender's own character, as their hello names it.
+            case LookPayload look:
+                if (members.TryGetValue(from, out var wearer) && wearer.Hello is { } worn && SyncIds.CharacterId(worn.Name, worn.World) == look.Actor)
+                {
+                    if (Owns(from, look.Actor))
+                        LookReceived?.Invoke(worn.Name, worn.World, look.Look);
+                }
+                else
+                    Drop(DropReason.NotOwner);
+                break;
             case LockPayload held:
                 Lock(held, from, seq);
                 break;
@@ -928,6 +948,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         foreach (var (obj, holder) in locks)
             if (holder == You)
                 Send(new LockPayload(obj, true), member.Id);
+        if (member.Id != You && ids.Self is { } wearer && looks?.Current is { } look)
+            Send(new LookPayload(wearer, look), member.Id);
         // The newcomer gets the scene from the controller, in chunks through the rate limit.
         if (IsController && member.Id != You && scene != null)
             foreach (var chunk in scene.Answer(member.Id))

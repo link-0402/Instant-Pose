@@ -1,8 +1,10 @@
 using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using InstantPose.Game;
 using InstantPose.Posing;
+using Penumbra.Api.IpcSubscribers;
 
 namespace InstantPose.Together;
 
@@ -26,10 +28,13 @@ namespace InstantPose.Together;
 /// the next model tick), and its motion freeze taken off only when it read off before any toggle of ours (one never read was never toggled).
 /// <see cref="ShowAll"/> shows every source still hidden and puts back every
 /// copy still adopted, whatever the stand-ins' state (stop and unload). <paramref name="busy"/>: whether a scene load runs; <see cref="Busy"/>
-/// also holds while GPose's own actors aren't there yet. Framework thread only.
+/// also holds while GPose's own actors aren't there yet. A source's redraws are Penumbra's <c>GameObjectRedrawn</c> (<see cref="TakeRedrawn"/>), its
+/// look and a clone's the appearance reader's drawn look (<see cref="LookPrint"/>, a read only). Framework thread only.
 /// </summary>
-internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objects, Func<bool> busy, IPluginLog log) : IStandInGame
+internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objects, Func<bool> busy, IDalamudPluginInterface pi, IPluginLog log) : IStandInGame, IDisposable
 {
+    private readonly SourceRedraws redraws = new(pi);
+
     // Each source hidden here: the character it must still be, the draw object hidden, the character's own weapon slots hidden
     // (ActorActions.WeaponSlotsHidden) and the ornament draw object hidden here, or 0.
     private readonly Dictionary<StandInActor, (string Name, uint World, nint Drawn, byte Weapons, nint Ornament)> hidden = [];
@@ -284,6 +289,122 @@ internal sealed unsafe class StandInGame(PoseSession session, IObjectTable objec
         foreach (var copy in adopted.Keys.ToArray())
             Restore(copy);
         freezeTries.Clear();
+    }
+
+    public bool TakeRedrawn(StandInActor source) => redraws.Take(source);
+
+    // The drawn look as the appearance reader gives it (a human's draw object, else DrawData), but for the weapon-hidden flag and the alpha, and
+    // nothing a source's hide writes (its draw object's visible flag, its weapon slots' hide bits).
+    public string? LookPrint(StandInActor actor)
+    {
+        if (session.AppearanceGame.Read(new LookActor(actor.ObjectIndex, actor.Address)) is not { Drawn: var look })
+            return null;
+        return $"{Convert.ToHexString(look.Customize)}|{string.Join(",", look.Gear)}|{string.Join(",", look.Weapons)}|{string.Join(",", look.Glasses)}|" +
+               $"{look.ModelId}|{look.HatHidden}|{look.VisorToggled}|{look.VieraEarsHidden}";
+    }
+
+    // Enabled and drawing (no render flags, as a copy's source must be) with a draw object, and ready to draw: not in a redraw's disable.
+    public bool SourceSettled(StandInActor source)
+    {
+        if (source.ObjectIndex is <= 0 or >= GPoseIndices.First - 1 || objects[source.ObjectIndex] is not IPlayerCharacter pc || pc.Address != source.Address)
+            return false;
+        var character = (Character*)source.Address;
+        return character->GameObject.RenderFlags == 0 && character->GameObject.DrawObject != null && character->GameObject.IsReadyToDraw();
+    }
+
+    public LookRead? ReadLook(StandInActor actor) => session.AppearanceGame.Read(new LookActor(actor.ObjectIndex, actor.Address));
+
+    // The route the probe of 2026-12-19 measured, in one block with no await or tick in it: the link cut (the stand-in its own parent), the
+    // customize through Human.UpdateDrawData and each gear slot through SetEquipmentSlotModel (no DrawData write, no Glamourer log line, the
+    // source and other copies untouched), the link made again. A re-link three frames later lost the mods for the gear's file loads, so it is
+    // never put off. Weapons (LoadWeapon writes DrawData, through Glamourer's hook) and glasses are never asked here (StandInLooks). Only on a
+    // spawn of ours (the probe's, named Pose N): an adopted copy carries its player's own name and home world, so Glamourer (Penumbra's
+    // GameData identifies a copy with no parent by itself) would take the writes as that player's, linked or not.
+    public (bool Written, LookFields Skipped, string? Problem) Dress(StandInActor actor, ActorLook look, LookFields fields)
+    {
+        if (!session.Spawns.Owns(actor.ObjectIndex) || !Alive(actor))
+            return (false, LookFields.None, "it isn't one of our clones.");
+        var collections = session.Collections;
+        var appearance = session.AppearanceGame;
+        var target = new LookActor(actor.ObjectIndex, actor.Address);
+        if (!InGPose || appearance.Read(target) is not { Human: true } drawn)
+            return (false, LookFields.None, "it isn't drawn as a human now.");
+        if (!collections.Available)
+            return (false, LookFields.None, "Penumbra isn't available, so its link to its source can't be cut for the change.");
+        var skipped = LookFields.None;
+        // A hairstyle with no model (a modded one the sender has) would leave the head bald: the stand-in keeps its own.
+        var hair = LookBits.CustomizeByte(LookFiles.Hairstyle);
+        if ((fields & hair) != 0 && LookFiles.Problem(look.Customize, hair, look.ModelId, appearance.FileExists) != null)
+        {
+            skipped |= hair;
+            look = look.Merge(drawn.Drawn, hair);
+        }
+        var parent = collections.ParentOf(actor.ObjectIndex);
+        if (parent == int.MinValue)
+            return (false, skipped, "Penumbra didn't say what it is linked to.");
+        // Unlinked already (its source unloaded): written as it is.
+        var linked = parent >= 0 && parent != actor.ObjectIndex;
+        if (linked && collections.SetParent(actor.ObjectIndex, actor.ObjectIndex).Status != AssignStatus.Applied)
+            return (false, skipped, "Penumbra wouldn't cut its link to its source for the change.");
+        string? problem = null;
+        var wrote = false;
+        try
+        {
+            if ((fields & LookFields.Customize & ~skipped) != LookFields.None)
+            {
+                if (appearance.UpdateCustomize(target, look.Customize))
+                    wrote = true;
+                else
+                    skipped |= fields & LookFields.Customize;
+            }
+            for (var slot = 0; slot < ActorLook.GearSlots; slot++)
+                if ((fields & LookBits.GearSlot(slot)) != LookFields.None)
+                {
+                    if (appearance.SetGear(target, slot, look.Gear[slot]))
+                        wrote = true;
+                    else
+                        skipped |= LookBits.GearSlot(slot);
+                }
+        }
+        finally
+        {
+            if (linked && collections.SetParent(actor.ObjectIndex, parent).Status != AssignStatus.Applied)
+            {
+                problem = $"Penumbra wouldn't link it to {parent} again; its mods may not load until it is.";
+                log.Warning($"GPose Together: the stand-in at {actor.ObjectIndex} wasn't linked to {parent} again after its member's look went on.");
+            }
+        }
+        return (wrote, skipped, problem ?? (wrote ? null : "the game took none of it."));
+    }
+
+    public void Dispose() => redraws.Dispose();
+
+    /// <summary>
+    /// Penumbra's word of each overworld object it redrew (<c>GameObjectRedrawn</c>), by index and address, kept until a stand-in asks: at most one
+    /// per index from 1 to 199 (a player character's address is fixed per index). Locked, though Penumbra raises it on the framework thread.
+    /// </summary>
+    private sealed class SourceRedraws : IDisposable
+    {
+        private readonly HashSet<(int Index, nint Address)> redrawn = [];
+        private readonly IDisposable subscriber;
+
+        public SourceRedraws(IDalamudPluginInterface pi) => subscriber = GameObjectRedrawn.Subscriber(pi, OnRedrawn);
+
+        public bool Take(StandInActor source)
+        {
+            lock (redrawn)
+                return redrawn.Remove((source.ObjectIndex, source.Address));
+        }
+
+        private void OnRedrawn(nint address, int index)
+        {
+            if (index is <= 0 or >= GPoseIndices.First - 1)
+                return;
+            lock (redrawn)
+                redrawn.Add((index, address));
+        }
+
+        public void Dispose() => subscriber.Dispose();
     }
 
     public StandInActor? Tracked(int objectIndex) =>

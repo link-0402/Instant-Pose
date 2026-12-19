@@ -455,7 +455,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     /// </summary>
     private void StartTogether()
     {
-        standInGame = new Together.StandInGame(session!, this.objects, () => sceneLoad?.Loader.Running == true, log);
+        standInGame = new Together.StandInGame(session!, this.objects, () => sceneLoad?.Loader.Running == true, pluginInterface, log);
         standIns = new Together.StandIns(standInGame, log: message => log.Information("{Message}", message));
         var ids = new Together.SyncIds(standIns, () => session!.YourCopy.Index);
         var remote = remoteActors = new Together.RemoteActors(new Together.RemoteActorGame(session!, standInGame, posingWindow.Charas!, standIns.IsStandIn), ids.IdOf,
@@ -486,13 +486,22 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
             () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
-            id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null, remote);
+            id => ids.LinkActor(id) is { } index && session.Tracker.Find(index) is { } actor ? new ActorId(index, actor.Address) : null, remote, standIns.Keeps);
         var scene = new Together.SceneSync(objects, new Together.TogetherStates(session), log: message => log.Warning("{Message}", message));
         var dev = togetherDev = new Together.TogetherDev(standIns, standInGame, this.objects, TogetherIdentity, posingWindow.Charas!) { Actors = remote };
+        // Your GPose copy's look as an export reads it (the Appearance window's edits on it, Glamourer's and Penumbra's look), once a second;
+        // a read is skipped while it isn't drawn whole as a human (a redraw), and the look withdrawn out of GPose or with no copy.
+        var charas = posingWindow.Charas!;
+        var looks = new Together.LookFeed(
+            () => session.Appearances.Read(session.YourCopy.Index) is { Human: true, RenderFlags: 0, DrawObject: not 0 } ? charas.Build(session.YourCopy.Index, out _) : null,
+            () => !session.GPose.IsGPosing || session.Tracker.Find(session.YourCopy.Index) == null,
+            log: message => log.Information("{Message}", message));
         together = new Together.TogetherSession(lobbyId => dev.Connect(lobbyId) ?? (Together.WebSocketTransport.LobbyUri(Configuration.TogetherRelay, lobbyId) is { } uri
             ? new Together.WebSocketTransport(uri)
             : new Together.ClosedTransport($"The relay address isn't a wss:// address: {Configuration.TogetherRelay}")), ids, feed, apply, scene: scene,
-            worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null);
+            worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null, looks: looks);
+        // Each member's own look goes on their stand-in here.
+        together.LookReceived += standIns.Look;
         dev.Session = together;
         // The party and friends directory (G6, section 3.15): your party members and friends who run Instant Pose, with Join and Invite.
         var contacts = new Together.DirectoryGame(pluginInterface, clientState, playerState, this.objects, partyList, log);
@@ -577,7 +586,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private void StopTogether()
     {
         if (together == null)
+        {
+            // A start that threw before the session was made: Penumbra's redraw event let go all the same.
+            standInGame?.Dispose();
+            standInGame = null;
             return;
+        }
         framework.Update -= TogetherTick;
         if (bridgeTools != null)
             bridgeTools.Together = null;
@@ -616,6 +630,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // Not while the game shuts down: the characters' memory goes with it.
             if (!framework.IsFrameworkUnloading)
                 standInGame?.ShowAll();
+            // Penumbra's redraw event let go.
+            standInGame?.Dispose();
             together = null;
             directory = null;
             togetherDev = null;
