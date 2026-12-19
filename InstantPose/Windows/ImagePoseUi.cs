@@ -214,14 +214,29 @@ internal static class ImagePoseUi
         dialogs.Draw();
     }
 
-    /// <summary>The "From picture" submenu of the pose file panel's other sources: each open reference picture by name.</summary>
-    public static void DrawMenu(ImagePoseService? service, ReferenceImageWindows? references)
+    /// <summary>
+    /// The "From picture" entry of the pose file panel's other sources: a submenu of each open reference picture by name, or with none open
+    /// an item that opens the image picker, shows the pick as a reference picture and poses from it.
+    /// </summary>
+    public static void DrawMenu(ImagePoseService? service, ReferenceImageWindows? references, FileDialogManager dialogs)
     {
+        var open = references?.Images.Images ?? [];
+        if (open.Count == 0)
+        {
+            var refusal = service == null || references == null ? "Instant Pose hasn't started yet." : service.Refusal;
+            if (ImGui.MenuItem("From picture...", false, refusal == null))
+                dialogs.OpenFileDialog("Pose from picture", references!.Images.Filter, (ok, paths) =>
+                {
+                    if (ok && paths.Count > 0)
+                        service!.FromFile(paths[0]);
+                }, 1, null, false);
+            Ui.Tooltip(refusal ?? "Pick a picture: it opens as a reference picture and its pose is estimated, as it shows.");
+            return;
+        }
         if (!ImGui.BeginMenu("From picture"))
             return;
-        var open = references?.Images.Images ?? [];
-        if (open.Count == 0 || service == null)
-            Ui.Hint("Open a reference picture first");
+        if (service == null)
+            Ui.Hint("Instant Pose hasn't started yet.");
         else
             foreach (var image in open.ToArray())
             {

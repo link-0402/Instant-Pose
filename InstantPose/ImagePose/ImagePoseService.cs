@@ -46,6 +46,8 @@ internal sealed class ImagePoseService : IDisposable
     // Begun count then: another source begun drops it.
     private int? pending;
     private int pendingBegun;
+    // The waiting picture's file name when FromFile opened it: a load that fails then says so in the panel.
+    private string? pendingFile;
     private bool checking;
     // The downloaded files being deleted: the status still reads ready until it is done, so no estimate starts meanwhile.
     private bool deleting;
@@ -104,15 +106,38 @@ internal sealed class ImagePoseService : IDisposable
         panel.Seen();
         // A new try forgets an old failure; files that don't match fail again at their check.
         Models.Reset();
-        if (!Accepted || !Models.Ready || deleting)
+        pendingFile = null;
+        // A picture still loading waits too, without the consent when the files are ready.
+        if (!Accepted || !Models.Ready || deleting || image.Loading)
         {
             pending = image.Id;
             pendingBegun = panel.Begun;
-            ShowConsent?.Invoke(true);
+            if (!Accepted || !Models.Ready || deleting)
+                ShowConsent?.Invoke(true);
             return;
         }
         pending = null;
         Start(image);
+    }
+
+    /// <summary>
+    /// "From picture" with no reference picture open: the picked file opens as one, then <see cref="FromPicture"/> poses from it once it has
+    /// loaded; a file refused or failing to load says why in the pose file panel.
+    /// </summary>
+    public void FromFile(string path)
+    {
+        if (Refusal != null || disposed || import() is not { } panel)
+            return;
+        var name = Path.GetFileName(path);
+        if (images.Open(path, out var why) is not { } image)
+        {
+            showImport();
+            panel.Refuse(name, why ?? $"{name}: couldn't open it.");
+            return;
+        }
+        FromPicture(image);
+        if (pending == image.Id)
+            pendingFile = name;
     }
 
     /// <summary>The user closed the consent: the picture waiting on it is dropped (a download under way goes on).</summary>
@@ -130,12 +155,16 @@ internal sealed class ImagePoseService : IDisposable
         if (images.Find(id) == null || import() is not { } panel || panel.Begun != pendingBegun ||
             Models.Status.State == ModelState.Failed && ConsentOpen?.Invoke() != true)
         {
+            if (pendingFile is { } file && images.Find(id) == null && import() is { } refused && refused.Begun == pendingBegun)
+                refused.Refuse(file, images.Problem ?? $"{file}: couldn't load it.");
             pending = null;
+            pendingFile = null;
             return;
         }
         if (Models.Status.State != ModelState.Ready || !Accepted || checking || deleting || images.Find(id) is not { Texture: not null } image)
             return;
         pending = null;
+        pendingFile = null;
         showImport();
         panel.Seen();
         if (Refusal is { } refusal)

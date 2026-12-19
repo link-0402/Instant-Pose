@@ -1978,7 +1978,7 @@ internal sealed class PosingWindow : ToolWindow
                 Ui.Hint("No other actors.");
             ImGui.EndMenu();
         }
-        ImagePoseUi.DrawMenu(ImagePose, References);
+        ImagePoseUi.DrawMenu(ImagePose, References, dialogs);
         if (ImGui.MenuItem("Last import again", false, import.CanReapply))
             import.Reapply();
         Ui.Tooltip(import.CanReapply
