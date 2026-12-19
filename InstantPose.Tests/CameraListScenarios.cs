@@ -26,6 +26,35 @@ internal static class CameraListScenarios
         Scenarios.Run(ListRefusals);
         Scenarios.Run(OrbitChoice);
         Scenarios.Run(OrbitGoneOnce);
+        Scenarios.Run(TakeRemoteWritesWhatDiffers);
+    }
+
+    /// <summary>
+    /// Another member's values for the current camera (GPose Together): only the fields that differ written, the orbit kept this client's own,
+    /// the values saved into the camera, no undo step; refused on the default camera and a locked one, with no write.
+    /// </summary>
+    private static void TakeRemoteWritesWhatDiffers()
+    {
+        var (game, _, _, control, list) = Fixture();
+        Assertions.Check(list.TakeRemote(default, default, default) != null && game.Writes.Count == 0, "the default camera takes nothing");
+        list.Edit(camera => camera.SetOrbit(Alice));
+        list.Commit();
+        var camera = list.Current;
+        var undo = list.History.UndoCount(camera.Id);
+        var (setup, view) = list.Saved(camera)!.Value;
+        var writes = game.Writes.Count;
+        Assertions.Check(list.TakeRemote(setup with { Orbit = null }, view with { Distance = view.Distance + 1 }, default) == null, "taken");
+        Assertions.Check(game.Writes.Skip(writes).All(write => write.Fields == CameraFields.Distance) && game.Writes.Count - writes == 1,
+            $"only the distance written ({string.Join(", ", game.Writes.Skip(writes).Select(write => write.Fields))})");
+        Assertions.Check(Near(control.View!.Value.Distance, view.Distance + 1) && control.Setup.Orbit == Alice && camera.Setup.Orbit == Alice &&
+                         Near(camera.View.Distance, view.Distance + 1),
+            "the view follows, saved into the camera; the orbit stays this client's");
+        Assertions.Check(list.History.UndoCount(camera.Id) == undo && !list.CanRedo, "no undo step");
+        list.SetLocked(camera.Id, true);
+        writes = game.Writes.Count;
+        Assertions.Check(!list.TakesRemote && list.TakeRemote(setup, view, default) == CameraList.LockedRefused && game.Writes.Count == writes,
+            "a locked camera refuses, with no write");
+        control.Clear();
     }
 
     private const float Tolerance = 1e-5f;

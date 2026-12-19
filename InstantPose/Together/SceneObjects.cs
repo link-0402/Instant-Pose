@@ -33,8 +33,9 @@ internal interface ISceneActors
 /// (<c>SceneLoading</c>): a light as <see cref="LightRecords"/> writes it (its label, values, on or off, texture), made with
 /// <see cref="LightList.Load"/> and changed with its setters; a prop as <see cref="PropRecords"/> writes it, made with <see cref="PropSpawns.Add"/>
 /// and changed with its setters; a camera entry as <see cref="CameraRecords"/> writes it, its orbit and tracking left out (they name actors this
-/// client's own way), made with <see cref="CameraList.Keep"/> so the view stays yours, and changed on its saved values (the current camera's
-/// changes and its delete wait until you switch away: its values are the view). A delete the list refuses is said (failed). A label, model or camera kind changed makes the object again. A light's or prop's bone
+/// client's own way), read as shown (the camera you look through is the view now), made with <see cref="CameraList.Keep"/> without a switch,
+/// and changed on its saved values; a change to the camera you look through moves your view with it (<see cref="CameraList.TakeRemote"/>),
+/// while on a locked, flown or settling one, a change of kind and a delete wait until you switch away. A delete the list refuses is said (failed). A label, model or camera kind changed makes the object again. A light's or prop's bone
 /// link carries its actor's sync id (<paramref name="linkId"/>); one whose actor this client can't find (<paramref name="linkActor"/>) isn't
 /// followed here, but stays in the record read back, so a change made here doesn't take it off for everyone. Studio set and stage lights and the
 /// default camera aren't synced. Actors go to <paramref name="actors"/> (none synced without it). No game access: the offline tests compile this
@@ -51,7 +52,11 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
 
     public bool Busy => busy();
 
-    public bool Viewing(SceneKind kind, int local) => kind == SceneKind.Camera && cameras.Current.Id == local;
+    // The cameras you look through whose delete waits: your view moving meanwhile is no change of yours, so it can't bring them back.
+    private readonly HashSet<int> deleteWaits = [];
+
+    public bool Viewing(SceneKind kind, int local) =>
+        kind == SceneKind.Camera && cameras.Current.Id == local && (!cameras.TakesRemote || deleteWaits.Contains(local));
 
     public IEnumerable<(SceneKind Kind, int Local)> Objects =>
         lights.Views.Where(view => !view.Unsaved).Select(view => (SceneKind.Light, view.Id))
@@ -81,9 +86,10 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
                 var propRecord = PropRecords.From(prop) with { Link = Link(BoneLinkTarget.Prop(local)) };
                 return PropRecords.Problem(propRecord) == null ? PropRecords.Write(propRecord) : null;
             default:
-                if (cameras.Find(local) is not { Kind: CameraKind.Game or CameraKind.Free } camera)
+                // The values as shown: the camera you look through is the view now, not what it held when you switched to it.
+                if (cameras.Find(local) is not { Kind: CameraKind.Game or CameraKind.Free } camera || cameras.Saved(camera) is not { } saved)
                     return null;
-                var cameraRecord = CameraRecords.From(camera.Kind, camera.Name, camera.Setup, camera.View, camera.Free, null, CameraAnchor.None, Vector3.Zero);
+                var cameraRecord = CameraRecords.From(camera.Kind, camera.Name, saved.Setup, saved.View, cameras.SavedFree(camera), null, CameraAnchor.None, Vector3.Zero);
                 return SceneRecords.CameraProblem(new SceneCameraEntry(Guid.Empty, cameraRecord), null) == null ? CameraRecords.Write(cameraRecord) : null;
         }
     }
@@ -133,11 +139,15 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
                 followed.Remove(BoneLinkTarget.Prop(local));
                 return props.Find(local) == null || props.Delete(local) == null ? ApplyResult.Applied : ApplyResult.Failed;
             default:
-                // The camera you look through goes once you switch away, as its changes wait.
+                // The camera you look through goes once you switch away: deleting it now would move your view.
                 if (cameras.Find(local) is not { } camera)
                     return ApplyResult.Applied;
                 if (camera == cameras.Current)
+                {
+                    deleteWaits.Add(local);
                     return ApplyResult.Deferred;
+                }
+                deleteWaits.Remove(local);
                 return cameras.Delete(local) == null ? ApplyResult.Applied : ApplyResult.Failed;
         }
     }
@@ -204,12 +214,21 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             return ApplyResult.Failed;
         if (local is { } id && cameras.Find(id) is { } camera)
         {
-            // The current camera's values are your view: they wait until you switch away.
+            deleteWaits.Remove(id);
+            var name = record.Name.Length > CameraList.MaxName ? record.Name[..CameraList.MaxName] : record.Name;
             if (camera == cameras.Current)
-                return ApplyResult.Deferred;
+            {
+                // The camera you look through: your view follows theirs. Another kind is made again, which would move the view: that waits until
+                // you switch away, as their values do on a locked, flown or settling camera.
+                if (camera.Kind != record.Kind || !cameras.TakesRemote)
+                    return ApplyResult.Deferred;
+                camera.Name = name;
+                made = id;
+                return cameras.TakeRemote(placed.Setup, placed.View, placed.Free) == null ? ApplyResult.Applied : ApplyResult.Failed;
+            }
             if (camera.Kind == record.Kind)
             {
-                camera.Name = record.Name.Length > CameraList.MaxName ? record.Name[..CameraList.MaxName] : record.Name;
+                camera.Name = name;
                 // The orbit and tracking stay this client's own.
                 camera.Setup = record.Kind == CameraKind.Free ? new CameraSetup { Portrait = placed.Setup.Portrait }
                     : placed.Setup with { Orbit = camera.Setup.Orbit, Track = camera.Setup.Track };

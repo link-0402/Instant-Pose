@@ -38,6 +38,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneAnswersByRef);
         Scenarios.Run(SceneCameraDeleteAfterSwitch);
         Scenarios.Run(SceneCameraChangeAfterSwitch);
+        Scenarios.Run(SceneCameraViewFollows);
+        Scenarios.Run(SceneCameraLockedViewWaits);
         Scenarios.Run(SceneEarlyPayloadsHeld);
         Scenarios.Run(SceneEarlyPayloadsBounded);
         Scenarios.Run(SceneRejoinKeepsIds);
@@ -637,10 +639,10 @@ internal static partial class TogetherScenarios
         Assertions.Require(b.Rig().Cameras.Select(bCamera) == null, "the other looks through the camera");
         Tick(players, 15);
         var bSent = b.Wire!.Data;
-        var name = b.Rig().Cameras.Find(bCamera)!.Name;
         a.Rig().Cameras.Rename(camera, "Wide");
         Tick(players, 15);
-        Assertions.Check(b.Rig().Cameras.Find(bCamera)!.Name == name && b.Rig().Sync.Pending == 1, "a change to the camera you look through waits");
+        Assertions.Check(b.Rig().Cameras.Find(bCamera)!.Name == "Wide" && b.Rig().Cameras.Current.Id == bCamera && b.Rig().Sync.Pending == 0 && b.Wire.Data == bSent,
+            "a change to the camera you look through lands at once, the view staying on it; nothing goes back");
         a.Rig().Cameras.Delete(camera);
         Tick(players, 15);
         Assertions.Check(b.Rig().Cameras.Find(bCamera) != null && b.Rig().Cameras.Current.Id == bCamera && b.Rig().Sync.Count(SceneKind.Camera) == 1 &&
@@ -891,7 +893,10 @@ internal static partial class TogetherScenarios
             player.Session.Dispose();
     }
 
-    /// <summary>The other player renames the camera you look through; you move your view, then switch away: theirs lands on both sides.</summary>
+    /// <summary>
+    /// The other player renames the camera you both look through, then you move your view and switch away: the rename lands at once, your view
+    /// goes to them (their view follows), and the camera ends the same on both sides.
+    /// </summary>
     static void SceneCameraChangeAfterSwitch()
     {
         var players = SceneLobby(2);
@@ -902,15 +907,76 @@ internal static partial class TogetherScenarios
         var bCamera = b.Rig().Sync.LocalOf(id)!.Value;
         b.Rig().Cameras.Select(bCamera);
         Tick(players, 15);
-        var view = a.Rig().Cameras.Find(camera)!.View;
         a.Rig().Cameras.Rename(camera, "Wide");
         Tick(players, 15);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera)!.Name == "Wide", "the rename lands at once");
         b.Rig().CameraGame.Change(CameraScenarios.GPoseCamera, values => values with { Distance = values.Distance + 1.5f });
+        Tick(players, 20);
+        var distance = b.Rig().CameraGame.Cameras[CameraScenarios.GPoseCamera].Distance;
         b.Rig().Cameras.Select(0);
         Tick(players, 20);
-        Assertions.Check(a.Rig().Cameras.Find(camera)!.Name == "Wide" && b.Rig().Cameras.Find(bCamera)!.Name == "Wide" && a.Rig().Cameras.Find(camera)!.View == view &&
-                         b.Rig().Cameras.Find(bCamera)!.View == view && a.Rig().Sync.SeqOf(id) == b.Rig().Sync.SeqOf(id),
-            $"a rename of the camera looked through lands at the switch away, over the view the switch saved ('{a.Rig().Cameras.Find(camera)!.Name}' / '{b.Rig().Cameras.Find(bCamera)!.Name}')");
+        var aView = a.Rig().Cameras.Saved(a.Rig().Cameras.Find(camera)!)!.Value.View;
+        Assertions.Check(a.Rig().Cameras.Find(camera)!.Name == "Wide" && b.Rig().Cameras.Find(bCamera)!.Name == "Wide" && aView.Distance == distance &&
+                         b.Rig().Cameras.Find(bCamera)!.View == aView && a.Rig().Sync.SeqOf(id) == b.Rig().Sync.SeqOf(id),
+            $"your view's move goes to the other, whose view follows; the switch away saves the same camera on both sides ({aView.Distance} / {distance})");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>
+    /// Both look through the same camera: the other's edits (a panel edit and a mouse-style orbit straight on the game camera) move your view
+    /// with theirs, and nothing echoes back from you.
+    /// </summary>
+    static void SceneCameraViewFollows()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        var camera = a.Rig().AddCamera();
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Camera).Keys.Single();
+        var bCamera = b.Rig().Sync.LocalOf(id)!.Value;
+        Assertions.Require(b.Rig().Cameras.Select(bCamera) == null, "the other looks through the camera");
+        Tick(players, 15);
+        var bSent = b.Wire!.Data;
+        Assertions.Require(a.Rig().Cameras.Edit(control => control.SetDistance(9)) == null, "a's edit is taken");
+        a.Rig().Cameras.Commit();
+        Tick(players, 15);
+        var bNow = b.Rig().CameraGame.Cameras[CameraScenarios.GPoseCamera];
+        Assertions.Check(bNow.Distance == 9 && b.Rig().Cameras.Current.Id == bCamera && b.Wire.Data == bSent,
+            $"a panel edit on a's view moves b's ({bNow.Distance}, {b.Wire.Data - bSent} frames back)");
+        // Past the edit's soft lock, as a mouse drag a while later.
+        Tick(players, 30);
+        a.Rig().CameraGame.Change(CameraScenarios.GPoseCamera, values => values with { DirH = values.DirH + 0.4f, DirV = values.DirV - 0.1f });
+        Tick(players, 15);
+        var aNow = a.Rig().CameraGame.Cameras[CameraScenarios.GPoseCamera];
+        bNow = b.Rig().CameraGame.Cameras[CameraScenarios.GPoseCamera];
+        Assertions.Check(bNow.DirH == aNow.DirH && bNow.DirV == aNow.DirV && bNow.Distance == aNow.Distance && b.Wire.Data == bSent &&
+                         b.Rig().Cameras.Find(bCamera)!.View == a.Rig().Cameras.Saved(a.Rig().Cameras.Current)!.Value.View,
+            $"a's orbit moves b's view too, saved into b's camera; nothing echoes ({bNow.DirH} / {aNow.DirH}, {b.Wire.Data - bSent} frames back)");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>The camera you look through is locked: the other's change of it waits until you switch away, as before.</summary>
+    static void SceneCameraLockedViewWaits()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        a.Rig().AddCamera();
+        Tick(players, 15);
+        var id = a.Rig().Sync.Owners(SceneKind.Camera).Keys.Single();
+        var bCamera = b.Rig().Sync.LocalOf(id)!.Value;
+        Assertions.Require(b.Rig().Cameras.Select(bCamera) == null && b.Rig().Cameras.SetLocked(bCamera, true) == null, "the other looks through it, locked");
+        Tick(players, 15);
+        var before = b.Rig().CameraGame.Cameras[CameraScenarios.GPoseCamera].Distance;
+        a.Rig().Cameras.Edit(control => control.SetDistance(9));
+        a.Rig().Cameras.Commit();
+        Tick(players, 15);
+        Assertions.Check(b.Rig().CameraGame.Cameras[CameraScenarios.GPoseCamera].Distance == before && b.Rig().Sync.Pending == 1,
+            "a change to a locked camera you look through waits");
+        b.Rig().Cameras.Select(0);
+        Tick(players, 15);
+        Assertions.Check(b.Rig().Cameras.Find(bCamera)!.View.Distance == 9 && b.Rig().Sync.Pending == 0, "and lands once you switch away");
         foreach (var player in players)
             player.Session.Dispose();
     }

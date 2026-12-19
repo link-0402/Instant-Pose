@@ -249,6 +249,38 @@ internal sealed class CameraList
     }
 
     /// <summary>
+    /// Whether the current camera takes another GPose Together member's values at once (<see cref="TakeRemote"/>): a game or free camera that
+    /// isn't locked, flown or settling back. Otherwise their change waits until you switch away.
+    /// </summary>
+    public bool TakesRemote => Current.Kind != CameraKind.Default && !Current.Locked && Current.FlownFrom == null && Current.PlaceAt == null;
+
+    /// <summary>
+    /// Another GPose Together member's values for the current camera, so the view follows theirs: only the fields that differ from the view now
+    /// written through the control's setters, as an undo writes them (<see cref="Put"/>), and saved into the camera. The orbit and tracking stay
+    /// this client's own (they name actors its own way); a free camera takes its pose, speed, switches, FoV offset, roll and portrait. Not an undo
+    /// step: a gesture open ends first as its own. Refused while the camera doesn't take them (<see cref="TakesRemote"/>). Why not, or null.
+    /// </summary>
+    public string? TakeRemote(CameraSetup setup, CameraView view, FreeState free)
+    {
+        if (!TakesRemote)
+            return Current.Kind == CameraKind.Default ? DefaultHint : EditRefusal ?? ReturnFirst;
+        if (control.Problem is { } why)
+            return why;
+        Commit();
+        if (Snap(Current) is not { } now)
+            return CameraControl.Unreadable;
+        var isFree = Current.Kind == CameraKind.Free;
+        var to = new CameraSaved(isFree ? new CameraSetup { Portrait = setup.Portrait } : setup with { Orbit = now.Setup.Orbit, Track = now.Setup.Track }, view,
+            isFree ? free with { Speed = FreeCameraMotion.ClampSpeed(free.Speed) } : default);
+        var refused = Put(now, to);
+        Current.Setup = to.Setup;
+        Current.View = to.View;
+        if (isFree)
+            Current.Free = to.Free;
+        return refused;
+    }
+
+    /// <summary>
     /// The change through the control, in the gesture open on the current camera (one opened from its values now when none is): the camera read
     /// just before and after it, and only what it moved folded into the gesture (<see cref="CameraSaved.Fold"/>). A flown game camera's edits
     /// in flight are no step: its return makes the whole flight one.
