@@ -30,7 +30,7 @@ namespace InstantPose.Windows;
 /// Together lobby where another member has control of the scene and you follow it (<see cref="PoseSession.SceneHeldBy"/>), everything the
 /// lobby shares (Reset all, Paste, a preset's Apply, the time, the weather, the water, the void, the stage's show, duty, radius, duty sky,
 /// layers and move, the studio set's place, removal, variants and lights, the fog but its debug view, and the environment sections) is greyed
-/// with the refusal as its tooltip, under one line per section with Request control; the house, the festivals, the fog's debug view and the
+/// with the refusal as its tooltip, under one banner with Request control that stays above the scrolling editor (<see cref="DrawHeldBanner"/>); the house, the festivals, the fog's debug view and the
 /// stage's floor, ground, lights, duty weather and animated states stay yours.
 /// </summary>
 internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Action closeOnEscape) : IDisposable
@@ -69,7 +69,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             return;
         }
         var locks = session.WorldLocks;
-        var held = DrawHeld(session, "world-top");
+        var held = Held(session);
         var fog = session.PostFx.HeightFog;
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all",
                 held ?? "Reset the time, weather, water, house, festivals and environment to the game's, turn off the fog, show the zone again and remove the studio set.",
@@ -102,7 +102,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     /// <summary>
     /// While another GPose Together member has control of the scene (<see cref="PoseSession.SceneHeldBy"/>): one line at the top of a section
     /// saying who, with Request control (greyed once asked); the caller greys the section's shared controls with the refusal as their tooltip.
-    /// The refusal, or null. The Lights folder panel's Darken surroundings and the shader lights' editor draw it too.
+    /// The refusal, or null. Drawn by the Lights folder panel's Darken surroundings and the shader lights' editor; the World editor uses
+    /// <see cref="Held"/> under its one banner.
     /// </summary>
     internal static string? DrawHeld(PoseSession session, string id)
     {
@@ -120,6 +121,49 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             together.RequestControl();
         ImGui.PopID();
         return held;
+    }
+
+    /// <summary>The refusal while another GPose Together member has control of the scene, drawing nothing (the World editor's sections; its banner is <see cref="DrawHeldBanner"/>).</summary>
+    internal static string? Held(PoseSession session) =>
+        session.TogetherLocks != null ? session.SceneHeldBy() : null;
+
+    /// <summary>
+    /// The World editor's one control banner, drawn by the Scene window above the editor's scrolling area so it stays in view: a tinted box
+    /// saying who has control, with Request control (greyed once asked). Nothing while you have control or aren't in a lobby.
+    /// </summary>
+    internal static void DrawHeldBanner(PoseSession session)
+    {
+        if (Held(session) == null || session.TogetherLocks is not { } together)
+            return;
+        var p = Theme.Current.Palette;
+        var m = Theme.Current.Metrics;
+        var style = ImGui.GetStyle();
+        var padding = new Vector2(8, 5) * m.Scale;
+        var text = $"{together.SceneHolder()} has control. Shared settings are greyed until you have it.";
+        var asking = together.Asking;
+        var label = asking ? "Asked for control" : "Request control";
+        var iconWidth = UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Crown, string.Empty);
+        var lineWidth = iconWidth + style.ItemSpacing.X + ImGui.CalcTextSize(text).X + style.ItemSpacing.X + UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Crown, label);
+        var rows = lineWidth <= ImGui.GetContentRegionAvail().X - padding.X * 2 ? 1 : 2;
+        var height = rows * ImGui.GetFrameHeight() + (rows - 1) * style.ItemSpacing.Y + padding.Y * 2;
+        using var _style = Style.Override()
+            .Colour(ImGuiCol.ChildBg, p.InfoTint)
+            .Colour(ImGuiCol.Border, p.Accent)
+            .Var(ImGuiStyleVar.ChildRounding, m.FrameRounding)
+            .Var(ImGuiStyleVar.ChildBorderSize, 1f)
+            .Var(ImGuiStyleVar.WindowPadding, padding);
+        if (ImGui.BeginChild("world-held-banner", new Vector2(0, height), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+        {
+            ImGui.AlignTextToFramePadding();
+            Ui.Icon(FontAwesomeIcon.Crown, p.Accent);
+            ImGui.SameLine();
+            ImGui.TextUnformatted(text);
+            if (rows == 1)
+                ImGui.SameLine();
+            if (Ui.IconTextButton(FontAwesomeIcon.Crown, label, "You get control at once: the environment, fog, studio set, stage, void mode and shader lights follow you.", enabled: !asking))
+                together.RequestControl();
+        }
+        ImGui.EndChild();
     }
 
     /// <summary>
@@ -364,7 +408,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     {
         var frozen = water.WaterFrozen;
         Ui.SectionHeader("Water", frozen ? "Frozen" : "Moving");
-        var held = DrawHeld(session, "world-water-held");
+        var held = Held(session);
         using (Ui.Disabled(held != null))
         {
             if (Ui.Checkbox("Freeze water##world-water", ref frozen))
@@ -414,7 +458,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         scenery.Prepare();
         var on = scenery.On;
         Ui.SectionHeader("Void", on ? "Hidden" : "The zone's");
-        var held = DrawHeld(session, "world-void-held");
+        var held = Held(session);
         using (Ui.Disabled(held != null))
         {
             if (Ui.Checkbox("Hide the zone##world-void", ref on))
@@ -453,7 +497,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Hint(StudioSets.NoSets);
             return;
         }
-        var held = DrawHeld(session, "world-studio-held");
+        var held = Held(session);
         var picked = (studioLayout == null ? null : catalog.Find(studioLayout)) ?? placed ?? catalog.Layouts[0];
         studioLayout = picked.Name;
         ImGui.SetNextItemWidth(-1);
@@ -537,7 +581,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Hint("No stages could be read.");
             return;
         }
-        var held = DrawHeld(session, "world-stage-held");
+        var held = Held(session);
         // The shown stage, else the curated one picked; a generated duty not shown yet has no controls of its own.
         var selected = stage.Scene ?? stage.Catalog.Find(stage.Selected);
         // The zone id field follows the stage shown; what was typed stays otherwise.
@@ -785,7 +829,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Hint("Couldn't read the Eorzea clock.");
             return;
         }
-        var held = DrawHeld(session, "world-time-held");
+        var held = Held(session);
         var time = locks.HeldTime ?? clock.Shown;
         var minute = EorzeaClock.MinuteOfDay(time);
         var day = EorzeaClock.DayOfMonth(time);
@@ -828,7 +872,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Ui.Hint("Couldn't read the weather.");
             return;
         }
-        var held = DrawHeld(session, "world-weather-held");
+        var held = Held(session);
         var shown = locks.HeldWeather ?? weather.Shown.Active;
         using (Ui.Disabled(held != null))
         {
@@ -905,7 +949,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         var fx = session.PostFx;
         var s = fx.HeightFog;
         Ui.SectionHeader("Height fog & mist", s.Enabled ? "On" : "Off");
-        var held = DrawHeld(session, "world-fog-held");
+        var held = Held(session);
 
         var next = s;
         var changed = false;
@@ -1161,7 +1205,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         var on = edits.On;
         Ui.SectionHeader("Environment", on == WorldParts.None ? "The game's" : $"{EnvFields.Sections.Count(section => (on & section) != 0)} overridden");
         Ui.HintWrapped("Override a section to edit it. Turn Override off to restore the game's values.");
-        var refused = DrawHeld(session, "world-sections-held");
+        var refused = Held(session);
         if (session.WorldState.ReadSections() is not { } live)
         {
             Ui.Hint("Couldn't read the environment.");

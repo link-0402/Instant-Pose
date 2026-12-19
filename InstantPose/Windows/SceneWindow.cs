@@ -336,6 +336,9 @@ internal sealed class SceneWindow : ToolWindow
             if (Ui.TabStrip("details-tabs", names, ref tab))
                 Tabs.Set(posing.Pick, tab, names.Length);
         }
+        // The World editor's GPose Together control banner, also outside the child so it stays in view.
+        if (posing.Pick == ScenePick.World && session.GPose.IsGPosing)
+            WorldPanel.DrawHeldBanner(session);
         if (ImGui.BeginChild("scene-details", Vector2.Zero))
         {
             switch (posing.Pick)
