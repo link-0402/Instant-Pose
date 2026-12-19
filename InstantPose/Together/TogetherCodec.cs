@@ -25,9 +25,11 @@ internal sealed record HelloPayload(string Plugin, string Name, uint World, int 
 
 /// <summary>
 /// <c>pose</c>: bones of the actor <paramref name="Actor"/> in absolute model space, keyed <c>slot/partial/bone</c> (<see cref="TogetherCodec.BoneKey"/>);
-/// <paramref name="Full"/> when they belong to a whole pose, <paramref name="End"/> on the last payload of a gesture's end.
+/// <paramref name="Full"/> when they belong to a whole pose, <paramref name="End"/> on the last payload of a gesture's end. <paramref name="More"/> on
+/// every payload of a split but its last (sent as <c>more</c> only when set): a receiver loads the split's bones together, once the last is in,
+/// as a part alone would leave the bones of the other parts at their old locals under parents already moved.
 /// </summary>
-internal sealed record PosePayload(Guid Actor, bool Full, IReadOnlyDictionary<string, MotionTransform> Bones, bool End) : TogetherPayload
+internal sealed record PosePayload(Guid Actor, bool Full, IReadOnlyDictionary<string, MotionTransform> Bones, bool End, bool More = false) : TogetherPayload
 {
     public override string Kind => "pose";
 }
@@ -257,6 +259,8 @@ internal static class TogetherCodec
                     }
                     json.WriteEndObject();
                     json.WriteBoolean("end", pose.End);
+                    if (pose.More)
+                        json.WriteBoolean("more", true);
                     break;
                 case ModelPayload model:
                     json.WriteString("a", model.Actor.ToString("D"));
@@ -383,7 +387,7 @@ internal static class TogetherCodec
                            && Number(root, "protocol") is { } protocol
                     ? new HelloPayload(plugin, name, (uint)world, (int)protocol)
                     : null,
-                "pose" => Id(root) is { } actor ? new PosePayload(actor, Flag(root, "full"), Bones(root), Flag(root, "end")) : null,
+                "pose" => Id(root) is { } actor ? new PosePayload(actor, Flag(root, "full"), Bones(root), Flag(root, "end"), Flag(root, "more")) : null,
                 "model" => Id(root) is { } moved && Floats(root, "p", 3) is { } p && Floats(root, "r", 4) is { } r && Floats(root, "s", 3) is { } s &&
                            Sane(s[0], s[1], s[2], MaxScale) &&
                            new ActorTransform(new Vector3(p[0], p[1], p[2]), new Quaternion(r[0], r[1], r[2], r[3]), new Vector3(s[0], s[1], s[2])) is { IsValid: true } value

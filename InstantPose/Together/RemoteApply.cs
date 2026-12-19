@@ -35,9 +35,10 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
 {
     /// <summary>
     /// The load's options for every part, the face guard off: the stand-in shows the same character, and a payload of changed bones holding
-    /// face bones but not <c>j_f_face</c> would otherwise skip the face.
+    /// face bones but not <c>j_f_face</c> would otherwise skip the face. Every bone takes the sender's position (measured 2026-12-19: a
+    /// stand-in's hips, neck and fingers kept positions a load had put wrong, as the poses after left those bones at rest).
     /// </summary>
-    public static readonly ImportOptions Options = PoseApi.Options(PoseLoadParts.All) with { FaceGuard = false };
+    public static readonly ImportOptions Options = PoseApi.Options(PoseLoadParts.All) with { FaceGuard = false, EveryPosition = true };
 
     public ApplyResult ApplyPose(int objectIndex, PoseFile pose)
     {
@@ -76,7 +77,7 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
 /// back out. What was applied is kept per id (every bone's newest applied value, the newest model transform) with the actor it landed on; when
 /// the id shows on another actor (a stand-in made again, gpose-together-map section 3.11) it is applied there again, under anything newer that
 /// waits. An id that resolves to no actor forgets where it landed, so a stand-in made again at the same index counts as another actor too.
-/// A face's or hair's bones waiting without any of the body's load under the body's kept bones (<see cref="WithKept"/>). The status effects
+/// Bones waiting load over the bones kept for the id (<see cref="WithKept"/>); a split pose's parts wait for its last (<see cref="Enqueue(PosePayload)"/>). The status effects
 /// another member keeps on their actors go to <paramref name="statuses"/> (<see cref="StatusSync"/>), ticked, dropped and cleared with the rest.
 /// Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
@@ -86,6 +87,8 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     public const int Attempts = 3;
 
     private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> poses = [];
+    // The parts of a split pose in so far, until its last part comes.
+    private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> parts = [];
     private readonly Dictionary<Guid, ActorTransform> models = [];
     private readonly Dictionary<(Guid Id, bool Model), int> refusals = [];
     // What was applied per id, and the actor each part last landed on (or was given up on).
@@ -108,10 +111,25 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     /// <summary>Whether poses for an id wait (its member's animation plays on it, or its stop hasn't settled: <see cref="RemoteAnims.Holds"/>); model transforms still go.</summary>
     public Func<Guid, bool>? Hold { get; set; }
 
+    /// <summary>
+    /// The pose waits to be applied; a part of a split marked <c>more</c> waits apart, and goes in with the split's last part, so the split's
+    /// bones load together (a part alone leaves the other parts' bones at their old locals under parents already moved).
+    /// </summary>
     public void Enqueue(PosePayload pose)
     {
+        if (pose.More)
+        {
+            if (!parts.TryGetValue(pose.Actor, out var held))
+                parts[pose.Actor] = held = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+            foreach (var (key, value) in pose.Bones)
+                held[key] = value;
+            return;
+        }
         if (!poses.TryGetValue(pose.Actor, out var bones))
             poses[pose.Actor] = bones = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+        if (parts.Remove(pose.Actor, out var earlier))
+            foreach (var (key, value) in earlier)
+                bones[key] = value;
         foreach (var (key, value) in pose.Bones)
             bones[key] = value;
     }
@@ -161,31 +179,23 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     }
 
     /// <summary>
-    /// The bones to load for the id: those waiting and, when they hold bones of a slot's later partials (a face's, a hair's) but none of its
-    /// first, the first partial's bones last applied for it, under them. A later partial's roots are never sent, and the load places the
-    /// partial under the first partial's bone of its root's name (<c>j_kao</c>): without the sender's, that is the stand-in's own head as its
-    /// animation has it, and the face would turn against the head.
+    /// The bones to load for the id: those waiting, over every bone last applied for it in the slots they pose. The load works out each bone's
+    /// local from its parent in the file, else from the stand-in's own: a bone sent without its parent (a drag's changed bones; a face's, whose
+    /// root hangs from the body's <c>j_kao</c>) would be placed against the stand-in's parent, which its other proportions and its animation
+    /// put elsewhere, and the face would turn against the head or a finger go off the hand (measured 2026-12-19).
     /// </summary>
     private IReadOnlyDictionary<string, MotionTransform> WithKept(Guid id, Dictionary<string, MotionTransform> bones)
     {
         if (!keptPoses.TryGetValue(id, out var kept))
             return bones;
-        HashSet<SkeletonSlot>? later = null, first = null;
+        var slots = new HashSet<SkeletonSlot>();
         foreach (var key in bones.Keys)
-        {
-            if (!TogetherCodec.TryBone(key, out var slot, out var partial, out _))
-                continue;
-            if (partial == 0)
-                (first ??= []).Add(slot);
-            else
-                (later ??= []).Add(slot);
-        }
-        if (later == null)
-            return bones;
+            if (TogetherCodec.TryBone(key, out var slot, out _, out _))
+                slots.Add(slot);
         Dictionary<string, MotionTransform>? merged = null;
         foreach (var (key, value) in kept)
-            if (TogetherCodec.TryBone(key, out var slot, out var partial, out _) && partial == 0 && later.Contains(slot) && first?.Contains(slot) != true)
-                (merged ??= new Dictionary<string, MotionTransform>(bones, StringComparer.Ordinal)).TryAdd(key, value);
+            if (TogetherCodec.TryBone(key, out var slot, out _, out _) && slots.Contains(slot) && !bones.ContainsKey(key))
+                (merged ??= new Dictionary<string, MotionTransform>(bones, StringComparer.Ordinal))[key] = value;
         return merged ?? bones;
     }
 
@@ -237,6 +247,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         {
             statuses?.Drop(id);
             poses.Remove(id);
+            parts.Remove(id);
             models.Remove(id);
             keptPoses.Remove(id);
             keptModels.Remove(id);
@@ -253,6 +264,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     {
         statuses?.Clear();
         poses.Clear();
+        parts.Clear();
         models.Clear();
         refusals.Clear();
         keptPoses.Clear();

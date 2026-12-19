@@ -135,6 +135,9 @@ internal static partial class TogetherScenarios
         var json = Encoding.UTF8.GetString(TogetherCodec.Encode(new PosePayload(id, false, bones, false)));
         Assertions.Check(json.StartsWith("""{"v":1,"k":"pose","a":""", StringComparison.Ordinal) && json.Contains("\"0/0/j_kosi\":[", StringComparison.Ordinal) &&
                          json.Contains("\"1/1/n_buki\":[0,0,0,0,0,0,1,1,1,1]", StringComparison.Ordinal), "the wire shape: v, k, a, b keyed slot/partial/bone with 10 numbers");
+        Assertions.Check(!json.Contains("more", StringComparison.Ordinal) &&
+                         TogetherCodec.Decode(TogetherCodec.Encode(new PosePayload(id, true, bones, false, true))) is PosePayload { More: true, End: false },
+            "more goes on the wire only when set, and round-trips");
         var file = TogetherCodec.ToPoseFile(bones);
         Assertions.Check(file.Bones.ContainsKey("j_kosi") && file.MainHand.ContainsKey("n_buki") && file.Bones.Count == 1, "a pose payload becomes a pose file by slot");
         var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.7f);
@@ -876,8 +879,8 @@ internal static partial class TogetherScenarios
         a.Gestures.Begin(Key(You));
         a.TurnHand(0.3f);
         Tick(players, 1);
-        Assertions.Check(b.Recorder.Poses.Count == 1 && b.Recorder.Poses[0].Index == Other && b.Recorder.Poses[0].Pose.Bones.Keys.SequenceEqual(["j_te_l"]),
-            "a drag's update reaches the other side as the changed bone alone, on their stand-in at 202");
+        Assertions.Check(b.Recorder.Poses.Count == 1 && b.Recorder.Poses[0].Index == Other && b.Recorder.Poses[0].Pose.Bones.ContainsKey("j_te_l"),
+            "a drag's update reaches the other side, the changed bone over the pose kept for Ada, on their stand-in at 202");
         var target = a.Gestures.Active!.Target![PoseFixture.Hand];
         Assertions.Check(PoseFixture.Near(b.Recorder.Poses[0].Pose.Bones["j_te_l"], target), "in absolute model space: Ada's target, not her offset");
         a.TurnHand(0.4f);
@@ -1092,8 +1095,9 @@ internal static partial class TogetherScenarios
         Assertions.Check(a.Feed.Take() is [LockPayload { On: false }], "the end: the lock back at once; this frame's copies don't show the last update yet");
         a.Frame();
         var end = a.Feed.Take();
-        Assertions.Check(end is [PosePayload { Full: true, End: false, Bones.Count: 100 }, PosePayload { End: false, Bones.Count: 100 }, PosePayload { End: true, Bones.Count: 50 }],
-            "a frame later, 250 bones split 100, 100, 50, only the last marked end");
+        Assertions.Check(end is [PosePayload { Full: true, End: false, More: true, Bones.Count: 100 }, PosePayload { End: false, More: true, Bones.Count: 100 },
+                             PosePayload { End: true, More: false, Bones.Count: 50 }],
+            "a frame later, 250 bones split 100, 100, 50, only the last marked end, every other more");
         a.Game.Pose = _ => null;
         a.Gestures.Begin(Key(You));
         a.Gestures.End();

@@ -77,7 +77,7 @@ internal sealed class TogetherGhost : IDisposable
     {
         var chunks = Bones(pose).Chunk(BonesPerPayload).ToArray();
         for (var i = 0; i < chunks.Length; i++)
-            Send(new PosePayload(actor ?? Character, true, chunks[i].ToDictionary(StringComparer.Ordinal), i == chunks.Length - 1));
+            Send(new PosePayload(actor ?? Character, true, chunks[i].ToDictionary(StringComparer.Ordinal), i == chunks.Length - 1, i < chunks.Length - 1));
         return chunks.Sum(chunk => chunk.Length);
     }
 

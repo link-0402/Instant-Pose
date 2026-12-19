@@ -42,6 +42,13 @@ public sealed record ImportOptions
     /// </summary>
     public bool FaceGuard { get; init; } = true;
 
+    /// <summary>
+    /// With positions on, every chosen bone takes the file's position, not only those the file moved off the rest pose (a bone it left at rest
+    /// otherwise keeps where it is now): GPose Together's loads, where the sender's pose is the whole truth, so a stand-in's bone that was put
+    /// somewhere wrong goes back with the next pose.
+    /// </summary>
+    public bool EveryPosition { get; init; }
+
     /// <summary>Brio's bone filters left out of the import; <c>ex</c> by default, as Brio's importer does.</summary>
     public string[] LeftOut { get; init; } = ["ex"];
 
@@ -337,7 +344,7 @@ internal static class ImportChoice
     /// </summary>
     public static MotionTransform[] Target(ImportPlan plan, PartialSkeleton partial, MotionTransform[] pose) =>
         Build(plan, partial, pose, plan.Takes(partial.Index), plan.File.Bones, plan.Chooses,
-            (bone, import) => plan.Positions && import.Moved.Contains(bone.Name) && !plan.Anchored(bone));
+            (bone, import) => plan.Positions && (plan.Options.EveryPosition || import.Moved.Contains(bone.Name)) && !plan.Anchored(bone));
 
     /// <summary>
     /// <see cref="Target(ImportPlan, PartialSkeleton, MotionTransform[])"/> for a partial of <paramref name="slot"/>. A weapon, prop or

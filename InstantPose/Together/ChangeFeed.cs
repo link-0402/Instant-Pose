@@ -542,7 +542,10 @@ internal sealed class ChangeFeed : IDisposable
         return actor;
     }
 
-    /// <summary>The bones as pose payloads of at most <see cref="MaxBones"/> each; only the last carries <paramref name="end"/>.</summary>
+    /// <summary>
+    /// The bones as pose payloads of at most <see cref="MaxBones"/> each; only the last carries <paramref name="end"/>, every other <c>more</c>
+    /// (the rate limit can spread them over ticks: the receiver loads them together).
+    /// </summary>
     private static void Split(List<TogetherPayload> due, Guid id, IReadOnlyDictionary<string, MotionTransform> bones, bool full, bool end)
     {
         var chunks = bones.OrderBy(bone => bone.Key, StringComparer.Ordinal).Chunk(MaxBones).ToArray();
@@ -552,7 +555,7 @@ internal sealed class ChangeFeed : IDisposable
             return;
         }
         for (var i = 0; i < chunks.Length; i++)
-            due.Add(new PosePayload(id, full, chunks[i].ToDictionary(StringComparer.Ordinal), end && i == chunks.Length - 1));
+            due.Add(new PosePayload(id, full, chunks[i].ToDictionary(StringComparer.Ordinal), end && i == chunks.Length - 1, i < chunks.Length - 1));
     }
 
     /// <summary>The edits as offsets payloads of at most <see cref="MaxBones"/> each, the last marked end (one, empty, for none).</summary>

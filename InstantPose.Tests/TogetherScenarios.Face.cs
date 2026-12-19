@@ -17,6 +17,46 @@ internal static partial class TogetherScenarios
     {
         Scenarios.Run(FaceGestureSendsUnderPosedHead);
         Scenarios.Run(FaceOnlyLoadsUnderKeptHead);
+        Scenarios.Run(SplitPoseLoadsTogether);
+        Scenarios.Run(RemoteLoadTakesEveryPosition);
+    }
+
+    /// <summary>
+    /// A whole pose split in parts that come on different ticks (the sender's rate limit spreads them, measured 2026-12-19: faces and limbs broke
+    /// and snapped back while a pose loaded): nothing of it loads until its last part is in, then all of it in one load.
+    /// </summary>
+    static void SplitPoseLoadsTogether()
+    {
+        var resolver = new Resolver();
+        resolver.Map[("Ada", 40)] = Other;
+        var ids = new SyncIds(resolver);
+        ids.AddMember(4, "Ada", 40);
+        var ada = SyncIds.CharacterId("Ada", 40);
+        var recorder = new Recorder();
+        var apply = new RemoteApply(recorder, ids);
+        var body = PoseFixture.Model(PoseFixture.Locals(1));
+        Dictionary<string, MotionTransform> Part(int from, int to) =>
+            Enumerable.Range(from, to - from).ToDictionary(b => TogetherCodec.BoneKey(SkeletonSlot.Body, 0, PoseFixture.Names[b]), b => body[b], StringComparer.Ordinal);
+        var half = PoseFixture.Names.Length / 2;
+        apply.Enqueue(new PosePayload(ada, true, Part(0, half), false, true));
+        apply.Tick();
+        Assertions.Check(recorder.Poses.Count == 0, "a part marked more waits for the rest");
+        apply.Enqueue(new PosePayload(ada, true, new Dictionary<string, MotionTransform>(StringComparer.Ordinal)
+        {
+            [TogetherCodec.BoneKey(SkeletonSlot.Body, 1, "j_f_face")] = FaceOn(body[PoseFixture.Head])[1],
+        }, false, true));
+        apply.Tick();
+        Assertions.Check(recorder.Poses.Count == 0, "so does the next, face bones too");
+        apply.Enqueue(new PosePayload(ada, true, Part(half, PoseFixture.Names.Length), true));
+        apply.Tick();
+        Assertions.Check(recorder.Poses.Count == 1 && recorder.Poses[0].Pose.Bones.Count == PoseFixture.Names.Length + 1,
+            "the last part loads the whole split at once, every body bone and the face");
+
+        apply.Enqueue(new PosePayload(ada, true, Part(0, half), false, true));
+        apply.Drop([ada]);
+        apply.Enqueue(new PosePayload(ada, false, Part(half, half + 1), false));
+        apply.Tick();
+        Assertions.Check(recorder.Poses[^1].Pose.Bones.Count == 1, "a dropped member's held parts go with them");
     }
 
     const int FaceBone = 1;
@@ -163,6 +203,36 @@ internal static partial class TogetherScenarios
             [TogetherCodec.BoneKey(SkeletonSlot.Body, 0, "j_te_l")] = adaBody[PoseFixture.Hand],
         }, false));
         apply.Tick();
-        Assertions.Check(recorder.Poses[^1].Pose.Bones.Keys.SequenceEqual(["j_te_l"]), "body bones alone load as they came, nothing kept added");
+        var hand = recorder.Poses[^1].Pose;
+        Assertions.Check(hand.Bones.Count == PoseFixture.Names.Length + 2 && PoseFixture.Near(hand.Bones["j_te_l"], adaBody[PoseFixture.Hand]) &&
+                         PoseFixture.Near(hand.Bones["j_ude_a_l"], adaBody[3]),
+            "a hand sent without its arm loads over Ada's kept pose too, so it is placed against her arm, not the stand-in's");
+    }
+
+    /// <summary>
+    /// A stand-in's bone put somewhere wrong (its hand's local moved off, as a load placed against the stand-in's own parent left it, measured
+    /// 2026-12-19): the next pose that has it at rest puts it back, where a plain import keeps the bone where it is.
+    /// </summary>
+    static void RemoteLoadTakesEveryPosition()
+    {
+        var body = PoseFixture.Partial();
+        var skeleton = new Skeleton();
+        skeleton.Set(body);
+        skeleton.Link();
+        var rest = PoseFixture.Model(PoseFixture.Locals());
+        var bones = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+        for (var b = 0; b < PoseFixture.Names.Length; b++)
+            bones[TogetherCodec.BoneKey(SkeletonSlot.Body, 0, PoseFixture.Names[b])] = rest[b];
+        var file = TogetherCodec.ToPoseFile(bones);
+        var off = PoseFixture.Locals();
+        off[PoseFixture.Hand] = off[PoseFixture.Hand] with { Position = off[PoseFixture.Hand].Position + new Vector3(0.3f, 0, 0.5f) };
+        var current = PoseFixture.Model(off);
+        MotionTransform[] Loaded(ImportOptions options) =>
+            ImportChoice.Target(ImportChoice.Plan(ImportSource.Of(file, "Together"), options, skeleton, [], Categories, _ => null, true), SkeletonSlot.Body, body,
+                (MotionTransform[])current.Clone());
+        Assertions.Check(PoseFixture.Near(Loaded(PoseApiRemoteTarget.Options)[PoseFixture.Hand].Position, rest[PoseFixture.Hand].Position),
+            "a Together load puts the hand back where the sender has it");
+        Assertions.Check(!PoseFixture.Near(Loaded(PoseApiRemoteTarget.Options with { EveryPosition = false })[PoseFixture.Hand].Position, rest[PoseFixture.Hand].Position),
+            "a plain import leaves a bone the file has at rest where it is");
     }
 }
