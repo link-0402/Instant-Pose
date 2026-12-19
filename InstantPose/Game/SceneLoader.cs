@@ -22,7 +22,7 @@ internal enum SceneParts
     /// <summary>The spawns' plugin links: collection, Glamourer state or design, Customize+ profile and MCDF file.</summary>
     Links = 8,
 
-    /// <summary>Every actor's pose and model transform, You's too.</summary>
+    /// <summary>Every actor's pose, model transform and motion freeze, You's too.</summary>
     Poses = 16,
 
     Props = 32,
@@ -150,6 +150,12 @@ internal interface ISceneLoadGame
     (bool Retry, string? Problem) ApplyPose(ActorId actor, PoseFile? pose, ActorTransform? model, ExpressionWeights? expressions = null);
 
     string? SetHidden(ActorId actor, bool hidden);
+
+    /// <summary>
+    /// GPose's motion freeze on the actor (<see cref="SceneActor.Frozen"/>), only when it isn't frozen already, never on a GPose Together
+    /// member's actor (their stand-ins keep their own freeze). Never takes a freeze off.
+    /// </summary>
+    void Freeze(ActorId actor);
 
     /// <summary>Takes off every watch <see cref="PoseReady"/> put on.</summary>
     void StopWatching();
@@ -325,7 +331,8 @@ internal static class SceneLoads
 /// <item>Looking: each spawn's look (not one whose MCDF went on) with a redraw, and your character's when ticked, then quiet again
 /// (<see cref="LookFrames"/>).</item>
 /// <item>Posing, once everything is drawn: each actor's pose and model transform (in the frame) as one undo step once its pose copies are
-/// there (<see cref="PoseFrames"/>), and its hidden state.</item>
+/// there (<see cref="PoseFrames"/>), then its motion freeze when it was saved frozen (<see cref="SceneActor.Frozen"/>, with the poses part:
+/// one saved frozen without a pose or model is frozen at once), and its hidden state.</item>
 /// <item>Placing: props and lights (one attached to a bone attached again, P9.5, on the actor loaded for its scene actor id), cameras (an
 /// orbit by the scene actor's id goes to the actor loaded for it; the current camera last) and the environment.</item>
 /// <item>Done: the scene's folders made again in the Scene window with new ids, holding the parts this load made or posed (P8.4): placed last,
@@ -750,6 +757,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 Fail(entry, "it was gone before its pose was applied");
                 continue;
             }
+            // Saved frozen with nothing to pose: only the freeze goes on.
+            if (entry.Scene.Pose == null && entry.Scene.Model == null)
+            {
+                entry.Posed = true;
+                game.Freeze(actor);
+                continue;
+            }
             if (!game.PoseReady(actor))
                 continue;
             var model = entry.Scene.Model is { } saved ? frame.Model(saved).Value : (ActorTransform?)null;
@@ -758,6 +772,9 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 continue;
             entry.Posed = true;
             Record(entry, why, entry.Scene.Pose != null && model != null ? "its pose and model transform" : entry.Scene.Pose != null ? "its pose" : "its model transform");
+            // Right after its pose, before its animation carries it off.
+            if (entry.Scene.Frozen)
+                game.Freeze(actor);
         }
         var waiting = Posed().ToList();
         if (waiting.Count > 0 && frames <= PoseFrames)
@@ -867,7 +884,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     private IEnumerable<Entry> Spawned() => entries.Where(entry => !entry.Scene.You && entry.Ready);
 
     private IEnumerable<Entry> Posed() => options.Takes(SceneParts.Poses)
-        ? entries.Where(entry => entry.Ready && !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null))
+        ? entries.Where(entry => entry.Ready && !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null || entry.Scene.Frozen))
         : [];
 
     private SpawnView? View(Entry entry) =>
@@ -1020,8 +1037,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             SceneLoadStage.Linking when options.Takes(SceneParts.Links) && entries.Any(entry => !entry.Scene.You && entry.Scene.Links != null && !entry.Failed) =>
                 "some plugin links and MCDF files weren't applied.",
             SceneLoadStage.Looking when options.Takes(SceneParts.Looks) || options.Takes(SceneParts.YourLook) => "some looks weren't applied.",
-            SceneLoadStage.Posing when options.Takes(SceneParts.Poses) && entries.Any(entry => !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null)) =>
-                "some poses and model transforms weren't applied.",
+            SceneLoadStage.Posing when options.Takes(SceneParts.Poses) && entries.Any(entry => !entry.Posed && (entry.Scene.Pose != null || entry.Scene.Model != null || entry.Scene.Frozen)) =>
+                "some poses, model transforms and motion freezes weren't applied.",
             SceneLoadStage.Placing when Needed(SceneLoadStage.Placing) => "the props, lights, cameras and environment weren't loaded.",
             _ => null,
         };

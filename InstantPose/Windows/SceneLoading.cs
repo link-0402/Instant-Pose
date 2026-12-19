@@ -206,6 +206,17 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
         : !Tracked(actor) ? "the actor is gone"
         : session.Actions.SetVisible(actor.ObjectIndex, !hidden);
 
+    // GPose's own toggle, so only while the marker reads it free and no status add has it cleared (a toggle then would free it); a GPose
+    // Together member's actor keeps the freeze Together gives it.
+    public unsafe void Freeze(ActorId actor)
+    {
+        if (!InGPose || editor.Theirs(actor.ObjectIndex) || Actor(actor) is not { } pose || session.StatusGame.Thawing(actor))
+            return;
+        var character = session.Tracker.Validate(pose);
+        if (character != null && !GPoseService.MotionFrozen(character))
+            GPoseService.ToggleMotionFreeze(character);
+    }
+
     public void StopWatching()
     {
         foreach (var key in watched)

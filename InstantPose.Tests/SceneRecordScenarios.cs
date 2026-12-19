@@ -31,6 +31,27 @@ internal static class SceneRecordScenarios
         Scenarios.Run(OrthoView);
         Scenarios.Run(LightSetups);
         Scenarios.Run(LightSetupFrame);
+        Scenarios.Run(MotionFreeze);
+    }
+
+    /// <summary>An actor's motion freeze: written only when set and read back so; an older file without the key reads as running; a value that isn't a bool leaves the actor out.</summary>
+    static void MotionFreeze()
+    {
+        var scene = Scene();
+        var frozen = scene with { Actors = [scene.Actors[0], scene.Actors[1] with { Frozen = true }, scene.Actors[2]] };
+        var bytes = Bytes(frozen);
+        var read = SceneRecords.Read(bytes);
+        Assertions.Check(read is { Scene: { } back, LeftOut.Count: 0 } && back.Actors.Select(actor => actor.Frozen).SequenceEqual([false, true, false]) &&
+                         Bytes(back).AsSpan().SequenceEqual(bytes),
+            $"freeze: a frozen actor reads back frozen, the others not, and writes the same bytes ({read.Problem})");
+        Assertions.Check(Encoding.UTF8.GetString(bytes).Split("\"Frozen\"").Length - 1 == 1 && !Encoding.UTF8.GetString(Bytes(scene)).Contains("\"Frozen\"", StringComparison.Ordinal),
+            "freeze: the key is written for the frozen actor alone");
+        Assertions.Check(SceneRecords.Read(Bytes(scene)) is { Scene: { } older, LeftOut.Count: 0 } && older.Actors.All(actor => !actor.Frozen),
+            "freeze: an older file without the key reads as running");
+        Assertions.Check(SceneRecords.Read(Tampered(root => Actor(root, 2)["Frozen"] = null)) is { Scene.Actors: [_, _, { Frozen: false }], LeftOut.Count: 0 },
+            "freeze: a null reads as running");
+        LeftOut(Tampered(root => Actor(root, 2)["Frozen"] = "yes"), "a Frozen that isn't true or false",
+            kept => kept.Actors.Count == 2 && kept.Actors.All(actor => actor.Id != Spawn2));
     }
 
     private static SceneLightSetup Centred => new(new Vector3(Tenth, 1.5f, Third), 0.4f, 1.5f, -30, 2, Spawn);

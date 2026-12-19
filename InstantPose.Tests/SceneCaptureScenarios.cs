@@ -348,6 +348,11 @@ internal static class SceneCaptureScenarios
         actors[2] = actors[2] with { Expressions = weights };
         Assertions.Check(Capture(Input(actors), Fake()).Scene!.Actors[0].Expressions == weights && captured.Scene.Actors.All(actor => actor.Expressions == null),
             "capture: your face expression weights are kept with your pose; actors without have none");
+        actors = Actors();
+        actors[2] = actors[2] with { Frozen = true };
+        Assertions.Check(Capture(Input(actors), Fake()).Scene!.Actors.Select(actor => actor.Frozen).SequenceEqual([true, false, false, false]) &&
+                         captured.Scene.Actors.All(actor => !actor.Frozen),
+            "capture: an actor GPose's motion freeze holds is saved frozen; the others aren't");
     }
 
     /// <summary>A crowded spot: your copy at 200 (the list's You), another player's copy at 201: you are captured from 200, 201 is left out.</summary>

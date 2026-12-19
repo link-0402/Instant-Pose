@@ -34,6 +34,7 @@ internal static class SceneLoadScenarios
         Scenarios.Run(McdfChecks);
         Scenarios.Run(McdfPicks);
         Scenarios.Run(Parts);
+        Scenarios.Run(Freezes);
         Scenarios.Run(FogWithEnvironment);
         Scenarios.Run(Exits);
         Scenarios.Run(Refusals);
@@ -84,13 +85,14 @@ internal static class SceneLoadScenarios
     /// <summary>Your face expression weights (P9.8b): a Miqo'te F's brow half up.</summary>
     private static readonly ExpressionWeights YourWeights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[ExpressionData.Ids.Length - 1]])!;
 
-    /// <summary>You (renamed "Hero", a model edit, links a forged file could hold, expression weights), "Actor 2" (hidden, every link and an MCDF) and "Bard" (a design).</summary>
+    /// <summary>You (renamed "Hero", a model edit, links a forged file could hold, expression weights), "Actor 2" (hidden, every link and an MCDF) and "Bard" (a design, saved frozen).</summary>
     private static SceneRecord Scene(SceneLinks? yourLinks = null) => new(new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), SavedIn, 2, SavedOrigin,
         [
             new SceneActor(YouScene, true, "Hero", Vector3.Zero, 0, YourModel, Pose(), Look(), Links: yourLinks, Expressions: YourWeights),
             new SceneActor(OneScene, false, "Actor 2", new Vector3(2, 0, 1), 1, null, Pose(), Look(), Hidden: true,
                 Links: new SceneLinks(Collection, Design, Profile, "AAEC", new SceneMcdf("one.mcdf", 4096))),
-            new SceneActor(TwoScene, false, "Bard", new Vector3(-2, 0, 1), -1, null, Pose(), Look(), Links: new SceneLinks(null, Design, null, null, null)),
+            new SceneActor(TwoScene, false, "Bard", new Vector3(-2, 0, 1), -1, null, Pose(), Look(), Links: new SceneLinks(null, Design, null, null, null),
+                Frozen: true),
         ],
         [new ScenePropEntry(Guid.NewGuid(), new PropRecord("Sword", new PropModel(201, 5, 1), 3, 0, new ActorTransform(new Vector3(1, 0, 1), Quaternion.Identity, Vector3.One)))],
         [new SceneLightEntry(Guid.NewGuid(), new LightRecord("Key", LightDefaults.For((uint)LightShapeId.PointLight)!.Value with { Position = new Vector3(0, 2, 0) }))],
@@ -122,13 +124,16 @@ internal static class SceneLoadScenarios
         string[] steps =
         [
             "delete 202", "delete props", "delete lights", "delete cameras", "spawn 201", "place 202", "rename 203 Bard", "collection 202 Duo", "glamourer apply 202 AAEC",
-            "profile apply 202", "mcdf apply 202", "look 203 redraw=True", "hidden 202 True", "pose 201", "stop watching", "prop Sword", "light Key",
+            "profile apply 202", "mcdf apply 202", "look 203 redraw=True", "hidden 202 True", "pose 201", "freeze 203", "stop watching", "prop Sword", "light Key",
             "camera Wide", "camera Close", "environment",
         ];
         var at = steps.Select(step => Array.FindIndex(calls, call => call.StartsWith(step, StringComparison.Ordinal))).ToArray();
         Assertions.Check(at.All(index => index >= 0) && at.Zip(at.Skip(1)).All(pair => pair.First < pair.Second),
-            $"order: replace, spawns, placement, links, MCDF, looks, hidden, poses, then props, lights, cameras (the current last) and the environment ({string.Join(",", at)})" +
+            $"order: replace, spawns, placement, links, MCDF, looks, hidden, poses and freezes, then props, lights, cameras (the current last) and the environment ({string.Join(",", at)})" +
             Detail(calls));
+        var posed = Array.IndexOf(calls, "pose 203");
+        Assertions.Check(posed >= 0 && posed + 1 < calls.Length && calls[posed + 1] == "freeze 203" && calls.Count(call => call.StartsWith("freeze ", StringComparison.Ordinal)) == 1,
+            "order: the actor saved frozen is frozen right after its pose, and no other actor is" + Detail(calls));
         Assertions.Check(calls.Count(call => call.StartsWith("pose ", StringComparison.Ordinal)) == 3 && calls.Count(call => call.StartsWith("spawn ", StringComparison.Ordinal)) == 2,
             "order: two spawns made, three actors posed (You and both spawns), each once" + Detail(calls));
         Assertions.Check(rig.Loader.Actors.Select(actor => actor.ObjectIndex).SequenceEqual([201, 202, 203]) && rig.Spawns.Count == 2,
@@ -746,6 +751,41 @@ internal static class SceneLoadScenarios
             "report: the file's own left-out list comes first, and the scene's empty folder is made again, last" + folders.Log);
     }
 
+    /// <summary>
+    /// An actor saved frozen (<see cref="SceneActor.Frozen"/>) is frozen with the poses part only; one with no pose or model still is, in the
+    /// Posing stage; an actor not saved frozen (as every actor of an older file) never gets a freeze call.
+    /// </summary>
+    static void Freezes()
+    {
+        static int Count(Rig rig) => rig.Calls.Count(call => call.StartsWith("freeze ", StringComparison.Ordinal));
+
+        var noPoses = new Rig();
+        noPoses.Start(Scene(), SceneLoadOptions.Default with { Parts = SceneLoadOptions.Default.Parts & ~SceneParts.Poses });
+        noPoses.Run();
+        Assertions.Check(Count(noPoses) == 0 && !noPoses.Calls.Any(call => call.StartsWith("pose ", StringComparison.Ordinal)) && noPoses.Loader.Report.Stage == SceneLoadStage.Done,
+            "freeze: without the poses part no actor is frozen" + noPoses.Log);
+
+        var scene = Scene();
+        var bare = new Rig();
+        bare.Start(scene with { Actors = [scene.Actors[0], scene.Actors[1], scene.Actors[2] with { Pose = null, Model = null }] });
+        bare.Run();
+        Assertions.Check(bare.Calls.Contains("freeze 203") && !bare.Calls.Contains("pose 203") && Count(bare) == 1 &&
+                         bare.Loader.Report.Stages.Any(stage => stage.Stage == SceneLoadStage.Posing) && bare.Loader.Report.Stage == SceneLoadStage.Done,
+            "freeze: an actor saved frozen with no pose or model is still frozen, in the Posing stage" + bare.Log);
+
+        var thawed = new Rig();
+        thawed.Start(scene with { Actors = [.. scene.Actors.Select(actor => actor with { Frozen = false })] });
+        thawed.Run();
+        Assertions.Check(Count(thawed) == 0 && thawed.Calls.Count(call => call.StartsWith("pose ", StringComparison.Ordinal)) == 3,
+            "freeze: no actor saved unfrozen gets a freeze call (nothing is unfrozen either)" + thawed.Log);
+
+        var alone = new Rig();
+        alone.Start(scene with { Actors = [scene.Actors[0] with { Pose = null, Model = null, Frozen = true }] }, new SceneLoadOptions(SceneParts.Poses));
+        alone.Run();
+        Assertions.Check(alone.Calls.SequenceEqual(["freeze 201", "stop watching"]) && alone.Loader.Report.Stages.Select(stage => stage.Stage).SequenceEqual([SceneLoadStage.Posing]),
+            "freeze: poses alone with only You saved frozen, nothing to pose: the Posing stage runs for the freeze" + alone.Log);
+    }
+
     static void FogWithEnvironment()
     {
         var fog = HeightFogSettings.Default with { Enabled = true, FloorY = 2 };
@@ -1361,6 +1401,8 @@ internal static class SceneLoadScenarios
             calls.Add($"hidden {actor.ObjectIndex} {hidden}");
             return null;
         }
+
+        public void Freeze(ActorId actor) => calls.Add($"freeze {actor.ObjectIndex}");
 
         public void StopWatching() => calls.Add("stop watching");
 

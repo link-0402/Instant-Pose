@@ -12,10 +12,11 @@ internal readonly record struct ActorPlace(Vector3 Drawn, Vector3 DrawOffset, fl
 /// a spawn of ours the spawn as <see cref="ActorSpawns"/> shows it, its face expression weights (P9.8b), and the player character's name it is
 /// saved under: for a GPose Together stand-in (<see cref="ActorKind.Together"/>) the member's it stands in for, for a spawn the one a scene load
 /// gave it as such (<see cref="ActorNames.Player"/>); saved marked <see cref="SceneActor.Player"/>. <paramref name="Creator"/> is set on another
-/// GPose Together member's spawn made here (G4b, also <see cref="ActorKind.Together"/>): who made it.
+/// GPose Together member's spawn made here (G4b, also <see cref="ActorKind.Together"/>): who made it. <paramref name="Frozen"/>: whether GPose's
+/// motion freeze holds it (<see cref="SceneActor.Frozen"/>).
 /// </summary>
 internal sealed record CaptureActor(ActorId Id, ActorKind Kind, string GameName, string? Rename, ActorPlace? Place, ModelPose? Model, bool Hidden,
-    SpawnView? Spawn = null, ExpressionWeights? Expressions = null, string? Member = null, string? Creator = null);
+    SpawnView? Spawn = null, ExpressionWeights? Expressions = null, string? Member = null, string? Creator = null, bool Frozen = false);
 
 /// <summary>One of Instant Pose's lights: its label, the game's values for it now (null when the game no longer holds it), whether it is turned off, its list's id, its texture path and its fixture's name.</summary>
 internal sealed record CaptureLight(string Label, LightRead? Read, bool Hidden, int Id = 0, string? Gobo = null, string? Fixture = null);
@@ -183,7 +184,7 @@ internal static class SceneCapture
                 links = Links(actor, spawn, label, reads, gameNames, left, you.Id.ObjectIndex);
             var scene = new SceneActor(Guid.NewGuid(), actor == you, name, into.Point(ScenePlacement.Grounded(actor.Model?.Original.Position ?? place.Drawn, place.DrawOffset)),
                 into.Facing(place.Yaw), actor.Model is { } model ? into.Model(model) : null, pose, look is { } drawn ? SceneNames.Look(drawn, name) : null, actor.Hidden,
-                links, pose != null ? actor.Expressions : null, actor.Member != null);
+                links, pose != null ? actor.Expressions : null, actor.Member != null, actor.Frozen);
             if (SceneRecords.ActorProblem(scene) is { } why)
             {
                 left.Add($"Skipped {label}: {why}");

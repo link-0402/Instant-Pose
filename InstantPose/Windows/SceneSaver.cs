@@ -167,7 +167,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         var actors = roster.Rows().Select(row => new CaptureActor(row.Id, row.Kind, row.GameName, session.Names.Get(row.Id), session.Actions.Place(row.Index),
             session.Transforms.Get(row.Index), row.Hidden, row.Spawn, session.Expressions.Get(row.Index),
             // A player character's name: a stand-in's member's, or one a scene load gave a spawn (saved marked so again).
-            row.Member ?? (session.Names.Player(row.Id) ? session.Names.Get(row.Id) : null), row.Creator)).ToList();
+            row.Member ?? (session.Names.Player(row.Id) ? session.Names.Get(row.Id) : null), row.Creator, Frozen(row.Id))).ToList();
         var lightList = session.Lights;
         // A studio set's matching lights belong to the set, a duty stage's lights to the stage, not the scene.
         var lights = lightList.Views.Where(view => !view.Unsaved).Select(view =>new CaptureLight(view.Label, lightList.Read(view.Id), view.Hidden, view.Id, view.Gobo, view.Fixture)).ToList();
@@ -182,6 +182,11 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing), session.Tree.Folders, session.BoneLinks.Links,
             session.LightGroups.All, session.PostFx.CaptureRecord(), session.PostFx.HeightFog is { Enabled: true } fog ? fog : null);
     }
+
+    /// <summary>Whether GPose's motion freeze holds the actor: its marker set, or cleared for a moment by a status add (<see cref="StatusGame.Thawing"/>).</summary>
+    private bool Frozen(ActorId actor) =>
+        session.Tracker.Find(actor.ObjectIndex) is { } pose && pose.Address == actor.Address &&
+        (GPoseService.MotionFrozen(session.Tracker.Validate(pose)) || session.StatusGame.Thawing(actor));
 
     /// <summary>
     /// Writes <paramref name="scene"/>, with the picture picked (else with <paramref name="keep"/> the one the file there holds), to
