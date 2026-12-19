@@ -5,6 +5,13 @@
 namespace wrp {
 struct pin_decision { bool write = false, clear = false, pinned = false; };
 
+// Generic Depth's data (layout and GUID) is unchanged from ReShade 6.1.0 to 6.9.0, and this
+// add-on's API version loads only in 6.8.0 or newer, so pinning has no upper version bound.
+// A later change to the layout would need a new mirror here.
+inline bool pin_version_supported(uint32_t major, uint32_t minor) {
+    return major > 6 || (major == 6 && minor >= 8);
+}
+
 // Decides what to do with Generic Depth's manual-selection slot this frame. Only an
 // override this add-on wrote is ever cleared, so a buffer the user picked stays.
 inline pin_decision decide_pin(bool supported, bool generic_depth_present, bool want,

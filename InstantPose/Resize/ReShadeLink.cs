@@ -116,7 +116,7 @@ internal sealed unsafe class ReShadeLink : IDisposable
         uint flags = status.Flags;
         string depth = mode == DepthMode.Off ? "Depth: Generic Depth decides."
             : (flags & WrpFlags.GenericDepthMissing) != 0 ? "Depth pin needs Generic Depth enabled."
-            : (flags & WrpFlags.PinUnsupported) != 0 ? "Depth pin needs ReShade 6.8.0."
+            : (flags & WrpFlags.PinUnsupported) != 0 ? "Depth pin needs ReShade 6.8.0 or newer."
             : (flags & (WrpFlags.DepthPinned | WrpFlags.DepthRescaled)) == (WrpFlags.DepthPinned | WrpFlags.DepthRescaled)
                 ? "Depth: pinned and rescaled."
             : (flags & WrpFlags.DepthPinned) != 0 ? "Depth: pinned."

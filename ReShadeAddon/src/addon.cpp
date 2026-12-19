@@ -13,8 +13,8 @@ namespace {
 // multi-monitor window) also get effect runtimes, but never draw the preview.
 std::atomic<effect_runtime *> status_owner { nullptr };
 
-// Pinning writes into Generic Depth's private data, whose layout is verified only for
-// ReShade 6.8.0 hosting FFXIV's DirectX 11 renderer. The preview needs only D3D11.
+// Pinning writes into Generic Depth's private data, whose layout is verified for ReShade
+// 6.8.0 and 6.9.0 hosting FFXIV's DirectX 11 renderer. The preview needs only D3D11.
 bool host_supported() {
     static const bool supported = [] {
         std::wstring path(32768, L'\0');
@@ -28,7 +28,7 @@ bool host_supported() {
         if (!GetFileVersionInfoW(path.c_str(), 0, size, buffer.data())) return false;
         VS_FIXEDFILEINFO *info = nullptr; UINT length = 0;
         if (!VerQueryValueW(buffer.data(), L"\\", reinterpret_cast<void **>(&info), &length) || length < sizeof(*info)) return false;
-        return HIWORD(info->dwProductVersionMS) == 6 && LOWORD(info->dwProductVersionMS) == 8 && HIWORD(info->dwProductVersionLS) == 0;
+        return wrp::pin_version_supported(HIWORD(info->dwProductVersionMS), LOWORD(info->dwProductVersionMS));
     }();
     return supported;
 }
@@ -158,7 +158,7 @@ void draw_panel(effect_runtime *runtime) {
     ImGui::TextUnformatted(connected ? "Instant Pose: connected" : "Instant Pose: not connected");
 
     if (!pin_supported(runtime->get_device()))
-        ImGui::TextWrapped("Depth: pinning is off. It needs ffxiv_dx11.exe, ReShade 6.8.0 and DirectX 11.");
+        ImGui::TextWrapped("Depth: pinning is off. It needs ffxiv_dx11.exe, ReShade 6.8.0 or newer and DirectX 11.");
     else if (d->gd_missing)
         ImGui::TextWrapped("Depth: pinning is off because Generic Depth is disabled. Enable it in the add-on list.");
     else if (!connected)

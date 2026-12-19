@@ -38,8 +38,12 @@ internal static class ReShadeSetup
     public const string ShaderSubfolder = "InstantPose";
     /// <summary>The add-on's name in ReShade's list, as its DisabledAddons entry spells it.</summary>
     public const string AddonName = "Instant Pose";
-    /// <summary>The ReShade version whose Generic Depth layout the add-on's depth pinning is verified for.</summary>
-    public const string PinnedVersion = "6.8.0";
+    /// <summary>The oldest ReShade that loads the add-on and keeps the Generic Depth layout its depth pinning writes (unchanged up to 6.9.0).</summary>
+    public const string MinimumPinVersion = "6.8.0";
+
+    /// <summary>Whether the add-on pins depth in this ReShade version (a file version such as "6.9.0.2201"); an unreadable version counts as no.</summary>
+    public static bool PinsDepth(string version) =>
+        Version.TryParse(version.Trim(), out var parsed) && parsed >= Version.Parse(MinimumPinVersion);
     /// <summary>WindowResize+'s add-on and its shader folder, which this one replaces.</summary>
     public const string OldAddonFile = "WindowResizeCompanion.addon64";
     public const string OldShaderSubfolder = "WindowResizePlus";

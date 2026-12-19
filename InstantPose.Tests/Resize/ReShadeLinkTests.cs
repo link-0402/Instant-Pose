@@ -27,6 +27,17 @@ public class ReShadeLinkTests
     }
 
     [Fact]
+    public void DepthPinsFrom680Up()
+    {
+        Assert.True(ReShadeSetup.PinsDepth("6.8.0.2155"));
+        Assert.True(ReShadeSetup.PinsDepth("6.9.0"));
+        Assert.True(ReShadeSetup.PinsDepth("6.10.1.3000"));
+        Assert.True(ReShadeSetup.PinsDepth("7.0"));
+        Assert.False(ReShadeSetup.PinsDepth("6.7.3.1900"));
+        Assert.False(ReShadeSetup.PinsDepth("?"));
+    }
+
+    [Fact]
     public void MissingModuleIsNotFound()
     {
         using var link = new ReShadeLink("wrp_missing.dll", () => 0);
@@ -52,7 +63,7 @@ public class ReShadeLinkTests
             ReShadeLink.Describe(LinkState.Connected, Flags(Ready), DepthMode.Solid, false));
         Assert.Equal("Add-on connected. Depth pin needs Generic Depth enabled.", ReShadeLink.Describe(LinkState.Connected,
             Flags(Ready | WrpFlags.GenericDepthMissing), DepthMode.WithHairStrands, false));
-        Assert.Equal("Add-on connected. Depth pin needs ReShade 6.8.0.", ReShadeLink.Describe(LinkState.Connected,
+        Assert.Equal("Add-on connected. Depth pin needs ReShade 6.8.0 or newer.", ReShadeLink.Describe(LinkState.Connected,
             Flags(Ready | WrpFlags.PinUnsupported), DepthMode.WithHairStrands, false));
         Assert.Equal("Add-on connected. Depth: Generic Depth decides.", ReShadeLink.Describe(LinkState.Connected,
             Flags(Ready | WrpFlags.PinUnsupported | WrpFlags.GenericDepthMissing), DepthMode.Off, false));

@@ -949,7 +949,7 @@ WindowResize+, the same author's retired plugin, merged into Instant Pose. Windo
 [XIVWindowResizer](https://github.com/AlexCSDev/XIVWindowResizer) by AlexCSDev, and its resizing follows the approach of
 [XIVR](https://github.com/ProjectMimer/xivr) by ProjectMimer. Neither repository states a licence.
 
-The ReShade add-on uses ReShade 6.8.0's add-on SDK headers and mirrors the data layout of its Generic Depth add-on
+The ReShade add-on uses ReShade 6.8.0's add-on SDK headers and mirrors the data layout of ReShade's Generic Depth add-on
 (BSD-3-Clause, Patrick Mours), and uses Dear ImGui's headers (MIT). Details are in
 [ReShadeAddon/THIRD-PARTY-NOTICES.md](ReShadeAddon/THIRD-PARTY-NOTICES.md); both licences ship next to the add-on in
 `Resources/ReShade` (`ReShade-LICENSE.md`, `ImGui-LICENSE.txt`).

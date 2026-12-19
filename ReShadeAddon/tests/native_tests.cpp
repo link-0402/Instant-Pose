@@ -77,6 +77,9 @@ static void depth_tests() {
     CHECK(!pin_effective(true, 0, 0x10));      // Generic Depth selected nothing
     CHECK(!pin_effective(false, 0x10, 0x10));  // not requested this frame
     CHECK(!pin_effective(true, 0, 0));
+    CHECK(pin_version_supported(6, 8) && pin_version_supported(6, 9) && pin_version_supported(6, 12));
+    CHECK(pin_version_supported(7, 0));
+    CHECK(!pin_version_supported(6, 7) && !pin_version_supported(5, 9));
     auto s = depth_scale(2290, 959, 3440, 1440);
     CHECK(std::abs(s.x - 2290.f / 3440) < 1e-6f && std::abs(s.y - 959.f / 1440) < 1e-6f);
     s = depth_scale(3440, 1440, 3440, 1440);                  CHECK(s.x == 1 && s.y == 1);

@@ -3,9 +3,9 @@
 using namespace reshade::api;
 
 namespace {
-// Mirror of Generic Depth's per-runtime data in ReShade 6.8.0
-// (examples/09-depth/generic_depth_addon.cpp). Only read or written where pinning is
-// supported, because this layout is verified for that version alone.
+// Mirror of Generic Depth's per-runtime data (examples/09-depth/generic_depth_addon.cpp),
+// identical with this GUID from ReShade 6.1.0 to 6.9.0. Only read or written where pinning
+// is supported (pin_version_supported).
 struct __declspec(uuid("7c6363c7-f94e-437a-9160-141782c44a98")) generic_depth_data_mirror {
     resource selected_depth_stencil;
     resource override_depth_stencil;

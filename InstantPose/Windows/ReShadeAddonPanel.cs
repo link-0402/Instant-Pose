@@ -111,7 +111,7 @@ internal sealed class ReShadeAddonPanel
     {
         Ui.HintWrapped("An optional ReShade add-on for the window size. While the game window is larger than your monitor it shows the whole " +
                        "frame fitted to the monitor, with game UI clicks following it, and it keeps ReShade's depth on the game's real depth buffer, " +
-                       "also under DLSS. ReShade screenshots stay full size. It needs ReShade 6.8.0 with full add-on support and the game in DirectX 11.");
+                       "also under DLSS. ReShade screenshots stay full size. It needs ReShade 6.8.0 or newer with full add-on support and the game in DirectX 11.");
         ImGui.Spacing();
         var found = Current();
         if (found == null)
@@ -125,14 +125,14 @@ internal sealed class ReShadeAddonPanel
         if (found.Install is not { } install)
         {
             Ui.StatusDot("ReShade", palette.Muted, "not running in the game");
-            Ui.HintWrapped("Install ReShade 6.8.0 \"with full add-on support\" from reshade.me for the game's ffxiv_dx11.exe, then come back here to install the add-on.");
+            Ui.HintWrapped("Install ReShade 6.8.0 or newer \"with full add-on support\" from reshade.me for the game's ffxiv_dx11.exe, then come back here to install the add-on.");
             if (Ui.IconTextButton(FontAwesomeIcon.Clipboard, "Copy reshade.me", "Copy ReShade's website address."))
                 ImGui.SetClipboardText("https://reshade.me");
             return;
         }
         Ui.StatusDot("ReShade", palette.Success, $"{install.Version}, {install.BaseFolder}");
-        if (!install.Version.StartsWith(ReShadeSetup.PinnedVersion, StringComparison.Ordinal))
-            Ui.HintWrapped($"Depth pinning needs ReShade {ReShadeSetup.PinnedVersion}; on this version the preview works and depth is left to ReShade.");
+        if (!ReShadeSetup.PinsDepth(install.Version))
+            Ui.HintWrapped($"Depth pinning needs ReShade {ReShadeSetup.MinimumPinVersion} or newer; on this version depth is left to ReShade.");
         var (colour, text) = found.State switch
         {
             AddonSetupState.NotInstalled => (palette.Muted, "not installed"),
