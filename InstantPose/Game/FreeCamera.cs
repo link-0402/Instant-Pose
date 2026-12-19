@@ -37,10 +37,11 @@ internal static class FreeCameraMotion
     public const float TurnRoom = 1f;
 
     /// <summary>
-    /// Which way the free camera's roll turns the picture against the game camera's own <c>Roll</c> field: 1 or -1. Open check 7 compares them; a
-    /// mismatch is fixed here alone, the keys and the turn follow.
+    /// Which way the free camera's roll turns the picture against the game camera's own <c>Roll</c> field: 1 or -1. Measured in game 2026-12-19:
+    /// the up vector rolled by +r renders as the game's <c>Roll</c> of -r, so -1 keeps a camera's roll when it flies (with 1, 88.6° flew as
+    /// -88.6°). The keys and the turn follow.
     /// </summary>
-    public const float RollSign = 1f;
+    public const float RollSign = -1f;
 
     /// <summary>Short of straight up or down, where the look-at would line up with the up vector; the game's camera turns this far too.</summary>
     public static readonly float MaxPitch = 89 * MathF.PI / 180;
