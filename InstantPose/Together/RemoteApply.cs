@@ -158,12 +158,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
                 var file = TogetherCodec.ToPoseFile(WithKept(id, bones));
                 var result = Run(() => target.ApplyPose(objectIndex, file));
                 if (result == ApplyResult.Applied)
-                {
-                    if (!keptPoses.TryGetValue(id, out var kept))
-                        keptPoses[id] = kept = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
-                    foreach (var (key, value) in bones)
-                        kept[key] = value;
-                }
+                    Keep(id, bones);
                 Done(poses.Remove, id, false, objectIndex, result);
             }
             else if (bones.Count == 0)
@@ -179,10 +174,13 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     }
 
     /// <summary>
-    /// The bones to load for the id: those waiting, over every bone last applied for it in the slots they pose. The load works out each bone's
-    /// local from its parent in the file, else from the stand-in's own: a bone sent without its parent (a drag's changed bones; a face's, whose
-    /// root hangs from the body's <c>j_kao</c>) would be placed against the stand-in's parent, which its other proportions and its animation
-    /// put elsewhere, and the face would turn against the head or a finger go off the hand (measured 2026-12-19).
+    /// The bones to load for the id: those waiting, over the first partial's bones last applied for it in the slots they pose. The load works
+    /// out each bone's local from its parent in the file, else from the stand-in's own: a bone sent without its parent (a drag's changed bones;
+    /// a face's, whose root hangs from the body's <c>j_kao</c>) would be placed against the stand-in's parent, which its other proportions and
+    /// its animation put elsewhere, and the face would turn against the head or a finger go off the hand (measured 2026-12-19). A first
+    /// partial's changes carry every bone they move, so its kept bones are current. A later partial's (the face, the hair) are not: the
+    /// sender's body moving carries them along unsent, so kept ones would pin the face where it was while the head moves on (measured
+    /// 2026-12-19, an import preview streaming the body alone); left out of the file, they keep their offsets and follow the head.
     /// </summary>
     private IReadOnlyDictionary<string, MotionTransform> WithKept(Guid id, Dictionary<string, MotionTransform> bones)
     {
@@ -194,9 +192,32 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
                 slots.Add(slot);
         Dictionary<string, MotionTransform>? merged = null;
         foreach (var (key, value) in kept)
-            if (TogetherCodec.TryBone(key, out var slot, out _, out _) && slots.Contains(slot) && !bones.ContainsKey(key))
+            if (TogetherCodec.TryBone(key, out var slot, out var partial, out _) && partial == 0 && slots.Contains(slot) && !bones.ContainsKey(key))
                 (merged ??= new Dictionary<string, MotionTransform>(bones, StringComparer.Ordinal))[key] = value;
         return merged ?? bones;
+    }
+
+    /// <summary>
+    /// <paramref name="bones"/> applied for the id, kept. A slot's first partial changed without any of its later partials' bones drops
+    /// those kept: the sender's body carried them along unsent, and kept they would put the face back where it was when the pose is applied
+    /// again (a stand-in made again). The next whole pose brings them back.
+    /// </summary>
+    private void Keep(Guid id, Dictionary<string, MotionTransform> bones)
+    {
+        if (!keptPoses.TryGetValue(id, out var kept))
+            keptPoses[id] = kept = new Dictionary<string, MotionTransform>(StringComparer.Ordinal);
+        HashSet<SkeletonSlot>? first = null, later = null;
+        foreach (var (key, value) in bones)
+        {
+            kept[key] = value;
+            if (TogetherCodec.TryBone(key, out var slot, out var partial, out _))
+                (partial == 0 ? first ??= [] : later ??= []).Add(slot);
+        }
+        if (first == null)
+            return;
+        foreach (var key in kept.Keys.ToArray())
+            if (TogetherCodec.TryBone(key, out var slot, out var partial, out _) && partial > 0 && first.Contains(slot) && later?.Contains(slot) != true)
+                kept.Remove(key);
     }
 
     /// <summary>

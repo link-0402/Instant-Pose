@@ -204,9 +204,18 @@ internal static partial class TogetherScenarios
         }, false));
         apply.Tick();
         var hand = recorder.Poses[^1].Pose;
-        Assertions.Check(hand.Bones.Count == PoseFixture.Names.Length + 2 && PoseFixture.Near(hand.Bones["j_te_l"], adaBody[PoseFixture.Hand]) &&
+        Assertions.Check(hand.Bones.Count == PoseFixture.Names.Length && PoseFixture.Near(hand.Bones["j_te_l"], adaBody[PoseFixture.Hand]) &&
                          PoseFixture.Near(hand.Bones["j_ude_a_l"], adaBody[3]),
-            "a hand sent without its arm loads over Ada's kept pose too, so it is placed against her arm, not the stand-in's");
+            "a hand sent without its arm loads over Ada's kept body, so it is placed against her arm, not the stand-in's");
+        Assertions.Check(!hand.Bones.ContainsKey("j_f_face"),
+            "but without her kept face: her body moving carries the face along unsent, and a kept one would pin it while the head moves on");
+
+        // Her body moved again without face bones: the kept face is stale now, so a stand-in made again gets her body and its own face offsets.
+        resolver.Map[("Ada", 40)] = Other + 1;
+        apply.Tick();
+        Assertions.Check(recorder.Poses[^1].Index == Other + 1 && !recorder.Poses[^1].Pose.Bones.ContainsKey("j_f_face") &&
+                         recorder.Poses[^1].Pose.Bones.ContainsKey("j_te_l"),
+            "a stand-in made again gets Ada's kept body, not the face kept from before her body moved");
     }
 
     /// <summary>
