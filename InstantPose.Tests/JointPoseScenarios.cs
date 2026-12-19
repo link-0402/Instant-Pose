@@ -25,13 +25,20 @@ internal static class JointPoseScenarios
         Scenarios.Run(RandomPosesRoundTrip);
         Scenarios.Run(ChestPitchTipsTheChest);
         Scenarios.Run(ZeroChestPitchChangesNothing);
+        Scenarios.Run(BentElbowHelperHalfway);
+        Scenarios.Run(HandRollHalvesOnWristHelper);
+        Scenarios.Run(UpperArmTwistHalvesBackOnShoulderHelper);
+        Scenarios.Run(ArmCarriedWithChestLeavesShoulderHelperAtRest);
+        Scenarios.Run(RestArmLeavesHelpersAtReference);
+        Scenarios.Run(UnseenDriversLeaveHelpersOut);
     }
 
-    // The trunk and head bones, and each side's limbs, a full set of joints writes.
+    // The trunk and head bones, and each side's limbs and arm helpers, a full set of joints writes.
     static readonly string[] Written =
     [
         "j_kosi", "j_sebo_a", "j_sebo_b", "j_sebo_c", "j_kubi", "j_kao",
         .. new[] { "_l", "_r" }.SelectMany(s => new[] { "j_ude_a" + s, "j_ude_b" + s, "j_te" + s, "j_asi_a" + s, "j_asi_b" + s, "j_asi_c" + s, "j_asi_d" + s }),
+        .. new[] { "_l", "_r" }.SelectMany(s => new[] { "n_hkata" + s, "n_hhiji" + s, "n_hte" + s }),
     ];
 
     static PoseFile TPose() => BuiltInPoses.Load(BuiltInPoses.TPose).File;
@@ -326,7 +333,8 @@ internal static class JointPoseScenarios
             Degrees(Delta(pose, reference, "j_kosi"), pelvis), Degrees(Delta(pose, reference, "j_kao"), head),
         }.Max();
         Assertions.Check(follow < 0.01, $"and j_sebo_a, j_sebo_b and j_kubi follow the tipped chest; pelvis and head stay (worst {follow:F5})");
-        string[] spine = ["j_sebo_a", "j_sebo_b", "j_sebo_c", "j_kubi"];
+        // The shoulder helpers twist against the upper arm's twist under the chest, so they follow it too.
+        string[] spine = ["j_sebo_a", "j_sebo_b", "j_sebo_c", "j_kubi", "n_hkata_l", "n_hkata_r"];
         Assertions.Check(pose.Bones.Keys.ToHashSet().SetEquals(plain.Bones.Keys) && plain.Bones.Keys.Except(spine).All(bone => Same(pose.Bones[bone], plain.Bones[bone])),
             "no other bone moves");
     }
@@ -352,6 +360,144 @@ internal static class JointPoseScenarios
             same &= plain.Bones.Count == zero.Bones.Count && plain.Bones.All(pair => zero.Bones.TryGetValue(pair.Key, out var other) && Same(other, pair.Value));
         }
         Assertions.Check(same, "a chest pitch of 0 gives every bone bit for bit as no options do (10 random poses)");
+    }
+
+    /// <summary>
+    /// The reference's joints with one arm turned: the upper arm by <paramref name="upper"/>, the forearm by <paramref name="forearm"/>
+    /// and the hand by <paramref name="hand"/>, each a model-space turn from the reference.
+    /// </summary>
+    static Dictionary<BodyJoint, JointSample> ArmTurned(PoseFile reference, string s, bool left, Quaternion upper, Quaternion forearm, Quaternion hand)
+    {
+        var joints = JointRig.Rest(reference);
+        var shoulder = joints[left ? BodyJoint.LeftShoulder : BodyJoint.RightShoulder].Position;
+        var elbow = shoulder + Vector3.Transform(At(reference, "j_ude_b" + s) - At(reference, "j_ude_a" + s), upper);
+        var wrist = elbow + Vector3.Transform(At(reference, "j_te" + s) - At(reference, "j_ude_b" + s), forearm);
+        Set(joints, left ? BodyJoint.LeftElbow : BodyJoint.RightElbow, elbow);
+        Set(joints, left ? BodyJoint.LeftWrist : BodyJoint.RightWrist, wrist);
+        Set(joints, left ? BodyJoint.LeftIndex : BodyJoint.RightIndex, wrist + Vector3.Transform(At(reference, "j_hito_a" + s) - At(reference, "j_te" + s), hand));
+        Set(joints, left ? BodyJoint.LeftPinky : BodyJoint.RightPinky, wrist + Vector3.Transform(At(reference, "j_ko_a" + s) - At(reference, "j_te" + s), hand));
+        return joints;
+    }
+
+    /// <summary>A helper's local turn under its parent, from a pose's model-space rotations.</summary>
+    static Quaternion Local(PoseFile pose, string parent, string bone) => Quaternion.Normalize(Quaternion.Inverse(Rot(pose, parent)) * Rot(pose, bone));
+
+    /// <summary>The signed angle, in degrees, of <paramref name="turn"/>'s twist about <paramref name="axis"/>, and its swing off that axis.</summary>
+    static (double Twist, double Swing) Split(Quaternion turn, Vector3 axis)
+    {
+        axis = Vector3.Normalize(axis);
+        turn = Quaternion.Normalize(turn.W < 0 ? -turn : turn);
+        var along = Vector3.Dot(new Vector3(turn.X, turn.Y, turn.Z), axis);
+        var twist = Quaternion.Normalize(new Quaternion(axis * along, turn.W));
+        return (2 * Math.Atan2(along, turn.W) * 180 / Math.PI, Degrees(turn * Quaternion.Inverse(twist), Quaternion.Identity));
+    }
+
+    static void BentElbowHelperHalfway()
+    {
+        var reference = TPose();
+        var q = About(new Vector3(0.4f, 1, -0.3f), 63);
+        foreach (var (s, left) in new[] { ("_l", true), ("_r", false) })
+        {
+            var forearm = q * About(Vector3.Transform(-Vector3.UnitZ, Rot(reference, "j_ude_b" + s)), 90);
+            var pose = JointPose.Build(ArmTurned(reference, s, left, q, forearm, forearm), reference);
+            var halfway = Degrees(Delta(pose, reference, "n_hhiji" + s), MotionMath.Slerp(Delta(pose, reference, "j_ude_a" + s), Delta(pose, reference, "j_ude_b" + s), 0.5f));
+            Assertions.Check(halfway < 0.01, $"{s}: an elbow bent 90 more puts n_hhiji halfway between the upper arm and the forearm (off by {halfway:F5})");
+            // In its own frame against rest the helper only bends on Z, back half the forearm's bend.
+            var bend = Split(Quaternion.Inverse(Local(reference, "j_ude_a" + s, "j_ude_b" + s)) * Local(pose, "j_ude_a" + s, "j_ude_b" + s), Vector3.UnitZ);
+            var helper = Split(Quaternion.Inverse(Local(reference, "j_ude_b" + s, "n_hhiji" + s)) * Local(pose, "j_ude_b" + s, "n_hhiji" + s), Vector3.UnitZ);
+            Assertions.Check(Math.Abs(helper.Twist + 0.5 * bend.Twist) < 0.01 && helper.Swing < 1e-3 && Math.Abs(bend.Twist + 90) < 0.01,
+                $"{s}: n_hhiji bends {helper.Twist:F4} on Z for the forearm's {bend.Twist:F4}, -0.5 of it, off Z by {helper.Swing:F5}");
+        }
+    }
+
+    static void HandRollHalvesOnWristHelper()
+    {
+        var reference = TPose();
+        foreach (var (s, left) in new[] { ("_l", true), ("_r", false) })
+            foreach (var theta in new[] { 50f, -70f })
+            {
+                var line = At(reference, "j_te" + s) - At(reference, "j_ude_b" + s);
+                var pose = JointPose.Build(ArmTurned(reference, s, left, Quaternion.Identity, Quaternion.Identity, About(line, theta)), reference);
+                var half = Degrees(Delta(pose, reference, "n_hte" + s), About(line, theta / 2));
+                Assertions.Check(half < 0.01, $"{s}: a hand rolled {theta} about the forearm rolls n_hte {theta / 2} (off by {half:F5})");
+                // Its local turn from rest is all roll about the forearm's line: the hand's rest offset in the forearm's frame.
+                var axis = Vector3.Transform(line, Quaternion.Inverse(Rot(reference, "j_ude_b" + s)));
+                var change = Local(pose, "j_ude_b" + s, "n_hte" + s) * Quaternion.Inverse(Local(reference, "j_ude_b" + s, "n_hte" + s));
+                var (roll, swing) = Split(change, axis);
+                Assertions.Check(Math.Abs(roll - theta / 2) < 0.01 && swing < 1e-3, $"{s}: n_hte rolls {roll:F4} with {swing:F5} degrees of swing");
+            }
+    }
+
+    static void UpperArmTwistHalvesBackOnShoulderHelper()
+    {
+        var reference = TPose();
+        foreach (var (s, left) in new[] { ("_l", true), ("_r", false) })
+        {
+            // Bent 90 more, so the hinge shows the twist.
+            var hinge = About(Vector3.Transform(-Vector3.UnitZ, Rot(reference, "j_ude_b" + s)), 90);
+            var line = At(reference, "j_ude_b" + s) - At(reference, "j_ude_a" + s);
+            var twist = About(line, 40);
+            var pose = JointPose.Build(ArmTurned(reference, s, left, twist, twist * hinge, twist * hinge), reference);
+            var arm = Split(Quaternion.Inverse(Rot(reference, "j_ude_a" + s)) * Rot(pose, "j_ude_a" + s), Vector3.UnitX);
+            var helper = Split(Quaternion.Inverse(Local(reference, "j_ude_a" + s, "n_hkata" + s)) * Local(pose, "j_ude_a" + s, "n_hkata" + s), Vector3.UnitX);
+            Assertions.Check(Math.Abs(arm.Twist - 40) < 0.01 && Math.Abs(helper.Twist + 0.5 * arm.Twist) < 0.01 && helper.Swing < 1e-3,
+                $"{s}: an upper arm twisted {arm.Twist:F4} twists n_hkata {helper.Twist:F4}, -0.5 of it, with {helper.Swing:F5} degrees of swing");
+            var model = Degrees(Delta(pose, reference, "n_hkata" + s), About(line, 20));
+            Assertions.Check(model < 0.01, $"{s}: so n_hkata turns half as far as the arm about its line (off by {model:F5})");
+        }
+    }
+
+    static void ArmCarriedWithChestLeavesShoulderHelperAtRest()
+    {
+        var reference = TPose();
+        // Pitched 30: the upright chest's turn is 30 about X, the arm carried with it, so the arm hasn't twisted against its clavicle.
+        var chest = About(Vector3.UnitX, 30);
+        foreach (var (s, left) in new[] { ("_l", true), ("_r", false) })
+        {
+            var pose = JointPose.Build(ArmTurned(reference, s, left, chest, chest, chest), reference, new JointPoseOptions { ChestPitchDegrees = 30 });
+            var carried = Math.Max(Degrees(Delta(pose, reference, "j_sebo_c"), chest), Degrees(Delta(pose, reference, "j_ude_a" + s), chest));
+            var off = Degrees(Local(pose, "j_ude_a" + s, "n_hkata" + s), Local(reference, "j_ude_a" + s, "n_hkata" + s));
+            Assertions.Check(carried < 0.01 && off < 0.01,
+                $"{s}: an arm carried with a chest pitched 30 (off by {carried:F5}) leaves n_hkata at its rest under the arm (off by {off:F5})");
+        }
+    }
+
+    static void RestArmLeavesHelpersAtReference()
+    {
+        var reference = TPose();
+        var pose = JointPose.Build(JointRig.Rest(reference), reference);
+        string[] helpers = [.. new[] { "_l", "_r" }.SelectMany(s => new[] { "n_hkata" + s, "n_hhiji" + s, "n_hte" + s })];
+        var worst = helpers.Max(bone => pose.Bones.ContainsKey(bone) ? Degrees(Rot(pose, bone), Rot(reference, bone)) : double.PositiveInfinity);
+        Assertions.Check(worst < 1e-3, $"the T-pose's own arms leave every arm helper at the reference (worst {worst:F6} degrees)");
+    }
+
+    static void UnseenDriversLeaveHelpersOut()
+    {
+        var reference = TPose();
+        bool Has(PoseFile pose, string bone) => pose.Bones.ContainsKey(bone);
+
+        var joints = JointRig.Rest(reference);
+        joints[BodyJoint.LeftWrist] = joints[BodyJoint.LeftWrist] with { Visibility = 0 };
+        var pose = JointPose.Build(joints, reference);
+        Assertions.Check(Has(pose, "n_hkata_l") && !Has(pose, "n_hhiji_l") && !Has(pose, "n_hte_l"),
+            "an unseen wrist leaves the elbow and wrist helpers out; the shoulder's follows the upper arm");
+
+        joints = JointRig.Rest(reference);
+        joints[BodyJoint.LeftIndex] = joints[BodyJoint.LeftIndex] with { Visibility = 0 };
+        pose = JointPose.Build(joints, reference);
+        Assertions.Check(!Has(pose, "j_te_l") && !Has(pose, "n_hte_l") && Has(pose, "n_hhiji_l") && Has(pose, "n_hkata_l"),
+            "an unseen hand leaves the wrist helper out; the elbow's and the shoulder's stay");
+
+        joints = JointRig.Rest(reference);
+        joints[BodyJoint.LeftElbow] = joints[BodyJoint.LeftElbow] with { Visibility = 0 };
+        pose = JointPose.Build(joints, reference);
+        Assertions.Check(Has(pose, "j_te_l") && !Has(pose, "n_hkata_l") && !Has(pose, "n_hhiji_l") && !Has(pose, "n_hte_l"),
+            "an unseen elbow leaves every helper of that arm out, though the hand is written");
+
+        var lacking = reference with { Bones = reference.Bones.Remove("n_hte_r").Remove("n_hkata_r") };
+        pose = JointPose.Build(JointRig.Rest(reference), lacking);
+        Assertions.Check(Has(pose, "j_te_r") && Has(pose, "n_hhiji_r") && !Has(pose, "n_hte_r") && !Has(pose, "n_hkata_r"),
+            "a reference without a helper gets none there; the others stay");
     }
 
     /// <summary>Each side's upper arm, forearm, hand direction, palm normal, thigh, shin and foot.</summary>

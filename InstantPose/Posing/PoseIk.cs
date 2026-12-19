@@ -141,9 +141,15 @@ internal static class PoseIk
     /// <paramref name="hand"/> turns from <paramref name="from"/> to <paramref name="to"/> (both local, under the forearm). The forearm's
     /// axis is the hand's rest offset from it.
     /// </summary>
-    public static Quaternion HelperTurn(SkeletonDescription skeleton, int hand, Quaternion from, Quaternion to, Quaternion helper)
+    public static Quaternion HelperTurn(SkeletonDescription skeleton, int hand, Quaternion from, Quaternion to, Quaternion helper) =>
+        HelperTurn(skeleton.Bones[hand].Reference.Position, from, to, helper);
+
+    /// <summary>
+    /// <see cref="HelperTurn(SkeletonDescription, int, Quaternion, Quaternion, Quaternion)"/> with the forearm's axis given: the hand's
+    /// rest offset from the forearm, in the forearm's frame (any length).
+    /// </summary>
+    public static Quaternion HelperTurn(Vector3 axis, Quaternion from, Quaternion to, Quaternion helper)
     {
-        var axis = skeleton.Bones[hand].Reference.Position;
         if (axis.Length() < 1e-6f)
             return helper;
         axis = Vector3.Normalize(axis);

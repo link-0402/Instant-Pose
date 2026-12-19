@@ -42,8 +42,9 @@ internal sealed record JointPoseOptions
 /// rotation-only import. A bone is written only when every joint it uses is seen and the reference has the bones it is measured on;
 /// a bone left out is absent from the pose. Every bone's X runs along it; an elbow bends about its own -Z and a knee about its own +Z
 /// (the Brio rest poses measure both on either side). The joints first lose their turn about +Y (<see cref="Align"/>), so a photo
-/// taken from any side poses the character facing the same way; pitch and roll stay. Helpers, clavicles, fingers, toes and the face
-/// aren't posed. Pure; the offline tests compile this file.
+/// taken from any side poses the character facing the same way; pitch and roll stay. The arm's helpers follow the bones they hang from
+/// as game-made clips hold them (<see cref="Helpers"/>); other helpers, the clavicles, fingers, toes and the face aren't posed. Pure;
+/// the offline tests compile this file.
 /// </summary>
 internal static class JointPose
 {
@@ -51,6 +52,8 @@ internal static class JointPose
     private const float LevelShare = 0.3f;
     // The spine's middle bones turn this share of the way from the pelvis to the chest; the knee's helper this share from thigh to shin.
     private const float SpineLow = 1f / 3, SpineHigh = 2f / 3, Knee = 0.34f;
+    // The shoulder's helper twists back this share of the upper arm's twist (game clips: per clip median 0.43, pooled 0.58).
+    private const float ShoulderTwist = 0.5f;
 
     /// <summary>
     /// The pose <paramref name="joints"/> show, on <paramref name="reference"/>: a pose with each bone's model-space position and
@@ -65,6 +68,7 @@ internal static class JointPose
         foreach (var (side, left) in new[] { ("_l", true), ("_r", false) })
         {
             Arm(pose, side, left);
+            Helpers(pose, side, chest);
             Leg(pose, side, left);
         }
         return new PoseFile("Instant", pose.Bones.ToImmutable());
@@ -189,6 +193,49 @@ internal static class JointPose
             pose.Write(hand, turn);
     }
 
+    /// <summary>
+    /// The arm's helpers where game-made clips hold them (vault note "Arm and Leg Joint Ranges"), each against rest, the reference's local
+    /// turn under its parent: the shoulder's (<c>n_hkata</c>) twisted back <see cref="ShoulderTwist"/> of the upper arm's twist about its
+    /// own X, its clavicle following <paramref name="chest"/> as the reference holds it, with no swing; the elbow's (<c>n_hhiji</c>) halfway
+    /// between the upper arm and the forearm, half of the forearm's turn from rest back, as Instant Edit's <c>NaturalJoints</c> puts it;
+    /// the wrist's (<c>n_hte</c>) rolled half the hand's roll about the forearm (<see cref="PoseIk.HelperTurn(Vector3, Quaternion, Quaternion, Quaternion)"/>).
+    /// Each only once the bones it follows are written and the reference has it.
+    /// </summary>
+    private static void Helpers(Work pose, string side, Quaternion? chest)
+    {
+        string upper = "j_ude_a" + side, lower = "j_ude_b" + side, hand = "j_te" + side;
+        string shoulder = "n_hkata" + side, elbow = "n_hhiji" + side, wrist = "n_hte" + side;
+        if (pose.Posed(upper) is not { } arm)
+            return;
+        var armRest = pose.Turn(upper);
+        if (pose.Has(shoulder))
+        {
+            // The upper arm's turn from rest in its own frame, under a clavicle turned with the chest.
+            var own = Quaternion.Normalize(Quaternion.Inverse(armRest) * Quaternion.Inverse(chest ?? Quaternion.Identity) * arm);
+            pose.Set(shoulder, arm * Local(armRest, pose.Turn(shoulder)) * MotionMath.Pow(TwistX(own), -ShoulderTwist));
+        }
+        if (pose.Posed(lower) is not { } forearm)
+            return;
+        var forearmRest = pose.Turn(lower);
+        if (pose.Has(elbow))
+            pose.Set(elbow, forearm * MotionMath.Pow(Quaternion.Inverse(Local(arm, forearm)) * Local(armRest, forearmRest), .5f) * Local(forearmRest, pose.Turn(elbow)));
+        if (pose.Posed(hand) is { } palm && pose.Has(wrist))
+        {
+            var axis = Vector3.Transform(pose.At(hand) - pose.At(lower), Quaternion.Inverse(forearmRest));
+            pose.Set(wrist, forearm * PoseIk.HelperTurn(axis, Local(forearmRest, pose.Turn(hand)), Local(forearm, palm), Local(forearmRest, pose.Turn(wrist))));
+        }
+    }
+
+    /// <summary>A child's turn in its parent's frame, from both model-space turns.</summary>
+    private static Quaternion Local(Quaternion parent, Quaternion child) => Quaternion.Normalize(Quaternion.Inverse(parent) * child);
+
+    /// <summary><paramref name="turn"/>'s twist about its own X (the swing-twist split); none when it is a half-turn swing.</summary>
+    private static Quaternion TwistX(Quaternion turn)
+    {
+        var twist = new Quaternion(turn.X, 0, 0, turn.W);
+        return twist.LengthSquared() < 1e-12f ? Quaternion.Identity : Quaternion.Normalize(twist);
+    }
+
     /// <summary>A hand's frame: X from the wrist to between the index and pinky's roots, Y across the palm.</summary>
     private static Quaternion? Palm(Vector3 wrist, Vector3 index, Vector3 pinky) =>
         Frame((index + pinky) / 2 - wrist, Vector3.Cross(index - wrist, pinky - wrist));
@@ -308,7 +355,14 @@ internal static class JointPose
         public void Write(string bone, Quaternion delta)
         {
             if (reference.Bones.TryGetValue(bone, out var rest))
-                Bones[bone] = new MotionTransform(rest.Position, Quaternion.Normalize(delta * Quaternion.Normalize(rest.Rotation)), Vector3.One);
+                Set(bone, delta * Quaternion.Normalize(rest.Rotation));
         }
+
+        /// <summary>Writes <paramref name="bone"/>, which the reference has, with model-space rotation <paramref name="rotation"/>.</summary>
+        public void Set(string bone, Quaternion rotation) =>
+            Bones[bone] = new MotionTransform(reference.Bones[bone].Position, Quaternion.Normalize(rotation), Vector3.One);
+
+        /// <summary>A written bone's model-space rotation; null when it isn't written.</summary>
+        public Quaternion? Posed(string bone) => Bones.TryGetValue(bone, out var written) ? Quaternion.Normalize(written.Rotation) : null;
     }
 }
