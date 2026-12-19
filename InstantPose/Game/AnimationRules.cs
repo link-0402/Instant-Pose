@@ -46,6 +46,9 @@ internal static class AnimationRules
     public const string NotHuman = "Animations play only on human actors.";
     public const string StartFailed = "This animation couldn't start on this actor.";
 
+    /// <summary>The line under a GPose Together member's actor in the Animation window, which only they play (null: their name is unknown).</summary>
+    public static string PlayedBy(string? member) => string.IsNullOrEmpty(member) ? "Played by another member" : $"Played by {member}";
+
     /// <summary>A PAP file's size limit, as Instant Edit's <c>AnimationPap.MaxFileSize</c>.</summary>
     public const int MaxPapSize = 256 * 1024 * 1024;
 

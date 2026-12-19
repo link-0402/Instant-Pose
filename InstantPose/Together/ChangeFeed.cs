@@ -28,6 +28,22 @@ internal interface ITogetherGame
 
     /// <summary>Goes up on every change to the status effects Instant Pose added (<see cref="Game.ActorStatuses.Version"/>).</summary>
     int StatusVersion => 0;
+
+    /// <summary>What the Animation window plays on the actor now, its clips' times read now; null when it plays nothing (as a game without one).</summary>
+    TogetherAnimation? Animation(int objectIndex) => null;
+
+    /// <summary>The actor's edits as stored, by <see cref="TogetherCodec.BoneKey"/>.</summary>
+    IReadOnlyDictionary<string, BoneOffset> Offsets(int objectIndex) => new Dictionary<string, BoneOffset>();
+}
+
+/// <summary>
+/// What the Animation window plays on an actor (together-animation-sync-plan section 2): the body and overlay timelines (0 for none), the
+/// speed, the pause, how many plays and restarts it had, and each clip's time in seconds, null while it can't be read (not started yet).
+/// </summary>
+internal readonly record struct TogetherAnimation(ushort Body, ushort Overlay, float Speed, bool Paused, int Plays, float? BodyTime = null, float? OverlayTime = null)
+{
+    /// <summary>As told while GPose's motion freeze holds the actor: paused on the frame it holds.</summary>
+    public TogetherAnimation HeldBy(bool motionFrozen) => motionFrozen ? this with { Paused = true } : this;
 }
 
 /// <summary>
@@ -41,8 +57,14 @@ internal interface ITogetherGame
 /// change (that frame's copies don't show it yet), and a changed bone it doesn't show yet still goes out after it. A model transform goes
 /// out whole at most every <see cref="Interval"/>, the last value always. The status effects added to an owned actor go out as its whole list
 /// whenever the list changed (<see cref="ITogetherGame.StatusVersion"/>), none once they were all removed. Changes made while
-/// <see cref="Remote"/> is open (another player's, applied here) are never sent back, and statuses only ever go out for owned actors. Nothing is heard unless <see cref="Active"/>. Framework thread only. No game access: the offline tests
-/// compile this file.
+/// <see cref="Remote"/> is open (another player's, applied here) are never sent back, and statuses only ever go out for owned actors. What the Animation window plays on an owned actor (together-animation-sync-plan section 2) is read each
+/// <see cref="Take"/>: an <c>anim</c> payload goes on every change (play, restart, pause, speed, stop), at most every <see cref="Interval"/>,
+/// again every <see cref="AnimBeat"/> while it plays (the first <see cref="FirstAnimBeat"/> after a play, once the clip runs) and on a member's
+/// hello; while it plays its edits go as <c>offsets</c> in place of absolute poses (they ride the motion), on a gesture's changes and every
+/// <see cref="AnimBeat"/>, and its stop asks for the whole pose. The stop goes once an id told playing plays no more, whatever ended it (GPose's
+/// end, the actor going, a lost connection meanwhile: the ids told are kept over those), and a member's hello gets one for each owned actor
+/// that played in this lobby and plays nothing now. The <c>anim</c> payload's time stamp is the session's to set. Nothing is heard unless <see cref="Active"/>. Framework
+/// thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class ChangeFeed : IDisposable
 {
@@ -55,6 +77,9 @@ internal sealed class ChangeFeed : IDisposable
     /// <summary>The most bones one pose payload holds, so a sealed frame stays well under the relay's 64 KB.</summary>
     public const int MaxBones = 100;
 
+    /// <summary>How often a playing actor's playback and edits go out again unchanged, in milliseconds, and how soon after a play the first does.</summary>
+    public const long AnimBeat = 2000, FirstAnimBeat = 500;
+
     private readonly PoseGestures gestures;
     private readonly ActorTransforms transforms;
     private readonly PoseCaptures captures;
@@ -65,6 +90,12 @@ internal sealed class ChangeFeed : IDisposable
     private readonly List<TogetherPayload> locks = [];
     // The first partial's bones an update's partial roots hang from, as posed (Shown).
     private readonly Dictionary<string, MotionTransform> rootParents = new(StringComparer.Ordinal);
+    // The ids told playing, with their play count, till their stop goes; every id told playing in this lobby, with its last play count; the
+    // ids a hello is to be told play nothing; each id's last playback version. By sync id, kept when an actor's feed goes, so a stop isn't lost
+    // with it.
+    private readonly Dictionary<Guid, int> toldPlaying = [], played = [];
+    private readonly HashSet<Guid> helloStops = [];
+    private readonly Dictionary<Guid, long> versions = [];
     private int remote;
     private bool active;
     // The status list each owned actor was last sent, and the statuses' version then. Every list is due once a member came or the feed was
@@ -92,6 +123,12 @@ internal sealed class ChangeFeed : IDisposable
 
         /// <summary>The writer frame in which the whole pose was asked for: it is read from a later one.</summary>
         public long FullFrame = -1;
+
+        /// <summary>What the members were last told it plays (null: nothing, or its stop told), the clips' times then, and when.</summary>
+        public TogetherAnimation? Anim;
+        public float BodyTime, OverlayTime;
+        public long AnimAt = long.MinValue / 2, AnimBeatAt, OffsetsAt = long.MinValue / 2;
+        public bool AnimDue, OffsetsDue;
     }
 
     public ChangeFeed(PoseGestures gestures, ActorTransforms transforms, PoseCaptures captures, ITogetherGame game, SyncIds ids,
@@ -123,6 +160,7 @@ internal sealed class ChangeFeed : IDisposable
                 actors.Clear();
                 locks.Clear();
                 statusesDue = true;
+                helloStops.Clear();
             }
             else if (!was && (gestures.Active?.Key.ObjectIndex ?? gestures.Group?.ObjectIndex) is { } open && game.Owned(open))
             {
@@ -157,7 +195,11 @@ internal sealed class ChangeFeed : IDisposable
         }
     }
 
-    /// <summary>A member came: every owned actor's whole pose goes out again, its model transform when Instant Pose set one, and its status effects (none too).</summary>
+    /// <summary>
+    /// A member came: every owned actor's whole pose goes out again (its edits, while it plays), what it plays (a stop when nothing and it
+    /// played before in this lobby, so a stop they missed isn't lost), its model transform when Instant Pose set one, and its status effects
+    /// (none too).
+    /// </summary>
     public void SendAll()
     {
         if (!active)
@@ -167,11 +209,22 @@ internal sealed class ChangeFeed : IDisposable
         {
             var actor = Feed(objectIndex);
             AskFull(actor, false);
+            actor.AnimDue = actor.OffsetsDue = true;
             actor.Model |= game.ModelSet(objectIndex);
+            if (played.ContainsKey(ids.IdOf(objectIndex)) && game.Animation(objectIndex) == null)
+                helloStops.Add(ids.IdOf(objectIndex));
         }
     }
 
-    /// <summary>The payloads due now, oldest kind first: the locks, then each actor's pose and model transform.</summary>
+    /// <summary>The lobby was left for good: no stop is owed to the next one.</summary>
+    public void ForgetPlays()
+    {
+        toldPlaying.Clear();
+        played.Clear();
+        helloStops.Clear();
+    }
+
+    /// <summary>The payloads due now, oldest kind first: the locks, then each actor's playback, its pose (or edits) and its model transform.</summary>
     public List<TogetherPayload> Take()
     {
         var due = new List<TogetherPayload>(locks);
@@ -179,6 +232,29 @@ internal sealed class ChangeFeed : IDisposable
         if (!active)
             return due;
         var now = clock();
+        // Every owned actor the Animation window plays on, edited or not.
+        var playing = new Dictionary<int, TogetherAnimation>();
+        var playingIds = new HashSet<Guid>();
+        foreach (var objectIndex in game.OwnedActors)
+            if (game.Animation(objectIndex) is { } anim)
+            {
+                playing[objectIndex] = anim;
+                playingIds.Add(ids.IdOf(objectIndex));
+                Feed(objectIndex);
+            }
+        // Told playing and plays no more (stopped, GPose ended, the actor went, a stop owed from before a lost connection), or a hello to be
+        // told it plays nothing: the members stop it.
+        foreach (var (id, plays) in toldPlaying.ToArray())
+            if (!playingIds.Contains(id))
+            {
+                due.Add(Stopped(id, plays));
+                toldPlaying.Remove(id);
+                helloStops.Remove(id);
+            }
+        foreach (var id in helloStops)
+            if (!playingIds.Contains(id))
+                due.Add(Stopped(id, played.GetValueOrDefault(id)));
+        helloStops.Clear();
         foreach (var (objectIndex, actor) in actors.ToArray())
         {
             if (!game.Owned(objectIndex))
@@ -190,32 +266,17 @@ internal sealed class ChangeFeed : IDisposable
                 continue;
             }
             var id = ids.IdOf(objectIndex);
-            if (actor.Open && !actor.Full && now - actor.KeyframeAt >= KeyframeInterval)
+            if (playing.TryGetValue(objectIndex, out var animation))
+                Animated(due, objectIndex, id, actor, animation, now);
+            else
             {
-                AskFull(actor, false);
-                actor.KeyframeAt = now;
-            }
-            // Not written since it was asked for, or not copied yet: asked again on a later tick.
-            if (actor.Full && captures.Frame > actor.FullFrame && game.FullPose(objectIndex) is { } bones)
-            {
-                Split(due, id, bones, true, actor.End);
-                actor.Sent.Clear();
-                foreach (var (key, value) in bones)
-                    actor.Sent[key] = value;
-                // A bone changed after the copies were made still goes out.
-                foreach (var key in actor.Dirty.Keys.ToArray())
-                    if (bones.TryGetValue(key, out var shown) && shown == actor.Dirty[key])
-                        actor.Dirty.Remove(key);
-                actor.Full = actor.End = false;
-                actor.PoseAt = now;
-            }
-            else if (!actor.Full && actor.Dirty.Count > 0 && now - actor.PoseAt >= Interval)
-            {
-                Split(due, id, actor.Dirty, false, false);
-                foreach (var (key, value) in actor.Dirty)
-                    actor.Sent[key] = value;
-                actor.Dirty.Clear();
-                actor.PoseAt = now;
+                if (actor.Anim != null)
+                {
+                    // Stopped (its stop went above): the whole pose, absolute again, once the writer has written a frame of it.
+                    actor.Anim = null;
+                    AskFull(actor, true);
+                }
+                Posed(due, objectIndex, id, actor, now);
             }
             if (actor.Model && now - actor.ModelAt >= Interval && game.ModelNow(objectIndex) is { } model)
             {
@@ -263,6 +324,85 @@ internal sealed class ChangeFeed : IDisposable
             due.Add(new StatusPayload(ids.IdOf(objectIndex), list));
         }
     }
+
+    /// <summary>The actor's bones as absolute poses: a keyframe while a gesture is open, the whole pose once written, else the changed bones.</summary>
+    private void Posed(List<TogetherPayload> due, int objectIndex, Guid id, ActorFeed actor, long now)
+    {
+        if (actor.Open && !actor.Full && now - actor.KeyframeAt >= KeyframeInterval)
+        {
+            AskFull(actor, false);
+            actor.KeyframeAt = now;
+        }
+        // Not written since it was asked for, or not copied yet: asked again on a later tick.
+        if (actor.Full && captures.Frame > actor.FullFrame && game.FullPose(objectIndex) is { } bones)
+        {
+            Split(due, id, bones, true, actor.End);
+            actor.Sent.Clear();
+            foreach (var (key, value) in bones)
+                actor.Sent[key] = value;
+            // A bone changed after the copies were made still goes out.
+            foreach (var key in actor.Dirty.Keys.ToArray())
+                if (bones.TryGetValue(key, out var shown) && shown == actor.Dirty[key])
+                    actor.Dirty.Remove(key);
+            actor.Full = actor.End = false;
+            actor.PoseAt = now;
+        }
+        else if (!actor.Full && actor.Dirty.Count > 0 && now - actor.PoseAt >= Interval)
+        {
+            Split(due, id, actor.Dirty, false, false);
+            foreach (var (key, value) in actor.Dirty)
+                actor.Sent[key] = value;
+            actor.Dirty.Clear();
+            actor.PoseAt = now;
+        }
+    }
+
+    /// <summary>
+    /// A playing actor: its playback on a change (at most every <see cref="Interval"/>) and every beat; its edits as offsets on a gesture's
+    /// change, a whole pose asked for, its first word, and every beat. A play's first word puts its clips at 0 while they can't be read yet (they
+    /// bind a frame after the play); otherwise a clip not read now is where the last word put it.
+    /// </summary>
+    private void Animated(List<TogetherPayload> due, int objectIndex, Guid id, ActorFeed actor, TogetherAnimation anim, long now)
+    {
+        var told = actor.Anim;
+        var fresh = told is not { } was || was.Plays != anim.Plays;
+        if (told == null)
+            actor.OffsetsDue = true;
+        if (told is not { } before || before with { BodyTime = null, OverlayTime = null } != anim with { BodyTime = null, OverlayTime = null })
+            actor.AnimDue = true;
+        if (actor.AnimDue && now - actor.AnimAt >= Interval || now >= actor.AnimBeatAt)
+        {
+            var body = anim.BodyTime ?? (fresh ? 0 : Moved(actor.BodyTime, told, actor.AnimAt, now));
+            var overlay = anim.OverlayTime ?? (fresh ? 0 : Moved(actor.OverlayTime, told, actor.AnimAt, now));
+            due.Add(new AnimPayload(id, NextVersion(id), anim.Body, anim.Overlay, anim.Speed, anim.Paused, anim.Plays, body, overlay, 0));
+            toldPlaying[id] = played[id] = anim.Plays;
+            actor.Anim = anim;
+            actor.BodyTime = body;
+            actor.OverlayTime = overlay;
+            actor.AnimAt = now;
+            actor.AnimDue = false;
+            actor.AnimBeatAt = now + (fresh ? FirstAnimBeat : AnimBeat);
+        }
+        // Edits ride the motion: never an absolute pose, which the clip's next frame would move from under them.
+        if ((actor.OffsetsDue || actor.Full || actor.Dirty.Count > 0) && now - actor.OffsetsAt >= Interval || now - actor.OffsetsAt >= AnimBeat)
+        {
+            SplitOffsets(due, id, game.Offsets(objectIndex));
+            actor.Dirty.Clear();
+            actor.Full = actor.End = false;
+            actor.OffsetsDue = false;
+            actor.OffsetsAt = now;
+        }
+    }
+
+    /// <summary>A clip's time told at <paramref name="at"/>, moved on to <paramref name="now"/> at the speed told.</summary>
+    private static float Moved(float time, TogetherAnimation? told, long at, long now) =>
+        told is { Paused: false, Speed: var speed } ? time + (now - at) / 1000f * speed : time;
+
+    /// <summary>The id's next playback version: above every one sent, and above the clock's milliseconds, so a feed made again goes on above.</summary>
+    private long NextVersion(Guid id) => versions[id] = Math.Max(versions.GetValueOrDefault(id) + 1, clock());
+
+    /// <summary>The id's stop: both timelines 0.</summary>
+    private AnimPayload Stopped(Guid id, int plays) => new(id, NextVersion(id), 0, 0, 1, false, plays, 0, 0, 0);
 
     /// <summary>The actor stopped being tracked: what waited for it goes, its lock with it, and the members hear it has no statuses now.</summary>
     public void Forget(int objectIndex)
@@ -413,6 +553,19 @@ internal sealed class ChangeFeed : IDisposable
         }
         for (var i = 0; i < chunks.Length; i++)
             due.Add(new PosePayload(id, full, chunks[i].ToDictionary(StringComparer.Ordinal), end && i == chunks.Length - 1));
+    }
+
+    /// <summary>The edits as offsets payloads of at most <see cref="MaxBones"/> each, the last marked end (one, empty, for none).</summary>
+    private static void SplitOffsets(List<TogetherPayload> due, Guid id, IReadOnlyDictionary<string, BoneOffset> bones)
+    {
+        var chunks = bones.OrderBy(bone => bone.Key, StringComparer.Ordinal).Chunk(MaxBones).ToArray();
+        if (chunks.Length == 0)
+        {
+            due.Add(new OffsetsPayload(id, new Dictionary<string, BoneOffset>(), true));
+            return;
+        }
+        for (var i = 0; i < chunks.Length; i++)
+            due.Add(new OffsetsPayload(id, chunks[i].ToDictionary(StringComparer.Ordinal), i == chunks.Length - 1));
     }
 
     public void Dispose()

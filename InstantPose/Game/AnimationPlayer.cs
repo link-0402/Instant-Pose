@@ -11,16 +11,17 @@ internal readonly record struct AnimationStatus(string Name, bool Paused, bool W
 /// Game animations played on GPose actors, one playback per actor, as Instant Edit's <c>Services/Animations/Preview/AnimationPlayback.cs</c>
 /// plays its preview, after Brio's <c>Capabilities/Actor/ActionTimelineCapability.cs</c>: AnimLock, the timeline made the base override and
 /// started (an upper-body or additive one plays over the actor's base instead), slot speeds 0 to 2 for the speed and 0 for a pause. The body
-/// clip and the clip over it are kept apart, as Instant Edit's release keeps the held base and its replay plays it again. The actor's mode, base
+/// clip and the clip over it are kept apart, as Instant Edit's release keeps the held base and its replay plays it again (the clip over it a tick
+/// later). The actor's mode, base
 /// override and slot speeds are kept at its first play and go back at Stop, which plays its own base again (the idle without one). The skeleton
 /// check (<see cref="AnimationFit"/>) runs before every play, the redraw's replay included: a redraw keeps the hold on the actor and the game
 /// plays it on the new body unchecked, so the hold comes off as the body goes (or its bone counts change between ticks) and the clips play again
 /// through the check once it is back. No hold or overlay is left set: Stop, an actor that goes (forgotten, never touched), a spawn's delete,
 /// GPose's end (the fields written back, nothing played) and the unload (<see cref="RestoreAll"/>). A user's play unfreezes a frozen actor's
-/// motion first; a redraw's replay keeps the freeze. Without Instant Edit's seek, sounds, held draw offsets, face rows and timeline
-/// fingerprints. Framework thread only.
+/// motion first; a redraw's replay keeps the freeze. GPose Together reads what plays, each clip's time, and seeks it (<c>AnimationPlayer.Time.cs</c>).
+/// Without Instant Edit's sounds, held draw offsets, face rows and timeline fingerprints. Framework thread only.
 /// </summary>
-internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gposing, AnimationFit fit, IPluginLog log)
+internal sealed unsafe partial class AnimationPlayer(ActorTracker tracker, Func<bool> gposing, AnimationFit fit, IPluginLog log)
 {
     private static readonly uint[] SpeedSlots = [0, 1, 2];
 
@@ -37,6 +38,8 @@ internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gp
         // The clip held as the base, and the upper body or additive clip over it; either may be missing.
         public AnimationLibraryItem? Body { get; set; }
         public AnimationLibraryItem? OverlayItem { get; set; }
+        // A restart's or a replay's overlay, played the tick after its body clip.
+        public AnimationLibraryItem? PendingOverlay { get; set; }
         // The overlay's slot and timeline, while it may still play there.
         public (uint Slot, ushort Timeline)? Overlay { get; set; }
         // The body skeleton's size the last play was checked against.
@@ -47,6 +50,22 @@ internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gp
         public float Speed { get; set; } = 1;
         // Whether the slot speeds were changed (a speed or a pause), so they go back at the stop.
         public bool SpeedSet { get; set; }
+        // Plays and restarts, replays included: GPose Together tells a fresh play by it.
+        public int Plays { get; set; }
+        // The bindings of the body clip's and the overlay's Havok controls, and the timeline each set was learned for (AnimationPlayer.Time.cs).
+        public HashSet<nint> BodyBindings { get; } = [];
+        public HashSet<nint> OverlayBindings { get; } = [];
+        public ushort BodyLearned { get; set; }
+        public ushort OverlayLearned { get; set; }
+        // The length of each clip's longest control learned, in seconds (0 while none was): its time is read from a control of that length.
+        public float BodyLength { get; set; }
+        public float OverlayLength { get; set; }
+        // While a play's controls haven't come yet: the controls there before it, which clip it was, and when.
+        public HashSet<nint>? Before { get; set; }
+        public bool LearnOverlay { get; set; }
+        public long LearnSince { get; set; }
+        // A seek written while its clip's controls were bound but not started, written again once they run.
+        public (float Seconds, bool Overlay, long At)? StartSeek { get; set; }
     }
 
     /// <summary>How many actors play an animation.</summary>
@@ -57,9 +76,10 @@ internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gp
     {
         if (Find(actor) is not { } session)
             return null;
+        var overlay = session.OverlayItem ?? session.PendingOverlay;
         var name = session.Body is { } body
-            ? session.OverlayItem is { } over ? $"{body.Name} + {over.Name}" : body.Name
-            : session.OverlayItem?.Name ?? "Starting…";
+            ? overlay is { } over ? $"{body.Name} + {over.Name}" : body.Name
+            : overlay?.Name ?? "Starting…";
         return new AnimationStatus(name, session.Paused, session.Released, session.Speed);
     }
 
@@ -91,14 +111,22 @@ internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gp
         {
             // Before the start, so a throw in it (a replay's included) restores the fields StartBody wrote.
             session.Released = false;
-            if (StartBody(character, session, item.Timeline) > 0)
+            session.PendingOverlay = null;
+            var before = Controls(character, null);
+            var overlay = StartBody(character, session, item.Timeline) > 0;
+            if (overlay)
                 session.OverlayItem = item;
             else
             {
                 // A body clip ended the overlay as it started.
                 session.Body = item;
                 session.OverlayItem = null;
+                session.OverlayBindings.Clear();
+                session.OverlayLearned = 0;
+                session.OverlayLength = 0;
             }
+            session.Plays++;
+            Learn(character, session, before, overlay, item.Timeline);
             session.Size = AnimationFit.PartialSize(character, 0);
             if (!keepPause)
                 session.Paused = false;
@@ -116,7 +144,7 @@ internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gp
         }
     }
 
-    /// <summary>Plays each actor's clips again from their start, all in this tick, through the checks; a refused one stops.</summary>
+    /// <summary>Plays each actor's clips again from their start through the checks, the body clip in this tick and the overlay in the next; a refused one stops.</summary>
     public void Restart(IEnumerable<ActorPose> actors)
     {
         foreach (var actor in actors)
@@ -189,8 +217,18 @@ internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gp
                         continue;
                 }
                 // GPose's motion freeze holds the clip while it is on: the speeds aren't written over it.
+                if (session.PendingOverlay is { } next)
+                {
+                    session.PendingOverlay = null;
+                    if (Play(actor, next, keepPause: true, unfreeze: false) != null)
+                    {
+                        Stop(actor, keepRefusal: true);
+                        continue;
+                    }
+                }
                 if (session.SpeedSet && !GPoseService.MotionFrozen(character))
                     Apply(character, session);
+                StepTime(index, character, session);
             }
             catch (Exception error)
             {
@@ -249,12 +287,19 @@ internal sealed unsafe class AnimationPlayer(ActorTracker tracker, Func<bool> gp
         refusals.Clear();
     }
 
-    /// <summary>The body clip, then the clip over it, played again through the checks (<see cref="AnimationRules.ReplayOrder"/>); false when one was refused.</summary>
+    /// <summary>
+    /// The body clip played again through the checks, and the clip over it the next tick (<see cref="AnimationRules.ReplayOrder"/>), as GPose
+    /// Together's receiver plays them, so each clip's own controls are learned apart; false when the first was refused.
+    /// </summary>
     private bool Replay(ActorPose actor, Session session, bool unfreeze)
     {
-        foreach (var item in AnimationRules.ReplayOrder(session.Body, session.OverlayItem))
-            if (Play(actor, item, keepPause: true, unfreeze: unfreeze) != null)
-                return false;
+        var order = AnimationRules.ReplayOrder(session.Body, session.OverlayItem ?? session.PendingOverlay);
+        if (order.Count == 0)
+            return true;
+        if (Play(actor, order[0], keepPause: true, unfreeze: unfreeze) != null)
+            return false;
+        if (order.Count > 1)
+            session.PendingOverlay = order[1];
         return true;
     }
 

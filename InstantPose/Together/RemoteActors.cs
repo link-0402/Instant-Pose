@@ -207,6 +207,9 @@ internal sealed class RemoteActors(IRemoteActorGame game, Func<int, Guid> idOf, 
     /// </summary>
     public event Action<Guid>? BodyLate;
 
+    /// <summary>Whether another member's clip plays on the actor at the index (<see cref="RemoteAnims.Animating"/>): a ready spawn's freeze isn't kept meanwhile.</summary>
+    public Func<int, bool>? Animating { get; set; }
+
     /// <summary>Other members' spawns held here, made or waiting to be.</summary>
     public int Count => handles.Count;
 
@@ -432,6 +435,9 @@ internal sealed class RemoteActors(IRemoteActorGame game, Func<int, Guid> idOf, 
                     log?.Invoke($"GPose Together: member spawn {remote.Handle} has no final body {StandInFreeze.BodyWait.GiveUpMilliseconds / 1000} s after its freeze settled; it resolves anyway (a pose on it may land off).");
                 return;
             default:
+                // Playing its member's clip: the freeze waits for the stop.
+                if (Animating?.Invoke(remote.Spawn!.Value.ObjectIndex) == true)
+                    return;
                 game.KeepFrozen(remote.Spawn!.Value);
                 if (remote.Body.CameLate(game.BodyFinal(remote.Spawn.Value)))
                 {

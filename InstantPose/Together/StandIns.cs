@@ -296,6 +296,9 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     /// </summary>
     public event Action<int>? GivingBack;
 
+    /// <summary>Whether another member's clip plays on the actor at the index (<see cref="RemoteAnims.Animating"/>): its freeze isn't kept meanwhile.</summary>
+    public Func<int, bool>? Animating { get; set; }
+
     /// <summary>The members with a hello, by member id, as the last tick found them.</summary>
     public IReadOnlyList<StandInStatus> Statuses => [.. entries.Values.OrderBy(entry => entry.Member).Select(Status)];
 
@@ -532,7 +535,7 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
                     if (entry.Ready)
                         LeaveOn(entry, hand);
                 }
-                else
+                else if (Animating?.Invoke(hand.ObjectIndex) != true)
                     game.KeepFrozen(hand);
             }
             return;
@@ -755,6 +758,13 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     // in one tick), on a frozen frame and a final body.
     private void Settle(Entry entry, StandInActor actor)
     {
+        // Resolved and playing the member's clip: its freeze waits for the stop, and the stop applies their pose again (RemoteAnims).
+        if (entry.Frozen && Animating?.Invoke(actor.ObjectIndex) == true)
+        {
+            entry.Ready = true;
+            entry.NotFrozen = entry.RodeAnimation = false;
+            return;
+        }
         game.KeepFrozen(actor);
         var settled = game.FreezeSettled(actor);
         var frozen = game.Frozen(actor);

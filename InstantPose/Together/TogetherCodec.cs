@@ -90,6 +90,36 @@ internal sealed record SnapRequestPayload : TogetherPayload
     public override string Kind => "snapreq";
 }
 
+/// <summary>
+/// <c>anim</c> (together-animation-sync-plan section 2): what the Animation window plays on the actor <paramref name="Actor"/>, its
+/// <paramref name="Version"/> growing with every payload of its sender's. <paramref name="Body"/> and <paramref name="Overlay"/> are the timelines (0
+/// for none; both 0 when it stopped), <paramref name="Plays"/> counts its plays and restarts, and <paramref name="BodyTime"/> and
+/// <paramref name="OverlayTime"/> are the clips' times in seconds at <paramref name="At"/>, the relay's time in microseconds (0 when the sender
+/// had no estimate of it: the frame's own stamp stands in).
+/// </summary>
+internal sealed record AnimPayload(Guid Actor, long Version, ushort Body, ushort Overlay, float Speed, bool Paused, int Plays, float BodyTime, float OverlayTime,
+    long At) : TogetherPayload
+{
+    public override string Kind => "anim";
+
+    public bool Playing => Body != 0 || Overlay != 0;
+}
+
+/// <summary>
+/// <c>offsets</c>: the actor's edits while it animates, keyed <c>slot/partial/bone</c>, each <c>[px,py,pz, rx,ry,rz,rw, sx,sy,sz]</c> as stored
+/// (the scale a delta); split as poses are, <paramref name="End"/> on the last, which completes the whole set.
+/// </summary>
+internal sealed record OffsetsPayload(Guid Actor, IReadOnlyDictionary<string, BoneOffset> Bones, bool End) : TogetherPayload
+{
+    public override string Kind => "offsets";
+}
+
+/// <summary><c>clock</c>: sent only for the relay's ack, which times the shared clock; receivers ignore it.</summary>
+internal sealed record ClockPayload : TogetherPayload
+{
+    public override string Kind => "clock";
+}
+
 /// <summary>A payload of a kind this version doesn't apply: unknown.</summary>
 internal sealed record OtherPayload(string OtherKind) : TogetherPayload
 {
@@ -280,6 +310,34 @@ internal static class TogetherCodec
                     json.WriteNumber("n", snap.Count);
                     json.WriteString("d", snap.Data);
                     break;
+                case AnimPayload anim:
+                    json.WriteString("a", anim.Actor.ToString("D"));
+                    json.WriteNumber("ver", anim.Version);
+                    json.WriteNumber("body", anim.Body);
+                    json.WriteNumber("over", anim.Overlay);
+                    json.WriteNumber("speed", float.IsFinite(anim.Speed) ? anim.Speed : 1);
+                    json.WriteBoolean("paused", anim.Paused);
+                    json.WriteNumber("n", anim.Plays);
+                    json.WriteNumber("bt", float.IsFinite(anim.BodyTime) ? anim.BodyTime : 0);
+                    json.WriteNumber("ot", float.IsFinite(anim.OverlayTime) ? anim.OverlayTime : 0);
+                    json.WriteNumber("at", anim.At);
+                    break;
+                case OffsetsPayload offsets:
+                    json.WriteString("a", offsets.Actor.ToString("D"));
+                    json.WriteStartObject("b");
+                    foreach (var (key, value) in offsets.Bones.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                    {
+                        if (!value.IsValid)
+                            continue;
+                        json.WriteStartArray(key);
+                        Numbers(json, value.Position);
+                        Numbers(json, value.Rotation);
+                        Numbers(json, value.Scale);
+                        json.WriteEndArray();
+                    }
+                    json.WriteEndObject();
+                    json.WriteBoolean("end", offsets.End);
+                    break;
             }
             json.WriteEndObject();
         }
@@ -347,6 +405,14 @@ internal static class TogetherCodec
                     ? new SnapPayload(snapGuid, (int)index, (int)count, data)
                     : null,
                 "snapreq" => new SnapRequestPayload(),
+                "anim" => Id(root) is { } animated && Number(root, "ver") is { } ver and >= 0 && Number(root, "body") is { } body and >= 0 and <= ushort.MaxValue &&
+                          Number(root, "over") is { } over and >= 0 and <= ushort.MaxValue && Float(root, "speed") is { } speed &&
+                          Number(root, "n") is { } plays and >= int.MinValue and <= int.MaxValue && Number(root, "at") is { } at and >= 0
+                    ? new AnimPayload(animated, ver, (ushort)body, (ushort)over, AnimationRules.ClampSpeed(speed), Flag(root, "paused"), (int)plays,
+                        Float(root, "bt") ?? 0, Float(root, "ot") ?? 0, at)
+                    : null,
+                "offsets" => Id(root) is { } edited ? new OffsetsPayload(edited, Offsets(root), Flag(root, "end")) : null,
+                "clock" => new ClockPayload(),
                 _ => new OtherPayload(kind),
             };
         }
@@ -413,6 +479,28 @@ internal static class TogetherCodec
         }
         return bones;
     }
+
+    /// <summary>An offsets payload's edits: a bone it can't read is skipped, as a pose's is.</summary>
+    private static Dictionary<string, BoneOffset> Offsets(JsonElement root)
+    {
+        var bones = new Dictionary<string, BoneOffset>(StringComparer.Ordinal);
+        if (!root.TryGetProperty("b", out var list) || list.ValueKind != JsonValueKind.Object)
+            return bones;
+        foreach (var bone in list.EnumerateObject())
+        {
+            if (!TryBone(bone.Name, out _, out _, out _) || Floats(bone.Value, 10) is not { } f || !Sane(f[0], f[1], f[2], MaxBonePosition) ||
+                !Sane(f[7], f[8], f[9], MaxScale))
+                continue;
+            var rotation = new Quaternion(f[3], f[4], f[5], f[6]);
+            rotation = rotation.LengthSquared() < 1e-12f ? Quaternion.Identity : Quaternion.Normalize(rotation);
+            bones[bone.Name] = new BoneOffset(new Vector3(f[0], f[1], f[2]), rotation, new Vector3(f[7], f[8], f[9]));
+        }
+        return bones;
+    }
+
+    /// <summary>A finite number under the key, or null.</summary>
+    private static float? Float(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetSingle(out var number) && float.IsFinite(number) ? number : null;
 
     /// <summary>Every component within <paramref name="most"/> either way.</summary>
     private static bool Sane(float x, float y, float z, float most) => MathF.Abs(x) <= most && MathF.Abs(y) <= most && MathF.Abs(z) <= most;

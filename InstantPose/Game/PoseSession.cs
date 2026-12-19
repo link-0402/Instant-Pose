@@ -36,6 +36,7 @@ internal sealed class PoseSession : IDisposable
         this.log = log;
         this.data = data;
         this.hidePlayerNames = hidePlayerNames;
+        AnimationList = new AnimationLibraryCache(() => AnimationLibrary.Read(data));
         HookStatus.FrameworkThreadId = Environment.CurrentManagedThreadId;
         Expressions = new ExpressionStore(raceSexId => ExpressionData.Sets.GetValueOrDefault(raceSexId));
         History = new PoseHistory(Transforms, Expressions);
@@ -249,6 +250,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The Animation window's game animations on GPose actors.</summary>
     public AnimationPlayer Animations { get; } = null!;
+
+    /// <summary>The game's animation list, read once: the Animation window's, and GPose Together's for the clips other members play.</summary>
+    public AnimationLibraryCache AnimationList { get; }
 
     /// <summary>Slappy &amp; Grabby's pairs, for the Animation window's form.</summary>
     public SlappyIpc Slappy { get; } = null!;

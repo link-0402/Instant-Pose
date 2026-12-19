@@ -105,6 +105,9 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     /// <summary>The last change given up on, said in words; null when none.</summary>
     public string? Problem { get; private set; }
 
+    /// <summary>Whether poses for an id wait (its member's animation plays on it, or its stop hasn't settled: <see cref="RemoteAnims.Holds"/>); model transforms still go.</summary>
+    public Func<Guid, bool>? Hold { get; set; }
+
     public void Enqueue(PosePayload pose)
     {
         if (!poses.TryGetValue(pose.Actor, out var bones))
@@ -130,7 +133,9 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
             statuses?.Tick();
         Again();
         foreach (var (id, bones) in poses.ToArray())
-            if (ids.Resolve(id) is { } objectIndex && bones.Count > 0)
+            if (Hold?.Invoke(id) == true)
+                continue;
+            else if (ids.Resolve(id) is { } objectIndex && bones.Count > 0)
             {
                 var file = TogetherCodec.ToPoseFile(WithKept(id, bones));
                 var result = Run(() => target.ApplyPose(objectIndex, file));

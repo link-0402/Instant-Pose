@@ -185,6 +185,8 @@ internal sealed class TogetherWindow : ToolWindow
                 ImGui.SameLine();
                 Ui.Hint(string.Join(", ", flags));
             }
+            if (!you && lobby.Anims?.RefusalOf(member.Id) is { } refusal)
+                Ui.HintWrapped($"Their animation doesn't play here. {refusal}");
             DrawRole(lobby, member, you);
             ImGui.PopID();
         }

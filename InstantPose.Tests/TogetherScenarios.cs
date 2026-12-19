@@ -54,6 +54,7 @@ internal static partial class TogetherScenarios
         RunFace();
         RunStatus();
         RunApply();
+        RunAnim();
     }
 
     // Worked out with Node's crypto (hkdfSync, aes-256-gcm), not with this code: the code 00 01 .. 0f.
@@ -377,9 +378,17 @@ internal static partial class TogetherScenarios
 
         public void Connect() => inner.Connect();
 
+        /// <summary>How many of the next data frames are lost on the way to the relay (never stamped, sent on or acked).</summary>
+        public int LoseNext;
+
         public void SendData(string payload, int? to = null, long reference = 0)
         {
             Data++;
+            if (LoseNext > 0)
+            {
+                LoseNext--;
+                return;
+            }
             inner.SendData(payload, to, reference);
         }
 
@@ -440,6 +449,22 @@ internal static partial class TogetherScenarios
                 : [];
 
         public int StatusVersion => player.Statuses?.Version ?? 0;
+
+        /// <summary>What the Animation window plays on each actor, when set (animation sync); nothing otherwise.</summary>
+        public Func<int, TogetherAnimation?>? Anim;
+
+        /// <summary>The actors GPose's motion freeze holds: told paused, as <c>TogetherGame</c> tells them.</summary>
+        public readonly HashSet<int> MotionFrozen = [];
+
+        public TogetherAnimation? Animation(int objectIndex) => Anim?.Invoke(objectIndex)?.HeldBy(MotionFrozen.Contains(objectIndex));
+
+        public IReadOnlyDictionary<string, BoneOffset> Offsets(int objectIndex)
+        {
+            var offsets = new Dictionary<string, BoneOffset>(StringComparer.Ordinal);
+            foreach (var edit in EditStore.ActorEdits(player.Store.Snapshot, objectIndex))
+                offsets[TogetherCodec.BoneKey(edit.Key.Slot, edit.Key.Partial, edit.Key.Bone)] = edit.Offset;
+            return offsets;
+        }
     }
 
     sealed class Recorder : IRemoteApplyTarget
@@ -560,11 +585,15 @@ internal static partial class TogetherScenarios
         public readonly RemoteActors? Actors;
         public readonly StatusFake? StatusGame;
         public readonly ActorStatuses? Statuses;
+        public readonly AnimTarget AnimTarget = new();
+        public readonly RemoteAnims? Anims;
         public Counting? Wire;
 
         public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, bool scene = false,
-            IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null, bool statuses = false)
-            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns, actors: actors, look: look, away: away, statuses: statuses)
+            IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null, bool statuses = false,
+            bool anims = true)
+            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns, actors: actors, look: look, away: away, statuses: statuses,
+                anims: anims)
         {
         }
 
@@ -574,11 +603,12 @@ internal static partial class TogetherScenarios
         /// members' characters resolve to stand-ins on that game (G3), reconciled before each session tick, never owned; with <paramref name="actors"/>
         /// (and a scene), the members' spawns are made on that game and yours sync (G4b), stepped before each session tick, never owned; with
         /// <paramref name="look"/>, your own look read from it and sent (<see cref="LookFeed"/>; withdrawn while <paramref name="away"/>), and the members' looks put on your stand-ins;
-        /// with <paramref name="statuses"/>, status effects on a fake status game at 201 and 202, synced as in game (<see cref="StatusSync"/>).
+        /// with <paramref name="statuses"/>, status effects on a fake status game at 201 and 202, synced as in game (<see cref="StatusSync"/>);
+        /// with <paramref name="anims"/> (the default), the others' Animation window clips play on <see cref="AnimTarget"/>, as the plugin wires it.
         /// </summary>
         public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null,
             bool scene = false, IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null,
-            bool statuses = false)
+            bool statuses = false, bool anims = true)
         {
             clock ??= () => Now;
             Me = new TogetherIdentity(plugin, name, 40);
@@ -623,7 +653,16 @@ internal static partial class TogetherScenarios
                 Scene = new SceneRig(Ids, clock, Logs.Add, Actors, Game.Owned, StandIns != null ? StandIns.Keeps : null);
             if (look != null)
                 Looks = new LookFeed(look, away ?? (() => false), clock, Logs.Add);
-            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync, looks: Looks);
+            if (anims)
+            {
+                var playing = Anims = new RemoteAnims(AnimTarget, Ids, Apply, clock, Logs.Add);
+                Apply.Hold = playing.Holds;
+                if (StandIns != null)
+                    StandIns.Animating = playing.Animating;
+                if (Actors != null)
+                    Actors.Animating = playing.Animating;
+            }
+            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync, looks: Looks, anims: Anims);
             if (StandIns != null)
                 Session.LookReceived += StandIns.Look;
         }

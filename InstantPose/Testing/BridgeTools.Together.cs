@@ -15,7 +15,9 @@ namespace InstantPose.Testing;
 /// default true: the relay still lists it; rejoin, default false: back at once as a new member with the same character), ghost_rejoin, and drop
 /// (your own connection to the ghost lobby drops with the relay's close code, default 4004; 1006 for one lost without a close; linger, default
 /// false). The status adds the reconnect state and tries, each lock's holder and age, and whether a stand-in is held for its member's return.
-/// Every action replies as status, with the action's message. Nothing here touches the user's settings.
+/// For animation sync (together-animation-sync-plan): ghost_anim tells what the ghost's Animation window plays, and the status adds the shared
+/// clock and each member's clip here with its corrections. Every action replies as status, with the action's message. Nothing here touches the
+/// user's settings.
 /// </summary>
 internal sealed partial class BridgeTools
 {
@@ -43,6 +45,8 @@ internal sealed partial class BridgeTools
                 "ghost_model" => arguments["position"] is JsonArray
                     ? dev.GhostModel(Vector3Of(arguments, "position"), arguments["yaw"] is null ? 0 : Float(arguments, "yaw"), ActorId(arguments))
                     : throw new ArgumentException("Give position [x, y, z]."),
+                "ghost_anim" => dev.GhostAnim(Timeline(arguments, "body"), Timeline(arguments, "overlay"), arguments["speed"] is null ? 1 : Float(arguments, "speed"),
+                    Flag(arguments, "paused", false), arguments["time"] is null ? 0 : Float(arguments, "time"), Flag(arguments, "restart", false), ActorId(arguments)),
                 "ghost_actor" => GhostActor(dev, arguments, out actorId),
                 "ghost_actor_delete" => dev.GhostActorDelete(ActorId(arguments) ?? throw new ArgumentException("Give actor (the spawn's id).")),
                 "ghost_leave" => dev.GhostLeave(),
@@ -73,6 +77,11 @@ internal sealed partial class BridgeTools
         (id, var message) = dev.GhostActor(name, path, index, arguments["player"]?.GetValue<bool>() == true, ActorId(arguments));
         return message;
     }
+
+    /// <summary>A timeline argument: 0 when it isn't given.</summary>
+    private static ushort Timeline(JsonObject arguments, string name) => Int(arguments, name) is { } timeline
+        ? timeline is >= 0 and <= ushort.MaxValue ? (ushort)timeline : throw new ArgumentException($"{name} must be a timeline id, 0 to {ushort.MaxValue}.")
+        : (ushort)0;
 
     /// <summary>A true or false argument, or <paramref name="otherwise"/> when it isn't given.</summary>
     private static bool Flag(JsonObject arguments, string name, bool otherwise) => arguments[name]?.GetValue<bool>() ?? otherwise;
@@ -154,6 +163,22 @@ internal sealed partial class BridgeTools
                 ["failed"] = session.Apply.Failed,
                 ["problem"] = session.Apply.Problem,
             },
+            // The shared clock: server minus local, its samples, the newest ack's age and round trip.
+            ["clock"] = new JsonObject
+            {
+                ["offsetMs"] = session.Clock.Offset,
+                ["ackSamples"] = session.Clock.Acks,
+                ["frameSamples"] = session.Clock.Frames,
+                ["lastAckAgeMs"] = session.LastAckAge,
+                ["rttMs"] = session.Clock.RoundTrip,
+                ["serverNowMs"] = session.ServerNow,
+            },
+            // Other members' clips here: the actor each plays on, what, and the corrections (seconds the clip was off, last; how many).
+            ["anims"] = new JsonArray([.. (session.Anims?.Statuses ?? []).Select(anim => (JsonNode)new JsonObject
+            {
+                ["id"] = anim.Id.ToString("D"), ["index"] = anim.ObjectIndex, ["body"] = anim.Body, ["overlay"] = anim.Overlay, ["speed"] = anim.Speed,
+                ["paused"] = anim.Paused, ["refusal"] = anim.Refusal, ["lastCorrectionMs"] = anim.LastCorrection * 1000, ["corrections"] = anim.Corrections,
+            })]),
         };
     }
 

@@ -489,6 +489,13 @@ public sealed class Plugin : IAsyncDalamudPlugin
         // A copy put back (or an actor mapped by hand let go) loses the member's status effects first.
         standIns.GivingBack += statuses.Release;
         remote.BodyLate += apply.Reapply;
+        // The members' Animation window clips on their stand-ins and spawns: no freeze kept and no absolute pose landed while one plays.
+        var anims = new Together.RemoteAnims(new Together.RemoteAnimGame(session), ids, apply, log: message => log.Information("{Message}", message));
+        apply.Hold = anims.Holds;
+        standIns.Animating = anims.Animating;
+        remote.Animating = anims.Animating;
+        // The shared clock is timed to the millisecond: the tick count moves in steps of about 16 ms on Windows.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
             () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
             actor => ids.LinkId(actor.ObjectIndex, game.Owned(actor.ObjectIndex)),
@@ -504,8 +511,10 @@ public sealed class Plugin : IAsyncDalamudPlugin
             log: message => log.Information("{Message}", message));
         together = new Together.TogetherSession(lobbyId => dev.Connect(lobbyId) ?? (Together.WebSocketTransport.LobbyUri(Configuration.TogetherRelay, lobbyId) is { } uri
             ? new Together.WebSocketTransport(uri)
-            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {Configuration.TogetherRelay}")), ids, feed, apply, scene: scene,
-            worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null, looks: looks);
+            : new Together.ClosedTransport($"The relay address isn't a wss:// address: {Configuration.TogetherRelay}")), ids, feed, apply,
+            () => watch.ElapsedMilliseconds, scene: scene,
+            worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null, looks: looks,
+            anims: anims);
         // Each member's own look goes on their stand-in here.
         together.LookReceived += standIns.Look;
         dev.Session = together;

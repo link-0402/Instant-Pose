@@ -26,6 +26,10 @@ internal sealed class TogetherGhost : IDisposable
     private readonly Dictionary<string, bool> locks = new(StringComparer.Ordinal);
     private long beatAt;
     private int controller;
+    // The playback last sent, its version and its play count (together-animation-sync-plan).
+    private (ushort Body, ushort Overlay) anim;
+    private long animVersion;
+    private int animPlays;
 
     /// <summary>
     /// Joins the lobby of <paramref name="code"/> through <paramref name="transport"/> and says <paramref name="hello"/> to everyone there;
@@ -104,6 +108,21 @@ internal sealed class TogetherGhost : IDisposable
         actors[actor] = ActorRecords.WithMaker(record, new ActorMaker(Hello.Name, Hello.World));
         Send(new ScenePayload(SceneKind.Actor, actor, false, Member, actors[actor]));
         return actor;
+    }
+
+    /// <summary>
+    /// What the ghost's Animation window plays on its character, or its spawn <paramref name="actor"/>: the timelines (both 0: stopped), the
+    /// speed, the pause, and the clips' time in seconds now. Other clips, or <paramref name="restart"/>, count as a new play. Its time stamp is
+    /// left to the relay's own (0). The play count sent.
+    /// </summary>
+    public int Anim(ushort body, ushort overlay, float speed, bool paused, float time, bool restart, Guid? actor = null)
+    {
+        if (restart || (body, overlay) != anim && (body != 0 || overlay != 0))
+            animPlays++;
+        anim = (body, overlay);
+        animVersion = Math.Max(animVersion + 1, clock());
+        Send(new AnimPayload(actor ?? Character, animVersion, body, overlay, speed, paused, animPlays, time, time, 0));
+        return animPlays;
     }
 
     /// <summary>The ghost's spawn deleted (a <c>del</c>); false for an id it didn't make.</summary>

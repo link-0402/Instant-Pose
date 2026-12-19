@@ -159,6 +159,21 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
         return $"The ghost sent a model transform: {position.X:0.###}, {position.Y:0.###}, {position.Z:0.###}, yaw {yawDegrees:0.#}°.";
     }
 
+    /// <summary>
+    /// The ghost tells what its Animation window plays, for its character or its spawn <paramref name="actor"/>: timelines (both 0 stops it),
+    /// speed, pause, the clips' time in seconds, and whether it restarted. The reply line.
+    /// </summary>
+    public string GhostAnim(ushort body, ushort overlay, float speed, bool paused, float time, bool restart, Guid? actor = null)
+    {
+        if (Ghost == null)
+            return "No ghost: start one with /ipose together ghost start <index or name>.";
+        if (NotGhostActor(actor) is { } refused)
+            return refused;
+        var plays = Ghost.Anim(body, overlay, speed, paused, time, restart, actor);
+        return body == 0 && overlay == 0 ? "The ghost stopped its animation."
+            : $"The ghost plays body {body}, overlay {overlay} at {speed:0.##}x{(paused ? ", paused" : "")} from {time:0.###} s (play {plays}).";
+    }
+
     // Only the ghost's own spawns: an id it didn't make is refused rather than sent.
     private string? NotGhostActor(Guid? actor) =>
         actor is { } id && !Ghost!.Actors.Contains(id) ? $"The ghost made no spawn {id:D}: nothing sent." : null;

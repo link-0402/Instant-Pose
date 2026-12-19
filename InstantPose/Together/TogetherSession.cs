@@ -99,14 +99,23 @@ internal enum DropReason
 /// scene: the lights, props and cameras anyone changes, the controller's environment, fog, studio set, stage, void mode and shader lights, and a
 /// snapshot from the controller to each newcomer; without one those kinds are ignored. With a <see cref="LookFeed"/> it sends your own character's
 /// look when it changes (withdrawn out of GPose), after each welcome and to each newcomer, and hands each member's look on their own character to
-/// <see cref="LookReceived"/>. No game access: the offline tests compile this file.
+/// <see cref="LookReceived"/>. The relay's stamps on its acks and on other members' frames time a shared clock (<see cref="RelayClock"/>); with a
+/// <see cref="RemoteAnims"/> (together-animation-sync-plan) the Animation window's clips go out stamped with it and the others' play here, a
+/// <c>clock</c> payload going out once a second while they show and no recent ack timed it; without one those kinds are ignored. No game access:
+/// the offline tests compile this file.
 /// </summary>
 internal sealed partial class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
-    SceneSync? scene = null, Func<uint, string?>? worldName = null, LookFeed? looks = null)
+    SceneSync? scene = null, Func<uint, string?>? worldName = null, LookFeed? looks = null, RemoteAnims? anims = null)
     : IDisposable
 {
     /// <summary>A member's look on their own character (its name and home world), as they sent it, or null when they withdrew it; raised in <see cref="Tick"/>.</summary>
     public event Action<string, uint, CharaFile?>? LookReceived;
+
+    /// <summary>How often a <c>clock</c> payload may go while another member's clip plays here and the clock is stale, in milliseconds.</summary>
+    public const long ClockAskInterval = 1000;
+
+    private readonly RelayClock relayClock = new();
+    private long clockAskAt = long.MinValue / 2;
 
     /// <summary>The frames a second sent at most, and the most sent at once after a quiet spell.</summary>
     public const double SendRate = 50, SendBurst = 100;
@@ -265,6 +274,21 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     /// <summary>Your data frames the relay hasn't answered yet (its <c>ack</c>, or its error for a refused one).</summary>
     public int Unacked => unacked.Count;
 
+    /// <summary>The shared clock's estimate from the relay's stamps.</summary>
+    public RelayClock Clock => relayClock;
+
+    /// <summary>Other members' clips playing here, or null when this session doesn't carry animations.</summary>
+    public RemoteAnims? Anims => anims;
+
+    /// <summary>The relay's time now in milliseconds, or null before any stamp was heard.</summary>
+    public double? ServerNow => relayClock.ServerNow(clock());
+
+    /// <summary>How long ago the clock's newest ack sample came, in milliseconds; null before any.</summary>
+    public long? LastAckAge => relayClock.LastAck is { } at ? clock() - at : null;
+
+    /// <summary>The relay's time now in microseconds, as its stamps count, or null before any stamp was heard.</summary>
+    public long? ServerMicros => ServerNow is { } now ? (long)Math.Round(now * 1000) : null;
+
     /// <summary>Creates a lobby with a new code and joins it; the code as shown.</summary>
     public string Create(TogetherIdentity identity)
     {
@@ -354,8 +378,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
 
     /// <summary>
     /// Once a tick on the framework thread: the relay's frames, then, while reconnecting, the next try when it is due; joined, the locks gone
-    /// silent dropped, the frames held back, then your changes out (only once nothing is held), your locks sent again when due, then the
-    /// others' applied.
+    /// silent dropped, the frames held back, then your changes out (only once nothing is held; a clip's playback stamped with the relay's
+    /// time), your locks sent again when due, then the others' applied and their clips played.
     /// </summary>
     public void Tick()
     {
@@ -377,7 +401,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         if (outbox.Count == 0)
         {
             foreach (var payload in feed.Take())
-                Send(payload);
+                Send(payload is AnimPayload { At: 0 } anim && ServerMicros is { } at ? anim with { At = at } : payload);
             if (ids.Self is { } wearer && looks != null && looks.Take(out var look))
                 Send(new LookPayload(wearer, look));
             foreach (var due in scene?.Take(Controller, ControllerIsPastYou) ?? [])
@@ -386,7 +410,14 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         // Not while frames are held: a backlog holds the locks' own gives back too, and beats would only add to it.
         if (outbox.Count == 0)
             Beat(now);
+        // Another member's clip is placed by the shared clock: an ack times it again when none came lately.
+        if (outbox.Count == 0 && anims?.Showing == true && relayClock.Stale(now) && now - clockAskAt >= ClockAskInterval)
+        {
+            clockAskAt = now;
+            Send(new ClockPayload());
+        }
         apply.Tick();
+        anims?.Tick(ServerNow);
         scene?.Tick(Controller);
     }
 
@@ -432,6 +463,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         Queue(wire =>
         {
             unacked[reference] = sent;
+            relayClock.Sent(reference, clock());
             wire.SendData(sealedPayload, to, reference);
         });
     }
@@ -505,6 +537,9 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         crypto?.Dispose();
         crypto = null;
         apply.Clear();
+        anims?.Clear();
+        relayClock.Clear();
+        feed.ForgetPlays();
         // The scene's table stays for a join of the same lobby: what came from it keeps its ids.
         scene?.Leave();
         Reset();
@@ -527,6 +562,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     {
         feed.Active = false;
         unacked.Clear();
+        relayClock.Reset();
         early.Clear();
         lastRef = 0;
         members.Clear();
@@ -679,6 +715,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 Data(frame.Id, frame.Payload!, frame.Seq);
                 break;
             case RelayFrameKind.Ack:
+                relayClock.Acked(frame.Ref, frame.Seq, clock());
                 if (unacked.Remove(frame.Ref, out var acked))
                     acked?.Invoke(frame.Seq);
                 break;
@@ -686,6 +723,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 Problem = $"The relay refused a change: {frame.Code} ({frame.Message})";
                 // A data frame the relay refused gets this error instead of its ack, under its ref; an error without one answers a control frame.
                 // Rate-limited is a refusal for now (-1: sent again), the others for good (0).
+                if (frame.Ref > 0)
+                    relayClock.Forget(frame.Ref);
                 if (frame.Ref > 0 && unacked.Remove(frame.Ref, out var refused))
                     refused?.Invoke(frame.Code == "rate-limited" ? -1 : 0);
                 // One without answers a control frame: a grant refused (its asker gone) doesn't hold the next request up.
@@ -761,7 +800,11 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             granted = 0;
         foreach (var obj in locks.Where(held => held.Value == id).Select(held => held.Key).ToArray())
             Unlock(obj);
-        apply.Drop(ids.RemoveMember(id));
+        // While the ids still say whose their character and spawns were.
+        anims?.DropMember(id);
+        var gone = ids.RemoveMember(id);
+        apply.Drop(gone);
+        anims?.Drop(gone);
         scene?.Adopt(Controller, members.Keys);
         Conflicts();
     }
@@ -796,6 +839,9 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
 
     private void Data(int from, string sealedPayload, long seq)
     {
+        // Stamped by the relay as it went on to you: a bound on the shared clock.
+        if (from != You)
+            relayClock.Heard(seq, clock());
         // A past id of yours may be someone else's now: its hello is read to tell.
         if (superseded.Contains(from) && !pastListed.ContainsKey(from))
         {
@@ -861,6 +907,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             {
                 PosePayload pose => pose.Actor.ToString("D"),
                 ModelPayload model => model.Actor.ToString("D"),
+                AnimPayload anim => anim.Actor.ToString("D"),
+                OffsetsPayload offsets => offsets.Actor.ToString("D"),
                 ScenePayload change => change.Id.ToString("D"),
                 StatePayload state => state.StateKind,
                 _ => null,
@@ -869,6 +917,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         switch (payload)
         {
             case PosePayload pose when Owns(from, pose.Actor):
+                // Sent only while the actor plays nothing there: a clip told playing before it stopped.
+                anims?.Posed(pose.Actor, seq);
                 apply.Enqueue(pose);
                 break;
             case ModelPayload model when Owns(from, model.Actor):
@@ -888,6 +938,17 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 }
                 else
                     Drop(DropReason.NotOwner);
+                break;
+            case AnimPayload anim when anims != null:
+                if (Owns(from, anim.Actor))
+                    anims.Enqueue(anim, seq);
+                break;
+            case OffsetsPayload offsets when anims != null:
+                if (Owns(from, offsets.Actor))
+                    anims.Enqueue(offsets);
+                break;
+            case ClockPayload:
+                // Sent only for its ack.
                 break;
             case LockPayload held:
                 Lock(held, from, seq);
@@ -949,7 +1010,9 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             return;
         member.Hello = hello;
         // What another member sent on this character's id before the hello came isn't theirs to land.
-        apply.Drop(ids.AddMember(member.Id, hello.Name, hello.World));
+        var moved = ids.AddMember(member.Id, hello.Name, hello.World);
+        apply.Drop(moved);
+        anims?.Drop(moved);
         Conflicts();
         feed.SendAll();
         foreach (var (obj, holder) in locks)

@@ -12,9 +12,10 @@ namespace InstantPose.Windows;
 
 /// <summary>
 /// The Animation window: game animations played on the ticked GPose actors (<see cref="AnimationPlayer"/>), with Pause, Stop, Restart
-/// together and a speed, and the Slappy &amp; Grabby pair form (<see cref="SlappyPairs"/>). The list is the game's, read once on a task, after
-/// Instant Edit's <c>Ui/Timeline/AnimationPicker.cs</c>. The ticks start from the main window's picked actors each time the window opens. Its
-/// open state is saved. Framework thread only.
+/// together and a speed, and the Slappy &amp; Grabby pair form (<see cref="SlappyPairs"/>). The list is the game's, read once on a task
+/// (<see cref="PoseSession.AnimationList"/>, shared with GPose Together), after Instant Edit's <c>Ui/Timeline/AnimationPicker.cs</c>. The ticks
+/// start from the main window's picked actors each time the window opens. A GPose Together member's actor (a stand-in, their spawn) can't be
+/// ticked: its member plays it. Its open state is saved. Framework thread only.
 /// </summary>
 internal sealed unsafe class AnimationWindow : ToolWindow
 {
@@ -25,14 +26,11 @@ internal sealed unsafe class AnimationWindow : ToolWindow
     private readonly PosingWindow posing;
     private readonly Configuration config;
     private readonly Action save;
-    private readonly IDataManager data;
     private readonly EscapeGuard escape;
     private readonly List<ActorId> ticked = [];
     private bool seed = true;
-    private Task<ImmutableArray<AnimationLibraryItem>>? reading;
     private ImmutableArray<AnimationLibraryItem> library = [];
     private AnimationLibraryGroup[] groups = [];
-    private string? error;
     private string search = string.Empty;
     private AnimationLibraryGroup group = AnimationLibraryGroup.Emotes;
     private (ImmutableArray<AnimationLibraryItem> Library, AnimationLibraryGroup Group, string Search, AnimationLibraryItem[] Rows)? rows;
@@ -51,7 +49,6 @@ internal sealed unsafe class AnimationWindow : ToolWindow
         this.posing = posing;
         this.config = config;
         this.save = save;
-        this.data = data;
         escape = new EscapeGuard(keys, () => posing.EscapeRanThisFrame);
         Size = new Vector2(340, 640);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -88,15 +85,16 @@ internal sealed unsafe class AnimationWindow : ToolWindow
         }
         var session = editor.Session;
         var actors = session.Tracker.Actors;
-        ticked.RemoveAll(id => session.Tracker.Find(id.ObjectIndex)?.Address != id.Address);
+        // A member's actor is theirs to play: never ticked.
+        ticked.RemoveAll(id => session.Tracker.Find(id.ObjectIndex)?.Address != id.Address || editor.Theirs(id.ObjectIndex));
         if (seed && actors.Count > 0)
         {
             seed = false;
             ticked.Clear();
-            ticked.AddRange(session.Picks.Picked.Where(id => session.Tracker.Find(id.ObjectIndex)?.Address == id.Address));
+            ticked.AddRange(session.Picks.Picked.Where(id => session.Tracker.Find(id.ObjectIndex)?.Address == id.Address && !editor.Theirs(id.ObjectIndex)));
         }
         var targets = actors.Where(actor => ticked.Contains(new ActorId(actor.ObjectIndex, actor.Address))).ToList();
-        DrawActors(session, actors);
+        DrawActors(session, editor, actors);
         ImGui.Spacing();
         DrawTransport(session.Animations, targets);
         ImGui.Spacing();
@@ -107,8 +105,8 @@ internal sealed unsafe class AnimationWindow : ToolWindow
         belowListHeight = ImGui.GetCursorPosY() - belowList;
     }
 
-    /// <summary>The checklist of tracked actors, each with what it plays and why its last play was refused.</summary>
-    private void DrawActors(PoseSession session, IReadOnlyList<ActorPose> actors)
+    /// <summary>The checklist of tracked actors, each with what it plays and why its last play was refused; a member's actor greyed, with who plays it.</summary>
+    private void DrawActors(PoseSession session, PoseEditor editor, IReadOnlyList<ActorPose> actors)
     {
         Ui.SectionHeader("Actors");
         if (!session.GPose.IsGPosing)
@@ -121,19 +119,28 @@ internal sealed unsafe class AnimationWindow : ToolWindow
             Ui.HintWrapped("No actors in the scene.");
             return;
         }
+        List<ActorRow>? rows = null;
         foreach (var actor in actors)
         {
             var id = new ActorId(actor.ObjectIndex, actor.Address);
             ImGui.PushID(actor.ObjectIndex);
+            var theirs = editor.Theirs(actor.ObjectIndex);
             var on = ticked.Contains(id);
-            if (Ui.Checkbox($"{session.ShownName(actor)}##tick", ref on))
-            {
-                if (on)
-                    ticked.Add(id);
-                else
-                    ticked.Remove(id);
-            }
+            using (Ui.Disabled(theirs))
+                if (Ui.Checkbox($"{session.ShownName(actor)}##tick", ref on) && !theirs)
+                {
+                    if (on)
+                        ticked.Add(id);
+                    else
+                        ticked.Remove(id);
+                }
             ImGui.Indent();
+            if (theirs)
+            {
+                rows ??= posing.Roster?.Rows();
+                var row = rows?.FirstOrDefault(each => each.Index == actor.ObjectIndex);
+                Ui.Muted(AnimationRules.PlayedBy(row?.Member != null ? row.Shown : row?.Creator));
+            }
             if (session.Animations.Status(actor) is { } status)
                 Ui.Muted(status.Waiting ? $"{status.Name}, waiting for the actor to be drawn" : status.Paused ? $"{status.Name}, paused" : status.Name);
             if (session.Animations.Refusal(actor) is { } refusal)
@@ -175,22 +182,16 @@ internal sealed unsafe class AnimationWindow : ToolWindow
     private void DrawPicker(PoseSession session, List<ActorPose> targets)
     {
         Ui.SectionHeader("Animations");
-        if (reading == null && library.IsEmpty && error == null)
-            reading = Task.Run(() => AnimationLibrary.Read(data));
-        if (reading is { IsCompleted: true } task)
+        var read = session.AnimationList;
+        var loading = read.Loading();
+        if (read.Items != library)
         {
-            reading = null;
-            if (task.IsCompletedSuccessfully)
-            {
-                library = task.Result;
-                groups = [.. AllGroups.Where(each => library.Any(item => item.Group == each))];
-                if (groups.Length > 0 && !groups.Contains(group))
-                    group = groups[0];
-            }
-            else
-                error = task.Exception?.GetBaseException().Message ?? "the read was cancelled.";
+            library = read.Items;
+            groups = [.. AllGroups.Where(each => library.Any(item => item.Group == each))];
+            if (groups.Length > 0 && !groups.Contains(group))
+                group = groups[0];
         }
-        if (reading != null)
+        if (loading)
         {
             Ui.Spinner();
             ImGui.SameLine();
@@ -198,7 +199,7 @@ internal sealed unsafe class AnimationWindow : ToolWindow
             Ui.Muted("Loading game animations…");
             return;
         }
-        if (error != null)
+        if (read.Error is { } error)
         {
             Ui.HintWrapped("Couldn't read the game's animations: " + error);
             return;
