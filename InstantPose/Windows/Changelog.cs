@@ -20,19 +20,19 @@ internal static class ChangelogCatalog
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
         Release("0.2.3",
-            Highlight("Posing: Hand contact settles a dragged palm on the body under it, yours or a partner's, with a Fit from Loose to Pressed. Alt switches it for one drag."),
-            Highlight("Posing: Place on body, in the Reach panel, puts the selected hand where you click on a body and names the spot under the mouse."),
-            Entry("Posing: Whole arm lets the shoulder and back help a hand reach, and keeps the arm out of the body."),
-            Entry("Posing: a new hint finds a palm or fingertip sunk into a body, and its Fix puts the palm back on the surface."),
-            Entry("Posing: pose hints only flag bones you edited, and stay up to date while an animation is paused or stopped."),
-            Entry("Pose library: Random pose loads a random pose from the folder shown and the folders below it, skipping folders for other races."),
-            Entry("Pose library: Make thumbnails takes a picture for each pose that has none."),
-            Entry("Pose library: pin a folder to the top of its folder from its menu."),
-            Entry("Scenes: each actor's motion freeze is saved and put back after its pose, so a loaded pose no longer drifts."),
-            Entry("Cameras: a camera with an offset turns around its target again, and a locked camera holds its view against the mouse and keys."),
-            Entry("Free camera: a camera with roll no longer flies upside down."),
-            Entry("Lights: a fixture also sets the light's falloff, the Window fixture's beam reaches 5 m, and resizing a lighting setup keeps each light as bright."),
-            Entry("ReShade add-on: depth works on ReShade 6.8.0 and every newer version, not only 6.8.0.")),
+            Highlight("Hand contact: when you drag a hand onto a body, the palm now rests on it. Works on any character. Use Fit to go from a light touch to pressed in, and hold Alt to toggle it for one drag."),
+            Highlight("Place on body: click anywhere on a body to move the selected hand there. It's in the Reach panel."),
+            Entry("Whole arm can now use the shoulder and back to help the hand reach, and the arm no longer goes through the body."),
+            Entry("New pose hint for hands that sink into a body. Its Fix button moves the palm back onto the surface."),
+            Entry("Pose hints now only show for bones you've edited, and keep updating while an animation is paused or stopped."),
+            Entry("Random pose picks from the current folder and its subfolders, and skips folders for other races."),
+            Entry("Make thumbnails creates thumbnails for poses that don't have one yet."),
+            Entry("You can now pin folders to the top of the pose library."),
+            Entry("Scenes remember which actors were frozen and freeze them again after loading, so poses no longer drift."),
+            Entry("Fixed cameras with an offset not rotating around their target. Locked cameras now stay put when you use the mouse or keyboard."),
+            Entry("Flying the camera no longer resets its roll."),
+            Entry("Light fixtures now set the falloff too, the Window fixture reaches up to 5 m, and resizing a lighting setup keeps the lights just as bright."),
+            Entry("Fixed ReShade depth only working on ReShade 6.8.0. Newer versions work now too.")),
     ];
 
     /// <summary>A version as the releases name it: major.minor.build ("0.2.3" for 0.2.3.0); empty for none.</summary>
