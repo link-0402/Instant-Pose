@@ -640,7 +640,7 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
     }
 
     /// <summary>The partial's offsets in <paramref name="edits"/> by bone index, as the writer finds them.</summary>
-    private static BoneOffset[] Offsets(BoneEdit[] edits, PartialKey key, PartialSkeleton partial)
+    public static BoneOffset[] Offsets(BoneEdit[] edits, PartialKey key, PartialSkeleton partial)
     {
         var offsets = new BoneOffset[partial.Bones.Length];
         Array.Fill(offsets, BoneOffset.Identity);

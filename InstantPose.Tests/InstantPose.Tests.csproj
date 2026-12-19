@@ -181,6 +181,7 @@
     <Compile Include="..\InstantPose\Windows\ReferenceImages.cs" Link="Plugin\ReferenceImages.cs" />
     <Compile Include="..\InstantPose\Posing\JointLimits.cs" Link="Plugin\JointLimits.cs" />
     <Compile Include="..\InstantPose\Posing\NaturalPose.cs" Link="Plugin\NaturalPose.cs" />
+    <Compile Include="..\InstantPose\Posing\PoseHints.cs" Link="Plugin\PoseHints.cs" />
     <Compile Include="..\InstantPose\Posing\LimbSwing.cs" Link="Plugin\LimbSwing.cs" />
     <Compile Include="..\InstantPose\Posing\PinChains.cs" Link="Plugin\PinChains.cs" />
     <Compile Include="..\InstantPose\Posing\PinSolver.cs" Link="Plugin\PinSolver.cs" />

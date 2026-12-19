@@ -83,6 +83,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Named category presets: a name to the enabled categories' ids (Ktisis's presets, on Brio's categories).</summary>
     public Dictionary<string, List<string>> CategoryPresets { get; set; } = [];
 
+    /// <summary>Whether the dots of joints past their range (the pose hints, <see cref="Posing.PoseHints"/>) get a ring in the hint's colour; on by default.</summary>
+    public bool ShowHintRings { get; set; } = true;
+
     /// <summary>Whether the dot offsets move the dots and the gizmo (Brio's <c>UseOverlayOffset</c>, on by default).</summary>
     public bool UseOverlayOffset { get; set; } = true;
 

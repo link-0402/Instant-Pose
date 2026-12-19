@@ -54,16 +54,18 @@ internal static class NaturalScenarios
 
     static readonly PartialKey Key = new(201, SkeletonSlot.Body, 0);
 
-    static PartialSkeleton Partial()
+    /// <summary>The body's partial, with <paramref name="extra"/> bones after it (the pose hints' custom bones).</summary>
+    internal static PartialSkeleton Partial(params (string Name, string? Parent, Vector3 At)[] extra)
     {
-        var names = Body.Select(bone => bone.Name).ToArray();
-        var parents = Body.Select(bone => (short)(bone.Parent == null ? -1 : Array.IndexOf(names, bone.Parent))).ToArray();
+        (string Name, string? Parent, Vector3 At)[] body = [.. Body, .. extra];
+        var names = body.Select(bone => bone.Name).ToArray();
+        var parents = body.Select(bone => (short)(bone.Parent == null ? -1 : Array.IndexOf(names, bone.Parent))).ToArray();
         var rest = new MotionTransform[names.Length];
         for (var b = 0; b < names.Length; b++)
         {
             var child = Array.FindIndex(parents, p => p == b);
-            rest[b] = new MotionTransform(Body[b].At,
-                child >= 0 && Body[child].At != Body[b].At ? Along(Body[child].At - Body[b].At) : parents[b] >= 0 ? rest[parents[b]].Rotation : Quaternion.Identity,
+            rest[b] = new MotionTransform(body[b].At,
+                child >= 0 && body[child].At != body[b].At ? Along(body[child].At - body[b].At) : parents[b] >= 0 ? rest[parents[b]].Rotation : Quaternion.Identity,
                 Vector3.One);
         }
         var reference = new MotionTransform[names.Length];
@@ -86,7 +88,7 @@ internal static class NaturalScenarios
     }
 
     /// <summary>The rest pose with <paramref name="bent"/> bones at (twist, swing Y, swing Z) degrees from their rest turn, in model space.</summary>
-    static MotionTransform[] Posed(SkeletonDescription skeleton, params (int Bone, Vector3 Angles)[] bent)
+    internal static MotionTransform[] Posed(SkeletonDescription skeleton, params (int Bone, Vector3 Angles)[] bent)
     {
         var local = skeleton.Bones.Select(bone => MotionTransform.From(bone.Reference)).ToArray();
         foreach (var (bone, angles) in bent)

@@ -383,6 +383,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         {
             Locks.Clear();
             Mirrors.Clear();
+            HintBook.Clear();
             // The session put the model transforms back and dropped the undo steps: a change under way ends with nothing to record.
             ModelEditing = false;
         }
@@ -445,10 +446,11 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             session.Captures.Watch(body0);
         if (watchingFace is { } face && !session.Captures.IsWatched(face))
             session.Captures.Watch(face);
+        CheckHints();
     }
 
     /// <summary>
-    /// A tracked actor went (<see cref="ActorTracker.ActorRemoved"/>): its locks and mirror modes are forgotten, and when it was the chosen
+    /// A tracked actor went (<see cref="ActorTracker.ActorRemoved"/>): its locks, mirror modes and pose hints are forgotten, and when it was the chosen
     /// actor the slot, the selection, a model change under way and the choice itself go too (the next <see cref="Refresh"/> takes the first
     /// tracked actor), as when <see cref="Refresh"/> finds the actor gone. Without this a spawn taking its index at once would inherit them,
     /// and with the window closed (no Refresh in between) would become the posed actor.
@@ -457,6 +459,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     {
         Locks.ForgetActor(objectIndex);
         Mirrors.ForgetActor(objectIndex);
+        HintBook.ForgetActor(objectIndex);
         if (objectIndex != ActorIndex)
             return;
         ModelEditing = false;
@@ -986,6 +989,128 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var worst = pulled.MaxBy(bone => bone.Excess);
         return LastGesture = $"{name}: straightened {pulled.Count} joint{(pulled.Count == 1 ? string.Empty : "s")}, most of all {BoneNames.Readable(worst.Bone)} " +
                              $"({worst.Excess:0.#}°).";
+    }
+
+    // ---- Pose hints ----
+
+    /// <summary>The pose hints worked out per actor and the ones ignored (<see cref="PoseHints"/>); cleared when GPose ends.</summary>
+    public PoseHintBook HintBook { get; } = new();
+
+    /// <summary>The chosen actor's hints, worst first, less the ignored ones; the same list until they change.</summary>
+    public IReadOnlyList<PoseHint> Hints => HintBook.For(ActorIndex);
+
+    /// <summary>Whether the dots of joints past their range get a ring in the hint's colour (Settings, Gizmo and overlay); saved.</summary>
+    public bool ShowHintRings
+    {
+        get => config.ShowHintRings;
+        set => Set(config.ShowHintRings != value, () => config.ShowHintRings = value);
+    }
+
+    // The hints the rings were last sorted for, and each hinted body bone's worst severity.
+    private IReadOnlyList<PoseHint>? ringsFor;
+    private readonly Dictionary<string, HintSeverity> ringBones = new(StringComparer.Ordinal);
+
+    /// <summary>The ring a dot gets: the worst severity of the hints on its bone; null with the rings off, on another slot, a face or hair bone, or no hint.</summary>
+    public HintSeverity? HintRing(Bone bone)
+    {
+        if (!config.ShowHintRings || Slot != SkeletonSlot.Body || bone.PartialIndex != 0)
+            return null;
+        var hints = Hints;
+        if (!ReferenceEquals(hints, ringsFor))
+        {
+            ringsFor = hints;
+            ringBones.Clear();
+            foreach (var hint in hints)
+                foreach (var name in PoseHints.BonesOf(hint))
+                    if (!ringBones.TryGetValue(name, out var worst) || hint.Severity > worst)
+                        ringBones[name] = hint.Severity;
+        }
+        return ringBones.TryGetValue(bone.Name, out var severity) ? severity : null;
+    }
+
+    /// <summary>
+    /// Works the chosen actor's hints out again when <see cref="PoseHintBook.Due"/> says so, or with <paramref name="force"/> (still never under a
+    /// gesture): from the body partial's latest copy with the edits as they are now (<see cref="PoseHints.Source"/>), so an edit that ended this frame
+    /// shows at once. Every <see cref="PoseHintBook.Interval"/> frames while the Animation window plays on the actor. Run each tick by
+    /// <see cref="Refresh"/>, in GPose only; with no copy yet the last result stays and the next tick tries again.
+    /// </summary>
+    public void CheckHints(bool force = false)
+    {
+        if (!session.GPose.IsGPosing || Actor is not { } actor)
+            return;
+        if (force)
+            HintBook.Invalidate();
+        var key = new PartialKey(ActorIndex, SkeletonSlot.Body, 0);
+        var capture = session.Captures.Latest(key);
+        var edits = session.Edits.Snapshot;
+        var playing = session.Animations?.Playing(actor) is { Paused: false };
+        if (!HintBook.Due(ActorIndex, edits, capture?.Partial, session.Frame, session.Gestures.Active != null, session.Gestures.Group != null, playing) ||
+            capture == null)
+            return;
+        var hints = capture.Partial.Description is { } skeleton && OffsetConverter.Fits(capture.Partial)
+            ? PoseHints.Check(skeleton, PoseHints.Source(capture, edits, key))
+            : [];
+        HintBook.Store(ActorIndex, edits, capture.Partial, session.Frame, hints);
+    }
+
+    /// <summary>Selects the hint's bones on the body (the neck and the head for their bend together), the hint's own bone active.</summary>
+    public void SelectHint(PoseHint hint)
+    {
+        if (Slot != SkeletonSlot.Body && !SelectSlot(SkeletonSlot.Body))
+            return;
+        SelectBones(PoseHints.BonesOf(hint), false, hint.Bone);
+    }
+
+    /// <summary>Stops showing the hint on the chosen actor until GPose ends or the actor goes.</summary>
+    public void IgnoreHint(PoseHint hint)
+    {
+        if (ActorIndex >= 0)
+            HintBook.Ignore(ActorIndex, hint);
+    }
+
+    /// <summary>The hint's bones brought back inside their ranges (<see cref="PoseHints.Fixed"/>), one undo step. The report, or null when refused.</summary>
+    public string? FixHint(PoseHint hint) => FixHints([hint], "Fix");
+
+    /// <summary>Every shown hint fixed at once, one undo step. The report, or null when refused.</summary>
+    public string? FixAllHints() => FixHints(Hints, "Fix all");
+
+    /// <summary>
+    /// One gesture on the body partial that brings <paramref name="hints"/>' bones inside their ranges as Natural joints does, scoped to those bones;
+    /// locked bones keep their pose. Refused while a drag, a field or a model change is under way. The hints are worked out again after it.
+    /// </summary>
+    private string? FixHints(IReadOnlyList<PoseHint> hints, string name)
+    {
+        if (!CanChange || Drag != null || BallDragging || FieldEditing)
+        {
+            LastGesture = $"{name}: finish the current edit first.";
+            return null;
+        }
+        if (hints.Count == 0)
+            return LastGesture = $"{name}: nothing is past its range.";
+        PoseHint[] fixing = [.. hints];
+        var before = session.Edits.Snapshot;
+        if (!StartPart(0, name))
+            return null;
+        var partial = gesture!.Partial;
+        if (partial.Description is not { } skeleton)
+        {
+            session.Gestures.Cancel();
+            Forget();
+            return LastGesture = $"{name}: the body has no rest pose.";
+        }
+        var locked = LockedIn(SkeletonSlot.Body, partial);
+        if (!SendOnce(pose => PoseHints.Fixed(skeleton, pose, fixing, locked), "the pose changed. Try again"))
+            return null;
+        CheckHints(force: true);
+        if (EditStore.SameActor(before, session.Edits.Snapshot, ActorIndex))
+        {
+            var held = fixing.SelectMany(hint => PoseHints.BonesOf(hint)).FirstOrDefault(bone => partial.IndexOf(bone) is var b and >= 0 && locked(b));
+            return LastGesture = held != null ? $"{PoseHints.Name(held)} is locked. Unlock it to fix it." : $"{name}: nothing changed.";
+        }
+        var joints = fixing.SelectMany(hint => PoseHints.BonesOf(hint)).Distinct(StringComparer.Ordinal).Count();
+        return LastGesture = fixing.Length > 1 ? $"{joints} bones are back inside their ranges."
+            : fixing[0].Axis == HintAxis.HeadTilt ? "The neck and head are back inside their range."
+            : $"{PoseHints.Name(fixing[0].Bone)} is back inside its range.";
     }
 
     /// <summary>

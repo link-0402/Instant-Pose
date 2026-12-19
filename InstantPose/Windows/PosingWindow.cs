@@ -631,6 +631,7 @@ internal sealed class PosingWindow : ToolWindow
             if (ImGui.Button("Natural joints##natural-joints"))
                 editor.NaturalJoints();
         Ui.Tooltip("Straighten joints bent past a natural range. Uses the selected bones, or the body minus hands.");
+        DrawHints(editor);
         UiHelpers.SameLineIfFits(UiHelpers.MenuButtonWidth("Hands"));
         if (UiHelpers.MenuButton("Hands##hands-open", editor.CanChange))
             ImGui.OpenPopup("hand-menu");
@@ -672,6 +673,89 @@ internal sealed class PosingWindow : ToolWindow
             });
         if (freezeProblem != null)
             Ui.Banner("freeze-problem", Severity.Warning, freezeProblem);
+    }
+
+    /// <summary>
+    /// The Hints button on the actions row (<see cref="PoseHints"/>): plain with nothing past a range, else amber (red when any hint is Bad) with the
+    /// count, its tooltip naming the worst. A click opens the list.
+    /// </summary>
+    private void DrawHints(PoseEditor editor)
+    {
+        var hints = editor.Hints;
+        var label = hints.Count > 0 ? $"Hints {hints.Count}##hints-open" : "Hints##hints-open";
+        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(label));
+        bool clicked;
+        if (hints.Count > 0)
+        {
+            var colour = HintColour(hints[0].Severity);
+            using (Style.Override().Colour(ImGuiCol.Button, colour with { W = .45f }).Colour(ImGuiCol.ButtonHovered, colour with { W = .65f })
+                       .Colour(ImGuiCol.ButtonActive, colour with { W = .85f }))
+                clicked = ImGui.Button(label);
+        }
+        else
+            clicked = ImGui.Button(label);
+        Ui.Tooltip(hints.Count > 0 ? $"{PoseHints.Describe(hints[0])}." : "No bone is past a natural range.");
+        if (clicked)
+            ImGui.OpenPopup("hints-menu");
+        DrawHintsMenu(editor);
+    }
+
+    /// <summary>A hint's colour: the theme's warning colour, or its error colour for a Bad one.</summary>
+    internal static Vector4 HintColour(HintSeverity severity) => severity == HintSeverity.Bad ? Theme.Current.Palette.Error : Theme.Current.Palette.Warning;
+
+    /// <summary>The Hints list, worst first: per hint what is past and by how much, with Select, Fix and Ignore; then Fix all.</summary>
+    private void DrawHintsMenu(PoseEditor editor)
+    {
+        if (!ImGui.BeginPopup("hints-menu"))
+            return;
+        CloseOnEscape();
+        var hints = editor.Hints;
+        if (hints.Count == 0)
+            Ui.Hint("Every bone is inside a natural range.");
+        PoseHint? select = null, fix = null, ignore = null;
+        if (hints.Count > 0 && ImGui.BeginTable("hints", 4, ImGuiTableFlags.SizingFixedFit))
+        {
+            for (var i = 0; i < hints.Count; i++)
+            {
+                var hint = hints[i];
+                ImGui.PushID(i);
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ImGui.AlignTextToFramePadding();
+                using (Style.Override().Colour(ImGuiCol.Text, HintColour(hint.Severity)))
+                    ImGui.TextUnformatted(PoseHints.Describe(hint));
+                ImGui.TableNextColumn();
+                if (ImGui.Button("Select"))
+                    select = hint;
+                Ui.Tooltip(hint.Axis == HintAxis.HeadTilt ? "Select the neck and head." : "Select this bone.");
+                ImGui.TableNextColumn();
+                using (Ui.Disabled(!editor.CanChange))
+                    if (ImGui.Button("Fix"))
+                        fix = hint;
+                Ui.Tooltip("Bring this bone back inside its range.");
+                ImGui.TableNextColumn();
+                if (ImGui.Button("Ignore"))
+                    ignore = hint;
+                Ui.Tooltip("Stop flagging this on this actor until you leave GPose.");
+                ImGui.PopID();
+            }
+            ImGui.EndTable();
+        }
+        if (hints.Count > 0)
+        {
+            ImGui.Separator();
+            using (Ui.Disabled(!editor.CanChange))
+                if (ImGui.Button("Fix all##hints-fix-all"))
+                    editor.FixAllHints();
+            Ui.Tooltip("Bring every listed bone back inside its range. Locked bones keep their pose.");
+        }
+        if (select is { } picked)
+            editor.SelectHint(picked);
+        if (fix is { } fixing)
+            editor.FixHint(fixing);
+        if (ignore is { } ignoring)
+            editor.IgnoreHint(ignoring);
+        ImGui.EndPopup();
     }
 
     /// <summary>The Reset menu: the selected bones (to the game's pose or the rest pose), the face, the body or everything.</summary>

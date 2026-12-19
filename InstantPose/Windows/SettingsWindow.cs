@@ -97,7 +97,7 @@ internal sealed class SettingsWindow : ToolWindow
     /// <summary>Each time the window opens, it shows General.</summary>
     public override void OnOpen() => tab = GeneralTab;
 
-    /// <summary>The gizmo's switches: axis flip, Ctrl snaps and Shift drops, each saved when changed.</summary>
+    /// <summary>The gizmo's switches: axis flip, Ctrl snaps and Shift drops; then the overlay's hint rings; each saved when changed.</summary>
     private static void DrawGizmo(PoseEditor editor)
     {
         Ui.SectionHeader("Gizmo");
@@ -114,6 +114,12 @@ internal sealed class SettingsWindow : ToolWindow
         if (Ui.Checkbox("Shift drops##ray-snap", ref raySnap))
             editor.AllowRaySnap = raySnap;
         Ui.Tooltip("Hold Shift while moving to drop the bone or light onto the surface under the mouse. Bones drop with the Move gizmo only.");
+        ImGui.Spacing();
+        Ui.SectionHeader("Overlay");
+        var rings = editor.ShowHintRings;
+        if (Ui.Checkbox("Hint rings##hint-rings", ref rings))
+            editor.ShowHintRings = rings;
+        Ui.Tooltip("Ring the dots of bones the Hints button lists, in amber or red.");
     }
 
     private static readonly VirtualKey[] BindableKeys = [.. Enum.GetValues<VirtualKey>().Distinct().Where(key => key is not (VirtualKey.NO_KEY or VirtualKey.LBUTTON

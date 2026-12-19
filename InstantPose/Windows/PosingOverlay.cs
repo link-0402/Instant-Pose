@@ -212,7 +212,7 @@ internal sealed partial class PosingOverlay : Window
 
     /// <summary>
     /// The dots and the lines joining each to the nearest dot above it: lit below the primary bone, selected dots filled, edited ones
-    /// ringed, locked ones greyed.
+    /// ringed, locked ones greyed, and those past their range ringed in the hint's colour.
     /// </summary>
     private void DrawDots(int hover)
     {
@@ -255,6 +255,9 @@ internal sealed partial class PosingOverlay : Window
             drawList.AddCircle(at, radius, ImGui.GetColorU32(locked ? p.Disabled : edited ? p.Info : p.Text with { W = .8f }), 0, Scaled(edited ? 2.5f : 1.5f));
             if (bone == primary)
                 drawList.AddCircle(at, radius + Scaled(3), ImGui.GetColorU32(p.Accent), 0, Scaled(1.5f));
+            // A joint past its range (the pose hints): a ring outside the others in the hint's colour.
+            if (editor.HintRing(bone) is { } severity)
+                drawList.AddCircle(at, radius + Scaled(5.5f), ImGui.GetColorU32(PosingWindow.HintColour(severity)), 0, Scaled(2));
             if (i == hover)
                 drawList.AddCircle(at, radius + Scaled(1), ImGui.GetColorU32(p.Text), 0, Scaled(1.5f));
         }
