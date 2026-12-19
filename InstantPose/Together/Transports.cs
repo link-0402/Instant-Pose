@@ -41,10 +41,12 @@ internal interface ITransport : IDisposable
 }
 
 /// <summary>
-/// What both transports share: the relay's text frames queued as they arrive (from any thread) and read with <see cref="RelayFrames.Read"/> on
-/// <see cref="Pump"/>; the relay's <c>pong</c> and frames no client knows are skipped. No game access: the offline tests compile this file.
+/// What every relay connection shares (a lobby's and the directory's): the relay's text frames queued as they arrive (from any thread) and read
+/// with <see cref="Read"/> on <see cref="Pump"/>; the relay's <c>pong</c> and frames no client knows are skipped. No game access: the offline
+/// tests compile this file.
 /// </summary>
-internal abstract class QueuedTransport : ITransport
+internal abstract class QueuedLink<TFrame> : IDisposable
+    where TFrame : class
 {
     /// <summary>Why a connection closed by its own <see cref="Close"/> ended.</summary>
     public const string LeftReason = "You left the lobby.";
@@ -53,7 +55,7 @@ internal abstract class QueuedTransport : ITransport
     private volatile bool open;
     private bool closedRaised;
 
-    public event Action<RelayFrame>? Received;
+    public event Action<TFrame>? Received;
 
     public event Action<string>? Closed;
 
@@ -63,10 +65,6 @@ internal abstract class QueuedTransport : ITransport
     public int Unreadable { get; private set; }
 
     public abstract void Connect();
-
-    public void SendData(string payload, int? to = null, long reference = 0) => Send(RelayFrames.Data(payload, to, reference));
-
-    public void SendControl(ControlOp op, int? to = null, bool? accept = null) => Send(RelayFrames.Control(op, to, accept));
 
     public void Pump()
     {
@@ -82,7 +80,7 @@ internal abstract class QueuedTransport : ITransport
             }
             if (item.Text == RelayFrames.Pong)
                 continue;
-            if (RelayFrames.Read(item.Text!) is { } frame)
+            if (Read(item.Text!) is { } frame)
                 Received?.Invoke(frame);
             else
                 Unreadable++;
@@ -92,6 +90,9 @@ internal abstract class QueuedTransport : ITransport
     public abstract void Close();
 
     public virtual void Dispose() => Close();
+
+    /// <summary>A text frame from the relay as this connection reads it, or null for one it can't.</summary>
+    protected abstract TFrame? Read(string text);
 
     /// <summary>Sends one text frame, or drops it when the connection isn't up.</summary>
     protected abstract void Send(string text);
@@ -110,6 +111,16 @@ internal abstract class QueuedTransport : ITransport
 
     /// <summary>The connection is gone with nothing raised: a client that went away without a word.</summary>
     protected void Gone() => open = false;
+}
+
+/// <summary>A lobby's connection, queued as <see cref="QueuedLink{TFrame}"/> and read with <see cref="RelayFrames.Read"/>. No game access.</summary>
+internal abstract class QueuedTransport : QueuedLink<RelayFrame>, ITransport
+{
+    public void SendData(string payload, int? to = null, long reference = 0) => Send(RelayFrames.Data(payload, to, reference));
+
+    public void SendControl(ControlOp op, int? to = null, bool? accept = null) => Send(RelayFrames.Control(op, to, accept));
+
+    protected override RelayFrame? Read(string text) => RelayFrames.Read(text);
 }
 
 /// <summary>A connection that can't be made (the relay's address isn't one): it closes as it connects, with why.</summary>
@@ -459,30 +470,36 @@ internal sealed partial class LoopbackRelay(Func<long>? clockMilliseconds = null
 /// <c>ping</c> text every <see cref="KeepAlive"/> (required: the relay closes a member it hears nothing from for 75 s with 4004; it answers the
 /// ping without waking a hibernated lobby, so the socket's own keep-alive is off). A frame from the relay larger than a client's limit plus its
 /// envelope drops the connection.
-/// Sends are queued and written one at a time; what arrives is queued for <see cref="QueuedTransport.Pump"/>. It never touches game state. No game
-/// access: the offline tests compile this file.
+/// Sends are queued and written one at a time (<see cref="WebSocketLoop"/>); what arrives is queued for <see cref="QueuedLink{TFrame}.Pump"/>. It
+/// never touches game state. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
+internal sealed class WebSocketTransport : QueuedTransport
 {
-    public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(30);
-
-    /// <summary>How long a leave waits for the close handshake before the socket is dropped.</summary>
-    private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan KeepAlive = WebSocketLoop.KeepAlive;
 
     // A frame the relay forwards is a client's frame (at most 64 KB) with its sender and seq added; anything larger breaks the protocol.
     private const int MaxIncomingBytes = RelayFrames.MaxFrameBytes + 1024;
 
-    private readonly Channel<string> outgoing = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly CancellationTokenSource stop = new();
-    private Task? run;
+    private readonly WebSocketLoop loop;
 
-    public Uri Uri { get; } = uri;
+    public WebSocketTransport(Uri uri)
+    {
+        Uri = uri;
+        loop = new WebSocketLoop(uri, MaxIncomingBytes, Opened, Deliver, Lost);
+    }
+
+    public Uri Uri { get; }
 
     /// <summary>
     /// The lobby's address on <paramref name="relay"/> (<c>wss://</c>, <c>https://</c> read as <c>wss://</c>, <c>ws://</c> or <c>http://</c> only for a
     /// relay on this machine: localhost, 127.0.0.0/8 or ::1): its path with <c>/v1/lobby/&lt;lobbyId&gt;</c> added. Null when the relay isn't such an address.
     /// </summary>
-    public static Uri? LobbyUri(string relay, string lobbyId)
+    public static Uri? LobbyUri(string relay, string lobbyId) => RelayUri(relay, "/v1/lobby/" + lobbyId);
+
+    /// <summary>The party and friends directory's address on <paramref name="relay"/> (section 3.15), read as <see cref="LobbyUri"/>: <c>/v1/presence</c>.</summary>
+    public static Uri? PresenceUri(string relay) => RelayUri(relay, "/v1/presence");
+
+    private static Uri? RelayUri(string relay, string path)
     {
         if (!Uri.TryCreate(relay.Trim(), UriKind.Absolute, out var parsed))
             return null;
@@ -499,18 +516,49 @@ internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
         {
             Scheme = scheme,
             Port = parsed.IsDefaultPort ? -1 : parsed.Port,
-            Path = parsed.AbsolutePath.TrimEnd('/') + "/v1/lobby/" + lobbyId,
+            Path = parsed.AbsolutePath.TrimEnd('/') + path,
             Query = "",
             Fragment = "",
         }.Uri;
     }
 
-    public override void Connect() => run ??= Task.Run(Run);
+    public override void Connect() => loop.Connect();
 
-    protected override void Send(string text) => outgoing.Writer.TryWrite(text);
+    protected override void Send(string text) => loop.Send(text);
+
+    /// <summary>Leaves: what was queued goes out, then the socket closes normally (or is dropped after a short wait).</summary>
+    public override void Close() => loop.Close();
+
+    public override void Dispose()
+    {
+        Close();
+        // The task ends on its own within the close wait; the source stays for it until then.
+    }
+}
+
+/// <summary>
+/// The WebSocket every relay connection runs (a lobby's, <see cref="WebSocketTransport"/>, and the directory's): <c>ClientWebSocket</c> on a
+/// background task, sends queued and written one at a time, a bare <c>ping</c> every <see cref="KeepAlive"/>, each text message read to its
+/// end and handed to <paramref name="deliver"/> (one over <paramref name="maxIncomingBytes"/> drops the connection), and the close said once to
+/// <paramref name="lost"/>. Every callback runs on the network's thread. No game access: the offline tests compile this file.
+/// </summary>
+internal sealed class WebSocketLoop(Uri uri, int maxIncomingBytes, Action opened, Action<string> deliver, Action<string> lost)
+{
+    public static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a leave waits for the close handshake before the socket is dropped.</summary>
+    private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(2);
+
+    private readonly Channel<string> outgoing = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly CancellationTokenSource stop = new();
+    private Task? run;
+
+    public void Connect() => run ??= Task.Run(Run);
+
+    public void Send(string text) => outgoing.Writer.TryWrite(text);
 
     /// <summary>Leaves: what was queued goes out, then the socket closes normally (or is dropped after <see cref="CloseWait"/>).</summary>
-    public override void Close()
+    public void Close()
     {
         if (!outgoing.Writer.TryComplete())
             return;
@@ -526,8 +574,8 @@ internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
         socket.Options.KeepAliveInterval = TimeSpan.Zero;
         try
         {
-            await socket.ConnectAsync(Uri, stop.Token).ConfigureAwait(false);
-            Opened();
+            await socket.ConnectAsync(uri, stop.Token).ConfigureAwait(false);
+            opened();
             using var pings = new CancellationTokenSource();
             var sending = SendAll(socket);
             var pinging = Ping(pings.Token);
@@ -537,22 +585,22 @@ internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
             await pings.CancelAsync().ConfigureAwait(false);
             if (receiving.IsCompleted)
             {
-                Lost(await receiving.ConfigureAwait(false));
+                lost(await receiving.ConfigureAwait(false));
                 return;
             }
             await sending.ConfigureAwait(false);
             if (socket.State == WebSocketState.Open)
                 await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "leave", stop.Token).ConfigureAwait(false);
-            Lost(LeftReason);
+            lost(QueuedTransport.LeftReason);
             await pinging.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            Lost(LeftReason);
+            lost(QueuedTransport.LeftReason);
         }
         catch (Exception error) when (error is WebSocketException or IOException or InvalidOperationException or ArgumentException or UriFormatException)
         {
-            Lost($"The relay couldn't be reached: {error.Message}");
+            lost($"The relay couldn't be reached: {error.Message}");
         }
         finally
         {
@@ -592,20 +640,14 @@ internal sealed class WebSocketTransport(Uri uri) : QueuedTransport
                 return socket.CloseStatus is { } status
                     ? $"The relay closed the connection: {(int)status} {socket.CloseStatusDescription}".TrimEnd()
                     : "The relay closed the connection.";
-            if (message.Length + result.Count > MaxIncomingBytes)
-                return $"The relay sent a frame over {MaxIncomingBytes} bytes: the connection was dropped.";
+            if (message.Length + result.Count > maxIncomingBytes)
+                return $"The relay sent a frame over {maxIncomingBytes} bytes: the connection was dropped.";
             message.Write(buffer, 0, result.Count);
             if (!result.EndOfMessage)
                 continue;
             if (result.MessageType == WebSocketMessageType.Text)
-                Deliver(Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length));
+                deliver(Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length));
             message.SetLength(0);
         }
-    }
-
-    public override void Dispose()
-    {
-        Close();
-        // The task ends on its own within the close wait; the source stays for it until then.
     }
 }

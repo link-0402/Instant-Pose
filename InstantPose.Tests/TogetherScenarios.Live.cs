@@ -37,7 +37,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(LiveKeepAlive);
     }
 
-    static string? LiveRelayAddress()
+    /// <summary>The live relay's address, from <c>--live-relay</c> or <c>INSTANTPOSE_LIVE_RELAY</c> (the directory's live scenarios read it too); null without one.</summary>
+    internal static string? LiveRelayAddress()
     {
         var args = Environment.GetCommandLineArgs();
         var at = Array.IndexOf(args, "--live-relay");

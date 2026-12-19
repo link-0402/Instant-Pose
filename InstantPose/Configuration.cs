@@ -68,6 +68,15 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the GPose Together window is open; off by default, saved when it opens or closes.</summary>
     public bool ShowTogetherWindow { get; set; }
 
+    /// <summary>
+    /// Whether GPose Together lists you to your party members and friends who run Instant Pose, and them to you (gpose-together-map section 3.15,
+    /// "Show me to party and friends"); on by default. Off, you see no one either.
+    /// </summary>
+    public bool TogetherListed { get; set; } = true;
+
+    /// <summary>Whether a party member's or friend's knock on your lobby asks you first (Let in / Decline) instead of letting them in at once; off by default.</summary>
+    public bool TogetherAskFirst { get; set; }
+
     /// <summary>The main window's list height above its details, in pixels at 100 %; changed only by dragging the splitter between them.</summary>
     public float SceneListHeight { get; set; } = 300;
 
@@ -213,8 +222,8 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>
     /// GPose Together's relay (gpose-together-map section 3.7, relay/ on Cloudflare Workers): its address without the <c>/v1/lobby/</c> path.
-    /// Fixed, not a setting: no build offers a way to change it. The <c>TogetherRelay</c> key earlier builds saved is no longer read. Nothing
-    /// connects until a lobby is created or joined.
+    /// Fixed, not a setting: no build offers a way to change it. The <c>TogetherRelay</c> key earlier builds saved is no longer read. No lobby
+    /// connects until one is created or joined; the party and friends directory (<c>/v1/presence</c>) connects while <see cref="TogetherListed"/>.
     /// </summary>
     public const string TogetherRelay = "wss://instantpose-together.instantpose-together-relay.workers.dev";
 }

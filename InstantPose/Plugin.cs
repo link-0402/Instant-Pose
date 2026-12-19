@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Dalamud.Game.Command;
 using Dalamud.Interface;
+using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
@@ -76,10 +77,14 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private Together.StandInGame? standInGame;
     private Together.RemoteActors? remoteActors;
     private Together.TogetherDev? togetherDev;
+    private Together.TogetherDirectory? directory;
     private OtherPlugins? otherPlugins;
     private readonly IKeyState keyState;
     private readonly IAddonLifecycle addonLifecycle;
     private readonly IChatGui chat;
+    private readonly IPartyList partyList;
+    private readonly INotificationManager notifications;
+    private readonly IPlayerState playerState;
     private readonly ReShadeAddonPanel reshadeAddon;
     private readonly SetupWindow setupWindow;
     private readonly Action toggleWindowSize;
@@ -89,8 +94,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
 
     public Plugin(IDalamudPluginInterface pluginInterface, ICommandManager commands, IPluginLog log, IFramework framework, IClientState clientState,
         IObjectTable objects, ISigScanner scanner, IGameInteropProvider interop, IKeyState keyState, ITextureProvider textures, IGameGui gameGui,
-        ITargetManager targets, IDataManager data, IAddonLifecycle addonLifecycle, IChatGui chat, ITextureReadbackProvider readback)
+        ITargetManager targets, IDataManager data, IAddonLifecycle addonLifecycle, IChatGui chat, ITextureReadbackProvider readback, IPartyList partyList,
+        INotificationManager notifications, IPlayerState playerState)
     {
+        this.playerState = playerState;
+        this.partyList = partyList;
+        this.notifications = notifications;
         this.readback = readback;
         this.keyState = keyState;
         this.addonLifecycle = addonLifecycle;
@@ -136,7 +145,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         posingWindow.AppearanceWindow = appearanceWindow;
         // GPose Together's lobby (G5b): reads the session once the posing core started it; its Create, Join and Leave end a dev ghost lobby.
         togetherWindow = new TogetherWindow(posingWindow, configuration, settings.Save, keys, () => together, () => session?.TogetherLocks, () => standIns,
-            TogetherIdentity, () => togetherDev?.EndGhost());
+            TogetherIdentity, () => togetherDev?.EndGhost(), () => directory);
         windowSystem.AddWindow(togetherWindow);
         posingWindow.TogetherWindow = togetherWindow;
         // Dalamud's settings button and the main window's cog open the settings.
@@ -440,8 +449,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
     /// your character isn't there) and the World editor's states, ticked after the session. The other members' characters resolve to their
     /// stand-ins (G3, section 3.11), reconciled before the session's tick and never sent as yours. Your spawns sync as scene actors, and the other
 /// members' are made here (G4b, section 3.12), stepped before the session's tick, never sent as yours, their look, delete and rename refused.
-/// Nothing connects until <c>/ipose together create</c>
-    /// or <c>join</c> (or a ghost lobby, on a relay in process).
+/// No lobby connects until <c>/ipose together create</c>
+    /// or <c>join</c> (or a ghost lobby, on a relay in process); the party and friends directory (G6, section 3.15) connects while you are
+    /// logged in and listed, ticked after the session.
     /// </summary>
     private void StartTogether()
     {
@@ -484,6 +494,16 @@ public sealed class Plugin : IAsyncDalamudPlugin
             : new Together.ClosedTransport($"The relay address isn't a wss:// address: {Configuration.TogetherRelay}")), ids, feed, apply, scene: scene,
             worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null);
         dev.Session = together;
+        // The party and friends directory (G6, section 3.15): your party members and friends who run Instant Pose, with Join and Invite.
+        var contacts = new Together.DirectoryGame(pluginInterface, clientState, playerState, this.objects, partyList, log);
+        directory = new Together.TogetherDirectory(() => Together.WebSocketTransport.PresenceUri(Configuration.TogetherRelay) is { } presence
+                ? new Together.WebSocketDirectoryLink(presence)
+                : new Together.ClosedDirectoryLink($"The relay address isn't a wss:// address: {Configuration.TogetherRelay}"),
+            together, contacts.Read, TogetherIdentity, () => configuration.TogetherListed, () => configuration.TogetherAskFirst,
+            notify: text => notifications.AddNotification(new Notification { Title = "GPose Together", Content = text, Type = NotificationType.Info }),
+            hideNames: () => configuration.HidePlayerNames,
+            worldName: world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().TryGetRow(world, out var row) ? row.Name.ExtractText() : null,
+            zoneName: PlaceName);
         // The soft locks as the editors read them (G5b): another member's lock greys a light, prop or camera here and refuses its edits.
         var lobby = together;
         var posed = session;
@@ -539,6 +559,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             log.Warning(error, "GPose Together's tick failed.");
         }
+        // After the session's tick, so the lobby flag and a code just joined are this tick's.
+        try
+        {
+            directory?.Tick();
+        }
+        catch (Exception error)
+        {
+            log.Warning(error, "GPose Together's party and friends directory failed to update.");
+        }
     }
 
     /// <summary>
@@ -570,6 +599,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             if (session != null)
                 session.Tracker.ActorRemoved -= together.ActorRemoved;
+            // Off the directory first: it answers knocks from the session.
+            directory?.Dispose();
+            directory = null;
             together.Dispose();
             togetherDev?.Dispose();
             // Not while the game shuts down, like the show below: the session's dispose deletes the spawns, and no adopted copy is put back.
@@ -585,6 +617,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             if (!framework.IsFrameworkUnloading)
                 standInGame?.ShowAll();
             together = null;
+            directory = null;
             togetherDev = null;
             standIns = null;
             remoteActors = null;

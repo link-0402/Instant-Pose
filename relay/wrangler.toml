@@ -6,7 +6,16 @@ compatibility_date = "2026-12-01"
 name = "LOBBY"
 class_name = "Lobby"
 
+[[durable_objects.bindings]]
+name = "DIRECTORY"
+class_name = "Directory"
+
 # SQLite-backed Durable Objects are the ones available on the Workers Free plan.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Lobby"]
+
+# The party and friends directory (section 3.15).
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Directory"]

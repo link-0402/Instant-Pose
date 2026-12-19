@@ -50,3 +50,22 @@ Clients send a bare `ping` text frame every 30 s. A member whose latest ping, fr
 closed with 4004 `timed-out` and leaves as usual (`left`, and `controller` if it held the role). The check runs on
 every join, before members are counted, and on every control `request`, so a dead controller can't hold the role.
 4004 is a relay addition to section 3.9; a refused 9th member still gets 4001.
+
+## Directory
+
+`GET /v1/presence` (WebSocket) goes to one Durable Object, `Directory`, named `v1`: the party and friends list of
+section 3.15. Each player says `hello` with their tag (a keyed hash of their character), a public key, the tags of
+their party members and friends, and whether they are in a lobby. The relay lists two players to each other only
+when each has the other's tag, and passes sealed `send` payloads between such pairs without reading them. It never
+logs tags or payloads.
+
+- Socket attachment (survives hibernation): the socket's tag once it has said hello, and its connect time.
+- Durable storage: `m:<tag>` → `{key, allow, lobby}` per connected player, deleted when that player's socket leaves,
+  and all of it when the last player leaves or the first player says hello to an empty directory.
+- Memory only: the tag to socket index (rebuilt from the sockets' attachments after hibernation), a cache of the
+  entries, the rate-limit buckets (10 frames a second, burst 20) and each socket's last frame time.
+- Closes: 4003 `rate-limited`, 4004 `timed-out` (checked on every hello, as for lobbies), 4005 `superseded` (a new
+  socket said hello with the same tag).
+
+The class comes with a second migration in `wrangler.toml` (tag `v2`, `new_sqlite_classes = ["Directory"]`); `v1`
+stays as it was. Deploying it is the user's step, as above: the next `npx wrangler deploy` applies `v2`.

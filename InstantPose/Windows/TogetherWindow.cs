@@ -12,7 +12,8 @@ namespace InstantPose.Windows;
 /// lobby: the code (hidden until shown, with Copy), Leave, the state, the members (you, the crown of whoever has control, the host, a version
 /// refused or a conflict, their stand-in's state, what they are editing), control of the scene as a remote passed between the players (Request
 /// control, granted at once; the host's Take back control; the holder's Give beside each member), and Follow. The session's
-/// problem shows as a banner. A member's name is masked as "Member N" while Hide player names is on (<see cref="TogetherLocks.Name"/>). Drawn
+/// problem shows as a banner. A member's name is masked as "Member N" while Hide player names is on (<see cref="TogetherLocks.Name"/>). In and out of a
+/// lobby, Party &amp; friends lists the party members and friends online with Instant Pose (G6, <see cref="TogetherDirectory"/>). Drawn
 /// only while the main window is open, as the Appearance window; its open state is saved. Framework thread only.
 /// </summary>
 internal sealed class TogetherWindow : ToolWindow
@@ -26,6 +27,7 @@ internal sealed class TogetherWindow : ToolWindow
     private readonly Func<StandIns?> standIns;
     private readonly Func<TogetherIdentity?> identity;
     private readonly Action? endGhost;
+    private readonly Func<TogetherDirectory?>? directory;
 
     private string code = string.Empty;
     private bool showCode;
@@ -33,8 +35,9 @@ internal sealed class TogetherWindow : ToolWindow
     private TogetherState? drawnState;
 
     /// <param name="endGhost">Ends a dev ghost lobby, on Create, Join and Leave here as their dev commands do.</param>
+    /// <param name="directory">The party and friends directory (G6), once the posing core started it.</param>
     public TogetherWindow(PosingWindow posing, Configuration config, Action save, ShortcutKeys keys, Func<TogetherSession?> session, Func<TogetherLocks?> locks,
-        Func<StandIns?> standIns, Func<TogetherIdentity?> identity, Action? endGhost = null)
+        Func<StandIns?> standIns, Func<TogetherIdentity?> identity, Action? endGhost = null, Func<TogetherDirectory?>? directory = null)
         : base("GPose Together###instantpose-together")
     {
         this.posing = posing;
@@ -45,6 +48,7 @@ internal sealed class TogetherWindow : ToolWindow
         this.standIns = standIns;
         this.identity = identity;
         this.endGhost = endGhost;
+        this.directory = directory;
         escape = new EscapeGuard(keys, () => posing.EscapeRanThisFrame);
         Size = new Vector2(360, 480);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -122,6 +126,7 @@ internal sealed class TogetherWindow : ToolWindow
             lobby.Join(code, me);
             Forget();
         }
+        DrawDirectory(lobby);
     }
 
     /// <summary>The code, Leave, the state, the members, the controller role and Follow.</summary>
@@ -217,6 +222,103 @@ internal sealed class TogetherWindow : ToolWindow
             if (Ui.Checkbox("Follow the controller", ref follow))
                 scene.Follow = follow;
             Ui.HintWrapped("Applies the environment, studio set, stage and void mode of whoever has control here. Off, you keep and change your own; nobody else sees them.");
+        }
+        DrawDirectory(lobby);
+    }
+
+    /// <summary>
+    /// Party &amp; friends (G6, section 3.15): the open prompts first (an invite's Join or Leave and join, Dismiss; a knock's Let in, Decline),
+    /// the two switches, the directory's problem, then a muted line while listing is off, logged out or (re)connecting, else a row per party
+    /// member or friend online with Instant Pose (Join, Asking…, Invite, Invited) or the empty state.
+    /// </summary>
+    private void DrawDirectory(TogetherSession lobby)
+    {
+        if (directory?.Invoke() is not { } people)
+            return;
+        ImGui.Spacing();
+        Ui.SectionHeader("Party & friends");
+        var p = Theme.Current.Palette;
+        foreach (var prompt in people.Prompts)
+        {
+            ImGui.PushID($"prompt-{prompt.Kind}-{prompt.Tag}");
+            ImGui.AlignTextToFramePadding();
+            Ui.Icon(prompt.Kind == PromptKind.Invite ? FontAwesomeIcon.Envelope : FontAwesomeIcon.DoorOpen, p.Accent);
+            ImGui.SameLine();
+            ImGui.TextUnformatted(TogetherTexts.Prompt(prompt));
+            if (prompt.Kind == PromptKind.Invite)
+            {
+                var label = lobby.InLobby ? "Leave and join" : "Join";
+                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.SignInAlt, label));
+                if (Ui.IconTextButton(FontAwesomeIcon.SignInAlt, label, lobby.InLobby ? "Leave your lobby and join theirs." : "Join their lobby."))
+                {
+                    endGhost?.Invoke();
+                    people.AcceptInvite(prompt.Tag);
+                    Forget();
+                }
+                ImGui.SameLine();
+                if (Ui.IconTextButton(FontAwesomeIcon.Times, "Dismiss", "Don't join."))
+                    people.Dismiss(prompt.Tag);
+            }
+            else
+            {
+                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Check, "Let in"));
+                if (Ui.IconTextButton(FontAwesomeIcon.Check, "Let in", "Send them your lobby's code."))
+                    people.LetIn(prompt.Tag);
+                ImGui.SameLine();
+                if (Ui.IconTextButton(FontAwesomeIcon.Times, "Decline", "Don't let them in."))
+                    people.Decline(prompt.Tag);
+            }
+            ImGui.PopID();
+        }
+        var listed = config.TogetherListed;
+        if (Ui.Checkbox("Show me to party and friends", ref listed))
+        {
+            config.TogetherListed = listed;
+            save();
+        }
+        Ui.Tooltip(TogetherTexts.ListedTooltip);
+        var ask = config.TogetherAskFirst;
+        if (Ui.Checkbox("Ask before letting them in", ref ask))
+        {
+            config.TogetherAskFirst = ask;
+            save();
+        }
+        Ui.Tooltip("When a party member or friend asks to join your lobby, ask you first instead of letting them in at once.");
+        if (people.Shown(people.Problem) is { } why)
+            Ui.Banner("together-directory-problem", Severity.Warning, why);
+        if (people.Status is { } status)
+        {
+            Ui.HintWrapped(status);
+            return;
+        }
+        var rows = people.Rows;
+        if (rows.Count == 0 && people.State == DirectoryState.Connected)
+            Ui.HintWrapped(TogetherTexts.NoPeople);
+        foreach (var row in rows)
+        {
+            ImGui.PushID($"directory-{row.Tag}");
+            ImGui.AlignTextToFramePadding();
+            Ui.Icon(row.Kind == ContactKind.Party ? FontAwesomeIcon.Users : FontAwesomeIcon.UserFriends, p.Muted);
+            ImGui.SameLine();
+            ImGui.TextUnformatted(row.Name);
+            ImGui.SameLine();
+            Ui.Hint(TogetherTexts.Flags(row));
+            if (row.Synced)
+                Ui.Tooltip("A sync plugin handles them near you: their stand-in will look right.");
+            if (TogetherTexts.Action(row.Action) is var (label, tooltip))
+            {
+                var icon = row.Action is DirectoryAction.Join or DirectoryAction.Asking ? FontAwesomeIcon.SignInAlt : FontAwesomeIcon.Envelope;
+                UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(icon, label));
+                var enabled = row.Action is DirectoryAction.Join or DirectoryAction.Invite;
+                if (Ui.IconTextButton(icon, label, tooltip, enabled: enabled))
+                {
+                    if (row.Action == DirectoryAction.Join)
+                        people.Join(row.Tag);
+                    else
+                        people.Invite(row.Tag);
+                }
+            }
+            ImGui.PopID();
         }
     }
 

@@ -260,6 +260,11 @@
     <Compile Include="..\InstantPose\Together\RemoteActors.cs" Link="Plugin\Together\RemoteActors.cs" />
     <!-- G5b's lock view and the Together window's words (TogetherScenarios.Locks.cs). -->
     <Compile Include="..\InstantPose\Together\TogetherLocks.cs" Link="Plugin\Together\TogetherLocks.cs" />
+    <!-- G6's party and friends directory (TogetherDirectoryScenarios.cs); DirectoryGame.cs is the game side and stays out. -->
+    <Compile Include="..\InstantPose\Together\DirectoryCrypto.cs" Link="Plugin\Together\DirectoryCrypto.cs" />
+    <Compile Include="..\InstantPose\Together\DirectoryFrames.cs" Link="Plugin\Together\DirectoryFrames.cs" />
+    <Compile Include="..\InstantPose\Together\LoopbackDirectory.cs" Link="Plugin\Together\LoopbackDirectory.cs" />
+    <Compile Include="..\InstantPose\Together\TogetherDirectory.cs" Link="Plugin\Together\TogetherDirectory.cs" />
     <!-- Dalamud's IPluginConfiguration is stood in for by Support\PluginConfiguration.cs. -->
     <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
   </ItemGroup>

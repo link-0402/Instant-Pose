@@ -126,4 +126,38 @@ internal static class TogetherTexts
 
     /// <summary>A lobby code shown hidden: its groups kept, every character a dot.</summary>
     public static string Hidden(string code) => new([.. code.Select(character => character == '-' ? '-' : '•')]);
+
+    /// <summary>"Show me to party and friends"'s tooltip: what the relay learns, in one sentence (gpose-together-map section 3.15).</summary>
+    public const string ListedTooltip = "The relay learns a keyed hash of your character and of your party members and friends, whether you're in a lobby, " +
+                                        "and who lists whom, never names, lobby codes or what you send each other.";
+
+    /// <summary>The directory's empty state: connected, and none of your party members or friends is there.</summary>
+    public const string NoPeople = "No party members or friends online with Instant Pose.";
+
+    /// <summary>A prompt's line: "{name} invites you to their lobby." or "{name} asks to join your lobby."</summary>
+    public static string Prompt(DirectoryPrompt prompt) =>
+        prompt.Kind == PromptKind.Invite ? $"{prompt.Name} invites you to their lobby." : $"{prompt.Name} asks to join your lobby.";
+
+    /// <summary>A directory row's hint after the name: "party" or "friend", "in a lobby", "synced", and their zone when it isn't yours.</summary>
+    public static string Flags(DirectoryRow row)
+    {
+        var flags = new List<string> { row.Kind == ContactKind.Party ? "party" : "friend" };
+        if (row.InLobby)
+            flags.Add("in a lobby");
+        if (row.Synced)
+            flags.Add("synced");
+        if (row.Zone != null)
+            flags.Add(row.Zone);
+        return string.Join(", ", flags);
+    }
+
+    /// <summary>A directory row's button: its label and tooltip, or null for none.</summary>
+    public static (string Label, string Tooltip)? Action(DirectoryAction action) => action switch
+    {
+        DirectoryAction.Join => ("Join", "Ask to join their lobby. They let you in at once unless they chose to be asked."),
+        DirectoryAction.Asking => ("Asking…", "Waiting for their answer."),
+        DirectoryAction.Invite => ("Invite", "Invite them to your lobby."),
+        DirectoryAction.Invited => ("Invited", "They got your invite."),
+        _ => null,
+    };
 }
