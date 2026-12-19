@@ -159,8 +159,9 @@ internal sealed unsafe class AnimationWindow : ToolWindow
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.Redo, "Restart together", "Play the ticked actors' animations again from the start, in step.", 0, any))
             player.Restart(playing);
-        if (any)
-            speed = player.Status(playing[0])!.Value.Speed * 100;
+        // Stop above may have ended the play this frame, so the status can be gone.
+        if (any && player.Status(playing[0]) is { } first)
+            speed = first.Speed * 100;
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted("Speed");
         ImGui.SameLine();
