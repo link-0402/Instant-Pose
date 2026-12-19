@@ -278,11 +278,12 @@ internal sealed class PoseIpc : IPoseApiGame, IDisposable
 
     public bool Tracked(int objectIndex) => session.Tracker.Find(objectIndex) != null;
 
-    public string? Busy =>
-        editor.ModelEditing ? "The actor's position is being edited in the main window: try again later." :
-        editor.FieldEditing ? "A value is being typed in the Posing window: try again later." :
-        import.Pending ? "An import is about to open its preview in the Posing window: try again later." :
-        sceneLoad?.Loader.Running == true ? "A scene is loading: try again once it ends." : null;
+    public string? Busy => BusyState.Any;
+
+    public string? BusyOn(int objectIndex) => BusyState.On(objectIndex);
+
+    // An import waiting to preview begins on the editor's actor (ImportPreview.Begin).
+    private PoseBusy BusyState => new(editor.ActorIndex, editor.ModelEditing, editor.FieldEditing, import.Pending, sceneLoad?.Loader.Running == true);
 
     public bool Copied(int objectIndex)
     {

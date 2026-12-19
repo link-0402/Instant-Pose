@@ -13,7 +13,7 @@ namespace InstantPose.Tests;
 /// apart (Node's crypto), the payload seal, the payload and relay frame codecs, the loopback relay's protocol, and two or three sessions over it on
 /// the real gestures, edit stores and model transforms with the fixture's partial: hellos and the version check, the controller role, the locks,
 /// a gesture streamed and applied on the other side through the load planning with no undo step and nothing sent back, ownership, controller-only
-/// kinds, and an apply waiting while a gesture is open.
+/// kinds, and an apply waiting while a gesture is open on the same actor.
 /// </summary>
 internal static partial class TogetherScenarios
 {
@@ -50,6 +50,7 @@ internal static partial class TogetherScenarios
         RunReconnect();
         RunLocks();
         RunFace();
+        RunApply();
     }
 
     // Worked out with Node's crypto (hkdfSync, aes-256-gcm), not with this code: the code 00 01 .. 0f.
@@ -463,7 +464,12 @@ internal static partial class TogetherScenarios
 
         public bool Tracked(int objectIndex) => objectIndex is You or Other;
 
-        public string? Busy { get; set; }
+        /// <summary>What holds changes back, as <c>PoseIpc</c> reads it from the posing window and the scene loader.</summary>
+        public PoseBusy State;
+
+        public string? Busy => State.Any;
+
+        public string? BusyOn(int objectIndex) => State.On(objectIndex);
 
         public bool Copied(int objectIndex) => true;
 
@@ -922,7 +928,7 @@ internal static partial class TogetherScenarios
         b.Sees(a);
         var players = Lobby(relay, a, b);
         b.Frame();
-        Assertions.Check(b.Gestures.Begin(Key(You)), "Bea drags her own character");
+        Assertions.Check(b.Gestures.Begin(Key(Other)), "a gesture open on Ada's stand-in on Bea's side");
         var applied = b.Apply.Applied;
         var standIn = b.Store.Snapshot.Where(edit => edit.Key.ObjectIndex == Other).ToArray();
         a.Frame();
@@ -930,14 +936,14 @@ internal static partial class TogetherScenarios
         a.TurnHand(1);
         a.Gestures.End();
         Tick(players);
-        Assertions.Check(b.Apply.Pending == 1 && b.Apply.Applied == applied && b.Gestures.Active?.Key == Key(You) &&
+        Assertions.Check(b.Apply.Pending == 1 && b.Apply.Applied == applied && b.Gestures.Active?.Key == Key(Other) &&
                          b.Store.Snapshot.Where(edit => edit.Key.ObjectIndex == Other).SequenceEqual(standIn),
-            "Ada's pose waits while Bea's gesture is open (merged into one), Bea's drag untouched");
-        b.PoseGame!.Busy = "A scene is loading.";
-        b.Gestures.End();
+            "Ada's pose waits while a gesture is open on her stand-in (merged into one), the gesture untouched");
+        b.PoseGame!.State = new PoseBusy(You, SceneLoading: true);
+        b.Gestures.Cancel();
         Tick(players, 1);
-        Assertions.Check(b.Apply.Pending == 1, "the game side busy: it still waits");
-        b.PoseGame.Busy = null;
+        Assertions.Check(b.Apply.Pending == 1, "a scene loading: it still waits, whichever actor the posing window works on");
+        b.PoseGame.State = default;
         Tick(players, 2);
         Assertions.Check(b.Apply.Pending == 0 && b.Apply.Applied > applied && PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) == -1,
             "once nothing is in the way it lands, never dropped");
@@ -1096,9 +1102,9 @@ internal static partial class TogetherScenarios
         b.PoseGame!.Poison = true;
         var players = Lobby(relay, a, b);
         Tick(players);
-        Assertions.Check(b.Apply.Failed == 1 && b.Apply.Pending == 0 && b.PoseGame.Plans == RemoteApply.Attempts && b.Gestures.Group == null &&
+        Assertions.Check(b.Apply.Failed == 1 && b.Apply.Pending == 0 && b.PoseGame.Plans == RemoteApply.Attempts && b.Captures.Watched.Count == 0 &&
                          b.Store.Snapshot.All(edit => edit.Key.ObjectIndex != Other),
-            "a pose whose target isn't finite once built: tried 3 times, then dropped, no group left open, nothing stored");
+            "a pose whose target isn't finite once built: tried 3 times, then dropped, no watch left on, nothing stored");
         Assertions.Check(b.Logs is [var line] && line.Contains("couldn't be applied 3 times") && b.Apply.Problem != null, $"logged once: {string.Join(" | ", b.Logs)}");
         a.Session.Dispose();
         b.Session.Dispose();

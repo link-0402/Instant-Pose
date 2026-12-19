@@ -23,12 +23,13 @@ internal interface IRemoteApplyTarget
 
 /// <summary>
 /// Another player's pose applied through the same planning as <see cref="PoseApi.LoadPoseJson"/> (the game side's <see cref="IPoseApiGame.PlanLoad"/>
-/// with <see cref="Options"/>: every part, the face guard off; one group gesture over the partials it poses, the face bones it writes losing their
-/// expression weight), never as offsets: each client froze its own animation frame. Unlike the IPC it isn't switched off with it, leaves no undo
-/// step (undo holds only your own steps, gpose-together-map section 3.2), and waits rather than refusing: while any gesture or group is open here
-/// (an import's preview too, which a load would otherwise end), while the game side is busy (a model or field edit, a scene load), out of GPose,
-/// before the actor is tracked or before its copies are there. The model transform goes through the game side's <see cref="IPoseApiGame.SetModel"/>
-/// on the same terms. No game access: the offline tests compile this file.
+/// with <see cref="Options"/>: every part, the face guard off; the partials it poses updated in one go outside the gesture slots,
+/// <see cref="PoseGestures.ApplyOutside"/>, the face bones it writes losing their expression weight), never as offsets: each client froze its own
+/// animation frame. Unlike the IPC it isn't switched off with it, leaves no undo step (undo holds only your own steps, gpose-together-map section
+/// 3.2), and waits rather than refusing: while a gesture or group is open on the same actor, while the game side is busy with it (a model or field
+/// edit or an import waiting on that actor, any scene load: <see cref="IPoseApiGame.BusyOn"/>), out of GPose, before the actor is tracked or before
+/// its copies are there. A gesture, group or edit on another actor (your drag, an import's preview) doesn't hold it up and is left as it is.
+/// The model transform goes through the game side's <see cref="IPoseApiGame.SetModel"/> on the same terms. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestures) : IRemoteApplyTarget
 {
@@ -45,37 +46,13 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
         // A tracked actor with no skeleton to pose yet (its body still loading) or a plan the game side can't make now: tried again.
         if (game.PlanLoad(objectIndex, pose, Options, out _) is not { Keys.Count: > 0 } plan)
             return ApplyResult.Deferred;
-        if (!gestures.BeginGroup(plan.Keys))
-            return ApplyResult.Deferred;
-        var group = gestures.Group;
-        try
-        {
-            foreach (var member in group!.Members)
-            {
-                var partial = member.Partial;
-                var built = false;
-                if (gestures.Update(member.Key, current =>
-                    {
-                        built = true;
-                        return plan.Target(member.Key, partial, current);
-                    }))
-                    continue;
-                // Never left open across frames. Refused before the target was built: the partial's copies changed (tried again); after:
-                // the target itself (not finite once composed, refused by the store), counted towards giving up.
-                gestures.CancelGroup();
-                return built ? ApplyResult.Failed : ApplyResult.Deferred;
-            }
-            if (plan.Face is { Count: > 0 } face)
-                gestures.ExpressionsReplaced(objectIndex, face.Contains);
-            gestures.EndGroup(record: false);
-            return ApplyResult.Applied;
-        }
-        catch
-        {
-            if (gestures.Group == group)
-                gestures.CancelGroup();
-            throw;
-        }
+        // Refused before a target was built: the partials' copies changed (tried again); after: the target itself (not finite once composed,
+        // refused by the store), counted towards giving up.
+        if (!gestures.ApplyOutside(plan.Keys, plan.Target, out var built))
+            return built ? ApplyResult.Failed : ApplyResult.Deferred;
+        if (plan.Face is { Count: > 0 } face)
+            gestures.ExpressionsReplaced(objectIndex, face.Contains);
+        return ApplyResult.Applied;
     }
 
     public ApplyResult ApplyModel(int objectIndex, ActorTransform value)
@@ -87,7 +64,8 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
     }
 
     private bool Waits(int objectIndex) =>
-        !game.Ready || !game.InGPose || !game.Tracked(objectIndex) || gestures.Active != null || gestures.Group != null || game.Busy != null;
+        !game.Ready || !game.InGPose || !game.Tracked(objectIndex) || gestures.Active?.Key.ObjectIndex == objectIndex || gestures.Group?.ObjectIndex == objectIndex ||
+        game.BusyOn(objectIndex) != null;
 }
 
 /// <summary>

@@ -32,7 +32,7 @@ internal enum GestureChange
     /// <summary>The open gesture or group ended, was cancelled or was dropped.</summary>
     Ended,
 
-    /// <summary>The actor's edits changed in one go, outside any gesture: an undo, a redo, a clear, a stash put back, a reset.</summary>
+    /// <summary>The actor's edits changed in one go, outside any gesture: an undo, a redo, a clear, a stash put back, a reset, another player's pose applied.</summary>
     Replaced,
 }
 
@@ -132,7 +132,8 @@ internal sealed class GestureGroup(int objectIndex, BoneEdit[] startEdits, PoseG
 /// cancelled, the central check every tool passes through (<see cref="Yield"/>). With <paramref name="models"/>, a change of the actor's model transform
 /// made while a group is open belongs to the group: its undo step holds it, and a cancel, whichever path it comes by, puts the
 /// transform back. With <paramref name="expressions"/> the same holds for the actor's face expression weights: a change of them while a gesture
-/// or group is open (a slider's drag, a change that sets them to 0) is in its undo step, and a cancel puts them back.
+/// or group is open (a slider's drag, a change that sets them to 0) is in its undo step, and a cancel puts them back. Another player's pose
+/// (GPose Together) lands outside the gesture slots (<see cref="ApplyOutside"/>), beside whatever is open on your other actors.
 /// Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCaptures captures, ActorTransforms? models = null,
@@ -232,7 +233,61 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         return gesture != null && Update(gesture, change);
     }
 
-    private bool Update(PoseGesture gesture, Func<MotionTransform[], MotionTransform[]?> change)
+    /// <summary>
+    /// Gives each of one actor's partials the target <paramref name="target"/> builds (handed the key, the partial and the pose to build on, a fresh
+    /// copy, as an update of a group member is) in one go, outside the gesture slots, leaving no undo step (another player's pose applied, GPose
+    /// Together): a gesture or a group open on another actor goes on untouched, a preview included, which isn't asked to make way (<see cref="Yield"/>).
+    /// All or nothing: false, the actor's edits put back, when a gesture or a group is open on this actor, the keys are empty, repeat or span actors,
+    /// any partial has no fresh capture or doesn't fit, or an update is refused; <paramref name="built"/> then says whether the refused update's target
+    /// had been built (the target itself refused, rather than the partial's copies changing).
+    /// </summary>
+    public bool ApplyOutside(IReadOnlyList<PartialKey> keys, Func<PartialKey, PartialSkeleton, MotionTransform[], MotionTransform[]?> target, out bool built)
+    {
+        built = false;
+        if (keys.Count == 0 || keys.Distinct().Count() != keys.Count || keys.Any(key => key.ObjectIndex != keys[0].ObjectIndex))
+            return false;
+        var objectIndex = keys[0].ObjectIndex;
+        if (Active?.Key.ObjectIndex == objectIndex || Group?.ObjectIndex == objectIndex)
+            return false;
+        var before = store.Snapshot;
+        var gestures = new List<PoseGesture>(keys.Count);
+        bool updating = false, applied = false;
+        try
+        {
+            foreach (var key in keys)
+            {
+                if (Start(key, GestureMode.Current, before) is not { } gesture)
+                    return false;
+                gestures.Add(gesture);
+            }
+            updating = true;
+            foreach (var gesture in gestures)
+            {
+                var made = false;
+                if (Update(gesture, current =>
+                    {
+                        made = true;
+                        return target(gesture.Key, gesture.Partial, current);
+                    }, raise: false))
+                    continue;
+                built = made;
+                return false;
+            }
+            applied = true;
+        }
+        finally
+        {
+            foreach (var gesture in gestures)
+                Finish(gesture);
+            // A refusal or a throw part of the way leaves none of it.
+            if (updating && !applied)
+                Restore(objectIndex, before);
+        }
+        Raise(GestureChange.Replaced, objectIndex);
+        return true;
+    }
+
+    private bool Update(PoseGesture gesture, Func<MotionTransform[], MotionTransform[]?> change, bool raise = true)
     {
         var capture = captures.Latest(gesture.Key);
         if (capture == null || capture.Partial != gesture.Partial)
@@ -270,7 +325,8 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
         gesture.Offsets = offsets;
         gesture.Updates++;
         gesture.UpdatedFrame = capture.Frame;
-        Raise(GestureChange.Updated, gesture.Key.ObjectIndex, gesture);
+        if (raise)
+            Raise(GestureChange.Updated, gesture.Key.ObjectIndex, gesture);
         return true;
     }
 
@@ -289,16 +345,14 @@ internal sealed class PoseGestures(EditStore store, PoseHistory history, PoseCap
 
     /// <summary>
     /// Ends the group as one undo step. True when it changed the actor's edits, its model transform or its expression weights and left one.
-    /// Without <paramref name="record"/> it leaves no undo step and answers true (another player's pose applied, GPose Together: undo holds only
-    /// your own steps).
     /// </summary>
-    public bool EndGroup(bool record = true)
+    public bool EndGroup()
     {
         var group = Group;
         if (group == null)
             return false;
         FinishGroup(group);
-        var pushed = !record || Push(group.ObjectIndex, group.StartEdits, group.WeightsStart, group);
+        var pushed = Push(group.ObjectIndex, group.StartEdits, group.WeightsStart, group);
         Raise(GestureChange.Ended, group.ObjectIndex);
         return pushed;
     }

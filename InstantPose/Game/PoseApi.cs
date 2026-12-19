@@ -67,6 +67,25 @@ internal readonly record struct PoseApiResult(PoseApiCode Code, string Reason)
 internal sealed record PoseLoadPlan(IReadOnlyList<PartialKey> Keys, Func<PartialKey, PartialSkeleton, MotionTransform[], MotionTransform[]?> Target,
     IReadOnlySet<string>? Face = null);
 
+/// <summary>
+/// What holds changes back on the game side: the posing window's model edit or typed value and an import waiting to preview, all on the actor the
+/// window works on (<paramref name="EditorActor"/>, -1 for none), and a scene load, on every actor.
+/// </summary>
+internal readonly record struct PoseBusy(int EditorActor = -1, bool ModelEditing = false, bool FieldEditing = false, bool ImportPending = false, bool SceneLoading = false)
+{
+    private const string SceneLoad = "A scene is loading: try again once it ends.";
+
+    /// <summary>Why no change can run now, whichever its actor, or null (<see cref="IPoseApiGame.Busy"/>, the IPC's check).</summary>
+    public string? Any =>
+        ModelEditing ? "The actor's position is being edited in the main window: try again later." :
+        FieldEditing ? "A value is being typed in the Posing window: try again later." :
+        ImportPending ? "An import is about to open its preview in the Posing window: try again later." :
+        SceneLoading ? SceneLoad : null;
+
+    /// <summary>Why a change of the actor can't run now, or null: the window's edits only on its own actor, a scene load on every one.</summary>
+    public string? On(int objectIndex) => objectIndex == EditorActor ? Any : SceneLoading ? SceneLoad : null;
+}
+
 /// <summary>The game side of <see cref="PoseApi"/>: the actors, the writer's copies, the import's plan, the model transforms.</summary>
 internal interface IPoseApiGame
 {
@@ -80,6 +99,12 @@ internal interface IPoseApiGame
 
     /// <summary>Why a change can't run now outside the gestures (a model or field edit in the posing window, an import waiting to preview, a scene load), or null.</summary>
     string? Busy { get; }
+
+    /// <summary>
+    /// Why a change of this actor can't run now outside the gestures, or null: <see cref="Busy"/> narrowed to the actor, the posing window's edits
+    /// holding back only the actor it works on (<see cref="PoseBusy.On"/>). Another player's change applied (GPose Together) asks this.
+    /// </summary>
+    string? BusyOn(int objectIndex) => Busy;
 
     /// <summary>Watches the actor's partials (a frame ahead) and says whether each one is copied in the writer's latest frame.</summary>
     bool Copied(int objectIndex);
