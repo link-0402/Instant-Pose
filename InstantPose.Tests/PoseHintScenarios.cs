@@ -26,6 +26,10 @@ internal static class PoseHintScenarios
         Scenarios.Run(FixedTouchesOnlyItsBone);
         Scenarios.Run(FixedHeadTiltAndLocks);
         Scenarios.Run(FixedKeepsAMargin);
+        Scenarios.Run(SwingingBaseCountsForNothing);
+        Scenarios.Run(SwingRoomPerAxis);
+        Scenarios.Run(SwingReads);
+        Scenarios.Run(SwingEdges);
         Scenarios.Run(FixAndFixAllOneUndoStepEach);
         Scenarios.Run(OnlyEditedBonesFlagged);
         Scenarios.Run(IgnorePerActorUntilCleared);
@@ -288,6 +292,252 @@ internal static class PoseHintScenarios
                          PoseHints.Describe(new PoseHint("j_te_l", MotionSide.Left, HintAxis.Inside, 3.2f, HintSeverity.Warn)) == "Left hand is 3 cm inside the body",
             "a depth read as deep as the check reads says more than 10 cm");
     }
+
+    /// <summary>
+    /// The base pose under the edit swinging by itself (an idle with no motion freeze, the elbow -60 ± 9° on a 10 s cycle, read every quarter
+    /// second): <see cref="BaseSwing"/> knows where in its cycle the base is, so an elbow edit 2..20°, 10..28° or 25..43° past over the cycle is
+    /// flagged at every one of 40 phases, and Fix at the peak or at the trough gives the same band, with no hint at any phase after. With no room
+    /// the hints and Fix are the plain ones bit for bit.
+    /// </summary>
+    static void SwingingBaseCountsForNothing()
+    {
+        var (partial, skeleton, at) = Setup();
+        var elbow = at("j_ude_b_l");
+        var bend = Limit(skeleton, elbow).SwingZ;
+        static float Wave(double t) => MathF.Sin((float)(2 * Math.PI * t / 10));
+        MotionTransform[] Base(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, -60 + 9 * Wave(t))));
+        MotionTransform[] Posed(BoneOffset[] offsets, double t) => OffsetConverter.Placed(partial, Base(t), offsets);
+        float Elbow(MotionTransform[] pose) => JointLimits.Angles(skeleton.Bones[elbow].Reference.Rotation, MotionMath.LocalSpace(skeleton, pose)[elbow].Rotation).Z;
+        // The room at phase t: the last 10 s of reads up to it.
+        BaseRoom RoomAt(double t)
+        {
+            var swing = new BaseSwing();
+            for (var s = t - 10; s <= t + 1e-6; s += .25)
+                swing.Add(201, skeleton, Base(s), s);
+            return swing.For(201, skeleton)!;
+        }
+        var phases = Enumerable.Range(0, 40).Select(i => 20 + i * .25).ToArray();
+        var rooms = phases.ToDictionary(t => t, RoomAt);
+        var peak = rooms[22.5];
+        Assertions.Require(MathF.Abs(peak.Of(elbow).Down.Z - 18) < .2f && peak.Of(elbow).Up.Z < .01f && rooms[27.5].Of(elbow).Up.Z is > 17.8f and < 18.2f,
+            $"at the base's peak the elbow has 18° of room down and none up, at the trough 18° up ({peak.Of(elbow).Down.Z:F2}°, {rooms[27.5].Of(elbow).Up.Z:F2}°)");
+        foreach (var least in new[] { 2f, 10f, 25f })
+        {
+            // Past by least at the trough, least + 18 at the peak.
+            var edit = OffsetConverter.ToOffsets(partial, Base(27.5), NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + least))));
+            var flagged = phases.Count(t => PoseHints.Check(skeleton, Posed(edit, t), null, rooms[t]).Any(hint => hint.Bone == "j_ude_b_l"));
+            Assertions.Check(flagged == phases.Length, $"an edit {least}..{least + 18}° past over the cycle is flagged at every phase ({flagged} of {phases.Length})");
+            var bands = new List<(float Lo, float Hi)>();
+            foreach (var fixAt in new[] { 22.5, 27.5 })
+            {
+                var posed = Posed(edit, fixAt);
+                var hints = PoseHints.Check(skeleton, posed, null, rooms[fixAt]);
+                var fix = OffsetConverter.ToOffsets(partial, Base(fixAt), PoseHints.Fixed(skeleton, posed, hints, null, rooms[fixAt]));
+                var clean = phases.Count(t => PoseHints.Check(skeleton, Posed(fix, t), null, rooms[t]).Count == 0 && PoseHints.Check(skeleton, Posed(fix, t)).Count == 0);
+                var cycle = phases.Select(t => Elbow(Posed(fix, t))).ToArray();
+                bands.Add((cycle.Min(), cycle.Max()));
+                Assertions.Check(clean == phases.Length, $"{least}° past, fixed at {(fixAt == 22.5 ? "the peak" : "the trough")}: no hint at any phase ({clean} of {phases.Length}), " +
+                                                         $"the elbow {cycle.Min():F2}..{cycle.Max():F2}° against {bend.Hi:F2}°");
+            }
+            Assertions.Check(MathF.Abs(bands[0].Lo - bands[1].Lo) < .2f && MathF.Abs(bands[0].Hi - bands[1].Hi) < .2f && MathF.Abs(bands[0].Hi - (bend.Hi - PoseHints.FixMargin)) < .2f,
+                $"{least}° past: Fix at the peak and at the trough give the same band, its top the margin inside the edge");
+        }
+        // No room: bit for bit the plain hints and Fix.
+        var still = new BaseRoom(new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length], 0, 0);
+        var over = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + 30)), (at("j_kubi"), new(0, 0, 40)), (at("j_kao"), new(0, 0, 35)));
+        var plain = PoseHints.Check(skeleton, over);
+        Assertions.Check(PoseHints.Check(skeleton, over, null, still).SequenceEqual(plain) &&
+                         Same(PoseHints.Fixed(skeleton, over, plain, null, still), PoseHints.Fixed(skeleton, over, plain), Enumerable.Range(0, over.Length)),
+            "with no room the hints and Fix (the tilt's too) are the plain ones, bit for bit");
+    }
+
+    /// <summary>
+    /// Only the hinted axes take the base's room: a knee hinted on its twist alone, its bend swinging 90°, keeps its bend. A twist
+    /// swinging 165..185° (across ±180) has 20° of swing, not 340°. The neck and head moving against each other (±10°) leave their tilt still,
+    /// so a tilt edited 16° past is flagged though each bone swings 20°.
+    /// </summary>
+    static void SwingRoomPerAxis()
+    {
+        var (_, skeleton, at) = Setup();
+        static float Wave(double t) => MathF.Sin((float)(2 * Math.PI * t / 10));
+        BaseRoom Read(Func<double, MotionTransform[]> basePose, double until)
+        {
+            var swing = new BaseSwing();
+            for (var t = until - 10; t <= until + 1e-6; t += .25)
+                swing.Add(201, skeleton, basePose(t), t);
+            return swing.For(201, skeleton)!;
+        }
+        var knee = at("j_asi_b_l");
+        var twist = Limit(skeleton, knee).Twist;
+        // The bend 50 ± 45°: its cycle would leave the range at the top, were the bend hinted; the hint is on the twist alone.
+        var room = Read(t => NaturalScenarios.Posed(skeleton, (knee, new(0, 0, 50 + 45 * Wave(t)))), 10);
+        var posed = NaturalScenarios.Posed(skeleton, (knee, new(twist.Hi + 15, 0, 50)));
+        var hints = PoseHints.Check(skeleton, posed, null, room).Where(hint => hint.Axis == HintAxis.Twist).ToList();
+        var angles = JointLimits.Angles(skeleton.Bones[knee].Reference.Rotation, MotionMath.LocalSpace(skeleton, PoseHints.Fixed(skeleton, posed, hints, null, room))[knee].Rotation);
+        Assertions.Check(hints.Count == 1 && hints[0].Axis == HintAxis.Twist && MathF.Abs(room.Of(knee).Up.Z - 45) < .5f && MathF.Abs(angles.Z - 50) < .05f &&
+                         angles.X <= twist.Hi,
+            $"a knee hinted on its twist alone, its bend with 45° of room each way: the bend stays ({angles.Z:F2}°), the twist comes in ({angles.X:F2}°)");
+        var upper = at("j_ude_a_l");
+        var wrapped = Read(t => NaturalScenarios.Posed(skeleton, (upper, new(175 + 10 * Wave(t), 0, 0))), 12.5);
+        var (up, down) = wrapped.Of(upper);
+        Assertions.Check(MathF.Abs(up.X + down.X - 20) < .5f, $"a twist swinging 165..185° has 20° of swing across ±180° ({up.X + down.X:F2}°)");
+        var (neck, head) = (at("j_kubi"), at("j_kao"));
+        MotionTransform[] Nodding(double t) => NaturalScenarios.Posed(skeleton, (neck, new(0, 0, 20 + 10 * Wave(t))), (head, new(0, 0, 15 - 10 * Wave(t))));
+        var tilted = Read(Nodding, 12.5);
+        Assertions.Check(MathF.Abs(tilted.TiltUp + tilted.TiltDown) < .5f && tilted.Of(neck).Down.Z + tilted.Of(neck).Up.Z > 19,
+            $"neck and head moving against each other: the tilt doesn't swing ({tilted.TiltUp + tilted.TiltDown:F2}°), each bone does");
+        // Edited to 40 and 35°: the tilt 16° past, the base's own inside its limits.
+        var tilt = PoseHints.Check(skeleton, NaturalScenarios.Posed(skeleton, (neck, new(0, 0, 40)), (head, new(0, 0, 35))), null, tilted).FirstOrDefault(hint => hint.Axis == HintAxis.HeadTilt);
+        Assertions.Check(tilt.Bone == "j_kubi" && MathF.Abs(tilt.Degrees - 16) < .2f, $"and their tilt 16° past is flagged ({tilt.Degrees:F2}°)");
+    }
+
+    /// <summary>
+    /// The base's room at its edges: an edit only partly past over the cycle (-13..+5°) reports the same degrees at every phase; a base whose own
+    /// swing is 1.1 times the range shows no hint unedited, an edit 3° on it shows 3°, and its Fix goes no further than the base's own band; a
+    /// cycle too wide for the range is centred in it; the tilt's Fix with room splits the change between the neck and the head, also when the
+    /// two bend against each other or not at all; and reads at 360 a second give the same room as at 4, and a freeze still drops it.
+    /// </summary>
+    static void SwingEdges()
+    {
+        var (partial, skeleton, at) = Setup();
+        var elbow = at("j_ude_b_l");
+        var bend = Limit(skeleton, elbow).SwingZ;
+        static float Wave(double t) => MathF.Sin((float)(2 * Math.PI * t / 10));
+        float Elbow(MotionTransform[] pose) => JointLimits.Angles(skeleton.Bones[elbow].Reference.Rotation, MotionMath.LocalSpace(skeleton, pose)[elbow].Rotation).Z;
+        BaseRoom RoomAt(Func<double, MotionTransform[]> basePose, double t, double step = .25)
+        {
+            var swing = new BaseSwing();
+            for (var s = t - 10; s <= t + 1e-6; s += step)
+                swing.Add(201, skeleton, basePose(s), s);
+            return swing.For(201, skeleton)!;
+        }
+        var phases = Enumerable.Range(0, 40).Select(i => 20 + i * .25).ToArray();
+
+        // -60 ± 9°, the edit 13° inside at the trough and 5° past at the peak.
+        MotionTransform[] Idle(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, -60 + 9 * Wave(t))));
+        var idleRooms = phases.ToDictionary(t => t, t => RoomAt(Idle, t));
+        var partly = OffsetConverter.ToOffsets(partial, Idle(27.5), NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi - 13))));
+        var said = phases.Select(t => PoseHints.Check(skeleton, OffsetConverter.Placed(partial, Idle(t), partly), null, idleRooms[t])
+            .Where(hint => hint.Bone == "j_ude_b_l").Select(hint => hint.Degrees).DefaultIfEmpty(-1).Max()).ToArray();
+        Assertions.Check(said.All(degrees => MathF.Abs(degrees - 5) < .2f),
+            $"an edit -13..+5° past over the cycle says 5° at every phase ({said.Min():F2}..{said.Max():F2}°)");
+
+        // The base alone swinging 1.1 times the elbow's range, centred on it.
+        var (centre, width) = ((bend.Lo + bend.Hi) / 2, bend.Hi - bend.Lo);
+        MotionTransform[] Wide(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, centre + .55f * width * Wave(t))));
+        var wideRooms = phases.ToDictionary(t => t, t => RoomAt(Wide, t));
+        var unedited = phases.Count(t => PoseHints.Check(skeleton, Wide(t), null, wideRooms[t]).Any(hint => hint.Bone == "j_ude_b_l"));
+        Assertions.Check(unedited == 0, $"a base swinging 1.1 times the range, no edit on it: no hint ({unedited} of {phases.Length} phases)");
+        var more = OffsetConverter.ToOffsets(partial, Wide(25), NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, centre + 3))));
+        var moreSaid = phases.Select(t => PoseHints.Check(skeleton, OffsetConverter.Placed(partial, Wide(t), more), null, wideRooms[t])
+            .Where(hint => hint.Bone == "j_ude_b_l").Select(hint => hint.Degrees).DefaultIfEmpty(-1).Max()).ToArray();
+        Assertions.Check(moreSaid.All(degrees => MathF.Abs(degrees - 3) < .3f), $"an edit 3° on it says 3° at every phase ({moreSaid.Min():F2}..{moreSaid.Max():F2}°)");
+        var morePosed = OffsetConverter.Placed(partial, Wide(25), more);
+        var moreFixed = Elbow(PoseHints.Fixed(skeleton, morePosed, PoseHints.Check(skeleton, morePosed, null, wideRooms[25]), null, wideRooms[25]));
+        Assertions.Check(MathF.Abs(moreFixed - Elbow(Wide(25))) < .1f,
+            $"its Fix goes no further than the base's own band: the elbow back to the base's {Elbow(Wide(25)):F2}° ({moreFixed:F2}°)");
+
+        // Clamp's centring: room built straight, 0.6 of the width each way, on an elbow 5° past.
+        var (up, down) = (new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length]);
+        (up[elbow], down[elbow]) = (new(0, 0, .6f * width), new(0, 0, .6f * width));
+        var room = new BaseRoom(up, down, 0, 0);
+        var past = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + 5)));
+        var centred = Elbow(PoseHints.Fixed(skeleton, past, PoseHints.Check(skeleton, past, null, room), null, room));
+        var taken = bend.Taking(0);
+        Assertions.Check(MathF.Abs(centred - (taken.Lo + taken.Hi) / 2) < .05f, $"a cycle too wide for the range is centred in it ({centred:F2}° against {(taken.Lo + taken.Hi) / 2:F2}°)");
+
+        // The tilt's Fix with room.
+        var (neck, head) = (at("j_kubi"), at("j_kao"));
+        (float Neck, float Head) Tilted(float neckBend, float headBend, float tiltUp, float tiltDown)
+        {
+            var nodded = NaturalScenarios.Posed(skeleton, (neck, new(0, 0, neckBend)), (head, new(0, 0, headBend)));
+            var tiltRoom = new BaseRoom(new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length], tiltUp, tiltDown);
+            var local = MotionMath.LocalSpace(skeleton, PoseHints.Fixed(skeleton, nodded, PoseHints.Check(skeleton, nodded, null, tiltRoom), null, tiltRoom));
+            return (JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, local[neck].Rotation).Z, JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, local[head].Rotation).Z);
+        }
+        bool Within((float Neck, float Head) bends) =>
+            Limit(skeleton, neck).SwingZ.Taking(0) is var n && bends.Neck >= n.Lo && bends.Neck <= n.Hi &&
+            Limit(skeleton, head).SwingZ.Taking(0) is var h && bends.Head >= h.Lo && bends.Head <= h.Hi;
+        var (forward, back) = (PoseHints.HeadTiltForward - PoseHints.FixMargin, -(PoseHints.HeadTiltBack - PoseHints.FixMargin));
+        var against = Tilted(20, -19.5f, 60, 0);
+        Assertions.Check(MathF.Abs(against.Neck + against.Head - (forward - 60)) < .1f && MathF.Abs(against.Neck) < 21 && MathF.Abs(against.Head) < 22 && Within(against),
+            $"neck and head 20/-19.5° with 60° of room up: the sum to {forward - 60}°, neither bend multiplied ({against.Neck:F2}/{against.Head:F2}°)");
+        var wide = Tilted(30, 20, 70, 60);
+        var middle = (forward + back) / 2 - 5;
+        Assertions.Check(MathF.Abs(wide.Neck + wide.Head - middle) < .1f && Within(wide),
+            $"a tilt cycle too wide for its limits is centred between them ({wide.Neck + wide.Head:F2}° against {middle:F2}°)");
+        var straight = Tilted(0, 0, 70, 0);
+        Assertions.Check(MathF.Abs(straight.Neck - (forward - 70) / 2) < .1f && MathF.Abs(straight.Head - (forward - 70) / 2) < .1f,
+            $"neck and head straight: the change split evenly ({straight.Neck:F2}/{straight.Head:F2}°)");
+
+        // Reads at 360 a second: the same room as at 4, in fixed memory, and a freeze still drops it.
+        var (slow, fast) = (RoomAt(Idle, 22.5).Of(elbow), RoomAt(Idle, 22.5, 1d / 360).Of(elbow));
+        Assertions.Check(MathF.Abs(slow.Up.Z - fast.Up.Z) < .2f && MathF.Abs(slow.Down.Z - fast.Down.Z) < .2f,
+            $"360 reads a second give the room 4 do ({fast.Down.Z:F2}° against {slow.Down.Z:F2}° down)");
+        var frozen = new BaseSwing();
+        for (var t = 0d; t <= 10; t += 1d / 360)
+            frozen.Add(201, skeleton, Idle(t), t);
+        for (var t = 10d; t <= 10.5; t += 1d / 360)
+            frozen.Add(201, skeleton, Idle(10), t);
+        Assertions.Check(frozen.For(201, skeleton) == null, "at 360 reads a second, a base that stopped for half a second has no room");
+    }
+
+    /// <summary>
+    /// The reads themselves: a second read in the same moment isn't a freeze; a base that didn't move at all (motion frozen) has no room; a
+    /// long gap only drops what is older than the window; another actor or forgetting it starts again; and the base pose a capture holds is
+    /// the game's, so an edit, its reset and their undo and redo leave the swing as it was.
+    /// </summary>
+    static void SwingReads()
+    {
+        var (partial, skeleton, at) = Setup();
+        var elbow = at("j_ude_b_l");
+        var bend = Limit(skeleton, elbow).SwingZ;
+        MotionTransform[] Base(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, -60 + 9 * MathF.Sin((float)(2 * Math.PI * t / 10)))));
+        float Swing(BaseSwing swing, int actor = 201) => swing.For(actor, skeleton) is { } room ? room.Of(elbow).Up.Z + room.Of(elbow).Down.Z : -1;
+        var swing = new BaseSwing();
+        for (var t = 0d; t <= 10; t += .25)
+            swing.Add(201, skeleton, Base(t), t);
+        Assertions.Require(MathF.Abs(Swing(swing) - 18) < .2f, $"the elbow swings 18° ({Swing(swing):F2}°)");
+        swing.Add(201, skeleton, Base(10), 10.05);
+        Assertions.Check(MathF.Abs(Swing(swing) - 18) < .2f, "a second read in the same moment isn't taken for a freeze");
+        swing.Add(201, skeleton, Base(10), 15);
+        Assertions.Check(Swing(swing) > 8, $"after a 5 s gap the same pose only drops the reads older than the window: the last 5 s (half a cycle) are kept ({Swing(swing):F2}°)");
+        swing.Add(201, skeleton, Base(10), 15.5);
+        Assertions.Check(swing.For(201, skeleton) == null, "a base pose that didn't move at all for half a second (motion frozen) has no room");
+        for (var t = 0d; t <= 2; t += .25)
+            swing.Add(201, skeleton, Base(t), 20 + t);
+        Assertions.Check(swing.For(201, skeleton) != null && swing.For(202, skeleton) == null, "the swing is the actor's own");
+        swing.Add(202, skeleton, Base(0), 23);
+        Assertions.Check(swing.For(201, skeleton) == null, "another actor starts the reads again");
+        swing.Add(202, skeleton, Base(1), 23.25);
+        swing.ForgetActor(202);
+        Assertions.Check(swing.For(202, skeleton) == null, "and so does forgetting the actor (it went)");
+        // Through the writer: the base pose a capture holds is the game's, so an edit, its reset and their undo leave the swing as it was.
+        var captures = new PoseCaptures();
+        var store = new EditStore();
+        var history = new PoseHistory();
+        var gestures = new PoseGestures(store, history, captures);
+        var tracked = new BaseSwing();
+        var time = 0d;
+        void Read()
+        {
+            tracked.Add(Key.ObjectIndex, skeleton, PoseFixture.Frame(captures, store, partial, Base(time), Key).Base, time);
+            time += .25;
+        }
+        for (var i = 0; i < 40; i++)
+            Read();
+        var before = Swing(tracked, Key.ObjectIndex);
+        Assertions.Require(gestures.Begin(Key) && gestures.Update(_ => NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + 30)))) &&
+                           gestures.End(), "an edit on the elbow");
+        Read();
+        Assertions.Check(gestures.ResetActor(Key.ObjectIndex), "the actor's pose is reset");
+        Read();
+        Assertions.Check(gestures.Undo(Key.ObjectIndex) && gestures.Undo(Key.ObjectIndex) && gestures.Redo(Key.ObjectIndex), "undone and redone");
+        Read();
+        var after = Swing(tracked, Key.ObjectIndex);
+        Assertions.Check(MathF.Abs(after - before) < .5f && before > 17, $"an edit, a reset, an undo and a redo leave the tracked swing ({before:F2}° then {after:F2}°)");
+    }
+
     /// <summary>The editor's path: the hints read the base pose with the stored offsets; Fix and Fix all each run one gesture, one undo step.</summary>
     static void FixAndFixAllOneUndoStepEach()
     {

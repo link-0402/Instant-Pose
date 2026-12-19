@@ -416,6 +416,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             Locks.Clear();
             Mirrors.Clear();
             HintBook.Clear();
+            baseSwing.Reset();
             ForgetInside();
             // The session put the model transforms back and dropped the undo steps: a change under way ends with nothing to record.
             ModelEditing = false;
@@ -494,6 +495,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         Locks.ForgetActor(objectIndex);
         Mirrors.ForgetActor(objectIndex);
         HintBook.ForgetActor(objectIndex);
+        baseSwing.ForgetActor(objectIndex);
         if (objectIndex != ActorIndex)
             return;
         ModelEditing = false;
@@ -1035,6 +1037,11 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// <summary>The pose hints worked out per actor and the ones ignored (<see cref="PoseHints"/>); cleared when GPose ends.</summary>
     public PoseHintBook HintBook { get; } = new();
 
+    // How far the chosen actor's base pose swings by itself and where in its cycle it is: the hints read an edit at the base's worst phase and
+    // Fix places it so that phase stays in range, so an idle's motion neither flashes them nor counts against the user.
+    // Read off the pose the game made before the edits (PoseCapture.Base), so edits, undo, Reset and imports never change it.
+    private readonly BaseSwing baseSwing = new();
+
     /// <summary>The chosen actor's hints, worst first, less the ignored ones; the same list until they change.</summary>
     public IReadOnlyList<PoseHint> Hints => HintBook.For(ActorIndex);
 
@@ -1083,12 +1090,18 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         var key = new PartialKey(ActorIndex, SkeletonSlot.Body, 0);
         var capture = session.Captures.Latest(key);
         var edits = session.Edits.Snapshot;
+        // The base pose's swing is read every frame (the limited bones' local turns only), so a low frame cap still catches its peaks.
+        if (capture?.Partial.Description is { } read && OffsetConverter.Fits(capture.Partial))
+            baseSwing.Add(ActorIndex, read, capture.Base, Environment.TickCount64 / 1000d);
         if (HintBook.Due(ActorIndex, edits, capture?.Partial, session.Frame, session.Gestures.Active != null, !force && session.Gestures.Group != null) &&
             capture != null)
         {
-            var hints = capture.Partial.Description is { } skeleton && OffsetConverter.Fits(capture.Partial)
-                ? PoseHints.Check(skeleton, PoseHints.Source(capture, edits, key), PoseHints.Edited(capture.Partial, edits, key))
-                : [];
+            List<PoseHint> hints = [];
+            if (capture.Partial.Description is { } skeleton && OffsetConverter.Fits(capture.Partial))
+            {
+                hints = PoseHints.Check(skeleton, PoseHints.Source(capture, edits, key), PoseHints.Edited(capture.Partial, edits, key),
+                    baseSwing.For(ActorIndex, skeleton));
+            }
             HintBook.Store(ActorIndex, edits, capture.Partial, session.Frame, hints);
         }
         StepInside();
@@ -1149,7 +1162,9 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             return LastGesture = $"{name}: the body has no rest pose.";
         }
         var locked = LockedIn(SkeletonSlot.Body, partial);
-        if (!SendOnce(pose => PoseHints.Fixed(skeleton, pose, fixing, locked), "the pose changed. Try again"))
+        // Placed for the base pose's worst phase too, so the fix holds at every frame of an idle.
+        var room = baseSwing.For(ActorIndex, skeleton);
+        if (!SendOnce(pose => PoseHints.Fixed(skeleton, pose, fixing, locked, room), "the pose changed. Try again"))
             return null;
         CheckHints(force: true);
         if (EditStore.SameActor(before, session.Edits.Snapshot, ActorIndex))

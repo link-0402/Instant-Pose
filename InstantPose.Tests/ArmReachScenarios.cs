@@ -30,6 +30,9 @@ internal static class ArmReachScenarios
         Scenarios.Run(GameLeftFrames);
         Scenarios.Run(SmoothAlongADrag);
         Scenarios.Run(HandoverWithoutKinks);
+        Scenarios.Run(FineSidewaysSweep);
+        Scenarios.Run(ArcAtOwnDistance);
+        Scenarios.Run(ClavicleBandEdges);
         Scenarios.Run(ReachToWithWholeArm);
         Scenarios.Run(SolveTime);
     }
@@ -104,15 +107,30 @@ internal static class ArmReachScenarios
     {
         var (skeleton, pose, at) = IkScenarios.Setup();
         var others = Enumerable.Range(0, pose.Length).ToArray();
+        var arm = ArmReachSolver.Chain(skeleton, "j_te_l")!;
+        var (hand, shoulder, soft) = (pose[arm.Hand].Position, pose[arm.Upper].Position, PinSolver.SoftReach(pose, arm.Limb));
+        var nearer = 0;
         foreach (var move in new[] { new Vector3(-0.05f, 0.04f, 0.12f), new Vector3(0.45f, 1.15f, 0.2f) - pose[at("j_te_l")].Position, new Vector3(0.1f, 0.2f, 0.15f), new Vector3(-0.1f, 0.05f, 0.1f) })
         {
             var plain = Drag(skeleton, at, new DragHolds()).Move(pose, move, 0);
             var ik = Drag(skeleton, at, Whole());
             var whole = ik.Move(pose, move, 0);
+            // An aim within the clavicle's band of the soft reach has the clavicle help a little before the limb is straight; the back stays.
+            var band = ArmReachSolver.Band(soft, Vector3.Distance(shoulder, hand), Vector3.Distance(shoulder, hand + move));
+            var gap = soft - Vector3.Distance(shoulder, hand + move);
+            if (gap < band)
+            {
+                Assertions.Check(ik.Last is { Solver: "whole arm: clavicle" } banded && banded.Miss <= ArmReachSolver.Reached &&
+                                 SameLocals(skeleton, pose, whole, Back.Take(3).Select(at)),
+                    $"an aim {move} {gap * 100:F1} cm short of the soft reach, inside the clavicle's {band * 100:F1} cm band: the clavicle helps, the back stays ({ik.Last?.Solver}, miss {ik.Last?.Miss * 1000:F2} mm)");
+                continue;
+            }
+            nearer++;
             Assertions.Check(ik.Last is { Solver: "whole arm: limb" } last && last.Miss <= ArmReachSolver.Reached, $"an aim {move} within reach is the limb's ({ik.Last?.Solver}, miss {ik.Last?.Miss * 1000:F2} mm)");
             Assertions.Check(others.All(b => whole[b] == plain[b]), "the pose is the plain drag's bit for bit");
             Assertions.Check(SameLocals(skeleton, pose, whole, Back.Select(at)), "the back and the clavicle keep their turns bit for bit");
         }
+        Assertions.Check(nearer >= 3, $"aims nearer than the clavicle's band were tried ({nearer})");
     }
 
     /// <summary>An aim a little past the arm's reach: the clavicle covers it, the back stays.</summary>
@@ -478,12 +496,27 @@ internal static class ArmReachScenarios
 
     /// <summary>
     /// The aim swept outward past reach in steps of 2.95 cm (an in-game drag's) along several directions: the back's and the clavicle's turn per step
-    /// never spikes past about twice its neighbouring steps' (2.5 times, half a degree aside), through the handovers from the limb to the clavicle to
-    /// the back; the arm's joints are printed.
+    /// and the arm's never spikes past about twice its neighbouring steps' (2.5 times, half a degree aside), through the handovers from the limb to
+    /// the clavicle to the back: the clavicle starts before the limb is straight (<see cref="ArmReachSolver.ClavicleBand"/>), so the elbow doesn't
+    /// spend its last bend in one step. From an arm bent as a GPose idle bends it (the whole soft zone, the case seen in game) every joint is
+    /// held to that forward; sideways and up the arm's own joints are printed (a known limit, see below).
     /// </summary>
     static void HandoverWithoutKinks()
     {
-        var (skeleton, pose, at) = IkScenarios.Setup();
+        var (skeleton, rest, at) = IkScenarios.Setup();
+        var bent = NaturalScenarios.Posed(skeleton, (at("j_ude_b_l"), new(0, 0, -45)));
+        var arm = ArmReachSolver.Chain(skeleton, "j_te_l")!;
+        var zone = PinSolver.SoftZone * (Vector3.Distance(bent[arm.Upper].Position, bent[arm.Forearm].Position) + Vector3.Distance(bent[arm.Forearm].Position, bent[arm.Hand].Position));
+        Assertions.Require(MathF.Abs(zone - (Vector3.Distance(bent[arm.Upper].Position, bent[arm.Forearm].Position) +
+                                             Vector3.Distance(bent[arm.Forearm].Position, bent[arm.Hand].Position) - PinSolver.SoftReach(bent, arm.Limb))) < 1e-4f,
+            $"the bent start has the whole soft zone ({zone * 100:F2} cm)");
+        foreach (var (pose, start) in new[] { (bent, "bent start"), (rest, "A-pose start") })
+            Sweep(skeleton, pose, at, start, pose == bent);
+    }
+
+    /// <summary><see cref="HandoverWithoutKinks"/> from <paramref name="pose"/>; with <paramref name="strict"/> the arm's joints are held to the rule in every direction.</summary>
+    static void Sweep(SkeletonDescription skeleton, MotionTransform[] pose, Func<string, int> at, string start, bool strict)
+    {
         var hand = at("j_te_l");
         var shoulder = pose[at("j_ude_a_l")].Position;
         var reach = Vector3.Distance(shoulder, pose[at("j_ude_b_l")].Position) + Vector3.Distance(pose[at("j_ude_b_l")].Position, pose[hand].Position);
@@ -504,15 +537,20 @@ internal static class ArmReachScenarios
                 var steps = Enumerable.Range(1, poses.Count - 1).Select(i => Turned(skeleton, poses[i - 1], poses[i], at(name))).ToArray();
                 var spikes = Enumerable.Range(0, steps.Length).Where(i =>
                     steps[i] > 2.5f * MathF.Max(i > 0 ? steps[i - 1] : 0, i + 1 < steps.Length ? steps[i + 1] : 0) + 0.5f).ToArray();
-                var said = $"{way}: {name} turns smoothly step by step ({string.Join(" ", steps.Select(s => s.ToString("F1")))}°" +
+                var said = $"{start} {way}: {name} turns smoothly step by step ({string.Join(" ", steps.Select(s => s.ToString("F1")))}°, at most {steps.Max():F1}°" +
                            (spikes.Length > 0 ? $"; spikes at {string.Join(", ", spikes.Select(s => s + 1))}" : "") + ")";
-                // The arm's own joints are printed, not checked: an elbow near straight turns fast for little reach wherever it straightens.
-                if (name.StartsWith("j_ude", StringComparison.Ordinal))
+                // Known limit, sideways and up, from either start: where the back starts to lean the upper arm turns 15-17° in one step (seen in
+                // game too), a roll the limb solve makes about the upper arm itself (PinSolver.ReachLimb's hinge roll or keep fade, not the frame
+                // bone's turn: pinning that frame didn't help); from a near-straight start the elbow also spends its last bend while the caps
+                // saturate, and sideways from the bent start j_sebo_c wobbles 1.7° late. Printed until the roll is fixed; forward is held. (The
+                // clavicle's snap near the soft reach was another thing, a pull on the shoulder the band once had, against the hand's: FineSidewaysSweep holds it.)
+                var sideways = way == new Vector3(1, 0.1f, 0.2f);
+                if ((sideways || way == new Vector3(0.2f, 0.8f, 0.6f)) && (name.StartsWith("j_ude", StringComparison.Ordinal) || (strict && sideways && name == "j_sebo_c")))
                     Console.WriteLine($"  {said}");
                 else
                     Assertions.Check(spikes.Length == 0, said);
             }
-            Console.WriteLine($"  {way}: stages {string.Join(" ", stages)}");
+            Console.WriteLine($"  {start} {way}: stages {string.Join(" ", stages)}");
             // In 2 mm steps up to 6 cm past the arm's reach, which the clavicle and the back cover: the hand stays on the aim, never lagging
             // while the back's share grows and snapping on later.
             var fine = Drag(skeleton, at, Whole());
@@ -521,7 +559,112 @@ internal static class ArmReachScenarios
                 fine.Move(pose, shoulder + direction * (reach - 0.02f + 0.002f * i) - pose[hand].Position, 0);
                 return fine.Last!.Miss;
             }).ToArray();
-            Assertions.Check(misses.Max() <= 0.001f, $"{way}: the hand stays on its aim up to 6 cm past reach (worst miss {misses.Max() * 1000:F2} mm)");
+            Assertions.Check(misses.Max() <= 0.001f, $"{start} {way}: the hand stays on its aim up to 6 cm past reach (worst miss {misses.Max() * 1000:F2} mm)");
         }
+    }
+
+    /// <summary>
+    /// Sideways, in 0.05 mm steps from 1 mm short of the limb's soft reach to 2 cm past it, from an arm bent 45°, bent 15° and in the A-pose: the
+    /// clavicle can't bring the shoulder much nearer the aim that way, and only the hand's miss moves it (the band pulls on nothing), so neither
+    /// the clavicle nor the upper arm snaps once it lets go, and the hand never lags.
+    /// </summary>
+    static void FineSidewaysSweep()
+    {
+        var (skeleton, rest, at) = IkScenarios.Setup();
+        var arm = ArmReachSolver.Chain(skeleton, "j_te_l")!;
+        var direction = Vector3.Normalize(new Vector3(1, 0.1f, 0.2f));
+        foreach (var (pose, start) in new[]
+                 {
+                     (NaturalScenarios.Posed(skeleton, (at("j_ude_b_l"), new(0, 0, -45))), "bent 45°"),
+                     (NaturalScenarios.Posed(skeleton, (at("j_ude_b_l"), new(0, 0, -15))), "bent 15°"), (rest, "A-pose"),
+                 })
+        {
+            var shoulder = pose[arm.Upper].Position;
+            var soft = PinSolver.SoftReach(pose, arm.Limb);
+            var ik = Drag(skeleton, at, Whole());
+            var (previous, worst, worstUpper, lag) = (pose, 0f, 0f, 0f);
+            for (var i = 0; i <= 420; i++)
+            {
+                var next = ik.Move(pose, shoulder + direction * (soft - 0.001f + 0.00005f * i) - pose[arm.Hand].Position, 0);
+                lag = MathF.Max(lag, ik.Last!.Miss);
+                if (i > 0)
+                    (worst, worstUpper) = (MathF.Max(worst, Turned(skeleton, previous, next, at("j_sako_l"))), MathF.Max(worstUpper, Turned(skeleton, previous, next, at("j_ude_a_l"))));
+                previous = next;
+            }
+            Assertions.Check(worst < 1.5f && worstUpper < 1.5f && lag <= 0.001f,
+                $"{start}, sideways in 0.05 mm steps about the soft reach: j_sako_l turns at most {worst:F2}° a step, j_ude_a_l {worstUpper:F2}°, the hand misses at most {lag * 1000:F2} mm");
+        }
+    }
+
+    /// <summary>
+    /// A straight (A-pose) arm dragged 10 cm along an arc at the hand's own distance from the shoulder: the aim goes no farther out, so the
+    /// clavicle's band doesn't widen and the elbow and the clavicle stay as they were.
+    /// </summary>
+    static void ArcAtOwnDistance()
+    {
+        var (skeleton, pose, at) = IkScenarios.Setup();
+        var arm = ArmReachSolver.Chain(skeleton, "j_te_l")!;
+        var (shoulder, reachOut) = (pose[arm.Upper].Position, pose[arm.Hand].Position - pose[arm.Upper].Position);
+        var axis = Vector3.Normalize(Vector3.Cross(reachOut, Vector3.UnitY));
+        // The way that raises the hand, away from the body.
+        if (Vector3.Transform(reachOut, Quaternion.CreateFromAxisAngle(axis, .1f)).Y < reachOut.Y)
+            axis = -axis;
+        var ik = Drag(skeleton, at, Whole());
+        var (elbow, clavicle, miss) = (0f, 0f, 0f);
+        for (var i = 1; i <= 10; i++)
+        {
+            var aim = shoulder + Vector3.Transform(reachOut, Quaternion.CreateFromAxisAngle(axis, 0.01f * i / reachOut.Length()));
+            var moved = ik.Move(pose, aim - pose[arm.Hand].Position, 0);
+            (elbow, clavicle, miss) = (MathF.Max(elbow, Turned(skeleton, pose, moved, at("j_ude_b_l"))),
+                                       MathF.Max(clavicle, Turned(skeleton, pose, moved, at("j_sako_l"))), MathF.Max(miss, ik.Last!.Miss));
+        }
+        Assertions.Check(elbow <= 0.05f && clavicle <= 0.05f && miss <= 0.001f,
+            $"A-pose arm dragged 10 cm along an arc at its own distance: the elbow bends {elbow:F3}°, the clavicle turns {clavicle:F3}° (miss {miss * 1000:F2} mm)");
+    }
+
+    /// <summary>
+    /// <see cref="ArmReachSolver.InBand"/> and <see cref="ArmReachSolver.Band"/> directly: no band, no band to be in; float noise past the lower
+    /// edge outside it, just past either edge on the right side; an aim just past a straight arm's own distance already in it; the band continuous
+    /// where it starts widening and where it reaches the whole; and in the solve, an aim 1 mm short of the band's lower edge leaves the clavicle and
+    /// the back bit for bit, one 1 mm into it turns the clavicle next to nothing.
+    /// </summary>
+    static void ClavicleBandEdges()
+    {
+        const float soft = .6f, band = ArmReachSolver.ClavicleBand, d = 1e-5f;
+        foreach (var away in new[] { .3f, .6f, .65f })
+            Assertions.Check(!ArmReachSolver.InBand(away, soft, 0), $"no band: an aim {away} m away is never in it");
+        var (lower, upper) = (soft - band, soft + band);
+        Assertions.Check(!ArmReachSolver.InBand(lower - d, soft, band) && !ArmReachSolver.InBand(lower + 5e-7f, soft, band) &&
+                         ArmReachSolver.InBand(lower + d, soft, band) && ArmReachSolver.InBand(upper - d, soft, band) && !ArmReachSolver.InBand(upper + d, soft, band),
+            "the band runs from its lower edge (float noise past it still outside) to as far past the soft reach");
+        Assertions.Check(ArmReachSolver.InBand(soft + 1e-4f, soft, ArmReachSolver.Band(soft, soft, soft + 1e-4f)) && ArmReachSolver.Band(soft, soft, soft) == 0,
+            "a straight arm: at its own distance no band, just past it already in the band");
+        const float near = .55f, full = band / ArmReachSolver.ClavicleWidening;
+        Assertions.Check(ArmReachSolver.Band(soft, near, near - .1f) == band && MathF.Abs(ArmReachSolver.Band(soft, .59f, .5f) - .01f) < 1e-6f &&
+                         MathF.Abs(ArmReachSolver.Band(soft, .6f, .6f + full) - band) < 1e-6f && ArmReachSolver.Band(soft, .6f, .7f) == band,
+            "the band is the soft reach's room past the hand's own distance, or the aim's widening if wider, never more than the whole");
+        var (starts, ends) = ((ArmReachSolver.Band(soft, .6f, .6f + d), ArmReachSolver.Band(soft, .6f, .6f - d)),
+                              (ArmReachSolver.Band(soft, .6f, .6f + full - d), ArmReachSolver.Band(soft, .6f, .6f + full + d)));
+        Assertions.Check(starts.Item1 - starts.Item2 < 2 * d && MathF.Abs(ends.Item1 - ends.Item2) < 2 * d,
+            $"the band is continuous where it starts widening ({starts}) and where it reaches the whole ({ends})");
+        var (skeleton, _, at) = IkScenarios.Setup();
+        var pose = NaturalScenarios.Posed(skeleton, (at("j_ude_b_l"), new(0, 0, -45)));
+        var arm = ArmReachSolver.Chain(skeleton, "j_te_l")!;
+        var shoulder = pose[arm.Upper].Position;
+        var direction = Vector3.Normalize(new Vector3(0.3f, -0.1f, 1));
+        var (armSoft, own) = (PinSolver.SoftReach(pose, arm.Limb), Vector3.Distance(shoulder, pose[arm.Hand].Position));
+        // The band's lower edge, where the aim lies as far short of the soft reach as the band is wide there.
+        var edge = armSoft - band;
+        for (var i = 0; i < 50; i++)
+            edge = armSoft - ArmReachSolver.Band(armSoft, own, edge);
+        var outside = Drag(skeleton, at, Whole());
+        var short1 = outside.Move(pose, shoulder + direction * (edge - .001f) - pose[arm.Hand].Position, 0);
+        Assertions.Check(outside.Last is { Solver: "whole arm: limb" } && SameLocals(skeleton, pose, short1, Back.Select(at)),
+            $"1 mm short of the band: the limb alone, the clavicle and the back bit for bit ({outside.Last?.Solver})");
+        var inside = Drag(skeleton, at, Whole());
+        var into1 = inside.Move(pose, shoulder + direction * (edge + .001f) - pose[arm.Hand].Position, 0);
+        var turn = Turned(skeleton, pose, into1, at("j_sako_l"));
+        Assertions.Check(inside.Last!.Miss <= ArmReachSolver.Reached && turn < 0.1f,
+            $"1 mm into the band: the clavicle turns next to nothing ({turn:F3}°, {inside.Last.Solver}, miss {inside.Last.Miss * 1000:F2} mm)");
     }
 }

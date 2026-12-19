@@ -38,7 +38,8 @@ internal sealed record ArmChain(int Hand, int Forearm, int Upper, int Clavicle, 
 /// Posegraph's <c>BodyReach</c> solved the back, the clavicle, the arm and the wrist together and was switched off for twisting the torso and
 /// the wrist out of range; this one is written from that description, with the guards it lacked.
 /// <list type="bullet">
-/// <item>Staged: the plain limb solve runs first (<see cref="PinSolver.Reach"/>). Only an aim it leaves short goes on, to the clavicle alone, then
+/// <item>Staged: the plain limb solve runs first (<see cref="PinSolver.Reach"/>). Only an aim within <see cref="ClavicleBand"/> of its soft reach
+/// or past it goes on (<see cref="InBand"/>), to the clavicle alone, then
 /// as far as the clavicle alone falls short of the aim, or past <see cref="BackFrom"/>, to the back and the clavicle together, starting from the
 /// clavicle's answer with the back's share blended in (stiff at first), so an aim the arm reaches never moves the back and the back takes over
 /// smoothly. Those stages are
@@ -54,7 +55,7 @@ internal sealed record ArmChain(int Hand, int Forearm, int Upper, int Clavicle, 
 /// <item>The wrist keeps its turn from the drag's start, met halfway by the palm's facing as the plain drag had it, inside its range.</item>
 /// <item>With the head held, after the back moved, the head turns back to its facing at the drag's start, shared between the neck and the head
 /// as a neck shares it (<see cref="HeadShare"/>).</item>
-/// <item>Only an aim farther than the limb reaches goes past the limb solve: one too near for the elbow to fold to keeps the plain answer.</item>
+/// <item>Only an aim near or past the limb's reach goes past the limb solve: one too near for the elbow to fold to keeps the plain answer.</item>
 /// </list>
 /// Works on local transforms and their model space side by side, as <see cref="PinSolver"/> does. Pure; the offline tests compile this file.
 /// </summary>
@@ -78,6 +79,18 @@ internal static class ArmReachSolver
     /// <see cref="BackFrom"/>, the back keeps its turns bit for bit.
     /// </summary>
     public const float BackBand = .02f, BackFrom = .02f, BackSpread = .04f;
+
+    /// <summary>
+    /// Half the band about the limb's soft reach (<see cref="PinSolver.SoftReach"/>) over which the clavicle's stage solves the aim even while the
+    /// limb alone reaches it, in metres: from this much short of it (about 4 cm short of the arm's full reach with the soft zone) to this much
+    /// past it (<see cref="InBand"/>). The clavicle is then in the solve before the soft zone starts leaving the hand short and takes that miss up
+    /// as it grows, so the elbow never straightens its last bend in one step as the clavicle starts. Nearer than the band the clavicle and the
+    /// back keep their turns bit for bit. As the soft zone does, the band never starts below where the motion has the limb: for a limb the motion
+    /// has near straight it is that much narrower at the hand's own distance, widening <see cref="ClavicleWidening"/> times as fast as the aim
+    /// goes farther out (faster than the aim, so an aim just past that distance is already in the band), and an arm dragged at its own distance
+    /// keeps its clavicle still.
+    /// </summary>
+    public const float ClavicleBand = .03f, ClavicleWidening = 1.5f;
 
     /// <summary>The most Levenberg-Marquardt iterations one stage runs.</summary>
     public const int MaxIterations = 30;
@@ -167,7 +180,7 @@ internal static class ArmReachSolver
     /// <paramref name="model"/> start as copies of <paramref name="start"/> (the pose's local transforms where the drag began) and its model space,
     /// and are changed in place, kept in step; <paramref name="bend"/> is the limb solve's Bend. <paramref name="obstacle"/> is the body the arm
     /// keeps out of, none for no collision. With <paramref name="holdHead"/> the head keeps its facing once the back moves. Only an aim farther
-    /// from the shoulder than the limb reaches before its soft zone goes on to the clavicle and the back: one the limb can't fold near enough to
+    /// from the shoulder than <see cref="ClavicleBand"/> short of where the limb's soft zone starts goes on to the clavicle and the back: one the limb can't fold near enough to
     /// (a hand on its own shoulder) keeps the limb's answer. With <paramref name="backGazed"/> (a body gaze turns the chest, aiming it again from
     /// the bones below each frame) the back's stage turns the chest alone, so the gaze's turn stays as it was and the hand lands as shown.
     /// <paramref name="most"/> is the last stage that may run: <see cref="ArmStage.Clavicle"/> keeps the back still (a hand settling on its own
@@ -180,10 +193,12 @@ internal static class ArmReachSolver
         if (!float.IsFinite(aim.X) || !float.IsFinite(aim.Y) || !float.IsFinite(aim.Z))
             return (ArmStage.Limb, 0);
         var headFacing = arm.Head >= 0 ? model[arm.Head].Rotation : Quaternion.Identity;
-        var beyond = Vector3.Distance(model[arm.Upper].Position, aim) > PinSolver.SoftReach(model, arm.Limb);
+        var (away, soft) = (Vector3.Distance(model[arm.Upper].Position, aim), PinSolver.SoftReach(model, arm.Limb));
+        var band = Band(soft, Vector3.Distance(model[arm.Upper].Position, model[arm.Hand].Position), away);
         var work = new Work(skeleton, arm, aim, bend, obstacle, model, start, backGazed);
         PinSolver.Reach(skeleton, local, model, arm.Limb, aim, arm.Rest, 1, bend);
-        var within = !beyond || Vector3.Distance(model[arm.Hand].Position, aim) <= Reached;
+        // Inside the clavicle's band the limb never takes the aim alone, reached or not; past it, as without one, only an aim it leaves short goes on.
+        var within = away <= soft - band + Edge || !InBand(away, soft, band) && Vector3.Distance(model[arm.Hand].Position, aim) <= Reached;
         if (within && work.Sinking(model) <= Sinks)
             return (ArmStage.Limb, 0);
         var facing = Facing(model[arm.Hand].Rotation);
@@ -191,6 +206,7 @@ internal static class ArmReachSolver
         if (!within)
         {
             stage = ArmStage.Clavicle;
+            // As the back's blend always read it: from the soft reach of the limb as its own solve left it.
             var past = Vector3.Distance(model[arm.Upper].Position, aim) - PinSolver.SoftReach(model, arm.Limb);
             work.Reach(stage, local, model);
             // The back comes in over bands, never at a mark: as much as the clavicle alone falls short, and as the aim goes on past reach.
@@ -219,6 +235,30 @@ internal static class ArmReachSolver
         if (holdHead && arm.Head >= 0 && leaned)
             HoldHead(skeleton, local, model, arm, headFacing, start);
         return (stage, work.Iterations);
+    }
+
+    /// <summary>
+    /// The clavicle's half band (<see cref="ClavicleBand"/>) for a limb whose soft reach is <paramref name="soft"/>, the hand <paramref name="own"/>
+    /// from the shoulder where the drag began and the aim <paramref name="away"/> from it: the room the soft reach leaves past the hand's own
+    /// distance, or <see cref="ClavicleWidening"/> times as far as the aim lies past it if wider, never more than the whole. Only the outward
+    /// part of a move counts, so a straight arm dragged along an arc at its own distance keeps its elbow and clavicle still.
+    /// </summary>
+    internal static float Band(float soft, float own, float away) =>
+        MathF.Max(Math.Clamp(soft - own, 0, ClavicleBand), Math.Clamp(ClavicleWidening * (away - own), 0, ClavicleBand));
+
+    // How far into the band, in metres, an aim must lie to count as in it: float noise where its lower edge is the hand's own distance.
+    private const float Edge = 1e-6f;
+
+    /// <summary>
+    /// Whether an aim <paramref name="away"/> from the shoulder (the drag's start) lies in the clavicle's band about the limb's soft reach
+    /// <paramref name="soft"/>, <paramref name="band"/> (<see cref="Band"/>) on each side of it. There the clavicle's stage solves the aim
+    /// even while the limb reaches it, so the clavicle is already in the solve, still while the hand is on the aim, as the limb's soft zone starts
+    /// leaving the hand short: it takes the miss up as it grows, never all at once.
+    /// </summary>
+    internal static bool InBand(float away, float soft, float band)
+    {
+        var x = away - (soft - band);
+        return band > 0 && x > Edge && x < 2 * band;
     }
 
     /// <summary>The wrist turned halfway back toward <paramref name="facing"/>, the palm's facing as the plain drag had it, then into its range.</summary>
