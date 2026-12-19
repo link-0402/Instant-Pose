@@ -183,6 +183,8 @@ internal sealed partial class BridgeTools : IDisposable
               "move": { "type": "array", "items": { "type": "number" }, "description": "drag_step, ik_drag: model-space move [x, y, z]." },
               "enabled": { "type": "boolean", "description": "ik: the IK box. categories: the category's state. pivot: the toggle. reopen_button: the setting." },
               "bend": { "type": "number", "description": "ik: the Bend slider, degrees (-180 to 180)." },
+              "whole_arm": { "type": "boolean", "description": "ik: the Whole arm box (a hand's drag lets the clavicle and back help; solver 'whole arm: <stage>')." },
+              "hold_head": { "type": "boolean", "description": "ik: the Hold head box beside Whole arm." },
               "holds": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "ik: Hold boxes to tick or untick, by bone name (j_asi_d_l, j_te_r...)." },
               "scale": { "type": "array", "items": { "type": "number" }, "description": "drag_step: scale factor [x, y, z]." },
               "axis": { "type": "integer", "description": "ball, wheel: 0 X, 1 Y, 2 Z." },

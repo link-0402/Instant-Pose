@@ -13,9 +13,11 @@ internal enum DragHold : byte
 /// <summary>
 /// The posing window's IK row for the primary bone, as Instant Edit works out its gizmo row (<c>Ui/Pose/GizmoChoice.cs</c>,
 /// <c>Ui/TimelineWindowViews.cs</c> <c>Gizmo</c>): whether the IK box shows set and can be clicked, its tip, whether a gizmo move drags
-/// the bone with IK rather than moving it, which Hold boxes the drag shows and whether it shows the Bend slider (a hand or a foot).
+/// the bone with IK rather than moving it, which Hold boxes the drag shows, whether it shows the Bend slider (a hand or a foot) and whether
+/// it shows the Whole arm box (a hand whose clavicle and back can help, <see cref="ArmReachSolver.Chain"/>), with the line saying which lock
+/// cuts it (<see cref="IkDrag.ArmLockIn"/>), null when none does.
 /// </summary>
-internal readonly record struct IkChoice(bool Ik, bool IkEnabled, bool Drags, string Tip, DragHold Holds, bool Bends);
+internal readonly record struct IkChoice(bool Ik, bool IkEnabled, bool Drags, string Tip, DragHold Holds, bool Bends, bool Arms = false, string? ArmTip = null);
 
 /// <summary>
 /// What one IK solve did, for the window and the Bridge tool: the solve, the bone it aimed or turned, the bones it may bend, the bones
@@ -87,7 +89,8 @@ internal static class PoseIk
             : why;
         var drags = withIk && why == null;
         var holds = !drags ? DragHold.None : primary == PinChains.Hips ? DragHold.Hips : head ? DragHold.Head : DragHold.None;
-        return new IkChoice(withIk, enabled, drags, tip, holds, drags && LimbEnd(skeleton!, primary!));
+        var bends = drags && LimbEnd(skeleton!, primary!);
+        return new IkChoice(withIk, enabled, drags, tip, holds, bends, bends && ArmReachSolver.Chain(skeleton!, primary!) != null);
     }
 
     /// <summary>

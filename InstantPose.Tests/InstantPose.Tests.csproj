@@ -199,6 +199,8 @@
     <Compile Include="..\InstantPose\Posing\DragHolds.cs" Link="Plugin\DragHolds.cs" />
     <Compile Include="..\InstantPose\Posing\PoseIk.cs" Link="Plugin\PoseIk.cs" />
     <Compile Include="..\InstantPose\Posing\IkDrag.cs" Link="Plugin\IkDrag.cs" />
+    <Compile Include="..\InstantPose\Posing\ArmReachSolver.cs" Link="Plugin\ArmReachSolver.cs" />
+    <Compile Include="..\InstantPose\Posing\ArmObstacles.cs" Link="Plugin\ArmObstacles.cs" />
     <Compile Include="..\InstantPose\Posing\BoneReach.cs" Link="Plugin\BoneReach.cs" />
     <Compile Include="..\InstantPose\Windows\FieldRelease.cs" Link="Plugin\FieldRelease.cs" />
     <Compile Include="..\InstantPose\Posing\BoneCategories.cs" Link="Plugin\BoneCategories.cs" />

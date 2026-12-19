@@ -16,7 +16,15 @@ internal enum IkMove : byte
     Hips,
     /// <summary>The head or a back bone: the back leans to it and the hips take the rest (<see cref="HeadSolver"/>).</summary>
     Head,
+    /// <summary>A hand with the Whole arm box ticked: its limb first, then the clavicle and the back for what the limb can't reach (<see cref="ArmReachSolver"/>).</summary>
+    ArmReach,
 }
+
+/// <summary>
+/// A lock that cuts a hand's whole-arm reach: the locked <paramref name="Bone"/>, and whether it only drops Hold head (a locked neck or head;
+/// the shoulder and the back still help) rather than the whole arm (the hand then reaches with its limb alone).
+/// </summary>
+internal readonly record struct ArmLockRule(string Bone, bool HeadOnly);
 
 /// <summary>
 /// One gesture's IK, after Instant Edit's gizmo drag (<c>Ui/Timeline/TimelineWorkspace.Overlay.cs</c>, <c>DrawGizmo</c>) and the
@@ -39,17 +47,22 @@ internal sealed class IkDrag
     private readonly ImmutableArray<int> bent = [];
     private readonly TurnIkState state = new();
     private readonly Func<int, bool>? locked;
+    private readonly ArmChain? arm;
+    private readonly bool holdHead;
 
     /// <summary>
     /// The IK of a gesture on bone <paramref name="primary"/> of <paramref name="skeleton"/> (its part's), with <paramref name="selected"/>
     /// (indices in the part) and <paramref name="selectedNames"/> (every selected bone's name) as the selection stands. A move drags with IK
     /// when <paramref name="move"/> is set and <see cref="PoseIk.Why"/> finds nothing against it; a turn solves the joints when
-    /// <paramref name="turn"/> is set. A hip or head drag holds the bones <paramref name="holds"/> has ticked now. A bone
-    /// <paramref name="locked"/> holds (<see cref="BoneLocks"/>) is never turned: a move whose solve may turn one runs without IK
-    /// (<see cref="LockedBy"/>), and a turn whose joints would carry into one turns the bone alone.
+    /// <paramref name="turn"/> is set. A hip or head drag holds the bones <paramref name="holds"/> has ticked now, and a hand's drag reaches
+    /// with the whole arm when its Whole arm box is ticked, unless <paramref name="limbOnly"/> (a mirror mode's twin, which solves its limb on
+    /// the pose the primary's whole arm left). A bone <paramref name="locked"/> holds (<see cref="BoneLocks"/>) is never turned: a whole-arm
+    /// reach that may turn one drops Hold head when the lock is the neck's or the head's, else is the limb's plain reach (<see cref="ArmLock"/>
+    /// names the lock either way), any other move whose solve may turn one runs without IK (<see cref="LockedBy"/>), and a turn whose joints
+    /// would carry into one turns the bone alone.
     /// </summary>
     public IkDrag(SkeletonDescription skeleton, int primary, IReadOnlyList<int> selected, IReadOnlyList<string> selectedNames, DragHolds holds, bool move,
-        bool turn, Func<int, bool>? locked = null)
+        bool turn, Func<int, bool>? locked = null, bool limbOnly = false)
     {
         this.skeleton = skeleton;
         this.primary = primary;
@@ -60,56 +73,100 @@ internal sealed class IkDrag
         var name = skeleton.Bones[primary].Name;
         if (!move || PoseIk.Why(skeleton, name) != null)
             return;
-        var solve = MoveSolve(skeleton, name, holds, selectedNames);
+        var (solve, head, armLock) = Unlocked(skeleton, name, holds, selectedNames, locked, holds.WholeArm && !limbOnly);
         if (locked != null && BoneLocks.FirstLocked(Touched(solve), locked) is var held and >= 0)
         {
             LockedBy = skeleton.Bones[held].Name;
             return;
         }
-        (Moves, hips, chain, rest, anchors, bent) = solve;
+        (Moves, hips, chain, rest, anchors, bent, arm) = solve;
+        (holdHead, ArmLock) = (head, armLock);
         Touches = [.. Touched(solve)];
     }
+
+    /// <summary>
+    /// <see cref="MoveSolve"/> with the Whole arm box as <paramref name="wholeArm"/> has it and Hold head as ticked, unless the whole arm would
+    /// turn a bone <paramref name="locked"/> holds: a locked neck or head drops Hold head, any other the whole arm (the limb's plain reach).
+    /// Also whether the head is held and the lock that cut either, as its lock rule names it (<see cref="ArmLockRule"/>).
+    /// </summary>
+    private static ((IkMove Moves, int Hips, PinChain? Chain, LimbRest LimbRest, ImmutableArray<HipAnchor> Anchors, ImmutableArray<int> Bent, ArmChain? Arm) Solve,
+        bool HoldHead, ArmLockRule? Lock) Unlocked(SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames,
+        Func<int, bool>? locked, bool wholeArm)
+    {
+        var head = holds.ArmHoldsHead;
+        var solve = MoveSolve(skeleton, name, holds, selectedNames, wholeArm, head);
+        if (solve is not { Moves: IkMove.ArmReach, Arm: { } arm } || locked == null || BoneLocks.FirstLocked(Touched(solve), locked) is not (var held and >= 0))
+            return (solve, head, null);
+        var rule = new ArmLockRule(skeleton.Bones[held].Name, head && (held == arm.Neck || held == arm.Head));
+        if (rule.HeadOnly)
+        {
+            var headless = MoveSolve(skeleton, name, holds, selectedNames, true, false);
+            if (BoneLocks.FirstLocked(Touched(headless), locked) < 0)
+                return (headless, false, rule);
+            rule = new ArmLockRule(skeleton.Bones[BoneLocks.FirstLocked(Touched(headless), locked)].Name, false);
+        }
+        return (MoveSolve(skeleton, name, holds, selectedNames, false, head), head, rule);
+    }
+
+    /// <summary>
+    /// The lock that cuts a hand's whole-arm reach (<see cref="ArmLockRule"/>), for the IK row's tip; null when the box is off, the drag isn't
+    /// a whole-arm reach, or nothing it would turn is locked.
+    /// </summary>
+    public static ArmLockRule? ArmLockIn(SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames, Func<int, bool> locked) =>
+        holds.WholeArm && PoseIk.Why(skeleton, name) == null ? Unlocked(skeleton, name, holds, selectedNames, locked, true).Lock : null;
+
+    /// <summary>The lock that cut this drag's whole-arm reach, or only its Hold head (<see cref="ArmLockRule.HeadOnly"/>); null when none did.</summary>
+    public ArmLockRule? ArmLock { get; }
+
+    /// <summary>
+    /// Whether a body gaze turns the chest this drag hangs from (<see cref="GazeView.TurnsBack"/>): a whole-arm reach then leans the chest alone,
+    /// as the gaze aims it again from the bones below every frame.
+    /// </summary>
+    public bool BackGazed { get; set; }
 
     /// <summary>Every bone a move's solve may change (its chain, the bones it holds, the hips a head drag moves); empty when the move doesn't drag with IK.</summary>
     public ImmutableArray<int> Touches { get; } = [];
 
     /// <summary>
-    /// What a move of <paramref name="name"/> solves: which solve, the hips, the chain it bends and its rest, the bones it holds and every
-    /// bone it may turn. The bone must pass <see cref="PoseIk.Why"/>.
+    /// What a move of <paramref name="name"/> solves: which solve, the hips, the chain it bends and its rest, the bones it holds, every
+    /// bone it may turn, and for a hand reaching with the whole arm (<paramref name="wholeArm"/>, where the skeleton allows it) its bones, the
+    /// neck and the head with <paramref name="holdHead"/>. The bone must pass <see cref="PoseIk.Why"/>.
     /// </summary>
-    private static (IkMove Moves, int Hips, PinChain? Chain, LimbRest LimbRest, ImmutableArray<HipAnchor> Anchors, ImmutableArray<int> Bent) MoveSolve(
-        SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames)
+    private static (IkMove Moves, int Hips, PinChain? Chain, LimbRest LimbRest, ImmutableArray<HipAnchor> Anchors, ImmutableArray<int> Bent, ArmChain? Arm) MoveSolve(
+        SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames, bool wholeArm, bool holdHead)
     {
         var index = MotionMath.Index(skeleton);
         if (name == PinChains.Hips)
         {
             var anchors = holds.Anchors(skeleton, false, selectedNames);
-            return (IkMove.Hips, index[name], null, LimbRest.None, anchors, HipSolver.Turned(anchors.AsSpan()));
+            return (IkMove.Hips, index[name], null, LimbRest.None, anchors, HipSolver.Turned(anchors.AsSpan()), null);
         }
         if (HeadSolver.Back(skeleton, name) is { } back)
         {
             var anchors = holds.Anchors(skeleton, true, selectedNames, name);
-            return (IkMove.Head, index[PinChains.Hips], back, LimbRest.None, anchors, HeadSolver.Turned(back, anchors.AsSpan()));
+            return (IkMove.Head, index[PinChains.Hips], back, LimbRest.None, anchors, HeadSolver.Turned(back, anchors.AsSpan()), null);
         }
+        if (wholeArm && ArmReachSolver.Chain(skeleton, name) is { } arm)
+            return (IkMove.ArmReach, -1, arm.Limb, arm.Rest, [], arm.Touched(holdHead), arm);
         var (chain, rest) = PoseIk.Limb(skeleton, name);
-        return (PinChains.Tongue(name) && chain.Shape == PinChainShape.Chain ? IkMove.Tongue : IkMove.Reach, -1, chain, rest, [], chain.Bones);
+        return (PinChains.Tongue(name) && chain.Shape == PinChainShape.Chain ? IkMove.Tongue : IkMove.Reach, -1, chain, rest, [], chain.Bones, null);
     }
 
     /// <summary>
     /// The locked bone a move of <paramref name="name"/> with IK may turn (its chain, the bones it holds or their chains), or null; the
-    /// IK row says so before a drag. Null for a bone <see cref="PoseIk.Why"/> doesn't drag.
+    /// IK row says so before a drag. Null for a bone <see cref="PoseIk.Why"/> doesn't drag, and for a whole-arm reach whose plain limb is free.
     /// </summary>
     public static string? LockedIn(SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames, Func<int, bool> locked)
     {
         if (PoseIk.Why(skeleton, name) != null)
             return null;
-        var solve = MoveSolve(skeleton, name, holds, selectedNames);
+        var solve = Unlocked(skeleton, name, holds, selectedNames, locked, holds.WholeArm).Solve;
         var held = BoneLocks.FirstLocked(Touched(solve), locked);
         return held >= 0 ? skeleton.Bones[held].Name : null;
     }
 
     /// <summary>Every bone a move's solve may change: the bones it turns, the bones it holds, and the hips a head drag moves.</summary>
-    private static IEnumerable<int> Touched((IkMove Moves, int Hips, PinChain? Chain, LimbRest LimbRest, ImmutableArray<HipAnchor> Anchors, ImmutableArray<int> Bent) solve) =>
+    private static IEnumerable<int> Touched((IkMove Moves, int Hips, PinChain? Chain, LimbRest LimbRest, ImmutableArray<HipAnchor> Anchors, ImmutableArray<int> Bent, ArmChain? Arm) solve) =>
         solve.Bent.Concat(solve.Anchors.Select(anchor => anchor.Bone)).Concat(solve.Moves == IkMove.Head ? [solve.Hips] : []);
 
     /// <summary>What a move does: <see cref="IkMove.None"/> leaves it to the plain edit.</summary>
@@ -126,6 +183,9 @@ internal sealed class IkDrag
 
     /// <summary>Whether a limb's, a strand's or a tongue's drag ran: its Bend shaped the pose, so the slider goes back to none after it (as in Instant Edit).</summary>
     public bool Reached { get; private set; }
+
+    /// <summary>Where the last whole-arm reach settled its aim (<see cref="IkMove.ArmReach"/> only).</summary>
+    public ArmStage Stage { get; private set; }
 
     /// <summary>
     /// <paramref name="pose"/> (model space, the gesture's start) with the move's solve: the primary bone aimed at its place there plus
@@ -158,6 +218,10 @@ internal sealed class IkDrag
             case IkMove.Head:
                 HeadSolver.Solve(skeleton, local, model, hips, chain!, aim, anchors.AsSpan(), pose);
                 break;
+            case IkMove.ArmReach:
+                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, arm!.Body, BackGazed);
+                Reached = true;
+                break;
         }
         var anchorMiss = 0f;
         foreach (var anchor in anchors)
@@ -167,6 +231,7 @@ internal sealed class IkDrag
             IkMove.Reach => chain!.Shape == PinChainShape.Limb ? "limb" : "strand",
             IkMove.Tongue => "tongue",
             IkMove.Hips => "hips",
+            IkMove.ArmReach => "whole arm: " + Stage.ToString().ToLowerInvariant(),
             _ => "head",
         };
         Last = new IkReport(solver, primary, skeleton.Bones[primary].Name, Names(bent), Names(anchors.Select(anchor => anchor.Bone)), aim,

@@ -75,10 +75,10 @@ internal readonly record struct PoseChange(Quaternion Turn, Vector3 Move, Vector
 
     /// <summary>
     /// Whether an IK move of this kind moves its bone by turning bones that hang below the gaze's turned ones, so its move is taken into the
-    /// parent's frame (<see cref="OutOfGaze"/>): a reach (a limb, a strand) or a tongue. A head or hip drag leans the spine below the gaze's
-    /// bones, which the gaze then aims again from, so its move stays as it is.
+    /// parent's frame (<see cref="OutOfGaze"/>): a reach (a limb, a strand, a whole arm) or a tongue. A head or hip drag leans the spine below the
+    /// gaze's bones, which the gaze then aims again from, so its move stays as it is.
     /// </summary>
-    public static bool Carried(IkMove moves) => moves is IkMove.Reach or IkMove.Tongue;
+    public static bool Carried(IkMove moves) => moves is IkMove.Reach or IkMove.Tongue or IkMove.ArmReach;
 
     /// <summary>
     /// <paramref name="pose"/> with the change made to <paramref name="bones"/> (indices in the partial, the primary among
@@ -189,4 +189,12 @@ internal sealed class GazeView
 
     /// <summary>The gaze's turn at <paramref name="bone"/>: from the bone as built to the bone as shown, on the left.</summary>
     public Quaternion Turn(int bone) => PoseGizmo.RootTurn(Shown[bone].Rotation, Built[bone].Rotation);
+
+    /// <summary>
+    /// Whether the gaze in <paramref name="capture"/> turned <paramref name="partial"/>'s chest (<see cref="GazeRig.Back"/>, a body gaze), which it
+    /// aims again every frame from the bones below: a whole-arm reach then leans the chest alone (<see cref="IkDrag.BackGazed"/>).
+    /// </summary>
+    public static bool TurnsBack(PartialSkeleton partial, PoseCapture capture) =>
+        capture.GazeTurned && capture.Partial == partial && partial.IndexOf(GazeRig.Back) is var back and >= 0 &&
+        1 - MathF.Abs(Quaternion.Dot(Quaternion.Normalize(capture.GazeBase[back].Rotation), Quaternion.Normalize(capture.Base[back].Rotation))) > 1e-6f;
 }

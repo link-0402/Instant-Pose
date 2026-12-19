@@ -47,6 +47,7 @@ internal static class GazeScenarios
         Scenarios.Run(ClearLeavesTheEdits);
         Scenarios.Run(GizmoTurnOnGazedHead);
         Scenarios.Run(IkMoveUnderGazedBack);
+        Scenarios.Run(WholeArmUnderGazedBack);
         Scenarios.Run(HeadDragUnderGaze);
         Scenarios.Run(PivotTurnUnderGaze);
         Scenarios.Run(StartDragUnderGaze);
@@ -777,6 +778,46 @@ internal static class GazeScenarios
         var final = writer.Frame(aim).Final;
         var miss = Vector3.Distance(final[hand].Position, shown + move);
         Assertions.Check(miss < 2e-3f && ik.Last!.Miss < 1e-3f, $"the hand as shown lands where the drag went ({miss * 1000:F2} mm off)");
+    }
+
+    /// <summary>
+    /// A whole-arm reach past the arm's reach under a body gaze: the gaze aims the chest again from the back bones below it every frame, so a
+    /// lean of those would move the chest's turn and the hand off where the solve put it. With <see cref="IkDrag.BackGazed"/> (as the editor
+    /// sets it from <see cref="GazeView.TurnsBack"/>) the back's stage leans the chest alone and the hand as shown lands where the solve says.
+    /// </summary>
+    static void WholeArmUnderGazedBack()
+    {
+        (float Shown, float Solved, string Solver, bool Turns) Reach(bool backGazed)
+        {
+            var writer = new Writer();
+            var aim = writer.Aim(70, 0, GazeParts.Body);
+            writer.Frame(aim);
+            var capture = writer.Frame(aim);
+            var hand = writer.At("j_te_l");
+            var shown = capture.Final[hand].Position;
+            var turns = GazeView.TurnsBack(writer.Partial, capture);
+            Assertions.Require(writer.Gestures.Begin(PoseFixture.Key, GestureMode.Start), "the hand drag begins");
+            var ik = new IkDrag(writer.Partial.Description!, hand, [hand], ["j_te_l"], new DragHolds { WholeArm = true }, true, false) { BackGazed = backGazed };
+            var move = new Vector3(-.15f, .2f, .6f);
+            var framed = new PoseChange(Quaternion.Identity, move, Vector3.One)
+                .OutOfGaze(GazeView.Of(writer.Partial, writer.Captures.Latest(PoseFixture.Key)!, writer.Gestures.Active!.StartOffsets), hand, PoseChange.Carried(ik.Moves));
+            Assertions.Require(writer.Gestures.Update(pose => ik.Move(pose, framed.Move, 0)), "the drag updates");
+            writer.Gestures.End();
+            var final = writer.Frame(aim).Final;
+            return (Vector3.Distance(final[hand].Position, shown + move), ik.Last!.Miss, ik.Last.Solver, turns);
+        }
+
+        var free = Reach(false);
+        var held = Reach(true);
+        Console.WriteLine($"  whole arm under a body gaze: shown {free.Shown * 1000:F1} mm off against the solve's {free.Solved * 1000:F1} mm ({free.Solver}) with the back free; " +
+                          $"{held.Shown * 1000:F1} mm against {held.Solved * 1000:F1} mm ({held.Solver}) with the chest alone");
+        Assertions.Check(free.Turns && held.Turns, "a body gaze turns the chest (GazeView.TurnsBack)");
+        Assertions.Check(held.Solver == "whole arm: back", $"the aim needs the back ({held.Solver})");
+        Assertions.Check(MathF.Abs(held.Shown - held.Solved) < 2e-3f, $"leaning the chest alone, the hand as shown is where the solve put it ({held.Shown * 1000:F1} against {held.Solved * 1000:F1} mm)");
+        var still = new Writer();
+        var unturned = !GazeView.TurnsBack(still.Partial, still.Frame(null));
+        var headOnly = still.Frame(still.Aim(70, 0, GazeParts.Head));
+        Assertions.Check(unturned && headOnly.GazeTurned && !GazeView.TurnsBack(still.Partial, headOnly), "no gaze, or the head's alone, turns no chest");
     }
 
     /// <summary>

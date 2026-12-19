@@ -5,11 +5,17 @@ namespace InstantPose.Posing;
 /// <summary>
 /// What a Drag on the hips or the head holds where it is, as the posing window's Hold boxes tick it: both feet and both hands
 /// the skeleton has, then the other selected bones that can hold. Each is ticked unless the user unticked it; a head drag's hands
-/// start unticked. Kept for each drag while the plugin runs; not saved. Copied from Instant Edit's <c>Ui/Timeline/DragHolds.cs</c>.
-/// Pure; the offline tests compile this file.
+/// start unticked. Also a hand drag's Whole arm box and its Hold head box (<see cref="ArmReachSolver"/>). Kept for each drag while the plugin
+/// runs; not saved. Copied from Instant Edit's <c>Ui/Timeline/DragHolds.cs</c>. Pure; the offline tests compile this file.
 /// </summary>
 internal sealed class DragHolds
 {
+    /// <summary>The Whole arm box: whether a hand's drag lets the clavicle and the back help it reach (<see cref="IkMove.ArmReach"/>). Off at first.</summary>
+    public bool WholeArm { get; set; }
+
+    /// <summary>The Hold head box beside it: whether the head keeps its facing when the back helps. On at first.</summary>
+    public bool ArmHoldsHead { get; set; } = true;
+
     /// <summary>The bones the Hold boxes always offer, when the skeleton has them and they can hold, with their labels.</summary>
     public static readonly ImmutableArray<(string Bone, string Label)> Ends =
         [(PinChains.FootL, "Left foot"), (PinChains.FootR, "Right foot"), ("j_te_l", "Left hand"), ("j_te_r", "Right hand")];

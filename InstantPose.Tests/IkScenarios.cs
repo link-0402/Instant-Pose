@@ -54,7 +54,11 @@ internal static class IkScenarios
 
     static readonly PartialKey Key = new(201, SkeletonSlot.Body, 0);
 
-    internal static PartialSkeleton Partial(out MotionTransform[] rest)
+    /// <summary>
+    /// The synthetic body as a partial and its rest model. With <paramref name="gameLeft"/> the left side's bones (<c>_l</c>) have their frames
+    /// turned half round about their length, Y and Z flipped, as the game's left side mirrors its right.
+    /// </summary>
+    internal static PartialSkeleton Partial(out MotionTransform[] rest, bool gameLeft = false)
     {
         var names = Body.Select(bone => bone.Name).ToArray();
         var parents = Body.Select(bone => (short)(bone.Parent == null ? -1 : Array.IndexOf(names, bone.Parent))).ToArray();
@@ -66,6 +70,10 @@ internal static class IkScenarios
                 child >= 0 && Body[child].At != Body[b].At ? Along(Body[child].At - Body[b].At) : parents[b] >= 0 ? rest[parents[b]].Rotation : Quaternion.Identity,
                 Vector3.One);
         }
+        if (gameLeft)
+            for (var b = 0; b < names.Length; b++)
+                if (names[b].EndsWith("_l", StringComparison.Ordinal))
+                    rest[b] = rest[b] with { Rotation = Quaternion.Normalize(rest[b].Rotation * Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI)) };
         var reference = new MotionTransform[names.Length];
         for (var b = 0; b < names.Length; b++)
             reference[b] = parents[b] < 0 ? rest[b] : MotionMath.Relative(rest[parents[b]], rest[b]);
@@ -79,9 +87,9 @@ internal static class IkScenarios
         return dot < -0.9999f ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) : Quaternion.Normalize(new Quaternion(Vector3.Cross(Vector3.UnitX, d), 1 + dot));
     }
 
-    internal static (SkeletonDescription Skeleton, MotionTransform[] Pose, Func<string, int> At) Setup()
+    internal static (SkeletonDescription Skeleton, MotionTransform[] Pose, Func<string, int> At) Setup(bool gameLeft = false)
     {
-        var partial = Partial(out var rest);
+        var partial = Partial(out var rest, gameLeft);
         var skeleton = partial.Description!;
         // The solver pose is the rest model, worked out as the solvers do it.
         var pose = skeleton.RestModel();

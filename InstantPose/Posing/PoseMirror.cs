@@ -235,6 +235,12 @@ internal static class PoseMirror
         return !twinTouches.Append(twin).Any(mine.Contains);
     }
 
+    /// <summary>
+    /// Whether the twin's IK move (built limb only, <see cref="IkDrag"/>'s <c>limbOnly</c>) answers the primary's: the same solve, or the limb's
+    /// reach after a whole-arm reach, the twin's hand reaching its own aim from where the primary's lean left its shoulder.
+    /// </summary>
+    public static bool TwinMoves(IkMove primary, IkMove twin) => primary == twin || primary == IkMove.ArmReach && twin == IkMove.Reach;
+
     /// <summary>Instant Edit's <c>PoseEdits.Body</c>:how the bone above both sides is turned from rest in <paramref name="model"/>; the body's middle turns with it.</summary>
     public static Quaternion Body(SkeletonDescription skeleton, MotionTransform[] model, MotionTransform[] rest, int bone, int twin) =>
         MotionMirror.CommonAncestor(skeleton, bone, twin) is var middle and >= 0

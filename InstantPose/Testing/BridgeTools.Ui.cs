@@ -533,13 +533,17 @@ internal sealed partial class BridgeTools
         };
     }
 
-    /// <summary>ik: sets the IK box, the Bend slider and the Hold boxes the primary bone's drag shows, as the window's controls do.</summary>
+    /// <summary>ik: sets the IK box, the Bend slider, the Whole arm and Hold head boxes and the Hold boxes the primary bone's drag shows, as the window's controls do.</summary>
     private string IkSettings(JsonObject arguments)
     {
         if (arguments["enabled"] is JsonValue)
             editor.Ik = Bool(arguments, "enabled");
         if (arguments["bend"] is JsonValue)
             editor.DragBend = Math.Clamp(Float(arguments, "bend"), -180, 180);
+        if (arguments["whole_arm"] is JsonValue)
+            editor.Holds.WholeArm = Bool(arguments, "whole_arm");
+        if (arguments["hold_head"] is JsonValue)
+            editor.Holds.ArmHoldsHead = Bool(arguments, "hold_head");
         if (arguments["holds"] is JsonObject holds)
         {
             var choice = editor.Choice;
@@ -693,6 +697,10 @@ internal sealed partial class BridgeTools
             ["tip"] = choice.Tip,
             ["bendShown"] = choice.Bends,
             ["bend"] = Round(editor.DragBend),
+            ["wholeArmShown"] = choice.Arms,
+            ["wholeArm"] = editor.Holds.WholeArm,
+            ["holdHead"] = editor.Holds.ArmHoldsHead,
+            ["wholeArmTip"] = choice.ArmTip,
             ["motionFrozen"] = editor.MotionFrozen,
             ["faceCameraTurnsHead"] = editor.FaceCameraTurnsHead,
         };

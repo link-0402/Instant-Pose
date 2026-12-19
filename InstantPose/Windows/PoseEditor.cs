@@ -220,7 +220,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         set => Set(config.Ik != value, () => config.Ik = value);
     }
 
-    /// <summary>The Hold boxes' ticks, kept while the plugin runs, as Instant Edit keeps them.</summary>
+    /// <summary>The Hold boxes' ticks and a hand drag's Whole arm and Hold head boxes, kept while the plugin runs, as Instant Edit keeps the ticks.</summary>
     public DragHolds Holds { get; } = new();
 
     /// <summary>The Bend slider: how far a hand's or a foot's drag turns the elbow or knee about the line to the aim, in degrees. Back to none after such a drag.</summary>
@@ -258,6 +258,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 {
                     Drags = false,
                     Bends = false,
+                    Arms = false,
                     Holds = DragHold.None,
                     Tip = $"{BoneNames.Readable(wanted.Primary!)} is locked. Unlock it to pose it.",
                 };
@@ -267,8 +268,17 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
                 {
                     Drags = false,
                     Bends = false,
+                    Arms = false,
                     Tip = $"{BoneNames.Readable(held)} is locked and this drag would bend it, so the gizmo moves the bone alone. Unlock it" +
                           (choice.Holds != DragHold.None ? " or untick it." : "."),
+                };
+            if (choice.Arms && Holds.WholeArm && Locks.Count > 0 && wanted.Skeleton is { } armSkeleton && PrimaryBone is { } hand &&
+                IkDrag.ArmLockIn(armSkeleton, hand.Name, Holds, Selection.Bones, LockedIn(Slot, hand.PartialIndex, armSkeleton)) is { } cut)
+                return choice with
+                {
+                    ArmTip = cut.HeadOnly
+                        ? $"{BoneNames.Readable(cut.Bone)} is locked, so the head isn't held while the back leans."
+                        : $"{BoneNames.Readable(cut.Bone)} is locked, so the shoulder and back don't help: the arm reaches on its own.",
                 };
             return choice;
         }
@@ -805,6 +815,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         TwinModes(partial, bones);
         ikDrag = ik && partial.Description is { } skeleton
             ? new IkDrag(skeleton, primaryIndex, gestureBones, Selection.Bones, Holds, ikMove, ikTurn, LockedIn(Slot, primary.PartialIndex, skeleton))
+            {
+                BackGazed = session.Captures.Latest(key) is { } shown && GazeView.TurnsBack(partial, shown),
+            }
             : null;
         TwinDrag(partial);
         return true;
@@ -813,8 +826,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>
     /// An IK move of a bone whose mirror mode gives its edits to its twin: the twin solves its own limb (or strand) to its own aim, its
     /// start place plus the move copied or mirrored, rather than taking the chain's turns bone by bone, which miss the mirrored place
-    /// on a pose that isn't symmetric. Holds as the primary's drag would; none when the twin is locked, its solve would bend a
-    /// locked bone, or the two solves share a bone (<see cref="PoseMirror.TwinSolvesApart"/>): the bone-by-bone rule then stands.
+    /// on a pose that isn't symmetric. Holds as the primary's drag would; a whole-arm reach's twin reaches with its limb alone on the pose the
+    /// primary's lean left (<see cref="PoseMirror.TwinMoves"/>). None when the twin is locked, its solve would bend a locked bone, or the two
+    /// solves share a bone (<see cref="PoseMirror.TwinSolvesApart"/>): the bone-by-bone rule then stands.
     /// </summary>
     private void TwinDrag(PartialSkeleton partial)
     {
@@ -826,8 +840,9 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         var twin = PoseMirror.TwinIndex(partial, primaryIndex);
         if (mode == MirrorMode.None || twin < 0 || twinLocked?.Invoke(twin) == true)
             return;
-        var drag = new IkDrag(skeleton, twin, [twin], Selection.Bones, Holds, true, false, LockedIn(Slot, partial.Index, skeleton));
-        if (drag.Moves != ikDrag.Moves || !PoseMirror.TwinSolvesApart(primaryIndex, ikDrag.Touches, twin, drag.Touches))
+        // A whole-arm reach's twin solves its limb alone, on the pose the primary's lean left: two leans would share the back.
+        var drag = new IkDrag(skeleton, twin, [twin], Selection.Bones, Holds, true, false, LockedIn(Slot, partial.Index, skeleton), limbOnly: true);
+        if (!PoseMirror.TwinMoves(ikDrag.Moves, drag.Moves) || !PoseMirror.TwinSolvesApart(primaryIndex, ikDrag.Touches, twin, drag.Touches))
             return;
         twinDrag = drag;
         twinIndex = twin;
@@ -1272,7 +1287,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// Reach to: the active bone moved once onto <paramref name="bone"/> of <paramref name="target"/>'s body skeleton (any tracked actor, this one
     /// too) as the game shows it now, stopped <paramref name="gap"/> metres short on the line back towards the bone (<see cref="BoneReach.Aim"/>).
     /// The aim, taken into the posed slot's model space, goes through the gizmo's drag (<see cref="GizmoBegin"/>, <see cref="GizmoStep"/>,
-    /// <see cref="GizmoEnd"/>) as the ray drop's hit does, so IK, Bend, Hold, mirror modes, locks and Customize+ behave as in a drag, and it is one
+    /// <see cref="GizmoEnd"/>) as the ray drop's hit does, so IK, Bend, Hold, Whole arm, mirror modes, locks and Customize+ behave as in a drag, and it is one
     /// undo step. Nothing follows the target afterwards. Refused, saying why (<see cref="BoneReach.Refusal"/>), while another edit is under way; an
     /// import's open preview is kept first, as its own undo step, by the drag's begin (<see cref="PoseGestures.Yield"/>), and the reach starts from
     /// the pose it shows. What it did, also in <see cref="LastGesture"/>; the miss in <see cref="LastReachMiss"/>.

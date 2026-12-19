@@ -1603,7 +1603,8 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The IK row, after Instant Edit's gizmo row (<c>Ui/Timeline/BoneEditor.cs</c>, <c>DrawGizmoChoice</c>): the IK box with its tip and the
-    /// Pivot box, the Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot.
+    /// Pivot box, the Hold boxes while a drag moves the hips, the head or a back bone, and the Bend slider while it drags a hand or a foot,
+    /// with a hand's Whole arm box above it.
     /// With no bone selected the IK box shows and sets the IK setting itself.
     /// </summary>
     private void DrawIk(PoseEditor editor)
@@ -1631,12 +1632,35 @@ internal sealed class PosingWindow : ToolWindow
             DrawHolds(editor, skeleton, choice.Holds == DragHold.Head, choice.Holds == DragHold.Head ? bone.Name : PinChains.Head);
         if (!choice.Bends)
             return;
+        if (choice.Arms)
+            DrawWholeArm(editor.Holds, choice.ArmTip);
         Ui.Label("Bend");
         var bend = editor.DragBend;
         ImGui.SetNextItemWidth(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X));
         if (ImGui.SliderFloat("##drag-bend", ref bend, -180, 180, "%.0f°", ImGuiSliderFlags.AlwaysClamp))
             editor.DragBend = Math.Clamp(bend, -180, 180);
         Ui.Tooltip("Rotates the knee or elbow around the limb while you drag. Ctrl+click to type a value.");
+    }
+
+    /// <summary>
+    /// A hand drag's Whole arm box (<see cref="IkMove.ArmReach"/>) and, while it is ticked, its Hold head box, with <paramref name="lockTip"/>
+    /// under them when a lock cuts either (<see cref="IkChoice.ArmTip"/>).
+    /// </summary>
+    private static void DrawWholeArm(DragHolds holds, string? lockTip)
+    {
+        var whole = holds.WholeArm;
+        if (Ui.Checkbox("Whole arm##drag-whole-arm", ref whole))
+            holds.WholeArm = whole;
+        Ui.Tooltip("The shoulder and back help the hand reach; the arm stays out of the body.");
+        if (!whole)
+            return;
+        ImGui.SameLine();
+        var head = holds.ArmHoldsHead;
+        if (Ui.Checkbox("Hold head##drag-arm-head", ref head))
+            holds.ArmHoldsHead = head;
+        Ui.Tooltip("The head keeps facing the same way while the back leans.");
+        if (lockTip != null)
+            Ui.HintWrapped(lockTip);
     }
 
     /// <summary>
