@@ -24,12 +24,12 @@ internal sealed record PoseLibraryEntry(string Path, string Name, bool Folder, s
 internal static class PoseLibrary
 {
     /// <summary>
-    /// <paramref name="entries"/> folders first, then poses, each by name or with <paramref name="newestFirst"/>
-    /// the newest first (by name when as new).
+    /// <paramref name="entries"/> folders first, the ones <paramref name="pinned"/> keeps before the others, then poses, each by name or with
+    /// <paramref name="newestFirst"/> the newest first (by name when as new).
     /// </summary>
-    public static List<PoseLibraryEntry> Sorted(IEnumerable<PoseLibraryEntry> entries, bool newestFirst)
+    public static List<PoseLibraryEntry> Sorted(IEnumerable<PoseLibraryEntry> entries, bool newestFirst, Func<PoseLibraryEntry, bool>? pinned = null)
     {
-        var folders = entries.OrderBy(entry => !entry.Folder);
+        var folders = entries.OrderBy(entry => !entry.Folder).ThenBy(entry => !(entry.Folder && pinned?.Invoke(entry) == true));
         return [.. newestFirst
             ? folders.ThenByDescending(entry => entry.Added).ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
             : folders.ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)];

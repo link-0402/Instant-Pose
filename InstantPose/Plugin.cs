@@ -156,11 +156,11 @@ public sealed class Plugin : IAsyncDalamudPlugin
         detailsWindow = new ExportDetailsWindow(textures);
         windowSystem.AddWindow(detailsWindow);
         posingWindow.Details = detailsWindow;
-        var library = new PoseLibraryState(configuration.PoseLibraryFolders, configuration.PoseFavourites, settings.Save,
+        var library = new PoseLibraryState(configuration.PoseLibraryFolders, configuration.PoseFavourites, configuration.PinnedPoseFolders, settings.Save,
             Path.Combine(pluginInterface.GetPluginConfigDirectory(), "AutoSaves"));
         // The scene library (P8.5): the user's scene folders, the autosaves first and read-only; no favourites are kept for scenes.
-        var sceneLibrary = new PoseLibraryState(configuration.SceneLibraryFolders, new HashSet<string>(StringComparer.Ordinal), settings.Save, library.AutoSaveRoot,
-            SceneRecords.Extension);
+        var sceneLibrary = new PoseLibraryState(configuration.SceneLibraryFolders, new HashSet<string>(StringComparer.Ordinal), configuration.PinnedSceneFolders,
+            settings.Save, library.AutoSaveRoot, SceneRecords.Extension);
         browserWindow = new PoseBrowserWindow(configuration, settings.Save, library, sceneLibrary, textures, posingWindow, detailsWindow);
         windowSystem.AddWindow(browserWindow);
         posingWindow.Library = browserWindow;

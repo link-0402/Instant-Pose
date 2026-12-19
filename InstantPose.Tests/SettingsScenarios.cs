@@ -186,7 +186,7 @@ internal static class SettingsScenarios
         var saves = 0;
         var hold = Hold(settings, () => saves++);
         var root = Path.Combine(Path.GetTempPath(), "InstantPoseSettings-" + Guid.NewGuid().ToString("N"));
-        var library = new PoseLibraryState(settings.Folders, settings.Favourites, hold.Save, Path.Combine(root, "AutoSaves"));
+        var library = new PoseLibraryState(settings.Folders, settings.Favourites, [], hold.Save, Path.Combine(root, "AutoSaves"));
         var saved = Path.Combine(root, "Saved");
         var unsaved = Path.Combine(root, "Unsaved");
         hold.Take();

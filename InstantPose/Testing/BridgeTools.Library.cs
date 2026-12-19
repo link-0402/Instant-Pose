@@ -48,15 +48,18 @@ internal sealed partial class BridgeTools
                 var work = OnFramework(() => folder == null || library.RootOf(folder) != null
                     ? library.Listing(folder, text, favourites)
                     : throw new ArgumentException("The folder isn't in the library."));
-                List<PoseLibraryEntry> found;
+                List<PoseLibraryEntry> listed;
                 try
                 {
-                    found = PoseLibrary.Sorted(work(CancellationToken.None), false);
+                    listed = work(CancellationToken.None);
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     throw new ArgumentException(e.Message);
                 }
+                // As the library sorts it: pinned folders first, but on its own folder list. The pins are read on the framework thread.
+                var roots = folder == null && text.Length == 0 && !favourites;
+                var found = OnFramework(() => PoseLibrary.Sorted(listed, false, roots ? null : entry => library.IsPinned(entry.Path)));
                 return OnFramework(() => new JsonObject
                 {
                     ["folder"] = folder,
@@ -278,7 +281,9 @@ internal sealed partial class BridgeTools
             ["picture"] = entry.Own ?? entry.Shared,
             ["scene"] = entry.Scene,
         };
-        if (!entry.Folder)
+        if (entry.Folder)
+            node["pinned"] = library.IsPinned(entry.Path);
+        else
         {
             node["favourite"] = library.IsFavourite(entry.Path);
             node["tags"] = library.Tags.Get(entry.Path, entry.Written) is { } tags

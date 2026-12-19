@@ -23,6 +23,8 @@ internal static class LibraryScenarios
         Scenarios.Run(EmbeddedImages);
         Scenarios.Run(FavouritesByRelativePath);
         Scenarios.Run(FavouritesAndTagsInSearch);
+        Scenarios.Run(PinnedFoldersSorted);
+        Scenarios.Run(PinsBySavedKey);
         Scenarios.Run(TagCacheByWriteTime);
         Scenarios.Run(TagsRead);
         Scenarios.Run(DetailsKeepTheBones);
@@ -198,6 +200,51 @@ internal static class LibraryScenarios
                          PoseFavourites.Set(favourites, [a], Path.Combine(b, "x.pose")) == null,
             "favourites: a second heart takes it out, an explicit off stays off, a pose outside the library can't be one");
     }
+
+    // ---- Pinned folders ----
+
+    static void PinnedFoldersSorted()
+    {
+        PoseLibraryEntry Entry(string name, bool folder, int year) =>
+            new(Path.Combine(Path.GetTempPath(), "LibraryA", name), name, folder, null, null, new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        PoseLibraryEntry[] entries = [Entry("Solo", true, 2024), Entry("b", false, 2018), Entry("_Freia", true, 2019), Entry("Alpha", true, 2020),
+            Entry("a", false, 2025), Entry("Zed", true, 2022)];
+        // The pose "b" is "pinned" too: only folders move.
+        var pins = new HashSet<string>(["_Freia", "Zed", "b"], StringComparer.Ordinal);
+        bool Pinned(PoseLibraryEntry entry) => pins.Contains(entry.Name);
+        string[] Names(bool newest, Func<PoseLibraryEntry, bool>? pinned) => [.. PoseLibrary.Sorted(entries, newest, pinned).Select(entry => entry.Name)];
+        Assertions.Check(Names(false, null).SequenceEqual(["Alpha", "Solo", "Zed", "_Freia", "a", "b"]),
+            "pinned folders: without pins the order is as before, _ after the letters");
+        Assertions.Check(Names(false, Pinned).SequenceEqual(["Zed", "_Freia", "Alpha", "Solo", "a", "b"]),
+            "pinned folders: by name, the pinned folders come first, then the other folders, then the poses as before");
+        Assertions.Check(Names(true, Pinned).SequenceEqual(["Zed", "_Freia", "Solo", "Alpha", "a", "b"]),
+            "pinned folders: newest first, the pinned folders come first, each group newest first, then the poses as before");
+    }
+
+    static void PinsBySavedKey() => InTemp(temp =>
+    {
+        var library = Path.Combine(temp, "Library");
+        var autoSaves = Path.Combine(temp, "AutoSaves");
+        var other = Path.Combine(temp, "Other");
+        var pins = new HashSet<string>(StringComparer.Ordinal);
+        var saves = 0;
+        var state = new PoseLibraryState([library], new HashSet<string>(StringComparer.Ordinal), pins, () => saves++, autoSaves);
+        var freia = Path.Combine(library, "Solo", "_Freia");
+        Assertions.Check(state.CanPin(freia) && state.SetPinned(freia) == true && pins.SetEquals(["Solo/_Freia"]) && saves == 1 && state.IsPinned(freia),
+            "pinned folders: a pin is keyed by the folder's path relative to its library folder, with forward slashes, and saved");
+        // The Bridge tool's folders: one inside the saved one, one elsewhere.
+        state.AddRoot(Path.Combine(library, "Solo"), persist: false);
+        state.AddRoot(other, persist: false);
+        Assertions.Check(state.IsPinned(freia) && !state.IsPinned(Path.Combine(library, "Solo")),
+            "pinned folders: a pin is read against the saved folder, not the Bridge tool's folder inside it");
+        Assertions.Check(state.SetPinned(library) == null && state.SetPinned(autoSaves) == null &&
+                         state.SetPinned(Path.Combine(autoSaves, "2026-01-01-00-00-00")) == null && state.SetPinned(Path.Combine(other, "Sub")) == null &&
+                         !state.CanPin(library) && !state.CanPin(Path.Combine(other, "Sub")) && pins.Count == 1 && saves == 1,
+            "pinned folders: a library folder itself, the autosaves and a folder only under the Bridge tool's can't be pinned, and nothing is saved");
+        Assertions.Check(state.SetPinned(freia) == false && pins.Count == 0 && saves == 2 && !state.IsPinned(freia) &&
+                         state.SetPinned(freia, false) == false && pins.Count == 0,
+            "pinned folders: a second pin unpins it, saved; an explicit off stays off");
+    });
 
     static void FavouritesAndTagsInSearch() => InTemp(root =>
     {
@@ -422,7 +469,7 @@ internal static class LibraryScenarios
         var savedRoots = new List<string> { library };
         var savedFavourites = new HashSet<string>(StringComparer.Ordinal);
         var saves = 0;
-        var state = new PoseLibraryState(savedRoots, savedFavourites, () => saves++, Path.Combine(temp, "AutoSaves"));
+        var state = new PoseLibraryState(savedRoots, savedFavourites, [], () => saves++, Path.Combine(temp, "AutoSaves"));
         // The Bridge tool's folders: one inside the saved one, one elsewhere.
         state.AddRoot(pack, persist: false);
         state.AddRoot(other, persist: false);

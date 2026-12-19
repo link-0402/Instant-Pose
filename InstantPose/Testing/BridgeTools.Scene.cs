@@ -94,12 +94,14 @@ internal sealed partial class BridgeTools
                 {
                     // As the library lists it: an autosave folder with the scene it holds.
                     var work = OnFramework(() => scenes.Listing(folder, string.Empty, false));
-                    found = Directory.Exists(folder) ? PoseLibrary.Sorted(work(CancellationToken.None), true) : [];
+                    found = Directory.Exists(folder) ? work(CancellationToken.None) : [];
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     throw new ArgumentException(e.Message);
                 }
+                // Pinned folders first, as the library sorts them; the pins are read on the framework thread.
+                found = OnFramework(() => PoseLibrary.Sorted(found, true, entry => scenes.IsPinned(entry.Path)));
                 return OnFramework(() => new JsonObject
                 {
                     ["testRoot"] = test,

@@ -19,7 +19,7 @@ namespace InstantPose.Windows;
 /// which its preview needs shown (its <see cref="ImportPreview.Seen"/> rule). The open preview is the pose applied, still following the
 /// panel's options: another pose clicked replaces it, from the pose before it, and it is kept as one undo step when the user moves on
 /// (another actor or tool, the panel closed); there is no Apply to press. The library is a window of its own because a tile grid doesn't fit the posing window's right pane. A heart marks favourites
-/// (Brio's), and a filter shows only them; a pose's tags (read for the tiles shown, never at
+/// (Brio's), and a filter shows only them; a folder's menu pins it to the top of the folders listed with it, a thumbtack marking it; a pose's tags (read for the tiles shown, never at
 /// scan time) show in its tooltip and the search finds them. The dice loads a random pose from the folder shown and below, skipping the race
 /// folders below it that don't name the actor's race (<see cref="PoseRaceFolders"/>). Save pose here saves the actor's pose in the folder shown, asking before it
 /// replaces one; a pose can be moved to the Recycle Bin or have its details edited. The autosave folder shows first and is read-only; an
@@ -368,9 +368,16 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             listError = task.Exception?.InnerException is DirectoryNotFoundException ? "The folder is gone." : ErrorText(task.Exception);
             return;
         }
-        entries = PoseLibrary.Sorted(task.Result, scenes || config.PoseLibraryNewestFirst);
+        entries = Sorted(task.Result, scenes || config.PoseLibraryNewestFirst);
         listError = null;
     }
+
+    // Whether the library's own folders show (the roots view), which keeps its order: no pins there.
+    private bool ShowingRoots => folder == null && filter.Trim().Length == 0 && !favouritesOnly;
+
+    /// <summary>The tiles in their order: folders first, the pinned ones before the others (but on the roots view), then poses.</summary>
+    private List<PoseLibraryEntry> Sorted(IEnumerable<PoseLibraryEntry> shown, bool newest) =>
+        PoseLibrary.Sorted(shown, newest, ShowingRoots ? null : entry => library.IsPinned(entry.Path));
 
     private void Note(string? text, bool warns = true, string? tooltip = null)
     {
@@ -951,6 +958,13 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             if (tags == null)
                 library.Tags.Request(entry.Path, entry.Written);
         }
+        // A pinned folder's thumbtack, where a pose's heart goes.
+        var pinned = entry.Folder && !ShowingRoots && library.IsPinned(entry.Path);
+        if (pinned)
+        {
+            var tack = new Vector2(20 * scale);
+            DrawGlyph(draw, FontAwesomeIcon.Thumbtack, new Vector2(min.X + size.X - pad - tack.X, min.Y + pad), tack, palette.Accent);
+        }
 
         // The name under the picture, in up to two lines; the tooltip has all of it.
         var textTop = boxMin.Y + box.Y + 4 * scale;
@@ -983,9 +997,9 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         }
 
         if (hovered)
-            ImGui.SetTooltip(overMore ? "More actions" : overHeart ? favourite ? "Remove from favourites" : "Add to favourites" : TileTooltip(entry, blocked, tags));
+            ImGui.SetTooltip(overMore ? "More actions" : overHeart ? favourite ? "Remove from favourites" : "Add to favourites" : TileTooltip(entry, blocked, tags, pinned));
         if (hasMenu)
-            DrawMenu(entry, favourite);
+            DrawMenu(entry, favourite, pinned);
 
         if (clicked && swallow == entry.Path)
             swallow = null;
@@ -1011,16 +1025,16 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
     /// <summary>
     /// Whether the tile has a menu: every pose or scene; an autosave folder holding a scene; a folder the user added, on the library's folder
-    /// list (the autosave folder itself has nothing to offer).
+    /// list (the autosave folder itself has nothing to offer); a folder that can be pinned, anywhere else.
     /// </summary>
     private bool HasMenu(PoseLibraryEntry entry) =>
-        !entry.Folder || entry.Scene != null || folder == null && filter.Trim().Length == 0 && !favouritesOnly && !library.ReadOnly(entry.Path);
+        !entry.Folder || entry.Scene != null || (ShowingRoots ? !library.ReadOnly(entry.Path) : library.CanPin(entry.Path));
 
     /// <summary>
-    /// The tile's menu, opened by a right-click or its ⋯: a library folder taken off the list, an autosave's scene loaded; a pose made a
-    /// favourite or not, its details edited, moved to the Recycle Bin. Escape closes it.
+    /// The tile's menu, opened by a right-click or its ⋯: a library folder taken off the list, an autosave's scene loaded, a folder pinned to
+    /// the top or unpinned; a pose made a favourite or not, its details edited, moved to the Recycle Bin. Escape closes it.
     /// </summary>
-    private void DrawMenu(PoseLibraryEntry entry, bool favourite)
+    private void DrawMenu(PoseLibraryEntry entry, bool favourite, bool pinned)
     {
         if (!ImGui.BeginPopupContextItem("##tile-menu"))
             return;
@@ -1036,10 +1050,15 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 if (blocked != null)
                     Ui.Hint(blocked);
             }
-            else if (ImGui.MenuItem("Remove from library"))
-                RemoveFolder(entry.Path);
-            else
-                Ui.Tooltip("Its files stay where they are.");
+            else if (ShowingRoots)
+            {
+                if (ImGui.MenuItem("Remove from library"))
+                    RemoveFolder(entry.Path);
+                else
+                    Ui.Tooltip("Its files stay where they are.");
+            }
+            else if (library.CanPin(entry.Path) && ImGui.MenuItem(pinned ? "Unpin" : "Pin to top"))
+                TogglePin(entry);
         }
         else
         {
@@ -1067,13 +1086,22 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             entries = [.. entries.Where(shown => shown != entry)];
     }
 
-    private string TileTooltip(PoseLibraryEntry entry, string? blocked, ImmutableArray<string>? tags)
+    /// <summary>Pins the folder to the top or unpins it, and puts the tiles in their new order at once.</summary>
+    private void TogglePin(PoseLibraryEntry entry)
+    {
+        if (library.SetPinned(entry.Path) != null)
+            entries = Sorted(entries, scenes || config.PoseLibraryNewestFirst);
+    }
+
+    private string TileTooltip(PoseLibraryEntry entry, string? blocked, ImmutableArray<string>? tags, bool pinned)
     {
         var text = entry.Name;
         // A search finds poses in folders below; say which.
         if ((filter.Trim().Length > 0 || favouritesOnly) && Path.GetDirectoryName(entry.Path) is { } parent &&
             (folder ?? library.RootOf(entry.Path)) is { } from && !string.Equals(parent, from, StringComparison.OrdinalIgnoreCase))
             text += "\n" + Path.GetRelativePath(from, parent);
+        if (pinned)
+            text += "\nPinned to the top";
         if (entry.Folder)
             return entry.Scene != null ? $"{text}\nHas a saved scene. Right-click or use the … button to load it."
                 : folder == null && filter.Trim().Length == 0 && !favouritesOnly && !library.ReadOnly(entry.Path)
@@ -1167,7 +1195,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
             return;
         config.PoseLibraryNewestFirst = newest;
         save();
-        entries = PoseLibrary.Sorted(entries, newest);
+        entries = Sorted(entries, newest);
         resetScroll = true;
     }
 

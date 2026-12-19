@@ -88,14 +88,14 @@ internal static class SceneLibraryScenarios
         Dated(old, 2020);
         Dated(made, 2025);
         Dated(mid, 2022);
-        var state = new PoseLibraryState([library], [], () => { }, Path.Combine(temp, "AutoSaves"), SceneRecords.Extension);
+        var state = new PoseLibraryState([library], [], [], () => { }, Path.Combine(temp, "AutoSaves"), SceneRecords.Extension);
         var listed = PoseLibrary.Sorted(state.Listing(library, "", false)(CancellationToken.None), true);
         Assertions.Check(listed.Select(entry => entry.Name).SequenceEqual(["Sub", "New", "Mid", "Old"]) && listed[0].Folder,
             "scene library: a folder lists its folders, then only its .ipscene files, the newest first");
         var found = state.Listing(null, "i", false)(CancellationToken.None);
         Assertions.Check(found.Where(entry => !entry.Folder).Select(entry => entry.Name).Order().SequenceEqual(["inner", "Mid"]),
             "scene library: a search finds scenes in and below the folders, never a pose or another file");
-        var poses = new PoseLibraryState([library], [], () => { }, Path.Combine(temp, "AutoSaves"));
+        var poses = new PoseLibraryState([library], [], [], () => { }, Path.Combine(temp, "AutoSaves"));
         Assertions.Check(poses.Listing(library, "", false)(CancellationToken.None) is [{ Name: "Sub" }, { Name: "pose" }],
             "pose library: the same folder lists only its poses");
         Assertions.Check(PoseLibrary.EmbeddedImage(SceneRecords.Write(Scene(Picture), out _)!, "Image", SceneRecords.MaximumBytes) is { Length: 11 } &&
@@ -123,7 +123,7 @@ internal static class SceneLibraryScenarios
         var library = Path.Combine(temp, "Scenes");
         var autoSaves = Path.Combine(temp, "AutoSaves");
         Directory.CreateDirectory(library);
-        var state = new PoseLibraryState([library], [], () => { }, autoSaves, SceneRecords.Extension);
+        var state = new PoseLibraryState([library], [], [], () => { }, autoSaves, SceneRecords.Extension);
         var target = new SceneTarget(state.ReadOnly);
         Assertions.Check(target.Current == null && target.SaveProblem == SceneTarget.NoTarget, "save: with no scene opened or saved, Save has nothing to write over");
 
@@ -239,7 +239,7 @@ internal static class SceneLibraryScenarios
             "load scene: an autosave folder holding scene.ipscene has its scene; one without, or a folder not named for its time, none");
         foreach (var extension in new[] { PoseLibrary.Extension, SceneRecords.Extension })
         {
-            var state = new PoseLibraryState([library], [], () => { }, autoSaves, extension);
+            var state = new PoseLibraryState([library], [], [], () => { }, autoSaves, extension);
             var listed = state.Listing(autoSaves, "", false)(CancellationToken.None).ToDictionary(entry => entry.Name, entry => entry.Scene);
             Assertions.Check(listed["2026-12-05-10-00-00"] == Path.Combine(with, PoseAutoSaves.SceneFile) && listed["2026-12-05-09-00-00"] == null && listed["Kept"] == null,
                 $"load scene ({extension}): the autosave list offers Load scene only on a folder holding a scene");

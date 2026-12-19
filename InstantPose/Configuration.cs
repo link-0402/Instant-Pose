@@ -127,6 +127,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Favourite poses, by path relative to their library folder (Brio's <c>Library.Favorites</c>, <see cref="Posing.PoseFavourites"/>).</summary>
     public HashSet<string> PoseFavourites { get; set; } = [];
 
+    /// <summary>The pose library's folders pinned to the top of their listing, keyed as favourites are (<see cref="Windows.PoseLibraryState.SetPinned"/>).</summary>
+    public HashSet<string> PinnedPoseFolders { get; set; } = [];
+
     /// <summary>Whether each edited actor's pose is saved now and then (Brio's <c>AutoSaveSystemEnabled</c>, on by default).</summary>
     public bool AutoSave { get; set; } = true;
 
@@ -192,6 +195,9 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>The scene library's folders (p8-map decision 6, Ktisis's <c>CustomLocations</c>); none until the user adds one. The autosaves show first, read-only.</summary>
     public List<string> SceneLibraryFolders { get; set; } = [];
+
+    /// <summary>The scene library's folders pinned to the top of their listing, keyed as the pose library's are.</summary>
+    public HashSet<string> PinnedSceneFolders { get; set; } = [];
 
     /// <summary>
     /// Whether other plugins may pose through Instant Pose's own IPC (p8-map decision 8, Brio's <c>EnableBrioIPC</c>, on by default); off, its

@@ -10,10 +10,11 @@ namespace InstantPose.Windows;
 /// a pose only under such a folder is a favourite in memory alone. The tag cache every tile reads from. Framework thread, but for
 /// <see cref="Listing"/>'s work, which runs on a task over copies taken when it is made. The scene library (P8.5) is a second one, over the
 /// configuration's scene folders, whose files are the ones ending in <paramref name="extension"/>. An autosave folder that holds a scene is
-/// listed with it (<see cref="PoseLibraryEntry.Scene"/>), for "Load scene". No game access: the offline tests compile this file.
+/// listed with it (<see cref="PoseLibraryEntry.Scene"/>), for "Load scene". The folders pinned to the top of their listing are kept in
+/// <paramref name="savedPins"/>, keyed as favourites are (<see cref="SetPinned"/>). No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> savedFavourites, Action save, string autoSaveRoot,
-    string extension = PoseLibrary.Extension)
+internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> savedFavourites, HashSet<string> savedPins, Action save,
+    string autoSaveRoot, string extension = PoseLibrary.Extension)
 {
     /// <summary>The most a search or the favourites find.</summary>
     public const int SearchLimit = 500;
@@ -119,6 +120,33 @@ internal sealed class PoseLibraryState(List<string> savedRoots, HashSet<string> 
             else
                 favourites.Remove(key);
         }
+    }
+
+    // A folder's pin key: its path relative to the saved library folder it is in; null for a library folder itself, a folder only under one
+    // the Bridge tool added, and the autosaves (read-only).
+    private string? PinKey(string path) => ReadOnly(path) ? null : PoseFavourites.Key(SavedRoots, path);
+
+    /// <summary>Whether the folder can be pinned (<see cref="SetPinned"/>).</summary>
+    public bool CanPin(string path) => PinKey(path) != null;
+
+    /// <summary>Whether the folder is pinned to the top of its listing.</summary>
+    public bool IsPinned(string path) => PinKey(path) is { } key && savedPins.Contains(key);
+
+    /// <summary>
+    /// Pins a folder to the top of its listing or not (the other way round when <paramref name="on"/> is null), saved; its state after, or
+    /// null when it can't be pinned: a library folder itself, one only under a folder the Bridge tool added, or an autosave folder.
+    /// </summary>
+    public bool? SetPinned(string path, bool? on = null)
+    {
+        if (PinKey(path) is not { } key)
+            return null;
+        var wanted = on ?? !savedPins.Contains(key);
+        if (wanted)
+            savedPins.Add(key);
+        else
+            savedPins.Remove(key);
+        save();
+        return wanted;
     }
 
     /// <summary>Back to the saved folders and favourites, dropping those changed without saving.</summary>
