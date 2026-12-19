@@ -72,6 +72,11 @@ internal static class LightFixtureScenarios
         Assertions.Check(Is("Hard spot", spot, 2, Vector2.One, LightFixtures.Shadows) && Named("Hard spot").Values().SpotLightAngleDegrees == 25, "hard spot: spot 25 / 2");
         Assertions.Check(Is("Window", flat, 5, new Vector2(1f, 1.4f), LightFixtures.Shadows, LightFixtures.Linear) && Named("Window").Values().FlatLightSkewAngleDegrees != Vector2.Zero,
             "window: flat 1.0 x 1.4, edge 5, linear, skewed for the sun, shadows");
+        Assertions.Check(Named("Window").Range == 5 && Named("Window").Values().Range == 5, "window: an explicit 5 m beam depth, not the flat light's 10");
+        Assertions.Check(LightFixtures.All.Where(fixture => fixture.Shape == flat).All(fixture => fixture.Values().Range > LightFixtures.SpawnDistance),
+            "every flat fixture's beam reaches past the spawn distance");
+        Assertions.Check(LightFixtures.All.All(fixture => fixture.Values().FalloffFactor == LightDefaults.For(fixture.Shape)!.Value.FalloffFactor),
+            "every fixture keeps its shape's falloff factor");
         Assertions.Check(Is("Practical lamp", point, 0.5f, Vector2.One, LightFixtures.NoShadows, LightFixtures.Cubic) && Named("Practical lamp").Kelvin == 2700 &&
                          Named("Practical lamp").Values().Range <= 1.5f, "practical lamp: point, cubic, 2700 K, a short range");
         Assertions.Check(Is("Bare bulb", point, 0.5f, Vector2.One, LightFixtures.NoShadows), "bare bulb: point, quadratic");
@@ -126,11 +131,13 @@ internal static class LightFixtureScenarios
                          LightFixtures.Shown(lights.Find(made.Id)!.Fixture, lights.Read(made.Id)!.Value.Values) == LightFixtures.Custom, "an edit by hand: Custom");
 
         var placed = new Vector3(4, 5, 6);
-        lights.Set(made.Id, live with { Position = placed }, LightFields.Position);
+        lights.Set(made.Id, live with { Position = placed, FalloffFactor = 3 }, LightFields.Position | LightFields.FalloffFactor);
         Assertions.Check(lights.SetFixture(made.Id, Named("Beauty dish")) == null && lights.Find(made.Id) is { Fixture: "Beauty dish" }, "a fixture picked: its name kept");
         var dish = lights.Read(made.Id)!.Value.Values;
         Assertions.Check(Named("Beauty dish").Matches(dish) && dish.Intensity == Named("Beauty dish").Intensity && dish.Position == placed && dish.Rotation == live.Rotation,
             "its fields written, the position and rotation left");
+        Assertions.Check(dish.FalloffFactor == Named("Beauty dish").Values().FalloffFactor && (LightList.FixtureFields & LightFields.FalloffFactor) != 0,
+            "the falloff factor the fixture's intensity assumes written over the light's 3 (an imported world light's own)");
         Assertions.Check(LightFixtures.Shown(lights.Find(made.Id)!.Fixture, dish) == "Beauty dish", "shown as the beauty dish again");
 
         var (clone, _) = lights.Clone(made.Id);
@@ -227,6 +234,16 @@ internal static class LightFixtureScenarios
         }
         Assertions.Check(Spoilt(new JsonArray(1)) != null && Spoilt(new JsonArray(1, 2, 3)) != null && Spoilt(1.5f) != null && Spoilt(new JsonArray(1, JsonNode.Parse("1e39"))) != null,
             "refused: a scale of the wrong length, a lone number, or one that isn't finite");
+        Assertions.Check(Spoilt(new JsonArray(0, 1)) is { } zero && zero.Contains("scale", StringComparison.Ordinal) && Spoilt(new JsonArray(1, -0.5f)) != null &&
+                         Spoilt(new JsonArray(20.5f, 1)) != null && Spoilt(new JsonArray(1, 100)) != null,
+            $"refused: a side at 0 or below, or past 20 ({Spoilt(new JsonArray(0, 1))})");
+        Assertions.Check(Spoilt(new JsonArray(20, 0.005f)) == null && Spoilt(new JsonArray(0.01f, 20)) == null, "kept: just above 0, and 20");
+        var clamped = LightRecords.From("Rim", strip with { Scale = new Vector2(0, 50) }, true, CameraAnchor.None, Vector3.Zero);
+        Assertions.Check(clamped.Values.Scale == new Vector2(LightValues.MinScale, LightValues.MaxScale) && LightRecords.Problem(clamped) == null &&
+                         LightRecords.From("Rim", strip with { Scale = new Vector2(-3, 7) }, true, CameraAnchor.None, Vector3.Zero).Values.Scale == new Vector2(0.01f, 7),
+            "a record made from a light holds its scale to 0.01 to 20 (a world light's copy may hold any), so it can always be written");
+        Assertions.Check((strip with { Scale = new Vector2(0, 50) }).Problem(LightFields.All) == null, "a light's own values take any finite scale (a world light's import)");
+        Assertions.Check(LightRecords.Problem(new LightRecord("Odd", strip with { Scale = new Vector2(0, 1) })) != null, "a record built with a zero scale has a problem");
         var unknown = LightRecords.Write(record);
         unknown[LightRecords.FixtureKey] = "Moon";
         Assertions.Check(LightRecords.Read(JsonNode.Parse(unknown.ToJsonString()), out _) is { Fixture: "Moon" } moon && LightFixtures.Shown(moon.Fixture, moon.Values) == LightFixtures.Custom,
@@ -236,6 +253,7 @@ internal static class LightFixtureScenarios
 
         var store = new LightPresetStore(null);
         Assertions.Check(store.Save(record) == null && store.Find("Rim") is { Fixture: "Strip softbox" } saved && saved.Values.Scale == strip.Scale, "a preset keeps the scale and the fixture");
+        Assertions.Check(store.Save(new LightRecord("Huge", strip with { Scale = new Vector2(1, 21) })) != null && store.Find("Huge") == null, "a preset with a scale past 20 is refused");
     }
 
     static void ScaleField()

@@ -474,7 +474,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
         {
             var scale = live.Scale;
             if (Row("Size", "Width and height of the lit area, about 1 m each at 1.", LightFields.Scale, lights,
-                    () => ImGui.DragFloat2("##scale", ref scale, .01f, .01f, 20f, "%.2f")))
+                    () => ImGui.DragFloat2("##scale", ref scale, .01f, LightValues.MinScale, LightValues.MaxScale, "%.2f", ImGuiSliderFlags.AlwaysClamp)))
                 Write(lights, live with { Scale = scale }, LightFields.Scale);
         }
         if ((shown & LightFields.FlatLightSkewAngleDegrees) != 0)

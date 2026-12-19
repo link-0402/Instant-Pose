@@ -5,7 +5,7 @@ namespace InstantPose.Game;
 /// <summary>
 /// A named light fixture (contact-reach-hints-fixtures-map L1, §4 and §7): field values over a light of the shape, made at the camera as a shape
 /// is. <paramref name="Kelvin"/> is the colour's temperature (null: the shape's neutral white), <paramref name="Range"/> its range in metres (0:
-/// the shape's), <paramref name="Skew"/> and <paramref name="Scale"/> a flat light's. <paramref name="Intensity"/> is the starting intensity for a
+/// the shape's; a flat light's beam depth), <paramref name="Skew"/> and <paramref name="Scale"/> a flat light's. The falloff factor is the shape's. <paramref name="Intensity"/> is the starting intensity for a
 /// subject about <see cref="LightFixtures.SpawnDistance"/> from the camera: a quarter of the white 20 at 2 m that saturates (vault, Environment
 /// Time Weather and Lights), by the falloff type's curve; the short-range practicals are set for a subject beside them instead. Every value is a
 /// starting point, tuned in game later.
@@ -95,7 +95,8 @@ internal static class LightFixtures
             Vector2.Zero, Vector2.One),
         new("Ring light", "A wide, soft light from the camera that fills in shadows.", Spot, NoShadows, null, KeyAt(Quadratic, SpawnDistance), Quadratic, 90f, 30f, 0f,
             Vector2.Zero, Vector2.One),
-        new("Window", "Daylight through a window, slanting down like the sun.", Flat, Shadows, null, KeyAt(Linear, SpawnDistance), Linear, 45f, 5f, 0f,
+        // Range is a flat light's beam depth (S0 probe 4): an explicit 5 m, past the subject at the spawn distance.
+        new("Window", "Daylight through a window, slanting down like the sun.", Flat, Shadows, null, KeyAt(Linear, SpawnDistance), Linear, 45f, 5f, 5f,
             new Vector2(0.35f, 0f), new Vector2(1f, 1.4f)),
         new("Practical lamp", "A warm table lamp that lights only what's close to it.", Point, NoShadows, 2700f, KeyAt(Cubic, 0.7f, 0.5f), Cubic, 45f, 0.5f, 1f,
             Vector2.Zero, Vector2.One),

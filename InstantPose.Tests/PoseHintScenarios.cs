@@ -9,7 +9,7 @@ namespace InstantPose.Tests;
 /// <summary>
 /// The pose hints (P1): each axis past its range on several bones, the Warn and Bad thresholds and the edge, backwards hinges, the neck and head
 /// together, bones the table doesn't list, the order, the wording, Fix on one bone and Fix all through a gesture (one undo step each), the pose the
-/// hints read, and the hint book's ignores and its rules for when to check again; the rings' setting.
+/// hints read, only edited bones flagged, and the hint book's ignores and its rules for when to check again; the rings' setting.
 /// </summary>
 internal static class PoseHintScenarios
 {
@@ -26,6 +26,7 @@ internal static class PoseHintScenarios
         Scenarios.Run(FixedTouchesOnlyItsBone);
         Scenarios.Run(FixedHeadTiltAndLocks);
         Scenarios.Run(FixAndFixAllOneUndoStepEach);
+        Scenarios.Run(OnlyEditedBonesFlagged);
         Scenarios.Run(IgnorePerActorUntilCleared);
         Scenarios.Run(WhenToCheckAgain);
         Scenarios.Run(RingsSetting);
@@ -140,18 +141,26 @@ internal static class PoseHintScenarios
         Assertions.Check(spine.Count == 1 && !spine[0].Backwards, "a joint that isn't a hinge never bends backwards");
     }
 
-    /// <summary>The neck's and head's bends add up: past 40° together is a hint on j_kubi though each is inside its own range; opposite bends cancel.</summary>
+    /// <summary>
+    /// The neck's and head's bends add up: past 59° forward or 65° back together is a hint on j_kubi though each is inside its own range; the
+    /// vanilla extremes (53.8° down, 60.1° up) are not; opposite bends cancel.
+    /// </summary>
     static void NeckAndHeadTogether()
     {
         var (_, skeleton, at) = Setup();
         var (neck, head) = (at("j_kubi"), at("j_kao"));
-        var warn = Check(skeleton, (neck, new(0, 0, 25)), (head, new(0, 0, 25)));
+        Assertions.Check(PoseHints.HeadTiltForward == 59 && PoseHints.HeadTiltBack == 65 && PoseHints.HeadTiltLimit(1) == 59 && PoseHints.HeadTiltLimit(-1) == 65,
+            "the tilt limits: 59° forward, 65° back");
+        Assertions.Check(Check(skeleton, (neck, new(0, 0, 25)), (head, new(0, 0, 25))).Count == 0 && Check(skeleton, (neck, new(0, 0, 28)), (head, new(0, 0, 25.8f))).Count == 0 &&
+                         Check(skeleton, (neck, new(0, 0, -35)), (head, new(0, 0, -25.1f))).Count == 0,
+            "50° forward (the old limit's Warn), the survey's 53.8° down and 60.1° up: no hint");
+        var warn = Check(skeleton, (neck, new(0, 0, 35)), (head, new(0, 0, 34)));
         Assertions.Check(warn.Count == 1 && Is(warn[0], "j_kubi", HintAxis.HeadTilt, 10, HintSeverity.Warn) && warn[0].Side == null,
-            "25° each, inside their own ranges, is 10° past together: a Warn");
-        var bad = Check(skeleton, (neck, new(0, 0, 35)), (head, new(0, 0, 35)));
-        Assertions.Check(bad.Count == 1 && Is(bad[0], "j_kubi", HintAxis.HeadTilt, 30, HintSeverity.Bad), "35° each is 30° past: Bad");
-        var down = Check(skeleton, (neck, new(0, 0, -30)), (head, new(0, 0, -20)));
-        Assertions.Check(down.Count == 1 && Is(down[0], "j_kubi", HintAxis.HeadTilt, 10, HintSeverity.Warn), "the other way counts too");
+            "35° and 34°, inside their own ranges, is 10° past forward together: a Warn");
+        var bad = Check(skeleton, (neck, new(0, 0, 45)), (head, new(0, 0, 38)));
+        Assertions.Check(bad.Count == 1 && Is(bad[0], "j_kubi", HintAxis.HeadTilt, 24, HintSeverity.Bad), "45° and 38° is 24° past (Bad past 0.3 x 59): Bad");
+        var up = Check(skeleton, (neck, new(0, 0, -40)), (head, new(0, 0, -35)));
+        Assertions.Check(up.Count == 1 && Is(up[0], "j_kubi", HintAxis.HeadTilt, 10, HintSeverity.Warn), "the other way counts too, from 65°");
         Assertions.Check(Check(skeleton, (neck, new(0, 0, 30)), (head, new(0, 0, -30))).Count == 0, "opposite bends cancel out");
         Assertions.Check(Check(skeleton, (neck, new(0, 30, 0)), (head, new(0, 30, 0))).Count == 0, "only the bends add up, not the sideways swings");
         Assertions.Check(PoseHints.BonesOf(warn[0]).SequenceEqual(["j_kubi", "j_kao"]) && PoseHints.BonesOf(new PoseHint("j_te_l", MotionSide.Left, HintAxis.Twist, 3, HintSeverity.Warn)).SequenceEqual(["j_te_l"]),
@@ -219,21 +228,26 @@ internal static class PoseHintScenarios
     {
         var (_, skeleton, at) = Setup();
         var (neck, head, elbow) = (at("j_kubi"), at("j_kao"), at("j_ude_b_l"));
-        var pose = NaturalScenarios.Posed(skeleton, (neck, new(5, 3, 30)), (head, new(-4, 2, 30)));
+        var pose = NaturalScenarios.Posed(skeleton, (neck, new(5, 3, 38)), (head, new(-4, 2, 38)));
         var hints = PoseHints.Check(skeleton, pose);
         var fixedTilt = PoseHints.Fixed(skeleton, pose, hints);
         var local = MotionMath.LocalSpace(skeleton, fixedTilt);
         var (neckAngles, headAngles) = (JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, local[neck].Rotation),
             JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, local[head].Rotation));
-        Assertions.Check(hints.Count == 1 && MathF.Abs(neckAngles.Z + headAngles.Z - PoseHints.HeadTiltLimit) < .05f && MathF.Abs(neckAngles.Z - headAngles.Z) < .05f,
-            $"the tilt fix shares the cut: {neckAngles.Z:F2} + {headAngles.Z:F2} is 40");
+        Assertions.Check(hints.Count == 1 && MathF.Abs(neckAngles.Z + headAngles.Z - PoseHints.HeadTiltForward) < .05f && MathF.Abs(neckAngles.Z - headAngles.Z) < .05f,
+            $"the tilt fix shares the cut: {neckAngles.Z:F2} + {headAngles.Z:F2} is 59");
         Assertions.Check(MathF.Abs(neckAngles.X - 5) < .05f && MathF.Abs(headAngles.Y - 2) < .05f, "their twists and sideways swings stay");
         Assertions.Check(PoseHints.Check(skeleton, fixedTilt).Count == 0, "and the tilt hint is gone");
         var headHeld = PoseHints.Fixed(skeleton, pose, hints, b => b == head);
         var heldLocal = MotionMath.LocalSpace(skeleton, headHeld);
         Assertions.Check(PoseFixture.Near(heldLocal[head], MotionMath.LocalSpace(skeleton, pose)[head]) &&
-                         MathF.Abs(JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, heldLocal[neck].Rotation).Z - 10) < .05f,
+                         MathF.Abs(JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, heldLocal[neck].Rotation).Z - 21) < .05f,
             "with the head locked the neck takes the whole cut");
+        var back = NaturalScenarios.Posed(skeleton, (neck, new(0, 0, -40)), (head, new(0, 0, -40)));
+        var backLocal = MotionMath.LocalSpace(skeleton, PoseHints.Fixed(skeleton, back, PoseHints.Check(skeleton, back)));
+        Assertions.Check(MathF.Abs(JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, backLocal[neck].Rotation).Z +
+                                   JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, backLocal[head].Rotation).Z + PoseHints.HeadTiltBack) < .05f,
+            "bent back, the fix stops at 65° back");
         var bent = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, Limit(skeleton, elbow).SwingZ.Hi + 30)));
         var lockedElbow = PoseHints.Fixed(skeleton, bent, PoseHints.Check(skeleton, bent), b => b == elbow);
         Assertions.Check(Same(lockedElbow, bent, Enumerable.Range(0, bent.Length)), "a locked elbow keeps its pose");
@@ -279,6 +293,38 @@ internal static class PoseHintScenarios
         Assertions.Check(undone.Count == 1 && undone[0].Bone == "j_asi_b_l", "and the knee's hint comes back, read straight from the edits");
     }
 
+    /// <summary>
+    /// Only bones that carry an edit are flagged: a base pose (the game's animation) past a range shows nothing until the bone is edited; the
+    /// neck and head's tilt shows when either is edited.
+    /// </summary>
+    static void OnlyEditedBonesFlagged()
+    {
+        var (partial, skeleton, at) = Setup();
+        var (elbow, wrist, neck, head) = (at("j_ude_b_l"), at("j_te_l"), at("j_kubi"), at("j_kao"));
+        var posed = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, Limit(skeleton, elbow).SwingZ.Hi + 20)), (wrist, new(Limit(skeleton, wrist).Twist.Hi + 10, 0, 0)),
+            (neck, new(0, 0, 40)), (head, new(0, 0, 35)));
+        Assertions.Check(PoseHints.Check(skeleton, posed).Count == 3, "every bone counted as edited: the elbow, the wrist and the tilt");
+        Assertions.Check(PoseHints.Check(skeleton, posed, _ => false).Count == 0, "no bone edited: no hint, however far past");
+        var elbowOnly = PoseHints.Check(skeleton, posed, b => b == elbow);
+        Assertions.Check(elbowOnly.Count == 1 && elbowOnly[0].Bone == "j_ude_b_l", "the edited elbow is flagged, the unedited wrist below it isn't");
+        Assertions.Check(PoseHints.Check(skeleton, posed, b => b == head) is [{ Axis: HintAxis.HeadTilt }] && PoseHints.Check(skeleton, posed, b => b == neck) is [{ Axis: HintAxis.HeadTilt }],
+            "the tilt shows with the head or the neck edited");
+
+        // The editor's path: the base pose (as an animation) holds the elbow past its range; the edit store decides.
+        var captures = new PoseCaptures();
+        var store = new EditStore();
+        var capture = PoseFixture.Frame(captures, store, partial, posed, Key);
+        Assertions.Check(PoseHints.Check(skeleton, PoseHints.Source(capture, store.Snapshot, Key), PoseHints.Edited(partial, store.Snapshot, Key)).Count == 0,
+            "an animation alone past its ranges: no hint");
+        store.Set(new BoneKey(Key.ObjectIndex, Key.Slot, Key.Partial, "j_ude_b_l"), BoneOffset.Identity with { Position = new Vector3(0, 0, .001f) });
+        capture = PoseFixture.Frame(captures, store, partial, posed, Key);
+        var edited = PoseHints.Check(skeleton, PoseHints.Source(capture, store.Snapshot, Key), PoseHints.Edited(partial, store.Snapshot, Key));
+        Assertions.Check(edited.Count == 1 && edited[0].Bone == "j_ude_b_l", "the same elbow given an edit: flagged");
+        store.Set(new BoneKey(Key.ObjectIndex, Key.Slot, Key.Partial, "j_ude_b_l"), BoneOffset.Identity);
+        Assertions.Check(!PoseHints.Edited(partial, store.Snapshot, Key)(elbow) && !PoseHints.Edited(partial, store.Snapshot, Key)(-1),
+            "an identity offset is no edit; a bone outside the partial neither");
+    }
+
     static void IgnorePerActorUntilCleared()
     {
         var book = new PoseHintBook();
@@ -311,20 +357,29 @@ internal static class PoseHintScenarios
     {
         var book = new PoseHintBook();
         object edits = new object(), partial = new object(), newer = new object();
-        Assertions.Check(book.Due(201, edits, partial, 100, false, false, false), "the first check is due");
-        Assertions.Check(!book.Due(201, edits, partial, 100, true, false, false), "never under a gesture");
+        Assertions.Check(book.Due(201, edits, partial, 100, false, false), "the first check is due");
+        Assertions.Check(!book.Due(201, edits, partial, 100, true, false), "never under a gesture");
         book.Store(201, edits, partial, 100, []);
-        Assertions.Check(!book.Due(201, edits, partial, 101, false, false, false), "nothing changed: not due");
-        Assertions.Check(book.Due(201, newer, partial, 101, false, false, false), "the edits changed (an edit, undo, reset, import): due at once");
-        Assertions.Check(!book.Due(201, newer, partial, 101, true, false, false), "but not while a drag is under way");
-        Assertions.Check(book.Due(201, edits, new object(), 101, false, false, false), "the body rebuilt: due");
-        Assertions.Check(book.Due(202, edits, partial, 101, false, false, false), "another actor picked: due");
-        Assertions.Check(!book.Due(201, edits, partial, 110, false, false, true) && book.Due(201, edits, partial, 100 + PoseHintBook.Interval, false, false, true),
-            "while an animation plays: every 15 frames");
-        Assertions.Check(!book.Due(201, newer, partial, 105, false, true, false) && book.Due(201, newer, partial, 115, false, true, false),
+        Assertions.Check(!book.Due(201, edits, partial, 101, false, false), "nothing changed: not due");
+        Assertions.Check(book.Due(201, newer, partial, 101, false, false), "the edits changed (an edit, undo, reset, import): due at once");
+        Assertions.Check(!book.Due(201, newer, partial, 101, true, false), "but not while a drag is under way");
+        Assertions.Check(book.Due(201, edits, new object(), 101, false, false), "the body rebuilt: due");
+        Assertions.Check(book.Due(202, edits, partial, 101, false, false), "another actor picked: due");
+        Assertions.Check(!book.Due(201, edits, partial, 110, false, false) && book.Due(201, edits, partial, 100 + PoseHintBook.Interval, false, false),
+            "nothing changed (the base pose may have: an animation played, paused or seeked, a freeze): every 15 frames");
+        Assertions.Check(!book.Due(201, edits, partial, 100 + PoseHintBook.Interval, true, false), "but never under a gesture");
+        Assertions.Check(!book.Due(201, newer, partial, 105, false, true) && book.Due(201, newer, partial, 115, false, true),
             "a preview's changes: at most every 15 frames");
         book.Invalidate();
-        Assertions.Check(book.Due(201, edits, partial, 101, false, false, false), "invalidated: due");
+        Assertions.Check(book.Due(201, edits, partial, 101, false, false), "invalidated: due");
+
+        var elbow = new PoseHint("j_ude_b_l", MotionSide.Left, HintAxis.Bend, 20, HintSeverity.Bad, true);
+        book.Store(201, edits, partial, 200, [elbow]);
+        var shown = book.For(201);
+        book.Store(201, edits, partial, 215, [elbow]);
+        Assertions.Check(ReferenceEquals(shown, book.For(201)) && !book.Due(201, edits, partial, 216, false, false), "a recheck with the same hints keeps the list and counts as a check");
+        book.Store(201, edits, partial, 230, [elbow with { Degrees = 21 }]);
+        Assertions.Check(!ReferenceEquals(shown, book.For(201)) && book.For(201)[0].Degrees == 21, "changed hints: a new list");
     }
 
     static void RingsSetting()

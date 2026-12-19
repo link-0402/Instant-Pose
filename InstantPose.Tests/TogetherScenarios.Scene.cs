@@ -355,11 +355,24 @@ internal static partial class TogetherScenarios
         var old = (JsonObject)record.DeepClone();
         old.Remove(LightRecords.ScaleKey);
         old.Remove(LightRecords.FixtureKey);
+        old["Intensity"] = 0.75f;
         Assertions.Check(b.Objects.Apply(SceneKind.Light, made, old, out var same) == ApplyResult.Applied && same == made &&
-                         b.Lights.Read(made)!.Value.Values.Scale == Vector2.One && b.Lights.Find(made) is { Fixture: null },
-            "changed by a member from before the scale: 1 by 1, no fixture, the same light");
+                         b.Lights.Read(made)!.Value.Values is { Intensity: 0.75f } changed && changed.Scale == new Vector2(0.3f, 1.6f) && b.Lights.Find(made) is { Fixture: null },
+            "changed by a member from before the scale: the change taken, the light's own 0.3 x 1.6 kept (not 1 by 1), no fixture, the same light");
         Assertions.Check(b.Objects.Apply(SceneKind.Light, null, old, out var fresh) == ApplyResult.Applied && b.Lights.Read(fresh)!.Value.Values.Scale == Vector2.One,
             "made from such a record: 1 by 1");
+        var renamed = (JsonObject)old.DeepClone();
+        renamed["Name"] = "Rim";
+        Assertions.Check(b.Objects.Apply(SceneKind.Light, made, renamed, out var remade) == ApplyResult.Applied && b.Lights.Find(remade) is { Label: "Rim" } &&
+                         b.Lights.Read(remade)!.Value.Values.Scale == new Vector2(0.3f, 1.6f), "renamed by such a member: made again with the light's scale");
+        var sizedRecord = (JsonObject)renamed.DeepClone();
+        sizedRecord[LightRecords.ScaleKey] = new JsonArray(2f, 0.5f);
+        Assertions.Check(b.Objects.Apply(SceneKind.Light, remade, sizedRecord, out var sized) == ApplyResult.Applied && sized == remade &&
+                         b.Lights.Read(remade)!.Value.Values.Scale == new Vector2(2f, 0.5f), "a record with the scale writes it as before");
+        var tooBig = (JsonObject)sizedRecord.DeepClone();
+        tooBig[LightRecords.ScaleKey] = new JsonArray(25f, 1f);
+        Assertions.Check(b.Objects.Apply(SceneKind.Light, remade, tooBig, out _) == ApplyResult.Failed && b.Lights.Read(remade)!.Value.Values.Scale == new Vector2(2f, 0.5f),
+            "a record with a scale past 20 is refused, the light left as it is");
     }
 
     static void SceneRoundTrip()

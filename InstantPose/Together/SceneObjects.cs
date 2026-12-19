@@ -31,7 +31,7 @@ internal interface ISceneActors
 /// <summary>
 /// GPose Together's scene objects on Instant Pose's own lists (<see cref="ISceneGame"/>), through the calls a scene load makes
 /// (<c>SceneLoading</c>): a light as <see cref="LightRecords"/> writes it (its label, values with the scale, on or off, texture, fixture's name;
-/// a member from before the scale sends none, which reads as 1 by 1), made with
+/// a member from before the scale sends none: a light made from it is 1 by 1, one changed by it keeps its scale), made with
 /// <see cref="LightList.Load"/> and changed with its setters; a prop as <see cref="PropRecords"/> writes it, made with <see cref="PropSpawns.Add"/>
 /// and changed with its setters; a camera entry as <see cref="CameraRecords"/> writes it, its orbit and tracking left out (they name actors this
 /// client's own way), read as shown (the camera you look through is the view now), made with <see cref="CameraList.Keep"/> without a switch,
@@ -159,9 +159,12 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
             return ApplyResult.Failed;
         if (local is { } id && lights.Find(id) is { } light)
         {
+            // A member from before the scale sends none: the light keeps its own rather than going back to 1 by 1.
+            var scaled = LightRecords.HasScale(json);
             if (light.Label == record.Name)
             {
-                if ((lights.Set(id, record.Values, LightFields.All) ?? (light.Hidden == record.Visible ? lights.SetVisible(id, record.Visible) : null)) != null)
+                if ((lights.Set(id, record.Values, scaled ? LightFields.All : LightFields.All & ~LightFields.Scale) ??
+                     (light.Hidden == record.Visible ? lights.SetVisible(id, record.Visible) : null)) != null)
                     return ApplyResult.Failed;
                 // A texture that doesn't go on leaves the light as it is, as when it is made: what the game took is read back.
                 if (lights.Find(id)?.Gobo != record.Gobo)
@@ -172,6 +175,8 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
                 return ApplyResult.Applied;
             }
             // Renamed: a light's label is set when it is made.
+            if (!scaled && lights.Read(id) is { } before)
+                record = record with { Values = record.Values with { Scale = before.Values.Scale } };
             Delete(SceneKind.Light, id);
         }
         // A texture or a turn off that didn't go on leaves the light made: what the game took is read back as it is.

@@ -34,6 +34,7 @@ internal static class LightSetupScenarios
         Scenarios.Run(FolderRefusedLeavesNothing);
         Scenarios.Run(ControlsOnCurrentValues);
         Scenarios.Run(SizeScalesRangeAndIntensity);
+        Scenarios.Run(SizeFollowsEachFalloff);
         Scenarios.Run(MembershipFollowsTheFolder);
         Scenarios.Run(SaveFromAChangedGroup);
         Scenarios.Run(PlaceResizeSaveRoundTrips);
@@ -501,6 +502,38 @@ internal static class LightSetupScenarios
         var doubled = f.Groups.Lights(folder).Select(f.Read).ToList();
         Assertions.Check(Same(doubled[0].Range, before[0].Range * 2) && Same(doubled[0].Intensity, before[0].Intensity * 4) && Same(doubled[1].Intensity, before[1].Intensity * 4),
             "size: then Size 2, against Size 1: twice the range, four times the intensity");
+    }
+
+    /// <summary>A light's intensity follows its own falloff curve (d^-(n+1), S0): by the size for a linear light, its square for quadratic, its cube for cubic.</summary>
+    static void SizeFollowsEachFalloff()
+    {
+        var centre = new Vector3(3, 1.5f, -2);
+        var spot = Shape(LightShapeId.SpotLight) with { Position = new Vector3(0.5f, 1, 2), Intensity = 0.8f };
+        foreach (var (type, power) in new[] { (0u, 1f), (1u, 2f), (2u, 3f) })
+        {
+            var local = spot with { FalloffType = type };
+            foreach (var size in new[] { 0.25f, 0.5f, 2f, 4f })
+            {
+                var placed = LightSetupMath.Place(local, centre, 0.4f, size);
+                Assertions.Check(Same(placed.Intensity, 0.8f * MathF.Pow(size, power)) && Same(LightSetupMath.Capture(placed, centre, 0.4f, size).Intensity, 0.8f) &&
+                                 Same(LightSetupMath.Scale(local, centre, size).Intensity, 0.8f * MathF.Pow(size, power)),
+                    $"falloff type {type} at size {size}: place, capture and Size scale the intensity by size^{power}");
+                // The subject at the centre: as bright at any size, on the light's own curve.
+                var distance = local.Position.Length();
+                Assertions.Check(Same(placed.Intensity * MathF.Pow(distance * size, -power), local.Intensity * MathF.Pow(distance, -power)),
+                    $"falloff type {type} at size {size}: the centre as bright as at size 1");
+            }
+        }
+        var f = new Fixture();
+        var setup = new LightSetupRecord("Mixed", "", [new LightRecord("Linear", spot with { FalloffType = 0 }), new LightRecord("Cubic", spot with { FalloffType = 2 })]);
+        var folder = f.Groups.Place(setup, Centre, 0, Alice).Folder!.Value;
+        var before = f.Groups.Lights(folder).Select(f.Read).ToList();
+        f.Groups.SetSize(folder, 2);
+        var after = f.Groups.Lights(folder).Select(f.Read).ToList();
+        Assertions.Check(Same(after[0].Intensity, before[0].Intensity * 2) && Same(after[1].Intensity, before[1].Intensity * 8),
+            "the folder's Size 2: a linear light twice as bright, a cubic one eight times");
+        var saved = f.Groups.Capture(folder, "Again", "").Setup!;
+        Assertions.Check(Same(saved.Lights[0].Values.Intensity, 0.8f) && Same(saved.Lights[1].Values.Intensity, 0.8f), "saved at Size 2: back to the setup's own intensities");
     }
 
     static void MembershipFollowsTheFolder()

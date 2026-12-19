@@ -1030,25 +1030,25 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     /// <summary>
     /// Works the chosen actor's hints out again when <see cref="PoseHintBook.Due"/> says so, or with <paramref name="force"/> (still never under a
-    /// gesture): from the body partial's latest copy with the edits as they are now (<see cref="PoseHints.Source"/>), so an edit that ended this frame
-    /// shows at once. Every <see cref="PoseHintBook.Interval"/> frames while the Animation window plays on the actor. Run each tick by
-    /// <see cref="Refresh"/>, in GPose only; with no copy yet the last result stays and the next tick tries again.
+    /// gesture, but past a preview's wait, so the Bridge reads them fresh): from the body partial's latest copy with the edits as they are now
+    /// (<see cref="PoseHints.Source"/>), so an edit that ended this frame shows at once, flagging edited bones only. Every
+    /// <see cref="PoseHintBook.Interval"/> frames otherwise, as the base pose may move. Run each tick by <see cref="Refresh"/>, in GPose only; with
+    /// no copy yet the last result stays and the next tick tries again.
     /// </summary>
     public void CheckHints(bool force = false)
     {
-        if (!session.GPose.IsGPosing || Actor is not { } actor)
+        if (!session.GPose.IsGPosing || Actor == null)
             return;
         if (force)
             HintBook.Invalidate();
         var key = new PartialKey(ActorIndex, SkeletonSlot.Body, 0);
         var capture = session.Captures.Latest(key);
         var edits = session.Edits.Snapshot;
-        var playing = session.Animations?.Playing(actor) is { Paused: false };
-        if (!HintBook.Due(ActorIndex, edits, capture?.Partial, session.Frame, session.Gestures.Active != null, session.Gestures.Group != null, playing) ||
+        if (!HintBook.Due(ActorIndex, edits, capture?.Partial, session.Frame, session.Gestures.Active != null, !force && session.Gestures.Group != null) ||
             capture == null)
             return;
         var hints = capture.Partial.Description is { } skeleton && OffsetConverter.Fits(capture.Partial)
-            ? PoseHints.Check(skeleton, PoseHints.Source(capture, edits, key))
+            ? PoseHints.Check(skeleton, PoseHints.Source(capture, edits, key), PoseHints.Edited(capture.Partial, edits, key))
             : [];
         HintBook.Store(ActorIndex, edits, capture.Partial, session.Frame, hints);
     }

@@ -29,7 +29,8 @@ internal sealed record LightRecord(string Name, LightValues Values, bool Visible
 /// whose link can't be used is refused. The texture is optional the same way (<c>Gobo</c>, a path or null): one that isn't a path
 /// <see cref="GoboPaths"/> takes, or on a light that isn't spot or flat, is refused; whether the game has the file is asked when it is loaded.
 /// The scale (L1, <c>Scale</c>, X and Y) is optional too: a record without it reads as 1 by 1, so files, presets, setups and GPose Together
-/// members from before it read as before at the same version; one that isn't two finite numbers is refused. The fixture's name (<c>Fixture</c>,
+/// members from before it read as before at the same version; one that isn't two finite numbers, or has a side at 0 or below or past 20, is
+/// refused (a record made from a light holds its scale to 0.01 to 20 instead, <see cref="LightRecords.From"/>). The fixture's name (<c>Fixture</c>,
 /// text or null) is optional; a name the catalog doesn't know isn't refused, it shows as Custom. The offline tests compile this file.
 /// </summary>
 internal static class LightRecords
@@ -47,10 +48,15 @@ internal static class LightRecords
     /// <summary>
     /// The record of a light with <paramref name="values"/> and the texture <paramref name="gobo"/>, its position made relative to
     /// <paramref name="anchor"/>'s spot (none: kept as the world's); the light's <paramref name="fixture"/> is kept only while the values still
-    /// match it (<see cref="LightFixtures.Kept"/>).
+    /// match it (<see cref="LightFixtures.Kept"/>). The scale is held to <see cref="LightValues.MinScale"/> to <see cref="LightValues.MaxScale"/>
+    /// (<see cref="LightValues.ClampScale"/>): a world light's copy may hold any the game had, which a record doesn't keep.
     /// </summary>
     public static LightRecord From(string name, LightValues values, bool visible, CameraAnchor anchor, Vector3 spot, string? gobo = null, string? fixture = null) =>
-        new(name, values with { Position = values.Position - At(anchor, spot) }, visible, anchor, Gobo: gobo, Fixture: LightFixtures.Kept(fixture, values));
+        new(name, values with { Position = values.Position - At(anchor, spot), Scale = LightValues.ClampScale(values.Scale) }, visible, anchor, Gobo: gobo,
+            Fixture: LightFixtures.Kept(fixture, values));
+
+    /// <summary>Whether a record's JSON holds a scale: one from before it (an older file or GPose Together member) reads as 1 by 1 without one.</summary>
+    public static bool HasScale(JsonObject json) => json.TryGetPropertyValue(ScaleKey, out var scale) && scale != null;
 
     /// <summary>
     /// The record's values in the world, placed by <paramref name="spot"/> (the anchor's position now; ignored for a record with no anchor). Null
@@ -63,15 +69,24 @@ internal static class LightRecords
         return record.Values with { Position = record.Values.Position + At(record.Anchor, spot ?? Vector3.Zero) };
     }
 
-    /// <summary>Why the record can't be kept or written, or null: an empty name or values a light can't take (<see cref="LightValues.Problem"/>). What <see cref="Read"/> refuses.</summary>
+    /// <summary>
+    /// Why the record can't be kept or written, or null: an empty name, values a light can't take (<see cref="LightValues.Problem"/>) or a scale
+    /// at 0 or below or past <see cref="LightValues.MaxScale"/> (<see cref="From"/> never makes one). What <see cref="Read"/> refuses.
+    /// </summary>
     public static string? Problem(LightRecord record)
     {
         if (string.IsNullOrWhiteSpace(record.Name))
             return "It has no name.";
         if (!Enum.IsDefined(record.Anchor))
             return "Its anchor isn't Target, You or None.";
-        return record.Values.Problem(LightFields.All) ?? (record.Link is { } link ? BoneLinkRecords.Problem(link) : null) ?? GoboProblem(record);
+        return record.Values.Problem(LightFields.All) ?? ScaleProblem(record.Values.Scale) ?? (record.Link is { } link ? BoneLinkRecords.Problem(link) : null) ?? GoboProblem(record);
     }
+
+    /// <summary>Why a record can't keep the scale, or null: each side must be above 0 and at most <see cref="LightValues.MaxScale"/>.</summary>
+    private static string? ScaleProblem(Vector2 scale) =>
+        scale.X > 0 && scale.X <= LightValues.MaxScale && scale.Y > 0 && scale.Y <= LightValues.MaxScale
+            ? null
+            : $"Its scale must be above 0 and at most {(int)LightValues.MaxScale} on each side.";
 
     /// <summary>Why the record's texture can't be kept, or null: a path <see cref="GoboPaths"/> refuses, or a light that takes none.</summary>
     private static string? GoboProblem(LightRecord record)
@@ -141,7 +156,7 @@ internal static class LightRecords
                 CameraRecords.Number(root, "ShadowPlaneNear"), CameraRecords.Number(root, "ShadowPlaneFar"), CameraRecords.Required(root, "FalloffType").GetValue<uint>(),
                 skew, CameraRecords.Number(root, "FalloffFactor"), CameraRecords.Number(root, "SpotLightAngleDegrees"), CameraRecords.Number(root, "AngularFalloffDegrees"),
                 CameraRecords.Number(root, "Range"), CameraRecords.Number(root, "CharacterShadowRange"), CameraRecords.Vector3Of(root, "Position"),
-                new Quaternion(turn[0], turn[1], turn[2], turn[3])) { Scale = root.TryGetPropertyValue(ScaleKey, out var scale) && scale != null ? CameraRecords.Vector2Of(root, ScaleKey) : Vector2.One },
+                new Quaternion(turn[0], turn[1], turn[2], turn[3])) { Scale = HasScale(root) ? CameraRecords.Vector2Of(root, ScaleKey) : Vector2.One },
                 CameraRecords.Required(root, "Visible").GetValue<bool>(), anchor, BoneLinkRecords.Read(root),
                 root.TryGetPropertyValue(GoboKey, out var gobo) && gobo != null ? gobo.GetValue<string>() : null,
                 root.TryGetPropertyValue(FixtureKey, out var fixture) && fixture != null ? fixture.GetValue<string>() : null);

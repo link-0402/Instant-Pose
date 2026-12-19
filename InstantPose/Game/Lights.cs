@@ -66,6 +66,14 @@ internal readonly record struct LightValues(uint LightFlags, uint LightShape, Ve
     /// </summary>
     public Vector2 Scale { get; init; } = Vector2.One;
 
+    /// <summary>The scale the light editor's Size row holds each of X and Y to, and the most a record may keep (<see cref="LightRecords"/>).</summary>
+    public const float MinScale = 0.01f, MaxScale = 20f;
+
+    /// <summary>The scale held to <see cref="MinScale"/> to <see cref="MaxScale"/> on each axis; one that isn't finite stays as it is, for <see cref="Problem"/> to refuse.</summary>
+    public static Vector2 ClampScale(Vector2 scale) => new(ClampSide(scale.X), ClampSide(scale.Y));
+
+    private static float ClampSide(float side) => float.IsFinite(side) ? Math.Clamp(side, MinScale, MaxScale) : side;
+
     /// <summary>These values with <paramref name="fields"/> taken from <paramref name="other"/>.</summary>
     public LightValues With(LightValues other, LightFields fields) => new(
         Take(fields, LightFields.LightFlags) ? other.LightFlags : LightFlags,
@@ -650,8 +658,10 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
     }
 
     /// <summary>
-    /// Gives the light the fixture's fields (<see cref="FixtureFields"/>: its shape, switches, colour, intensity, falloff type, angles, range, skew
-    /// and scale; never its position or rotation) and remembers the fixture. Why not, or null.
+    /// Gives the light the fixture's fields (<see cref="FixtureFields"/>: its shape, switches, colour, intensity, falloff type and factor, angles,
+    /// range, skew and scale; never its position or rotation) and remembers the fixture. The falloff factor is the shape's new value, the one the
+    /// fixture's starting intensity (<see cref="LightFixtures.KeyAt"/>) assumes, so an imported world light given a fixture matches a new one. Why
+    /// not, or null.
     /// </summary>
     public string? SetFixture(int id, LightFixture fixture)
     {
@@ -663,7 +673,8 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     /// <summary>The fields <see cref="SetFixture"/> writes.</summary>
     public const LightFields FixtureFields = LightFields.LightShape | LightFields.LightFlags | LightFields.Color | LightFields.Intensity | LightFields.FalloffType
-        | LightFields.SpotLightAngleDegrees | LightFields.AngularFalloffDegrees | LightFields.Range | LightFields.FlatLightSkewAngleDegrees | LightFields.Scale;
+        | LightFields.FalloffFactor | LightFields.SpotLightAngleDegrees | LightFields.AngularFalloffDegrees | LightFields.Range | LightFields.FlatLightSkewAngleDegrees
+        | LightFields.Scale;
 
     /// <summary>Remembers the fixture's name for the light (null for none; a scene's or another GPose Together member's, as saved) without writing a field. False for an unknown light.</summary>
     public bool NameFixture(int id, string? fixture)

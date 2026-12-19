@@ -30,8 +30,10 @@ internal readonly record struct PoseHint(string Bone, MotionSide? Side, HintAxis
 
 /// <summary>
 /// The pose hints: which joints of an actor's body partial are turned past the ranges <see cref="JointLimits"/> holds (the table the IK and
-/// Natural joints use), each axis on its own, plus the neck and head bent too far together (Posegraph's combined tilt, 40°). Bones the table
-/// doesn't list (helpers, a custom skeleton's own bones) are never flagged. A hinge bent backwards needs no check of its own: the elbow's bend
+/// Natural joints use), each axis on its own, plus the neck and head bent too far together (Posegraph's combined tilt, widened to the vanilla
+/// head survey's pitch). Only bones that carry an edit offset are flagged (<see cref="Edited"/>): vanilla idles take the wrists, fingers and upper
+/// arms past the table on every frame (vault, Arm and Leg Joint Ranges), so a pose the game's animation alone makes is never a hint. Bones the
+/// table doesn't list (helpers, a custom skeleton's own bones) are never flagged. A hinge bent backwards needs no check of its own: the elbow's bend
 /// stops at its rest bend and the knee's at -5°, so a backwards bend is past the range's straight edge, and is marked <see cref="PoseHint.Backwards"/>.
 /// <see cref="Fixed"/> brings the hints' bones back inside through <see cref="NaturalPose.Clamp"/>. Pure; the offline tests compile this file.
 /// </summary>
@@ -45,8 +47,15 @@ internal static class PoseHints
 
     public const float BadShare = .3f;
 
-    /// <summary>How far the neck and head may bend together, in degrees (Posegraph's limit from sampled game animations).</summary>
-    public const float HeadTiltLimit = 40;
+    /// <summary>
+    /// How far the neck and head may bend together (the sum of their bends), in degrees: forward (face down, a positive bend, as <c>j_kao</c>'s
+    /// bend axis points to the character's left) and back (face up). The vanilla head survey's pitch against the chest reaches 53.8° down and
+    /// 60.1° up over 39 clips (vault, Arm and Leg Joint Ranges, 2026-11-17); each limit is that extreme with about 5° more.
+    /// </summary>
+    public const float HeadTiltForward = 59, HeadTiltBack = 65;
+
+    /// <summary>The limit on the side <paramref name="sum"/> (the neck's and head's bends together) bends to: forward for a positive sum, else back.</summary>
+    public static float HeadTiltLimit(float sum) => sum > 0 ? HeadTiltForward : HeadTiltBack;
 
     // The hinges: their bend's edge nearer zero is straight, so past it is bent backwards.
     private static readonly string[] Hinges = ["j_ude_b", "j_asi_b", "j_asi_c"];
@@ -62,8 +71,18 @@ internal static class PoseHints
     public static MotionTransform[] Source(PoseCapture capture, BoneEdit[] edits, PartialKey key) =>
         OffsetConverter.Placed(capture.Partial, capture.Base, PoseGestures.Offsets(edits, key, capture.Partial));
 
-    /// <summary>The hints for <paramref name="model"/> (model space, indexed like <paramref name="skeleton"/>), worst first: Bad before Warn, then by degrees.</summary>
-    public static List<PoseHint> Check(SkeletonDescription skeleton, MotionTransform[] model)
+    /// <summary>Which of the partial's bones (by index) carry an edit offset in <paramref name="edits"/>: the user's, an import's or the IK's.</summary>
+    public static Func<int, bool> Edited(PartialSkeleton partial, BoneEdit[] edits, PartialKey key)
+    {
+        var offsets = PoseGestures.Offsets(edits, key, partial);
+        return bone => bone >= 0 && bone < offsets.Length && !offsets[bone].IsIdentity;
+    }
+
+    /// <summary>
+    /// The hints for <paramref name="model"/> (model space, indexed like <paramref name="skeleton"/>), worst first: Bad before Warn, then by degrees.
+    /// Only bones <paramref name="edited"/> says carry an edit are flagged, the neck and head's tilt when either does; null takes every bone as edited.
+    /// </summary>
+    public static List<PoseHint> Check(SkeletonDescription skeleton, MotionTransform[] model, Func<int, bool>? edited = null)
     {
         var hints = new List<PoseHint>();
         if (model.Length != skeleton.Bones.Length)
@@ -78,6 +97,8 @@ internal static class PoseHints
                 continue;
             var at = JointLimits.Angles(bone.Reference.Rotation, local[b].Rotation);
             angles[b] = at;
+            if (edited?.Invoke(b) == false)
+                continue;
             var side = SideOf(bone.Name);
             Add(hints, bone.Name, side, HintAxis.Twist, limit.Twist, at.X, false);
             Add(hints, bone.Name, side, HintAxis.Side, limit.SwingY, at.Y, false);
@@ -85,11 +106,13 @@ internal static class PoseHints
         }
         var index = MotionMath.Index(skeleton);
         if (index.TryGetValue("j_kubi", out var neck) && index.TryGetValue("j_kao", out var head) && angles[neck] is { } neckAngles &&
-            angles[head] is { } headAngles)
+            angles[head] is { } headAngles && (edited == null || edited(neck) || edited(head)))
         {
-            var past = MathF.Abs(neckAngles.Z + headAngles.Z) - HeadTiltLimit;
+            var sum = neckAngles.Z + headAngles.Z;
+            var limit = HeadTiltLimit(sum);
+            var past = MathF.Abs(sum) - limit;
             if (past > MinDegrees)
-                hints.Add(new PoseHint("j_kubi", null, HintAxis.HeadTilt, past, past > BadPast(HeadTiltLimit) ? HintSeverity.Bad : HintSeverity.Warn));
+                hints.Add(new PoseHint("j_kubi", null, HintAxis.HeadTilt, past, past > BadPast(limit) ? HintSeverity.Bad : HintSeverity.Warn));
         }
         hints.Sort(Worst);
         return hints;
@@ -157,9 +180,9 @@ internal static class PoseHints
         var (neckRest, headRest) = (skeleton.Bones[neck].Reference.Rotation, skeleton.Bones[head].Reference.Rotation);
         var (neckAngles, headAngles) = (JointLimits.Angles(neckRest, local[neck].Rotation), JointLimits.Angles(headRest, local[head].Rotation));
         var sum = neckAngles.Z + headAngles.Z;
-        if (MathF.Abs(sum) - HeadTiltLimit <= MinDegrees)
+        if (MathF.Abs(sum) - HeadTiltLimit(sum) <= MinDegrees)
             return model;
-        var wanted = MathF.CopySign(HeadTiltLimit, sum);
+        var wanted = MathF.CopySign(HeadTiltLimit(sum), sum);
         var (neckHeld, headHeld) = (locked?.Invoke(neck) == true, locked?.Invoke(head) == true);
         if (neckHeld && headHeld)
             return model;
@@ -242,11 +265,12 @@ internal static class PoseHints
 /// The hints worked out per actor and the ones ignored: <see cref="For"/> shows an actor's last check less what Ignore took off it. Ignores last
 /// until GPose ends (<see cref="Clear"/>) or the actor stops being tracked (<see cref="ForgetActor"/>). <see cref="Due"/> says when to check
 /// again: never while a gesture is under way (no flicker mid-drag), once after the edits, the actor or the body's bones changed, and every
-/// <see cref="Interval"/> frames while an animation plays on the actor or a preview is open. Pure; the offline tests compile this file.
+/// <see cref="Interval"/> frames otherwise, as the base pose moves without an edit (an animation played, paused or seeked, a motion freeze,
+/// another plugin). Pure; the offline tests compile this file.
 /// </summary>
 internal sealed class PoseHintBook
 {
-    /// <summary>Frames between checks while an animation plays (or a preview keeps changing the pose).</summary>
+    /// <summary>Frames between checks when nothing changed (the base pose may have), and while a preview keeps changing the pose.</summary>
     public const int Interval = 15;
 
     private static readonly PoseHint[] None = [];
@@ -270,22 +294,24 @@ internal sealed class PoseHintBook
     /// <summary>
     /// Whether <paramref name="actor"/>'s hints should be worked out again at <paramref name="frame"/>: not while <paramref name="busy"/> (a gesture under
     /// way); after <paramref name="edits"/>, <paramref name="partial"/> or the actor changed since the last check (at most every <see cref="Interval"/>
-    /// frames while <paramref name="preview"/>, a preview that sends the pose again and again); and every <see cref="Interval"/> frames while
-    /// <paramref name="moving"/> (an animation plays on it). Compared by reference: a snapshot or a partial is a new object when it changes.
+    /// frames while <paramref name="preview"/>, a preview that sends the pose again and again); and every <see cref="Interval"/> frames when nothing
+    /// changed, since the base pose can move under the same edits. Compared by reference: a snapshot or a partial is a new object when it changes.
     /// </summary>
-    public bool Due(int actor, object? edits, object? partial, long frame, bool busy, bool preview, bool moving)
+    public bool Due(int actor, object? edits, object? partial, long frame, bool busy, bool preview)
     {
         if (busy)
             return false;
         var waited = frame - checkedFrame >= Interval;
         var changed = actor != checkedActor || !ReferenceEquals(edits, checkedEdits) || !ReferenceEquals(partial, checkedPartial);
-        return changed ? !preview || waited : moving && waited;
+        return changed ? !preview || waited : waited;
     }
 
-    /// <summary>Keeps a check's result for the actor and what it read (<see cref="Due"/>).</summary>
+    /// <summary>Keeps a check's result for the actor and what it read (<see cref="Due"/>); the same hints as before keep the list <see cref="For"/> gives.</summary>
     public void Store(int actor, object? edits, object? partial, long frame, List<PoseHint> hints)
     {
         (checkedActor, checkedEdits, checkedPartial, checkedFrame) = (actor, edits, partial, frame);
+        if (found.TryGetValue(actor, out var before) && before.SequenceEqual(hints))
+            return;
         found[actor] = hints;
         Show(actor);
     }
