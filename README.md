@@ -1,16 +1,30 @@
 # Instant Pose
 
-A Dalamud plugin for posing actors and building GPose scenes. Early scaffold: the plugin loads and opens an empty window (`/ipose`); features come next.
+A Dalamud plugin for posing actors and building GPose scenes: bone posing with a gizmo, IK and mirroring, actors, camera, lighting, environment and stage tools. Open it with `/ipose`.
+
+Instant Pose is in testing: expect rough edges, and back up poses you care about.
+
+## Install
+
+1. In Dalamud, open `/xlsettings`, go to **Experimental**, and add this under **Custom Plugin Repositories**:
+
+   ```text
+   https://raw.githubusercontent.com/link-0402/DalamudPlugins/main/repo.json
+   ```
+
+2. On the same page, tick **Get plugin testing builds** and save.
+3. Install **Instant Pose** from `/xlplugins`.
 
 ## Build
 
 ```
 git submodule update --init
 dotnet build InstantPose/InstantPose.csproj -c Debug
+dotnet run --project InstantPose.Tests -c Debug
 ```
 
 The UI uses [LinkUi](https://github.com/link-0402/LinkUi), included as the `LinkUi/` submodule. `LinkUi.dll` ships next to `InstantPose.dll`.
 
 ## License
 
-GPL-3.0, see `LICENSE`.
+GPL-3.0, see `LICENSE`. Third-party code and data: `THIRD-PARTY-NOTICES.md`.

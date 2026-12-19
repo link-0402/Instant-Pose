@@ -1,0 +1,76 @@
+name: Release plugin
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - name: Check that the tag matches the plugin version
+        shell: pwsh
+        run: |
+          $project = [xml](Get-Content -LiteralPath 'InstantPose/InstantPose.csproj' -Raw)
+          $version = ($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          $parts = @('${{ github.ref_name }}'.TrimStart('v').Split('.'))
+          while ($parts.Count -lt 4) { $parts += '0' }
+          $tag = $parts -join '.'
+          if ($version -ne $tag) {
+            throw "The tag ${{ github.ref_name }} does not match the plugin version $version in InstantPose/InstantPose.csproj."
+          }
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Dalamud SDK
+        shell: pwsh
+        run: |
+          $dalamudHome = Join-Path $env:AppData 'XIVLauncher\addon\Hooks\dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'dalamud.zip'
+          New-Item -ItemType Directory -Force -Path $dalamudHome | Out-Null
+          Invoke-WebRequest -Uri 'https://goatcorp.github.io/dalamud-distrib/latest.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $dalamudHome -Force
+
+      - name: Build plugin
+        run: dotnet build InstantPose/InstantPose.csproj --configuration Release
+
+      - name: Run tests
+        run: dotnet run --project InstantPose.Tests --configuration Release
+
+      - name: Prepare release asset
+        shell: pwsh
+        run: |
+          $artifactDirectory = Join-Path $PWD 'release-assets'
+          New-Item -ItemType Directory -Force -Path $artifactDirectory | Out-Null
+          $package = @(
+            'InstantPose/bin/x64/Release/InstantPose/latest.zip',
+            'InstantPose/bin/Release/InstantPose/latest.zip'
+          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $package) {
+            throw 'Dalamud package was not produced.'
+          }
+          Copy-Item -LiteralPath $package -Destination (Join-Path $artifactDirectory 'InstantPose.zip') -Force
+          Copy-Item -LiteralPath $package -Destination (Join-Path $artifactDirectory 'latest.zip') -Force
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Instant Pose ${{ github.ref_name }}
+          files: |
+            release-assets/InstantPose.zip
+            release-assets/latest.zip
+          body_path: .github/release-body.md
+          token: ${{ secrets.GITHUB_TOKEN }}
