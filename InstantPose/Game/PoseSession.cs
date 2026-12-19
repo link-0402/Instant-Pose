@@ -136,7 +136,8 @@ internal sealed class PoseSession : IDisposable
             WorldBaseline = new WorldBaseline(WorldState, () => WorldHooks?.Apply(WorldPlan.None), () => GPose.IsGPosing, message => log.Warning(message));
             WorldHooks = new WorldHooks(hooks, WorldBaseline, log);
             VoidGame = new VoidGame(() => WorldState.Territory, hooks);
-            WorldVoid = new WorldVoid(VoidGame, () => GPose.IsGPosing, message => log.Warning(message));
+            // The characters the tracker doesn't hold hide with the zone.
+            WorldVoid = new WorldVoid(VoidGame, () => GPose.IsGPosing, message => log.Warning(message), new VoidCharacterGame(objects, Tracker));
             WeatherSheet = new WeatherCatalog(data, log);
             WorldLocks = new WorldLocks(WorldState, WorldBaseline, () => WorldHooks.Plan, WorldHooks.Apply, () => GPose.IsGPosing, id => WeatherSheet.Find(id) != null);
             // The stage sits on the void: it registers what the void passes by and what goes before the void's off.
@@ -720,7 +721,8 @@ internal sealed class PoseSession : IDisposable
             WorldBaseline.FestivalQueue.Step();
             // Before the void's sweep: the stage's loaded pieces placed and its instances walked, so the sweep passes them by.
             Stage.Tick(framework.UpdateDelta.TotalSeconds);
-            // In GPose while on: scenery the game switched on again or streamed in is hidden again every half second.
+            // In GPose while on, after the tracker: the characters it doesn't hold hidden every tick, and scenery the game switched on again or
+            // streamed in hidden again every half second.
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             Models.Tick();
             var dt = (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
@@ -899,7 +901,8 @@ internal sealed class PoseSession : IDisposable
             log.Warning(error, $"The stage's exit failed: {reason}.");
         }
         if (WorldVoid?.Exit(exit, reason) is { } done && done != default)
-            log.Information($"The void: showed {done.Shown} instances, raised {done.Raised} plates, forgot {done.Dropped} unwritten: {reason}.");
+            log.Information($"The void: showed {done.Shown} instances and {done.Characters} characters, gave {done.Layers} layers their re-apply back, "
+                + $"raised {done.Raised} plates and grass cells, forgot {done.Dropped} unwritten: {reason}.");
         return result;
     }
 

@@ -354,8 +354,8 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     }
 
     /// <summary>
-    /// Void mode (<see cref="WorldVoid"/>): the zone's scenery hidden, the sky and fog kept. The first draw starts the plates' scans on a worker
-    /// thread, so an on never waits for them; their problem shows once they are done.
+    /// Void mode (<see cref="WorldVoid"/>): the zone's scenery and the characters outside the actor list hidden, the sky and fog kept. The first
+    /// draw starts the plates' and the grass's scans on a worker thread, so an on never waits for them; their problems show once they are done.
     /// </summary>
     private void DrawVoid(WorldVoid scenery)
     {
@@ -372,10 +372,12 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
                 problem = null;
             }
         }
-        Ui.Tooltip("Hide the buildings, ground and water around your character.");
-        Ui.HintWrapped("The sky and fog stay, so it pairs well with a studio preset.");
+        Ui.Tooltip("Hide the buildings, ground, water, grass and other characters around your character.\nCharacters outside the actor list hide too: add one to the scene to keep it.");
+        Ui.HintWrapped("The sky and fog stay, so it pairs well with a studio preset. Characters outside the actor list hide too; add one to the scene to keep it.");
         if (scenery.PlateProblem is { } missing)
             Ui.Banner("world-void-plates", Severity.Warning, missing);
+        if (scenery.GrassProblem is { } grass)
+            Ui.Banner("world-void-grass", Severity.Warning, grass);
     }
 
     /// <summary>

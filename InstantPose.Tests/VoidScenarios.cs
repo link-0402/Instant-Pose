@@ -8,7 +8,12 @@ namespace InstantPose.Tests;
 /// plate; the sweep hides instances switched on again or streamed in and sinks new plates; off writes back only instances still there that
 /// differ from what was kept and raises the plates still there; a zone change and logout forget it unwritten, an off in another zone too; GPose
 /// end and the unload put it back, and so does the tick when GPose ended without that; the sweep forgets instances no longer in the maps; a plate
-/// function missing still hides the instances and reports why; while the scans run the plates wait for a sweep; off GPose it is refused.
+/// function missing still hides the instances and reports why; while the scans run the plates wait for a sweep; off GPose it is refused. An
+/// instance that came back has only its layer's re-apply bit cleared and then stays off; the off gives the bit back only to layers still there
+/// with their id, after the instances; a drop forgets the layers unwritten. The grass cells are sunk, sunk again after a reload with a new
+/// handle, raised only with the handle sunk, forgotten on a drop, and missing grass leaves the rest hiding. The characters outside the actor
+/// list are hidden every tick (tracked and undrawn ones never touched), a newly tracked one shown and forgotten, the off shows only the same
+/// character (its body only on the same draw object), and a zone change forgets them.
 /// </summary>
 internal static class VoidScenarios
 {
@@ -25,31 +30,51 @@ internal static class VoidScenarios
         Scenarios.Run(RefusedOutsideGPose);
         Scenarios.Run(ExcludedPassedBy);
         Scenarios.Run(LeavingRunsFirst);
+        Scenarios.Run(CameBackClearsLayerBit);
+        Scenarios.Run(RestoreGivesLayersBack);
+        Scenarios.Run(DropForgetsLayers);
+        Scenarios.Run(GrassSunkAndSunkAgain);
+        Scenarios.Run(GrassRestoreAndDrop);
+        Scenarios.Run(CharactersHiddenEveryTick);
+        Scenarios.Run(CharactersTrackedAndReplaced);
+        Scenarios.Run(CharactersRestoreSameOnly);
+        Scenarios.Run(CharactersZoneChangeForgets);
     }
 
     private const uint Empyreum = 979, Gridania = 132;
     private const nint House = 0x1000, Lamp = 0x2000, Ruin = 0x3000, Puddle = 0x4000;
+    private const nint ActiveLayout = 0xA000, GlobalLayout = 0xB000;
     private static readonly VoidPlate Ground = new(0x9000, 0x9100, VoidPlateKind.Terrain);
     private static readonly VoidPlate Pond = new(0x9200, 0x9300, VoidPlateKind.Water);
 
-    /// <summary>The layout's instances and the terrain's plates; every write in order. A write to an address not in the maps throws.</summary>
+    /// <summary>
+    /// The layout's instances and layers, the terrain's plates and the grass cells; every write in order. A write to an address not in the maps
+    /// throws. <see cref="Reapply"/> is a frame: each stubborn instance whose layer has the re-apply bit is switched on again.
+    /// </summary>
     private sealed class FakeGame : IVoidGame
     {
         public readonly List<string> Log = [];
-        public readonly Dictionary<nint, (VoidKind Kind, ulong Key, bool Active)> Instances = [];
+        public readonly Dictionary<nint, (VoidKind Kind, ulong Key, bool Active, nint Layout)> Instances = [];
+        public readonly Dictionary<nint, (nint Layout, uint Id, byte Flags, HashSet<uint> Lists)> Layers = [];
+        public readonly HashSet<nint> Stubborn = [];
         public readonly List<VoidPlate> Plates = [Ground, Pond];
+        public readonly List<VoidPlate> Grass = [];
         public readonly HashSet<nint> Odd = [];
         public uint Territory { get; set; } = Empyreum;
         public string? PlateProblem { get; set; }
         public bool PlatesReady { get; set; } = true;
+        public string? GrassProblem { get; set; }
+        public bool GrassReady { get; set; } = true;
         public int Prepared;
 
         public void Prepare() => Prepared++;
 
-        public IReadOnlyList<VoidInstance> ReadInstances() => [.. Instances.Select(pair => new VoidInstance(pair.Key, pair.Value.Kind, pair.Value.Key, pair.Value.Active))];
+        public IReadOnlyList<VoidInstance> ReadInstances() =>
+            [.. Instances.Select(pair => new VoidInstance(pair.Key, pair.Value.Kind, pair.Value.Key, pair.Value.Active, pair.Value.Layout))];
 
-        /// <summary>An instance at the address, its map key the address unless given.</summary>
-        public void Put(nint address, VoidKind kind, bool active, ulong? key = null) => Instances[address] = (kind, key ?? (ulong)address, active);
+        /// <summary>An instance at the address, its map key the address and its layout the active one unless given.</summary>
+        public void Put(nint address, VoidKind kind, bool active, ulong? key = null, nint? layout = null) =>
+            Instances[address] = (kind, key ?? (ulong)address, active, layout ?? ActiveLayout);
 
         public void SetActive(nint address, bool active)
         {
@@ -58,7 +83,36 @@ internal static class VoidScenarios
             Instances[address] = instance with { Active = active };
         }
 
+        public VoidLayer? LayerOf(VoidInstance instance) =>
+            Layers.Where(pair => pair.Value.Layout == instance.Layout && pair.Value.Lists.Contains((uint)(instance.Key >> 32)))
+                .Select(pair => (VoidLayer?)new VoidLayer(pair.Key, pair.Value.Layout, pair.Value.Id, pair.Value.Flags)).FirstOrDefault();
+
+        public IReadOnlyList<VoidLayer> ReadLayers() => [.. Layers.Select(pair => new VoidLayer(pair.Key, pair.Value.Layout, pair.Value.Id, pair.Value.Flags))];
+
+        public void SetLayerFlags(nint address, byte flags)
+        {
+            var layer = Layers.TryGetValue(address, out var found) ? found : throw new InvalidOperationException($"layer 0x{address:X} isn't in the layout");
+            Log.Add($"layer 0x{address:X} 0x{flags:X2}");
+            Layers[address] = layer with { Flags = flags };
+        }
+
+        /// <summary>A layer with the instance ids it lists.</summary>
+        public void PutLayer(nint address, nint layout, uint id, byte flags, params uint[] lists) => Layers[address] = (layout, id, flags, [.. lists]);
+
+        public byte Flags(nint layer) => Layers[layer].Flags;
+
+        /// <summary>A frame: the layers with the re-apply bit switch their stubborn instances on again (not logged: the game's own).</summary>
+        public void Reapply()
+        {
+            foreach (var address in Stubborn)
+                if (Instances.TryGetValue(address, out var instance)
+                    && LayerOf(new VoidInstance(address, instance.Kind, instance.Key, instance.Active, instance.Layout)) is { } layer && (layer.Flags & VoidLayer.Reapply) != 0)
+                    Instances[address] = instance with { Active = true };
+        }
+
         public IReadOnlyList<VoidPlate> ReadPlates() => [.. Plates];
+
+        public IReadOnlyList<VoidPlate> ReadGrass() => GrassReady ? [.. Grass] : [];
 
         public bool SinkPlate(VoidPlate plate)
         {
@@ -75,9 +129,70 @@ internal static class VoidScenarios
         }
     }
 
+    /// <summary>A character in the fake object table: its draw object (0 mid-redraw), weapon slots hidden and ornament, as the game holds them.</summary>
+    private sealed class Person
+    {
+        public nint Address;
+        public nint Drawn;
+        public bool Visible = true;
+        public bool Tracked;
+        public byte Weapons;
+        public nint Ornament;
+        public bool OrnamentVisible = true;
+    }
+
+    /// <summary>The object table's characters by index; each hide and show in the shared log. A write on a character or draw object not read throws.</summary>
+    private sealed class FakeCharacters(List<string> log) : IVoidCharacterGame
+    {
+        public readonly SortedDictionary<int, Person> People = [];
+
+        public IReadOnlyList<VoidCharacter> ReadCharacters() =>
+            [.. People.Select(pair => new VoidCharacter(pair.Key, pair.Value.Address, pair.Value.Drawn, pair.Value.Drawn != 0 && pair.Value.Visible, pair.Value.Tracked))];
+
+        private (int Index, Person Person) At(nint address)
+        {
+            foreach (var (index, person) in People)
+                if (person.Address == address)
+                    return (index, person);
+            throw new InvalidOperationException($"character 0x{address:X} isn't in the table");
+        }
+
+        public byte WeaponSlots(nint character) => At(character).Person.Weapons;
+
+        public nint Hide(nint character, nint drawn, nint ornamentBefore)
+        {
+            var (index, person) = At(character);
+            if (person.Drawn != drawn || drawn == 0)
+                throw new InvalidOperationException($"draw object 0x{drawn:X} isn't character {index}'s");
+            log.Add($"hide {index}");
+            person.Visible = false;
+            person.Weapons = 0x0F;
+            if (person.Ornament != 0 && person.OrnamentVisible)
+            {
+                person.OrnamentVisible = false;
+                return person.Ornament;
+            }
+            return person.Ornament == ornamentBefore ? ornamentBefore : 0;
+        }
+
+        public void Show(nint character, nint drawn, byte weapons, nint ornament)
+        {
+            var (index, person) = At(character);
+            if (drawn != 0 && person.Drawn != drawn)
+                throw new InvalidOperationException($"draw object 0x{drawn:X} isn't character {index}'s");
+            log.Add($"show {index} {(drawn != 0 ? "body" : "rest")}");
+            if (drawn != 0)
+                person.Visible = true;
+            person.Weapons = weapons;
+            if (ornament != 0 && ornament == person.Ornament)
+                person.OrnamentVisible = true;
+        }
+    }
+
     private sealed class Fixture
     {
         public readonly FakeGame Game = new();
+        public readonly FakeCharacters Characters;
         public readonly List<string> Warnings = [];
         public readonly WorldVoid Void;
         public bool GPosing = true;
@@ -88,8 +203,16 @@ internal static class VoidScenarios
             Game.Put(Lamp, VoidKind.BgPart, false);
             Game.Put(Ruin, VoidKind.BgPart, true);
             Game.Put(Puddle, VoidKind.Vfx, true);
-            Void = new WorldVoid(Game, () => GPosing, Warnings.Add);
+            Characters = new FakeCharacters(Game.Log);
+            Void = new WorldVoid(Game, () => GPosing, Warnings.Add, Characters);
         }
+
+        /// <summary>A character at the index, drawn visible unless told otherwise.</summary>
+        public Person Add(int index, nint address, byte weapons = 0, nint ornament = 0, bool visible = true, bool tracked = false) =>
+            Characters.People[index] = new Person { Address = address, Drawn = address + 0x100, Weapons = weapons, Ornament = ornament, Visible = visible, Tracked = tracked };
+
+        /// <summary>The writes on the character at the index.</summary>
+        public string[] On(int index) => [.. Game.Log.Where(write => write == $"hide {index}" || write.StartsWith($"show {index} ", StringComparison.Ordinal))];
 
         public bool Active(nint address) => Game.Instances[address].Active;
 
@@ -355,5 +478,267 @@ internal static class VoidScenarios
         var f = new Fixture { GPosing = false };
         Assertions.Check(f.Void.Enable() == WorldVoid.NotGPosing && !f.Void.On && f.Game.Log.Count == 0 && f.Active(House), "refused: off GPose nothing is hidden");
         Assertions.Check(f.Game.Prepared == 0, "refused: no scan started");
+    }
+
+    private const nint Torch = 0x6000, Banner = 0x6100, Glow = 0x6200, Layer = 0x7000, Plain = 0x7100, Other = 0x7200;
+
+    static void CameBackClearsLayerBit()
+    {
+        var f = new Fixture();
+        // Two stubborn instances listed by one layer (a shared group's children through their parent's id 5).
+        f.Game.Put(Torch, VoidKind.Vfx, true, key: 5UL << 32 | 1);
+        f.Game.Put(Banner, VoidKind.BgPart, true, key: 5UL << 32 | 2);
+        f.Game.PutLayer(Layer, ActiveLayout, 42, 0x21, 5);
+        f.Game.Stubborn.UnionWith([Torch, Banner]);
+        f.Void.Enable();
+        Assertions.Check(!f.Active(Torch) && f.Game.Flags(Layer) == 0x21 && f.Void.LayersHeld == 0, "on: the first switch-off leaves the layer alone");
+        f.Game.Reapply();
+        Assertions.Check(f.Active(Torch) && f.Active(Banner), "a frame: the layer switches them on again");
+        f.Game.Log.Clear();
+        f.Void.Tick(WorldVoid.SweepSeconds);
+        var layerWrites = f.Game.Log.Where(write => write.StartsWith("layer", StringComparison.Ordinal)).ToList();
+        Assertions.Check(layerWrites.SequenceEqual([$"layer 0x{Layer:X} 0x20"]) && f.Game.Flags(Layer) == 0x20 && f.Void.LayersHeld == 1,
+            $"sweep: only the layer's re-apply bit cleared, once for both ({f.Writes})");
+        Assertions.Check(f.Game.Log.IndexOf($"layer 0x{Layer:X} 0x20") < f.Game.Log.IndexOf($"set 0x{Torch:X} False") && !f.Active(Torch) && !f.Active(Banner),
+            "sweep: the bit cleared before the instance is switched off again");
+        f.Game.Reapply();
+        Assertions.Check(!f.Active(Torch) && !f.Active(Banner), "a frame: they stay off");
+        f.Game.Log.Clear();
+        f.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(f.Game.Log.Count == 0, $"sweep: nothing more written ({f.Writes})");
+
+        // The layer listing the id is in the other layout, and the instance's own layout's layer has no re-apply bit: no layer written.
+        var g = new Fixture();
+        g.Game.Put(Glow, VoidKind.Vfx, true, key: 5UL << 32, layout: GlobalLayout);
+        g.Game.PutLayer(Layer, ActiveLayout, 42, 0x21, 5);
+        g.Game.PutLayer(Plain, GlobalLayout, 43, 0x40, 5);
+        g.Void.Enable();
+        g.Game.Put(Glow, VoidKind.Vfx, true, key: 5UL << 32, layout: GlobalLayout);
+        g.Game.Log.Clear();
+        g.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(!g.Game.Log.Any(write => write.StartsWith("layer", StringComparison.Ordinal)) && g.Void.LayersHeld == 0 && !g.Active(Glow),
+            $"sweep: no layer of its layout with the bit: none written, the instance still switched off ({g.Writes})");
+
+        // A held layer gone from the maps is forgotten by the sweep.
+        f.Game.Layers.Remove(Layer);
+        f.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(f.Void.LayersHeld == 0, "sweep: a held layer no longer in the maps is forgotten");
+    }
+
+    static void RestoreGivesLayersBack()
+    {
+        var f = new Fixture();
+        f.Game.Put(Torch, VoidKind.Vfx, true, key: 5UL << 32);
+        f.Game.Put(Banner, VoidKind.BgPart, true, key: 6UL << 32);
+        f.Game.Put(Glow, VoidKind.Vfx, true, key: 7UL << 32 | 1, layout: GlobalLayout);
+        f.Game.PutLayer(Layer, ActiveLayout, 42, 0x21, 5);
+        f.Game.PutLayer(Plain, ActiveLayout, 43, 0x01, 6);
+        f.Game.PutLayer(Other, GlobalLayout, 44, 0x41, 7);
+        f.Game.Stubborn.UnionWith([Torch, Banner, Glow]);
+        f.Void.Enable();
+        f.Game.Reapply();
+        f.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(f.Void.LayersHeld == 3 && f.Game.Flags(Layer) == 0x20 && f.Game.Flags(Plain) == 0x00 && f.Game.Flags(Other) == 0x40, "sweep: three layers held");
+        // The game set another bit on one, dropped one, and handed one's address to another layer.
+        f.Game.Layers[Layer] = f.Game.Layers[Layer] with { Flags = 0x60 };
+        f.Game.Layers.Remove(Plain);
+        f.Game.PutLayer(Other, GlobalLayout, 99, 0x40, 7);
+        f.Game.Log.Clear();
+        var done = f.Void.Restore("test");
+        var layerWrites = f.Game.Log.Where(write => write.StartsWith("layer", StringComparison.Ordinal)).ToList();
+        Assertions.Check(layerWrites.SequenceEqual([$"layer 0x{Layer:X} 0x61"]) && done.Layers == 1 && f.Game.Flags(Other) == 0x40,
+            $"off: only the layer still there with its id gets bit 0x01 back, its other bits as they are now ({f.Writes})");
+        Assertions.Check(f.Game.Log.FindLastIndex(write => write.StartsWith("set", StringComparison.Ordinal)) < f.Game.Log.IndexOf($"layer 0x{Layer:X} 0x61")
+                         && f.Active(Torch) && f.Active(House), "off: the layer written after the instances are back");
+        Assertions.Check(f.Void.LayersHeld == 0 && !f.Void.On, "off: no layer kept");
+    }
+
+    static void DropForgetsLayers()
+    {
+        foreach (var exit in new[] { WorldExit.ZoneChanged, WorldExit.Logout })
+        {
+            var f = new Fixture();
+            f.Game.Put(Torch, VoidKind.Vfx, true, key: 5UL << 32);
+            f.Game.PutLayer(Layer, ActiveLayout, 42, 0x21, 5);
+            f.Game.Stubborn.Add(Torch);
+            f.Void.Enable();
+            f.Game.Reapply();
+            f.Void.Tick(WorldVoid.SweepSeconds);
+            f.Game.Log.Clear();
+            var done = f.Void.Exit(exit, exit.ToString());
+            // Four instances, two plates and the layer.
+            Assertions.Check(f.Game.Log.Count == 0 && f.Game.Flags(Layer) == 0x20 && done.Dropped == 7 && f.Void.LayersHeld == 0,
+                $"{exit}: the layer forgotten unwritten ({f.Writes}, dropped {done.Dropped})");
+        }
+    }
+
+    private static readonly VoidPlate Tuft = new(0xC000, 0xC100, VoidPlateKind.Grass);
+    private static readonly VoidPlate Reed = new(0xC200, 0xC300, VoidPlateKind.Grass);
+    private static readonly VoidPlate Moss = new(0xC600, 0xC700, VoidPlateKind.Grass);
+
+    static void GrassSunkAndSunkAgain()
+    {
+        var f = new Fixture();
+        f.Game.Grass.AddRange([Tuft, Reed]);
+        f.Void.Enable();
+        Assertions.Check(f.Game.Log.Contains($"sink 0x{Tuft.Handle:X}") && f.Game.Log.Contains($"sink 0x{Reed.Handle:X}") && f.Void.Sunk(VoidPlateKind.Grass) == 2,
+            $"on: each loaded grass cell sunk ({f.Writes})");
+        // The streaming focus moved: one cell reloaded with a new handle, one unloaded.
+        var reloaded = Tuft with { Handle = 0xC400 };
+        f.Game.Grass.Clear();
+        f.Game.Grass.Add(reloaded);
+        f.Game.Log.Clear();
+        f.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(f.Game.Log.SequenceEqual([$"sink 0x{reloaded.Handle:X}"]) && f.Void.Sunk(VoidPlateKind.Grass) == 1,
+            $"sweep: the reloaded cell sunk again, the old handle and the unloaded cell forgotten ({f.Writes})");
+        f.Game.Log.Clear();
+        f.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(f.Game.Log.Count == 0, "sweep: a cell sunk with its handle isn't sunk again");
+
+        // Grass unavailable: the rest still hides, the problem reported.
+        var g = new Fixture();
+        g.Game.Grass.Add(Tuft);
+        g.Game.GrassReady = false;
+        g.Game.GrassProblem = "missing";
+        g.Void.Enable();
+        g.Void.Tick(WorldVoid.SweepSeconds);
+        Assertions.Check(!g.Active(House) && g.Void.Sunk(VoidPlateKind.Terrain) == 1 && !g.Game.Log.Contains($"sink 0x{Tuft.Handle:X}") && g.Void.GrassProblem == "missing",
+            "grass missing: instances and plates hide, no grass sunk, the problem reported");
+    }
+
+    static void GrassRestoreAndDrop()
+    {
+        var f = new Fixture();
+        f.Game.Grass.AddRange([Tuft, Reed, Moss]);
+        f.Void.Enable();
+        // Before any sweep: one cell reloaded with a new handle, one unloaded, one as sunk.
+        f.Game.Grass[0] = Tuft with { Handle = 0xC400 };
+        f.Game.Grass.Remove(Reed);
+        f.Game.Log.Clear();
+        var done = f.Void.Restore("test");
+        var raises = f.Game.Log.Where(write => write.StartsWith("raise", StringComparison.Ordinal)).ToList();
+        Assertions.Check(raises.SequenceEqual([$"raise 0x{Ground.Handle:X}", $"raise 0x{Pond.Handle:X}", $"raise 0x{Moss.Handle:X}"]) && done.Raised == 3,
+            $"off: only the cell still loaded with the handle sunk raised ({f.Writes})");
+
+        var g = new Fixture();
+        g.Game.Grass.Add(Tuft);
+        g.Void.Enable();
+        g.Game.Log.Clear();
+        var dropped = g.Void.Exit(WorldExit.Logout, "logout");
+        Assertions.Check(g.Game.Log.Count == 0 && dropped.Dropped == 6 && g.Void.Sunk(VoidPlateKind.Grass) == 0, $"logout: the grass forgotten unwritten ({g.Writes})");
+    }
+
+    private const nint Npc = 0x20000, Posed = 0x21000, StandIn = 0x22000, Minion = 0x23000, Stranger = 0x24000;
+
+    static void CharactersHiddenEveryTick()
+    {
+        var f = new Fixture();
+        var npc = f.Add(3, Npc, weapons: 0b0010, ornament: 0x20500);
+        var posed = f.Add(201, Posed, tracked: true);
+        var standIn = f.Add(489, StandIn, visible: false);
+        f.Void.Enable();
+        Assertions.Check(!npc.Visible && npc.Weapons == 0x0F && !npc.OrnamentVisible && f.Void.CharactersHidden == 1, "on: an untracked character hidden with its weapons and ornament");
+        Assertions.Check(f.On(201).Length == 0 && f.On(489).Length == 0 && posed.Visible && !standIn.Visible, "on: a tracked actor and one not drawn aren't touched");
+        // The game shows it again and draws a weapon, and a minion comes into view: hidden at the next tick, before any sweep.
+        npc.Visible = true;
+        npc.Weapons = 0x0E;
+        var minion = f.Add(40, Minion);
+        f.Void.Tick(0.01);
+        Assertions.Check(!npc.Visible && npc.Weapons == 0x0F && !minion.Visible && f.Void.CharactersHidden == 2, "tick: shown again, a weapon drawn and one coming into view hidden at once");
+        // Mid-redraw: nothing written, still kept; the redraw's new draw object is hidden too.
+        npc.Drawn = 0;
+        f.Game.Log.Clear();
+        f.Void.Tick(0.01);
+        Assertions.Check(f.On(3).Length == 0 && f.Void.CharactersHidden == 2, "tick: mid-redraw nothing written, the character kept");
+        npc.Drawn = 0x20900;
+        npc.Visible = true;
+        f.Void.Tick(0.01);
+        Assertions.Check(!npc.Visible, "tick: a redraw's new draw object hidden");
+        Assertions.Check(f.On(201).Length == 0 && f.On(489).Length == 0, "ticks: the tracked actor and the undrawn one still untouched");
+        // Off: its own weapon slots back, the body and ornament shown.
+        var done = f.Void.Restore("test");
+        Assertions.Check(npc.Visible && npc.Weapons == 0b0010 && npc.OrnamentVisible && minion.Visible && done.Characters == 2 && f.Void.CharactersHidden == 0,
+            "off: the characters shown as found");
+        f.Game.Log.Clear();
+        f.Void.Tick(0.01);
+        Assertions.Check(f.Game.Log.Count == 0, "after the off: nothing more written");
+    }
+
+    static void CharactersTrackedAndReplaced()
+    {
+        // Added to the scene while hidden: shown again and forgotten, never touched after.
+        var f = new Fixture();
+        var actor = f.Add(210, Npc, weapons: 0b0001);
+        f.Void.Enable();
+        actor.Tracked = true;
+        f.Game.Log.Clear();
+        f.Void.Tick(0.01);
+        Assertions.Check(f.Game.Log.SequenceEqual(["show 210 body"]) && actor.Visible && actor.Weapons == 0b0001 && f.Void.CharactersHidden == 0,
+            $"tick: a character newly tracked shown and forgotten ({f.Writes})");
+        f.Void.Tick(0.01);
+        Assertions.Check(f.Game.Log.Count == 1, "tick: the tracked one isn't touched again");
+
+        // Another character at the index: the old one forgotten unwritten, the new one hidden as found.
+        var g = new Fixture();
+        g.Add(5, Npc, weapons: 0b0100);
+        g.Void.Enable();
+        var stranger = g.Add(5, Stranger, weapons: 0);
+        g.Game.Log.Clear();
+        g.Void.Tick(0.01);
+        Assertions.Check(g.Game.Log.SequenceEqual(["hide 5"]) && !stranger.Visible && g.Void.CharactersHidden == 1, $"tick: another character at the index hidden as new ({g.Writes})");
+        g.Void.Restore("test");
+        Assertions.Check(stranger.Visible && stranger.Weapons == 0, "off: the new one gets its own weapon slots back, not the old one's");
+
+        // Gone from the table: forgotten.
+        var h = new Fixture();
+        h.Add(7, Npc);
+        h.Void.Enable();
+        h.Characters.People.Remove(7);
+        h.Void.Tick(0.01);
+        Assertions.Check(h.Void.CharactersHidden == 0, "tick: a character gone from the table is forgotten");
+    }
+
+    static void CharactersRestoreSameOnly()
+    {
+        var f = new Fixture();
+        var same = f.Add(3, Npc, weapons: 0b0010);
+        var redrawn = f.Add(4, Minion, weapons: 0b0001);
+        f.Add(5, Posed);
+        f.Add(6, StandIn);
+        f.Void.Enable();
+        // Before the next tick: one redrawn (a new draw object, shown), another character at one index, one gone.
+        redrawn.Drawn = 0x23900;
+        redrawn.Visible = true;
+        var other = f.Add(5, Stranger, visible: false);
+        f.Characters.People.Remove(6);
+        f.Game.Log.Clear();
+        var done = f.Void.Restore("test");
+        var shows = f.Game.Log.Where(write => write.StartsWith("show", StringComparison.Ordinal) || write.StartsWith("hide", StringComparison.Ordinal)).ToList();
+        Assertions.Check(shows.SequenceEqual(["show 3 body", "show 4 rest"]) && done.Characters == 2, $"off: only the same characters written ({f.Writes})");
+        Assertions.Check(same.Visible && same.Weapons == 0b0010 && redrawn.Weapons == 0b0001 && !other.Visible, "off: the body only on the draw object hidden, the weapon slots back either way");
+    }
+
+    static void CharactersZoneChangeForgets()
+    {
+        foreach (var exit in new[] { WorldExit.ZoneChanged, WorldExit.Logout })
+        {
+            var f = new Fixture();
+            var npc = f.Add(3, Npc, weapons: 0b0010);
+            f.Void.Enable();
+            f.Game.Log.Clear();
+            var done = f.Void.Exit(exit, exit.ToString());
+            // Three instances, two plates and the character.
+            Assertions.Check(f.Game.Log.Count == 0 && !npc.Visible && done.Dropped == 6 && f.Void.CharactersHidden == 0, $"{exit}: the characters forgotten unwritten ({f.Writes})");
+        }
+
+        // The tick in another zone writes no character either.
+        var g = new Fixture();
+        var hidden = g.Add(3, Npc);
+        g.Void.Enable();
+        g.Game.Territory = Gridania;
+        hidden.Visible = true;
+        g.Game.Log.Clear();
+        g.Void.Tick(0.01);
+        Assertions.Check(g.Game.Log.Count == 0 && !g.Void.On && g.Void.CharactersHidden == 0, "another zone: the tick forgets the characters unwritten");
     }
 }

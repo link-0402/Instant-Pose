@@ -106,6 +106,7 @@
     <Compile Include="..\InstantPose\Graphics\GodRayRenderer.cs" Link="Plugin\Graphics\GodRayRenderer.cs" />
     <Compile Include="..\InstantPose\Game\WorldWaterHousing.cs" Link="Plugin\WorldWaterHousing.cs" />
     <Compile Include="..\InstantPose\Game\WorldVoid.cs" Link="Plugin\WorldVoid.cs" />
+    <Compile Include="..\InstantPose\Game\VoidCharacters.cs" Link="Plugin\VoidCharacters.cs" />
     <Compile Include="..\InstantPose\Game\StudioSets.cs" Link="Plugin\StudioSets.cs" />
     <Compile Include="..\InstantPose\Game\StageCatalog.cs" Link="Plugin\StageCatalog.cs" />
     <Compile Include="..\InstantPose\Game\WorldStage.cs" Link="Plugin\WorldStage.cs" />

@@ -89,7 +89,8 @@ internal sealed partial class BridgeTools
                     else if (action == "void_off")
                     {
                         var done = scenery.Restore("instantpose_world void_off");
-                        message = done == default ? "The void wasn't on." : $"Showed {done.Shown} instances again, raised {done.Raised} plates, forgot {done.Dropped} unwritten.";
+                        message = done == default ? "The void wasn't on." : $"Showed {done.Shown} instances and {done.Characters} characters again, gave {done.Layers} layers "
+                            + $"their re-apply back, raised {done.Raised} plates and grass cells, forgot {done.Dropped} unwritten.";
                     }
                     else
                         message = scenery.On ? "The zone is hidden." : "The void is off.";
@@ -657,9 +658,10 @@ internal sealed partial class BridgeTools
     }
 
     /// <summary>
-    /// The void: on, gposing, territory now and the on's, hidden (instances switched off and kept, per kind), sunk (plates, per kind),
-    /// plateProblem, platesReady, the terrain virtual table learned (and offline), and the four scans with their matches, targets and the offline
-    /// offsets expected. Framework thread.
+    /// The void: on, gposing, territory now and the on's, hidden (instances switched off and kept, per kind), layersHeld (layers whose re-apply
+    /// bit is cleared), charactersHidden (characters outside the actor list hidden), sunk (plates and grass cells, per kind), plateProblem,
+    /// platesReady, grassProblem, grassReady, the terrain virtual table learned (and offline), the grass manager's pointer slot (and offline), and
+    /// the seven scans with their matches, targets and the offline offsets expected. Framework thread.
     /// </summary>
     private JsonObject VoidNode(string message, IReadOnlyList<WorldScan> scans)
     {
@@ -672,11 +674,20 @@ internal sealed partial class BridgeTools
             ["territory"] = session.WorldState.Territory,
             ["voidTerritory"] = scenery.On ? scenery.Territory : null,
             ["hidden"] = new JsonObject { ["bgPart"] = scenery.Hidden(VoidKind.BgPart), ["vfx"] = scenery.Hidden(VoidKind.Vfx) },
-            ["sunk"] = new JsonObject { ["terrain"] = scenery.Sunk(VoidPlateKind.Terrain), ["water"] = scenery.Sunk(VoidPlateKind.Water) },
+            ["layersHeld"] = scenery.LayersHeld,
+            ["charactersHidden"] = scenery.CharactersHidden,
+            ["sunk"] = new JsonObject
+            {
+                ["terrain"] = scenery.Sunk(VoidPlateKind.Terrain), ["water"] = scenery.Sunk(VoidPlateKind.Water), ["grass"] = scenery.Sunk(VoidPlateKind.Grass),
+            },
             ["plateProblem"] = scenery.PlateProblem,
             ["platesReady"] = session.VoidGame.PlatesReady,
+            ["grassProblem"] = scenery.GrassProblem,
+            ["grassReady"] = session.VoidGame.GrassReady,
             ["terrainTable"] = session.VoidGame.TerrainTable is var table and not 0 ? Hex(table - session.VoidGame.ModuleBase) : null,
             ["offlineTerrainTable"] = Hex((nint)VoidGame.OfflineTerrainTable),
+            ["grassManagerSlot"] = session.VoidGame.GrassManagerSlot is var slot and not 0 ? Hex(slot - session.VoidGame.ModuleBase) : null,
+            ["offlineGrassManagerSlot"] = Hex((nint)VoidGame.OfflineGrassManager),
             ["scans"] = new JsonArray([.. scans.Select(scan => (JsonNode)new JsonObject
             {
                 ["name"] = scan.Name,

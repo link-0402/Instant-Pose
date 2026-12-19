@@ -532,12 +532,22 @@ internal static class StageScenarios
         public uint Territory { get; set; } = Zone;
         public string? PlateProblem => null;
         public bool PlatesReady => false;
+        public string? GrassProblem => null;
+        public bool GrassReady => false;
 
         public void Prepare()
         {
         }
 
-        public IReadOnlyList<VoidInstance> ReadInstances() => [.. Instances.Select(pair => new VoidInstance(pair.Key, VoidKind.BgPart, pair.Value.Key, pair.Value.Active))];
+        public IReadOnlyList<VoidInstance> ReadInstances() => [.. Instances.Select(pair => new VoidInstance(pair.Key, VoidKind.BgPart, pair.Value.Key, pair.Value.Active, 0))];
+
+        public VoidLayer? LayerOf(VoidInstance instance) => null;
+
+        public IReadOnlyList<VoidLayer> ReadLayers() => [];
+
+        public void SetLayerFlags(nint address, byte flags) => throw new InvalidOperationException($"layer 0x{address:X} isn't in the layout");
+
+        public IReadOnlyList<VoidPlate> ReadGrass() => [];
 
         public void SetActive(nint address, bool active)
         {
