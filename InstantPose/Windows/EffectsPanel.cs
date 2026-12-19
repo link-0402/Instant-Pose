@@ -48,13 +48,14 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         }
 
         var fx = session.PostFx;
-        var activeCount = fx.ActiveCount;
+        // The shader lights are the Lights group's row: not counted or reset here.
+        var activeCount = fx.ActiveCount - (fx.ShaderLights.Enabled ? 1 : 0);
 
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all##fx-reset-all",
-                "Turn off and reset all native post-processing effects.",
+                "Turn off and reset all native post-processing effects. The shader lights (under Lights) stay.",
                 enabled: activeCount > 0 || fx.Bypass))
         {
-            fx.ResetAll();
+            fx.ResetAll(keepShaderLights: true);
             problem = null;
         }
 

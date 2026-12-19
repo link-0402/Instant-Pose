@@ -314,7 +314,8 @@ internal sealed class PostFxController(IPostFxHost host)
         return host.Status.Problem;
     }
 
-    public void ResetAll()
+    /// <summary>Every effect off and back to its default; the Effects panel's Reset all keeps the shader lights (the Lights group's row).</summary>
+    public void ResetAll(bool keepShaderLights = false)
     {
         DepthLighting = DepthLightingSettings.Default;
         Backdrop = BackdropSettings.Default;
@@ -325,11 +326,12 @@ internal sealed class PostFxController(IPostFxHost host)
         BokehDof = DofSettings.Default;
         ColorGrade = ColorGradeSettings.Default;
         EngineHooks = EngineHooksSettings.Default;
-        ShaderLights = ShaderLightsSettings.Default;
+        if (!keepShaderLights)
+            ShaderLights = ShaderLightsSettings.Default;
         Ssgi = SsgiSettings.Default;
         DropShadow = DropShadowSettings.Default;
         Bypass = false;
-        host.Disable();
+        Sync();
     }
 
     public void Clear() => ResetAll();
