@@ -29,6 +29,8 @@ internal static class LightSetupScenarios
         Scenarios.Run(StoreOverlayNeverWrites);
         Scenarios.Run(StoreBadRead);
         Scenarios.Run(ShippedListReads);
+        Scenarios.Run(CategoryRoundTrips);
+        Scenarios.Run(ListGroupsAndSearches);
         Scenarios.Run(PlaceMakesAFolder);
         Scenarios.Run(FailedThirdLightLeavesNothing);
         Scenarios.Run(FolderRefusedLeavesNothing);
@@ -159,7 +161,7 @@ internal static class LightSetupScenarios
         LightSetupRecords.Read(JsonNode.Parse(LightSetupRecords.Write(record).ToJsonString()), out problem);
 
     private static bool SameSetup(LightSetupRecord a, LightSetupRecord b) =>
-        a.Name == b.Name && a.Description == b.Description && a.Lights.Count == b.Lights.Count &&
+        a.Name == b.Name && a.Description == b.Description && a.Category == b.Category && a.Lights.Count == b.Lights.Count &&
         a.Lights.Zip(b.Lights).All(pair => pair.First == pair.Second && LightRecordScenarios.SameBits(pair.First.Values, pair.Second.Values));
 
     static void RoundTrip()
@@ -289,29 +291,136 @@ internal static class LightSetupScenarios
     static void ShippedListReads()
     {
         var catalog = LightSetupCatalog.Load();
-        string[] names = ["Three-point", "Rembrandt", "Loop", "Butterfly", "Clamshell", "Split", "Rim", "High-key", "Low-key", "Two-colour"];
-        Assertions.Check(catalog.Problem == null && catalog.Setups.Select(setup => setup.Name).SequenceEqual(names),
-            $"built in: the shipped list reads whole, the ten setups in order ({catalog.Problem}; {string.Join(", ", catalog.Setups.Select(setup => setup.Name))})");
+        string[] first = ["Three-point", "Rembrandt", "Loop", "Butterfly", "Clamshell", "Split", "Rim", "High-key", "Low-key", "Two-colour"];
+        string[] added =
+        [
+            "Soft clamshell", "Hard split", "Broad", "Short", "Softbox high-key", "Spot low-key", "Strip rim", "Beauty ring",
+            "Noir window", "Two-tone neon", "Moonlight", "Sunset", "Overhead interrogation", "Under-light",
+            "Candlelit table", "Desk lamp", "Fireside", "TV glow", "Street lamp", "Stage spot",
+        ];
+        Assertions.Check(catalog.Problem == null && catalog.Setups.Select(setup => setup.Name).SequenceEqual([.. first, .. added]),
+            $"built in: the shipped list reads whole, the ten setups of L6 then the twenty of L3, in order ({catalog.Problem}; {string.Join(", ", catalog.Setups.Select(setup => setup.Name))})");
+        Assertions.Check(catalog.Setups.Select(setup => setup.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == catalog.Setups.Count &&
+                         catalog.Setups.All(setup => LightSetupStore.NameProblem(setup.Name) == null),
+            "built in: every name is unique (case ignored) and usable");
+        Assertions.Check(catalog.Setups.Take(first.Length).All(setup => setup.Category == (setup.Name == "Two-colour" ? LightSetupRecords.Cinematic : LightSetupRecords.Portrait)),
+            "built in: the ten setups of L6 are portraits, but Two-colour, which is cinematic");
         foreach (var setup in catalog.Setups)
         {
-            Assertions.Check(setup.Description.Length > 0 && setup.Lights.All(light => light.Anchor == CameraAnchor.None && light.Link == null && light.Gobo == null),
-                $"built in: {setup.Name} has a description and plain lights");
+            Assertions.Check(setup.Description.Length > 0 && setup.Lights.Count > 0 && setup.Lights.All(light => light.Anchor == CameraAnchor.None && light.Link == null && light.Gobo == null),
+                $"built in: {setup.Name} has a description and at least one plain light");
+            Assertions.Check(setup.Category is { } category && LightSetupRecords.Categories.Contains(category), $"built in: {setup.Name} has a built-in category ({setup.Category})");
             Assertions.Check(setup.Lights.All(light => light.Values.LightShape == (uint)LightShapeId.PointLight || AimsAt(light.Values, Vector3.Zero)),
                 $"built in: every beam of {setup.Name} aims at the centre");
+            // The fields stay the truth: a light names a fixture only while its values are that fixture's.
+            foreach (var light in setup.Lights.Where(light => light.Fixture != null))
+                Assertions.Check(LightFixtures.Find(light.Fixture) is { } fixture && fixture.Name == light.Fixture && LightFixtures.Kept(light.Fixture, light.Values) == light.Fixture,
+                    $"built in: {setup.Name}/{light.Name} is the fixture {light.Fixture} it names");
         }
+        Assertions.Check(catalog.Setups.Skip(first.Length).Count(setup => setup.Lights.Any(light => light.Fixture != null)) >= 18 &&
+                         catalog.Setups.Take(first.Length).All(setup => setup.Lights.All(light => light.Fixture == null)),
+            "built in: the L3 setups use the fixtures, the L6 ones stay plain");
         // Flags: 1 reflections, 2 dynamic shadows, 4 character shadows. Rims and backs cast character shadows so they don't light through the head.
-        var lights = catalog.Setups.SelectMany(setup => setup.Lights.Select(light => (Where: $"{setup.Name}/{light.Name}", light.Values.LightFlags))).ToList();
-        string[] rims = ["Three-point/Back", "Rim/Rim left", "Rim/Rim right", "Two-colour/Teal"];
-        Assertions.Check(lights.Where(light => light.LightFlags == 5).Select(light => light.Where).SequenceEqual(rims),
-            $"built in: the rims, the back and the teal light, and only they, reflect and cast character shadows ({string.Join(", ", lights.Where(light => light.LightFlags == 5).Select(light => light.Where))})");
-        Assertions.Check(lights.Where(light => light.Where.EndsWith("/Key") || light.Where == "Two-colour/Orange").All(light => light.LightFlags == 7) &&
-                         lights.Where(light => light.Where.EndsWith("/Fill")).All(light => light.LightFlags == 1),
+        var lights = catalog.Setups.SelectMany(setup => setup.Lights.Select(light => (Where: $"{setup.Name}/{light.Name}", light.Values))).ToList();
+        string[] firstRims = ["Three-point/Back", "Rim/Rim left", "Rim/Rim right", "Two-colour/Teal"];
+        var firstLights = lights.Where(light => first.Contains(light.Where[..light.Where.IndexOf('/')])).ToList();
+        Assertions.Check(firstLights.Where(light => light.Values.LightFlags == 5).Select(light => light.Where).SequenceEqual(firstRims),
+            $"built in: of L6's, the rims, the back and the teal light, and only they, reflect and cast character shadows ({string.Join(", ", firstLights.Where(light => light.Values.LightFlags == 5).Select(light => light.Where))})");
+        var behind = lights.Where(light => light.Values.Position.Z < 0 && light.Values.LightShape != (uint)LightShapeId.PointLight).ToList();
+        Assertions.Check(behind.Count > 10 && behind.All(light => (light.Values.LightFlags & 4) != 0),
+            $"built in: every beam from behind the head casts character shadows ({string.Join(", ", behind.Where(light => (light.Values.LightFlags & 4) == 0).Select(light => light.Where))})");
+        Assertions.Check(lights.Where(light => light.Where.EndsWith("/Key") || light.Where == "Two-colour/Orange").All(light => light.Values.LightFlags == 7) &&
+                         lights.Where(light => light.Where.EndsWith("/Fill")).All(light => light.Values.LightFlags == 1),
             "built in: keys cast every shadow, front fills only reflect");
         var both = new LightSetupCatalog([ThreePoint]);
         var yours = new LightSetupStore(null);
         yours.Save(ThreePoint with { Description = "Mine" });
         Assertions.Check(both.Find("three-point") is { Description: "Key, fill and back." } && yours.Find("Three-point") is { Description: "Mine" },
             "built in: a name may be in both lists, each found in its own");
+    }
+
+    /// <summary>L3: the category is optional, so a record from before it reads and writes back as it was; one given is kept, trimmed.</summary>
+    static void CategoryRoundTrips()
+    {
+        var old = LightSetupRecords.Write(ThreePoint);
+        old.Remove(LightSetupRecords.CategoryKey);
+        var read = LightSetupRecords.Read(JsonNode.Parse(old.ToJsonString()), out var problem);
+        Assertions.Check(problem == null && read is { Category: null } && SameSetup(read, ThreePoint), $"category: a record from before it reads with none, the rest unchanged ({problem})");
+        var again = Through(read!, out problem);
+        Assertions.Check(problem == null && again != null && SameSetup(again, ThreePoint) && LightSetupRecords.Write(read!)[LightSetupRecords.CategoryKey] == null,
+            "category: written and read again it is the same record, still with none");
+        var scene = ThreePoint with { Category = LightSetupRecords.Scene };
+        Assertions.Check(Through(scene, out problem) is { Category: LightSetupRecords.Scene } back && SameSetup(back, scene), $"category: one given round-trips ({problem})");
+        string? Read(JsonNode? category)
+        {
+            var json = LightSetupRecords.Write(ThreePoint);
+            json[LightSetupRecords.CategoryKey] = category;
+            return LightSetupRecords.Read(JsonNode.Parse(json.ToJsonString()), out _)?.Category;
+        }
+        Assertions.Check(Read("  ") == null && Read(" Neon ") == "Neon" && Read(null) == null, "category: blank or null reads as none; text is trimmed");
+        var tooLong = LightSetupRecords.Write(ThreePoint);
+        tooLong[LightSetupRecords.CategoryKey] = new string('x', LightSetupRecords.MaxCategory + 1);
+        var notText = LightSetupRecords.Write(ThreePoint);
+        notText[LightSetupRecords.CategoryKey] = 3;
+        Assertions.Check(LightSetupRecords.Read(JsonNode.Parse(tooLong.ToJsonString()), out var why) == null && why?.Contains("category") == true &&
+                         LightSetupRecords.Read(JsonNode.Parse(notText.ToJsonString()), out _) == null,
+            $"category: one too long or not text is refused ({why})");
+        Assertions.Check(LightSetupRecords.Shown(null) == LightSetupRecords.Other && LightSetupRecords.Shown(" ") == LightSetupRecords.Other &&
+                         LightSetupRecords.Shown("portrait") == LightSetupRecords.Portrait && LightSetupRecords.Shown("OTHER") == LightSetupRecords.Other &&
+                         LightSetupRecords.Shown(" Neon ") == "Neon",
+            "category: none is listed as Other, a known one in its own spelling, any other as written");
+        var store = new LightSetupStore(null);
+        Assertions.Check(store.Save(ThreePoint with { Category = "  Scene " }) == null && store.Find("Three-point") is { Category: "Scene" } &&
+                         store.Save(ThreePoint with { Name = "Bare", Category = " " }) == null && store.Find("Bare") is { Category: null },
+            "category: your store keeps it trimmed, a blank one as none");
+    }
+
+    /// <summary>L3: the setup list's headings come in a fixed order, keep the list's order under each, and a search matches the name, description or category.</summary>
+    static void ListGroupsAndSearches()
+    {
+        LightSetupRecord Setup(string name, string? category, string description = "") => ThreePoint with { Name = name, Category = category, Description = description };
+        LightSetupRecord[] list =
+        [
+            Setup("A", LightSetupRecords.Scene), Setup("B", LightSetupRecords.Portrait), Setup("C", null), Setup("D", "Neon"),
+            Setup("E", LightSetupRecords.Cinematic, "Warm glow at dusk."), Setup("F", "portrait"), Setup("G", "neon"), Setup("Zed", "Aurora"),
+        ];
+        string Shape(IReadOnlyList<(string Category, IReadOnlyList<LightSetupRecord> Setups)> groups) =>
+            string.Join(" | ", groups.Select(group => $"{group.Category}: {string.Join(",", group.Setups.Select(setup => setup.Name))}"));
+        var all = Shape(LightSetupList.Group(list, ""));
+        Assertions.Check(all == "Portrait: B,F | Cinematic: E | Scene: A | Aurora: Zed | Neon: D,G | Other: C",
+            $"list: Portrait, Cinematic, Scene, then the others by name, Other last; each keeps the list's order, case ignored ({all})");
+        Assertions.Check(Shape(LightSetupList.Group(list, "  ")) == all && Shape(LightSetupList.Group(list, null)) == all, "list: a blank search keeps every setup");
+        Assertions.Check(Shape(LightSetupList.Group(list, "GLOW")) == "Cinematic: E", "list: a search matches the description, case ignored");
+        Assertions.Check(Shape(LightSetupList.Group(list, "port")) == "Portrait: B,F" && Shape(LightSetupList.Group(list, "other")) == "Other: C",
+            "list: a search matches the category shown, Other for none");
+        Assertions.Check(Shape(LightSetupList.Group(list, " ZED ")) == "Aurora: Zed", "list: a search matches the name, trimmed");
+        Assertions.Check(LightSetupList.Group(list, "zzz").Count == 0, "list: nothing matches, no heading is left");
+        Assertions.Check(list.Where(setup => LightSetupList.Listed(setup, "NEON", null)).Select(setup => setup.Name).SequenceEqual(["D", "G"]) &&
+                         list.Where(setup => LightSetupList.Listed(setup, "other", null)).Select(setup => setup.Name).SequenceEqual(["C"]) &&
+                         list.Where(setup => LightSetupList.Listed(setup, "Portrait", "f")).Select(setup => setup.Name).SequenceEqual(["F"]) &&
+                         list.Count(setup => LightSetupList.Listed(setup, null, null)) == list.Length,
+            "list: the Bridge filter by heading (case ignored, Other for none) and search");
+        Assertions.Check(list.Count(setup => LightSetupList.Listed(setup, "  ", null)) == list.Length && list.Count(setup => LightSetupList.Listed(setup, " neon ", null)) == 2,
+            "list: a blank category is no filter; one is trimmed");
+
+        // Yours are all listed under Yours: their search and the Bridge filter see that heading, never their own category or Other.
+        LightSetupRecord[] mine = [Setup("Mine", null, "Dim glow."), Setup("Studio", LightSetupRecords.Portrait)];
+        Assertions.Check(mine.All(setup => LightSetupList.Heading(setup, yours: true) == LightSetupList.Yours) && LightSetupList.Heading(mine[0]) == LightSetupRecords.Other,
+            "yours: the heading is Yours, whatever the category");
+        Assertions.Check(!LightSetupList.Matches(mine[0], "t", yours: true) && LightSetupList.Matches(mine[0], "t") &&
+                         mine.Count(setup => LightSetupList.Matches(setup, "other", yours: true)) == 0 && mine.Count(setup => LightSetupList.Matches(setup, "portrait", yours: true)) == 0,
+            "yours: the search doesn't see Other or the category (t no longer finds a setup through Other)");
+        Assertions.Check(mine.All(setup => LightSetupList.Matches(setup, "YOURS", yours: true)) && LightSetupList.Matches(mine[0], "glow", yours: true) &&
+                         LightSetupList.Matches(mine[1], "stud", yours: true) && !LightSetupList.Matches(mine[0], "stud", yours: true),
+            "yours: the search matches the name, the description and the heading Yours");
+        Assertions.Check(mine.All(setup => LightSetupList.Listed(setup, "yours", null, yours: true)) && !mine.Any(setup => LightSetupList.Listed(setup, "Other", null, yours: true)) &&
+                         !mine.Any(setup => LightSetupList.Listed(setup, "Portrait", null, yours: true)) && !list.Any(setup => LightSetupList.Listed(setup, "Yours", null)),
+            "yours: the Bridge's category Yours keeps only yours; Other and Portrait none of them");
+        var shipped = LightSetupList.Group(LightSetupCatalog.Load().Setups, "");
+        Assertions.Check(shipped.Select(group => group.Category).SequenceEqual(LightSetupRecords.Categories) && shipped.Sum(group => group.Setups.Count) == 30,
+            $"list: the shipped setups fall under Portrait, Cinematic and Scene only ({Shape(shipped)})");
+        Assertions.Check(LightSetupList.Group(LightSetupCatalog.Load().Setups, "candle") is [{ Category: LightSetupRecords.Scene } candles] && candles.Setups.Any(setup => setup.Name == "Candlelit table"),
+            "list: a search for candle finds Candlelit table under Scene");
     }
 
     /// <summary>A game that makes lights at addresses, keeping the values written; the create numbered <see cref="FailCreate"/> (from 1) fails.</summary>

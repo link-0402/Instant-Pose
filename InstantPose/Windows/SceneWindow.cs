@@ -40,6 +40,8 @@ internal sealed class SceneWindow : ToolWindow
     // The list's and the details' least heights, in pixels at 100 %.
     private const float MinList = 80;
     private const float MinDetails = 180;
+    // The lighting setup list's tallest, in pixels at 100 %.
+    private const float SetupsHeight = 560;
 
     // The + menu's NPC entries and the NPC picker's kind switch, in this order: Monster is the battle NPCs, NPC the event NPCs.
     private static readonly NpcKind[] NpcMenuKinds = [NpcKind.Minion, NpcKind.Battle, NpcKind.Event, NpcKind.Mount, NpcKind.Ornament];
@@ -69,9 +71,10 @@ internal sealed class SceneWindow : ToolWindow
     private LightSetupActions setups = null!;
     private LightFolderPanel lightFolders = null!;
 
-    // Your lighting setup being renamed in the list, and its new name.
+    // Your lighting setup being renamed in the list, and its new name; the list's search.
     private string? setupRenaming;
     private string setupRenameText = string.Empty;
+    private string setupSearch = string.Empty;
 
     // The groups folded, for this session.
     private readonly HashSet<SceneGroup> folded = [];
@@ -1462,14 +1465,15 @@ internal sealed class SceneWindow : ToolWindow
     }.OfType<string>());
 
     /// <summary>
-    /// The Lights + menu's Lighting setup... list: the built-in setups, then yours with Rename and Delete (asked first), each with its
-    /// description as its tooltip. A click places the setup at the subject (<see cref="SetupSubject"/>) and picks its new folder; a refusal or
-    /// a note shows in the window's banner.
+    /// The Lights + menu's Lighting setup... list: a search by name, description or heading, empty at each opening; the built-in setups under
+    /// their category headings (Portrait, Cinematic, Scene, then any others: <see cref="LightSetupList.Group"/>), then yours that match under
+    /// Yours with Rename and Delete (asked first), each with its description as its tooltip. A click places the setup at the subject
+    /// (<see cref="SetupSubject"/>), picks its new folder and closes the list; a refusal or a note shows in the window's banner.
     /// </summary>
     private void DrawSetups()
     {
         var scale = Theme.Current.Metrics.Scale;
-        ImGui.SetNextWindowSizeConstraints(new Vector2(260 * scale, 0), new Vector2(420 * scale, 520 * scale));
+        ImGui.SetNextWindowSizeConstraints(new Vector2(260 * scale, 0), new Vector2(420 * scale, SetupsHeight * scale));
         if (!ImGui.BeginPopup(SetupsPopup))
             return;
         posing.CloseOnEscape();
@@ -1481,21 +1485,37 @@ internal sealed class SceneWindow : ToolWindow
             Ui.Banner("light-setups-store", Severity.Warning, stored);
         if (store.Unsaved)
             Ui.Hint("Test changes, not saved.");
-        if (builtIn.Setups.Count == 0 && store.Setups.Count == 0)
-            Ui.Hint("No lighting setups yet. Save a lights folder as one from its panel.");
-        if (builtIn.Setups.Count > 0)
+        if (ImGui.IsWindowAppearing())
         {
-            Ui.SectionHeader("Built in");
-            foreach (var setup in builtIn.Setups)
-                SetupRow(setup, null);
+            setupSearch = string.Empty;
+            ImGui.SetKeyboardFocusHere();
         }
-        if (store.Setups.Count > 0)
+        Ui.SearchBox("##light-setup-search", ref setupSearch, "Search by name, description or category");
+        var groups = LightSetupList.Group(builtIn.Setups, setupSearch);
+        // A copy: a click may rename or delete one.
+        var yours = store.Setups.Where(setup => LightSetupList.Matches(setup, setupSearch, yours: true)).ToArray();
+        // A child, so the search stays in view while the list scrolls; as tall as the popup's cap leaves under the banners, 420 at most.
+        var left = SetupsHeight * scale - ImGui.GetCursorPosY() - ImGui.GetStyle().WindowPadding.Y;
+        if (ImGui.BeginChild("##light-setup-list", new Vector2(320 * scale, Math.Clamp(left, 120 * scale, 420 * scale))))
         {
-            Ui.SectionHeader("Yours");
-            // A copy: a click may rename or delete one.
-            foreach (var setup in store.Setups.ToArray())
-                SetupRow(setup, store);
+            if (builtIn.Setups.Count == 0 && store.Setups.Count == 0)
+                Ui.Hint("No lighting setups yet. Save a lights folder as one from its panel.");
+            else if (groups.Count == 0 && yours.Length == 0)
+                Ui.Hint("No setups match.");
+            foreach (var (category, listed) in groups)
+            {
+                Ui.SectionHeader(category);
+                foreach (var setup in listed)
+                    SetupRow(setup, null);
+            }
+            if (yours.Length > 0)
+            {
+                Ui.SectionHeader(LightSetupList.Yours);
+                foreach (var setup in yours)
+                    SetupRow(setup, store);
+            }
         }
+        ImGui.EndChild();
         ImGui.EndPopup();
     }
 
@@ -1506,7 +1526,11 @@ internal sealed class SceneWindow : ToolWindow
         var actions = store == null ? 0 : 2 * (ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X);
         if (ImGui.Selectable($"{setup.Name} ({setup.Lights.Count})##place", false, ImGuiSelectableFlags.None,
                 new Vector2(MathF.Max(120 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - actions), 0)))
+        {
             PlaceSetup(setup);
+            // Inside the list's child the Selectable doesn't close the popup itself, so a double click would place it twice.
+            ImGui.CloseCurrentPopup();
+        }
         if (setup.Description.Length > 0)
             Ui.Tooltip(setup.Description);
         if (store != null)

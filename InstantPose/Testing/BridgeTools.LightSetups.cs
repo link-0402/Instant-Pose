@@ -26,7 +26,11 @@ internal sealed partial class BridgeTools
         switch (action)
         {
             case "list":
-                return OnFramework(() => LightSetupsNode(null));
+            {
+                var category = String(arguments, "category");
+                var search = String(arguments, "search");
+                return OnFramework(() => LightSetupsNode(null, category, search));
+            }
             case "get":
                 return OnFramework(() => LightGroupsNode(arguments, null));
             case "place":
@@ -189,8 +193,12 @@ internal sealed partial class BridgeTools
                ?? throw new ArgumentException($"There is no Lights folder named {text}.");
     }
 
-    /// <summary>The built-in setups and yours (the test's unsaved copy or the file's), each with its file's problem, and the subject a place would use now. Framework thread.</summary>
-    private JsonObject LightSetupsNode(string? message)
+    /// <summary>
+    /// The built-in setups and yours (the test's unsaved copy or the file's), only those listed with <paramref name="category"/> and
+    /// <paramref name="search"/> when given (<see cref="LightSetupList.Listed"/>), each with its file's problem, and the subject a place would use
+    /// now. Framework thread.
+    /// </summary>
+    private JsonObject LightSetupsNode(string? message, string? category = null, string? search = null)
     {
         var store = session.LightSetups;
         var (subject, why) = LightSetupGlue.Subject(null);
@@ -203,9 +211,20 @@ internal sealed partial class BridgeTools
             ["builtInProblem"] = session.BuiltInLightSetups.Problem,
             ["subject"] = subject is { } actor ? new JsonObject { ["index"] = actor.ObjectIndex, ["address"] = Hex(actor.Address) } : null,
             ["subjectProblem"] = why,
-            ["builtIn"] = new JsonArray([.. session.BuiltInLightSetups.Setups.Select(setup => (JsonNode)LightSetupRecords.Write(setup))]),
-            ["yours"] = new JsonArray([.. store.Setups.Select(setup => (JsonNode)LightSetupRecords.Write(setup))]),
+            ["builtIn"] = new JsonArray([.. session.BuiltInLightSetups.Setups.Where(setup => LightSetupList.Listed(setup, category, search)).Select(setup => SetupNode(setup, false))]),
+            ["yours"] = new JsonArray([.. store.Setups.Where(setup => LightSetupList.Listed(setup, category, search, yours: true)).Select(setup => SetupNode(setup, true))]),
         };
+    }
+
+    /// <summary>
+    /// A setup's JSON (its Category null for none) with listedUnder: the heading the list shows it under (<see cref="LightSetupList.Heading"/>:
+    /// a built-in one's category, Other for none; Yours for one of yours).
+    /// </summary>
+    private static JsonNode SetupNode(LightSetupRecord setup, bool yours)
+    {
+        var node = LightSetupRecords.Write(setup);
+        node["listedUnder"] = LightSetupList.Heading(setup, yours);
+        return node;
     }
 
     /// <summary>A change ran on the framework thread: waits two frames, then replies with the folder changed.</summary>

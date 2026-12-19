@@ -8,21 +8,49 @@ namespace InstantPose.Game;
 /// A lighting setup (lighting-setups-map section 3): a name, a description and one to eight lights in the setup's own frame. Each light is a
 /// <see cref="LightRecord"/> (its name the light's label) placed as if the setup stood at Size 1 with its centre at the origin and its front
 /// along +Z: +Z towards the camera, +Y up, +X the right of the shot as the camera sees it. A light keeps no anchor and no bone link; its texture is
-/// kept.
+/// kept, and the fixture it was made as (<see cref="LightRecord.Fixture"/>), while its values still match it. <paramref name="Category"/> is the
+/// list's heading for it (contact-reach-hints-fixtures-map L3): Portrait, Cinematic or Scene for the built-in setups, null for none (listed
+/// as Other).
 /// </summary>
-internal sealed record LightSetupRecord(string Name, string Description, IReadOnlyList<LightRecord> Lights);
+internal sealed record LightSetupRecord(string Name, string Description, IReadOnlyList<LightRecord> Lights, string? Category = null);
 
 /// <summary>
-/// <see cref="LightSetupRecord"/>'s JSON (<c>{ "Version": 1, "Name", "Description", "Lights": [light records] }</c>, each light as
+/// <see cref="LightSetupRecord"/>'s JSON (<c>{ "Version": 1, "Name", "Category", "Description", "Lights": [light records] }</c>, each light as
 /// <see cref="LightRecords.Write"/> writes it). A record is refused, with why, for another version, an empty name, a description that isn't text
-/// or is longer than <see cref="MaxDescription"/>, no lights or more than <see cref="MaxLights"/>, a light a light record read refuses, and a
-/// light with an anchor or a bone link. A missing or null description reads as empty. No game access: the offline tests compile this file.
+/// or is longer than <see cref="MaxDescription"/>, a category that isn't text or is longer than <see cref="MaxCategory"/>, no lights or more
+/// than <see cref="MaxLights"/>, a light a light record read refuses, and a light with an anchor or a bone link. A missing or null description
+/// reads as empty. The category is optional (L3), so files and your setups from before it read as before at the same version: a missing, null
+/// or blank one reads as none. Any text is kept; the list shows a known one in its own spelling (<see cref="Shown"/>). No game access: the
+/// offline tests compile this file.
 /// </summary>
 internal static class LightSetupRecords
 {
     public const int Version = 1;
     public const int MaxLights = 8;
     public const int MaxDescription = 256;
+    public const int MaxCategory = 32;
+
+    public const string CategoryKey = "Category";
+
+    public const string Portrait = "Portrait", Cinematic = "Cinematic", Scene = "Scene", Other = "Other";
+
+    /// <summary>The built-in categories, in the list's order.</summary>
+    public static readonly IReadOnlyList<string> Categories = [Portrait, Cinematic, Scene];
+
+    /// <summary>
+    /// The heading a setup of <paramref name="category"/> is listed under: <see cref="Other"/> for none or a blank one, a built-in category or
+    /// Other in its own spelling (case ignored), else the text trimmed.
+    /// </summary>
+    public static string Shown(string? category)
+    {
+        var trimmed = category?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+            return Other;
+        return Categories.Append(Other).FirstOrDefault(known => string.Equals(known, trimmed, StringComparison.OrdinalIgnoreCase)) ?? trimmed;
+    }
+
+    /// <summary>The category to keep: trimmed, null for none or a blank one.</summary>
+    public static string? Kept(string? category) => category?.Trim() is { Length: > 0 } trimmed ? trimmed : null;
 
     /// <summary>Why the record can't be kept or written, or null: what <see cref="Read"/> refuses.</summary>
     public static string? Problem(LightSetupRecord record)
@@ -31,6 +59,8 @@ internal static class LightSetupRecords
             return "It has no name.";
         if (record.Description.Length > MaxDescription)
             return $"Its description is longer than {MaxDescription} characters.";
+        if (record.Category?.Length > MaxCategory)
+            return $"Its category is longer than {MaxCategory} characters.";
         if (record.Lights.Count == 0)
             return "It has no lights.";
         if (record.Lights.Count > MaxLights)
@@ -53,6 +83,7 @@ internal static class LightSetupRecords
     {
         ["Version"] = Version,
         ["Name"] = record.Name,
+        [CategoryKey] = record.Category,
         ["Description"] = record.Description,
         ["Lights"] = new JsonArray([.. record.Lights.Select(light => (JsonNode)LightRecords.Write(light))]),
     };
@@ -70,6 +101,7 @@ internal static class LightSetupRecords
                 return Refuse(version > Version ? $"it was saved by a newer version (file version {version}); update the plugin to load it" : $"its file version {version} isn't supported", out problem);
             var name = CameraRecords.Required(root, "Name").GetValue<string>().Trim();
             var description = root.TryGetPropertyValue("Description", out var text) && text != null ? text.GetValue<string>().Trim() : string.Empty;
+            var category = root.TryGetPropertyValue(CategoryKey, out var kind) && kind != null ? Kept(kind.GetValue<string>()) : null;
             if (CameraRecords.Required(root, "Lights") is not JsonArray list)
                 return Refuse("its Lights isn't a list", out problem);
             if (list.Count == 0 || list.Count > MaxLights)
@@ -81,7 +113,7 @@ internal static class LightSetupRecords
                     return Refuse($"light {i + 1}: {Detail(why)}", out problem);
                 lights.Add(light);
             }
-            var record = new LightSetupRecord(name, description, lights);
+            var record = new LightSetupRecord(name, description, lights, category);
             if (Problem(record) is { } refused)
                 return Refuse(refused.TrimEnd('.'), out problem);
             return record;

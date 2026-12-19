@@ -38,7 +38,9 @@ internal static class LightSetupFiles
 
 /// <summary>
 /// The built-in lighting setups: <c>Resources/Data/LightSetups.json</c>, embedded and read once, read-only (lighting-setups-map L6: ten setups
-/// written offline from section 5, to be tuned by eye in game). Listed apart from yours, so a name may be in both. No game access: the offline tests compile this file.
+/// written offline from section 5; contact-reach-hints-fixtures-map L3: twenty more, each with a category, many of their lights made as
+/// fixtures; all written by <c>scripts/make-light-setups.ps1</c> and tuned by eye in game). Listed apart from yours, so a name may be in both. No
+/// game access: the offline tests compile this file.
 /// </summary>
 internal sealed class LightSetupCatalog(IReadOnlyList<LightSetupRecord> setups, string? problem = null)
 {
@@ -69,6 +71,71 @@ internal sealed class LightSetupCatalog(IReadOnlyList<LightSetupRecord> setups, 
         {
             return new LightSetupCatalog([], $"The built-in lighting setups couldn't be read ({e.Message}).");
         }
+    }
+}
+
+/// <summary>
+/// The setup list's headings and search (contact-reach-hints-fixtures-map L3). A setup is listed under its category as
+/// <see cref="LightSetupRecords.Shown"/> names it: Portrait, Cinematic and Scene first, in that order, then any other category by name (case
+/// ignored, written as the first setup of it has it), Other (no category) last; each heading keeps the list's order. A search, trimmed and case
+/// ignored, keeps the setups whose name, description or heading holds it; an empty one keeps them all, and a heading left with none isn't
+/// listed. Your setups are listed apart, all under <see cref="Yours"/> whatever their category, so that is the heading their search and the
+/// Bridge's filter see. No game access: the offline tests compile this file.
+/// </summary>
+internal static class LightSetupList
+{
+    /// <summary>The heading your setups are listed under.</summary>
+    public const string Yours = "Yours";
+
+    /// <summary>The heading the setup is listed under: <see cref="Yours"/> for one of yours, else its category shown (<see cref="LightSetupRecords.Shown"/>).</summary>
+    public static string Heading(LightSetupRecord setup, bool yours = false) => yours ? Yours : LightSetupRecords.Shown(setup.Category);
+
+    /// <summary>
+    /// Whether the setup's name, description or heading (<see cref="Heading"/>) holds <paramref name="search"/> (trimmed, case ignored); an
+    /// empty search holds every setup.
+    /// </summary>
+    public static bool Matches(LightSetupRecord setup, string? search, bool yours = false)
+    {
+        var text = search?.Trim() ?? string.Empty;
+        return text.Length == 0 || setup.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+               setup.Description.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+               Heading(setup, yours).Contains(text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Whether the setup is listed with <paramref name="category"/> (null or blank: any; else its heading, trimmed and case ignored: Other for a
+    /// built-in one with none, Yours for one of yours) and <paramref name="search"/> (<see cref="Matches"/>): the Bridge tool's filter.
+    /// </summary>
+    public static bool Listed(LightSetupRecord setup, string? category, string? search, bool yours = false) =>
+        (string.IsNullOrWhiteSpace(category) || string.Equals(Heading(setup, yours), category.Trim(), StringComparison.OrdinalIgnoreCase)) &&
+        Matches(setup, search, yours);
+
+    /// <summary>The setups that match <paramref name="search"/>, under their headings in the list's order.</summary>
+    public static IReadOnlyList<(string Category, IReadOnlyList<LightSetupRecord> Setups)> Group(IEnumerable<LightSetupRecord> setups, string? search)
+    {
+        var groups = new List<(string Category, List<LightSetupRecord> Setups)>();
+        foreach (var setup in setups.Where(setup => Matches(setup, search)))
+        {
+            var category = LightSetupRecords.Shown(setup.Category);
+            var at = groups.FindIndex(group => string.Equals(group.Category, category, StringComparison.OrdinalIgnoreCase));
+            if (at < 0)
+                groups.Add((category, [setup]));
+            else
+                groups[at].Setups.Add(setup);
+        }
+        return [.. groups.OrderBy(group => Rank(group.Category)).ThenBy(group => group.Category, StringComparer.OrdinalIgnoreCase)
+            .Select(group => (group.Category, (IReadOnlyList<LightSetupRecord>)group.Setups))];
+    }
+
+    /// <summary>A heading's place: the built-in categories by their order, then the others, then Other.</summary>
+    private static int Rank(string category)
+    {
+        if (string.Equals(category, LightSetupRecords.Other, StringComparison.OrdinalIgnoreCase))
+            return LightSetupRecords.Categories.Count + 1;
+        for (var i = 0; i < LightSetupRecords.Categories.Count; i++)
+            if (string.Equals(LightSetupRecords.Categories[i], category, StringComparison.OrdinalIgnoreCase))
+                return i;
+        return LightSetupRecords.Categories.Count;
     }
 }
 
@@ -157,7 +224,7 @@ internal sealed class LightSetupStore
         if (LightSetupRecords.Problem(setup) is { } refused)
             return refused;
         var list = Target(persist);
-        var kept = setup with { Name = setup.Name.Trim(), Description = setup.Description.Trim() };
+        var kept = setup with { Name = setup.Name.Trim(), Description = setup.Description.Trim(), Category = LightSetupRecords.Kept(setup.Category) };
         var at = list.FindIndex(item => Same(item.Name, kept.Name));
         if (at >= 0)
             list[at] = kept;
