@@ -98,7 +98,8 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
 /// back out. What was applied is kept per id (every bone's newest applied value, the newest model transform) with the actor it landed on; when
 /// the id shows on another actor (a stand-in made again, gpose-together-map section 3.11) it is applied there again, under anything newer that
 /// waits. An id that resolves to no actor forgets where it landed, so a stand-in made again at the same index counts as another actor too.
-/// Framework thread only. No game access: the offline tests compile this file.
+/// A face's or hair's bones waiting without any of the body's load under the body's kept bones (<see cref="WithKept"/>). Framework thread only.
+/// No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, ChangeFeed? feed = null, Action<string>? log = null)
 {
@@ -142,7 +143,8 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         foreach (var (id, bones) in poses.ToArray())
             if (ids.Resolve(id) is { } objectIndex && bones.Count > 0)
             {
-                var result = Run(() => target.ApplyPose(objectIndex, TogetherCodec.ToPoseFile(bones)));
+                var file = TogetherCodec.ToPoseFile(WithKept(id, bones));
+                var result = Run(() => target.ApplyPose(objectIndex, file));
                 if (result == ApplyResult.Applied)
                 {
                     if (!keptPoses.TryGetValue(id, out var kept))
@@ -162,6 +164,35 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
                     keptModels[id] = value;
                 Done(models.Remove, id, true, objectIndex, result);
             }
+    }
+
+    /// <summary>
+    /// The bones to load for the id: those waiting and, when they hold bones of a slot's later partials (a face's, a hair's) but none of its
+    /// first, the first partial's bones last applied for it, under them. A later partial's roots are never sent, and the load places the
+    /// partial under the first partial's bone of its root's name (<c>j_kao</c>): without the sender's, that is the stand-in's own head as its
+    /// animation has it, and the face would turn against the head.
+    /// </summary>
+    private IReadOnlyDictionary<string, MotionTransform> WithKept(Guid id, Dictionary<string, MotionTransform> bones)
+    {
+        if (!keptPoses.TryGetValue(id, out var kept))
+            return bones;
+        HashSet<SkeletonSlot>? later = null, first = null;
+        foreach (var key in bones.Keys)
+        {
+            if (!TogetherCodec.TryBone(key, out var slot, out var partial, out _))
+                continue;
+            if (partial == 0)
+                (first ??= []).Add(slot);
+            else
+                (later ??= []).Add(slot);
+        }
+        if (later == null)
+            return bones;
+        Dictionary<string, MotionTransform>? merged = null;
+        foreach (var (key, value) in kept)
+            if (TogetherCodec.TryBone(key, out var slot, out var partial, out _) && partial == 0 && later.Contains(slot) && first?.Contains(slot) != true)
+                (merged ??= new Dictionary<string, MotionTransform>(bones, StringComparer.Ordinal)).TryAdd(key, value);
+        return merged ?? bones;
     }
 
     /// <summary>

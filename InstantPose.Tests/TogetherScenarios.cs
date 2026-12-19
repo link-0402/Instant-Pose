@@ -49,6 +49,7 @@ internal static partial class TogetherScenarios
         RunActors();
         RunReconnect();
         RunLocks();
+        RunFace();
     }
 
     // Worked out with Node's crypto (hkdfSync, aes-256-gcm), not with this code: the code 00 01 .. 0f.

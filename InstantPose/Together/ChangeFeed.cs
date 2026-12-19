@@ -28,7 +28,8 @@ internal interface ITogetherGame
 /// GPose Together's change feed for pose and model transform (gpose-together-map sections 3.3 and 3.8): it hears every gesture
 /// (<see cref="PoseGestures.Changed"/>) and every model transform change (<see cref="ActorTransforms.Changed"/>) on the actors this player owns, and
 /// turns them into payloads for <see cref="Take"/>. A gesture's begin takes the actor's soft lock and its end gives it back; while it is open the
-/// bones its updates changed go out, in absolute model space, at most every <see cref="Interval"/>, with a whole pose every
+/// bones its updates changed go out, in absolute model space as the writer shows them (a face's or hair's under the head as posed, with that
+/// head), at most every <see cref="Interval"/>, with a whole pose every
 /// <see cref="KeyframeInterval"/>; at its end, and after an undo, a redo, a clear or a reset, the whole pose goes out with <c>end</c> set, split so
 /// no payload holds more than <see cref="MaxBones"/> bones. A whole pose is read from the copies only once the writer wrote a frame after the
 /// change (that frame's copies don't show it yet), and a changed bone it doesn't show yet still goes out after it. A model transform goes
@@ -55,6 +56,8 @@ internal sealed class ChangeFeed : IDisposable
     private readonly Func<long> clock;
     private readonly Dictionary<int, ActorFeed> actors = [];
     private readonly List<TogetherPayload> locks = [];
+    // The first partial's bones an update's partial roots hang from, as posed (Shown).
+    private readonly Dictionary<string, MotionTransform> rootParents = new(StringComparer.Ordinal);
     private int remote;
     private bool active;
 
@@ -238,6 +241,9 @@ internal sealed class ChangeFeed : IDisposable
                 }
                 break;
             case GestureChange.Updated when change.Gesture is { Target: { } target, Pose: { } pose } gesture:
+            {
+                var shown = Shown(gesture, target);
+                var dirtied = false;
                 for (var b = 0; b < target.Length && b < gesture.Partial.Bones.Length; b++)
                 {
                     var bone = gesture.Partial.Bones[b];
@@ -248,12 +254,21 @@ internal sealed class ChangeFeed : IDisposable
                         continue;
                     actor.Touched.Add((gesture.Key, b));
                     var key = TogetherCodec.BoneKey(gesture.Key.Slot, gesture.Key.Partial, bone.Name);
-                    if (!actor.Sent.TryGetValue(key, out var sent) || sent != target[b])
-                        actor.Dirty[key] = target[b];
+                    if (!actor.Sent.TryGetValue(key, out var sent) || sent != shown[b])
+                    {
+                        actor.Dirty[key] = shown[b];
+                        dirtied = true;
+                    }
                     else
                         actor.Dirty.Remove(key);
                 }
+                // The bones the partial's roots hang from go with it, so a receiver places it under them as posed here, not under its own
+                // stand-in's (the load takes a root from the first partial's bone of its name).
+                if (dirtied)
+                    foreach (var (name, value) in rootParents)
+                        actor.Dirty[TogetherCodec.BoneKey(gesture.Key.Slot, 0, name)] = value;
                 break;
+            }
             case GestureChange.Ended:
                 if (actor.Open)
                 {
@@ -266,6 +281,41 @@ internal sealed class ChangeFeed : IDisposable
                 AskFull(actor, true);
                 break;
         }
+    }
+
+    /// <summary>
+    /// <paramref name="target"/> where the writer shows it. A partial after its slot's first (the face, the hair) is built on its base pose, each
+    /// root where the animation has it, and the writer then sets every root on the first partial's bone it hangs from as posed, carrying the
+    /// bones below (<c>PoseWriter.Reparent</c>): so each bone is placed again under that bone as posed, by the group's first-partial member's
+    /// own target when it has one, else as this partial's latest capture shows the root. Those bones are left in <see cref="rootParents"/> by
+    /// name. The target itself for a first partial, or with no capture to read.
+    /// </summary>
+    private MotionTransform[] Shown(PoseGesture gesture, MotionTransform[] target)
+    {
+        rootParents.Clear();
+        var partial = gesture.Partial;
+        if (gesture.Key.Partial == 0 || captures.Latest(gesture.Key) is not { } capture || capture.Partial != partial || target.Length != partial.Bones.Length)
+            return target;
+        var first = gestures.Group?.Member(gesture.Key with { Partial = 0 })?.Target;
+        var shown = (MotionTransform[])target.Clone();
+        // Parents come before their children (the gesture began on a partial that fits), so each bone's root is known by its turn.
+        var roots = new int[partial.Bones.Length];
+        for (var b = 0; b < partial.Bones.Length; b++)
+        {
+            var parentIndex = partial.Bones[b].ParentIndex;
+            var root = roots[b] = parentIndex < 0 ? b : roots[parentIndex];
+            if (partial.Bones[root].Parent is not { PartialIndex: 0 } parent)
+                continue;
+            var posed = first != null && parent.Index < first.Length ? first[parent.Index] : capture.Final[root];
+            if (root == b)
+            {
+                shown[b] = posed;
+                rootParents[parent.Name] = posed;
+            }
+            else
+                shown[b] = MotionMath.Compose(posed, MotionMath.Relative(target[root], target[b]));
+        }
+        return shown;
     }
 
     /// <summary>
