@@ -31,6 +31,8 @@ internal static class LibraryScenarios
         Scenarios.Run(AutoSavePruning);
         Scenarios.Run(AutoSaveKeepAndTestFolder);
         Scenarios.Run(SavedKeysIgnoreBridgeFolders);
+        Scenarios.Run(RaceFolderLabels);
+        Scenarios.Run(RandomPoseRaceFolders);
     }
 
     static byte[] Json(string text, bool bom = false) => [.. bom ? new byte[] { 0xEF, 0xBB, 0xBF } : [], .. Encoding.UTF8.GetBytes(text)];
@@ -439,5 +441,107 @@ internal static class LibraryScenarios
             "library state: a reset drops the Bridge tool's folders and favourites and keeps the saved ones");
         Assertions.Check(state.SetFavourite(wave, false, persist: false) == false && savedFavourites.Count == 1 && !state.IsFavourite(wave) && saves == 1,
             "library state: a change without saving leaves the saved favourites as they were");
+    });
+
+    // ---- Random pose ----
+
+    static void RaceFolderLabels()
+    {
+        bool Labelled(string name, params string[] labels) => PoseRaceFolders.Labels(name).SetEquals(labels);
+        Assertions.Check(Labelled("Viera", "viera") && Labelled("Au Ra Poses", "aura") && Labelled("Miqo'te F", "miqote") &&
+                         Labelled("Hyur & Elezen", "hyur", "elezen") && Labelled("Highlander", "highlander"),
+            "race folders: a folder name's race words label it, Au Ra and Miqo'te included");
+        Assertions.Check(Labelled("Miqo\u2019te", "miqote") && Labelled("AU_RA", "aura") && Labelled("Lala-Roe pairs", "lalafell", "roegadyn") &&
+                         Labelled("hroth (M)", "hrothgar"),
+            "race folders: a curly apostrophe, any separator, case and short names label too");
+        Assertions.Check(Labelled("Lalafells", "lalafell") && Labelled("Vieras", "viera") && Labelled("Highlanders", "highlander") &&
+                         Labelled("Roes", "roegadyn") && Labelled("Miqos", "miqote") && Labelled("Elezens", "elezen") && Labelled("Helions", "hrothgar"),
+            "race folders: a plural labels as its race");
+        Assertions.Check(Labelled("Hrothgal", "hrothgar") && Labelled("Xaela F", "aura") && Labelled("Raen", "aura") && Labelled("Rava", "viera") &&
+                         Labelled("Veena", "viera") && Labelled("Duskwight", "elezen") && Labelled("Wildwood", "elezen") &&
+                         Labelled("Plainsfolk", "lalafell") && Labelled("Dunesfolk", "lalafell") && Labelled("Hellsguard", "roegadyn") &&
+                         Labelled("Helion", "hrothgar") && Labelled("Keeper") && Labelled("Seeker") && Labelled("Sea Wolf") && Labelled("Lost"),
+            "race folders: Hrothgal and the clans' own names label, the clans named by common words don't");
+        Assertions.Check(Labelled("AuRa", "aura") && Labelled("AuRas", "aura") && Labelled("Au Ra", "aura") && Labelled("Au'Ra", "aura") &&
+                         Labelled("au\u2019ra", "aura") && Labelled("Au Ras", "aura"),
+            "race folders: Au Ra is two words, Au'Ra, or one word with a capital R inside, plurals too");
+        Assertions.Check(Labelled("Aura Farming") && Labelled("Dark Aura") && Labelled("aura") && Labelled("AURA") && Labelled("Auras"),
+            "race folders: aura alone is an English word, not Au Ra");
+        Assertions.Check(Labelled("Hyur Highlander", "highlander") && Labelled("Midlander Hyur", "midlander") && Labelled("Hyur", "hyur") &&
+                         !PoseRaceFolders.Fits("Hyur Highlander", PoseRaceFolders.Race(101)?.Keys) &&
+                         PoseRaceFolders.Fits("Hyur Highlander", PoseRaceFolders.Race(301)?.Keys),
+            "race folders: a Hyur clan named beside Hyur is for that clan alone");
+        Assertions.Check(Labelled("Dance") && Labelled("Couples") && Labelled("Aurora") && Labelled("Roleplay") && Labelled("Au Revoir") && Labelled(""),
+            "race folders: a folder with no race word isn't a race folder, a word only holding one included");
+
+        bool Keys(ushort id, params string[] keys) => PoseRaceFolders.Race(id)?.Keys.SetEquals(keys) == true;
+        Assertions.Check(Keys(101, "hyur", "midlander") && Keys(301, "hyur", "highlander") && Keys(801, "miqote") && Keys(1101, "lalafell") &&
+                         Keys(1801, "viera") && PoseRaceFolders.Race(1301)?.Name == "Au Ra" && PoseRaceFolders.Race(401)?.Name == "Hyur",
+            "race folders: a model's race comes from its RaceSexId, Hyur's with its clan");
+        Assertions.Check(PoseRaceFolders.Race(0) == null && PoseRaceFolders.Race(9104) == null && PoseRaceFolders.Race(1901) == null,
+            "race folders: an id outside the playable races has none");
+        Assertions.Check(PoseRaceFolders.Fits("Hyur", PoseRaceFolders.Race(101)?.Keys) && PoseRaceFolders.Fits("Hyur", PoseRaceFolders.Race(301)?.Keys) &&
+                         !PoseRaceFolders.Fits("Highlander", PoseRaceFolders.Race(101)?.Keys) && PoseRaceFolders.Fits("Viera", null),
+            "race folders: Hyur fits both clans, Highlander only highlanders, and no race fits every folder");
+    }
+
+    static void RandomPoseRaceFolders() => InTemp(root =>
+    {
+        Make(root, "a.pose");
+        Make(root, "Viera/v.pose");
+        Make(root, "Au Ra Poses/x.pose");
+        Make(root, "Highlander/h.pose");
+        Make(root, "Hyur/y.pose");
+        Make(root, "Dance/Viera F/vf.pose");
+        Make(root, "Dance/d.pose");
+        Make(root, "Dance/notes.txt");
+        var hidden = Directory.CreateDirectory(Path.Combine(root, "Hidden"));
+        Make(root, "Hidden/secret.pose");
+        hidden.Attributes |= FileAttributes.Hidden;
+
+        string[] For(string from, ushort? raceSexId)
+        {
+            var keys = raceSexId is { } id ? PoseRaceFolders.Race(id)?.Keys : null;
+            return [.. PoseLibrary.AllPoses(from, name => PoseRaceFolders.Fits(name, keys), CancellationToken.None)
+                .Select(Path.GetFileNameWithoutExtension).OfType<string>().Order(StringComparer.Ordinal)];
+        }
+        Assertions.Check(For(root, 1801).SequenceEqual(["a", "d", "v", "vf"]),
+            "random pose: a Viera gets the poses outside race folders and the Viera ones, at any depth");
+        Assertions.Check(For(root, 301).SequenceEqual(["a", "d", "h", "y"]) && For(root, 101).SequenceEqual(["a", "d", "y"]),
+            "random pose: a highlander gets Highlander and Hyur folders, a midlander only Hyur");
+        Assertions.Check(For(root, null).SequenceEqual(["a", "d", "h", "v", "vf", "x", "y"]) && For(root, 9104).SequenceEqual(For(root, null)),
+            "random pose: a non-human actor, or one of no playable race, walks every folder; hidden ones and other files are left out");
+        Assertions.Check(For(Path.Combine(root, "Viera"), 101).SequenceEqual(["v"]),
+            "random pose: the folder shown is never filtered, only the folders below it");
+        Assertions.Reject(() => PoseLibrary.AllPoses(Path.Combine(root, "gone"), _ => true, CancellationToken.None),
+            "random pose: a folder that is gone fails the read");
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            var stopped = false;
+            try { PoseLibrary.AllPoses(root, _ => true, cancelled.Token); }
+            catch (OperationCanceledException) { stopped = true; }
+            Assertions.Check(stopped, "random pose: a cancelled read stops");
+        }
+
+        // The "All folders" view: the library folders themselves, by their names, and one inside another read once.
+        var dance = Path.Combine(root, "Dance");
+        var viera = Path.Combine(root, "Viera");
+        var gone = Path.Combine(root, "gone");
+        string[] roots = [root, dance, viera, gone];
+        var hyur = PoseRaceFolders.Race(101)?.Keys;
+        Assertions.Check(PoseRaceFolders.Roots(roots, hyur).SequenceEqual([root]) &&
+                         PoseRaceFolders.Roots([dance, viera, gone], hyur).SequenceEqual([dance, gone]) &&
+                         PoseRaceFolders.Roots([dance, viera], null).SequenceEqual([dance, viera]) &&
+                         PoseRaceFolders.Roots([root + Path.DirectorySeparatorChar, dance], null).SequenceEqual([root + Path.DirectorySeparatorChar]),
+            "random pose: all folders drops a library folder named for another race, and one inside another read");
+        string[] Names(IEnumerable<string> poses) => [.. poses.Select(Path.GetFileNameWithoutExtension).OfType<string>().Order(StringComparer.Ordinal)];
+        Assertions.Check(Names(PoseRaceFolders.Poses(null, [dance, viera, gone], hyur, CancellationToken.None)).SequenceEqual(["d"]) &&
+                         Names(PoseRaceFolders.Poses(null, roots, hyur, CancellationToken.None)).SequenceEqual(["a", "d", "y"]) &&
+                         Names(PoseRaceFolders.Poses(null, [dance, viera], PoseRaceFolders.Race(1801)?.Keys, CancellationToken.None)).SequenceEqual(["d", "v", "vf"]) &&
+                         Names(PoseRaceFolders.Poses(null, roots, null, CancellationToken.None)).Length == 7,
+            "random pose: all folders reads each pose once, past the race folders, a folder that is gone giving none");
+        Assertions.Check(Names(PoseRaceFolders.Poses(viera, roots, hyur, CancellationToken.None)).SequenceEqual(["v"]),
+            "random pose: a folder shown is read alone, never filtered");
     });
 }

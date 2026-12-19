@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
+using System.IO.Enumeration;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace InstantPose.Posing;
 
@@ -109,6 +111,32 @@ internal static class PoseLibrary
         foreach (var group in poses.GroupBy(pose => pose.DirectoryName))
             AddPoses(entries, group.Key ?? folder, group, token);
         return entries;
+    }
+
+    /// <summary>
+    /// Every pose (the files ending in <paramref name="extension"/>) in and below <paramref name="folder"/>, as the search walks it but with
+    /// no limit, in no set order. A subfolder <paramref name="walk"/> refuses (by its name; <paramref name="folder"/> itself is never asked)
+    /// is skipped with everything in it: the random pose's race folders (<see cref="PoseRaceFolders.Fits"/>).
+    /// </summary>
+    public static List<string> AllPoses(string folder, Func<string, bool> walk, CancellationToken token, string extension = Extension)
+    {
+        var poses = new FileSystemEnumerable<string>(folder, (ref FileSystemEntry entry) => entry.ToFullPath(), Everywhere)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory && entry.FileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase),
+            // Asked of every folder, so a big tree with few poses stops promptly too.
+            ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return walk(entry.FileName.ToString());
+            },
+        };
+        var found = new List<string>();
+        foreach (var pose in poses)
+        {
+            token.ThrowIfCancellationRequested();
+            found.Add(pose);
+        }
+        return found;
     }
 
     /// <summary>Adds the poses of one folder, <paramref name="folder"/>, in name order.</summary>
@@ -233,6 +261,100 @@ internal static class PoseFavourites
         else
             favourites.Remove(key);
         return wanted;
+    }
+}
+
+/// <summary>
+/// Race folders, for the pose library's random pose: a folder named for one or more races ("Viera", "Au Ra Poses", "Miqo'te F",
+/// "Hyur &amp; Elezen", "Highlander") holds poses made for them, so a random pick below the folder shown skips one that names none of the
+/// actor's race. The race is the game model's (its <c>RaceSexId</c>, 801 for <c>c0801</c>), never the look's Customize data. No ImGui or
+/// Dalamud: the offline tests compile this file.
+/// </summary>
+internal static class PoseRaceFolders
+{
+    // The words that name a race, and the label each gives; a plural (one trailing s) too. Hyur's clans are labels of their own, so
+    // "Highlander" fits only highlanders; the other clans' names only where they can't be common words. Au Ra is read apart (Labels):
+    // "aura" alone is an English word.
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal)
+    {
+        ["hyur"] = "hyur", ["midlander"] = "midlander", ["highlander"] = "highlander",
+        ["elezen"] = "elezen", ["duskwight"] = "elezen", ["wildwood"] = "elezen",
+        ["miqote"] = "miqote", ["miqo"] = "miqote",
+        ["roegadyn"] = "roegadyn", ["roe"] = "roegadyn", ["hellsguard"] = "roegadyn",
+        ["lalafell"] = "lalafell", ["lalafel"] = "lalafell", ["lala"] = "lalafell", ["plainsfolk"] = "lalafell", ["dunesfolk"] = "lalafell",
+        ["xaela"] = "aura", ["raen"] = "aura",
+        ["hrothgar"] = "hrothgar", ["hrothgal"] = "hrothgar", ["hroth"] = "hrothgar", ["helion"] = "hrothgar",
+        ["viera"] = "viera", ["rava"] = "viera", ["veena"] = "viera",
+    };
+
+    // By race group, (n + 1) / 2 for a RaceSexId of n * 100 + body, from 1: its name and the labels it fits.
+    private static readonly (string Name, string[] Keys)[] Groups =
+    [
+        ("Hyur", ["hyur", "midlander"]), ("Hyur", ["hyur", "highlander"]), ("Elezen", ["elezen"]), ("Miqo'te", ["miqote"]),
+        ("Roegadyn", ["roegadyn"]), ("Lalafell", ["lalafell"]), ("Au Ra", ["aura"]), ("Hrothgar", ["hrothgar"]), ("Viera", ["viera"]),
+    ];
+
+    /// <summary>
+    /// The races a folder's name labels: its words (apostrophes dropped, split on anything but letters, any case) that name a race, or
+    /// their plurals. Au Ra is "au" then "ra" (any separator, Au'Ra too), or one word with a capital R inside ("AuRa", not "Aura" or "AURA",
+    /// English words). A Hyur clan named drops "hyur" ("Hyur Highlander" is for highlanders). None for a folder that isn't a race folder.
+    /// </summary>
+    public static HashSet<string> Labels(string name)
+    {
+        // Au'Ra's apostrophe parts its two words, as a space does; every other one goes (Miqo'te).
+        var text = Regex.Replace(name, @"(?i)(?<!\p{L})au['\u2019](?=ra)", "au ").Replace("'", "").Replace("\u2019", "");
+        var words = Regex.Split(text, @"\P{L}+").Where(word => word.Length > 0).ToList();
+        var labels = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < words.Count; i++)
+        {
+            var word = words[i].ToLowerInvariant();
+            if (word == "au" && i + 1 < words.Count && words[i + 1].ToLowerInvariant() is "ra" or "ras")
+            {
+                labels.Add("aura");
+                i++;
+            }
+            else if (Aliases.TryGetValue(word, out var label) || word.EndsWith('s') && Aliases.TryGetValue(word[..^1], out label))
+                labels.Add(label);
+            else if (word is "aura" or "auras" && words[i][2] == 'R' && words[i] != words[i].ToUpperInvariant())
+                labels.Add("aura");
+        }
+        if (labels.Contains("midlander") || labels.Contains("highlander"))
+            labels.Remove("hyur");
+        return labels;
+    }
+
+    /// <summary>A human model's race (by its <c>RaceSexId</c>): its name and the labels it fits; null for an id outside the playable races.</summary>
+    public static (string Name, IReadOnlySet<string> Keys)? Race(ushort raceSexId)
+    {
+        var group = (raceSexId / 100 + 1) / 2;
+        return group is >= 1 and <= 9 ? (Groups[group - 1].Name, new HashSet<string>(Groups[group - 1].Keys, StringComparer.Ordinal)) : null;
+    }
+
+    /// <summary>Whether a folder named <paramref name="name"/> is walked for an actor of <paramref name="keys"/> (null: any race): it isn't a race folder, or names one of them.</summary>
+    public static bool Fits(string name, IReadOnlySet<string>? keys) => keys == null || Labels(name) is not { Count: > 0 } labels || labels.Overlaps(keys);
+
+    /// <summary>
+    /// The library folders the "All folders" view's random pose reads: those whose own name fits <paramref name="keys"/>, less one inside
+    /// another kept (its poses are read there, past the same race folders).
+    /// </summary>
+    public static List<string> Roots(IEnumerable<string> roots, IReadOnlySet<string>? keys)
+    {
+        var kept = roots.Where(root => Fits(PoseLibrary.RootName(root), keys)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return [.. kept.Where(root => !kept.Any(other => !string.Equals(other, root, StringComparison.OrdinalIgnoreCase) &&
+                                                         root.StartsWith(Path.EndsInDirectorySeparator(other) ? other : other + Path.DirectorySeparatorChar,
+                                                             StringComparison.OrdinalIgnoreCase)))];
+    }
+
+    /// <summary>
+    /// The poses a random pick chooses from, each once: in and below <paramref name="shown"/>, or (null, the "All folders" view) in the
+    /// library folders <see cref="Roots"/> keeps, past the race folders below that don't fit <paramref name="keys"/>. A folder that is gone
+    /// has none.
+    /// </summary>
+    public static List<string> Poses(string? shown, IEnumerable<string> roots, IReadOnlySet<string>? keys, CancellationToken token)
+    {
+        var folders = shown != null ? new List<string> { shown } : Roots(roots, keys);
+        return [.. folders.Where(Directory.Exists).SelectMany(folder => PoseLibrary.AllPoses(folder, name => Fits(name, keys), token))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 }
 

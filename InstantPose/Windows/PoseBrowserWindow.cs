@@ -20,7 +20,8 @@ namespace InstantPose.Windows;
 /// panel's options: another pose clicked replaces it, from the pose before it, and it is kept as one undo step when the user moves on
 /// (another actor or tool, the panel closed); there is no Apply to press. The library is a window of its own because a tile grid doesn't fit the posing window's right pane. A heart marks favourites
 /// (Brio's), and a filter shows only them; a pose's tags (read for the tiles shown, never at
-/// scan time) show in its tooltip and the search finds them. Save pose here saves the actor's pose in the folder shown, asking before it
+/// scan time) show in its tooltip and the search finds them. The dice loads a random pose from the folder shown and below, skipping the race
+/// folders below it that don't name the actor's race (<see cref="PoseRaceFolders"/>). Save pose here saves the actor's pose in the folder shown, asking before it
 /// replaces one; a pose can be moved to the Recycle Bin or have its details edited. The autosave folder shows first and is read-only; an
 /// autosave folder that holds the scene offers "Load scene" on its menu (a right-click, or the ⋯ the tile under the mouse shows).
 /// The scene library (p8-map decision 6(b), P8.5) is the same window over the scene folders the user adds (a second
@@ -85,6 +86,11 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     private int thumbnailWrites;
     private int thumbnailRuns;
     private DateTime thumbnailListed;
+    // Random pose: the poses in and below the folder shown that it picks from, being read, and the actor's race they were read for (null: any).
+    private Task<List<string>>? randomScan;
+    private CancellationTokenSource? randomCancel;
+    private string? randomRace;
+    private (int Actor, ushort Race, string? Folder) randomFor;
 
     private static readonly string[] Modes = ["Poses", "Scenes"];
     private const string NotStarted = "Loading…";
@@ -150,6 +156,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         if (scenes == showScenes)
             return;
         scenes = showScenes;
+        CancelRandom();
         (folder, otherFolder) = (otherFolder, folder);
         WindowName = scenes ? SceneTitle : PoseTitle;
         filter = string.Empty;
@@ -168,6 +175,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         listCancel?.Cancel();
         listing = null;
         listed = null;
+        CancelRandom();
         known = null;
         thumbnails.Clear();
     }
@@ -176,6 +184,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
     {
         listCancel?.Cancel();
         thumbnailCountCancel?.Cancel();
+        randomCancel?.Cancel();
         thumbnails.Dispose();
     }
 
@@ -187,11 +196,12 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         RespectCloseHotkey = !(guarded || escapeHeld);
         PollList();
         PollDelete();
+        PollRandom();
         // A details save that ended with its window closed still reads the folder again.
         details.PollWrite();
         known ??= poseLibrary.KnownFolders();
         var blocked = PickBlocked();
-        DrawBar();
+        DrawBar(blocked);
         var scale = Theme.Current.Metrics.Scale;
         var height = Math.Max(120 * scale, ImGui.GetContentRegionAvail().Y - footerHeight - ImGui.GetStyle().ItemSpacing.Y);
         if (ImGui.BeginChild("##library-grid", new Vector2(0, height), false))
@@ -259,6 +269,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
     private void Open(string? next)
     {
+        CancelRandom();
         folder = next;
         filter = string.Empty;
         resetScroll = true;
@@ -525,9 +536,10 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
     /// <summary>
     /// The bar: the Poses/Scenes switch with refresh, the favourites switch and the search at the row's end (the next row when they don't
-    /// fit), then Up and the path from the library's folder list to the folder shown, on a row of its own.
+    /// fit), then Up and the path from the library's folder list to the folder shown, on a row of its own. <paramref name="blocked"/> says
+    /// why no pose can be picked now.
     /// </summary>
-    private void DrawBar()
+    private void DrawBar(string? blocked)
     {
         var scale = Theme.Current.Metrics.Scale;
         // The two libraries, each where it was left: a switch apart from the path, so a folder never looks nested under "Scenes".
@@ -537,8 +549,8 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
 
         var searchWidth = 200 * scale;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
-        // No favourites and no thumbnails to make among the scenes.
-        var buttons = scenes ? 1 : 3;
+        // No random pick, favourites or thumbnails to make among the scenes.
+        var buttons = scenes ? 1 : 4;
         Ui.AlignRight(searchWidth + (ImGui.GetFrameHeight() + spacing) * buttons);
         if (listing != null)
             Ui.Spinner();
@@ -547,6 +559,7 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
         ImGui.SameLine();
         if (!scenes)
         {
+            DrawRandomButton(blocked);
             DrawThumbnailsButton();
             DrawFavouritesSwitch();
         }
@@ -583,6 +596,84 @@ internal sealed class PoseBrowserWindow : ToolWindow, IDisposable
                 favouritesOnly ? "Showing favourites only. Click to show all poses." : "Show only favourites, here and in subfolders"))
             resetScroll = true;
         ImGui.SameLine();
+    }
+
+    // ---- Random pose ----
+
+    /// <summary>The dice button: picks a pose at random in and below the folder shown, as a tile click does; a spinner in its place while it reads.</summary>
+    private void DrawRandomButton(string? blocked)
+    {
+        if (randomScan != null)
+            Ui.Spinner();
+        else if (Ui.IconButton("library-random", FontAwesomeIcon.Dice, blocked ?? "Load a random pose from this folder and below", blocked == null) &&
+                 blocked == null)
+            StartRandom();
+        ImGui.SameLine();
+    }
+
+    // The actor (its index and RaceSexId, 0 for none) and the folder shown a random pick was started for.
+    private (int Actor, ushort Race, string? Folder) RandomFor()
+    {
+        var actor = Editor?.Actor;
+        return (actor?.ObjectIndex ?? -1, actor?.Body.RaceSexId ?? 0, folder);
+    }
+
+    /// <summary>
+    /// Reads, on a task, the poses in and below the folder shown (the library's own list: every folder the user added, the autosaves left
+    /// out), skipping the race folders below it that don't name the actor's race (<see cref="PoseRaceFolders.Poses"/>); a non-human actor or
+    /// one of no playable race walks them all.
+    /// </summary>
+    private void StartRandom()
+    {
+        var body = Editor?.Actor?.Body;
+        var race = body is { IsHuman: true, RaceCode.Length: > 0 } ? PoseRaceFolders.Race(body.RaceSexId) : null;
+        randomRace = race?.Name;
+        randomFor = RandomFor();
+        var keys = race?.Keys;
+        var shown = folder;
+        string[] roots = [.. poseLibrary.Roots];
+        randomCancel?.Dispose();
+        randomCancel = new CancellationTokenSource();
+        var token = randomCancel.Token;
+        randomScan = Task.Run(() => PoseRaceFolders.Poses(shown, roots, keys, token), token);
+    }
+
+    /// <summary>Drops a random pick being read (another folder or library shown, the window closed).</summary>
+    private void CancelRandom()
+    {
+        randomCancel?.Cancel();
+        randomScan = null;
+    }
+
+    /// <summary>
+    /// Once the poses are read, picks one at random (another than the pose loaded, when there is one) and loads it as a tile click does; a
+    /// read for another actor or folder than now is dropped without a word.
+    /// </summary>
+    private void PollRandom()
+    {
+        if (randomScan is not { IsCompleted: true } task)
+            return;
+        randomScan = null;
+        if (task.IsCanceled || scenes || !RandomFor().Equals(randomFor))
+            return;
+        if (task.IsFaulted)
+        {
+            Note(ErrorText(task.Exception));
+            return;
+        }
+        var poses = task.Result;
+        if (poses.Count > 1 && Import?.Path is { } current)
+            poses = [.. poses.Where(pose => !string.Equals(pose, current, StringComparison.OrdinalIgnoreCase))];
+        if (poses.Count == 0)
+        {
+            Note(randomRace is { } race ? $"No poses here for {race}." : "No poses here.");
+            return;
+        }
+        var picked = poses[Random.Shared.Next(poses.Count)];
+        if (Pick(picked) is { } refused)
+            Note(refused);
+        else
+            Note($"Loaded {Path.GetFileNameWithoutExtension(picked)}.", false, picked);
     }
 
     // ---- Make thumbnails ----
