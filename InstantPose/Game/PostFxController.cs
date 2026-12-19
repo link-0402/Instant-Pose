@@ -30,6 +30,8 @@ internal interface IPostFxHost
 
 /// <summary>
 /// Owns all Pre-UI native post-processing states in GPose and keeps hooks attached only while at least one effect is enabled.
+/// The height fog is drawn here too, but it is the World editor's (shared like the environment in GPose Together): the effects'
+/// count, record, record apply and <see cref="ResetEffects"/> leave it out; <see cref="Clear"/> clears it with the rest.
 /// Pure C# controller compiled into both InstantPose and InstantPose.Tests.
 /// </summary>
 internal sealed class PostFxController(IPostFxHost host)
@@ -55,10 +57,10 @@ internal sealed class PostFxController(IPostFxHost host)
         GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled ||
         EngineHooks.AnyEnabled || ShaderLights.Enabled || Ssgi.Enabled || DropShadow.Enabled;
 
+    /// <summary>The effects on, the fog not counted (it is the World editor's).</summary>
     public int ActiveCount =>
         (DepthLighting.Enabled ? 1 : 0) +
         (Backdrop.Enabled ? 1 : 0) +
-        (HeightFog.Enabled ? 1 : 0) +
         (Particles.Enabled ? 1 : 0) +
         (GodRays.Enabled ? 1 : 0) +
         (BloomFlare.Enabled ? 1 : 0) +
@@ -272,6 +274,7 @@ internal sealed class PostFxController(IPostFxHost host)
         Sync();
     }
 
+    /// <summary>The effects on as a record, without the fog (saved with the environment now); null when none is on.</summary>
     public PostFxRecord? CaptureRecord()
     {
         var record = new PostFxRecord(
@@ -279,7 +282,7 @@ internal sealed class PostFxController(IPostFxHost host)
             BokehDof.Enabled ? BokehDof : null,
             Backdrop.Enabled ? Backdrop : null,
             ColorGrade.Enabled ? ColorGrade : null,
-            HeightFog.Enabled ? HeightFog : null,
+            null,
             BloomFlare.Enabled ? BloomFlare : null,
             DepthLighting.Enabled ? DepthLighting : null,
             Particles.Enabled ? Particles : null,
@@ -290,6 +293,10 @@ internal sealed class PostFxController(IPostFxHost host)
         return record.HoldsAnything ? record : null;
     }
 
+    /// <summary>
+    /// Replaces the effects with the record's (one it doesn't hold is reset). The fog is left as it is: an older record's fog is the caller's
+    /// to apply, through GPose Together's gate.
+    /// </summary>
     public string? ApplyRecord(PostFxRecord record)
     {
         if (!host.InGPose)
@@ -299,7 +306,6 @@ internal sealed class PostFxController(IPostFxHost host)
 
         DepthLighting = record.DepthLighting is { Enabled: true } dl ? dl.Sanitize() : DepthLightingSettings.Default;
         Backdrop = record.Backdrop is { Enabled: true } bd ? bd.Sanitize() : BackdropSettings.Default;
-        HeightFog = record.HeightFog is { Enabled: true } fog ? fog.Sanitize() : HeightFogSettings.Default;
         Particles = record.Particles is { Enabled: true } pt ? pt.Sanitize() : ParticleSettings.Default;
         GodRays = record.GodRays is { Enabled: true } gr ? gr.Sanitize() : GodRaySettings.Default;
         BloomFlare = record.BloomFlare is { Enabled: true } bf ? bf.Sanitize() : BloomFlareSettings.Default;
@@ -314,12 +320,21 @@ internal sealed class PostFxController(IPostFxHost host)
         return host.Status.Problem;
     }
 
-    /// <summary>Every effect off and back to its default; the Effects panel's Reset all keeps the shader lights (the Lights group's row).</summary>
-    public void ResetAll(bool keepShaderLights = false)
+    /// <summary>
+    /// The Effects panel's Reset all: every effect and the bypass off and back to its default, the fog (the World tab's) and the shader lights
+    /// (the Lights group's row) kept, synced once so the fog never blinks.
+    /// </summary>
+    public void ResetEffects() => Reset(keepFog: true, keepShaderLights: true);
+
+    /// <summary>Every effect off and back to its default, the fog and the shader lights included.</summary>
+    public void ResetAll() => Reset(keepFog: false, keepShaderLights: false);
+
+    private void Reset(bool keepFog, bool keepShaderLights)
     {
         DepthLighting = DepthLightingSettings.Default;
         Backdrop = BackdropSettings.Default;
-        HeightFog = HeightFogSettings.Default;
+        if (!keepFog)
+            HeightFog = HeightFogSettings.Default;
         Particles = ParticleSettings.Default;
         GodRays = GodRaySettings.Default;
         BloomFlare = BloomFlareSettings.Default;

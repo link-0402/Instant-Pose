@@ -15,6 +15,59 @@ internal static class PostFxScenarios
         Scenarios.Run(PresetStoreCrud);
         Scenarios.Run(ControllerLifecycle);
         Scenarios.Run(SceneSizeGateSkipsFlip);
+        Scenarios.Run(FogLeavesEffectsRecords);
+        Scenarios.Run(SceneFogRoundTrip);
+    }
+
+    // The fog is the World editor's now: the effects' record, apply, count and reset leave it out, but an older record's fog still reads.
+    static void FogLeavesEffectsRecords()
+    {
+        var host = new FakePostFxHost { InGPose = true };
+        var controller = new PostFxController(host);
+        var fog = HeightFogSettings.Default with { Enabled = true, FloorY = 1.5f };
+        controller.SetHeightFog(fog);
+        Assertions.Check(controller.CaptureRecord() == null && controller.ActiveCount == 0 && controller.AnyEnabled && host.HooksOn,
+            "fog: alone, the effects capture nothing and count none, but the hooks draw it");
+
+        controller.SetGodRays(GodRaySettings.Default with { Enabled = true });
+        var captured = controller.CaptureRecord();
+        Assertions.Check(captured is { HeightFog: null, GodRays.Enabled: true } && controller.ActiveCount == 1, "fog: the effects' record leaves the fog out");
+        Assertions.Check(!PostFxRecords.Write(captured!).ContainsKey("HeightFog"), "fog: the effects' written record has no HeightFog block");
+
+        var older = new PostFxRecord(HeightFog: fog with { FloorY = -4 });
+        Assertions.Check(controller.ApplyRecord(older) == null && controller.HeightFog.FloorY == 1.5f && !controller.GodRays.Enabled,
+            "fog: an effects record replaces the effects and leaves the fog as it is");
+
+        var text = PostFxRecords.ToText(older, out _);
+        var back = PostFxRecords.FromText(text!, out var problem);
+        Assertions.Check(problem == null && back is { HoldsAnything: true, HeightFog: { Enabled: true, FloorY: -4f } }, "fog: an older record with fog still reads");
+
+        controller.SetGodRays(GodRaySettings.Default with { Enabled = true });
+        controller.ResetEffects();
+        Assertions.Check(!controller.GodRays.Enabled && controller.HeightFog == fog.Sanitize() && host.HooksOn, "fog: the effects' Reset all keeps the fog on");
+        controller.Clear();
+        Assertions.Check(!controller.HeightFog.Enabled && !host.HooksOn, "fog: Clear (GPose end, zone change) clears the fog too");
+    }
+
+    static void SceneFogRoundTrip()
+    {
+        var scene = new SceneRecord(DateTime.UtcNow, 1251, 0, new SceneOrigin(Vector3.Zero, 0f), [], [], [], [], null, [],
+            Fog: HeightFogSettings.Default with { Enabled = true, FloorY = 2.5f, FogColor = new Vector3(0.1f, 0.2f, 0.3f) });
+        var json = SceneRecords.Write(scene, out var writeErr);
+        Assertions.Check(json != null && writeErr == null, "scene fog: writes");
+        var read = SceneRecords.Read(json!);
+        Assertions.Check(read.Scene?.Fog is { Enabled: true, FloorY: 2.5f } fog && Vector3.Distance(fog.FogColor, new Vector3(0.1f, 0.2f, 0.3f)) < 1e-5f && read.LeftOut.Count == 0,
+            "scene fog: round-trips under its own key");
+
+        var root = JsonNode.Parse(json!)!.AsObject();
+        root.Remove("Fog");
+        var older = SceneRecords.Read(System.Text.Encoding.UTF8.GetBytes(root.ToJsonString()));
+        Assertions.Check(older.Scene != null && older.Scene.Fog == null && older.Problem == null, "scene fog: an older file without Fog reads, no fog");
+
+        root["Fog"] = 3;
+        var bad = SceneRecords.Read(System.Text.Encoding.UTF8.GetBytes(root.ToJsonString()));
+        Assertions.Check(bad.Scene is { Fog: null } && bad.LeftOut.Any(line => line.StartsWith("Skipped the fog", StringComparison.Ordinal)),
+            "scene fog: an unreadable fog is left out, the rest reads");
     }
 
     static void SceneSizeGateSkipsFlip()

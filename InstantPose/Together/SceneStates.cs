@@ -21,8 +21,14 @@ internal sealed record StageState(string? Id, float Radius, bool Sky, IReadOnlyL
 internal sealed record VoidState(bool On);
 
 /// <summary>
-/// The controller's studio set, stage and void states as JSON (gpose-together-map section 3.10: chosen by id, so every client needs the same Instant
-/// Pose version), each written whole and read back with every key there and of its type, or refused (null). The environment is
+/// The height fog as GPose Together syncs it: every setting of <see cref="HeightFogSettings"/> but its debug view, which stays each client's own
+/// (never written; read back as <see cref="HeightFogDebugView.Final"/>, and <see cref="SceneStates.Onto"/> keeps the local one).
+/// </summary>
+internal sealed record FogState(HeightFogSettings Fog);
+
+/// <summary>
+/// The controller's studio set, stage, void and fog states as JSON (gpose-together-map section 3.10: chosen by id, so every client needs the same
+/// Instant Pose version), each written whole and read back with every key there and of its type, or refused (null). The environment is
 /// <see cref="EnvironmentRecords"/>' own, the shader lights <see cref="PostFxRecords"/>' (a missing value read as its default). No game access:
 /// the offline tests compile this file.
 /// </summary>
@@ -49,6 +55,33 @@ internal static class SceneStates
     };
 
     public static JsonObject Write(VoidState state) => new() { ["On"] = state.On };
+
+    /// <summary>The fog's settings, sanitized, every one but the debug view.</summary>
+    public static JsonObject Write(FogState state)
+    {
+        var fog = state.Fog.Sanitize();
+        return new JsonObject
+        {
+            ["Enabled"] = fog.Enabled,
+            ["Density"] = fog.Density,
+            ["HeightDensity"] = fog.HeightDensity,
+            ["MaxOpacity"] = fog.MaxOpacity,
+            ["FloorY"] = fog.FloorY,
+            ["HeightFalloff"] = fog.HeightFalloff,
+            ["StartDistance"] = fog.StartDistance,
+            ["FarFogCap"] = fog.FarFogCap,
+            ["FogColor"] = Point(fog.FogColor),
+            ["ScatterColor"] = Point(fog.ScatterColor),
+            ["LightScatterStrength"] = fog.LightScatterStrength,
+            ["Anisotropy"] = fog.Anisotropy,
+            ["LinkLights"] = fog.LinkLights,
+            ["NoiseAmount"] = fog.NoiseAmount,
+            ["NoiseScale"] = fog.NoiseScale,
+            ["NoiseSpeed"] = fog.NoiseSpeed,
+            ["FreezeNoise"] = fog.FreezeNoise,
+            ["NoisePhase"] = fog.NoisePhase,
+        };
+    }
 
     public static StudioState? ReadStudio(JsonObject node)
     {
@@ -102,6 +135,43 @@ internal static class SceneStates
     public static ShaderLightsSettings? ReadShaderLights(JsonObject node, ShaderLightDebugView ownDebugView) =>
         PostFxRecords.ReadShaderLights(node, out _) is { } read ? read with { DebugView = ownDebugView } : null;
 
+    /// <summary>The fog, every setting there (numbers finite, colours three numbers, switches true or false), its debug view Final; else null.</summary>
+    public static FogState? ReadFog(JsonObject node)
+    {
+        if (Flag(node, "Enabled") is not { } enabled || Flag(node, "LinkLights") is not { } linkLights || Flag(node, "FreezeNoise") is not { } freezeNoise ||
+            Number(node, "Density") is not { } density || Number(node, "HeightDensity") is not { } heightDensity || Number(node, "MaxOpacity") is not { } maxOpacity ||
+            Number(node, "FloorY") is not { } floorY || Number(node, "HeightFalloff") is not { } heightFalloff || Number(node, "StartDistance") is not { } startDistance ||
+            Number(node, "FarFogCap") is not { } farFogCap || Number(node, "LightScatterStrength") is not { } scatter || Number(node, "Anisotropy") is not { } anisotropy ||
+            Number(node, "NoiseAmount") is not { } noiseAmount || Number(node, "NoiseScale") is not { } noiseScale || Number(node, "NoiseSpeed") is not { } noiseSpeed ||
+            Number(node, "NoisePhase") is not { } noisePhase ||
+            !Point(node, "FogColor", out var fogColor) || fogColor is not { } fogRgb || !Point(node, "ScatterColor", out var scatterColor) || scatterColor is not { } scatterRgb)
+            return null;
+        return new FogState(new HeightFogSettings
+        {
+            Enabled = enabled,
+            Density = density,
+            HeightDensity = heightDensity,
+            MaxOpacity = maxOpacity,
+            FloorY = floorY,
+            HeightFalloff = heightFalloff,
+            StartDistance = startDistance,
+            FarFogCap = farFogCap,
+            FogColor = fogRgb,
+            ScatterColor = scatterRgb,
+            LightScatterStrength = scatter,
+            Anisotropy = anisotropy,
+            LinkLights = linkLights,
+            NoiseAmount = noiseAmount,
+            NoiseScale = noiseScale,
+            NoiseSpeed = noiseSpeed,
+            FreezeNoise = freezeNoise,
+            NoisePhase = noisePhase,
+        });
+    }
+
+    /// <summary>The fog received put over the one held here: its settings, the local debug view kept.</summary>
+    public static HeightFogSettings Onto(FogState received, HeightFogSettings local) => received.Fog with { DebugView = local.DebugView };
+
     /// <summary>A text or null under the key (false when it is missing, of another type, empty or too long).</summary>
     private static bool Text(JsonObject node, string name, out string? text)
     {
@@ -131,6 +201,10 @@ internal static class SceneStates
         point = new Vector3(list[0]!.GetValue<float>(), list[1]!.GetValue<float>(), list[2]!.GetValue<float>());
         return true;
     }
+
+    /// <summary>A finite number under the key, or null (missing or anything else).</summary>
+    private static float? Number(JsonObject node, string name) =>
+        node[name] is { } value && value.GetValueKind() == JsonValueKind.Number && value.GetValue<float>() is var number && float.IsFinite(number) ? number : null;
 
     private static bool? Flag(JsonObject node, string name) => node[name]?.GetValueKind() switch
     {

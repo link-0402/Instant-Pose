@@ -607,11 +607,17 @@ internal sealed class PoseSession : IDisposable
     /// </summary>
     public Together.TogetherLocks? TogetherLocks { get; set; }
 
+    /// <summary>
+    /// Whether the status effects added to the actor at the index reach the GPose Together lobby: true on an actor you own (your character, your
+    /// spawns), false on another member's; null outside a lobby (or while Together doesn't run), where only you see them.
+    /// </summary>
+    public Func<int, bool?>? StatusesShared { get; set; }
+
     /// <summary>Why the light, prop or camera at the list id can't be edited now (another GPose Together member is editing it), or null.</summary>
     public string? HeldBy(Together.SceneKind kind, int local) => TogetherLocks?.Refusal(kind, local);
 
     /// <summary>
-    /// Why the environment (time, weather, sections, water), void mode, the studio set and the stage can't be changed now (another GPose Together
+    /// Why the environment (time, weather, sections, water), the fog, void mode, the studio set and the stage can't be changed now (another GPose Together
     /// member has control of the scene and you follow it), or null. Every change of them from the UI, the scene loads and the Bridge refuses on
     /// it; GPose Together's own applies and the world's restores don't.
     /// </summary>

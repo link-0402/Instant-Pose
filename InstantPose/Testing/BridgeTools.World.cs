@@ -15,8 +15,9 @@ namespace InstantPose.Testing;
 /// turns the state copy, update and water hooks on for some frames with nothing changed and reports their calls; restore_check reads, runs the
 /// exit path GPose end runs, and reads again. env_record (read only) and env_apply (P6.7) give and apply the environment record
 /// (<see cref="EnvironmentRecords"/>) through the same classes as the World editor's Copy and Paste environment. preset_list (read only),
-/// preset_save, preset_apply, preset_rename and preset_delete work on the environment presets (<see cref="EnvironmentPresetStore"/>) through
-/// <see cref="EnvironmentPresetActions"/> as the World editor does; changes go only to the store's unsaved copy, which release_settings drops.
+/// preset_save, preset_apply, preset_rename and preset_delete work on the environment presets (<see cref="EnvironmentPresetStore"/>, each with
+/// its fog when it has one) through <see cref="EnvironmentPresetActions"/> as the World editor does; changes go only to the store's unsaved
+/// copy, which release_settings drops. The fog itself is set and read under instantpose_effects (fog), refused the same way.
 /// void_get (read only), void_on and void_off read and switch the void (<see cref="WorldVoid"/>) as the World editor's checkbox does.
 /// stage_get (read only), stage_on, stage_off, stage_floor, stage_move, stage_sky, stage_timeline and stage_set read, show, remove, switch the
 /// floor of, move, switch the duty sky of, play or stop an animated state of, and set the radius and ground of the stage (<see cref="WorldStage"/>)
@@ -381,7 +382,7 @@ internal sealed partial class BridgeTools
                 return OnFramework(() =>
                 {
                     session.PostFxHost.ForcePresent = false;
-                    session.PostFx.ResetAll();
+                    session.PostFx.ResetEffects();
                     return GodRaysNode("God rays off.");
                 });
             default:
@@ -723,6 +724,7 @@ internal sealed partial class BridgeTools
         {
             ["name"] = preset.Name,
             ["record"] = EnvironmentRecords.Write(preset.Record),
+            ["fog"] = preset.Fog is { } fog ? PostFxRecords.WriteHeightFog(fog) : null,
         })]);
         return new JsonObject
         {
@@ -1110,7 +1112,7 @@ internal sealed partial class BridgeTools
     }
 
     /// <summary>
-    /// Refuses a change the GPose Together lobby shares (the environment, void mode, the studio set, the stage) while another member has control
+    /// Refuses a change the GPose Together lobby shares (the environment, the fog, void mode, the studio set, the stage) while another member has control
     /// of the scene, with the World editor's words (<see cref="PoseSession.SceneHeldBy"/>). Framework thread.
     /// </summary>
     private void SceneRefused() => Refuse(session.SceneHeldBy());

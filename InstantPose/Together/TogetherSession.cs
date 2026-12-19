@@ -84,8 +84,8 @@ internal enum DropReason
 /// the players: the lobby's host (<see cref="Host"/>) holds it at first, anyone who asks for it gets it at once (the holder grants every request
 /// unasked, no approval), the host takes it back the same way, and the holder may give it; the soft locks each member's
 /// gestures hold, yours included, yours sent again every <see cref="LockBeat"/> and another member's dropped after <see cref="LockExpiry"/>
-/// without a word from its holder on it; and the pose and model transform changes of the actors each member owns, sent from the
-/// <see cref="ChangeFeed"/> and applied through <see cref="RemoteApply"/>. A change of an actor you own, or of one another member owns, is
+/// without a word from its holder on it; and the pose, model transform and status effect changes of the actors each member owns, sent from
+/// the <see cref="ChangeFeed"/> and applied through <see cref="RemoteApply"/>. A change of an actor you own, or of one another member owns, is
 /// dropped; a kind only the controller sends is dropped from anyone else; a kind this version doesn't apply is ignored. What a member sends before
 /// their hello comes is held (at most <see cref="EarlyFrames"/> payloads and <see cref="EarlyBytes"/>, the oldest dropped past that) and taken in
 /// order once it does; it goes if they leave or are refused. Every payload is sealed
@@ -96,10 +96,10 @@ internal enum DropReason
 /// <see cref="ReconnectFor"/>, then the session closes; meanwhile the lobby's code, your spawns' ids and the scene's table (other members' spawns
 /// too) are kept, and the join goes as any join does. Everything happens on the framework thread in <see cref="Tick"/>: the transport's frames,
 /// the feed's payloads and the applies. Owns the feed. With a <see cref="SceneSync"/> (G1b, section 3.10) it also carries the
-/// scene: the lights, props and cameras anyone changes, the controller's environment, studio set, stage and void mode, and a snapshot from the
-/// controller to each newcomer; without one those kinds are ignored. With a <see cref="LookFeed"/> it sends your own character's look when it
-/// changes (withdrawn out of GPose), after each welcome and to each newcomer, and hands each member's look on their own character to <see cref="LookReceived"/>. No game
-/// access: the offline tests compile this file.
+/// scene: the lights, props and cameras anyone changes, the controller's environment, fog, studio set, stage, void mode and shader lights, and a
+/// snapshot from the controller to each newcomer; without one those kinds are ignored. With a <see cref="LookFeed"/> it sends your own character's
+/// look when it changes (withdrawn out of GPose), after each welcome and to each newcomer, and hands each member's look on their own character to
+/// <see cref="LookReceived"/>. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed partial class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
     SceneSync? scene = null, Func<uint, string?>? worldName = null, LookFeed? looks = null)
@@ -341,10 +341,14 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             Queue(wire => wire.SendControl(ControlOp.Give, member));
     }
 
-    /// <summary>A tracked actor went: what the feed held for it goes (its lock given back), and its sync id with it.</summary>
+    /// <summary>
+    /// A tracked actor went: what the feed held for it goes (its lock given back), the status effects synced onto it are forgotten (put on again
+    /// wherever its id shows next), and its sync id goes with it.
+    /// </summary>
     public void ActorRemoved(int objectIndex)
     {
         feed.Forget(objectIndex);
+        apply.ActorRemoved(objectIndex);
         ids.Forget(objectIndex);
     }
 
@@ -870,7 +874,10 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             case ModelPayload model when Owns(from, model.Actor):
                 apply.Enqueue(model);
                 break;
-            case PosePayload or ModelPayload:
+            case StatusPayload status when Owns(from, status.Actor):
+                apply.Enqueue(status);
+                break;
+            case PosePayload or ModelPayload or StatusPayload:
                 break;
             // Only on the sender's own character, as their hello names it.
             case LookPayload look:

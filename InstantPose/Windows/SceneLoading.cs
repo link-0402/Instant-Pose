@@ -248,6 +248,14 @@ internal sealed class SceneLoading : ISceneLoadGame, IDisposable
 
     public string? ApplyEffects(PostFxRecord effects) => session.PostFx.ApplyRecord(effects);
 
+    /// <summary>
+    /// The scene's fog, your debug view kept, unless another GPose Together member has control of the scene: then the lobby's stays, said in a
+    /// note, as for the environment.
+    /// </summary>
+    public string? ApplyFog(HeightFogSettings fog) => session.SceneHeldBy() is { } held
+        ? $"not applied, the lobby's stays. {held}"
+        : session.PostFx.SetHeightFog(fog with { DebugView = session.PostFx.HeightFog.DebugView });
+
     public (int Made, IReadOnlyList<string> Problems) RestoreFolders(IReadOnlyList<SceneFolder> folders, IReadOnlyDictionary<Guid, SceneItem> items,
         IReadOnlyDictionary<Guid, LightSetupGroup> setups)
     {

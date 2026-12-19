@@ -22,6 +22,12 @@ internal interface ITogetherGame
 
     /// <summary>Whether the actor has a model transform of Instant Pose's (one worth sending to a member who just came).</summary>
     bool ModelSet(int objectIndex);
+
+    /// <summary>The status effects Instant Pose added to the actor that the game shows, by id (<see cref="Game.ActorStatuses.Ours"/>).</summary>
+    IReadOnlyList<ushort> Statuses(int objectIndex) => [];
+
+    /// <summary>Goes up on every change to the status effects Instant Pose added (<see cref="Game.ActorStatuses.Version"/>).</summary>
+    int StatusVersion => 0;
 }
 
 /// <summary>
@@ -33,8 +39,9 @@ internal interface ITogetherGame
 /// <see cref="KeyframeInterval"/>; at its end, and after an undo, a redo, a clear or a reset, the whole pose goes out with <c>end</c> set, split so
 /// no payload holds more than <see cref="MaxBones"/> bones. A whole pose is read from the copies only once the writer wrote a frame after the
 /// change (that frame's copies don't show it yet), and a changed bone it doesn't show yet still goes out after it. A model transform goes
-/// out whole at most every <see cref="Interval"/>, the last value always. Changes made while <see cref="Remote"/> is open (another player's,
-/// applied here) are never sent back. Nothing is heard unless <see cref="Active"/>. Framework thread only. No game access: the offline tests
+/// out whole at most every <see cref="Interval"/>, the last value always. The status effects added to an owned actor go out as its whole list
+/// whenever the list changed (<see cref="ITogetherGame.StatusVersion"/>), none once they were all removed. Changes made while
+/// <see cref="Remote"/> is open (another player's, applied here) are never sent back, and statuses only ever go out for owned actors. Nothing is heard unless <see cref="Active"/>. Framework thread only. No game access: the offline tests
 /// compile this file.
 /// </summary>
 internal sealed class ChangeFeed : IDisposable
@@ -60,6 +67,14 @@ internal sealed class ChangeFeed : IDisposable
     private readonly Dictionary<string, MotionTransform> rootParents = new(StringComparer.Ordinal);
     private int remote;
     private bool active;
+    // The status list each owned actor was last sent, and the statuses' version then. Every list is due once a member came or the feed was
+    // switched on again (what was sent may have been missed), an empty one for each actor that had statuses sent; an actor that went or is no
+    // longer yours owes the members an empty list, kept until it can go out.
+    private readonly Dictionary<int, ushort[]> sentStatuses = [];
+    private readonly HashSet<int> hadStatuses = [];
+    private readonly HashSet<Guid> statusesGone = [];
+    private int? statusVersion;
+    private bool statusesDue = true;
 
     private sealed class ActorFeed
     {
@@ -107,6 +122,7 @@ internal sealed class ChangeFeed : IDisposable
             {
                 actors.Clear();
                 locks.Clear();
+                statusesDue = true;
             }
             else if (!was && (gestures.Active?.Key.ObjectIndex ?? gestures.Group?.ObjectIndex) is { } open && game.Owned(open))
             {
@@ -141,11 +157,12 @@ internal sealed class ChangeFeed : IDisposable
         }
     }
 
-    /// <summary>A member came: every owned actor's whole pose goes out again, and its model transform when Instant Pose set one.</summary>
+    /// <summary>A member came: every owned actor's whole pose goes out again, its model transform when Instant Pose set one, and its status effects (none too).</summary>
     public void SendAll()
     {
         if (!active)
             return;
+        statusesDue = true;
         foreach (var objectIndex in game.OwnedActors)
         {
             var actor = Feed(objectIndex);
@@ -207,12 +224,53 @@ internal sealed class ChangeFeed : IDisposable
                 actor.ModelAt = now;
             }
         }
+        TakeStatuses(due);
         return due;
     }
 
-    /// <summary>The actor stopped being tracked: what waited for it goes, its lock with it.</summary>
+    /// <summary>
+    /// Once the statuses changed: each owned actor's whole list, when it isn't the one last sent (none sent counts as an empty list); when every
+    /// list is due, each owned actor's, none too; and the empty list owed for each actor that went or is no longer yours.
+    /// </summary>
+    private void TakeStatuses(List<TogetherPayload> due)
+    {
+        var version = game.StatusVersion;
+        if (!statusesDue && statusVersion == version && statusesGone.Count == 0)
+            return;
+        var all = statusesDue;
+        statusesDue = false;
+        statusVersion = version;
+        var owned = game.OwnedActors.ToHashSet();
+        // No longer yours (GPose ended): the members are told it has none.
+        foreach (var gone in sentStatuses.Keys.Where(objectIndex => !owned.Contains(objectIndex)).ToArray())
+        {
+            hadStatuses.Remove(gone);
+            if (sentStatuses.Remove(gone, out var statuses) && statuses.Length > 0)
+                statusesGone.Add(ids.IdOf(gone));
+        }
+        foreach (var gone in statusesGone)
+            due.Add(new StatusPayload(gone, []));
+        statusesGone.Clear();
+        foreach (var objectIndex in owned)
+        {
+            ushort[] list = [.. game.Statuses(objectIndex).Where(id => id != 0).Distinct().Order().Take(TogetherCodec.MaxStatuses)];
+            // Every list due: an empty one only for an actor that had statuses sent (a member may have missed their removal).
+            if (all ? list.Length == 0 && !hadStatuses.Contains(objectIndex) : (sentStatuses.GetValueOrDefault(objectIndex) ?? []).AsSpan().SequenceEqual(list))
+                continue;
+            sentStatuses[objectIndex] = list;
+            if (list.Length > 0)
+                hadStatuses.Add(objectIndex);
+            due.Add(new StatusPayload(ids.IdOf(objectIndex), list));
+        }
+    }
+
+    /// <summary>The actor stopped being tracked: what waited for it goes, its lock with it, and the members hear it has no statuses now.</summary>
     public void Forget(int objectIndex)
     {
+        // Its statuses went with it (GPose ended): the members are told it has none, once connected.
+        hadStatuses.Remove(objectIndex);
+        if (sentStatuses.Remove(objectIndex, out var statuses) && statuses.Length > 0)
+            statusesGone.Add(ids.IdOf(objectIndex));
         if (actors.Remove(objectIndex, out var actor) && actor.Open && active)
             locks.Add(new LockPayload(ids.IdOf(objectIndex).ToString("D"), false));
     }

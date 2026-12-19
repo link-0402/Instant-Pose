@@ -203,7 +203,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
         Ui.SectionHeader("Load scene", open.Name);
         Ui.HintWrapped($"Saved {scene.Saved.ToLocalTime():g}. Holds {(scene.Actors.Any(actor => actor.You) ? "your character, " : "")}{Count(spawns, "spawned actor")}, " +
                        $"{Count(scene.Props.Count, "prop")}, {Count(scene.Lights.Count, "light")}, {Count(scene.Cameras.Count, "camera")}" +
-                       $"{(scene.Environment != null ? ", world settings" : "")}" +
+                       $"{(scene.Environment != null || scene.Fog != null ? ", world settings" : "")}" +
                        $"{(scene.Effects is { HoldsAnything: true } ? ", effects" : "")}.");
         var remembered = Remembered;
 

@@ -23,6 +23,68 @@ internal static class EnvironmentPresetScenarios
         Scenarios.Run(ApplyReplaces);
         Scenarios.Run(ApplyRefusedPart);
         Scenarios.Run(ApplyNotInGPose);
+        Scenarios.Run(StoreKeepsFog);
+        Scenarios.Run(FogAfterApply);
+    }
+
+    // The height fog a preset keeps (its own name: Fog above is the game's fog section).
+    private static readonly HeightFogSettings Mist = HeightFogSettings.Default with { Enabled = true, FloorY = -2.5f, Density = 0.07f, DebugView = HeightFogDebugView.FogOnly };
+
+    static void StoreKeepsFog()
+    {
+        var temp = TempFolder();
+        try
+        {
+            var file = Path.Combine(temp, EnvironmentPresetStore.FileName);
+            var store = new EnvironmentPresetStore(temp, []);
+            Assertions.Check(store.Save("Misty noir", Noir, fog: Mist) == null && store.Save("Plain", Golden, fog: Mist with { Enabled = false }) == null,
+                "env fog: a preset saved with the fog on, one with it off");
+            var reread = new EnvironmentPresetStore(temp, []);
+            Assertions.Check(reread.Find("Misty noir") is { Fog: { Enabled: true, FloorY: -2.5f, DebugView: HeightFogDebugView.Final } kept } && Text(reread.Find("Misty noir")!.Record) == Text(Noir) &&
+                             MathF.Abs(kept.Density - 0.07f) < 1e-5f,
+                "env fog: the fog reads back with the environment, its debug view not kept");
+            Assertions.Check(reread.Find("Plain") is { Fog: null } && JsonNode.Parse(File.ReadAllText(file))!["Presets"]![1] is JsonObject plain && !plain.ContainsKey("Fog"),
+                "env fog: a preset saved with the fog off keeps none, and writes no Fog key");
+
+            var empty = new EnvironmentRecord(null, null, [], false);
+            Assertions.Check(store.Save("Only fog", empty, fog: Mist) == null && new EnvironmentPresetStore(temp, []).Find("Only fog") is { Fog.Enabled: true },
+                "env fog: a preset of the fog alone is saved and read back");
+            Assertions.Check(store.Save("Nothing", empty, fog: Mist with { Enabled = false }) == EnvironmentPresetStore.Empty,
+                "env fog: nothing held and the fog off is refused as empty");
+
+            File.WriteAllText(file, new JsonObject
+            {
+                ["Version"] = EnvironmentPresetStore.Version,
+                ["Presets"] = new JsonArray(
+                    Entry("Older", Golden),
+                    new JsonObject { ["Name"] = "Bad fog", ["Environment"] = EnvironmentRecords.Write(Golden), ["Fog"] = "thick" }),
+            }.ToJsonString());
+            var mixed = new EnvironmentPresetStore(temp, []);
+            Assertions.Check(mixed.Find("Older") is { Fog: null } && mixed.Find("Bad fog") == null, "env fog: an older preset has no fog; one with an unreadable fog is skipped");
+        }
+        finally { Directory.Delete(temp, true); }
+    }
+
+    static void FogAfterApply()
+    {
+        var current = HeightFogSettings.Default with { Enabled = true, FloorY = 9, DebugView = HeightFogDebugView.FogOnly };
+        var after = EnvironmentPresetStore.FogAfter(Mist with { DebugView = HeightFogDebugView.Final }, current);
+        Assertions.Check(after.Enabled && after.FloorY == -2.5f && after.DebugView == HeightFogDebugView.FogOnly, "env fog: a preset's fog replaces yours, your debug view kept");
+        Assertions.Check(EnvironmentPresetStore.FogAfter(null, current) == current, "env fog: a preset without fog (a built-in one) leaves yours as it is");
+
+        // A preset of the fog alone: the time lock, the held weather, the switched-on fog section and the frozen water stay.
+        var f = Busy();
+        var before = (f.Log.Count, f.Locks.TimeLocked, f.Locks.HeldWeather, f.Sections.On, f.Water.WaterFrozen, Text(f.Now));
+        HeightFogSettings? set = null;
+        var applied = EnvironmentPresetStore.Apply(new EnvironmentPreset("Only fog", new EnvironmentRecord(null, null, [], false), Mist), f.GPosing, f.Locks, f.Sections,
+            f.Water, "test", current, fog => set = fog);
+        Assertions.Check(applied.Applied == WorldParts.None && applied.Notes.Count == 0 && set is { FloorY: -2.5f, DebugView: HeightFogDebugView.FogOnly } &&
+                         (f.Log.Count, f.Locks.TimeLocked, f.Locks.HeldWeather, f.Sections.On, f.Water.WaterFrozen, Text(f.Now)) == before && before.TimeLocked,
+            "env fog: a preset of the fog alone sets the fog and leaves the time and weather locks, the sections and the water as they were");
+        set = null;
+        applied = EnvironmentPresetStore.Apply(new EnvironmentPreset("Golden", Golden), f.GPosing, f.Locks, f.Sections, f.Water, "test", current, fog => set = fog);
+        Assertions.Check(applied.Applied == (WorldParts.Weather | WorldParts.Sky) && set == null && f.Locks.HeldWeather == 4,
+            "env fog: a preset without fog sets its environment and doesn't touch the fog");
     }
 
     private static readonly EnvironmentSection Fog = EnvironmentRecords.From(null, null, WorldParts.Fog, Filled(4), false).Sections[0];

@@ -52,6 +52,7 @@ internal static partial class TogetherScenarios
         RunReconnect();
         RunLocks();
         RunFace();
+        RunStatus();
         RunApply();
     }
 
@@ -431,6 +432,14 @@ internal static partial class TogetherScenarios
         public ActorTransform? ModelNow(int objectIndex) => player.Transforms.Get(objectIndex)?.Value ?? Origin;
 
         public bool ModelSet(int objectIndex) => player.Transforms.Get(objectIndex) != null;
+
+        // The statuses ours the game shows, as TogetherGame reads them; none without a status game.
+        public IReadOnlyList<ushort> Statuses(int objectIndex) =>
+            player.Statuses != null && player.StatusGame!.At(objectIndex) is { } actor
+                ? [.. player.Statuses.Ours(actor).Where(own => own.Seen).Select(own => own.Id)]
+                : [];
+
+        public int StatusVersion => player.Statuses?.Version ?? 0;
     }
 
     sealed class Recorder : IRemoteApplyTarget
@@ -549,11 +558,13 @@ internal static partial class TogetherScenarios
         public readonly SceneRig? Scene;
         public readonly StandIns? StandIns;
         public readonly RemoteActors? Actors;
+        public readonly StatusFake? StatusGame;
+        public readonly ActorStatuses? Statuses;
         public Counting? Wire;
 
         public Player(LoopbackRelay relay, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, bool scene = false,
-            IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null)
-            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns, actors: actors, look: look, away: away)
+            IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null, bool statuses = false)
+            : this(relay.Connect, name, seed, plugin, realApply, scene: scene, standIns: standIns, actors: actors, look: look, away: away, statuses: statuses)
         {
         }
 
@@ -562,10 +573,12 @@ internal static partial class TogetherScenarios
         /// with <paramref name="scene"/>, a scene sync on its own lists (<see cref="SceneRig"/>); with <paramref name="standIns"/>, the other
         /// members' characters resolve to stand-ins on that game (G3), reconciled before each session tick, never owned; with <paramref name="actors"/>
         /// (and a scene), the members' spawns are made on that game and yours sync (G4b), stepped before each session tick, never owned; with
-        /// <paramref name="look"/>, your own look read from it and sent (<see cref="LookFeed"/>; withdrawn while <paramref name="away"/>), and the members' looks put on your stand-ins.
+        /// <paramref name="look"/>, your own look read from it and sent (<see cref="LookFeed"/>; withdrawn while <paramref name="away"/>), and the members' looks put on your stand-ins;
+        /// with <paramref name="statuses"/>, status effects on a fake status game at 201 and 202, synced as in game (<see cref="StatusSync"/>).
         /// </summary>
         public Player(Func<string, ITransport> connect, string name, int seed, string plugin = "0.1.0.0", bool realApply = false, Func<long>? clock = null,
-            bool scene = false, IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null)
+            bool scene = false, IStandInGame? standIns = null, IRemoteActorGame? actors = null, Func<CharaFile?>? look = null, Func<bool>? away = null,
+            bool statuses = false)
         {
             clock ??= () => Now;
             Me = new TogetherIdentity(plugin, name, 40);
@@ -592,9 +605,18 @@ internal static partial class TogetherScenarios
             Feed = new ChangeFeed(Gestures, Transforms, Captures, Game, Ids, clock);
             if (realApply)
                 PoseGame = new PoseGame(this);
-            Apply = new RemoteApply(PoseGame != null ? new PoseApiRemoteTarget(PoseGame, Gestures) : Recorder, Ids, Feed, Logs.Add);
+            StatusSync? statusSync = null;
+            if (statuses)
+            {
+                var statusGame = StatusGame = new StatusFake();
+                Statuses = new ActorStatuses(statusGame, Logs.Add);
+                statusSync = new StatusSync(new ActorStatusesTarget(Statuses, statusGame.At), Ids, clock, Logs.Add);
+            }
+            Apply = new RemoteApply(PoseGame != null ? new PoseApiRemoteTarget(PoseGame, Gestures) : Recorder, Ids, Feed, Logs.Add, statusSync);
             if (StandIns != null)
                 StandIns.FrozeLate += (name, world) => Apply.Reapply(SyncIds.CharacterId(name, world));
+            if (StandIns != null && statusSync != null)
+                StandIns.GivingBack += statusSync.Release;
             if (Actors != null)
                 Actors.BodyLate += Apply.Reapply;
             if (scene)
@@ -660,6 +682,7 @@ internal static partial class TogetherScenarios
                 player.Actors?.Tick(player.Session.InLobby);
                 player.Session.Tick();
                 player.Scene?.Links.Step();
+                player.Statuses?.Step();
                 player.Frame();
             }
     }

@@ -25,6 +25,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneNoEcho);
         Scenarios.Run(SceneLocksDeferNewer);
         Scenarios.Run(SceneControllerOnlyStates);
+        Scenarios.Run(SceneFogCodec);
+        Scenarios.Run(SceneFogFollows);
         Scenarios.Run(SceneRevertsOwnStates);
         Scenarios.Run(SceneFollowOffOn);
         Scenarios.Run(SceneOwnerLeaves);
@@ -158,6 +160,7 @@ internal static partial class TogetherScenarios
         public readonly Dictionary<string, JsonObject> Now = new(StringComparer.Ordinal)
         {
             ["env"] = EnvironmentRecords.Write(new EnvironmentRecord(null, null, [], false)),
+            ["fog"] = SceneStates.Write(new FogState(HeightFogSettings.Default)),
             ["void"] = SceneStates.Write(new VoidState(false)),
             ["studio"] = SceneStates.Write(new StudioState(null, new Dictionary<string, string>(), false)),
             ["stage"] = SceneStates.Write(new StageState(null, 30, false, null)),
@@ -584,6 +587,87 @@ internal static partial class TogetherScenarios
         Tick(players, 5);
         Assertions.Check(b.Rig().States.ShaderLights is { Enabled: false } && b.Rig().Sync.Reverted == 1 && a.Rig().States.ShaderLights is { Enabled: false },
             $"a member's own shader lights, following: put back to the lobby's, never sent ({b.Rig().Sync.Reverted} put back)");
+        foreach (var player in players)
+            player.Session.Dispose();
+    }
+
+    /// <summary>The height fog's state: every setting but the debug view written, read back whole, a missing, mistyped or non-finite one refused.</summary>
+    static void SceneFogCodec()
+    {
+        var fog = new HeightFogSettings
+        {
+            Enabled = true, Density = 0.05f, HeightDensity = 0.6f, MaxOpacity = 0.7f, FloorY = -12.5f, HeightFalloff = 1.25f, StartDistance = 3,
+            FarFogCap = 220, FogColor = new Vector3(0.2f, 0.3f, 0.4f), ScatterColor = new Vector3(1, 0.8f, 0.6f), LightScatterStrength = 1.5f,
+            Anisotropy = 0.4f, LinkLights = false, NoiseAmount = 0.3f, NoiseScale = 0.5f, NoiseSpeed = 0.2f, FreezeNoise = true, NoisePhase = 4.5f,
+            DebugView = HeightFogDebugView.FogOnly,
+        };
+        var state = SceneStates.Write(new FogState(fog));
+        Assertions.Check(!state.ContainsKey("DebugView") && state.Count == 18, $"fog: every setting but the debug view written ({state.Count} keys)");
+        Assertions.Check(TogetherCodec.Decode(TogetherCodec.Encode(new StatePayload("fog", state))) is StatePayload { StateKind: "fog" } back &&
+                         SceneStates.ReadFog(back.State) is { } read && read.Fog == fog with { DebugView = HeightFogDebugView.Final },
+            "fog: round-trips every setting, its debug view read as Final");
+        Assertions.Check(SceneStates.Write(new FogState(fog with { DebugView = HeightFogDebugView.Final })).ToJsonString() == state.ToJsonString(),
+            "fog: a change of the debug view alone changes nothing sent");
+        Assertions.Check(SceneStates.Onto(new FogState(HeightFogSettings.Default), fog).DebugView == HeightFogDebugView.FogOnly &&
+                         SceneStates.Onto(new FogState(HeightFogSettings.Default), fog) with { DebugView = HeightFogDebugView.Final } == HeightFogSettings.Default,
+            "fog: the lobby's fog put over yours keeps your debug view");
+
+        JsonObject Broken(Action<JsonObject> change)
+        {
+            var copy = (JsonObject)state.DeepClone();
+            change(copy);
+            // Read back from text, as the wire brings it.
+            return JsonNode.Parse(copy.ToJsonString())!.AsObject();
+        }
+        var refused = new[]
+        {
+            Broken(s => s.Remove("Density")),
+            Broken(s => s["Enabled"] = 1),
+            Broken(s => s["FloorY"] = "low"),
+            Broken(s => s["FogColor"] = new JsonArray(0.1f, 0.2f)),
+            Broken(s => s["ScatterColor"] = null),
+        };
+        Assertions.Check(refused.All(bad => SceneStates.ReadFog(bad) == null), "fog: a missing setting, a switch that isn't true or false, a word, a two-number colour, no colour refused");
+        // As the wire brings it: a number past a float's range reads as infinite.
+        var huge = state.ToJsonString().Replace("\"NoisePhase\":4.5", "\"NoisePhase\":1e39", StringComparison.Ordinal);
+        Assertions.Check(huge.Contains("1e39", StringComparison.Ordinal) && TogetherCodec.Decode(Encoding.UTF8.GetBytes($$"""{"v":1,"k":"fog","s":{{huge}}}""")) == null,
+            "fog: a number that isn't finite refused");
+        Assertions.Check(TogetherCodec.Decode(Encoding.UTF8.GetBytes($$"""{"v":1,"k":"fog","s":{{refused[3].ToJsonString()}}}""")) == null &&
+                         TogetherCodec.Decode("""{"v":1,"k":"fog","s":{"Enabled":true}}"""u8) == null && TogetherCodec.Decode("""{"v":1,"k":"fog"}"""u8) == null,
+            "fog: a payload it can't read is dropped whole");
+        Assertions.Check(TogetherCodec.ControllerOnly.Contains("fog") && TogetherCodec.Reserved.Contains("fog") && SceneKinds.States.Contains("fog"),
+            "fog: a whole state, the controller's only");
+    }
+
+    /// <summary>
+    /// The controller's fog reaches the member who follows and isn't echoed back; the member's own change of it is refused (the gate) and, if
+    /// made anyway, put back to the lobby's; with Follow off it is theirs.
+    /// </summary>
+    static void SceneFogFollows()
+    {
+        var players = SceneLobby(2);
+        var (a, b) = (players[0], players[1]);
+        Tick(players, 5);
+        var mist = SceneStates.Write(new FogState(HeightFogSettings.Default with { Enabled = true, FloorY = 4, Density = 0.08f }));
+        a.Rig().States.Now["fog"] = mist;
+        Tick(players, 5);
+        Assertions.Check(b.Rig().States.Text("fog") == mist.ToJsonString() && b.Rig().States.Applies.Contains("fog"),
+            "fog: the controller's fog reaches the member");
+        Assertions.Check(!a.Rig().States.Applies.Contains("fog") && a.Rig().States.Text("fog") == mist.ToJsonString(), "fog: nothing echoed back to the controller");
+
+        Assertions.Check(Locks(b).SceneRefusal() != null && Locks(a).SceneRefusal() == null, "fog: following, the member's own fog change is refused; the controller's isn't");
+        var reverted = b.Rig().Sync.Reverted;
+        b.Rig().States.Now["fog"] = SceneStates.Write(new FogState(HeightFogSettings.Default));
+        Tick(players, 5);
+        Assertions.Check(b.Rig().States.Text("fog") == mist.ToJsonString() && b.Rig().Sync.Reverted == reverted + 1 && a.Rig().States.Text("fog") == mist.ToJsonString(),
+            "fog: a member's own fog made anyway goes back to the lobby's and never reaches the controller");
+
+        b.Rig().Sync.Follow = false;
+        var own = SceneStates.Write(new FogState(HeightFogSettings.Default with { Enabled = true, FloorY = -1 }));
+        b.Rig().States.Now["fog"] = own;
+        Tick(players, 5);
+        Assertions.Check(Locks(b).SceneRefusal() == null && b.Rig().States.Text("fog") == own.ToJsonString() && a.Rig().States.Text("fog") == mist.ToJsonString(),
+            "fog: Follow off, the member's own fog is theirs and stays theirs");
         foreach (var player in players)
             player.Session.Dispose();
     }

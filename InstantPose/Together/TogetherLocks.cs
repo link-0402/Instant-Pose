@@ -9,7 +9,7 @@ internal sealed record TogetherHolder(int Member, string Name, long Age);
 /// <see cref="TogetherSession.LockExpiry"/> (the tick drops it next); why an edit of it is refused then ("{member} is editing this light."), the
 /// row's mark ("{member} editing"), and what each member is doing (presence: "editing Key light", "posing"). A member's name is their hello's,
 /// "Member N" (their member id) while Hide player names is on (<paramref name="hideNames"/>), in the session's problem and note too (<see cref="Shown"/>). <paramref name="label"/> names a light, prop or
-/// camera by its list id as its list shows it. The scene's shared states (the environment, void mode, the studio set and the stage) follow the
+/// camera by its list id as its list shows it. The scene's shared states (the environment, the fog, void mode, the studio set and the stage) follow the
 /// controller role, a remote passed between the players: while another member has it and you follow the scene, every change of them is
 /// refused (<see cref="SceneRefusal"/>). No game access: the offline tests compile this file.
 /// </summary>
@@ -32,7 +32,7 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
     public string? Mark(SceneKind kind, int local) => Holder(kind, local) is { } who ? $"{who.Name} editing" : null;
 
     /// <summary>
-    /// Who has control of the scene's shared states (the environment, void mode, the studio set, the stage) while a change of them is refused
+    /// Who has control of the scene's shared states (the environment, the fog, void mode, the studio set, the stage) while a change of them is refused
     /// here, by name as this UI shows it: in a lobby, another member holding the role while the scene is followed (Follow on); null otherwise
     /// (not joined, the role yours or still on your own connection from before a drop, Follow off: then your own stay yours).
     /// </summary>
@@ -44,7 +44,7 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
     /// <summary>Whether you hold the controller role in a lobby now.</summary>
     public bool HasControl => session()?.IsController == true;
 
-    /// <summary>Why a change of the environment, void mode, the studio set or the stage is refused (another member has control of the scene), or null.</summary>
+    /// <summary>Why a change of the environment, the fog, void mode, the studio set or the stage is refused (another member has control of the scene), or null.</summary>
     public string? SceneRefusal() =>
         SceneHolder() is { } who ? $"{who} has control of the scene. Request control in the GPose Together window to change it." : null;
 
@@ -57,7 +57,7 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
     /// <summary>The member's name as this UI shows it: their hello's, or "Member N" while Hide player names is on or before their hello.</summary>
     public string Name(int member) => session() is { } lobby ? Name(lobby, member) : $"Member {member}";
 
-    /// <summary>What the member is doing now, by the locks they hold: "editing" each light, prop or camera by its name, the environment, or "posing".</summary>
+    /// <summary>What the member is doing now, by the locks they hold: "editing" each light, prop or camera by its name, the environment or the fog, or "posing".</summary>
     public IReadOnlyList<string> Doing(int member)
     {
         if (session() is not { State: TogetherState.Joined } lobby)
@@ -68,6 +68,7 @@ internal sealed class TogetherLocks(Func<TogetherSession?> session, Func<bool> h
             var line = held.Object switch
             {
                 "env" => "editing the environment",
+                "fog" => "editing the fog",
                 _ when Guid.TryParse(held.Object, out var id) && lobby.Scene?.KindOf(id) is { } kind && kind != SceneKind.Actor =>
                     $"editing {(lobby.Scene.LocalOf(id) is { } local ? label?.Invoke(kind, local) : null) ?? $"a {Noun(kind)}"}",
                 _ when Guid.TryParse(held.Object, out _) => "posing",

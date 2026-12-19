@@ -248,6 +248,7 @@
     <Compile Include="..\InstantPose\Together\SyncIds.cs" Link="Plugin\Together\SyncIds.cs" />
     <Compile Include="..\InstantPose\Together\ChangeFeed.cs" Link="Plugin\Together\ChangeFeed.cs" />
     <Compile Include="..\InstantPose\Together\RemoteApply.cs" Link="Plugin\Together\RemoteApply.cs" />
+    <Compile Include="..\InstantPose\Together\StatusSync.cs" Link="Plugin\Together\StatusSync.cs" />
     <Compile Include="..\InstantPose\Together\TogetherSession.cs" Link="Plugin\Together\TogetherSession.cs" />
     <Compile Include="..\InstantPose\Together\SceneSync.cs" Link="Plugin\Together\SceneSync.cs" />
     <Compile Include="..\InstantPose\Together\SceneObjects.cs" Link="Plugin\Together\SceneObjects.cs" />

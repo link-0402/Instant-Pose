@@ -4,16 +4,17 @@ using InstantPose.Posing;
 
 namespace InstantPose.Game;
 
-/// <summary>A named <see cref="EnvironmentRecord"/>: one environment preset.</summary>
-internal sealed record EnvironmentPreset(string Name, EnvironmentRecord Record);
+/// <summary>A named <see cref="EnvironmentRecord"/>, with the height fog on when it was saved (null: none): one environment preset.</summary>
+internal sealed record EnvironmentPreset(string Name, EnvironmentRecord Record, HeightFogSettings? Fog = null);
 
 /// <summary>
 /// The environment presets: named <see cref="EnvironmentRecord"/>s in their own file in the plugin's config folder
-/// (<c>{ "Version": 1, "Presets": [{ "Name", "Environment": record }] }</c>), kept exactly as <see cref="LightPresetStore"/> keeps the light
+/// (<c>{ "Version": 1, "Presets": [{ "Name", "Environment": record, "Fog": fog }] }</c>, Fog only for a preset with the fog on, as
+/// <see cref="PostFxRecords.WriteHeightFog"/> writes it; older files have none), kept exactly as <see cref="LightPresetStore"/> keeps the light
 /// presets: written atomically on every saved change (<see cref="PoseFiles.Save"/>); a change made without <c>persist</c> (the Bridge tool's)
 /// goes to a copy that holds until <see cref="DropUnsaved"/> or the next saved change, so a test never writes the file; a file that didn't read
-/// whole is copied to the first free of <c>.bak</c>, <c>.1.bak</c>... before anything is written over it (<see cref="Problem"/>). A record that
-/// holds nothing, or that a read would refuse (<see cref="EnvironmentRecords.Problem"/>), is never kept. Beside them, read-only and apart (a
+/// whole is copied to the first free of <c>.bak</c>, <c>.1.bak</c>... before anything is written over it (<see cref="Problem"/>). A preset that
+/// holds nothing (no part of the environment, no fog), or that a read would refuse (<see cref="EnvironmentRecords.Problem"/>), is never kept. Beside them, read-only and apart (a
 /// name may be in both), the built-in list embedded as <c>Resources/Data/EnvironmentPresets.json</c> in the same format. Applying one replaces
 /// the environment (<see cref="Apply"/>). Without a folder they are kept in memory only. Framework thread only. No game access: the offline
 /// tests compile this file.
@@ -27,7 +28,7 @@ internal sealed class EnvironmentPresetStore
     public const string NoName = "Enter a preset name.";
     public const string Taken = "Another preset has this name.";
     public const string NoPreset = "That preset doesn't exist.";
-    public const string Empty = "Lock the time or weather, freeze the water or override a section first.";
+    public const string Empty = "Lock the time or weather, freeze the water, override a section or turn on the fog first.";
     public static readonly string TooLong = $"Preset names can be up to {MaxName} characters.";
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -93,20 +94,22 @@ internal sealed class EnvironmentPresetStore
     }
 
     /// <summary>
-    /// Keeps <paramref name="record"/> under <paramref name="name"/>, trimmed: a preset of the same name (case ignored) is replaced where it
-    /// stands, else it goes last. Refused for a name that can't name a preset, a record that holds nothing or one a read would refuse. Saved to
-    /// the file with <paramref name="persist"/> (the unsaved copy dropped), else to the unsaved copy. Why not, or null.
+    /// Keeps <paramref name="record"/>, and <paramref name="fog"/> when it is on (sanitized, its debug view not kept), under <paramref name="name"/>,
+    /// trimmed: a preset of the same name (case ignored) is replaced where it stands, else it goes last. Refused for a name that can't name a
+    /// preset, a preset that holds nothing or one a read would refuse. Saved to the file with <paramref name="persist"/> (the unsaved copy
+    /// dropped), else to the unsaved copy. Why not, or null.
     /// </summary>
-    public string? Save(string name, EnvironmentRecord record, bool persist = true)
+    public string? Save(string name, EnvironmentRecord record, bool persist = true, HeightFogSettings? fog = null)
     {
         if (NameProblem(name) is { } why)
             return why;
-        if (!record.HoldsAnything)
+        var keptFog = fog is { Enabled: true } on ? on.Sanitize() with { DebugView = HeightFogDebugView.Final } : null;
+        if (!record.HoldsAnything && keptFog == null)
             return Empty;
         if (EnvironmentRecords.Problem(record) is { } refused)
             return $"Couldn't save the environment: {refused}";
         var list = Target(persist);
-        var kept = new EnvironmentPreset(name.Trim(), record);
+        var kept = new EnvironmentPreset(name.Trim(), record, keptFog);
         var at = list.FindIndex(item => Same(item.Name, kept.Name));
         if (at >= 0)
             list[at] = kept;
@@ -175,6 +178,29 @@ internal sealed class EnvironmentPresetStore
         return dropped == WorldParts.None ? applied : applied with { Notes = [$"Couldn't restore {EnvFields.Titles(dropped)}.", .. applied.Notes] };
     }
 
+    /// <summary>
+    /// The fog a preset leaves: its own (<paramref name="preset"/>) with the debug view held here, or, for a preset without fog (the built-in
+    /// ones, older ones), the fog held now, untouched.
+    /// </summary>
+    public static HeightFogSettings FogAfter(HeightFogSettings? preset, HeightFogSettings current) =>
+        preset is { Enabled: true } fog ? fog.Sanitize() with { DebugView = current.DebugView } : current;
+
+    /// <summary>
+    /// A whole preset applied: its environment as <see cref="Apply(EnvironmentRecord, bool, WorldLocks, WorldSectionEdits, WorldWaterHousing, string)"/>
+    /// does, then in GPose its fog through <paramref name="setFog"/> (<see cref="FogAfter"/> over <paramref name="fogNow"/>) when it has one. A
+    /// preset of the fog alone leaves the environment as it is: nothing released, nothing set, no note.
+    /// </summary>
+    public static EnvironmentApplied Apply(EnvironmentPreset preset, bool gposing, WorldLocks locks, WorldSectionEdits sections, WorldWaterHousing water, string reason,
+        HeightFogSettings fogNow, Action<HeightFogSettings> setFog)
+    {
+        var applied = preset.Record.HoldsAnything || preset.Fog == null
+            ? Apply(preset.Record, gposing, locks, sections, water, reason)
+            : new EnvironmentApplied(WorldParts.None, gposing ? [] : [EnvironmentRecords.NotGPosing]);
+        if (gposing && preset.Fog != null)
+            setFog(FogAfter(preset.Fog, fogNow));
+        return applied;
+    }
+
     /// <summary>The built-in presets embedded in the assembly that compiled this file; none, with a warning, when they can't be read.</summary>
     public static IReadOnlyList<EnvironmentPreset> LoadBuiltIn(Action<string>? warn = null)
     {
@@ -200,8 +226,8 @@ internal sealed class EnvironmentPresetStore
     public static List<EnvironmentPreset> ParseBuiltIn(string json, out int skipped) => ReadList(JsonNode.Parse(json), out skipped);
 
     /// <summary>
-    /// The presets of a file's root; one that can't be read, holds nothing, has no usable name or repeats one (case ignored) is skipped and
-    /// counted. Throws a <see cref="JsonException"/> when the root isn't an object with a Presets list.
+    /// The presets of a file's root; one that can't be read (its fog included), holds nothing, has no usable name or repeats one (case ignored)
+    /// is skipped and counted. Throws a <see cref="JsonException"/> when the root isn't an object with a Presets list.
     /// </summary>
     private static List<EnvironmentPreset> ReadList(JsonNode? node, out int skipped)
     {
@@ -213,12 +239,25 @@ internal sealed class EnvironmentPresetStore
         foreach (var item in presets)
         {
             if (item is JsonObject entry && entry["Name"] is JsonValue value && value.TryGetValue<string>(out var name) && NameProblem(name) == null &&
-                FindIn(list, name) == null && EnvironmentRecords.Read(entry["Environment"], out _) is { HoldsAnything: true } record)
-                list.Add(new EnvironmentPreset(name.Trim(), record));
+                FindIn(list, name) == null && EnvironmentRecords.Read(entry["Environment"], out _) is { } record && FogOf(entry, out var fog) &&
+                (record.HoldsAnything || fog != null))
+                list.Add(new EnvironmentPreset(name.Trim(), record, fog));
             else
                 skipped++;
         }
         return list;
+    }
+
+    /// <summary>An entry's fog: none (no Fog, or null), the one it holds when on, or false when it can't be read.</summary>
+    private static bool FogOf(JsonObject entry, out HeightFogSettings? fog)
+    {
+        fog = null;
+        if (entry["Fog"] is not { } node)
+            return true;
+        if (node is not JsonObject block || PostFxRecords.ReadHeightFog(block, out _) is not { } read)
+            return false;
+        fog = read.Enabled ? read with { DebugView = HeightFogDebugView.Final } : null;
+        return true;
     }
 
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -262,7 +301,7 @@ internal sealed class EnvironmentPresetStore
             var file = new JsonObject
             {
                 ["Version"] = Version,
-                ["Presets"] = new JsonArray([.. saved.Select(preset => (JsonNode)new JsonObject { ["Name"] = preset.Name, ["Environment"] = EnvironmentRecords.Write(preset.Record) })]),
+                ["Presets"] = new JsonArray([.. saved.Select(preset => (JsonNode)Entry(preset))]),
             };
             PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(file, JsonOptions));
             Problem = null;
@@ -272,6 +311,15 @@ internal sealed class EnvironmentPresetStore
             Problem = $"The environment presets couldn't be saved: {e.Message}";
             warn?.Invoke(Problem);
         }
+    }
+
+    /// <summary>A preset's entry in the file: its name, its environment and, only when it has one, its fog.</summary>
+    private static JsonObject Entry(EnvironmentPreset preset)
+    {
+        var entry = new JsonObject { ["Name"] = preset.Name, ["Environment"] = EnvironmentRecords.Write(preset.Record) };
+        if (preset.Fog is { } fog)
+            entry["Fog"] = PostFxRecords.WriteHeightFog(fog);
+        return entry;
     }
 
     /// <summary>

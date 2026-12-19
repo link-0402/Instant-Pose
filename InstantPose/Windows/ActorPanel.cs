@@ -330,7 +330,9 @@ internal sealed class ActorPanel
     /// The posed actor's status effects, Brio's Status Effects widget (<c>UI/Widgets/Actor/StatusEffectsWidget.cs</c>, GPL-3.0): the statuses
     /// it has now, the ones Instant Pose added marked, each with a remove button (any status, as Brio's; one of the game's isn't put back). Add
     /// opens the Status sheet picker; Clear takes off the ones added here, which also come off when GPose ends and on unload. Off, with why,
-    /// outside GPose or on an actor that isn't a player character or battle NPC (Brio's rule). Local only, and not an edit: no undo step.
+    /// outside GPose or on an actor that isn't a player character or battle NPC (Brio's rule). Not an edit: no undo step. Only you see them,
+    /// but in a GPose Together lobby the ones added to an actor you own reach every member (<see cref="PoseSession.StatusesShared"/>, said
+    /// above Add); on another member's actor they stay yours.
     /// </summary>
     private void DrawStatusSection(PoseEditor editor)
     {
@@ -381,7 +383,11 @@ internal sealed class ActorPanel
                 }
             }
 
-        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add##status-add", "Only you see added status effects."))
+        var shared = session.StatusesShared?.Invoke(actor.ObjectIndex);
+        if (shared != null)
+            Ui.Hint(shared == true ? "Everyone in the lobby sees these." : "Only you see these.");
+        if (Ui.IconTextButton(FontAwesomeIcon.Plus, "Add##status-add",
+                shared == true ? "Everyone in the lobby sees status effects you add here." : "Only you see added status effects."))
         {
             statusSearch = string.Empty;
             statusFoundFor = null;

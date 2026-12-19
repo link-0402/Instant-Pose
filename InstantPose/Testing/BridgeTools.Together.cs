@@ -10,7 +10,7 @@ namespace InstantPose.Testing;
 /// auto); ghost_start, ghost_pose, ghost_model and ghost_leave drive the ghost member (<see cref="TogetherDev"/>), and leave leaves the lobby
 /// (a ghost lobby with its ghost). For G4b's synced actors, ghost_actor makes (or, given actor, changes) a spawn of the ghost's with a look from a
 /// .chara path or a GPose actor's index and a name, replying with its id; ghost_pose and ghost_model pose it given actor; ghost_actor_delete
-/// deletes it; and status lists the members' spawns made here. For G5a (section 3.13): ghost_lock (obj, an actor id or env; on, default true;
+/// deletes it; and status lists the members' spawns made here. For G5a (section 3.13): ghost_lock (obj, an actor id, env or fog; on, default true;
 /// heartbeat, default true: false leaves the lock silent so it expires), ghost_drop (the ghost's connection drops without a close; linger,
 /// default true: the relay still lists it; rejoin, default false: back at once as a new member with the same character), ghost_rejoin, and drop
 /// (your own connection to the ghost lobby drops with the relay's close code, default 4004; 1006 for one lost without a close; linger, default
@@ -46,7 +46,7 @@ internal sealed partial class BridgeTools
                 "ghost_actor" => GhostActor(dev, arguments, out actorId),
                 "ghost_actor_delete" => dev.GhostActorDelete(ActorId(arguments) ?? throw new ArgumentException("Give actor (the spawn's id).")),
                 "ghost_leave" => dev.GhostLeave(),
-                "ghost_lock" => dev.GhostLock(String(arguments, "obj") ?? throw new ArgumentException("Give obj (an actor id, or env)."),
+                "ghost_lock" => dev.GhostLock(String(arguments, "obj") ?? throw new ArgumentException("Give obj (an actor id, env or fog)."),
                     Flag(arguments, "on", true), Flag(arguments, "heartbeat", true)),
                 "ghost_drop" => dev.GhostDrop(Flag(arguments, "linger", true), Flag(arguments, "rejoin", false)),
                 "ghost_rejoin" => dev.GhostRejoin(),

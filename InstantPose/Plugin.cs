@@ -478,10 +478,16 @@ public sealed class Plugin : IAsyncDalamudPlugin
         session!.Appearances.Refusal = remote.LookRefusal;
         var game = new Together.TogetherGame(session!, ipc!, theirs);
         var feed = new Together.ChangeFeed(session!.Gestures, session.Transforms, session.Captures, game, ids);
-        var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message));
+        // Other members' status effects go on their actors here through your own status list, so they come off with yours when GPose ends.
+        var tracked = session.Tracker;
+        var statuses = new Together.StatusSync(new Together.ActorStatusesTarget(session.Statuses,
+            index => tracked.Find(index) is { } actor ? new ActorId(index, actor.Address) : null), ids, log: message => log.Warning("{Message}", message));
+        var apply = new Together.RemoteApply(new Together.PoseApiRemoteTarget(ipc!, session.Gestures), ids, feed, message => log.Warning("{Message}", message), statuses);
         // A stand-in that froze, or whose body turned final after a give-up, only after the member's pose landed on it: applied again on the
         // frozen frame and final body. The same for a member's spawn whose body turned final after a give-up.
         standIns.FrozeLate += (name, world) => apply.Reapply(Together.SyncIds.CharacterId(name, world));
+        // A copy put back (or an actor mapped by hand let go) loses the member's status effects first.
+        standIns.GivingBack += statuses.Release;
         remote.BodyLate += apply.Reapply;
         var objects = new Together.SceneObjects(session.Lights, session.Props, session.Cameras, session.BoneLinks, () => session.GPose.IsGPosing,
             () => sceneLoad?.Loader.Running == true || session.Tracker.Find(session.YourCopy.Index) == null,
@@ -524,6 +530,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
             _ => null,
         });
         session.TogetherLocks = locks;
+        session.StatusesShared = index => lobby.InLobby ? game.Owned(index) : null;
         session.Cameras.HeldBy = id => locks.Refusal(Together.SceneKind.Camera, id);
         session.LightGroups.HeldBy = id => locks.Refusal(Together.SceneKind.Light, id);
         if (bridgeTools != null)
@@ -606,6 +613,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         {
             session.Appearances.Refusal = null;
             session.TogetherLocks = null;
+            session.StatusesShared = null;
             session.Cameras.HeldBy = null;
             session.LightGroups.HeldBy = null;
         }
@@ -712,7 +720,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 return $"Gave the controller role to member {to}.";
             case "follow" when together.Scene is { } followed && words.ElementAtOrDefault(2)?.ToLowerInvariant() is "on" or "off":
                 followed.Follow = words[2].Equals("on", StringComparison.OrdinalIgnoreCase);
-                return followed.Follow ? "Following the environment, studio set, stage, void mode and shader lights of whoever has control." : "Keeping your own environment, studio set, stage, void mode and shader lights.";
+                return followed.Follow ? "Following the environment, fog, studio set, stage, void mode and shader lights of whoever has control." : "Keeping your own environment, fog, studio set, stage, void mode and shader lights.";
             case "status":
                 var members = string.Join(", ", together.Members.Select(member =>
                     $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Host ? " (host)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using InstantPose.Game;
+using InstantPose.Windows;
 
 namespace InstantPose.Testing;
 
@@ -83,7 +84,8 @@ internal sealed partial class BridgeTools
                         if (fogObj!["snapFloorToFeet"] is JsonValue snapF && snapF.TryGetValue<bool>(out var sf) && sf &&
                             session.SnapFogFloorY() is { } floorY)
                             nextFog = nextFog with { FloorY = floorY };
-                        Refuse(session.PostFx.SetHeightFog(nextFog));
+                        // The fog is the World editor's, shared in GPose Together: refused while another member has control, but for its debug view.
+                        Refuse(FogActions.Set(session, nextFog));
                     }
                     if (hasPt)
                         Refuse(session.PostFx.SetParticles(ReadParticleSettings(ptObj!, session.PostFx.Particles)));
@@ -130,7 +132,11 @@ internal sealed partial class BridgeTools
                 return OnFramework(() =>
                 {
                     session.PostFxHost.ForcePresent = false;
-                    session.PostFx.ResetAll();
+                    // The fog too, unless another GPose Together member has control of it.
+                    if (session.SceneHeldBy() == null)
+                        session.PostFx.ResetAll();
+                    else
+                        session.PostFx.ResetEffects();
                     return EffectsNode("Effects off.");
                 });
 
@@ -160,6 +166,7 @@ internal sealed partial class BridgeTools
                 {
                     var preset = session.PostFxPresets.Find(name) ?? throw new ArgumentException(PostFxPresetStore.NoPreset);
                     Refuse(session.PostFx.ApplyRecord(preset.Record));
+                    FogActions.ApplyOld(session, preset.Record);
                     if (session.PostFx.AnyEnabled)
                         session.PostFxHost.Tick(session.PostFx, session.Lights, session.ResolveFocusEyeWorld, 0f, 0f);
                     return EffectsNode($"Applied effects preset '{preset.Name}'.");

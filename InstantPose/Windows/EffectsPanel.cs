@@ -19,7 +19,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     private static readonly string[] BackdropModeNames = ["Solid", "Gradient", "Chroma green", "Chroma magenta", "Custom image", "Split grade only"];
     private static readonly string[] BackdropFitNames = ["Cover", "Contain", "Stretch"];
     private static readonly string[] BackdropDebugNames = ["Final", "Matte only"];
-    private static readonly string[] FogDebugNames = ["Final", "Fog only"];
     private static readonly string[] ParticleStyleNames = ["Dust motes", "Snow", "Sakura petals", "Rain streaks", "Warm embers", "Bokeh orbs"];
     private static readonly string[] ParticleAnchorNames = ["Camera", "Selected actor"];
     private static readonly string[] ParticleDebugNames = ["Final", "Particles only"];
@@ -55,7 +54,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 "Turn off and reset all native post-processing effects. The shader lights (under Lights) stay.",
                 enabled: activeCount > 0 || fx.Bypass))
         {
-            fx.ResetAll(keepShaderLights: true);
+            fx.ResetEffects();
             problem = null;
         }
 
@@ -65,7 +64,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             fx.SetBypass(bypass);
         Ui.Tooltip("Temporarily bypass all Pre-UI effects without losing your settings.");
 
-        DrawCopyPaste(fx);
+        DrawCopyPaste(session, fx);
         Ui.HelpTip("Effects render natively in Direct3D 11 right before FFXIV's HUD and overlays, with no ReShade required. Saved with scenes and effects presets.");
 
         if ((problem ?? fx.Status.Problem) is { } err)
@@ -75,7 +74,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         DrawDepthLighting(fx);
         DrawDepthBackdrop(session, fx);
         DrawDropShadow(session, fx);
-        DrawHeightFog(session, fx);
         DrawParticles(session, fx);
         DrawGodRays(session, fx, places);
         DrawBloomFlare(fx);
@@ -929,222 +927,6 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         if (changed)
             problem = fx.SetBackdrop(next);
-    }
-
-    private void DrawHeightFog(PoseSession session, PostFxController fx)
-    {
-        var s = fx.HeightFog;
-        Ui.SectionHeader("Height fog & mist", s.Enabled ? "On" : "Off");
-
-        var next = s;
-        var changed = false;
-
-        var enabled = s.Enabled;
-        if (Ui.Checkbox("Enable height fog##fx-fog-on", ref enabled))
-        {
-            next = next with { Enabled = enabled };
-            changed = true;
-        }
-        Ui.Tooltip("World-space distance haze and ground-anchored volumetric mist with Instant Pose light scattering.");
-
-        if (!s.Enabled)
-        {
-            if (changed)
-                problem = fx.SetHeightFog(next);
-            return;
-        }
-
-        var firstPreset = true;
-        foreach (var name in HeightFogPresets.Names)
-        {
-            var shortName = name.Split(' ')[0];
-            if (!firstPreset)
-                UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
-            firstPreset = false;
-            if (ImGui.SmallButton($"{shortName}##fx-fog-preset-{shortName}"))
-                problem = fx.ApplyHeightFogPreset(name);
-            Ui.Tooltip($"Apply the {name} mist preset while keeping floor Y.");
-        }
-        UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
-        if (ImGui.SmallButton("Reset##fx-fog-reset"))
-        {
-            next = HeightFogSettings.Default with { Enabled = true };
-            changed = true;
-        }
-
-        var density = next.Density;
-        Ui.Label("Distance density");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-fog-density", ref density, 0f, 0.30f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { Density = density };
-            changed = true;
-        }
-
-        var heightDens = next.HeightDensity;
-        Ui.Label("Ground mist density");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-fog-hdensity", ref heightDens, 0f, 2.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { HeightDensity = heightDens };
-            changed = true;
-        }
-
-        var floorY = next.FloorY;
-        Ui.Label("Mist floor Y");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.DragFloat("##fx-fog-floory", ref floorY, 0.05f, -5000f, 5000f, "%.2f m"))
-        {
-            next = next with { FloorY = floorY };
-            changed = true;
-        }
-
-        var feetY = session.SnapFogFloorY();
-        if (Ui.IconTextButton(FontAwesomeIcon.ShoePrints, "Snap floor to actor feet##fx-fog-snap",
-                feetY is { } fy ? $"Place the mist floor at the actor's grounded feet ({fy:F2} m)." : "No actor found.",
-                enabled: feetY != null) && feetY is { } snappedY)
-        {
-            next = next with { FloorY = snappedY };
-            changed = true;
-        }
-
-        var falloff = next.HeightFalloff;
-        Ui.Label("Height falloff");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-fog-falloff", ref falloff, 0.05f, 5.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { HeightFalloff = falloff };
-            changed = true;
-        }
-
-        var fogCol = next.FogColor;
-        Ui.Label("Fog colour");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.ColorEdit3("##fx-fog-col", ref fogCol))
-        {
-            next = next with { FogColor = fogCol };
-            changed = true;
-        }
-
-        var scatterStr = next.LightScatterStrength;
-        Ui.Label("Light scatter boost");
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.SliderFloat("##fx-fog-scatter", ref scatterStr, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-        {
-            next = next with { LightScatterStrength = scatterStr };
-            changed = true;
-        }
-
-        var linkLights = next.LinkLights;
-        if (Ui.Checkbox("Link placed Instant Pose lights##fx-fog-lights", ref linkLights))
-        {
-            next = next with { LinkLights = linkLights };
-            changed = true;
-        }
-
-        if (ImGui.TreeNode("Advanced###fx-fog-advanced"))
-        {
-            var startDist = next.StartDistance;
-            Ui.Label("Start distance (m)");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-fog-start", ref startDist, 0f, 50f, "%.1f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { StartDistance = startDist };
-                changed = true;
-            }
-
-            var farCap = next.FarFogCap;
-            Ui.Label("Far sky distance cap (m)");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-fog-cap", ref farCap, 10f, 500f, "%.0f m", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { FarFogCap = farCap };
-                changed = true;
-            }
-
-            var maxOp = next.MaxOpacity;
-            Ui.Label("Max opacity");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-fog-maxop", ref maxOp, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { MaxOpacity = maxOp };
-                changed = true;
-            }
-
-            var scCol = next.ScatterColor;
-            Ui.Label("Scatter tint");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.ColorEdit3("##fx-fog-sccol", ref scCol))
-            {
-                next = next with { ScatterColor = scCol };
-                changed = true;
-            }
-
-            var aniso = next.Anisotropy;
-            Ui.Label("Anisotropy (H-G g)");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-fog-aniso", ref aniso, -0.8f, 0.92f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { Anisotropy = aniso };
-                changed = true;
-            }
-
-            var noiseAmt = next.NoiseAmount;
-            Ui.Label("Mist turbulence");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-fog-noise", ref noiseAmt, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { NoiseAmount = noiseAmt };
-                changed = true;
-            }
-
-            var noiseScale = next.NoiseScale;
-            Ui.Label("Mist noise scale");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-fog-nscale", ref noiseScale, 0.05f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { NoiseScale = noiseScale };
-                changed = true;
-            }
-
-            var freeze = next.FreezeNoise;
-            if (Ui.Checkbox("Freeze mist drift##fx-fog-freeze", ref freeze))
-            {
-                next = next with { FreezeNoise = freeze };
-                changed = true;
-            }
-
-            var phase = next.NoisePhase;
-            Ui.Label("Mist phase");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.SliderFloat("##fx-fog-phase", ref phase, 0f, 20f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
-            {
-                next = next with { NoisePhase = phase };
-                changed = true;
-            }
-
-            var dbgIdx = (int)next.DebugView;
-            Ui.Label("Debug view");
-            ImGui.SetNextItemWidth(-1);
-            if (ImGui.BeginCombo("##fx-fog-debug", FogDebugNames[Math.Clamp(dbgIdx, 0, FogDebugNames.Length - 1)]))
-            {
-                closeOnEscape();
-                for (var i = 0; i < FogDebugNames.Length; i++)
-                {
-                    if (ImGui.Selectable($"{FogDebugNames[i]}##fx-fog-dbg-{i}", i == dbgIdx))
-                    {
-                        next = next with { DebugView = (HeightFogDebugView)i };
-                        changed = true;
-                    }
-                }
-                ImGui.EndCombo();
-            }
-
-            ImGui.TreePop();
-        }
-
-        if (changed)
-            problem = fx.SetHeightFog(next);
     }
 
     private void DrawParticles(PoseSession session, PostFxController fx)
@@ -2200,9 +1982,10 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             problem = fx.SetDof(next);
     }
 
-    private void DrawCopyPaste(PostFxController fx)
+    /// <summary>Copy and Paste effects. An older copy's fog is put on too, unless another GPose Together member has control of the scene.</summary>
+    private void DrawCopyPaste(PoseSession session, PostFxController fx)
     {
-        var holds = fx.AnyEnabled;
+        var holds = fx.ActiveCount > 0;
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Copy, "Copy"));
         if (Ui.IconTextButton(FontAwesomeIcon.Copy, "Copy##fx-copy", holds
                     ? "Copy active post-processing effects to the clipboard."
@@ -2217,7 +2000,11 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         if (Ui.IconTextButton(FontAwesomeIcon.Paste, "Paste##fx-paste", "Apply copied post-processing effects from the clipboard."))
         {
             if (PostFxRecords.FromText(ImGui.GetClipboardText() ?? string.Empty, out problem) is { } record)
+            {
                 problem = fx.ApplyRecord(record);
+                if (problem == null)
+                    FogActions.ApplyOld(session, record);
+            }
         }
     }
 
@@ -2254,11 +2041,12 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         ImGui.TableSetupColumn("Preset", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed);
         foreach (var preset in store.Presets.ToArray())
-            DrawPresetRow(store, fx, preset);
+            DrawPresetRow(session, store, fx, preset);
         ImGui.EndTable();
     }
 
-    private void DrawPresetRow(PostFxPresetStore store, PostFxController fx, PostFxPreset preset)
+    /// <summary>One preset's row. Apply puts an older preset's fog on too, unless another GPose Together member has control of the scene.</summary>
+    private void DrawPresetRow(PoseSession session, PostFxPresetStore store, PostFxController fx, PostFxPreset preset)
     {
         ImGui.PushID($"fx-preset-{preset.Name}");
         ImGui.TableNextRow();
@@ -2268,7 +2056,11 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         ImGui.TableNextColumn();
 
         if (Ui.IconButton("apply", FontAwesomeIcon.Check, "Apply this effects preset."))
+        {
             problem = fx.ApplyRecord(preset.Record);
+            if (problem == null)
+                FogActions.ApplyOld(session, preset.Record);
+        }
 
         ImGui.SameLine();
         if (Ui.IconButton("rename", FontAwesomeIcon.Pen, "Rename"))

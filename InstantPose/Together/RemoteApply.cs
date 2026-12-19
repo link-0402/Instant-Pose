@@ -76,10 +76,11 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
 /// back out. What was applied is kept per id (every bone's newest applied value, the newest model transform) with the actor it landed on; when
 /// the id shows on another actor (a stand-in made again, gpose-together-map section 3.11) it is applied there again, under anything newer that
 /// waits. An id that resolves to no actor forgets where it landed, so a stand-in made again at the same index counts as another actor too.
-/// A face's or hair's bones waiting without any of the body's load under the body's kept bones (<see cref="WithKept"/>). Framework thread only.
-/// No game access: the offline tests compile this file.
+/// A face's or hair's bones waiting without any of the body's load under the body's kept bones (<see cref="WithKept"/>). The status effects
+/// another member keeps on their actors go to <paramref name="statuses"/> (<see cref="StatusSync"/>), ticked, dropped and cleared with the rest.
+/// Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, ChangeFeed? feed = null, Action<string>? log = null)
+internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, ChangeFeed? feed = null, Action<string>? log = null, StatusSync? statuses = null)
 {
     /// <summary>How many refusals a waiting change gets before it is dropped.</summary>
     public const int Attempts = 3;
@@ -114,9 +115,19 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
 
     public void Enqueue(ModelPayload model) => models[model.Actor] = model.Value;
 
+    public void Enqueue(StatusPayload status) => statuses?.Enqueue(status);
+
+    /// <summary>The synced status effects, or null when this apply carries poses and model transforms only.</summary>
+    public StatusSync? Statuses => statuses;
+
+    /// <summary>A tracked actor went: the status effects synced onto it are forgotten, with no game call (it went, they went with it).</summary>
+    public void ActorRemoved(int objectIndex) => statuses?.ActorRemoved(objectIndex);
+
     /// <summary>Applies what can be applied now, the kept state first queued again for an id that shows on another actor.</summary>
     public void Tick()
     {
+        using (feed?.Remote())
+            statuses?.Tick();
         Again();
         foreach (var (id, bones) in poses.ToArray())
             if (ids.Resolve(id) is { } objectIndex && bones.Count > 0)
@@ -219,6 +230,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     {
         foreach (var id in gone)
         {
+            statuses?.Drop(id);
             poses.Remove(id);
             models.Remove(id);
             keptPoses.Remove(id);
@@ -231,8 +243,10 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         }
     }
 
+    /// <summary>The lobby left: what waits and what was kept goes; the status effects synced onto other members' actors are taken off.</summary>
     public void Clear()
     {
+        statuses?.Clear();
         poses.Clear();
         models.Clear();
         refusals.Clear();

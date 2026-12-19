@@ -48,6 +48,15 @@ internal sealed record LookPayload(Guid Actor, CharaFile? Look) : TogetherPayloa
     public override string Kind => "look";
 }
 
+/// <summary>
+/// <c>status</c>: every status effect the actor's owner added to it that the game shows, by Status sheet id (ascending, each once, at most
+/// <see cref="TogetherCodec.MaxStatuses"/>); none when they were all removed.
+/// </summary>
+internal sealed record StatusPayload(Guid Actor, IReadOnlyList<ushort> Ids) : TogetherPayload
+{
+    public override string Kind => "status";
+}
+
 /// <summary><c>lock</c>: the sender began (<paramref name="On"/>) or ended a gesture on <paramref name="Object"/> (a sync id, or <c>env</c>).</summary>
 internal sealed record LockPayload(string Object, bool On) : TogetherPayload
 {
@@ -63,7 +72,7 @@ internal sealed record ScenePayload(SceneKind Object, Guid Id, bool Delete, int 
     public override string Kind => SceneKinds.Name(Object);
 }
 
-/// <summary><c>env</c>, <c>studio</c>, <c>stage</c>, <c>void</c> or <c>fxlights</c> (the shader lights): the controller's whole state of it.</summary>
+/// <summary><c>env</c>, <c>fog</c>, <c>studio</c>, <c>stage</c>, <c>void</c> or <c>fxlights</c> (the shader lights): the controller's whole state of it.</summary>
 internal sealed record StatePayload(string StateKind, JsonObject State) : TogetherPayload
 {
     public override string Kind => StateKind;
@@ -104,16 +113,19 @@ internal static class TogetherCodec
     public const float MaxBonePosition = 1000, MaxScale = 100;
 
     /// <summary>The kinds only the scene controller may send; a receiver drops them from anyone else.</summary>
-    public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "studio", "stage", "void", "fxlights", "snap"];
+    public static readonly ImmutableHashSet<string> ControllerOnly = ["env", "fog", "studio", "stage", "void", "fxlights", "snap"];
 
     /// <summary>
     /// The scene kinds G1b brings (<c>light</c>, <c>prop</c>, <c>camera</c>, the controller's) and G4b's <c>actor</c>: a session without a scene
     /// sync ignores them.
     /// </summary>
-    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "actor", "env", "studio", "stage", "void", "fxlights", "snap", "snapreq"];
+    public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "actor", "env", "fog", "studio", "stage", "void", "fxlights", "snap", "snapreq"];
 
     /// <summary>The most chunks a snapshot is read in.</summary>
     public const int MaxSnapChunks = 10_000;
+
+    /// <summary>The most status effects one status payload holds: an actor has 60 slots.</summary>
+    public const int MaxStatuses = 60;
 
     /// <summary>A pose bone's key: <c>slot/partial/bone</c>.</summary>
     public static string BoneKey(SkeletonSlot slot, int partial, string bone) => $"{(int)slot}/{partial.ToString(CultureInfo.InvariantCulture)}/{bone}";
@@ -237,6 +249,13 @@ internal static class TogetherCodec
                         json.WriteRawValue(CharaFiles.Write(worn));
                     }
                     break;
+                case StatusPayload status:
+                    json.WriteString("a", status.Actor.ToString("D"));
+                    json.WriteStartArray("s");
+                    foreach (var id in status.Ids)
+                        json.WriteNumberValue(id);
+                    json.WriteEndArray();
+                    break;
                 case LockPayload lockPayload:
                     json.WriteString("obj", lockPayload.Object);
                     json.WriteBoolean("on", lockPayload.On);
@@ -317,11 +336,12 @@ internal static class TogetherCodec
                     : chara.ValueKind == JsonValueKind.Object && CharaFiles.Read(Encoding.UTF8.GetBytes(chara.GetRawText()), out _) is { } file
                         ? new LookPayload(worn, file)
                         : null,
+                "status" => Id(root) is { } wearer && StatusIds(root) is { } statusIds ? new StatusPayload(wearer, statusIds) : null,
                 "lock" => Text(root, "obj") is { Length: > 0 } obj && root.TryGetProperty("on", out var on) && on.ValueKind is JsonValueKind.True or JsonValueKind.False
                     ? new LockPayload(obj, on.GetBoolean())
                     : null,
                 "light" or "prop" or "camera" or "actor" => Scene(root, SceneKinds.Of(kind)!.Value),
-                "env" or "studio" or "stage" or "void" or "fxlights" => Node(root, "s") is { } state && ValidState(kind, state) ? new StatePayload(kind, state) : null,
+                "env" or "fog" or "studio" or "stage" or "void" or "fxlights" => Node(root, "s") is { } state && ValidState(kind, state) ? new StatePayload(kind, state) : null,
                 "snap" => Text(root, "id") is { } snapId && Guid.TryParse(snapId, out var snapGuid) && Number(root, "n") is { } count and > 0 and <= MaxSnapChunks &&
                           Number(root, "i") is { } index && index >= 0 && index < count && Text(root, "d") is { } data
                     ? new SnapPayload(snapGuid, (int)index, (int)count, data)
@@ -355,6 +375,7 @@ internal static class TogetherCodec
         "studio" => SceneStates.ReadStudio(state) != null,
         "stage" => SceneStates.ReadStage(state) != null,
         "void" => SceneStates.ReadVoid(state) != null,
+        "fog" => SceneStates.ReadFog(state) != null,
         "fxlights" => SceneStates.ReadShaderLights(state, default) != null,
         _ => false,
     };
@@ -407,6 +428,22 @@ internal static class TogetherCodec
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) ? number : null;
 
     private static float[]? Floats(JsonElement root, string name, int count) => root.TryGetProperty(name, out var value) ? Floats(value, count) : null;
+
+    /// <summary>A status payload's ids: at most <see cref="MaxStatuses"/> whole numbers from 1 to 65535, ascending, each once; else null.</summary>
+    private static ushort[]? StatusIds(JsonElement root)
+    {
+        if (!root.TryGetProperty("s", out var value) || value.ValueKind != JsonValueKind.Array || value.GetArrayLength() > MaxStatuses)
+            return null;
+        var result = new ushort[value.GetArrayLength()];
+        var i = 0;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetUInt16(out var id) || id == 0 || i > 0 && id <= result[i - 1])
+                return null;
+            result[i++] = id;
+        }
+        return result;
+    }
 
     /// <summary>Exactly <paramref name="count"/> finite numbers, or null.</summary>
     private static float[]? Floats(JsonElement value, int count)

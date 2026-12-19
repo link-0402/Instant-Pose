@@ -34,6 +34,7 @@ internal static class SceneLoadScenarios
         Scenarios.Run(McdfChecks);
         Scenarios.Run(McdfPicks);
         Scenarios.Run(Parts);
+        Scenarios.Run(FogWithEnvironment);
         Scenarios.Run(Exits);
         Scenarios.Run(Refusals);
         Scenarios.Run(NeverBelowGPose);
@@ -745,6 +746,47 @@ internal static class SceneLoadScenarios
             "report: the file's own left-out list comes first, and the scene's empty folder is made again, last" + folders.Log);
     }
 
+    static void FogWithEnvironment()
+    {
+        var fog = HeightFogSettings.Default with { Enabled = true, FloorY = 2 };
+        var options = new SceneLoadOptions(SceneParts.Environment);
+
+        var now = new Rig();
+        now.Start(Scene() with { Fog = fog }, options);
+        now.Run();
+        Assertions.Check(now.Calls.SequenceEqual(["environment", "fog 2"]) && Has(now.Loader.Report.Done, "Applied the fog"),
+            "fog: a scene's fog goes on with the environment part" + now.Log);
+
+        var older = new Rig();
+        older.Start(Scene() with { Effects = new PostFxRecord(HeightFog: fog with { FloorY = 3 }) }, options);
+        older.Run();
+        Assertions.Check(older.Calls.SequenceEqual(["environment", "fog 3"]),
+            "fog: an older scene's fog, kept with its effects, goes on with the environment part" + older.Log);
+
+        var both = new Rig();
+        both.Start(Scene() with { Fog = fog, Effects = new PostFxRecord(HeightFog: fog with { FloorY = 3 }) }, options);
+        both.Run();
+        Assertions.Check(both.Calls.Contains("fog 2") && !both.Calls.Contains("fog 3"), "fog: the scene's own fog wins over the effects' older one" + both.Log);
+
+        var effectsOnly = new Rig();
+        effectsOnly.Start(Scene() with { Fog = fog }, new SceneLoadOptions(SceneParts.Effects));
+        effectsOnly.Run();
+        Assertions.Check(!effectsOnly.Calls.Any(call => call.StartsWith("fog", StringComparison.Ordinal)),
+            "fog: without the environment part the fog stays as it is" + effectsOnly.Log);
+
+        var none = new Rig();
+        none.Start(Scene(), options);
+        none.Run();
+        Assertions.Check(!none.Calls.Any(call => call.StartsWith("fog", StringComparison.Ordinal)), "fog: a scene without fog leaves it alone" + none.Log);
+
+        var refused = new Rig();
+        refused.Game.FogRefusal = "not applied, the lobby's stays.";
+        refused.Start(Scene() with { Fog = fog }, options);
+        refused.Run();
+        Assertions.Check(Has(refused.Loader.Report.LeftOut, "The fog: not applied") && !Has(refused.Loader.Report.Done, "Applied the fog"),
+            "fog: a refused fog is listed as left out, the rest loads" + refused.Log);
+    }
+
     static void LightSetupsRestored()
     {
         // "Lamps" holds the light, with a centre set on "Actor 2"; "Plain" is a Lights folder without one.
@@ -1360,6 +1402,14 @@ internal static class SceneLoadScenarios
         {
             calls.Add("environment");
             return new EnvironmentApplied(WorldParts.Weather, ["a note"]);
+        }
+
+        public string? FogRefusal;
+
+        public string? ApplyFog(HeightFogSettings fog)
+        {
+            calls.Add($"fog {fog.FloorY.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            return FogRefusal;
         }
 
         /// <summary>The Scene tab's folders, made again by the real tree; the parts the load handed over, and the hides asked for.</summary>

@@ -52,11 +52,12 @@ internal sealed record SceneFolder(Guid Id, string Name, Guid? Parent, bool Hidd
 /// <summary>
 /// A whole scene (p8-map section 4, rows 166 and 168-170): when it was saved (UTC), the territory and map it was saved in, its origin, its
 /// actors, props, lights and cameras (every position and turn in the origin's frame, <see cref="ScenePlacement"/>), the environment or null,
-/// the folders, and an optional preview picture (a PNG or JPEG in base64).
+/// the folders, and an optional preview picture (a PNG or JPEG in base64), effects and height fog (saved with the environment part; older
+/// scenes held it in <see cref="PostFxRecord.HeightFog"/>).
 /// </summary>
 internal sealed record SceneRecord(DateTime Saved, uint Territory, uint Map, SceneOrigin Origin, IReadOnlyList<SceneActor> Actors, IReadOnlyList<ScenePropEntry> Props,
     IReadOnlyList<SceneLightEntry> Lights, IReadOnlyList<SceneCameraEntry> Cameras, EnvironmentRecord? Environment, IReadOnlyList<SceneFolder> Folders, string? Image = null,
-    PostFxRecord? Effects = null);
+    PostFxRecord? Effects = null, HeightFogSettings? Fog = null);
 
 /// <summary>
 /// A scene file read: the scene, with what was left out of it and why (each a sentence), or no scene and why the file was refused whole.
@@ -77,8 +78,9 @@ internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftO
 /// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
 /// check refuses (a name over <see cref="ActorNames.MaxLength"/>, a number out of range or not finite, an unknown enum name, You with
 /// links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name, a bone link that can't be used), the
-/// environment, the picture, a folder's lighting setup centre that can't be read or isn't a Lights folder's (the folder stays, plain); a camera
-/// orbit, a light's or prop's bone link, a setup centre's actor or a folder child naming a part left out goes with it. No game access:
+/// environment, the effects, the fog (optional, older files have none), the picture, a folder's lighting setup centre that can't be read or
+/// isn't a Lights folder's (the folder stays, plain); a camera orbit, a light's or prop's bone link, a setup centre's actor or a folder child
+/// naming a part left out goes with it. No game access:
 /// the offline tests compile this file. Any thread.
 /// </summary>
 internal static class SceneRecords
@@ -134,6 +136,8 @@ internal static class SceneRecords
             return $"Environment: {world}";
         if (scene.Effects is { } effects && PostFxRecords.Problem(effects) is { } fx)
             return $"Effects: {fx}";
+        if (scene.Fog is { } fog && PostFxRecords.HeightFogProblem(fog) is { } foggy)
+            return $"Fog: {foggy}";
         if (scene.Image is { } image && ImageProblem(image) is { } picture)
             return $"Thumbnail: {picture}";
         return IdProblem(scene) ?? FolderProblem(scene);
@@ -371,6 +375,7 @@ internal static class SceneRecords
             })]),
             ["Environment"] = scene.Environment is { } environment ? EnvironmentRecords.Write(environment) : null,
             ["Effects"] = scene.Effects is { } effects ? PostFxRecords.Write(effects) : null,
+            ["Fog"] = scene.Fog is { } fog ? PostFxRecords.WriteHeightFog(fog) : null,
             ["Folders"] = new JsonArray([.. scene.Folders.Select(folder => (JsonNode)new JsonObject
             {
                 ["Id"] = Id(folder.Id), ["Name"] = folder.Name.Trim(), ["Parent"] = folder.Parent is { } parent ? Id(parent) : null, ["Hidden"] = folder.Hidden,
@@ -527,6 +532,15 @@ internal static class SceneRecords
         PostFxRecord? effects = null;
         if (root.TryGetPropertyValue("Effects", out var fxNode) && fxNode != null && (effects = PostFxRecords.Read(fxNode, out var fxProblem)) == null)
             left.Add($"Skipped the effects: {fxProblem}");
+        // Older files have no Fog: theirs is in Effects, which a load falls back to.
+        HeightFogSettings? fog = null;
+        if (root.TryGetPropertyValue("Fog", out var fogNode) && fogNode != null)
+        {
+            if (fogNode is not JsonObject fogBlock)
+                left.Add("Skipped the fog: it isn't an object.");
+            else if ((fog = PostFxRecords.ReadHeightFog(fogBlock, out var fogProblem)) == null)
+                left.Add($"Skipped the fog: {fogProblem}");
+        }
         var image = Optional(root, "Image")?.GetValue<string>();
         if (image != null && ImageProblem(image) is { } picture)
         {
@@ -583,7 +597,7 @@ internal static class SceneRecords
             folders[i] = folders[i] with { Setup = setup with { Subject = null } };
             left.Add($"Folder '{folders[i].Name}': its lighting setup was set on a skipped actor, so it keeps its centre without one.");
         }
-        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image, effects);
+        var scene = new SceneRecord(saved, territory, map, origin, actors, props, lights, cameras, environment, folders, image, effects, fog);
         return Problem(scene) is { } problem ? Refused(problem.TrimEnd('.')) : new SceneRead(scene, left, null);
     }
 

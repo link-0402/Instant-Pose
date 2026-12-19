@@ -290,6 +290,12 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     /// </summary>
     public event Action<string, uint>? FrozeLate;
 
+    /// <summary>
+    /// An actor that stood in and stays (an adopted GPose copy put back, an actor mapped by hand left as it is) stops standing in, by object index:
+    /// raised first, so what the member's sync put on it (their status effects) comes off before it is given back.
+    /// </summary>
+    public event Action<int>? GivingBack;
+
     /// <summary>The members with a hello, by member id, as the last tick found them.</summary>
     public IReadOnlyList<StandInStatus> Statuses => [.. entries.Values.OrderBy(entry => entry.Member).Select(Status)];
 
@@ -910,6 +916,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         }
         try
         {
+            if (adopted ? game.StillThere(mapped) : game.Tracked(mapped.ObjectIndex) == mapped)
+                GivingBack?.Invoke(mapped.ObjectIndex);
             if (adopted && game.StillThere(mapped))
             {
                 game.Restore(mapped);

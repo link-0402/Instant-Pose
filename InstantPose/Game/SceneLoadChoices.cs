@@ -45,7 +45,7 @@ internal static class SceneLoadChoices
         SceneParts.Props => "Place the saved props.",
         SceneParts.Lights => "Add the saved lights, on or off as saved.",
         SceneParts.Cameras => "Add the saved cameras and switch to the scene's active one.",
-        SceneParts.Environment => "Apply the saved time, weather, environment settings and water freeze.",
+        SceneParts.Environment => "Apply the saved time, weather, environment settings, water freeze and fog.",
         SceneParts.Effects => "Apply the saved native post-processing effects (god rays and filters).",
         _ => string.Empty,
     };

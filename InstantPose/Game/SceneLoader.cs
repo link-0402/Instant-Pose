@@ -178,6 +178,9 @@ internal interface ISceneLoadGame
     EnvironmentApplied ApplyEnvironment(EnvironmentRecord environment);
     string? ApplyEffects(PostFxRecord effects) => null;
 
+    /// <summary>Puts the scene's height fog on (the debug view held here kept). Why not, or null.</summary>
+    string? ApplyFog(HeightFogSettings fog) => null;
+
     /// <summary>
     /// The scene's folders made again in the Scene window (<see cref="SceneTree.Restore"/>), each child the part this load made or posed for its
     /// scene id in <paramref name="items"/>, and what a hidden folder holds hidden; then each Lights folder made gets its lighting setup centre
@@ -813,6 +816,14 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             if (applied.Applied != WorldParts.None)
                 done.Add($"Applied the environment ({EnvFields.Titles(applied.Applied).ToLowerInvariant()}).");
             left.AddRange(applied.Notes.Select(note => $"The environment: {note}"));
+        }
+        // The fog goes with the environment; an older scene kept it with the effects. A scene without fog leaves it as it is.
+        if (options.Takes(SceneParts.Environment) && (loading.Fog ?? loading.Effects?.HeightFog) is { Enabled: true } fog)
+        {
+            if (game.ApplyFog(fog) is { } fogErr)
+                left.Add($"The fog: {fogErr}");
+            else
+                done.Add("Applied the fog.");
         }
         if (options.Takes(SceneParts.Effects) && loading.Effects is { HoldsAnything: true } effects)
         {

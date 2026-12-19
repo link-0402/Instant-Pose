@@ -67,15 +67,15 @@ internal sealed class TogetherDev(StandIns standIns, StandInGame standInGame, IO
     }
 
     /// <summary>
-    /// The ghost takes or gives back the soft lock on <paramref name="obj"/> (an actor's sync id, or <c>env</c>), sent again every beat unless
-    /// <paramref name="heartbeat"/> is false. The reply line.
+    /// The ghost takes or gives back the soft lock on <paramref name="obj"/> (an actor's sync id, <c>env</c> or <c>fog</c>), sent again every beat
+    /// unless <paramref name="heartbeat"/> is false. The reply line.
     /// </summary>
     public string GhostLock(string obj, bool on, bool heartbeat)
     {
         if (Ghost == null)
             return "No ghost: start one with /ipose together ghost start <index or name>.";
-        if (obj != "env" && !Guid.TryParse(obj, out _))
-            return $"'{obj}' is neither an actor id nor env.";
+        if (obj is not ("env" or "fog") && !Guid.TryParse(obj, out _))
+            return $"'{obj}' is neither an actor id nor env or fog.";
         Ghost.Lock(obj, on, heartbeat);
         return on ? $"The ghost holds the lock on {obj}{(heartbeat ? ", sent again every beat" : ", silent from now")}." : $"The ghost gave back the lock on {obj}.";
     }

@@ -18,23 +18,26 @@ namespace InstantPose.Windows;
 /// frame, so the game's own time and the zone's weather show while unlocked. Then the water freeze and, only inside a housing interior, the
 /// house's brightness and SSAO (<see cref="WorldWaterHousing"/>), then the void (<see cref="WorldVoid"/>) and the stage on it
 /// (<see cref="WorldStage"/>), the studio sets (<see cref="StudioSets"/>), then the festivals folded
-/// (<see cref="WorldFestivalEdits"/>), Brio's festival widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0). Below them the environment
+/// (<see cref="WorldFestivalEdits"/>), Brio's festival widget (<c>UI/Widgets/World/FestivalWidget.cs</c> and <c>UI/Controls/Selectors/FestivalSelector.cs</c>, GPL-3.0),
+/// then the height fog (<see cref="HeightFogSettings"/>, drawn by the native post-processing pass; it was the Effects panel's). Below them the environment
 /// sections folded (<see cref="WorldSectionEdits"/>), Ktisis's editors (<c>Interface/Components/Environment/Editors/*.cs</c>, GPL-3.0): each with
 /// its Override toggle (the editing is off until it is on, on takes the section's values as they are, off restores the game's), and its fields
 /// from <see cref="EnvFields"/> (colours as colour pickers, numbers as sliders, textures through <see cref="EnvTexturePicker"/>). While a section is off its fields
 /// show the game's values; on, the values it holds. Everything goes back when GPose ends, on a zone change and on logout. The main window draws
 /// this when the Scene window's World row is picked (U2); the scene files and the reference images moved to the Scene window and the main
-/// window's header. Under Reset all, Copy and Paste, the environment presets folded (<see cref="EnvironmentPresetStore"/>): saved by name,
-/// built-in ones first, applied so they replace the environment. In a GPose Together lobby where another member has control of the scene and
-/// you follow it (<see cref="PoseSession.SceneHeldBy"/>), everything the lobby shares (Reset all, Paste, a preset's Apply, the time, the weather,
-/// the water, the void, the stage's show, duty, radius, duty sky, layers and move, the studio set's place, removal, variants and lights, and the
-/// environment sections) is greyed with the refusal as its tooltip, under one line per section with Request control; the house, the festivals
-/// and the stage's floor, ground, lights, duty weather and animated states stay yours.
+/// window's header. Under Reset all, Copy and Paste, the environment presets folded (<see cref="EnvironmentPresetStore"/>): saved by name with
+/// the fog when it is on, built-in ones first, applied so they replace the environment (and the fog, when they hold one). In a GPose
+/// Together lobby where another member has control of the scene and you follow it (<see cref="PoseSession.SceneHeldBy"/>), everything the
+/// lobby shares (Reset all, Paste, a preset's Apply, the time, the weather, the water, the void, the stage's show, duty, radius, duty sky,
+/// layers and move, the studio set's place, removal, variants and lights, the fog but its debug view, and the environment sections) is greyed
+/// with the refusal as its tooltip, under one line per section with Request control; the house, the festivals, the fog's debug view and the
+/// stage's floor, ground, lights, duty weather and animated states stay yours.
 /// </summary>
 internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, Action closeOnEscape) : IDisposable
 {
     private const string ReleasedHere = "released in the World editor";
     private const string AsInTheSet = "As in the set";
+    private static readonly string[] FogDebugNames = ["Final", "Fog only"];
 
     private readonly EnvTexturePicker picker = new(textures, data, closeOnEscape);
     private string? problem;
@@ -67,17 +70,20 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         }
         var locks = session.WorldLocks;
         var held = DrawHeld(session, "world-top");
+        var fog = session.PostFx.HeightFog;
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all",
-                held ?? "Reset the time, weather, water, house, festivals and environment to the game's, show the zone again and remove the studio set.",
-                enabled: held == null && (session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || session.StudioSets.Layout != null)))
+                held ?? "Reset the time, weather, water, house, festivals and environment to the game's, turn off the fog, show the zone again and remove the studio set.",
+                enabled: held == null && (session.WorldBaseline.Touched != WorldParts.None || session.WorldVoid.On || session.StudioSets.Layout != null || fog.Enabled)))
         {
             locks.ReleaseAll(ReleasedHere);
             session.WorldVoid.Restore(ReleasedHere);
             session.StudioSets.Clear(ReleasedHere);
+            if (fog.Enabled)
+                session.PostFx.SetHeightFog(fog with { Enabled = false });
             problem = null;
         }
         DrawCopyPaste(session, locks, held);
-        Ui.HelpTip("Only you see these changes. They reset when you leave GPose, change zone or log out.");
+        Ui.HelpTip("Only you see these changes, and GPose Together members while you have control. They reset when you leave GPose, change zone or log out.");
         if (problem != null)
             Ui.Banner("world-problem", Severity.Warning, problem);
         DrawPresets(session, held);
@@ -89,6 +95,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         DrawStage(session);
         DrawStudio(session, session.StudioSets);
         DrawFestivals(session.Festivals);
+        DrawFog(session);
         DrawSections(session);
     }
 
@@ -109,7 +116,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         var asking = together.Asking;
         var label = asking ? "Asked for control" : "Request control";
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Crown, label));
-        if (Ui.IconTextButton(FontAwesomeIcon.Crown, label, "You get control at once: the environment, studio set, stage, void mode and shader lights follow you.", enabled: !asking))
+        if (Ui.IconTextButton(FontAwesomeIcon.Crown, label, "You get control at once: the environment, fog, studio set, stage, void mode and shader lights follow you.", enabled: !asking))
             together.RequestControl();
         ImGui.PopID();
         return held;
@@ -150,9 +157,10 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         session.WorldLocks.TimeLocked || session.WorldLocks.WeatherLocked || session.WorldSections.On != WorldParts.None || session.WorldWaterHousing.WaterFrozen;
 
     /// <summary>
-    /// The environment presets, as the light editor's presets: a name and Save (what Copy copies, replacing a preset of that name), then the
-    /// built-in presets (Apply only) and the user's (Apply, Rename, Delete confirmed). Apply replaces the environment: what the preset doesn't
-    /// hold is restored first (<see cref="EnvironmentPresetStore.Apply"/>), greyed while another member has control of the scene
+    /// The environment presets, as the light editor's presets: a name and Save (what Copy copies, and the fog when it is on, replacing a preset
+    /// of that name), then the built-in presets (Apply only) and the user's (Apply, Rename, Delete confirmed). Apply replaces the environment:
+    /// what the preset doesn't hold is restored first (<see cref="EnvironmentPresetStore.Apply"/>), the fog left as it is when it has none
+    /// (<see cref="EnvironmentPresetStore.FogAfter"/>), greyed while another member has control of the scene
     /// (<paramref name="held"/>). The file's problem, and a test's unsaved changes, show above.
     /// </summary>
     private void DrawPresets(PoseSession session, string? held)
@@ -169,11 +177,11 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         ImGui.SetNextItemWidth(MathF.Max(80 * Theme.Current.Metrics.Scale, ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X));
         var enter = ImGui.InputTextWithHint("##world-preset-name", "Preset name", ref presetName, EnvironmentPresetStore.MaxName, ImGuiInputTextFlags.EnterReturnsTrue);
         UiHelpers.SameLineIfFits(buttonWidth);
-        var refusal = Holds(session) ? EnvironmentPresetStore.NameProblem(presetName) : EnvironmentPresetStore.Empty;
+        var refusal = Holds(session) || session.PostFx.HeightFog.Enabled ? EnvironmentPresetStore.NameProblem(presetName) : EnvironmentPresetStore.Empty;
         var replaces = refusal == null && store.Find(presetName) != null;
         if (Ui.IconTextButton(FontAwesomeIcon.Save, replaces ? "Replace##world-preset-save" : "Save##world-preset-save",
-                refusal ?? (replaces ? $"Replace the preset {presetName.Trim()} with the locked time, weather, water and overrides."
-                    : "Save the locked time, weather, water and environment overrides as a preset."),
+                refusal ?? (replaces ? $"Replace the preset {presetName.Trim()} with the locked time, weather, water, overrides and fog."
+                    : "Save the locked time, weather, water, environment overrides and fog as a preset."),
                 enabled: refusal == null) || enter && refusal == null)
             problem = EnvironmentPresetActions.Save(session, presetName).Problem;
         if (count == 0)
@@ -205,9 +213,11 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
         ImGui.TextUnformatted(builtIn ? $"{preset.Name} (built-in)" : preset.Name);
         var parts = (record.Time != null ? WorldParts.Time : WorldParts.None) | (record.Weather != null ? WorldParts.Weather : WorldParts.None)
                     | record.Sections.Aggregate(WorldParts.None, (all, section) => all | section.Section) | (record.WaterFrozen ? WorldParts.Water : WorldParts.None);
-        Ui.Tooltip($"Sets {EnvFields.Titles(parts)}.");
+        var sets = parts == WorldParts.None ? "the fog" : preset.Fog != null ? $"{EnvFields.Titles(parts)} and the fog" : EnvFields.Titles(parts);
+        Ui.Tooltip($"Sets {sets}.");
         ImGui.TableNextColumn();
-        if (Ui.IconButton("apply", FontAwesomeIcon.Check, held ?? "Apply this preset. Time, weather, water and sections it doesn't hold are restored.", enabled: held == null))
+        if (Ui.IconButton("apply", FontAwesomeIcon.Check, held ?? "Apply this preset. Time, weather, water and sections it doesn't hold are restored.",
+                enabled: held == null))
         {
             var (applied, why) = EnvironmentPresetActions.Apply(session, preset.Name, builtIn, ReleasedHere);
             problem = why ?? (applied!.Notes.Count > 0 ? string.Join("\n", applied.Notes) : null);
@@ -877,6 +887,265 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
 
     private static string Name(PoseSession session, byte id) =>
         id == 0 ? "No weather" : session.WeatherSheet.Find(id) is { } entry ? $"{entry.Name} ({id})" : $"Weather {id}";
+
+    /// <summary>
+    /// The height fog and ground mist (<see cref="HeightFogSettings"/>, the Effects panel's before): its switch, the mist presets (the floor
+    /// kept), the floor snapped to an actor's feet, and the rest folded under Advanced. Shared in GPose Together like the environment: greyed
+    /// while another member has control of the scene, but for the debug view, which stays yours (<see cref="FogActions.Set"/>).
+    /// </summary>
+    private void DrawFog(PoseSession session)
+    {
+        var fx = session.PostFx;
+        var s = fx.HeightFog;
+        Ui.SectionHeader("Height fog & mist", s.Enabled ? "On" : "Off");
+        var held = DrawHeld(session, "world-fog-held");
+
+        var next = s;
+        var changed = false;
+        void Refused()
+        {
+            if (held != null)
+                Ui.Tooltip(held);
+        }
+
+        using (Ui.Disabled(held != null))
+        {
+            var enabled = s.Enabled;
+            if (Ui.Checkbox("Enable height fog##world-fog-on", ref enabled))
+            {
+                next = next with { Enabled = enabled };
+                changed = true;
+            }
+            Ui.Tooltip(held ?? "World-space distance haze and ground-anchored volumetric mist with Instant Pose light scattering.");
+
+            if (!s.Enabled)
+            {
+                if (changed)
+                    problem = FogActions.Set(session, next);
+                return;
+            }
+
+            var firstPreset = true;
+            foreach (var name in HeightFogPresets.Names)
+            {
+                var shortName = name.Split(' ')[0];
+                if (!firstPreset)
+                    UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth(shortName));
+                firstPreset = false;
+                if (ImGui.SmallButton($"{shortName}##world-fog-preset-{shortName}") && HeightFogPresets.Apply(s, name) is { } preset)
+                {
+                    next = preset;
+                    changed = true;
+                }
+                Ui.Tooltip(held ?? $"Apply the {name} mist preset while keeping floor Y.");
+            }
+            UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Reset"));
+            if (ImGui.SmallButton("Reset##world-fog-reset"))
+            {
+                next = HeightFogSettings.Default with { Enabled = true };
+                changed = true;
+            }
+            Refused();
+
+            var density = next.Density;
+            Ui.Label("Distance density");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-fog-density", ref density, 0f, 0.30f, "%.3f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { Density = density };
+                changed = true;
+            }
+            Refused();
+
+            var heightDens = next.HeightDensity;
+            Ui.Label("Ground mist density");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-fog-hdensity", ref heightDens, 0f, 2.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { HeightDensity = heightDens };
+                changed = true;
+            }
+            Refused();
+
+            var floorY = next.FloorY;
+            Ui.Label("Mist floor Y");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.DragFloat("##world-fog-floory", ref floorY, 0.05f, -5000f, 5000f, "%.2f m"))
+            {
+                next = next with { FloorY = floorY };
+                changed = true;
+            }
+            Refused();
+
+            var feetY = session.SnapFogFloorY();
+            if (Ui.IconTextButton(FontAwesomeIcon.ShoePrints, "Snap floor to actor feet##world-fog-snap",
+                    held ?? (feetY is { } fy ? $"Place the mist floor at the actor's grounded feet ({fy:F2} m)." : "No actor found."),
+                    enabled: held == null && feetY != null) && feetY is { } snappedY)
+            {
+                next = next with { FloorY = snappedY };
+                changed = true;
+            }
+
+            var falloff = next.HeightFalloff;
+            Ui.Label("Height falloff");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-fog-falloff", ref falloff, 0.05f, 5.0f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { HeightFalloff = falloff };
+                changed = true;
+            }
+            Refused();
+
+            var fogCol = next.FogColor;
+            Ui.Label("Fog colour");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.ColorEdit3("##world-fog-col", ref fogCol))
+            {
+                next = next with { FogColor = fogCol };
+                changed = true;
+            }
+            Refused();
+
+            var scatterStr = next.LightScatterStrength;
+            Ui.Label("Light scatter boost");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.SliderFloat("##world-fog-scatter", ref scatterStr, 0f, 4f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+            {
+                next = next with { LightScatterStrength = scatterStr };
+                changed = true;
+            }
+            Refused();
+
+            var linkLights = next.LinkLights;
+            if (Ui.Checkbox("Link placed Instant Pose lights##world-fog-lights", ref linkLights))
+            {
+                next = next with { LinkLights = linkLights };
+                changed = true;
+            }
+            Refused();
+        }
+
+        // Advanced opens while refused: its debug view stays yours.
+        if (ImGui.TreeNode("Advanced###world-fog-advanced"))
+        {
+            using (Ui.Disabled(held != null))
+            {
+                var startDist = next.StartDistance;
+                Ui.Label("Start distance (m)");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-fog-start", ref startDist, 0f, 50f, "%.1f m", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { StartDistance = startDist };
+                    changed = true;
+                }
+                Refused();
+
+                var farCap = next.FarFogCap;
+                Ui.Label("Far sky distance cap (m)");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-fog-cap", ref farCap, 10f, 500f, "%.0f m", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { FarFogCap = farCap };
+                    changed = true;
+                }
+                Refused();
+
+                var maxOp = next.MaxOpacity;
+                Ui.Label("Max opacity");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-fog-maxop", ref maxOp, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { MaxOpacity = maxOp };
+                    changed = true;
+                }
+                Refused();
+
+                var scCol = next.ScatterColor;
+                Ui.Label("Scatter tint");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.ColorEdit3("##world-fog-sccol", ref scCol))
+                {
+                    next = next with { ScatterColor = scCol };
+                    changed = true;
+                }
+                Refused();
+
+                var aniso = next.Anisotropy;
+                Ui.Label("Anisotropy (H-G g)");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-fog-aniso", ref aniso, -0.8f, 0.92f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { Anisotropy = aniso };
+                    changed = true;
+                }
+                Refused();
+
+                var noiseAmt = next.NoiseAmount;
+                Ui.Label("Mist turbulence");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-fog-noise", ref noiseAmt, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { NoiseAmount = noiseAmt };
+                    changed = true;
+                }
+                Refused();
+
+                var noiseScale = next.NoiseScale;
+                Ui.Label("Mist noise scale");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-fog-nscale", ref noiseScale, 0.05f, 2f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { NoiseScale = noiseScale };
+                    changed = true;
+                }
+                Refused();
+
+                var freeze = next.FreezeNoise;
+                if (Ui.Checkbox("Freeze mist drift##world-fog-freeze", ref freeze))
+                {
+                    next = next with { FreezeNoise = freeze };
+                    changed = true;
+                }
+                Refused();
+
+                var phase = next.NoisePhase;
+                Ui.Label("Mist phase");
+                ImGui.SetNextItemWidth(-1);
+                if (ImGui.SliderFloat("##world-fog-phase", ref phase, 0f, 20f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
+                {
+                    next = next with { NoisePhase = phase };
+                    changed = true;
+                }
+                Refused();
+            }
+
+            var dbgIdx = (int)next.DebugView;
+            Ui.Label("Debug view");
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.BeginCombo("##world-fog-debug", FogDebugNames[Math.Clamp(dbgIdx, 0, FogDebugNames.Length - 1)]))
+            {
+                closeOnEscape();
+                for (var i = 0; i < FogDebugNames.Length; i++)
+                {
+                    if (ImGui.Selectable($"{FogDebugNames[i]}##world-fog-dbg-{i}", i == dbgIdx))
+                    {
+                        next = next with { DebugView = (HeightFogDebugView)i };
+                        changed = true;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (!changed)
+            return;
+        // Refused, only the debug view goes through.
+        if (held != null)
+            next = s with { DebugView = next.DebugView };
+        problem = FogActions.Set(session, next);
+    }
 
     /// <summary>The environment sections, each folded under its own header.</summary>
     private void DrawSections(PoseSession session)

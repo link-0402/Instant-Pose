@@ -6,8 +6,9 @@ namespace InstantPose.Together;
 /// <summary>
 /// The controller's whole states in the game (<see cref="ISceneStates"/>, gpose-together-map section 3.10), through the World editor's own services
 /// as its panel uses them: the environment as <see cref="EnvironmentRecords"/> captures and applies it, with what the record lacks given back
-/// to the game (a time or weather unlocked, a section switched off, the water thawed) so an unlock reaches the followers too; void mode
-/// (<see cref="WorldVoid"/>); the studio set by its layout, variant choices and matching lights (<see cref="StudioSets"/>), placed where the
+/// to the game (a time or weather unlocked, a section switched off, the water thawed) so an unlock reaches the followers too; the height fog
+/// (<see cref="PostFxController.HeightFog"/>, the debug view each client's own, <see cref="SceneStates.Onto"/>; a draw problem of the hooks is
+/// no failure: the fog is held all the same); void mode (<see cref="WorldVoid"/>); the studio set by its layout, variant choices and matching lights (<see cref="StudioSets"/>), placed where the
 /// controller placed it; the stage by its id, radius, duty sky and a generated stage's layers (<see cref="WorldStage"/>; the layers held for the
 /// lobby only, never in the settings, <see cref="WorldStage.SetLobbyLayers"/>), shown at the controller's offset (v1 lobbies share one instance,
 /// so one world place is the same place for everyone); the shader lights (<see cref="ShaderLightsSettings"/>) as an effects record writes them,
@@ -25,6 +26,8 @@ internal sealed class TogetherStates(PoseSession session) : ISceneStates
             case "env":
                 var environment = EnvironmentRecords.From(session.WorldLocks, session.WorldSections, session.WorldWaterHousing);
                 return EnvironmentRecords.Problem(environment) == null ? EnvironmentRecords.Write(environment) : null;
+            case "fog":
+                return SceneStates.Write(new FogState(session.PostFx.HeightFog));
             case "void":
                 return SceneStates.Write(new VoidState(session.WorldVoid.On));
             case "studio":
@@ -52,6 +55,7 @@ internal sealed class TogetherStates(PoseSession session) : ISceneStates
         return kind switch
         {
             "env" => Environment(state),
+            "fog" => Fog(state),
             "void" => Void(state),
             "studio" => Studio(state),
             "stage" => Stage(state),
@@ -85,6 +89,15 @@ internal sealed class TogetherStates(PoseSession session) : ISceneStates
         if (!record.WaterFrozen && water.WaterFrozen)
             water.Unfreeze(Reason);
         return ApplyResult.Applied;
+    }
+
+    private ApplyResult Fog(JsonObject state)
+    {
+        if (SceneStates.ReadFog(state) is not { } want)
+            return ApplyResult.Failed;
+        var fx = session.PostFx;
+        // Anything else it returns is the hooks' draw problem, not a refusal: the fog is set.
+        return fx.SetHeightFog(SceneStates.Onto(want, fx.HeightFog)) == PostFxController.NotInGPose ? ApplyResult.Deferred : ApplyResult.Applied;
     }
 
     private ApplyResult Void(JsonObject state)

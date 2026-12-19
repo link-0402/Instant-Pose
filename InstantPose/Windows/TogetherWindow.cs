@@ -165,7 +165,7 @@ internal sealed class TogetherWindow : ToolWindow
             ImGui.AlignTextToFramePadding();
             Ui.Icon(controller ? FontAwesomeIcon.Crown : FontAwesomeIcon.User, controller ? p.Accent : p.Muted);
             if (controller)
-                Ui.Tooltip("Has control: sets the environment, studio set, stage, void mode and shader lights for everyone who follows.");
+                Ui.Tooltip("Has control: sets the environment, fog, studio set, stage, void mode and shader lights for everyone who follows.");
             ImGui.SameLine();
             ImGui.TextUnformatted(view.Name(member.Id) + (you ? " (you)" : ""));
             var flags = new List<string>();
@@ -212,8 +212,8 @@ internal sealed class TogetherWindow : ToolWindow
         {
             var host = lobby.You == lobby.Host;
             if (Ui.IconTextButton(FontAwesomeIcon.Crown, lobby.Asking ? "Asked for control" : host ? "Take back control" : "Request control",
-                    host ? "As the host you get control back at once: the environment, studio set, stage, void mode and shader lights follow you."
-                        : "You get control at once: the environment, studio set, stage, void mode and shader lights follow you.", enabled: !lobby.Asking))
+                    host ? "As the host you get control back at once: the environment, fog, studio set, stage, void mode and shader lights follow you."
+                        : "You get control at once: the environment, fog, studio set, stage, void mode and shader lights follow you.", enabled: !lobby.Asking))
                 lobby.RequestControl();
         }
         if (lobby.Scene is { } scene)
@@ -221,7 +221,7 @@ internal sealed class TogetherWindow : ToolWindow
             var follow = scene.Follow;
             if (Ui.Checkbox("Follow the controller", ref follow))
                 scene.Follow = follow;
-            Ui.HintWrapped("Applies the environment, studio set, stage, void mode and shader lights of whoever has control here. Off, you keep and change your own; nobody else sees them.");
+            Ui.HintWrapped("Applies the environment, fog, studio set, stage, void mode and shader lights of whoever has control here. Off, you keep and change your own; nobody else sees them.");
         }
         DrawDirectory(lobby);
     }

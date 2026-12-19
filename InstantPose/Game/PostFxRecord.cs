@@ -7,6 +7,8 @@ namespace InstantPose.Game;
 
 /// <summary>
 /// Serialized snapshot of all native D3D11 Pre-UI post-processing effects held by the user or saved with a scene/preset.
+/// <paramref name="HeightFog"/> is only read from older records: the fog is the World editor's now, saved with the environment
+/// (<see cref="PostFxController.CaptureRecord"/> leaves it out, <see cref="PostFxController.ApplyRecord"/> leaves it alone).
 /// Pure C#: compiled into both InstantPose and InstantPose.Tests.
 /// </summary>
 internal sealed record PostFxRecord(
@@ -146,7 +148,8 @@ internal static class PostFxRecords
         return null;
     }
 
-    private static string? HeightFogProblem(HeightFogSettings s)
+    /// <summary>Why the fog can't be written or read: a number that isn't finite or an unknown debug view; null when it can.</summary>
+    public static string? HeightFogProblem(HeightFogSettings s)
     {
         if (!Finite(s.Density) || !Finite(s.HeightDensity) || !Finite(s.MaxOpacity) ||
             !Finite(s.FloorY) || !Finite(s.HeightFalloff) || !Finite(s.StartDistance) ||
@@ -335,31 +338,7 @@ internal static class PostFxRecords
             };
         }
         if (record.HeightFog is { Enabled: true } fog)
-        {
-            var clean = fog.Sanitize();
-            root["HeightFog"] = new JsonObject
-            {
-                ["Enabled"] = clean.Enabled,
-                ["Density"] = clean.Density,
-                ["HeightDensity"] = clean.HeightDensity,
-                ["MaxOpacity"] = clean.MaxOpacity,
-                ["FloorY"] = clean.FloorY,
-                ["HeightFalloff"] = clean.HeightFalloff,
-                ["StartDistance"] = clean.StartDistance,
-                ["FarFogCap"] = clean.FarFogCap,
-                ["FogColor"] = new JsonArray(clean.FogColor.X, clean.FogColor.Y, clean.FogColor.Z),
-                ["ScatterColor"] = new JsonArray(clean.ScatterColor.X, clean.ScatterColor.Y, clean.ScatterColor.Z),
-                ["LightScatterStrength"] = clean.LightScatterStrength,
-                ["Anisotropy"] = clean.Anisotropy,
-                ["LinkLights"] = clean.LinkLights,
-                ["NoiseAmount"] = clean.NoiseAmount,
-                ["NoiseScale"] = clean.NoiseScale,
-                ["NoiseSpeed"] = clean.NoiseSpeed,
-                ["FreezeNoise"] = clean.FreezeNoise,
-                ["NoisePhase"] = clean.NoisePhase,
-                ["DebugView"] = clean.DebugView.ToString(),
-            };
-        }
+            root["HeightFog"] = WriteHeightFog(fog);
         if (record.BloomFlare is { Enabled: true } bf)
         {
             var clean = bf.Sanitize();
@@ -533,6 +512,34 @@ internal static class PostFxRecords
             };
         }
         return root;
+    }
+
+    /// <summary>The fog's block, sanitized, as effects records wrote it and the environment presets and scene files write it now.</summary>
+    public static JsonObject WriteHeightFog(HeightFogSettings fog)
+    {
+        var clean = fog.Sanitize();
+        return new JsonObject
+        {
+            ["Enabled"] = clean.Enabled,
+            ["Density"] = clean.Density,
+            ["HeightDensity"] = clean.HeightDensity,
+            ["MaxOpacity"] = clean.MaxOpacity,
+            ["FloorY"] = clean.FloorY,
+            ["HeightFalloff"] = clean.HeightFalloff,
+            ["StartDistance"] = clean.StartDistance,
+            ["FarFogCap"] = clean.FarFogCap,
+            ["FogColor"] = new JsonArray(clean.FogColor.X, clean.FogColor.Y, clean.FogColor.Z),
+            ["ScatterColor"] = new JsonArray(clean.ScatterColor.X, clean.ScatterColor.Y, clean.ScatterColor.Z),
+            ["LightScatterStrength"] = clean.LightScatterStrength,
+            ["Anisotropy"] = clean.Anisotropy,
+            ["LinkLights"] = clean.LinkLights,
+            ["NoiseAmount"] = clean.NoiseAmount,
+            ["NoiseScale"] = clean.NoiseScale,
+            ["NoiseSpeed"] = clean.NoiseSpeed,
+            ["FreezeNoise"] = clean.FreezeNoise,
+            ["NoisePhase"] = clean.NoisePhase,
+            ["DebugView"] = clean.DebugView.ToString(),
+        };
     }
 
     public static PostFxRecord? Read(JsonNode? node, out string? problem)
@@ -976,7 +983,8 @@ internal static class PostFxRecords
         }.Sanitize();
     }
 
-    private static HeightFogSettings? ReadHeightFog(JsonObject f, out string? problem)
+    /// <summary>A fog block (<see cref="WriteHeightFog"/>'s), a key left out taking its default, sanitized; or null with why it can't be read.</summary>
+    public static HeightFogSettings? ReadHeightFog(JsonObject f, out string? problem)
     {
         var def = HeightFogSettings.Default;
         var dbg = def.DebugView;

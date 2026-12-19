@@ -8,9 +8,9 @@ internal readonly record struct ActorStatus(StatusSlot Status, bool Ours);
 
 /// <summary>
 /// A status Instant Pose added: its id, the slot it was last seen in, and whether the game has shown it yet (<see cref="Seen"/>; until then it
-/// is waiting, counted in <see cref="Waited"/> ticks).
+/// is waiting, counted in <see cref="Waited"/> ticks), and the add that made it ours (<see cref="Added"/>, never the same for two adds).
 /// </summary>
-internal readonly record struct OwnedStatus(ushort Id, int Slot, bool Seen, int Waited = 0);
+internal readonly record struct OwnedStatus(ushort Id, int Slot, bool Seen, int Waited = 0, long Added = 0);
 
 /// <summary>What the statuses need from the game (<c>StatusGame</c>). Framework thread only.</summary>
 internal interface IStatusGame
@@ -48,7 +48,8 @@ internal interface IStatusGame
 /// refused, one the game takes off by itself stops being ours (<see cref="Step"/>), and one that never shows is let go. Any status may still be
 /// removed by the user's own explicit <see cref="Remove"/>, as in Brio. An actor that went is forgotten with no game call
 /// (<see cref="ForgetActor"/>). A game call that throws is caught: the change is refused with why, and a cleanup carries on with the rest.
-/// No game access: the offline tests compile this file.
+/// Each game call is local; in a GPose Together lobby the ones ours on an actor you own are sent to the members (<c>ChangeFeed</c>), and
+/// theirs are added here through this same list (<c>StatusSync</c>). No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class ActorStatuses(IStatusGame game, Action<string>? warn = null)
 {
@@ -56,9 +57,13 @@ internal sealed class ActorStatuses(IStatusGame game, Action<string>? warn = nul
     public const int PendingTicks = 30;
 
     private readonly SortedDictionary<int, (nint Address, List<OwnedStatus> Ours)> owned = [];
+    private long adds;
 
     /// <summary>Goes up on every change to what is ours.</summary>
     public int Version { get; private set; }
+
+    /// <summary>Whether GPose runs, where statuses can be changed (ours come off as it ends).</summary>
+    public bool InGPose => game.InGPose;
 
     /// <summary>The statuses ours on every actor, shown or waiting.</summary>
     public int Count => owned.Values.Sum(kept => kept.Ours.Count);
@@ -118,7 +123,7 @@ internal sealed class ActorStatuses(IStatusGame game, Action<string>? warn = nul
             return $"Couldn't add the status: {error.Message}";
         }
         // Read back: shown now, it is ours at its slot; not shown yet, it waits a few ticks for the game (Step).
-        var mark = TryRead(actor) is { } after && Find(after, id, -1) is { } shown ? new OwnedStatus(id, shown.Slot, true) : new OwnedStatus(id, -1, false);
+        var mark = TryRead(actor) is { } after && Find(after, id, -1) is { } shown ? new OwnedStatus(id, shown.Slot, true, 0, ++adds) : new OwnedStatus(id, -1, false, 0, ++adds);
         if (!owned.TryGetValue(actor.ObjectIndex, out var kept) || kept.Address != actor.Address)
             owned[actor.ObjectIndex] = kept = (actor.Address, []);
         kept.Ours.Add(mark);
