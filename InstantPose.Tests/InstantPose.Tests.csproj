@@ -296,6 +296,8 @@
     <!-- H2's palm snap and finger curl (HandContactScenarios.cs). -->
     <Compile Include="..\InstantPose\Posing\Contact\ContactSurface.cs" Link="Plugin\Contact\ContactSurface.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\HandContact.cs" Link="Plugin\Contact\HandContact.cs" />
+    <!-- H3's Place on body (PlaceOnBodyScenarios.cs). -->
+    <Compile Include="..\InstantPose\Posing\Contact\BodyPlace.cs" Link="Plugin\Contact\BodyPlace.cs" />
   </ItemGroup>
 
   <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->

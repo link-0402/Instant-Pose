@@ -54,6 +54,15 @@ internal sealed class ContactSurface : IArmObstacle
         return normal == Vector3.Zero ? null : new ContactSpot(Vector3.Transform(spot.Point, back), normal, spot.Distance / Scale, spot.Actor, spot.Bone);
     }
 
+    /// <summary>How far from a picked point (<see cref="At"/>) its spot may lie, world metres.</summary>
+    public const float AtReach = 0.01f;
+
+    /// <summary>
+    /// The outer layer's spot at <paramref name="world"/>, a point picked on the surface in the world, seen in model space with its patch normal;
+    /// null when none lies within <see cref="AtReach"/>.
+    /// </summary>
+    public ContactSpot? At(Vector3 world) => Closest(Vector3.Transform(world, back), Model(AtReach));
+
     /// <summary>The same surface seen through <paramref name="world"/> instead (a body gaze's turn of the chest put on top, say).</summary>
     public ContactSurface Seen(Matrix4x4 world) => world == World ? this : new ContactSurface(Surface, world);
 

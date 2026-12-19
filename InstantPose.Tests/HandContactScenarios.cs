@@ -35,7 +35,7 @@ internal static class HandContactScenarios
         Scenarios.Run(DeepInsideReadsInside);
     }
 
-    static readonly Vector3 OnChest = new(0.06f, 1.25f, 0.145f);
+    internal static readonly Vector3 OnChest = new(0.06f, 1.25f, 0.145f);
 
     // The IK tests' body (IkScenarios): x left, y up, z forward.
     static readonly (string Name, string? Parent, Vector3 At)[] Body =
@@ -70,14 +70,14 @@ internal static class HandContactScenarios
 
     static readonly PartialKey Key = new(201, SkeletonSlot.Body, 0);
 
-    sealed record Rig(PartialSkeleton Partial, SkeletonDescription Skeleton, MotionTransform[] Pose, Func<string, int> At);
+    internal sealed record Rig(PartialSkeleton Partial, SkeletonDescription Skeleton, MotionTransform[] Pose, Func<string, int> At);
 
     /// <summary>
     /// The body with whole hands, each hanging along its forearm with the palm facing in: four fingers of a, b and the iv_*_c tip (index toward
     /// the front), a thumb of a and b. Each hand bone's X runs along it and its Z is the palm normal crossed with that, so a finger curls toward
     /// the palm about -Z, inside the joint-limit rows as the game's fingers are.
     /// </summary>
-    static Rig Build()
+    internal static Rig Build()
     {
         var bones = Body.Select(bone => (bone.Name, bone.Parent, bone.At)).ToList();
         var frames = new Dictionary<string, (Vector3 Along, Vector3 Palm)>();
@@ -144,7 +144,7 @@ internal static class HandContactScenarios
 
     // ---- Surfaces ----
 
-    sealed record Mesh(Vector3[] Positions, Vector3[] Normals, int[] Triangles);
+    internal sealed record Mesh(Vector3[] Positions, Vector3[] Normals, int[] Triangles);
 
     /// <summary>Rings of <paramref name="segments"/> corners, each ring a centre, the normal's share along the axis and out from it.</summary>
     static Mesh Rings(Vector3 axis, IReadOnlyList<(Vector3 Centre, float Along, float Out)> rings, float radius, int segments = 48)
@@ -172,7 +172,7 @@ internal static class HandContactScenarios
         return new Mesh([.. positions], [.. normals], [.. triangles]);
     }
 
-    static Mesh Capsule(Vector3 from, Vector3 to, float radius)
+    internal static Mesh Capsule(Vector3 from, Vector3 to, float radius)
     {
         const int cap = 8, length = 24;
         var rings = new List<(Vector3, float, float)>();
@@ -185,7 +185,7 @@ internal static class HandContactScenarios
         return Rings(to - from, rings, radius);
     }
 
-    static Mesh Sphere(Vector3 centre, float radius)
+    internal static Mesh Sphere(Vector3 centre, float radius)
     {
         const int count = 24;
         var rings = new List<(Vector3, float, float)>();
@@ -215,7 +215,7 @@ internal static class HandContactScenarios
         return new Mesh([.. positions], [.. Enumerable.Repeat(-Vector3.UnitZ, positions.Count)], [.. triangles]);
     }
 
-    static Mesh Torso => Capsule(new Vector3(0, 0.98f, 0), new Vector3(0, 1.38f, 0), 0.13f);
+    internal static Mesh Torso => Capsule(new Vector3(0, 0.98f, 0), new Vector3(0, 1.38f, 0), 0.13f);
 
     /// <summary>The meshes as one surface, each on its actor (0 the posed one, object 200; 1 a partner, object 201).</summary>
     static BodySurface Surface(params (Mesh Mesh, int Actor)[] shells)
@@ -253,11 +253,11 @@ internal static class HandContactScenarios
     }
 
     /// <summary>A mesh moved by <paramref name="matrix"/> (row vectors).</summary>
-    static Mesh Moved(Mesh mesh, Matrix4x4 matrix) => new([.. mesh.Positions.Select(point => Vector3.Transform(point, matrix))],
+    internal static Mesh Moved(Mesh mesh, Matrix4x4 matrix) => new([.. mesh.Positions.Select(point => Vector3.Transform(point, matrix))],
         [.. mesh.Normals.Select(normal => Vector3.Normalize(Vector3.TransformNormal(normal, matrix)))], mesh.Triangles);
 
     /// <summary>The chest's local turns where the drag began against <paramref name="pose"/>'s, the most of the three back bones, degrees.</summary>
-    static float Lean(Rig rig, MotionTransform[] pose)
+    internal static float Lean(Rig rig, MotionTransform[] pose)
     {
         var (start, now) = (MotionMath.LocalSpace(rig.Skeleton, rig.Pose), MotionMath.LocalSpace(rig.Skeleton, pose));
         return new[] { "j_sebo_a", "j_sebo_b", "j_sebo_c" }.Max(name => Degrees(start[rig.At(name)].Rotation, now[rig.At(name)].Rotation));
@@ -276,7 +276,7 @@ internal static class HandContactScenarios
         2 * MathF.Acos(Math.Clamp(MathF.Abs(Quaternion.Dot(Quaternion.Normalize(a), Quaternion.Normalize(b))), 0f, 1f)) * 180 / MathF.PI;
 
     /// <summary>How deep each finger's points sink past the press the fit asks for (metres; negative: clear of it), thumb first as the rig lists them.</summary>
-    static (HandFinger Finger, float Depth)[] FingerDepths(PalmRig palm, ContactSurface surface, MotionTransform[] pose, ContactFit fit, Vector3 shift) =>
+    internal static (HandFinger Finger, float Depth)[] FingerDepths(PalmRig palm, ContactSurface surface, MotionTransform[] pose, ContactFit fit, Vector3 shift) =>
     [
         .. palm.Fingers.Chains.Select(chain => (chain.Finger,
             PalmRig.Points(chain, pose).Max(point => HandContactDrag.FingerRadius - surface.Signed(point + shift, 0.05f)) - ContactFits.Press(fit))),
@@ -327,7 +327,7 @@ internal static class HandContactScenarios
         return (result, settled);
     }
 
-    static string Describe(HandContactResult? result) => result == null ? "no result" :
+    internal static string Describe(HandContactResult? result) => result == null ? "no result" :
         $"snapped {result.Snapped}, out of reach {result.OutOfReach}, distance {result.Distance * 100:F1} cm, turn {result.Turn}°, tilt {result.Tilt}°, " +
         $"slides {result.Slides}, touching [{string.Join(", ", result.Touching)}], wrist past {result.WristExcess:F1}°, {result.Candidates} tried, {result.Milliseconds:F2} ms";
 

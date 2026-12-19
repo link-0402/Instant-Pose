@@ -140,10 +140,12 @@ internal sealed record PalmRig(MotionSide Side, int Hand, int Forearm, int Upper
 /// the quick or the full solve, whether it was out of reach (the hand then stays as dragged), how far the palm centre was from the body before
 /// and is after (world metres) against the gap asked for, the chosen turn about the normal and tilt (degrees), how often it slid, the spot's
 /// actor and bone, the fingers that touch, how far the wrist is still past its range (degrees), how many palm placements it tried, and its time;
-/// where the settled solve aimed the wrist (model space; null unless it settled), and whether the full solve's time budget cut its search short.
+/// where the settled solve aimed the wrist (model space; null unless it settled), whether the full solve's time budget cut its search short, and
+/// out of reach, how far the palm centre stops from where it was to rest on the spot (world metres).
 /// </summary>
 internal sealed record HandContactResult(bool Snapped, bool Full, bool OutOfReach, float? Distance, float? Gap, float TargetGap, float? Turn, float? Tilt,
-    int Slides, int Actor, string? Bone, string[] Touching, float WristExcess, int Candidates, double Milliseconds, Vector3? Aim = null, bool CutShort = false);
+    int Slides, int Actor, string? Bone, string[] Touching, float WristExcess, int Candidates, double Milliseconds, Vector3? Aim = null, bool CutShort = false,
+    float? Miss = null);
 
 /// <summary>
 /// Hand contact for one hand drag (step H2 of the contact map): while the box is on, a dragged palm near a body settles on it. The ideas are
@@ -164,6 +166,7 @@ internal sealed record HandContactResult(bool Snapped, bool Full, bool OutOfReac
 /// <item>Drawn hand: the surface is the drawn bodies, the solve's pose the bones as built. <see cref="Surface"/> carries a body gaze's turn of
 /// the chest (<see cref="Gazed"/>), and <see cref="Offset"/> the drawn palm's offset from the built one in the forearm's frame (Customize+ scale,
 /// <see cref="DrawnOffset"/>); every query of the hand's points adds it.</item>
+/// <item>Placed (Place on body): with <see cref="Placed"/> set the spot is that one, wherever the plain drag left the hand, and it never slides.</item>
 /// <item>Fingers (full solve): each finger's free joints curl together about their bend axes in steps then by halving, until its last joint or
 /// fingertip touches (closest-point depth of a <see cref="FingerRadius"/> ball, <see cref="FingerTolerance"/>), lifting instead when they start inside;
 /// the thumb's root swings out when it sinks in; a finger closer than a finger's width to its neighbour spreads up to <see cref="MaxSpread"/>°.
@@ -263,6 +266,12 @@ internal sealed class HandContactDrag
     /// <summary>The drawn palm centre's offset from the built one, in the forearm's frame, model units (<see cref="DrawnOffset"/>); zero for none.</summary>
     public Vector3 Offset { get; set; }
 
+    /// <summary>
+    /// A spot picked on a body (Place on body), in the world as the surface has it: the palm settles there whatever lies near the plain drag's
+    /// hand, and out of reach it doesn't slide. Null for a drag, which settles on the spot nearest its palm.
+    /// </summary>
+    public Vector3? Placed { get; set; }
+
     /// <summary>The last solve's result; null before the first, and when there was no surface.</summary>
     public HandContactResult? Last { get; private set; }
 
@@ -347,15 +356,18 @@ internal sealed class HandContactDrag
         var hand = Palm.Hand;
         var snap = surface.Model(SnapRadius);
         var gap = surface.Model(ContactFits.Gap(Fit));
-        if (surface.Closest(Palm.CentreOf(plain[hand]) + Shift(plain), snap) is not { } spot)
+        var palm = Palm.CentreOf(plain[hand]) + Shift(plain);
+        if ((Placed is { } placed ? surface.At(placed) : surface.Closest(palm, snap)) is not { } spot)
         {
             Last = new HandContactResult(false, full, false, null, null, ContactFits.Gap(Fit), null, null, 0, -1, null, [], 0, 0, watch.Elapsed.TotalMilliseconds);
             return plain;
         }
+        // A picked spot may lie anywhere; the drag's own lies within the snap radius.
+        var distance = Placed != null ? Vector3.Distance(palm, spot.Point) : spot.Distance;
         var search = new Search(this, surface, pose, plain, bend, full, gap, watch);
         var best = search.Best(spot);
         var (contact, slides) = (spot, 0);
-        while (full && !best.Reached && slides < MaxSlides && !search.Spent())
+        while (full && Placed == null && !best.Reached && slides < MaxSlides && !search.Spent())
         {
             var toShoulder = pose[Palm.Upper].Position - contact.Point;
             var along = toShoulder - Vector3.Dot(toShoulder, contact.Normal) * contact.Normal;
@@ -369,14 +381,15 @@ internal sealed class HandContactDrag
             // The hand stays as the plain drag left it, and so does the drag's report.
             drag.ArmCap = ArmStage.Back;
             drag.MoveTo(pose, aim, bend);
-            Last = new HandContactResult(true, full, true, spot.Distance * surface.Scale, null, ContactFits.Gap(Fit), best.Turn, best.Tilt, slides, contact.Actor,
-                contact.Bone, [], 0, search.Tried, watch.Elapsed.TotalMilliseconds, CutShort: search.CutShort);
+            Last = new HandContactResult(true, full, true, distance * surface.Scale, null, ContactFits.Gap(Fit), best.Turn, best.Tilt, slides, contact.Actor,
+                contact.Bone, [], 0, search.Tried, watch.Elapsed.TotalMilliseconds, CutShort: search.CutShort,
+                Miss: Vector3.Distance(palm, spot.Point + spot.Normal * gap) * surface.Scale);
             return plain;
         }
         var (target, locals, excess, wrist) = search.Write(best);
         var touching = full ? Fingers(surface, target, locals, search.Start) : [];
         var settled = surface.Signed(Palm.CentreOf(target[hand]) + Shift(target), snap) * surface.Scale;
-        Last = new HandContactResult(true, full, false, spot.Distance * surface.Scale, settled, ContactFits.Gap(Fit), best.Turn, best.Tilt, slides,
+        Last = new HandContactResult(true, full, false, distance * surface.Scale, settled, ContactFits.Gap(Fit), best.Turn, best.Tilt, slides,
             contact.Actor, contact.Bone, touching, excess, search.Tried, watch.Elapsed.TotalMilliseconds, wrist, search.CutShort);
         return target;
     }

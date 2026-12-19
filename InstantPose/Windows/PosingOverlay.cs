@@ -85,7 +85,8 @@ internal sealed partial class PosingOverlay : Window
         CheckGizmo();
         CheckLightGizmo();
         CheckPlaceGizmo();
-        return Wanted || LightsWanted || PlacesWanted || GuidesWanted;
+        CheckBodyPick();
+        return Wanted || LightsWanted || PlacesWanted || GuidesWanted || BodyPickWanted;
     }
 
     public override void PreDraw()
@@ -114,10 +115,19 @@ internal sealed partial class PosingOverlay : Window
         LightHovered = null;
         // The guides first, behind everything; with only them wanted (the posing window closed), nothing else draws.
         DrawGuides();
-        if (!Wanted && !LightsWanted && !PlacesWanted)
+        if (!Wanted && !LightsWanted && !PlacesWanted && !BodyPickWanted)
             return;
         editor.Refresh();
         PlaceMatrix = null;
+        if (BodyPickWanted)
+        {
+            // Place on body's pick: only its spot draws, so no dot or gizmo takes its click (with the overlay switched off too).
+            EndMouseDrag();
+            gizmoOver = false;
+            if (GameCamera.Read() is { } pickCamera)
+                DrawBodyPick(pickCamera);
+            return;
+        }
         if (LightsWanted)
         {
             // A light picked: only the lights draw, so the bone gizmo and the dots never share the screen or a click with them.

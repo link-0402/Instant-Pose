@@ -2,6 +2,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using InstantPose.Game;
 using InstantPose.Posing;
+using InstantPose.Posing.Contact;
 using LinkUi;
 
 namespace InstantPose.Windows;
@@ -9,7 +10,8 @@ namespace InstantPose.Windows;
 /// <summary>
 /// The pose editor's Reach to section (<see cref="PoseEditor.Reach"/>): a target actor (any tracked one, the posed actor too, by the name the
 /// lists show), one of its body bones (the common targets first, then every bone, with a search), the gap, the Reach button and what the last
-/// reach did. Stacked one control a row, so it fits the editor pane of a narrow window. Framework thread only.
+/// reach did, then Place on body (<see cref="PoseEditor.BeginPlace"/>). Stacked one control a row, so it fits the editor pane of a narrow window.
+/// Framework thread only.
 /// </summary>
 internal sealed class ReachPanel
 {
@@ -74,7 +76,28 @@ internal sealed class ReachPanel
             result = editor.Reach(target!.Value, bone, gap / 100);
         if (result != null)
             Ui.HintWrapped(result);
+        DrawPlace(editor);
         ImGui.Separator();
+    }
+
+    /// <summary>
+    /// Place on body (<see cref="PoseEditor.BeginPlace"/>): pressed while its pick in the game view lasts, and a click on it again cancels, or
+    /// reads the bodies again when they couldn't be read. Greyed, with the reason as its tip, unless a hand that IK can move is active.
+    /// </summary>
+    private static void DrawPlace(PoseEditor editor)
+    {
+        var placing = editor.Placing;
+        var failed = editor.PlaceFailed;
+        var why = placing ? null : editor.PlaceRefusal();
+        if (Ui.ToggleButton("Place on body##reach-place", ref placing, enabled: why == null))
+        {
+            if (placing || failed)
+                editor.BeginPlace();
+            else
+                editor.CancelPlace(BodyPlace.Cancelled);
+        }
+        Ui.Tooltip(why ?? (failed ? "Click to read the bodies again."
+            : placing ? "Click a body in the view to place the hand. Click here to cancel." : "Pick a spot on a body in the view for the palm to rest on."));
     }
 
     /// <summary>The target bone's picker: a search, the common targets the skeleton has, then every other bone.</summary>

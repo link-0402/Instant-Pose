@@ -384,8 +384,8 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The main window closed, which turns the plugin off: every gesture ends (a field, the actor's model, a face slider, the ball, and a gizmo
-    /// drag the overlay stops drawing, as Instant Edit's EndGizmo ends one), an import's preview ends with the pose kept as one undo step, and
-    /// the editor stops watching.
+    /// drag the overlay stops drawing, as Instant Edit's EndGizmo ends one), so does Place on body's pick, an import's preview ends with the
+    /// pose kept as one undo step, and the editor stops watching.
     /// </summary>
     public void MainClosed()
     {
@@ -394,6 +394,7 @@ internal sealed class PosingWindow : ToolWindow
         Editor?.ExpressionEnd();
         Editor?.BallEnd();
         Editor?.GizmoEnd();
+        Editor?.CancelPlace();
         Import?.Close();
         Editor?.Release();
     }
@@ -495,10 +496,10 @@ internal sealed class PosingWindow : ToolWindow
         drawnFrame = ImGui.GetFrameCount();
         // Escape closes the open popup (with the window in front), and on the actor's pose runs the action bound to it (clearing the
         // selection) when that fires, with the window or the game in front (HotkeysListen): it mustn't close the window as well, nor reach
-        // the game (GPose would end), on any frame it stays held after it did one of those.
+        // the game (GPose would end), on any frame it stays held after it did one of those. Place on body's pick takes Escape too, to cancel it.
         var focused = ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
         RespectCloseHotkey = escape.Respect(focused && ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
-                                            EscapeRunsHotkey(editor, focused));
+                                            EscapeRunsHotkey(editor, focused) || editor.Placing && !ShortcutKeys.GameTyping());
         ShareKeyboard();
         Subtitle = editor.Actor is { } actor ? Roster?.Row(actor.ObjectIndex)?.Shown : null;
         DrawPose(editor);
@@ -533,7 +534,8 @@ internal sealed class PosingWindow : ToolWindow
             gizmoRow += ImGui.CalcTextSize(name).X + style.FramePadding.X * 2;
         var panelWidth = MathF.Max(Math.Clamp(available.X * .42f, 280 * scale, 360 * scale), gizmoRow);
         var listWidth = MathF.Max(160 * scale, available.X - panelWidth - style.ItemSpacing.X);
-        var status = editor.LastGesture;
+        // Place on body's pick says what to do while it lasts.
+        var status = editor.PlaceStatus ?? editor.LastGesture;
         var reserve = status != null ? ImGui.GetTextLineHeightWithSpacing() : 0;
         if (ImGui.BeginChild("bones", new Vector2(listWidth, -reserve), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
@@ -1806,6 +1808,15 @@ internal sealed class PosingWindow : ToolWindow
     /// </summary>
     private void HandleKeys(PoseEditor editor, bool focused)
     {
+        // Escape cancels Place on body's pick and does nothing else that press, whichever window or the game has the keyboard (this window's
+        // Escape guard keeps it from the game and the windows); not while a field or the game's chat takes text, or a popup is open.
+        if (editor.Placing && !ImGui.GetIO().WantTextInput && !PopupBlocks() && !ShortcutKeys.GameTyping() &&
+            keys.Pressed(ImGuiKey.Escape, VirtualKey.ESCAPE, Hotkeys.Modifiers(false, false, false)))
+        {
+            editor.CancelPlace(BodyPlace.Cancelled);
+            escapeRanFrame = ImGui.GetFrameCount();
+            return;
+        }
         var table = editor.HotkeyTable;
         // Clear selection's key, asked about while bones were selected, is the game's again once none is.
         if (Hotkeys.Unasked(table, editor.Selection.Count > 0) is { } unasked)

@@ -121,6 +121,23 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
     }
 
     /// <summary>
+    /// A body bone's turn in the world from the draw-time pose, and its turn in the model in the skeleton's reference pose; null when the actor,
+    /// the bone or the reference pose isn't there. Framework thread.
+    /// </summary>
+    public (Quaternion World, Quaternion AtRest)? BoneTurn(int objectIndex, string bone)
+    {
+        if (tracker.Find(objectIndex) is not { } actor)
+            return null;
+        var partials = actor.Body.Model.Partials;
+        for (var p = 0; p < partials.Count; p++)
+            if (partials[p] is { } partial && partial.IndexOf(bone) is >= 0 and var index && partial.Description is { } skeleton &&
+                skeleton.RestModel() is var rest && index < rest.Length &&
+                writer.ReadLive(new BoneKey(objectIndex, SkeletonSlot.Body, p, bone), out var transform, out var place))
+                return (Quaternion.Normalize(place.Rotation) * Quaternion.Normalize(transform.Rotation), rest[index].Rotation);
+        return null;
+    }
+
+    /// <summary>
     /// The named bones and every bone below them in the actor's body skeleton (other partials hanging from them included), for leaving a dragged
     /// limb out; names the skeleton lacks are kept as they are. Framework thread.
     /// </summary>

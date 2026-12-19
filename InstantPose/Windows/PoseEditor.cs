@@ -24,7 +24,7 @@ internal enum DragSource
 /// prop or the ornament); the whole-pose mirror, the hand shapes, the face and body resets and the map stay on the body. The actor's
 /// model transform (<see cref="ModelBegin"/>) moves the whole actor. Framework thread only (ImGui draws there).
 /// </summary>
-internal sealed class PoseEditor(PoseSession session, Configuration config, Action save) : IDisposable
+internal sealed partial class PoseEditor(PoseSession session, Configuration config, Action save) : IDisposable
 {
     private readonly LiveSlot live = new();
     private (long Frame, long Writer, int Actor, SkeletonSlot Slot) liveRead = (-1, -1, -1, SkeletonSlot.Body);
@@ -55,7 +55,8 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
 
     // A hand drag's contact (null when the drag isn't a hand's IK move), the bodies' build it waits for, where the posed actor stood when
     // that began, the bodies once read (seen from there, before a gaze's turn), the last change a gizmo drag sent (the release solves it in
-    // full), whether the next send is that full solve, and the contact state the last send ran with (on and read, and its Fit).
+    // full), whether the next send is that full solve, the contact state the last send ran with (on and read, and its Fit), and whether the
+    // gesture is Place on body's, whose contact is on whatever the box says.
     private HandContactDrag? contactDrag;
     private Task<SurfaceBuild>? contactBuild;
     private Matrix4x4 contactWorld;
@@ -63,6 +64,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     private PoseChange? lastChange;
     private bool contactFull;
     private (bool On, ContactFit Fit)? contactSent;
+    private bool contactPlaced;
 
     // The IK row, worked out again when the primary bone, its part or the IK box changes.
     private IkChoice choice;
@@ -471,6 +473,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         if (watchingFace is { } face && !session.Captures.IsWatched(face))
             session.Captures.Watch(face);
         CheckHints();
+        CheckPlace();
     }
 
     /// <summary>
@@ -1252,13 +1255,16 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// <summary>The bodies' build the drag under way waits for, null when none began.</summary>
     public Task<SurfaceBuild>? ContactBuild => contactBuild;
 
+    /// <summary>Whether the gesture's hand contact is on: always for Place on body, else as the box (switched by <see cref="ContactHeld"/>) has it.</summary>
+    private bool ContactOn => contactPlaced || Holds.ContactFor(ContactHeld);
+
     /// <summary>
-    /// The drag's contact when the box (switched by <see cref="ContactHeld"/>) has it on and the bodies are read; the build begins the first time
-    /// it is on. Null otherwise: the drag is the plain one.
+    /// The drag's contact when it is on (<see cref="ContactOn"/>) and the bodies are read; the build begins the first time it is on. Null
+    /// otherwise: the drag is the plain one.
     /// </summary>
     private HandContactDrag? ContactNow()
     {
-        if (contactDrag == null || !Holds.ContactFor(ContactHeld))
+        if (contactDrag == null || !ContactOn)
             return null;
         if (contactBuild == null)
             BeginContactBuild();
@@ -1290,30 +1296,37 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
             ? HandContactDrag.Gazed(view.Built[chest], view.Shown[chest])
             : Matrix4x4.Identity;
 
-    /// <summary>
-    /// Reads the bodies near the dragged shoulder (<see cref="ContactRadius"/>), on the thread pool after a copy here: the posed actor without the
-    /// dragged arm (<c>j_ude_a</c> and every bone below it, fingers and the arm's helpers included, and the shoulder pad <c>n_hkata</c> with its
-    /// child bones), and every other tracked actor whose chest is within the radius and 0.8 m more. Read once per drag, never again while it lasts.
-    /// </summary>
+    /// <summary>Reads the bodies near the dragged shoulder (<see cref="ContactRadius"/>, <see cref="BodiesNear"/>). Read once per drag, never again while it lasts.</summary>
     private void BeginContactBuild()
     {
         if (contactDrag == null || contactBuild != null || Live() is not { } shown || shown.Partial(0) is not { } body || contactDrag.Palm.Upper >= body.Length)
             return;
         contactWorld = PoseGizmo.World(shown.Position, shown.Rotation, shown.Scale);
-        var shoulder = Vector3.Transform(body[contactDrag.Palm.Upper].Position, contactWorld);
-        var side = contactDrag.Palm.Side == MotionSide.Left ? "_l" : "_r";
-        var requests = new List<SurfaceRequest> { new(ActorIndex, session.Surfaces.WithBonesBelow(ActorIndex, ["j_ude_a" + side, "n_hkata" + side])) };
+        contactBuild = BodiesNear(contactDrag.Palm.Side, Vector3.Transform(body[contactDrag.Palm.Upper].Position, contactWorld), ContactRadius).Build;
+    }
+
+    /// <summary>
+    /// Reads the bodies within <paramref name="radius"/> world metres of the hand's <paramref name="shoulder"/> (world), on the thread pool after a
+    /// copy here: the posed actor without that <paramref name="side"/>'s arm (<c>j_ude_a</c> and every bone below it, fingers and the arm's helpers
+    /// included, and the shoulder pad <c>n_hkata</c> with its child bones), and every other tracked actor whose chest is within the radius and
+    /// 0.8 m more. The build, and the actors asked for.
+    /// </summary>
+    private (Task<SurfaceBuild> Build, List<int> Actors) BodiesNear(MotionSide side, Vector3 shoulder, float radius)
+    {
+        var suffix = side == MotionSide.Left ? "_l" : "_r";
+        var requests = new List<SurfaceRequest> { new(ActorIndex, session.Surfaces.WithBonesBelow(ActorIndex, ["j_ude_a" + suffix, "n_hkata" + suffix])) };
         foreach (var other in session.Tracker.Actors)
             if (other.ObjectIndex != ActorIndex && session.Surfaces.BoneWorld(other.ObjectIndex, "j_sebo_c") is { } chest &&
-                Vector3.Distance(chest, shoulder) <= ContactRadius + .8f)
+                Vector3.Distance(chest, shoulder) <= radius + .8f)
                 requests.Add(new SurfaceRequest(other.ObjectIndex, new HashSet<string>()));
+        List<int> actors = [.. requests.Select(request => request.ObjectIndex)];
         try
         {
-            contactBuild = session.Surfaces.BuildAsync(requests, shoulder, ContactRadius, outerLayer: true);
+            return (session.Surfaces.BuildAsync(requests, shoulder, radius, outerLayer: true), actors);
         }
         catch (Exception e)
         {
-            contactBuild = Task.FromException<SurfaceBuild>(e);
+            return (Task.FromException<SurfaceBuild>(e), actors);
         }
     }
 
@@ -1323,7 +1336,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
     /// </summary>
     private string? SettleContact()
     {
-        if (contactDrag == null || !Holds.ContactFor(ContactHeld) || lastChange is not { Moves: true } change || !Editing)
+        if (contactDrag == null || !ContactOn || lastChange is not { Moves: true } change || !Editing)
             return null;
         if (ContactNow() == null)
             return contactBuild is { IsFaulted: true } or { IsCanceled: true }
@@ -1365,6 +1378,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         contactBuild = null;
         contactBase = null;
         contactSent = null;
+        contactPlaced = false;
         lastChange = null;
         ContactHeld = false;
         Drag = null;
@@ -1394,23 +1408,28 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         dragAt = start;
         dragOperation = operation;
         Drag = source;
-        contactDrag = contact && ik.Contacts && Slot == SkeletonSlot.Body && ikDrag is { Moves: IkMove.Reach or IkMove.ArmReach } drag &&
-                      gesture!.Key.Partial == 0 && gesture.Partial.Description is { } skeleton
-            ? HandContactDrag.For(skeleton, primaryIndex, drag, LockedIn(Slot, 0, skeleton))
-            : null;
+        contactDrag = contact ? NewContact(ik) : null;
         LastContact = null;
-        if (contactDrag != null)
-        {
-            contactDrag.OwnActor = ActorIndex;
-            // The drawn palm against the built one (Customize+ scale shows the hand elsewhere), measured now, while the drawn pose is the start's.
-            var began = gesture!;
-            var view = session.Captures.Latest(began.Key) is { GazeTurned: true } gazed ? GazeView.Of(began.Partial, gazed, began.StartOffsets) : null;
-            if (Live()?.Partial(0) is { } drawn)
-                contactDrag.Offset = HandContactDrag.DrawnOffset(contactDrag.Palm, drawn, began.Start, ContactGaze(view, began.Partial));
-            if (Holds.ContactFor(ContactHeld))
-                BeginContactBuild();
-        }
+        if (contactDrag != null && Holds.ContactFor(ContactHeld))
+            BeginContactBuild();
         return true;
+    }
+
+    /// <summary>
+    /// The gesture's hand contact (<see cref="HandContactDrag.For"/>) when <paramref name="ik"/> lets a hand's IK move on the body settle, with the
+    /// posed actor as its own and the drawn palm's offset measured now; null otherwise.
+    /// </summary>
+    private HandContactDrag? NewContact(IkChoice ik)
+    {
+        if (!ik.Contacts || Slot != SkeletonSlot.Body || ikDrag is not { Moves: IkMove.Reach or IkMove.ArmReach } drag || gesture is not { Key.Partial: 0 } began ||
+            began.Partial.Description is not { } skeleton || HandContactDrag.For(skeleton, primaryIndex, drag, LockedIn(Slot, 0, skeleton)) is not { } contact)
+            return null;
+        contact.OwnActor = ActorIndex;
+        // The drawn palm against the built one (Customize+ scale shows the hand elsewhere), measured now, while the drawn pose is the start's.
+        var view = session.Captures.Latest(began.Key) is { GazeTurned: true } gazed ? GazeView.Of(began.Partial, gazed, began.StartOffsets) : null;
+        if (Live()?.Partial(0) is { } drawn)
+            contact.Offset = HandContactDrag.DrawnOffset(contact.Palm, drawn, began.Start, ContactGaze(view, began.Partial));
+        return contact;
     }
 
     /// <summary>The gizmo is at <paramref name="now"/>: the change since the drag began, as the drag's operation makes it.</summary>
@@ -1439,7 +1458,7 @@ internal sealed class PoseEditor(PoseSession session, Configuration config, Acti
         string? note = null;
         try
         {
-            if (!Holds.ContactFor(ContactHeld))
+            if (!ContactOn)
                 ContactCheck();
             note = SettleContact();
         }

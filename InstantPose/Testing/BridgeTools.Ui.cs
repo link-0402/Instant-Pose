@@ -34,7 +34,7 @@ internal sealed partial class BridgeTools
             return (editor.PrimaryBone is { } bone ? new PartialKey(editor.ActorIndex, editor.Slot, bone.PartialIndex) : (PartialKey?)null,
                 editor.Actor != null ? new PartialKey(editor.ActorIndex, SkeletonSlot.Body, 0) : (PartialKey?)null);
         });
-        if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset" or "reach")
+        if (primary is { } key && action is "drag_begin" or "ik_drag" or "ball" or "wheel" or "field" or "reset" or "reach" or "place_on_body")
             AwaitCapture(key);
         if (body is { } bodyKey && action is "mirror_pose" or "hand_shape" or "natural_joints")
             AwaitCapture(bodyKey);
@@ -57,12 +57,36 @@ internal sealed partial class BridgeTools
                 }
             }
         }
+        // place_on_body begins the pick on one frame and waits here for its bodies, then places on another. After a Shift place the pick reads
+        // them again a couple of the writer's frames on: that read is waited for to begin (up to 3 s), then to end.
+        if (action == "place_on_body" && String(arguments, "pick") != "cancel")
+        {
+            var bodies = OnFramework(() => PlaceBegin());
+            for (var tries = 0; bodies == null && tries < 60 && OnFramework(() => editor.Placing); tries++)
+            {
+                Thread.Sleep(50);
+                bodies = OnFramework(() => editor.PlaceBuild);
+            }
+            try
+            {
+                bodies?.Wait(TimeSpan.FromSeconds(10));
+            }
+            catch (AggregateException)
+            {
+                // The pick's status says that the bodies couldn't be read.
+            }
+        }
         return OnFramework(() =>
         {
             var message = plan != null ? IkDragSteps(plan) : UiAction(action, arguments);
             var reply = full ? Sections(UiState(message), sections) : UiSummary(message);
             if (action == "reach")
                 reply["reachMiss"] = editor.LastReachMiss is { } miss ? Round(miss) : null;
+            if (action == "place_on_body")
+            {
+                reply["place"] = PlaceNode();
+                reply["contact"] = ContactNode();
+            }
             return reply;
         });
     }
@@ -200,6 +224,8 @@ internal sealed partial class BridgeTools
                 return IkDragSteps(IkDragBegin(arguments));
             case "reach":
                 return ReachAction(arguments);
+            case "place_on_body":
+                return PlaceAction(arguments);
             case "ball":
             {
                 var axis = Axis(arguments);
@@ -516,6 +542,7 @@ internal sealed partial class BridgeTools
                 ["drawnScreen"] = overlay.GizmoScreen is { } at ? new JsonArray(Round(at.X), Round(at.Y)) : null,
             },
             ["ik"] = IkNode(),
+            ["place"] = PlaceNode(),
             ["ballDragging"] = editor.BallDragging,
             ["fieldEditing"] = editor.FieldEditing,
             ["gesture"] = active == null ? null : new JsonObject
@@ -656,6 +683,84 @@ internal sealed partial class BridgeTools
         var gap = arguments["gap"] is JsonValue ? Float(arguments, "gap") : editor.ReachGap;
         var result = editor.Reach(new Game.ActorId(actor.ObjectIndex, actor.Address), bone, gap);
         return editor.LastReachMiss != null ? result : throw new ArgumentException(result);
+    }
+
+    /// <summary>place_on_body's first frame: the pick begun when none is under way (a refusal is an error); the build to wait for.</summary>
+    private Task<Game.SurfaceBuild>? PlaceBegin()
+    {
+        if (!editor.Placing && editor.BeginPlace() is { } refused)
+            throw new ArgumentException(refused);
+        return editor.PlaceBuild;
+    }
+
+    /// <summary>
+    /// place_on_body after the bodies were waited for: begin says how the pick stands, cancel ends it as Escape does, and place puts the hand on
+    /// the spot screen, origin and direction, or point picks, through the same calls the overlay's click makes (<see cref="PoseEditor.PlaceOnBody"/>).
+    /// </summary>
+    private string? PlaceAction(JsonObject arguments)
+    {
+        switch (String(arguments, "pick") ?? "place")
+        {
+            case "cancel":
+                editor.CancelPlace(BodyPlace.Cancelled);
+                return editor.LastGesture;
+            case "begin":
+                return editor.PlaceStatus;
+            case "place":
+                break;
+            default:
+                throw new ArgumentException($"Unknown pick '{String(arguments, "pick")}': begin, place or cancel.");
+        }
+        if (editor.PlaceBuild is not { IsCompletedSuccessfully: true })
+            throw new ArgumentException(editor.PlaceStatus ?? "No pick is under way.");
+        PlaceSpot? spot;
+        if (arguments["screen"] is JsonArray { Count: 2 } screen)
+        {
+            if (GameCamera.Read() is not { } camera)
+                throw new ArgumentException("The game camera can't be read.");
+            var viewport = ImGui.GetMainViewport();
+            var at = new Vector2(screen[0]!.GetValue<float>(), screen[1]!.GetValue<float>());
+            spot = PosingOverlay.MouseRay(camera.View, camera.Projection, at, viewport) is var (origin, direction) ? editor.PlaceAim(origin, direction) : null;
+        }
+        else if (arguments["origin"] is JsonArray && arguments["direction"] is JsonArray)
+            spot = editor.PlaceAim(Vector3Of(arguments, "origin"), Vector3Of(arguments, "direction"));
+        else if (arguments["point"] is JsonArray)
+            spot = editor.PlaceNear(Vector3Of(arguments, "point"), BodyPlace.NearReach);
+        else
+            throw new ArgumentException("Give screen [x, y], origin and direction, or point.");
+        return spot is { } picked ? editor.PlaceOnBody(picked, Bool(arguments, "stay")) : "Nothing placed: no body there.";
+    }
+
+    /// <summary>Place on body's pick: whether it is under way and for which hand, its status, why it can't begin, its bodies, and the spots hovered and last placed on.</summary>
+    private JsonObject PlaceNode()
+    {
+        JsonObject? Spot(PlaceSpot? spot) => spot is { } at
+            ? new JsonObject
+            {
+                ["point"] = Vector(at.Point),
+                ["normal"] = Vector(at.Normal),
+                ["actor"] = at.Actor,
+                ["bone"] = at.Bone,
+                ["region"] = at.RegionName,
+                ["label"] = BodyPlace.Label(at, editor.PlaceOwner(at)),
+            }
+            : null;
+        var built = editor.PlaceBuild is { IsCompletedSuccessfully: true } build ? build.Result : null;
+        return new JsonObject
+        {
+            ["picking"] = editor.Placing,
+            ["hand"] = editor.PlaceHand,
+            ["status"] = editor.PlaceStatus,
+            ["refusal"] = editor.PlaceRefusal(),
+            ["build"] = editor.Placing ? editor.PlaceBuild?.Status.ToString() ?? "WaitingToRead" : null,
+            ["buildMs"] = built != null ? Round((float)built.Timings.TotalMs) : null,
+            ["triangles"] = built?.Surface.TriangleCount,
+            ["actors"] = built != null ? new JsonArray(built.Surface.Actors.Select(index => (JsonNode)JsonValue.Create(index)).ToArray()) : null,
+            ["problems"] = built is { Problems.Count: > 0 } ? new JsonArray(built.Problems.Select(problem => (JsonNode)JsonValue.Create(problem)).ToArray()) : null,
+            ["overlayWanted"] = overlay.BodyPickWanted,
+            ["hovered"] = Spot(editor.PlaceHovered),
+            ["last"] = Spot(editor.LastPlace),
+        };
     }
 
     /// <summary>
@@ -817,6 +922,7 @@ internal sealed partial class BridgeTools
             ["wristExcess"] = Round(last.WristExcess),
             ["candidates"] = last.Candidates,
             ["milliseconds"] = Round((float)last.Milliseconds),
+            ["miss"] = last.Miss is { } miss ? Round(miss) : null,
             ["build"] = editor.ContactBuild?.Status.ToString(),
         };
     }
