@@ -88,6 +88,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private readonly IPlayerState playerState;
     private readonly ReShadeAddonPanel reshadeAddon;
     private readonly SetupWindow setupWindow;
+    private readonly ChangelogWindow changelogWindow;
     private readonly Action toggleWindowSize;
     private WindowSizer? windowSizer;
     private WindowSizeWindow? windowSizeWindow;
@@ -173,7 +174,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         pluginInterface.UiBuilder.DisableGposeUiHide = true;
         commands.AddHandler(Command, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose together GPose Together, /ipose size Window size, /ipose setup the first-time setup. " +
+            HelpMessage = "Open Instant Pose. /ipose anim opens Animation, /ipose together GPose Together, /ipose size Window size, /ipose setup the first-time setup, " +
+                          "/ipose changelog the changelog. " +
                           "/ipose fps shows the FPS limit, /ipose fps <5 to 360> sets and turns it on, /ipose fps on or off (or 0) switches it.",
         });
         // The window size feature (from WindowResize+) and its ReShade add-on, set up by the first-time setup and the Window size window.
@@ -181,11 +183,17 @@ public sealed class Plugin : IAsyncDalamudPlugin
         reshadeAddon = new ReShadeAddonPanel(Path.Combine(pluginInterface.AssemblyLocation.DirectoryName!, "Resources", "ReShade"), log);
         toggleWindowSize = () => windowSizeWindow?.Toggle();
         sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Expand, "Window size", toggleWindowSize, () => windowSizeWindow?.IsOpen == true));
+        // The changelog: opens at load for a new version once the setup is done; a fresh install's setup marks this version seen.
+        var version = ChangelogCatalog.DisplayVersion(typeof(Plugin).Assembly.GetName().Version);
+        changelogWindow = new ChangelogWindow(configuration, settings.Save, version);
+        windowSystem.AddWindow(changelogWindow);
+        sceneWindow.HeaderActions.Add(new HeaderAction(FontAwesomeIcon.BookBookmark, "View changelog", changelogWindow.Toggle, () => changelogWindow.IsOpen));
         setupWindow = new SetupWindow(reshadeAddon, () =>
         {
             if (configuration.SetupDone)
                 return;
             configuration.SetupDone = true;
+            configuration.LastSeenChangelogVersion = version;
             settings.Save();
         }, () => windowSizeWindow?.Toggle(), () => WindowSizer.KeyName(configuration.WindowSize.ToggleHotkey));
         windowSystem.AddWindow(setupWindow);
@@ -914,7 +922,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     /// <summary>
     /// <c>/ipose</c> toggles the main window, <c>/ipose anim</c> the Animation window, <c>/ipose together</c> the GPose Together window (its
     /// sub-commands in dev builds, <see cref="TogetherCommand"/>), <c>/ipose size</c> the Window size window, <c>/ipose setup</c>
-    /// opens the setup, <c>/ipose fps [n|on|off]</c> shows or sets the general FPS limit (<see cref="FpsCommand"/>).
+    /// opens the setup, <c>/ipose changelog</c> toggles the changelog, <c>/ipose fps [n|on|off]</c> shows or sets the general FPS limit (<see cref="FpsCommand"/>).
     /// </summary>
     private void OnCommand(string command, string args)
     {
@@ -933,6 +941,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 break;
             case "setup":
                 setupWindow.IsOpen = true;
+                break;
+            case "changelog":
+                changelogWindow.Toggle();
                 break;
             case "fps":
                 chat.Print($"[Instant Pose] {FpsCommand(words.ElementAtOrDefault(1))}");
@@ -963,7 +974,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 }
                 break;
             default:
-                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose together, /ipose size, /ipose setup or /ipose fps.");
+                chat.Print($"[Instant Pose] Unknown command: {words[0]}. Use /ipose, /ipose anim, /ipose together, /ipose size, /ipose setup, /ipose changelog or /ipose fps.");
                 break;
         }
     }

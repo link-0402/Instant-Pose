@@ -218,6 +218,7 @@
     <Compile Include="..\InstantPose\Windows\ScenePick.cs" Link="Plugin\ScenePick.cs" />
     <Compile Include="..\InstantPose\Windows\EscapeRule.cs" Link="Plugin\EscapeRule.cs" />
     <Compile Include="..\InstantPose\Windows\Hotkeys.cs" Link="Plugin\Hotkeys.cs" />
+    <Compile Include="..\InstantPose\Windows\Changelog.cs" Link="Plugin\Changelog.cs" />
     <Compile Include="..\InstantPose\Posing\AnamnesisBoneNames.cs" Link="Plugin\AnamnesisBoneNames.cs" />
     <Compile Include="..\InstantPose\Posing\PoseFiles.cs" Link="Plugin\PoseFiles.cs" />
     <Compile Include="..\InstantPose\Posing\PoseImport.cs" Link="Plugin\PoseImport.cs" />

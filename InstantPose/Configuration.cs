@@ -220,6 +220,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Whether the first-time setup was finished or closed; until then it opens when Instant Pose starts.</summary>
     public bool SetupDone { get; set; }
 
+    /// <summary>The last version whose changelog was shown (three parts, "0.2.3"); a newer one opens the changelog at load. Empty until then.</summary>
+    public string LastSeenChangelogVersion { get; set; } = "";
+
     /// <summary>The window size feature (from WindowResize+): target size, hotkeys, frame limit and the ReShade add-on's preview and depth.</summary>
     public Resize.WindowSizeSettings WindowSize { get; set; } = new();
 
