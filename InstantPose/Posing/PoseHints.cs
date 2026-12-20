@@ -95,11 +95,13 @@ internal static class PoseHints
     /// <summary>
     /// The hints for <paramref name="model"/> (model space, indexed like <paramref name="skeleton"/>), worst first: Bad before Warn, then by degrees.
     /// Only bones <paramref name="edited"/> says carry an edit are flagged, the neck and head's tilt when either does; null takes every bone as edited.
-    /// <paramref name="room"/> says how far the base pose under the edits still swings from where it is now (<see cref="BaseSwing"/>): an axis is
-    /// read at its worst phase, carried up by the base's room up or down by its room down, and the animation's own excess never counts against
-    /// the user: on each edge, what the base alone is past it at its own worst phase is taken off, so an axis is flagged when the posed cycle is
-    /// past an edge by more than the base's own cycle is plus <see cref="MinDegrees"/>, by that much more; the verdict then holds through the
-    /// base's cycle. The neck and head's tilt likewise by their bends' sum's own room. None for none.
+    /// <paramref name="room"/> holds the base pose's turns under the edits over its cycle (<see cref="BaseSwing"/>): a bone's edit is its turn on
+    /// top of the base's local turn now (<see cref="BaseRoom.Edit"/>), the same at every frame, so the posed cycle is that edit on each turn the
+    /// room holds, and an axis is read at that cycle's worst phase. The animation's own excess never counts against the user: on each edge, what
+    /// the base's own cycle is past it is taken off, so an axis is flagged when the posed cycle is past an edge by more than the base's own is
+    /// plus <see cref="MinDegrees"/>, by that much more; the verdict then holds through the base's cycle. The neck and head's tilt likewise, by
+    /// the pairs of turns the room holds at the base tilt's extremes. A bone the room holds no turns for, and every bone without a room, is
+    /// read as it stands. None for none.
     /// </summary>
     public static List<PoseHint> Check(SkeletonDescription skeleton, MotionTransform[] model, Func<int, bool>? edited = null, BaseRoom? room = null)
     {
@@ -119,23 +121,36 @@ internal static class PoseHints
             if (edited?.Invoke(b) == false)
                 continue;
             var side = SideOf(bone.Name);
-            var (up, down) = room?.Of(b) ?? (Vector3.Zero, Vector3.Zero);
-            var own = room?.At(b);
-            Add(hints, bone.Name, side, HintAxis.Twist, limit.Twist, at.X, false, up.X, down.X, own?.X);
-            Add(hints, bone.Name, side, HintAxis.Side, limit.SwingY, at.Y, false, up.Y, down.Y, own?.Y);
-            Add(hints, bone.Name, side, HintAxis.Bend, limit.SwingZ, at.Z, IsHinge(bone.Name), up.Z, down.Z, own?.Z);
+            if (room != null && room.Reads(b))
+            {
+                var (least, most) = room.Band(b, room.Edit(b, local[b].Rotation), at);
+                var (ownLeast, ownMost) = room.Own(b);
+                Add(hints, bone.Name, side, HintAxis.Twist, limit.Twist, least.X, most.X, false, ownLeast.X, ownMost.X);
+                Add(hints, bone.Name, side, HintAxis.Side, limit.SwingY, least.Y, most.Y, false, ownLeast.Y, ownMost.Y);
+                Add(hints, bone.Name, side, HintAxis.Bend, limit.SwingZ, least.Z, most.Z, IsHinge(bone.Name), ownLeast.Z, ownMost.Z);
+            }
+            else
+            {
+                Add(hints, bone.Name, side, HintAxis.Twist, limit.Twist, at.X, at.X, false);
+                Add(hints, bone.Name, side, HintAxis.Side, limit.SwingY, at.Y, at.Y, false);
+                Add(hints, bone.Name, side, HintAxis.Bend, limit.SwingZ, at.Z, at.Z, IsHinge(bone.Name));
+            }
         }
         var index = MotionMath.Index(skeleton);
         if (index.TryGetValue("j_kubi", out var neck) && index.TryGetValue("j_kao", out var head) && angles[neck] is { } neckAngles &&
             angles[head] is { } headAngles && (edited == null || edited(neck) || edited(head)))
         {
             var sum = neckAngles.Z + headAngles.Z;
-            var (up, down) = room != null ? (room.TiltUp, room.TiltDown) : (0, 0);
             // Forward at the cycle's most forward, back at its most back: without room, |sum| past the limit on its side.
-            var (forward, back) = (sum + up - HeadTiltForward, down - sum - HeadTiltBack);
-            // Less what the base's own tilt is past at its own worst phase.
-            if (room?.TiltAt is { } own)
-                (forward, back) = (forward - MathF.Max(0, own + up - HeadTiltForward), back - MathF.Max(0, down - own - HeadTiltBack));
+            var (forward, back) = (sum - HeadTiltForward, 0 - sum - HeadTiltBack);
+            if (room != null && room.HasTilt)
+            {
+                var (least, most) = room.TiltBand(room.Edit(neck, local[neck].Rotation), room.Edit(head, local[head].Rotation), sum);
+                // Less what the base's own tilt is past at its own worst phase.
+                var (ownLeast, ownMost) = room.TiltOwn();
+                (forward, back) = (most - HeadTiltForward - MathF.Max(0, ownMost - HeadTiltForward),
+                    -least - HeadTiltBack - MathF.Max(0, -ownLeast - HeadTiltBack));
+            }
             var (past, limit) = forward >= back ? (forward, HeadTiltForward) : (back, HeadTiltBack);
             if (past > MinDegrees)
                 hints.Add(new PoseHint("j_kubi", null, HintAxis.HeadTilt, past, past > BadPast(limit) ? HintSeverity.Bad : HintSeverity.Warn));
@@ -156,17 +171,17 @@ internal static class PoseHints
     }
 
     /// <summary>
-    /// A hint when <paramref name="value"/> is past <paramref name="range"/>, read at the base's worst phase: carried <paramref name="up"/> toward
-    /// the high edge or <paramref name="down"/> toward the low one (both 0 for a still base: past as it stands), less on each edge what the
-    /// base's own value <paramref name="own"/> (null when not known) is past it carried the same way. Near ±180° the reported degrees can come out
-    /// a little more than the cycle is really past: the room is read unwrapped, the value and the base's own as the angles give them.
+    /// A hint when the posed cycle from <paramref name="least"/> to <paramref name="most"/> (both the value as it stands for a still base) is past
+    /// <paramref name="range"/> at its worst phase, less on each edge what the base's own cycle (<paramref name="ownLeast"/> to
+    /// <paramref name="ownMost"/>; null when not known) is past it. Near ±180° the reported degrees can come out a little more than the cycle is
+    /// really past: each cycle is read unwrapped about where it is now.
     /// </summary>
-    private static void Add(List<PoseHint> hints, string bone, MotionSide? side, HintAxis axis, JointRange range, float value, bool hinge, float up, float down,
-        float? own)
+    private static void Add(List<PoseHint> hints, string bone, MotionSide? side, HintAxis axis, JointRange range, float least, float most, bool hinge,
+        float? ownLeast = null, float? ownMost = null)
     {
-        var (high, low) = (value + up - range.Hi, range.Lo - (value - down));
-        if (own is { } o)
-            (high, low) = (high - MathF.Max(0, o + up - range.Hi), low - MathF.Max(0, range.Lo - (o - down)));
+        var (high, low) = (most - range.Hi, range.Lo - least);
+        if (ownLeast is { } oLo && ownMost is { } oHi)
+            (high, low) = (high - MathF.Max(0, oHi - range.Hi), low - MathF.Max(0, range.Lo - oLo));
         var past = MathF.Max(0, MathF.Max(high, low));
         if (past <= MinDegrees)
             return;
@@ -196,11 +211,15 @@ internal static class PoseHints
     /// <see cref="HintAxis.HeadTilt"/> the neck's and head's bend then shrunk together until they bend <see cref="HeadTiltLimit"/> less
     /// <see cref="FixMargin"/> between them. Bones <paramref name="locked"/> holds
     /// keep their pose; everything else comes back bit for bit. A hand inside a body isn't a range: it is left to its own Fix. With
-    /// <paramref name="room"/> (how far the base pose under the edits still swings from where it is now, <see cref="BaseSwing"/>) each hinted axis
-    /// is placed so that its worst phase lands the margin inside the edge, so it stays in range at every frame of the motion; one whose swing and
-    /// margins don't fit its range has the cycle centred in it. Only the hints' own axes take the room: the bone's other axes keep the plain
-    /// rule, one inside its range staying where it is. The tilt likewise, by its own room. Fix never goes further than the base's own band (no
-    /// offset on that axis): what the animation itself is past isn't the user's to fix.
+    /// <paramref name="room"/> (the base pose's turns under the edits over its cycle, <see cref="BaseSwing"/>) each hinted axis is placed so that
+    /// the posed cycle's worst phase (the bone's edit on each turn the room holds, <see cref="Check"/>) lands the margin inside the edge, so it
+    /// stays in range at every frame of the motion; one whose swing and margins don't fit its range has the cycle centred in it. The edit's turn
+    /// mixes the base's swing across axes, so the cycle is read again for each new placing and placed again until it settles
+    /// (<see cref="NaturalPose.Clamp"/>). Only the hints' own axes take the room: the bone's other axes keep their angles now, one inside its
+    /// range staying where it is, unless placing the hinted ones pushes their cycle out (the swing mixed into them), when they are placed too.
+    /// The tilt likewise, by its own pairs. Fix never goes further than the base's own band (no offset on that axis):
+    /// what the animation itself is past isn't the user's to fix. The pose this frame is <paramref name="model"/>'s, so the new edit is the
+    /// fixed local turn on top of the base's now.
     /// </summary>
     public static MotionTransform[] Fixed(SkeletonDescription skeleton, MotionTransform[] model, IEnumerable<PoseHint> hints, Func<int, bool>? locked = null,
         BaseRoom? room = null)
@@ -223,17 +242,28 @@ internal static class PoseHints
                 axes[bone] = hint.Axis switch { HintAxis.Twist => mask with { X = 1 }, HintAxis.Side => mask with { Y = 1 }, _ => mask with { Z = 1 } };
             }
         }
-        Func<int, (Vector3 Up, Vector3 Down, Vector3? Own)>? swing = room == null ? null
-            : b => axes.TryGetValue(b, out var mask) && room.Of(b) is var (up, down) ? (up * mask, down * mask, room.At(b)) : (Vector3.Zero, Vector3.Zero, null);
+        Func<int, Quaternion, SwingBand?>? swing = room == null ? null : (b, posed) =>
+        {
+            if (!axes.TryGetValue(b, out var mask) || !room.Reads(b) || room.At(b) is not { } own)
+                return null;
+            var at = JointLimits.Angles(skeleton.Bones[b].Reference.Rotation, posed);
+            var edit = room.Edit(b, posed);
+            var (least, most) = room.Band(b, edit, at);
+            var (ownLeast, ownMost) = room.Own(b);
+            // Only the hinted axes take the room; the others are read as they stand unless placing those pushes them out.
+            return new SwingBand(least, most, ownLeast, ownMost, own, mask, NaturalPose.Untouched(edit));
+        };
         var target = scope.Count > 0 ? NaturalPose.Clamp(skeleton, model, scope, locked, FixMargin, swing).Pose : (MotionTransform[])model.Clone();
         return tilt ? TiltFixed(skeleton, target, index, locked, room) : target;
     }
 
     /// <summary>
     /// The neck and head's bend shrunk in proportion until their sum is <see cref="HeadTiltLimit"/> less <see cref="FixMargin"/>. With
-    /// <paramref name="room"/> the sum is placed so the base's worst phase lands there (the cycle centred between the limits when it doesn't fit,
-    /// never further than the base's own tilt), which can mean a change bigger than the sum or across zero: it is split between the two by their
-    /// bends' sizes (evenly when both are near straight), each kept inside its own range. A locked one keeps its bend and the other takes it all.
+    /// <paramref name="room"/> the sum is placed so the posed cycle's worst phase (the two edits on each pair of base turns the room holds) lands
+    /// there (the cycle centred between the limits when it doesn't fit, never further than the base's own tilt), which can mean a change bigger
+    /// than the sum or across zero: it is split between the two by their bends' sizes (evenly when both are near straight), each kept inside its
+    /// own range; the cycle is read again for the new bends and placed again until it settles (<see cref="NaturalPose.Passes"/> at most). A
+    /// locked one keeps its bend and the other takes it all.
     /// </summary>
     private static MotionTransform[] TiltFixed(SkeletonDescription skeleton, MotionTransform[] model, Dictionary<string, int> index, Func<int, bool>? locked,
         BaseRoom? room)
@@ -245,54 +275,82 @@ internal static class PoseHints
         var (neckRest, headRest) = (skeleton.Bones[neck].Reference.Rotation, skeleton.Bones[head].Reference.Rotation);
         var (neckAngles, headAngles) = (JointLimits.Angles(neckRest, local[neck].Rotation), JointLimits.Angles(headRest, local[head].Rotation));
         var sum = neckAngles.Z + headAngles.Z;
-        var (up, down) = room != null ? (room.TiltUp, room.TiltDown) : (0f, 0f);
-        // The plain rule for a still base whose own tilt isn't known.
-        var plain = room?.TiltAt == null && up == 0 && down == 0;
-        float wanted;
-        if (plain)
+        var (neckHeld, headHeld) = (locked?.Invoke(neck) == true, locked?.Invoke(head) == true);
+        // The plain rule for a still base.
+        if (room is not { HasTilt: true } || room.TiltAt is not { } at)
         {
             // Also when the joints' own fixes brought the sum near the limit: it still goes the margin under.
             if (MathF.Abs(sum) <= HeadTiltLimit(sum) - FixMargin)
                 return model;
-            wanted = MathF.CopySign(HeadTiltLimit(sum) - FixMargin, sum);
+            var wanted = MathF.CopySign(HeadTiltLimit(sum) - FixMargin, sum);
+            if (neckHeld && headHeld)
+                return model;
+            float neckBend, headBend;
+            if (neckHeld)
+                (neckBend, headBend) = (neckAngles.Z, Inside(headLimit.SwingZ, wanted - neckAngles.Z));
+            else if (headHeld)
+                (neckBend, headBend) = (Inside(neckLimit.SwingZ, wanted - headAngles.Z), headAngles.Z);
+            else
+                // The sum past its limit: both shrink by the same share.
+                (neckBend, headBend) = (neckAngles.Z * wanted / sum, headAngles.Z * wanted / sum);
+            local[neck] = local[neck] with { Rotation = JointLimits.FromAngles(neckRest, neckAngles with { Z = neckBend }) };
+            local[head] = local[head] with { Rotation = JointLimits.FromAngles(headRest, headAngles with { Z = headBend }) };
         }
         else
         {
-            // The cycle from sum - down to sum + up kept the margin inside both limits, its worst phase on the edge it passed.
+            // The cycle kept the margin inside both limits, its worst phase on the edge it passed.
             var (forward, back) = (HeadTiltForward - FixMargin, -(HeadTiltBack - FixMargin));
             // The base's own tilt widens each limit it passes: that far out is the animation's, not the user's, and no offset is as far as Fix goes.
-            var own = room?.TiltAt;
-            var (top, bottom) = own is { } o ? (MathF.Max(forward, o + up), MathF.Min(back, o - down)) : (forward, back);
-            if (sum + up <= top && sum - down >= bottom)
+            var (ownLeast, ownMost) = room.TiltOwn();
+            var (top, bottom) = (MathF.Max(forward, ownMost), MathF.Min(back, ownLeast));
+            if (neckHeld && headHeld)
                 return model;
-            wanted = up + down > forward - back ? (forward + back) / 2 - (up - down) / 2 : sum + up > forward ? forward - up : back + down;
-            if (own is { } at)
-                wanted = up + down > forward - back ? Math.Clamp(sum, MathF.Min(wanted, at), MathF.Max(wanted, at))
-                    : Math.Clamp(sum, MathF.Min(back + down, at), MathF.Max(forward - up, at));
-            if (wanted == sum)
-                return model;
-        }
-        var (neckHeld, headHeld) = (locked?.Invoke(neck) == true, locked?.Invoke(head) == true);
-        if (neckHeld && headHeld)
-            return model;
-        float neckBend, headBend;
-        if (neckHeld)
-            (neckBend, headBend) = (neckAngles.Z, Inside(headLimit.SwingZ, wanted - neckAngles.Z));
-        else if (headHeld)
-            (neckBend, headBend) = (Inside(neckLimit.SwingZ, wanted - headAngles.Z), headAngles.Z);
-        else if (plain)
-            // The sum past its limit: both shrink by the same share.
-            (neckBend, headBend) = (neckAngles.Z * wanted / sum, headAngles.Z * wanted / sum);
-        else
-        {
-            // Scaling by wanted / sum could multiply the bends or flip them: the change is split instead.
-            var (change, size) = (wanted - sum, MathF.Abs(neckAngles.Z) + MathF.Abs(headAngles.Z));
-            var share = size > 1e-3f ? MathF.Abs(neckAngles.Z) / size : .5f;
-            (neckBend, headBend) = (Inside(neckLimit.SwingZ, neckAngles.Z + change * share), Inside(headLimit.SwingZ, headAngles.Z + change * (1 - share)));
+            for (var pass = 0; pass < NaturalPose.Passes; pass++)
+            {
+                var (neckEdit, headEdit) = (room.Edit(neck, local[neck].Rotation), room.Edit(head, local[head].Rotation));
+                var (least, most) = room.TiltBand(neckEdit, headEdit, sum);
+                if (pass == 0 && most <= top && least >= bottom)
+                    return model;
+                var (up, down) = (most - sum, sum - least);
+                var wanted = up + down > forward - back ? (forward + back) / 2 - (up - down) / 2 : MathF.Max(back + down, MathF.Min(sum, forward - up));
+                // No further than the base's own tilt while the edits on it are next to nothing (there, it is the edits undone).
+                if (NaturalPose.Untouched(neckEdit) && NaturalPose.Untouched(headEdit) && (at - sum) * (wanted - at) > 0)
+                    wanted = at;
+                // Stop on the sum reached: there, or as near as the two ranges let it come.
+                if (MathF.Abs(wanted - sum) < NaturalPose.Settled)
+                {
+                    if (pass == 0)
+                        return model;
+                    break;
+                }
+                float neckBend, headBend;
+                if (neckHeld)
+                    (neckBend, headBend) = (neckAngles.Z, Inside(headLimit.SwingZ, wanted - neckAngles.Z));
+                else if (headHeld)
+                    (neckBend, headBend) = (Inside(neckLimit.SwingZ, wanted - headAngles.Z), headAngles.Z);
+                else
+                {
+                    // Scaling by wanted / sum could multiply the bends or flip them: the change is split instead, and what one's range cuts
+                    // off the other takes, as a locked one's does.
+                    var (change, size) = (wanted - sum, MathF.Abs(neckAngles.Z) + MathF.Abs(headAngles.Z));
+                    var share = size > 1e-3f ? MathF.Abs(neckAngles.Z) / size : .5f;
+                    neckBend = Inside(neckLimit.SwingZ, neckAngles.Z + change * share);
+                    headBend = Inside(headLimit.SwingZ, wanted - neckBend);
+                    neckBend = Inside(neckLimit.SwingZ, wanted - headBend);
+                }
+                if (MathF.Abs(neckBend + headBend - sum) < NaturalPose.Settled)
+                {
+                    if (pass == 0)
+                        return model;
+                    break;
+                }
+                (neckAngles, headAngles) = (neckAngles with { Z = neckBend }, headAngles with { Z = headBend });
+                local[neck] = local[neck] with { Rotation = JointLimits.FromAngles(neckRest, neckAngles) };
+                local[head] = local[head] with { Rotation = JointLimits.FromAngles(headRest, headAngles) };
+                sum = neckBend + headBend;
+            }
         }
         var target = (MotionTransform[])model.Clone();
-        local[neck] = local[neck] with { Rotation = JointLimits.FromAngles(neckRest, neckAngles with { Z = neckBend }) };
-        local[head] = local[head] with { Rotation = JointLimits.FromAngles(headRest, headAngles with { Z = headBend }) };
         // The head is below the neck (parents come first): one refresh from the neck carries both and everything under them.
         PinSolver.Refresh(skeleton, local, target, neck);
         return target;
@@ -491,43 +549,165 @@ internal sealed class PoseHintBook
 }
 
 /// <summary>
-/// How far the base pose under the edits still swings from where it is now (<see cref="BaseSwing.For"/>): for each bone and axis (twist,
-/// side, bend; degrees), up to its most and down to its least over <see cref="BaseSwing.Window"/>, and the same for the neck and head's bends
-/// together (a channel of its own, so the two moving against each other swing it not at all). All 0 for a still base. With
-/// <paramref name="at"/> and <paramref name="tiltAt"/>, where the base itself is now (its angles as <see cref="JointLimits.Angles"/> gives
-/// them), so the base's own excess can be told from the user's.
+/// The base pose's turns under the edits over its cycle (<see cref="BaseSwing.For"/>): for each bone read, its local turn now, the local
+/// turns the base had at the reads <see cref="BaseSwing"/> kept over <see cref="BaseSwing.Window"/> (one per sixtieth of a second), and its
+/// own least and most per <see cref="BaseSwing.Bucket"/>; for the neck and head, both their turns at those reads and their bends' sum's
+/// least and most (a channel of its own, so the two moving against each other swing it not at all). An edit is a bone's turn on top of the base's local turn
+/// (<see cref="OffsetConverter"/> writes it as <c>base local x offset</c>, so the same at every frame whatever the base does), so the posed
+/// cycle is <see cref="Edit"/> on each turn held: <see cref="Band"/> and <see cref="TiltBand"/> read it, <see cref="Own"/> and
+/// <see cref="TiltOwn"/> the base's own. It reads the swing's ring as it is: valid until the swing's next <see cref="BaseSwing.Add"/>.
 /// </summary>
-internal sealed class BaseRoom(Vector3[] up, Vector3[] down, float tiltUp, float tiltDown, Vector3[]? at = null, float? tiltAt = null)
+internal sealed class BaseRoom
 {
-    public float TiltUp { get; } = tiltUp;
+    /// <summary>A room with no reads: every bone and the tilt read as they stand, bit for bit the plain hints and Fix.</summary>
+    public static readonly BaseRoom None = new(null, [], [], [], [], 0, [], -1, -1, [], [], [], [], [], 0);
 
-    public float TiltDown { get; } = tiltDown;
+    private readonly SkeletonDescription? skeleton;
+    // By the skeleton's index, the bone's place among the reads (-1 for none); by place, its local turn now.
+    private readonly int[] place;
+    private readonly Quaternion[] now;
+    // The ring's turns, (slot * count + place) * PerBone + which, and its tilt pairs, (slot * PerBone + which) * 2; the slots in the window.
+    private readonly Quaternion[] turns, tiltTurns;
+    private readonly int[] slots;
+    private readonly int count;
+    // The neck and the head, by the skeleton's index (-1 without).
+    private readonly int neck, head;
+    // The base's own least and most per bucket and place (its angles unwrapped along the reads), and the tilt's per bucket; the latest read's
+    // angles by place and its tilt, on the same run.
+    private readonly Vector3[] least, most, newest;
+    private readonly float[] tiltLeast, tiltMost;
+    private readonly float newestTilt;
 
-    /// <summary>The neck and head's bends' sum in the base now; null when not known.</summary>
-    public float? TiltAt { get; } = tiltAt;
+    internal BaseRoom(SkeletonDescription? skeleton, int[] place, Quaternion[] now, Quaternion[] turns, int[] slots, int count, Quaternion[] tiltTurns,
+        int neck, int head, Vector3[] least, Vector3[] most, Vector3[] newest, float[] tiltLeast, float[] tiltMost, float newestTilt)
+    {
+        (this.skeleton, this.place, this.now, this.turns, this.slots, this.count, this.tiltTurns, this.neck, this.head) =
+            (skeleton, place, now, turns, slots, count, tiltTurns, neck, head);
+        (this.least, this.most, this.newest, this.tiltLeast, this.tiltMost, this.newestTilt) = (least, most, newest, tiltLeast, tiltMost, newestTilt);
+    }
 
-    /// <summary>The bone's room up and down, by the skeleton's index; none for a bone not read.</summary>
-    public (Vector3 Up, Vector3 Down) Of(int bone) => bone >= 0 && bone < up.Length ? (up[bone], down[bone]) : (Vector3.Zero, Vector3.Zero);
+    /// <summary>Whether the room holds turns for the bone (by the skeleton's index).</summary>
+    public bool Reads(int bone) => skeleton != null && bone >= 0 && bone < place.Length && place[bone] >= 0 && slots.Length > 0;
 
-    /// <summary>The bone's angles in the base now, by the skeleton's index; null when not known.</summary>
-    public Vector3? At(int bone) => at != null && bone >= 0 && bone < at.Length ? at[bone] : null;
+    /// <summary>Whether the room holds the neck and head's pairs.</summary>
+    public bool HasTilt => Reads(neck) && Reads(head);
+
+    /// <summary>The edit that puts the bone's base turn now on <paramref name="posed"/> (its local turn as posed now): base⁻¹ x posed, the offset's own side.</summary>
+    public Quaternion Edit(int bone, Quaternion posed) => Quaternion.Normalize(Quaternion.Inverse(now[place[bone]]) * Quaternion.Normalize(posed));
+
+    /// <summary>
+    /// The least and most per axis of the bone's angles with <paramref name="edit"/> on each turn the room holds, taking in
+    /// <paramref name="near"/> (the posed angles now), each read across the ±180° seam from <paramref name="near"/> (<see cref="Seam"/>) so a
+    /// twist through it stays one run.
+    /// </summary>
+    public (Vector3 Least, Vector3 Most) Band(int bone, Quaternion edit, Vector3 near)
+    {
+        var rest = skeleton!.Bones[bone].Reference.Rotation;
+        var (least, most) = (near, near);
+        var first = place[bone] * BaseSwing.PerBone;
+        foreach (var slot in slots)
+        {
+            var start = slot * count * BaseSwing.PerBone + first;
+            for (var k = 0; k < BaseSwing.PerBone; k++)
+            {
+                var a = JointLimits.Angles(rest, turns[start + k] * edit);
+                a = a with { X = Seam(a.X, near.X) };
+                (least, most) = (Vector3.Min(least, a), Vector3.Max(most, a));
+            }
+        }
+        return (least, most);
+    }
+
+    /// <summary>
+    /// A twist <paramref name="angle"/> carried a whole turn across ±180° when it and <paramref name="near"/> lie on either side of that seam, so
+    /// a cycle through it stays one run; elsewhere as it is, so a band wider than half a turn isn't folded. Only the twist goes round: the swing
+    /// parts are a rotation vector's, which past 180° flips to the other side rather than going on, so they are read as they are (a bend
+    /// swinging from -160° to 25° stays that band).
+    /// </summary>
+    private static float Seam(float angle, float near) =>
+        MathF.Abs(angle) > 90 && MathF.Abs(near) > 90 && MathF.Abs(angle - near) > 180 ? angle + MathF.CopySign(360, near) : angle;
+
+    /// <summary>
+    /// The base's own band on the bone, about the base now: <see cref="Band"/> with no edit, read off each bucket's own least and most over
+    /// every read (which take in every turn held) rather than off the turns.
+    /// </summary>
+    public (Vector3 Least, Vector3 Most) Own(int bone)
+    {
+        var p = place[bone];
+        var (low, high) = (newest[p], newest[p]);
+        foreach (var slot in slots)
+            (low, high) = (Vector3.Min(low, least[slot * count + p]), Vector3.Max(high, most[slot * count + p]));
+        var at = At(bone)!.Value;
+        return (at - (newest[p] - low), at + (high - newest[p]));
+    }
+
+    /// <summary>The bone's angles in the base now, by the skeleton's index; null for a bone not read.</summary>
+    public Vector3? At(int bone) => Reads(bone) ? JointLimits.Angles(skeleton!.Bones[bone].Reference.Rotation, now[place[bone]]) : null;
+
+    /// <summary>The bone's room up to its own most and down to its least from the base now, by the skeleton's index; none for a bone not read.</summary>
+    public (Vector3 Up, Vector3 Down) Of(int bone)
+    {
+        if (At(bone) is not { } at)
+            return (Vector3.Zero, Vector3.Zero);
+        var (least, most) = Own(bone);
+        return (most - at, at - least);
+    }
+
+    /// <summary>The neck and head's bends' sum in the base now; null without them.</summary>
+    public float? TiltAt => HasTilt ? At(neck)!.Value.Z + At(head)!.Value.Z : null;
+
+    /// <summary>The least and most of the neck's and head's bends' sum with their edits on each pair the room holds, taking in <paramref name="near"/> (the posed sum now).</summary>
+    public (float Least, float Most) TiltBand(Quaternion neckEdit, Quaternion headEdit, float near)
+    {
+        var (neckRest, headRest) = (skeleton!.Bones[neck].Reference.Rotation, skeleton.Bones[head].Reference.Rotation);
+        var (least, most) = (near, near);
+        foreach (var slot in slots)
+            for (var k = slot * BaseSwing.PerBone * 2; k < (slot + 1) * BaseSwing.PerBone * 2; k += 2)
+            {
+                var sum = JointLimits.Angles(neckRest, tiltTurns[k] * neckEdit).Z + JointLimits.Angles(headRest, tiltTurns[k + 1] * headEdit).Z;
+                (least, most) = (MathF.Min(least, sum), MathF.Max(most, sum));
+            }
+        return (least, most);
+    }
+
+    /// <summary>The base's own tilt band, about the base now: <see cref="TiltBand"/> with no edits, read off each bucket's least and most.</summary>
+    public (float Least, float Most) TiltOwn()
+    {
+        var (low, high) = (newestTilt, newestTilt);
+        foreach (var slot in slots)
+            (low, high) = (MathF.Min(low, tiltLeast[slot]), MathF.Max(high, tiltMost[slot]));
+        var at = TiltAt!.Value;
+        return (at - (newestTilt - low), at + (high - newestTilt));
+    }
+
+    /// <summary>The base tilt's room up to its own most from now; 0 without the neck and head.</summary>
+    public float TiltUp => HasTilt ? TiltOwn().Most - TiltAt!.Value : 0;
+
+    /// <summary>The base tilt's room down to its own least from now; 0 without the neck and head.</summary>
+    public float TiltDown => HasTilt ? TiltAt!.Value - TiltOwn().Least : 0;
 }
 
 /// <summary>
 /// How the posed actor's base pose swings by itself (an idle playing with no motion freeze, its elbow swinging some 18°): each limited bone's
-/// local angles (twist, side, bend, <see cref="JointLimits.Angles"/>) and the neck and head's bends together, read every frame off the base
-/// pose under the edits (<see cref="Add"/>), each unwrapped against the read before so a twist across ±180° stays one run; their least and
-/// most per <see cref="Bucket"/> of time over the last <see cref="Window"/> seconds, and the latest read, give where the base is in its cycle
-/// (<see cref="For"/>). The hints read an edit at the base's worst phase and Fix places it so that phase stays in range
-/// (<see cref="PoseHints.Check"/>, <see cref="PoseHints.Fixed"/>), so the animation's own motion never counts against the user's edit. The
-/// base pose is the game's, before the edits, so an edit, an undo, a Reset or an import leaves the reads as they are. One actor at a time:
-/// another actor or another skeleton starts it again, as do <see cref="Reset"/> (GPose ended) and <see cref="ForgetActor"/> (the actor went).
-/// Memory is fixed by the window and the bones, whatever the frame rate.
+/// local turn and its angles (twist, side, bend, <see cref="JointLimits.Angles"/>), and the neck and head's bends together, read every frame
+/// off the base pose under the edits (<see cref="Add"/>), the angles unwrapped against the read before so a twist across ±180° stays one run.
+/// Per <see cref="Bucket"/> of time over the last <see cref="Window"/> seconds it keeps, for each bone, its least and most on each axis over
+/// every read (the base's own band) and the local turns of the first read in each sixtieth of a second (<see cref="PerBone"/>), and for the
+/// neck and head their bends' sum's least and most and both their turns at those same reads; with the latest read they give the base's cycle
+/// (<see cref="For"/>, <see cref="BaseRoom"/>). The turns kept are every read at 60 a second or fewer, so the posed cycle is read exactly
+/// there. At a higher frame rate the posed cycle's extreme can fall between two kept reads, some 1/60 s apart, and is read short: measured on
+/// a 25° swing under random edits up to 150°, 0.001° on a GPose idle (a 10 s cycle) at 144 and 360 a second, but up to 1.4° at 3 Hz and 3°
+/// at 6 Hz (a limit kept for memory and the check's time: holding those would take several times the turns). Reading short only ever loses a
+/// hint's degrees, never makes one, as the base's own band is read over every read. The hints read an edit at the posed cycle's worst phase and Fix places it
+/// so that phase stays in range (<see cref="PoseHints.Check"/>, <see cref="PoseHints.Fixed"/>), so the animation's own motion never counts
+/// against the user's edit. The base pose is the game's, before the edits, so an edit, an undo, a Reset or an import leaves the reads as they
+/// are. One actor at a time: another actor or another skeleton starts it again, as do <see cref="Reset"/> (GPose ended) and
+/// <see cref="ForgetActor"/> (the actor went). Memory is fixed by the window and the bones, whatever the frame rate.
 /// <list type="bullet">
-/// <item>Warm-up: the room is what the reads so far show, so in the first cycle after a start it can be less than the whole swing (none with
-/// under two reads).</item>
+/// <item>Warm-up: the room is what the reads so far show, so in the first cycle after a start it can be less than the whole swing (with one read,
+/// the base as it stands).</item>
 /// <item>Freeze: a base pose that hasn't moved at all since a read at least <see cref="SameRead"/> and at most <see cref="Gap"/> seconds
-/// before (motion frozen or paused) drops the older reads, so its room is none, as before. After a longer gap (the window closed, the actor
+/// before (motion frozen or paused) drops the older reads, so its room holds the base as it stands: no swing, its own excess still not counting. After a longer gap (the window closed, the actor
 /// not read) only the reads older than the window go.</item>
 /// <item>Left as they are: a cycle longer than the window shows only the part of it the window holds, and a base that holds still for a
 /// while inside its cycle (still segments, a pose held between moves) keeps the room it swung before, as long as the window holds that.</item>
@@ -549,24 +729,32 @@ internal sealed class BaseSwing
     /// <summary>How much time, in seconds, one bucket's least and most take in.</summary>
     public const double Bucket = .1;
 
+    /// <summary>The turns kept per bone and bucket: the first read of each sixth of it (1/60 s), so every read at 60 a second or fewer.</summary>
+    public const int PerBone = 6;
+
     // Buckets in the ring: the window's and one more, so the oldest one partly in it is still held.
     private const int Buckets = (int)(Window / Bucket) + 1;
 
-    // Per bucket: which one it holds (by its start, in buckets; long.MinValue for none), its reads, and per bone read its least and most,
-    // bucket-major; the tilt's least and most.
+    // Per bucket: which one it holds (by its start, in buckets; long.MinValue for none), its reads, the last sixth it kept a read of, and per
+    // bone read its least and most (over every read), bucket-major, with its kept turns (PerBone per bone); the tilt's least and most, and
+    // the neck's and head's turns at each kept read (pairs).
     private readonly long[] held = new long[Buckets];
-    private readonly int[] reads = new int[Buckets];
+    private readonly int[] reads = new int[Buckets], kept = new int[Buckets];
     private Vector3[] least = [], most = [];
+    private Quaternion[] turns = [];
     private readonly float[] tiltLeast = new float[Buckets], tiltMost = new float[Buckets];
-    // The latest read and the one being taken (swapped after each, so neither is made again per frame).
+    private readonly Quaternion[] tiltTurns = new Quaternion[Buckets * PerBone * 2];
+    // The latest read and the one being taken, angles and turns (swapped after each, so neither is made again per frame).
     private Vector3[] newest = [], reading = [];
+    private Quaternion[] newestTurns = [], readingTurns = [];
     private double newestTime;
     private float newestTilt;
     private bool hasNewest;
     private int actor = -1;
     private SkeletonDescription? skeleton;
-    // The bones read (those with a parent and a range), and the neck's and head's places among them (-1 without).
-    private int[] bones = [];
+    // The bones read (those with a parent and a range), each bone's place among them by the skeleton's index (-1 for none), and the neck's
+    // and head's places (-1 without).
+    private int[] bones = [], place = [];
     private int neck = -1, head = -1;
     private BaseRoom? room;
 
@@ -586,16 +774,23 @@ internal sealed class BaseSwing
             Reset();
             (this.actor, this.skeleton) = (actor, skeleton);
             bones = [.. Enumerable.Range(0, skeleton.Bones.Length).Where(b => skeleton.Bones[b].Parent >= 0 && JointLimits.For(skeleton, b) != null)];
+            place = new int[skeleton.Bones.Length];
+            Array.Fill(place, -1);
+            for (var i = 0; i < bones.Length; i++)
+                place[bones[i]] = i;
             var index = MotionMath.Index(skeleton);
-            (neck, head) = (index.TryGetValue("j_kubi", out var n) ? Array.IndexOf(bones, n) : -1, index.TryGetValue("j_kao", out var h) ? Array.IndexOf(bones, h) : -1);
+            (neck, head) = (index.TryGetValue("j_kubi", out var n) ? place[n] : -1, index.TryGetValue("j_kao", out var h) ? place[h] : -1);
             (newest, reading) = (new Vector3[bones.Length], new Vector3[bones.Length]);
+            (newestTurns, readingTurns) = (new Quaternion[bones.Length], new Quaternion[bones.Length]);
             (least, most) = (new Vector3[Buckets * bones.Length], new Vector3[Buckets * bones.Length]);
+            turns = new Quaternion[Buckets * bones.Length * PerBone];
         }
         for (var i = 0; i < bones.Length; i++)
         {
             var bone = skeleton.Bones[bones[i]];
-            var at = JointLimits.Angles(bone.Reference.Rotation, MotionMath.Relative(basePose[bone.Parent], basePose[bones[i]]).Rotation);
-            reading[i] = hasNewest ? Unwrapped(at, newest[i]) : at;
+            var turn = MotionMath.Relative(basePose[bone.Parent], basePose[bones[i]]).Rotation;
+            var at = JointLimits.Angles(bone.Reference.Rotation, turn);
+            (reading[i], readingTurns[i]) = (hasNewest ? Unwrapped(at, newest[i]) : at, turn);
         }
         var tilt = neck >= 0 && head >= 0 ? reading[neck].Z + reading[head].Z : 0;
         if (hasNewest && newest.AsSpan().SequenceEqual(reading))
@@ -610,26 +805,46 @@ internal sealed class BaseSwing
         var id = (long)Math.Floor(seconds / Bucket);
         var slot = (int)(((id % Buckets) + Buckets) % Buckets);
         var start = slot * bones.Length;
+        // Which sixth of the bucket the read falls in: the first read of each is the one kept.
+        var sixth = Math.Clamp((int)((seconds / Bucket - id) * PerBone), 0, PerBone - 1);
         if (held[slot] != id)
         {
-            (held[slot], reads[slot], tiltLeast[slot], tiltMost[slot]) = (id, 0, tilt, tilt);
+            (held[slot], reads[slot], tiltLeast[slot], tiltMost[slot], kept[slot]) = (id, 0, tilt, tilt, sixth);
             reading.CopyTo(least, start);
             reading.CopyTo(most, start);
+            // Every sixth starts as this read, so one a slow frame rate skips holds a read of the bucket too.
+            for (var i = 0; i < bones.Length; i++)
+                turns.AsSpan((start + i) * PerBone, PerBone).Fill(readingTurns[i]);
+            if (neck >= 0 && head >= 0)
+                for (var k = 0; k < PerBone; k++)
+                    (tiltTurns[(slot * PerBone + k) * 2], tiltTurns[(slot * PerBone + k) * 2 + 1]) = (readingTurns[neck], readingTurns[head]);
+        }
+        else if (sixth > kept[slot])
+        {
+            kept[slot] = sixth;
+            for (var i = 0; i < bones.Length; i++)
+                turns[(start + i) * PerBone + sixth] = readingTurns[i];
+            if (neck >= 0 && head >= 0)
+                (tiltTurns[(slot * PerBone + sixth) * 2], tiltTurns[(slot * PerBone + sixth) * 2 + 1]) = (readingTurns[neck], readingTurns[head]);
         }
         for (var i = 0; i < bones.Length; i++)
             (least[start + i], most[start + i]) = (Vector3.Min(least[start + i], reading[i]), Vector3.Max(most[start + i], reading[i]));
         (tiltLeast[slot], tiltMost[slot]) = (MathF.Min(tiltLeast[slot], tilt), MathF.Max(tiltMost[slot], tilt));
         reads[slot]++;
         (newest, reading) = (reading, newest);
+        (newestTurns, readingTurns) = (readingTurns, newestTurns);
         (newestTime, newestTilt, hasNewest) = (seconds, tilt, true);
         room = null;
     }
 
     /// <summary><paramref name="at"/> with each angle moved by whole turns to lie within half a turn of <paramref name="before"/>.</summary>
-    private static Vector3 Unwrapped(Vector3 at, Vector3 before) => at + 360 * new Vector3(
+    internal static Vector3 Unwrapped(Vector3 at, Vector3 before) => at + 360 * new Vector3(
         MathF.Round((before.X - at.X) / 360), MathF.Round((before.Y - at.Y) / 360), MathF.Round((before.Z - at.Z) / 360));
 
-    /// <summary>The base's room from its latest read for <paramref name="actor"/> on <paramref name="skeleton"/>, for the checker and Fix; null when it isn't the one read or has under two reads.</summary>
+    /// <summary>
+    /// The base's cycle up to its latest read for <paramref name="actor"/> on <paramref name="skeleton"/>, for the checker and Fix, valid until
+    /// the next <see cref="Add"/>; null when it isn't the one read.
+    /// </summary>
     public BaseRoom? For(int actor, SkeletonDescription skeleton)
     {
         if (actor != this.actor || !ReferenceEquals(skeleton, this.skeleton) || !hasNewest)
@@ -637,34 +852,28 @@ internal sealed class BaseSwing
         if (room != null)
             return room;
         var (now, oldest) = ((long)Math.Floor(newestTime / Bucket), (long)Math.Floor((newestTime - Window) / Bucket));
-        var (low, high) = (newest.ToArray(), newest.ToArray());
-        var (tiltLow, tiltHigh, count) = (newestTilt, newestTilt, 0);
+        var (count, inWindow) = (0, 0);
+        Span<int> window = stackalloc int[Buckets];
         for (var slot = 0; slot < Buckets; slot++)
         {
             if (held[slot] < oldest || held[slot] > now)
                 continue;
             count += reads[slot];
-            for (var i = 0; i < bones.Length; i++)
-                (low[i], high[i]) = (Vector3.Min(low[i], least[slot * bones.Length + i]), Vector3.Max(high[i], most[slot * bones.Length + i]));
-            (tiltLow, tiltHigh) = (MathF.Min(tiltLow, tiltLeast[slot]), MathF.Max(tiltHigh, tiltMost[slot]));
+            window[inWindow++] = slot;
         }
-        if (count < 2)
+        // A single read (the first, or a frozen base's: the freeze dropped the rest) is a room too: its band is the base as it stands, so the
+        // base's own excess still doesn't count.
+        if (count < 1)
             return null;
-        var (up, down, at) = (new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length]);
-        for (var i = 0; i < bones.Length; i++)
-            (up[bones[i]], down[bones[i]], at[bones[i]]) = (high[i] - newest[i], newest[i] - low[i], Wrapped(newest[i]));
-        return room = new BaseRoom(up, down, tiltHigh - newestTilt, newestTilt - tiltLow, at,
-            neck >= 0 && head >= 0 ? Wrapped(newest[neck]).Z + Wrapped(newest[head]).Z : null);
+        return room = new BaseRoom(skeleton, place, [.. newestTurns], turns, window[..inWindow].ToArray(), bones.Length, tiltTurns,
+            neck >= 0 && head >= 0 ? bones[neck] : -1, neck >= 0 && head >= 0 ? bones[head] : -1, least, most, [.. newest], tiltLeast, tiltMost, newestTilt);
     }
-
-    /// <summary><paramref name="at"/> back within half a turn of 0, as <see cref="JointLimits.Angles"/> gives angles.</summary>
-    private static Vector3 Wrapped(Vector3 at) => at - 360 * new Vector3(MathF.Round(at.X / 360), MathF.Round(at.Y / 360), MathF.Round(at.Z / 360));
 
     /// <summary>Forgets every read: GPose ended.</summary>
     public void Reset()
     {
         Array.Fill(held, long.MinValue);
-        (room, actor, skeleton, bones, neck, head, hasNewest) = (null, -1, null, [], -1, -1, false);
+        (room, actor, skeleton, bones, place, neck, head, hasNewest) = (null, -1, null, [], [], -1, -1, false);
     }
 
     /// <summary>Forgets the reads when they are <paramref name="actor"/>'s.</summary>

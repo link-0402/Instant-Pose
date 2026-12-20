@@ -30,6 +30,9 @@ internal static class PoseHintScenarios
         Scenarios.Run(SwingRoomPerAxis);
         Scenarios.Run(SwingReads);
         Scenarios.Run(SwingEdges);
+        Scenarios.Run(CoupledSwing);
+        Scenarios.Run(SwingFixHolds);
+        Scenarios.Run(SwingReadsEveryFrame);
         Scenarios.Run(FixAndFixAllOneUndoStepEach);
         Scenarios.Run(OnlyEditedBonesFlagged);
         Scenarios.Run(IgnorePerActorUntilCleared);
@@ -343,7 +346,7 @@ internal static class PoseHintScenarios
                 $"{least}° past: Fix at the peak and at the trough give the same band, its top the margin inside the edge");
         }
         // No room: bit for bit the plain hints and Fix.
-        var still = new BaseRoom(new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length], 0, 0);
+        var still = BaseRoom.None;
         var over = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + 30)), (at("j_kubi"), new(0, 0, 40)), (at("j_kao"), new(0, 0, 35)));
         var plain = PoseHints.Check(skeleton, over);
         Assertions.Check(PoseHints.Check(skeleton, over, null, still).SequenceEqual(plain) &&
@@ -437,21 +440,20 @@ internal static class PoseHintScenarios
         Assertions.Check(MathF.Abs(moreFixed - Elbow(Wide(25))) < .1f,
             $"its Fix goes no further than the base's own band: the elbow back to the base's {Elbow(Wide(25)):F2}° ({moreFixed:F2}°)");
 
-        // Clamp's centring: room built straight, 0.6 of the width each way, on an elbow 5° past.
-        var (up, down) = (new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length]);
-        (up[elbow], down[elbow]) = (new(0, 0, .6f * width), new(0, 0, .6f * width));
-        var room = new BaseRoom(up, down, 0, 0);
-        var past = NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, bend.Hi + 5)));
-        var centred = Elbow(PoseHints.Fixed(skeleton, past, PoseHints.Check(skeleton, past, null, room), null, room));
+        // Clamp's centring: the fixed cycle (the base's own, 1.1 times the width) sits centred in the range.
+        var fixedWide = OffsetConverter.ToOffsets(partial, Wide(25), PoseHints.Fixed(skeleton, morePosed, PoseHints.Check(skeleton, morePosed, null, wideRooms[25]), null, wideRooms[25]));
+        var wideCycle = phases.Select(t => Elbow(OffsetConverter.Placed(partial, Wide(t), fixedWide))).ToArray();
         var taken = bend.Taking(0);
-        Assertions.Check(MathF.Abs(centred - (taken.Lo + taken.Hi) / 2) < .05f, $"a cycle too wide for the range is centred in it ({centred:F2}° against {(taken.Lo + taken.Hi) / 2:F2}°)");
+        var centred = (wideCycle.Min() + wideCycle.Max()) / 2;
+        Assertions.Check(MathF.Abs(centred - (taken.Lo + taken.Hi) / 2) < .1f, $"a cycle too wide for the range is centred in it ({centred:F2}° against {(taken.Lo + taken.Hi) / 2:F2}°)");
 
-        // The tilt's Fix with room.
+        // The tilt's Fix with room: the neck and head nodding by themselves (each by the same bend), edited on top, fixed at the cycle's trough.
         var (neck, head) = (at("j_kubi"), at("j_kao"));
-        (float Neck, float Head) Tilted(float neckBend, float headBend, float tiltUp, float tiltDown)
+        (float Neck, float Head) Tilted(Func<double, float> nod, float neckEdit, float headEdit)
         {
-            var nodded = NaturalScenarios.Posed(skeleton, (neck, new(0, 0, neckBend)), (head, new(0, 0, headBend)));
-            var tiltRoom = new BaseRoom(new Vector3[skeleton.Bones.Length], new Vector3[skeleton.Bones.Length], tiltUp, tiltDown);
+            MotionTransform[] Nodding(double t) => NaturalScenarios.Posed(skeleton, (neck, new(0, 0, nod(t))), (head, new(0, 0, nod(t))));
+            var tiltRoom = RoomAt(Nodding, 27.5);
+            var nodded = NaturalScenarios.Posed(skeleton, (neck, new(0, 0, nod(27.5) + neckEdit)), (head, new(0, 0, nod(27.5) + headEdit)));
             var local = MotionMath.LocalSpace(skeleton, PoseHints.Fixed(skeleton, nodded, PoseHints.Check(skeleton, nodded, null, tiltRoom), null, tiltRoom));
             return (JointLimits.Angles(skeleton.Bones[neck].Reference.Rotation, local[neck].Rotation).Z, JointLimits.Angles(skeleton.Bones[head].Reference.Rotation, local[head].Rotation).Z);
         }
@@ -459,15 +461,18 @@ internal static class PoseHintScenarios
             Limit(skeleton, neck).SwingZ.Taking(0) is var n && bends.Neck >= n.Lo && bends.Neck <= n.Hi &&
             Limit(skeleton, head).SwingZ.Taking(0) is var h && bends.Head >= h.Lo && bends.Head <= h.Hi;
         var (forward, back) = (PoseHints.HeadTiltForward - PoseHints.FixMargin, -(PoseHints.HeadTiltBack - PoseHints.FixMargin));
-        var against = Tilted(20, -19.5f, 60, 0);
-        Assertions.Check(MathF.Abs(against.Neck + against.Head - (forward - 60)) < .1f && MathF.Abs(against.Neck) < 21 && MathF.Abs(against.Head) < 22 && Within(against),
-            $"neck and head 20/-19.5° with 60° of room up: the sum to {forward - 60}°, neither bend multiplied ({against.Neck:F2}/{against.Head:F2}°)");
-        var wide = Tilted(30, 20, 70, 60);
-        var middle = (forward + back) / 2 - 5;
+        // The base's tilt -40..18° (58° up from its trough), edited to 20/-15°: the cycle 5..63°, its fix across zero.
+        var against = Tilted(t => -20 + 14.5f * (1 + Wave(t)), 40, 5);
+        Assertions.Check(MathF.Abs(against.Neck + against.Head - (forward - 58)) < .1f && MathF.Abs(against.Neck) < 21 && MathF.Abs(against.Head) < 22 && Within(against),
+            $"neck and head 20/-15° with 58° of room up: the sum to {forward - 58}°, neither bend multiplied ({against.Neck:F2}/{against.Head:F2}°)");
+        // The base's tilt -68..62° (130°, wider than the limits' 120°), centred between them, edited 10° forward.
+        var wide = Tilted(t => -1.5f + 32.5f * Wave(t), 5, 5);
+        var middle = (forward + back) / 2 - 65;
         Assertions.Check(MathF.Abs(wide.Neck + wide.Head - middle) < .1f && Within(wide),
-            $"a tilt cycle too wide for its limits is centred between them ({wide.Neck + wide.Head:F2}° against {middle:F2}°)");
-        var straight = Tilted(0, 0, 70, 0);
-        Assertions.Check(MathF.Abs(straight.Neck - (forward - 70) / 2) < .1f && MathF.Abs(straight.Head - (forward - 70) / 2) < .1f,
+            $"a tilt cycle too wide for its limits is centred between them (from {wide.Neck + wide.Head:F2}° against {middle:F2}°)");
+        // The base's tilt -10..52°, edited to straight now: the cycle 0..62°.
+        var straight = Tilted(t => -5 + 15.5f * (1 + Wave(t)), 5, 5);
+        Assertions.Check(MathF.Abs(straight.Neck - (forward - 62) / 2) < .1f && MathF.Abs(straight.Head - (forward - 62) / 2) < .1f,
             $"neck and head straight: the change split evenly ({straight.Neck:F2}/{straight.Head:F2}°)");
 
         // Reads at 360 a second: the same room as at 4, in fixed memory, and a freeze still drops it.
@@ -479,7 +484,300 @@ internal static class PoseHintScenarios
             frozen.Add(201, skeleton, Idle(t), t);
         for (var t = 10d; t <= 10.5; t += 1d / 360)
             frozen.Add(201, skeleton, Idle(10), t);
-        Assertions.Check(frozen.For(201, skeleton) == null, "at 360 reads a second, a base that stopped for half a second has no room");
+        Assertions.Check(frozen.For(201, skeleton) is { } stopped && stopped.Of(elbow) == (Vector3.Zero, Vector3.Zero),
+            "at 360 reads a second, a base that stopped for half a second has no swing left: its room is the base as it stands");
+    }
+
+    /// <summary>
+    /// The in-game case offline (GPose idle, the left elbow edited -150° about the model's X): the elbow's base swings on its bend and its twist
+    /// at once, a quarter cycle apart and a little sideways, over a 10 s cycle. The edit's turn mixes that swing across the axes, so the posed
+    /// angles aren't the base's plus a constant; read through the base's turns (<see cref="BaseRoom"/>) the edit is flagged at all 40 phases with
+    /// steady degrees, and after Fix all no hint comes back at any phase, wherever in the cycle it was fixed. A side axis 1° past under a
+    /// bending base is flagged at every phase, and the edit with an extra 30° twist reads steady. The check's time on a 60 fps window is printed.
+    /// </summary>
+    static void CoupledSwing()
+    {
+        var (partial, skeleton, at) = Setup();
+        var elbow = at("j_ude_b_l");
+        static float Wave(double t, double shift = 0) => MathF.Sin((float)(2 * Math.PI * t / 10 + shift));
+        MotionTransform[] Coupled(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(10 + 20 * Wave(t, Math.PI / 2), 4 * Wave(t, 1), -70 + 25 * Wave(t))));
+        MotionTransform[] Bending(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, -60 + 9 * Wave(t))));
+        BaseRoom RoomAt(Func<double, MotionTransform[]> basePose, double t)
+        {
+            var swing = new BaseSwing();
+            for (var s = t - 10; s <= t + 1e-6; s += .25)
+                swing.Add(201, skeleton, basePose(s), s);
+            return swing.For(201, skeleton)!;
+        }
+        var phases = Enumerable.Range(0, 40).Select(i => 20 + i * .25).ToArray();
+        var rooms = phases.ToDictionary(t => t, t => RoomAt(Coupled, t));
+        Vector3 Angles(MotionTransform[] pose) => JointLimits.Angles(skeleton.Bones[elbow].Reference.Rotation, MotionMath.LocalSpace(skeleton, pose)[elbow].Rotation);
+        var baseCycle = phases.Select(t => Angles(Coupled(t))).ToArray();
+        var moves = baseCycle.Aggregate(Vector3.Zero, (most, a) => Vector3.Max(most, a)) - baseCycle.Aggregate(new Vector3(float.MaxValue), (least, a) => Vector3.Min(least, a));
+        // The elbow turned about the model's X at phase t by degrees, the forearm and hand following; then twisted along the bone by twist.
+        BoneOffset[] ModelTurn(double t, float degrees, float twist = 0)
+        {
+            var pose = Coupled(t);
+            var local = MotionMath.LocalSpace(skeleton, pose);
+            var turned = Quaternion.CreateFromAxisAngle(Vector3.UnitX, degrees * MathF.PI / 180) * pose[elbow].Rotation;
+            var turn = Quaternion.Inverse(pose[skeleton.Bones[elbow].Parent].Rotation) * turned * Quaternion.CreateFromAxisAngle(Vector3.UnitX, twist * MathF.PI / 180);
+            local[elbow] = local[elbow] with { Rotation = Quaternion.Normalize(turn) };
+            return OffsetConverter.ToOffsets(partial, pose, MotionMath.ModelSpace(skeleton, local));
+        }
+        List<PoseHint> Said(Func<double, MotionTransform[]> basePose, Dictionary<double, BaseRoom> byPhase, BoneOffset[] edit, double t) =>
+            [.. PoseHints.Check(skeleton, OffsetConverter.Placed(partial, basePose(t), edit), null, byPhase[t]).Where(hint => hint.Bone == "j_ude_b_l")];
+        // Flagged at every phase, on the same axes, each axis's degrees within 1°.
+        (int Flagged, bool Same, float Spread, string First) Read(Func<double, MotionTransform[]> basePose, Dictionary<double, BaseRoom> byPhase, BoneOffset[] edit)
+        {
+            var said = phases.Select(t => Said(basePose, byPhase, edit, t)).ToArray();
+            var axes = said.Select(hints => string.Join(",", hints.Select(hint => hint.Axis).Order())).ToArray();
+            var spread = said.SelectMany(hints => hints).GroupBy(hint => hint.Axis).Select(axis => axis.Max(hint => hint.Degrees) - axis.Min(hint => hint.Degrees)).DefaultIfEmpty(0).Max();
+            return (said.Count(hints => hints.Count > 0), axes.Distinct().Count() == 1, spread, string.Join(", ", said[0].Select(hint => $"{hint.Axis} {hint.Degrees:F2}°")));
+        }
+        var edit = ModelTurn(20, -150);
+        var before = Read(Coupled, rooms, edit);
+        Assertions.Check(moves.X + moves.Y + moves.Z > 60, $"the coupled base moves {moves.X:F1}° in twist, {moves.Y:F1}° sideways and {moves.Z:F1}° in bend over its cycle");
+        Assertions.Check(before.Flagged == phases.Length && before.Same && before.Spread < 1,
+            $"the elbow turned -150° about the model's X: flagged at {before.Flagged} of {phases.Length} phases, the same axes at each ({before.Same}), " +
+            $"their degrees within {before.Spread:F2}° ({before.First})");
+        foreach (var fixAt in new[] { 20, 22.5, 25.75, 27.5 })
+        {
+            var posed = OffsetConverter.Placed(partial, Coupled(fixAt), edit);
+            var hints = PoseHints.Fixable(PoseHints.Check(skeleton, posed, null, rooms[fixAt]));
+            var fix = OffsetConverter.ToOffsets(partial, Coupled(fixAt), PoseHints.Fixed(skeleton, posed, hints, null, rooms[fixAt]));
+            var left = phases.Select(t => PoseHints.Check(skeleton, OffsetConverter.Placed(partial, Coupled(t), fix), null, rooms[t])).ToArray();
+            var plain = phases.Count(t => PoseHints.Check(skeleton, OffsetConverter.Placed(partial, Coupled(t), fix)).Count == 0);
+            var worst = left.SelectMany(found => found).Select(hint => $"{hint.Bone} {hint.Axis} {hint.Degrees:F2}°").FirstOrDefault() ?? "none";
+            Assertions.Check(left.All(found => found.Count == 0) && plain == phases.Length,
+                $"Fix all at {fixAt} s: no hint at any phase ({left.Count(found => found.Count == 0)} of {phases.Length}; worst {worst}), inside every range as it stands at {plain}");
+        }
+
+        // The side axis 1° past at the cycle's most sideways, under a base bending -60 ± 9°: the edit set at the trough (bend -69°) with the side s.
+        var bendRooms = phases.ToDictionary(t => t, t => RoomAt(Bending, t));
+        var side = Limit(skeleton, elbow).SwingY;
+        float MostSideways(float s)
+        {
+            var target = JointLimits.FromAngles(Quaternion.Identity, new(0, s, -69));
+            return Enumerable.Range(0, 400).Max(i => JointLimits.Angles(Quaternion.Identity,
+                Quaternion.CreateFromAxisAngle(Vector3.UnitZ, (9 + 9 * Wave(i * .025)) * MathF.PI / 180) * target).Y);
+        }
+        var (low, high) = (side.Hi - 30, side.Hi + 10);
+        for (var i = 0; i < 40; i++)
+            (low, high) = MostSideways((low + high) / 2) < side.Hi + 1 ? ((low + high) / 2, high) : (low, (low + high) / 2);
+        var sideways = OffsetConverter.ToOffsets(partial, Bending(27.5), NaturalScenarios.Posed(skeleton, (elbow, new(0, low, -69))));
+        var sideSaid = phases.Select(t => Said(Bending, bendRooms, sideways, t).Where(hint => hint.Axis == HintAxis.Side).Select(hint => hint.Degrees).DefaultIfEmpty(-1).Max()).ToArray();
+        Assertions.Check(sideSaid.All(degrees => MathF.Abs(degrees - 1) < .3f),
+            $"the side 1° past at the cycle's most sideways (set to {low:F2}° at the trough): flagged at {sideSaid.Count(degrees => degrees > 0)} of {phases.Length} phases ({sideSaid.Min():F2}..{sideSaid.Max():F2}°)");
+
+        // The edit with an extra 30° twist along the bone.
+        var twisted = Read(Coupled, rooms, ModelTurn(20, -150, 30));
+        Assertions.Check(twisted.Flagged == phases.Length && twisted.Same && twisted.Spread < 1,
+            $"with an extra 30° twist: flagged at {twisted.Flagged} of {phases.Length} phases, steady within {twisted.Spread:F2}° ({twisted.First})");
+
+        // The check's time on a window read at 60 a second, the room new each time as after a frame's read.
+        var live = new BaseSwing();
+        var time = 0d;
+        for (; time <= 10; time += 1d / 60)
+            live.Add(201, skeleton, Coupled(time), time);
+        var watch = new System.Diagnostics.Stopwatch();
+        var (one, every) = (TimeSpan.Zero, TimeSpan.Zero);
+        const int Runs = 20;
+        for (var run = 0; run < Runs; run++)
+        {
+            live.Add(201, skeleton, Coupled(time), time);
+            time += 1d / 60;
+            var posed = OffsetConverter.Placed(partial, Coupled(time), edit);
+            watch.Restart();
+            PoseHints.Check(skeleton, posed, b => b == elbow, live.For(201, skeleton));
+            one += watch.Elapsed;
+            live.Add(201, skeleton, Coupled(time), time);
+            time += 1d / 60;
+            watch.Restart();
+            PoseHints.Check(skeleton, posed, null, live.For(201, skeleton));
+            every += watch.Elapsed;
+        }
+        var limited = Enumerable.Range(0, skeleton.Bones.Length).Count(b => skeleton.Bones[b].Parent >= 0 && JointLimits.For(skeleton, b) != null);
+        Console.WriteLine($"  hint check on a 60 fps window: {one.TotalMilliseconds / Runs:F3} ms with one bone edited, {every.TotalMilliseconds / Runs:F3} ms with all {limited} limited bones");
+    }
+
+    static Quaternion RandomTurn(Random random, float maxDegrees)
+    {
+        var axis = Vector3.Normalize(new Vector3((float)random.NextDouble() * 2 - 1, (float)random.NextDouble() * 2 - 1, (float)random.NextDouble() * 2 - 1));
+        return Quaternion.CreateFromAxisAngle(axis, (float)random.NextDouble() * maxDegrees * MathF.PI / 180);
+    }
+
+    static BaseRoom SwingRoom(SkeletonDescription skeleton, Func<double, MotionTransform[]> basePose, double t, double step)
+    {
+        var swing = new BaseSwing();
+        for (var i = 0; i <= (int)Math.Round(10 / step); i++)
+            swing.Add(201, skeleton, basePose(t - 10 + i * step), t - 10 + i * step);
+        return swing.For(201, skeleton)!;
+    }
+
+    /// <summary>
+    /// Fix under a swinging base holds: on the coupled elbow, 100 seeded random edits up to 150° each leave no hint at any phase after one Fix
+    /// (it once stuck on the base's own value, which a turned edit no longer makes the unedited one), and a second Fix moves nothing. Fixing
+    /// the twist alone leaves a side axis 0.3° past (no hint) and an ignored 6° side hint where they were. The neck and head's tilt clears in
+    /// one click with a bone at its own bend's edge. A frozen base and a playing one give the same verdict: the base's own excess counts in
+    /// neither. A Fix that changes nothing is no undo step.
+    /// </summary>
+    static void SwingFixHolds()
+    {
+        var (partial, skeleton, at) = Setup();
+        var elbow = at("j_ude_b_l");
+        var limit = Limit(skeleton, elbow);
+        static float Wave(double t, double shift = 0) => MathF.Sin((float)(2 * Math.PI * t / 10 + shift));
+        MotionTransform[] Coupled(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(10 + 20 * Wave(t, Math.PI / 2), 4 * Wave(t, 1), -70 + 25 * Wave(t))));
+        Vector3 Angles(MotionTransform[] pose, int bone) => JointLimits.Angles(skeleton.Bones[bone].Reference.Rotation, MotionMath.LocalSpace(skeleton, pose)[bone].Rotation);
+        var phases = Enumerable.Range(0, 40).Select(i => 20 + i * .25).ToArray();
+        var rooms = phases.ToDictionary(t => t, t => SwingRoom(skeleton, Coupled, t, .25));
+        bool Elbow(int b) => b == elbow;
+
+        var random = new Random(11);
+        var (fixes, stuck, moved) = (0, 0, 0);
+        var worst = "none";
+        for (var trial = 0; trial < 100; trial++)
+        {
+            var t0 = phases[random.Next(phases.Length)];
+            var local = MotionMath.LocalSpace(skeleton, Coupled(t0));
+            local[elbow] = local[elbow] with { Rotation = Quaternion.Normalize(local[elbow].Rotation * RandomTurn(random, 150)) };
+            var edit = OffsetConverter.ToOffsets(partial, Coupled(t0), MotionMath.ModelSpace(skeleton, local));
+            var posed = OffsetConverter.Placed(partial, Coupled(t0), edit);
+            var hints = PoseHints.Fixable(PoseHints.Check(skeleton, posed, Elbow, rooms[t0]));
+            if (hints.Length == 0)
+                continue;
+            fixes++;
+            var fixedPose = PoseHints.Fixed(skeleton, posed, hints, null, rooms[t0]);
+            var fix = OffsetConverter.ToOffsets(partial, Coupled(t0), fixedPose);
+            var left = phases.SelectMany(t => PoseHints.Check(skeleton, OffsetConverter.Placed(partial, Coupled(t), fix), Elbow, rooms[t])).ToList();
+            if (left.Count > 0)
+                (stuck, worst) = (stuck + 1, $"{left.Max(hint => hint.Degrees):F2}° {left.MaxBy(hint => hint.Degrees).Axis}");
+            var again = PoseHints.Fixed(skeleton, fixedPose, PoseHints.Fixable(PoseHints.Check(skeleton, fixedPose, Elbow, rooms[t0])), null, rooms[t0]);
+            if (!Same(again, fixedPose, Enumerable.Range(0, again.Length)))
+                moved++;
+        }
+        Assertions.Check(fixes > 50 && stuck == 0 && moved == 0,
+            $"{fixes} random edits up to 150° on the coupled elbow, each fixed once: hints left at some phase after {stuck} (worst {worst}), a second Fix moved {moved}");
+
+        // The twist alone fixed under a base swinging sideways 30 ± 6° at bend -60°.
+        MotionTransform[] Sideways(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(0, 30 + 6 * Wave(t), -60)));
+        var sideRoom = SwingRoom(skeleton, Sideways, 27.5, 1d / 30);
+        foreach (var (sideNow, what) in new[] { (limit.SwingY.Hi - 11.7f, "0.3° past, no hint"), (limit.SwingY.Hi - 6, "6° past, its hint ignored") })
+        {
+            var posed = NaturalScenarios.Posed(skeleton, (elbow, new(limit.Twist.Hi + 10, sideNow, -60)));
+            var hints = PoseHints.Check(skeleton, posed, null, sideRoom).Where(hint => hint.Bone == "j_ude_b_l").ToList();
+            var fixedPose = PoseHints.Fixed(skeleton, posed, hints.Where(hint => hint.Axis == HintAxis.Twist), null, sideRoom);
+            var (before, after) = (Angles(posed, elbow), Angles(fixedPose, elbow));
+            Assertions.Check(hints.Any(hint => hint.Axis == HintAxis.Twist) && MathF.Abs(after.Y - before.Y) < .01f &&
+                             PoseHints.Check(skeleton, fixedPose, null, sideRoom).All(hint => hint.Axis != HintAxis.Twist),
+                $"the twist alone fixed, the side {what}: it stays ({before.Y:F2}° then {after.Y:F2}°), the twist comes in ({after.X:F2}°)");
+        }
+
+        // The tilt in one click, a bone at its own bend's edge.
+        var (neck, head) = (at("j_kubi"), at("j_kao"));
+        var (neckBend, headBend) = (Limit(skeleton, neck).SwingZ, Limit(skeleton, head).SwingZ);
+        foreach (var (amplitude, centre) in new[] { (0f, 0f), (5f, 0f), (25f, -7f) })
+        {
+            MotionTransform[] Nodding(double t) => NaturalScenarios.Posed(skeleton, (neck, new(0, 0, centre + amplitude * Wave(t))), (head, new(0, 0, centre + amplitude * Wave(t))));
+            var room = amplitude == 0 ? null : SwingRoom(skeleton, Nodding, 25, 1d / 30);
+            var starts = amplitude == 25 ? new[] { (-60f, headBend.Hi), (-60f, headBend.Hi - .5f), (-55f, headBend.Hi) }
+                : new[] { (neckBend.Hi - .5f, 45f), (neckBend.Hi, 40f), (neckBend.Hi - 2.5f, 50f) };
+            foreach (var (neckStart, headStart) in starts)
+            {
+                var posed = NaturalScenarios.Posed(skeleton, (neck, new(0, 0, neckStart)), (head, new(0, 0, headStart)));
+                var tilt = PoseHints.Check(skeleton, posed, null, room).Where(hint => hint.Axis == HintAxis.HeadTilt).ToArray();
+                var once = tilt.Length == 0 ? posed : PoseHints.Fixed(skeleton, posed, tilt, null, room);
+                var left = PoseHints.Check(skeleton, once, null, room).Where(hint => hint.Axis == HintAxis.HeadTilt).ToArray();
+                Assertions.Check(left.Length == 0,
+                    $"{(room == null ? "no room" : $"nodding ±{amplitude}°")}, neck/head {neckStart:F1}/{headStart:F1}°: the tilt clears in one click " +
+                    $"(to {Angles(once, neck).Z:F2}/{Angles(once, head).Z:F2}°{(left.Length > 0 ? $", {left[0].Degrees:F2}° left" : "")})");
+            }
+        }
+
+        // The base past by itself (the elbow 10° past its bend's straight edge), the edit a 5° twist on it: frozen or playing, no hint.
+        MotionTransform[] Past(double t) => NaturalScenarios.Posed(skeleton, (elbow, new(0, 0, limit.SwingZ.Hi + 10 + .3f * Wave(t))));
+        var playing = SwingRoom(skeleton, Past, 25, 1d / 30);
+        var frozen = new BaseSwing();
+        for (var i = 0; i <= 300; i++)
+            frozen.Add(201, skeleton, Past(25), 15 + i / 30d);
+        var pastLocal = MotionMath.LocalSpace(skeleton, Past(25));
+        pastLocal[elbow] = pastLocal[elbow] with { Rotation = Quaternion.Normalize(pastLocal[elbow].Rotation * Quaternion.CreateFromAxisAngle(Vector3.UnitX, 5 * MathF.PI / 180)) };
+        var twisted = MotionMath.ModelSpace(skeleton, pastLocal);
+        var (playingSaid, frozenSaid) = (PoseHints.Check(skeleton, twisted, Elbow, playing), PoseHints.Check(skeleton, twisted, Elbow, frozen.For(201, skeleton)));
+        Assertions.Check(frozen.For(201, skeleton) != null && playingSaid.Count == 0 && frozenSaid.SequenceEqual(playingSaid),
+            $"a base 10° past by itself with a 5° twist edited on: playing and frozen say the same ({playingSaid.Count} and {frozenSaid.Count} hints)");
+
+        // A Fix that changes nothing (its hint stale) is no undo step, so the editor says nothing changed.
+        var captures = new PoseCaptures();
+        var store = new EditStore();
+        var history = new PoseHistory();
+        var gestures = new PoseGestures(store, history, captures);
+        var basePose = Coupled(25);
+        var bent = OffsetConverter.Placed(partial, basePose, OffsetConverter.ToOffsets(partial, basePose, NaturalScenarios.Posed(skeleton, (elbow, Angles(basePose, elbow) + new Vector3(20, 0, 0)))));
+        var offsets = OffsetConverter.ToOffsets(partial, basePose, bent);
+        for (var b = 0; b < offsets.Length; b++)
+            if (!offsets[b].IsIdentity)
+                store.Set(new BoneKey(Key.ObjectIndex, Key.Slot, Key.Partial, partial.Bones[b].Name), offsets[b]);
+        PoseFixture.Frame(captures, store, partial, basePose, Key);
+        var before2 = store.Snapshot;
+        var stale = new PoseHint("j_ude_b_l", MotionSide.Left, HintAxis.Bend, 5, HintSeverity.Warn);
+        var sent = gestures.Begin(Key) && gestures.Update(pose => PoseHints.Fixed(skeleton, pose, [stale], null, rooms[25]));
+        gestures.End();
+        Assertions.Check(sent && history.UndoCount(Key.ObjectIndex) == 0 && EditStore.SameActor(before2, store.Snapshot, Key.ObjectIndex),
+            "a Fix with nothing to place leaves the edits as they were and no undo step");
+    }
+
+    /// <summary>
+    /// The kept turns read the posed cycle exactly at 60 reads a second, also for a base swinging at 3 and 6 Hz, and within a hundredth of a
+    /// degree on an idle at 360 (smooth edits: no twist or swing past 150°, where the angles jump); the room's own band is every read's.
+    /// </summary>
+    static void SwingReadsEveryFrame()
+    {
+        var (_, skeleton, at) = Setup();
+        var elbow = at("j_ude_b_l");
+        var rest = skeleton.Bones[elbow].Reference.Rotation;
+        foreach (var (hz, fps, within) in new[] { (.1, 60, .01f), (3d, 60, .2f), (6d, 60, .2f), (.1, 360, .01f) })
+        {
+            Vector3 Swung(double t) => new((float)(10 + 20 * Math.Sin(2 * Math.PI * hz * t + 1.3)), (float)(4 * Math.Sin(2 * Math.PI * hz * t + .4)),
+                (float)(-70 + 25 * Math.Sin(2 * Math.PI * hz * t)));
+            var random = new Random(7);
+            var worst = 0f;
+            for (var trial = 0; trial < 4; trial++)
+            {
+                var end = 20 + random.NextDouble() * 10;
+                var swing = new BaseSwing();
+                var reads = new List<(double Seconds, Quaternion Turn)>();
+                for (var i = 0; end - 10.5 + i / (double)fps <= end + 1e-9; i++)
+                {
+                    var s = end - 10.5 + i / (double)fps;
+                    swing.Add(201, skeleton, NaturalScenarios.Posed(skeleton, (elbow, Swung(s))), s);
+                    reads.Add((s, JointLimits.FromAngles(rest, Swung(s))));
+                }
+                var room = swing.For(201, skeleton)!;
+                var oldest = (long)Math.Floor((reads[^1].Seconds - BaseSwing.Window) / BaseSwing.Bucket);
+                var held = reads.Where(read => (long)Math.Floor(read.Seconds / BaseSwing.Bucket) >= oldest).Select(read => read.Turn).ToArray();
+                for (var e = 0; e < 10; e++)
+                {
+                    var edit = RandomTurn(random, 150);
+                    if (!held.All(turn => JointLimits.Angles(rest, turn * edit) is var a && MathF.Abs(a.X) < 150 && new Vector2(a.Y, a.Z).Length() < 150))
+                        continue;
+                    var posed = Quaternion.Normalize(reads[^1].Turn * edit);
+                    var near = JointLimits.Angles(rest, posed);
+                    var (least, most) = room.Band(elbow, room.Edit(elbow, posed), near);
+                    var (exactLeast, exactMost) = (near, near);
+                    foreach (var turn in held)
+                    {
+                        var a = JointLimits.Angles(rest, turn * edit);
+                        // The twist read across ±180° as the room reads it.
+                        a = a with { X = MathF.Abs(a.X) > 90 && MathF.Abs(near.X) > 90 && MathF.Abs(a.X - near.X) > 180 ? a.X + MathF.CopySign(360, near.X) : a.X };
+                        (exactLeast, exactMost) = (Vector3.Min(exactLeast, a), Vector3.Max(exactMost, a));
+                    }
+                    var off = Vector3.Max(Vector3.Abs(least - exactLeast), Vector3.Abs(most - exactMost));
+                    worst = MathF.Max(worst, MathF.Max(off.X, MathF.Max(off.Y, off.Z)));
+                }
+            }
+            Assertions.Check(worst < within, $"a base swinging at {hz} Hz read {fps} times a second: the room's band within {worst:F3}° of every read's (under {within}°)");
+        }
     }
 
     /// <summary>
@@ -503,7 +801,7 @@ internal static class PoseHintScenarios
         swing.Add(201, skeleton, Base(10), 15);
         Assertions.Check(Swing(swing) > 8, $"after a 5 s gap the same pose only drops the reads older than the window: the last 5 s (half a cycle) are kept ({Swing(swing):F2}°)");
         swing.Add(201, skeleton, Base(10), 15.5);
-        Assertions.Check(swing.For(201, skeleton) == null, "a base pose that didn't move at all for half a second (motion frozen) has no room");
+        Assertions.Check(Swing(swing) == 0, "a base pose that didn't move at all for half a second (motion frozen) has no swing left");
         for (var t = 0d; t <= 2; t += .25)
             swing.Add(201, skeleton, Base(t), 20 + t);
         Assertions.Check(swing.For(201, skeleton) != null && swing.For(202, skeleton) == null, "the swing is the actor's own");
