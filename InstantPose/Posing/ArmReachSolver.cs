@@ -48,7 +48,8 @@ internal sealed record ArmChain(int Hand, int Forearm, int Upper, int Clavicle, 
 /// itself. In the back's stage the limb leads (<see cref="Lead"/>): it goes on straightening the elbow at a steady rate from the band's lower
 /// edge until it is straight, the clavicle and the back taking up the rest, so the elbow neither stops at the soft reach nor spends its last
 /// bend at once where the back runs out of budget. The clavicle's stage alone keeps the limb's own soft reach.</item>
-/// <item>Residuals: the hand's position, each joint's turn from the drag's start by stiffness, the ranges (<see cref="JointLimits"/>, taking in
+/// <item>Residuals: the hand's position, each joint's turn from the drag's start by stiffness and its press into its budget (<see cref="Pressing"/>,
+/// so the joints ease into their budgets as the aim passes the whole chain's reach), the ranges (<see cref="JointLimits"/>, taking in
 /// where the drag began) and the arm sinking deeper into the body than it began (<see cref="IArmObstacle"/>; none at the aim itself, which
 /// may lie on the body).</item>
 /// <item>Hard caps: each back bone and the clavicle turn at most their <see cref="Budget"/> from the drag's start, a smooth squash of the
@@ -103,6 +104,11 @@ internal static class ArmReachSolver
     // The residuals' weights: position per metre, posture per radian times the joint's stiffness, ranges per degree past, the body per
     // metre sunk.
     private const float PositionWeight = 1, PostureWeight = .005f, LimitWeight = .1f, BodyWeight = 3;
+
+    // How hard a back bone or the clavicle presses into its budget (Pressing): from this share of the budget turned the press grows to its
+    // weight at the whole budget; past WallAt budgets in the unknowns (99.5% of it turned) a wall of WallWeight a budget holds them.
+    private const float PressFrom = .6f, PressWeight = .018f, WallAt = 3, WallWeight = .05f;
+
     // The finite-difference step on the unknowns, in radians; float noise in degrees.
     private const double Step = 1e-3;
     private const float Inside = 1e-3f;
@@ -498,11 +504,19 @@ internal static class ArmReachSolver
         {
             Joint[] free = stage != ArmStage.Back ? [joints[^1]] : backGazed ? [joints[^2], joints[^1]] : joints;
             var damping = free.SelectMany(joint => joint.Axes.Select(_ => joint.Damping)).ToArray();
-            var rows = 3 + free.Length * 4 + samples.Length * parts;
-            // The pair starts where the clavicle alone ended, and its share is blended from that one answer.
+            var rows = 3 + free.Length * 5 + samples.Length * parts;
+            // The pair starts where the clavicle alone ended, no deeper into its budget than the budget itself in the unknowns (three quarters
+            // of it turned), and its share is blended from that one start. (It once started from the clavicle's own unknowns, which an aim the
+            // clavicle alone can't reach runs five times past its budget, where the squash leaves them no pull: which side of its budget the
+            // pair's clavicle settled on then hung on the solve's path, and on a game rig it swung 6° about another axis in half a millimetre
+            // as the whole chain ran out of reach, 22° in one step of an in-game drag; RigArmScenarios holds it.)
             var from = new double[damping.Length];
             if (stage == ArmStage.Back)
-                Array.Copy(clavicle, 0, from, from.Length - clavicle.Length, clavicle.Length);
+            {
+                var (y, z) = (clavicle[0], clavicle[1]);
+                var deep = Math.Max(1, Math.Sqrt(y * y + z * z) / joints[^1].Budget);
+                (from[^2], from[^1]) = (y / deep, z / deep);
+            }
             // Only the pair follows the limb's lead: the clavicle alone keeps the limb's own soft reach, so it never runs to its budget alone.
             var leads = stage == ArmStage.Back && float.IsFinite(lead);
             var solved = Minimise((double[])from.Clone(), damping, rows, (x, r) => Leaning(free, x, r, false, leads));
@@ -543,6 +557,7 @@ internal static class ArmReachSolver
                 // On the unknowns themselves, not the squashed turn, so a joint pressed into its budget still has one best place to be.
                 var posture = vector * joint.Weight;
                 (r[k++], r[k++], r[k++]) = (posture.X, posture.Y, posture.Z);
+                r[k++] = Pressing(turn.Length(), vector.Length(), joint.Budget);
                 r[k++] = joint.Limit is { } limit ? JointLimits.Excess(limit, JointLimits.Angles(joint.Rest, rotation), joint.StartAngles) * LimitWeight : 0;
             }
             Forward();
@@ -756,6 +771,22 @@ internal static class ArmReachSolver
     {
         var length = vector.Length();
         return !float.IsFinite(budget) || length < 1e-9f ? vector : vector * (budget * MathF.Tanh(length / budget) / length);
+    }
+
+    /// <summary>
+    /// The residual of a back bone or the clavicle pressing into its <paramref name="budget"/> (radians), its squashed turn
+    /// <paramref name="turned"/> and its unknowns <paramref name="unknowns"/> long: none below <see cref="PressFrom"/> of the budget, growing
+    /// as the square to <see cref="PressWeight"/> at the whole of it, so as the joints near their budgets the hand starts falling short of an
+    /// aim past the whole chain's reach and each joint eases into its budget over a few centimetres of the aim, the whole chain's soft zone; and
+    /// a wall past <see cref="WallAt"/> budgets in the unknowns, where the squash no longer turns the joint, so an aim far out of reach still
+    /// has one best place for them. (Without it the posture alone, a few tenths of a millimetre of the hand's miss to a whole budget, let the
+    /// joints run at full speed into their budgets and stop dead: the last one with budget left spent most of it in one step of an in-game drag,
+    /// 9° of the clavicle's last 10.6° sideways on a game rig, and the unknowns ran off past reach, the solve never settling.)
+    /// </summary>
+    private static float Pressing(float turned, float unknowns, float budget)
+    {
+        var over = Math.Max(0, turned / budget - PressFrom) / (1 - PressFrom);
+        return PressWeight * over * over + WallWeight * Math.Max(0, unknowns / budget - WallAt);
     }
 
     /// <summary>The rotation a rotation vector stands for.</summary>

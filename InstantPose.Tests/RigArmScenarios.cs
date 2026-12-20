@@ -6,7 +6,8 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// Whole-arm reach on a real game rig (<see cref="RigFixture"/>): the fixture reads back as the game posed it, and the right hand's drags from
-/// the frozen GPose idle, in 2.95 cm steps (an in-game drag's) and 0.5 mm steps about the hand-overs, turn the clavicle and the back smoothly:
+/// the frozen GPose idle, in 2.95 cm steps (an in-game drag's) and 0.5 mm steps about the hand-overs and across the edge of the whole chain's
+/// reach, turn the clavicle and the back smoothly:
 /// no step far past its neighbours', and the clavicle never running ahead and giving its turn back as the back joins (the in-game snap, two
 /// 15° steps forward, which the IK tests' synthetic body didn't show).
 /// </summary>
@@ -17,6 +18,7 @@ internal static class RigArmScenarios
         Scenarios.Run(FixtureRoundTrips);
         Scenarios.Run(DragsInGameSteps);
         Scenarios.Run(FineAboutTheHandovers);
+        Scenarios.Run(FineAcrossTheEdgeOfReach);
         Scenarios.Run(ReachableAimLeavesTheBack);
     }
 
@@ -100,8 +102,10 @@ internal static class RigArmScenarios
     /// <summary>
     /// Forward, sideways (outward) and up, 16 steps of 2.95 cm, as dragged in game: forward and sideways from the hand's own place, up from 20 cm
     /// above it so the hand-over falls mid-drag. The clavicle, the back and the elbow turn on smoothly (no step past 2.5 times its neighbours'
-    /// mean and half a degree; a step that ends at the joint's budget aside, as up, where the back runs out of budget within four steps), and the
-    /// clavicle never gives back more than a degree of its turn. The upper arm is printed.
+    /// mean and half a degree), the step into a joint's budget too: only a step that starts within 2° of the budget is let off, the joint
+    /// barely moving there. (Steps that ended at 90% of the budget were once let off, and that hid the snap at the edge of the whole chain's
+    /// reach: sideways the clavicle stepped 4.95° then 13.67° into its budget here, 22.7° in game.) The clavicle never gives back more than a
+    /// degree of its turn. The upper arm is printed.
     /// </summary>
     static void DragsInGameSteps()
     {
@@ -111,10 +115,8 @@ internal static class RigArmScenarios
             Print(drag);
             foreach (var j in Checked)
             {
-                // A step that ends at the joint's budget is the budget stopping it, not a snap: within a tenth of it, where the budget's squash
-                // bites (up, j_sebo_c steps to 11.3° of its 12 and stops; where the steps fall on the drag decides whether that is 94% or 100%).
-                var spikes = Spikes(drag.Steps[j]).Where(s => drag.Totals[j][s] < .9f * ArmReachSolver.Budget(Joints[j])).ToArray();
-                Assertions.Check(spikes.Length == 0, $"rig {name}: {Joints[j]} turns smoothly step by step, steps that end at its budget aside (at most {drag.Steps[j].Max():F2}°" +
+                var spikes = Spikes(drag.Steps[j]).Where(s => drag.Totals[j][s - 1] < ArmReachSolver.Budget(Joints[j]) - 2).ToArray();
+                Assertions.Check(spikes.Length == 0, $"rig {name}: {Joints[j]} turns smoothly step by step, into its budget too (at most {drag.Steps[j].Max():F2}°" +
                                                      (spikes.Length > 0 ? $"; spikes at {string.Join(", ", spikes)}" : "") + ")");
             }
             Assertions.Check(GaveBack(drag.Totals[3]) < 1, $"rig {name}: the clavicle never gives its turn back as the back joins ({GaveBack(drag.Totals[3]):F2}°)");
@@ -144,6 +146,32 @@ internal static class RigArmScenarios
             var jitter = Enumerable.Range(0, Joints.Length).Select(j => (Joints[j], finer.Steps[j].Max())).MaxBy(w => w.Item2);
             Assertions.Check(jitter.Item2 < .5f && finer.Misses.Max() <= .001f,
                 $"rig {name} in 0.05 mm steps: every joint turns under 0.5° a step ({jitter.Item1} {jitter.Item2:F2}°), worst miss {finer.Misses.Max() * 1000:F2} mm");
+        }
+    }
+
+    /// <summary>
+    /// Across the edge of the whole chain's reach, where the clavicle and the back run into their budgets and the hand starts falling short:
+    /// forward, sideways and up in 0.5 mm steps over 8 cm, the clavicle, the back and the elbow turn under a degree a step and the clavicle gives
+    /// back under 1.5° of its turn; in 0.05 mm steps over the 2 cm where the in-game snap was, every joint turns under 0.5° a step. (Sideways
+    /// the pair's clavicle once swung 6° about another axis in one 0.5 mm step at 31.5 cm, its start deep in its budget's squash.)
+    /// </summary>
+    static void FineAcrossTheEdgeOfReach()
+    {
+        foreach (var (name, direction, from, finer) in new[]
+                 {
+                     ("forward", Vector3.UnitZ, .25f, .28f), ("sideways", -Vector3.UnitX, .26f, .30f), ("up", Vector3.UnitY, .49f, .53f),
+                 })
+        {
+            var drag = Run(name + $" 0.5 mm from {from * 100:F0} cm", direction, .0005f, 160, from);
+            Console.WriteLine($"  rig {drag.Name}: j_sako_r from the start every 5 mm " +
+                              string.Join(" ", drag.Totals[3].Where((_, i) => i % 10 == 0).Select(s => s.ToString("F1"))) +
+                              $"; miss {drag.Misses[0] * 1000:F1} to {drag.Misses[^1] * 1000:F1} mm");
+            var worst = Checked.Select(j => (Joints[j], drag.Steps[j].Max())).MaxBy(w => w.Item2);
+            Assertions.Check(worst.Item2 < 1, $"rig {name} across the edge of reach in 0.5 mm steps: the clavicle, the back and the elbow turn under 1° a step ({worst.Item1} {worst.Item2:F2}°)");
+            Assertions.Check(GaveBack(drag.Totals[3]) < 1.5f, $"rig {name} across the edge of reach in 0.5 mm steps: the clavicle gives back {GaveBack(drag.Totals[3]):F2}° of its turn at most");
+            var fine = Run(name + $" 0.05 mm from {finer * 100:F0} cm", direction, .00005f, 400, finer);
+            var jitter = Enumerable.Range(0, Joints.Length).Select(j => (Joints[j], fine.Steps[j].Max())).MaxBy(w => w.Item2);
+            Assertions.Check(jitter.Item2 < .5f, $"rig {name} across the edge of reach in 0.05 mm steps: every joint turns under 0.5° a step ({jitter.Item1} {jitter.Item2:F2}°)");
         }
     }
 
