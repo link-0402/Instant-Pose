@@ -40,11 +40,14 @@ internal sealed record ArmChain(int Hand, int Forearm, int Upper, int Clavicle, 
 /// <list type="bullet">
 /// <item>Staged: the plain limb solve runs first (<see cref="PinSolver.Reach"/>). Only an aim within <see cref="ClavicleBand"/> of its soft reach
 /// or past it goes on (<see cref="InBand"/>), to the clavicle alone, then
-/// as far as the clavicle alone falls short of the aim, or as soon as the aim lies past the limb's reach (<see cref="BackSpread"/>), to the back and
-/// the clavicle together, their turns blended from the clavicle's answer by the back's share, so an aim the arm reaches never moves the back and
-/// the back takes over smoothly, the clavicle never running far ahead of the pair's answer. Those stages are
+/// as far as the clavicle alone falls short of the aim, and as the aim goes on through the band (<see cref="BackShare"/>), to the back and
+/// the clavicle together, their turns blended from the clavicle's answer by the back's share, so an aim nearer than the band never moves the
+/// back and the back takes over smoothly, the clavicle never running far ahead of the pair's answer. Those stages are
 /// damped least squares (Levenberg-Marquardt, the damping adaptive and weighted by each joint's stiffness) over the clavicle's turn, then the
-/// back's, the limb solve placing the arm inside every try, so the elbow goes where the plain drag puts it and the arm never rolls about itself.</item>
+/// back's, the limb solve placing the arm inside every try, so the elbow goes the way the plain drag bends it and the arm never rolls about
+/// itself. In the back's stage the limb leads (<see cref="Lead"/>): it goes on straightening the elbow at a steady rate from the band's lower
+/// edge until it is straight, the clavicle and the back taking up the rest, so the elbow neither stops at the soft reach nor spends its last
+/// bend at once where the back runs out of budget. The clavicle's stage alone keeps the limb's own soft reach.</item>
 /// <item>Residuals: the hand's position, each joint's turn from the drag's start by stiffness, the ranges (<see cref="JointLimits"/>, taking in
 /// where the drag began) and the arm sinking deeper into the body than it began (<see cref="IArmObstacle"/>; none at the aim itself, which
 /// may lie on the body).</item>
@@ -72,14 +75,15 @@ internal static class ArmReachSolver
     public const float Sinks = .001f;
 
     /// <summary>
-    /// Over how much of the miss the clavicle alone leaves (past <see cref="Reached"/>) the back's share grows to the whole, so the back joins as
-    /// soon and as much as the clavicle falls short; and over how far past the limb's reach (as the limb's own solve leaves it short) the back's
-    /// share also grows to the whole, so the clavicle never takes a reach past the limb's alone. Both in metres, blended, never switched, so the
-    /// joints turn on smoothly as the aim moves past reach. While the limb reaches its aim, the back keeps its turns bit for bit. (The back once
-    /// joined only 2 cm past reach: on a game rig the clavicle alone then turned about 0.6° a millimetre up to its whole budget and gave most of
-    /// it back as the back came in, two 15° steps of an in-game drag; RigArmScenarios holds it.)
+    /// Over how much of the miss the clavicle alone leaves (past <see cref="Reached"/>) the back's share grows to the whole, in metres, so the back
+    /// joins as soon and as much as the clavicle falls short. Its share also grows over the clavicle's band, from the band's lower edge to
+    /// <see cref="ClavicleBand"/> past the soft reach (<see cref="BackShare"/>), so the back helps the clavicle with the hand-over from its start
+    /// and the clavicle never runs to its budget. Blended, never switched, so the joints turn on smoothly as the aim moves past reach. Nearer than
+    /// the band, the back keeps its turns bit for bit. (The back once joined only 2 cm past reach: on a game rig the clavicle alone then turned
+    /// about 0.6° a millimetre up to its whole budget and gave most of it back as the back came in, two 15° steps of an in-game drag; then only at
+    /// the soft reach, and the elbow stopped dead there; RigArmScenarios holds both.)
     /// </summary>
-    public const float BackBand = .02f, BackSpread = .001f;
+    public const float BackBand = .02f;
 
     /// <summary>
     /// Half the band about the limb's soft reach (<see cref="PinSolver.SoftReach"/>) over which the clavicle's stage solves the aim even while the
@@ -195,8 +199,14 @@ internal static class ArmReachSolver
             return (ArmStage.Limb, 0);
         var headFacing = arm.Head >= 0 ? model[arm.Head].Rotation : Quaternion.Identity;
         var (away, soft) = (Vector3.Distance(model[arm.Upper].Position, aim), PinSolver.SoftReach(model, arm.Limb));
-        var band = Band(soft, Vector3.Distance(model[arm.Upper].Position, model[arm.Hand].Position), away);
-        var work = new Work(skeleton, arm, aim, bend, obstacle, model, start, backGazed);
+        var own = Vector3.Distance(model[arm.Upper].Position, model[arm.Hand].Position);
+        var band = Band(soft, own, away);
+        // Where the band starts for this drag: from there the limb leads and the back shares, when the back may help.
+        var from = soft - Band(soft, own, own);
+        var (upperLength, lowerLength) = (Vector3.Distance(model[arm.Upper].Position, model[arm.Forearm].Position),
+            Vector3.Distance(model[arm.Forearm].Position, model[arm.Hand].Position));
+        var lead = most >= ArmStage.Back && away > from ? Lead(upperLength, lowerLength, from, away) : float.NaN;
+        var work = new Work(skeleton, arm, aim, bend, obstacle, model, start, backGazed, lead, soft);
         PinSolver.Reach(skeleton, local, model, arm.Limb, aim, arm.Rest, 1, bend);
         // Inside the clavicle's band the limb never takes the aim alone, reached or not; past it, as without one, only an aim it leaves short goes on.
         var within = away <= soft - band + Edge || !InBand(away, soft, band) && Vector3.Distance(model[arm.Hand].Position, aim) <= Reached;
@@ -207,12 +217,10 @@ internal static class ArmReachSolver
         if (!within)
         {
             stage = ArmStage.Clavicle;
-            // As the back's blend always read it: from the soft reach of the limb as its own solve left it.
-            var past = Vector3.Distance(model[arm.Upper].Position, aim) - PinSolver.SoftReach(model, arm.Limb);
             work.Reach(stage, local, model);
-            // The back comes in over bands, never at a mark: as much as the clavicle alone falls short, and as the aim goes on past reach.
+            // The back comes in over bands, never at a mark: as much as the clavicle alone falls short, and as the aim goes on through the band.
             var share = MathF.Max(MotionMath.SmoothStep(Math.Clamp((Vector3.Distance(model[arm.Hand].Position, aim) - Reached) / BackBand, 0, 1)),
-                MotionMath.SmoothStep(Math.Clamp(past / BackSpread, 0, 1)));
+                BackShare(from, soft, away));
             if (most >= ArmStage.Back && share > 0)
             {
                 stage = ArmStage.Back;
@@ -246,6 +254,35 @@ internal static class ArmReachSolver
     /// </summary>
     internal static float Band(float soft, float own, float away) =>
         MathF.Max(Math.Clamp(soft - own, 0, ClavicleBand), Math.Clamp(ClavicleWidening * (away - own), 0, ClavicleBand));
+
+    /// <summary>
+    /// How far from the shoulder the limb reaches in the clavicle's and the back's stages (its soft reach there, <see cref="PinSolver.Reach"/>'s
+    /// <c>soft</c>), for a limb of bones <paramref name="upper"/> and <paramref name="lower"/> long and an aim <paramref name="away"/> from the
+    /// shoulder (the drag's start), the band starting at <paramref name="from"/>. From there the elbow straightens at the rate the limb alone
+    /// has it there, steadily, until it is straight, so the lead leaves the band's edge as the limb alone does and grows ever slower to the full
+    /// reach; the clavicle and the back take up what it leaves. (A limb alone straightens ever faster to its soft reach, and solved against the
+    /// clavicle and the back it stopped dead there, about 20° short of straight on a game rig, and spent that at once where the back ran out of
+    /// budget.)
+    /// </summary>
+    internal static float Lead(float upper, float lower, float from, float away)
+    {
+        var (reach, product) = (upper + lower, upper * lower);
+        var bent = MathF.Acos(Math.Clamp((from * from - upper * upper - lower * lower) / (2 * product), -1, 1));
+        var sin = MathF.Sin(bent);
+        if (!(product > 1e-12f) || sin < 1e-6f)
+            return reach;
+        // d(bend) / d(distance) for the limb alone at the band's edge: the distance over upper × lower × sin(bend).
+        var bend = bent - Math.Max(0, away - from) * from / (product * sin);
+        return bend <= 0 ? reach : MathF.Min(reach, MathF.Sqrt(upper * upper + lower * lower + 2 * product * MathF.Cos(bend)));
+    }
+
+    /// <summary>
+    /// The back's share of the clavicle's and the back's turns for an aim <paramref name="away"/> from the shoulder, the band starting at
+    /// <paramref name="from"/> below the soft reach <paramref name="soft"/>: none at the band's lower edge, growing smoothly to the whole at the
+    /// soft reach, where the clavicle alone would start leaving the hand short.
+    /// </summary>
+    internal static float BackShare(float from, float soft, float away) =>
+        MotionMath.SmoothStep(Math.Clamp((away - from) / MathF.Max(soft - from, 1e-6f), 0, 1));
 
     // How far into the band, in metres, an aim must lie to count as in it: float noise where its lower edge is the hand's own distance.
     private const float Edge = 1e-6f;
@@ -370,10 +407,17 @@ internal static class ArmReachSolver
         // A body gaze turns the chest: the back's stage turns the chest alone.
         private readonly bool backGazed;
 
+        // How far the limb leads in the back's stage (Lead), NaN for none; how far it reaches exactly there (the lead or its own soft reach,
+        // whichever is farther); and the soft zone the solve eases the hand's miss over past the lead.
+        private readonly float lead, settle, zone;
+
         public Work(SkeletonDescription skeleton, ArmChain arm, Vector3 aim, float bend, IArmObstacle? obstacle, MotionTransform[] startModel,
-            ReadOnlySpan<MotionTransform> start, bool backGazed)
+            ReadOnlySpan<MotionTransform> start, bool backGazed, float lead, float soft)
         {
             this.backGazed = backGazed;
+            (this.lead, settle) = (lead, MathF.Max(lead, soft));
+            zone = PinSolver.SoftZone * (Vector3.Distance(startModel[arm.Upper].Position, startModel[arm.Forearm].Position) +
+                                         Vector3.Distance(startModel[arm.Forearm].Position, startModel[arm.Hand].Position));
             this.skeleton = skeleton;
             this.arm = arm;
             this.aim = aim;
@@ -459,13 +503,15 @@ internal static class ArmReachSolver
             var from = new double[damping.Length];
             if (stage == ArmStage.Back)
                 Array.Copy(clavicle, 0, from, from.Length - clavicle.Length, clavicle.Length);
-            var solved = Minimise((double[])from.Clone(), damping, rows, (x, r) => Leaning(free, x, r, false));
+            // Only the pair follows the limb's lead: the clavicle alone keeps the limb's own soft reach, so it never runs to its budget alone.
+            var leads = stage == ArmStage.Back && float.IsFinite(lead);
+            var solved = Minimise((double[])from.Clone(), damping, rows, (x, r) => Leaning(free, x, r, false, leads));
             if (stage != ArmStage.Back)
                 clavicle = [.. solved];
             else if (share < 1)
                 for (var c = 0; c < solved.Length; c++)
                     solved[c] = from[c] + (solved[c] - from[c]) * share;
-            Leaning(free, solved, new double[rows], true);
+            Leaning(free, solved, new double[rows], true, leads);
             Write(local, model);
         }
 
@@ -475,9 +521,12 @@ internal static class ArmReachSolver
         /// <summary>
         /// The residuals of the turns <paramref name="x"/> gives the <paramref name="free"/> joints (each the squashed rotation vector from its
         /// start turn, in its own frame), the limb solved to the aim on top, into <paramref name="r"/>; returns their sum of squares. With
-        /// <paramref name="clamp"/> each joint is also brought into its range and its budget, as the result is.
+        /// <paramref name="clamp"/> each joint is also brought into its range and its budget, as the result is. With <paramref name="leads"/>
+        /// the limb reaches exactly as far as its lead or its own soft reach, and the hand's miss the solve weighs is the one a limb leading that
+        /// far would leave, its own soft zone moved out to the lead: smooth where the lead is the arm's whole length, as a straight limb's own
+        /// miss isn't, so the solve settles the shoulder that far from the aim.
         /// </summary>
-        private double Leaning(Joint[] free, double[] x, double[] r, bool clamp)
+        private double Leaning(Joint[] free, double[] x, double[] r, bool clamp, bool leads)
         {
             Array.Copy(basis, locals, basis.Length);
             var (c, k) = (0, 3);
@@ -497,8 +546,13 @@ internal static class ArmReachSolver
                 r[k++] = joint.Limit is { } limit ? JointLimits.Excess(limit, JointLimits.Angles(joint.Rest, rotation), joint.StartAngles) * LimitWeight : 0;
             }
             Forward();
-            PinSolver.Reach(mini, locals, models, limb, aim, rest, 1, bend);
-            return Finish(r, k);
+            PinSolver.Reach(mini, locals, models, limb, aim, rest, 1, bend, leads ? settle : float.NaN);
+            if (!leads)
+                return Finish(r, k);
+            var toAim = aim - models[upper].Position;
+            var away = toAim.Length();
+            var gap = away - PinSolver.SoftDistance(away, lead + zone, zone);
+            return Finish(r, k, away > 1e-9f ? toAim * (-gap / away) : Vector3.Zero);
         }
 
         /// <summary>
@@ -560,12 +614,15 @@ internal static class ArmReachSolver
             Write(local, model);
         }
 
-        /// <summary>The position and body residuals of the pose in <see cref="locals"/> and <see cref="models"/>, from row <paramref name="k"/> on; the sum of squares of all.</summary>
-        private double Finish(double[] r, int k)
+        /// <summary>
+        /// The position and body residuals of the pose in <see cref="locals"/> and <see cref="models"/>, from row <paramref name="k"/> on, the
+        /// hand's miss <paramref name="weighed"/> when given; the sum of squares of all.
+        /// </summary>
+        private double Finish(double[] r, int k, Vector3? weighed = null)
         {
             for (var i = 1; i < bones.Length; i++)
                 scratch[bones[i]] = models[i];
-            var miss = (models[hand].Position - aim) * PositionWeight;
+            var miss = (weighed ?? models[hand].Position - aim) * PositionWeight;
             (r[0], r[1], r[2]) = (miss.X, miss.Y, miss.Z);
             for (var s = 0; s < samples.Length && parts > 0; s++)
             {

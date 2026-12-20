@@ -23,9 +23,10 @@ internal static class RigArmScenarios
     // The clavicle and the back, held to the rules; the arm's own joints, printed.
     static readonly string[] Held = ["j_sebo_a", "j_sebo_b", "j_sebo_c", "j_sako_r"];
     static readonly string[] Joints = [.. Held, "j_ude_a_r", "j_ude_b_r"];
-    // The joints the 2.95 cm drags hold to the step rule: the back and the clavicle. (The elbow stops dead where the limb reaches its soft
-    // reach and spends its last 15-20° where the back runs out of budget: printed until that is fixed.)
-    static readonly int[] Checked = [0, 1, 2, 3];
+    // The joints the 2.95 cm drags hold to the step rule: the back, the clavicle and the elbow. (The elbow once stopped dead where the limb
+    // reached its soft reach and spent its last 15-20° where the back ran out of budget; ArmReachSolver.Lead keeps it straightening.)
+    static readonly int[] Checked = [0, 1, 2, 3, 5];
+    const int Elbow = 5;
 
     /// <summary>How far a bone's local turn moved between two poses (model space), in degrees.</summary>
     static float Turned(SkeletonDescription skeleton, MotionTransform[] from, MotionTransform[] to, int bone)
@@ -75,7 +76,8 @@ internal static class RigArmScenarios
         Console.WriteLine($"  rig {drag.Name}: stages {string.Join(" ", drag.Stages)}; worst miss {drag.Misses.Max() * 1000:F2} mm");
         for (var j = 0; j < Joints.Length; j++)
             Console.WriteLine($"    {Joints[j],-10} {string.Join(" ", drag.Steps[j].Select(s => s.ToString("F2")))}");
-        Console.WriteLine($"    {"j_sako_r",-10} from the start {string.Join(" ", drag.Totals[3].Select(s => s.ToString("F1")))}");
+        for (var j = 0; j < Held.Length; j++)
+            Console.WriteLine($"    {Joints[j],-10} from the start {string.Join(" ", drag.Totals[j].Select(s => s.ToString("F1")))}");
     }
 
     /// <summary>The steps of <paramref name="steps"/> past 2.5 times the mean of their neighbours' turns and half a degree (1-based).</summary>
@@ -97,9 +99,9 @@ internal static class RigArmScenarios
 
     /// <summary>
     /// Forward, sideways (outward) and up, 16 steps of 2.95 cm, as dragged in game: forward and sideways from the hand's own place, up from 20 cm
-    /// above it so the hand-over falls mid-drag. The clavicle and the back turn on smoothly (no step past 2.5 times its neighbours' mean and half
-    /// a degree; a step that ends at the joint's budget aside, as up, where the back runs out of budget within four steps), and the clavicle never
-    /// gives back more than a degree of its turn. The arm's own joints are printed.
+    /// above it so the hand-over falls mid-drag. The clavicle, the back and the elbow turn on smoothly (no step past 2.5 times its neighbours'
+    /// mean and half a degree; a step that ends at the joint's budget aside, as up, where the back runs out of budget within four steps), and the
+    /// clavicle never gives back more than a degree of its turn. The upper arm is printed.
     /// </summary>
     static void DragsInGameSteps()
     {
@@ -109,8 +111,9 @@ internal static class RigArmScenarios
             Print(drag);
             foreach (var j in Checked)
             {
-                // A step that ends at the joint's budget is the budget stopping it, not a snap.
-                var spikes = Spikes(drag.Steps[j]).Where(s => drag.Totals[j][s] < .95f * ArmReachSolver.Budget(Joints[j])).ToArray();
+                // A step that ends at the joint's budget is the budget stopping it, not a snap: within a tenth of it, where the budget's squash
+                // bites (up, j_sebo_c steps to 11.3° of its 12 and stops; where the steps fall on the drag decides whether that is 94% or 100%).
+                var spikes = Spikes(drag.Steps[j]).Where(s => drag.Totals[j][s] < .9f * ArmReachSolver.Budget(Joints[j])).ToArray();
                 Assertions.Check(spikes.Length == 0, $"rig {name}: {Joints[j]} turns smoothly step by step, steps that end at its budget aside (at most {drag.Steps[j].Max():F2}°" +
                                                      (spikes.Length > 0 ? $"; spikes at {string.Join(", ", spikes)}" : "") + ")");
             }
@@ -119,8 +122,9 @@ internal static class RigArmScenarios
     }
 
     /// <summary>
-    /// Forward and sideways in 0.5 mm steps from 9 to 19 cm, over the hand-overs from the limb to the clavicle to the back: the clavicle and the
-    /// back turn under a degree a step, the clavicle gives back under 1.5° of its turn, and the hand stays within 1 mm of its aim.
+    /// Forward and sideways in 0.5 mm steps from 9 to 19 cm, over the hand-overs from the limb to the clavicle to the back: the clavicle, the
+    /// back and the elbow turn under a degree a step, the clavicle and the elbow give back under 1.5° of their turn, and the hand stays within
+    /// 1 mm of its aim.
     /// </summary>
     static void FineAboutTheHandovers()
     {
@@ -132,7 +136,14 @@ internal static class RigArmScenarios
             var worst = Enumerable.Range(0, Held.Length).Select(j => (Held[j], drag.Steps[j].Max())).MaxBy(w => w.Item2);
             Assertions.Check(worst.Item2 < 1, $"rig {name} in 0.5 mm steps: the clavicle and the back turn under 1° a step ({worst.Item1} {worst.Item2:F2}°)");
             Assertions.Check(GaveBack(drag.Totals[3]) < 1.5f, $"rig {name} in 0.5 mm steps: the clavicle gives back {GaveBack(drag.Totals[3]):F2}° of its turn at most");
+            Assertions.Check(drag.Steps[Elbow].Max() < 1 && GaveBack(drag.Totals[Elbow]) < 1.5f,
+                $"rig {name} in 0.5 mm steps: the elbow turns under 1° a step ({drag.Steps[Elbow].Max():F2}°) and gives back {GaveBack(drag.Totals[Elbow]):F2}° at most");
             Assertions.Check(drag.Misses.Max() <= .001f, $"rig {name} in 0.5 mm steps: the hand stays on its aim (worst miss {drag.Misses.Max() * 1000:F2} mm)");
+            // In 0.05 mm steps from 9 to 13 cm, where the limb starts leading and the back joins: no joint jitters.
+            var finer = Run(name + " 0.05 mm from 9 cm", direction, .00005f, 800, .09f);
+            var jitter = Enumerable.Range(0, Joints.Length).Select(j => (Joints[j], finer.Steps[j].Max())).MaxBy(w => w.Item2);
+            Assertions.Check(jitter.Item2 < .5f && finer.Misses.Max() <= .001f,
+                $"rig {name} in 0.05 mm steps: every joint turns under 0.5° a step ({jitter.Item1} {jitter.Item2:F2}°), worst miss {finer.Misses.Max() * 1000:F2} mm");
         }
     }
 

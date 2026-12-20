@@ -103,26 +103,39 @@ internal static class ArmReachScenarios
         Assertions.Check(PoseChange.Carried(IkMove.ArmReach), "its move is taken into the parent's frame under a gaze, as a reach's is");
     }
 
+    /// <summary>
+    /// Aims the arm reaches: nearer than the clavicle's band, the plain drag's pose bit for bit, the back and the clavicle still; inside the band
+    /// the clavicle and the back help the limb straighten (<see cref="ArmReachSolver.Lead"/>), the hand on its aim, the back leaning little: under
+    /// 2° 1 cm into the band, and under 2° for each centimetre deeper. (The back once stayed bit for bit inside the band, and on a game rig the
+    /// elbow stopped dead at the soft reach.)
+    /// </summary>
     static void InsideReachLeavesBackAlone()
     {
         var (skeleton, pose, at) = IkScenarios.Setup();
         var others = Enumerable.Range(0, pose.Length).ToArray();
         var arm = ArmReachSolver.Chain(skeleton, "j_te_l")!;
         var (hand, shoulder, soft) = (pose[arm.Hand].Position, pose[arm.Upper].Position, PinSolver.SoftReach(pose, arm.Limb));
+        var own = Vector3.Distance(shoulder, hand);
+        var from = soft - ArmReachSolver.Band(soft, own, own);
+        var first = new Vector3(-0.05f, 0.04f, 0.12f);
+        // 1 cm into the band, the way the first aim lies.
+        var oneIn = shoulder + Vector3.Normalize(hand + first - shoulder) * (from + .01f) - hand;
         var nearer = 0;
-        foreach (var move in new[] { new Vector3(-0.05f, 0.04f, 0.12f), new Vector3(0.45f, 1.15f, 0.2f) - pose[at("j_te_l")].Position, new Vector3(0.1f, 0.2f, 0.15f), new Vector3(-0.1f, 0.05f, 0.1f) })
+        foreach (var move in new[] { first, new Vector3(0.45f, 1.15f, 0.2f) - pose[at("j_te_l")].Position, new Vector3(0.1f, 0.2f, 0.15f), new Vector3(-0.1f, 0.05f, 0.1f), oneIn })
         {
             var plain = Drag(skeleton, at, new DragHolds()).Move(pose, move, 0);
             var ik = Drag(skeleton, at, Whole());
             var whole = ik.Move(pose, move, 0);
-            // An aim within the clavicle's band of the soft reach has the clavicle help a little before the limb is straight; the back stays.
-            var band = ArmReachSolver.Band(soft, Vector3.Distance(shoulder, hand), Vector3.Distance(shoulder, hand + move));
+            var band = ArmReachSolver.Band(soft, own, Vector3.Distance(shoulder, hand + move));
             var gap = soft - Vector3.Distance(shoulder, hand + move);
             if (gap < band)
             {
-                Assertions.Check(ik.Last is { Solver: "whole arm: clavicle" } banded && banded.Miss <= ArmReachSolver.Reached &&
-                                 SameLocals(skeleton, pose, whole, Back.Take(3).Select(at)),
-                    $"an aim {move} {gap * 100:F1} cm short of the soft reach, inside the clavicle's {band * 100:F1} cm band: the clavicle helps, the back stays ({ik.Last?.Solver}, miss {ik.Last?.Miss * 1000:F2} mm)");
+                // From where the band starts for this drag (it widens as the aim goes out).
+                var into = Vector3.Distance(shoulder, hand + move) - from;
+                var leaned = Back.Take(3).Max(name => Turned(skeleton, pose, whole, at(name)));
+                Assertions.Check(ik.Last is { Solver: "whole arm: clavicle" or "whole arm: back" } banded && banded.Miss <= ArmReachSolver.Reached &&
+                                 leaned < 2 * MathF.Max(1, into / .01f),
+                    $"an aim {move} {into * 100:F1} cm into the clavicle's {band * 100:F1} cm band: the clavicle helps, the back leans {leaned:F2}° ({ik.Last?.Solver}, miss {ik.Last?.Miss * 1000:F2} mm)");
                 continue;
             }
             nearer++;

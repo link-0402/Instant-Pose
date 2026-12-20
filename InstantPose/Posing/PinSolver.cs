@@ -85,17 +85,18 @@ internal static class PinSolver
     /// pose's hinge; a bend more than 120° round from it is turned forward. The limb eases short of an aim beyond its reach or so near
     /// that it would bend past <see cref="MaxBend"/>, then turns whole about the line from its upper bone to the aim by
     /// <paramref name="bend"/> degrees, times <paramref name="weight"/>. The answer depends only on the pose and the aim, so a drag's
-    /// frames solved from the pose it began on carry nothing from one to the next. Other chains use damped CCD.
+    /// frames solved from the pose it began on carry nothing from one to the next. Other chains use damped CCD. <paramref name="soft"/>, when
+    /// given, is the limb's soft reach in place of its own (<see cref="SoftReach"/>): it reaches exactly that far and eases from there to full reach.
     /// </summary>
     public static void Reach(SkeletonDescription skeleton, MotionTransform[] local, MotionTransform[] model, PinChain chain, Vector3 aim, LimbRest rest,
-        float weight = 1, float bend = 0)
+        float weight = 1, float bend = 0, float soft = float.NaN)
     {
         if (!Finite(aim))
             return;
         switch (chain.Shape)
         {
             case PinChainShape.Limb:
-                ReachLimb(skeleton, local, model, chain, aim, rest, weight, float.IsFinite(bend) ? bend : 0);
+                ReachLimb(skeleton, local, model, chain, aim, rest, weight, float.IsFinite(bend) ? bend : 0, soft);
                 break;
             case PinChainShape.Chain:
                 ReachChain(skeleton, local, model, chain.Bones.AsSpan(), chain.End, aim);
@@ -193,12 +194,12 @@ internal static class PinSolver
     }
 
     private static void ReachLimb(SkeletonDescription skeleton, MotionTransform[] local, MotionTransform[] model, PinChain chain, Vector3 aim, LimbRest rest,
-        float weight, float bend)
+        float weight, float bend, float given)
     {
         var l1 = Vector3.Distance(model[chain.Mid].Position, model[chain.Root].Position);
         var l2 = Vector3.Distance(model[chain.End].Position, model[chain.Mid].Position);
         var reach = l1 + l2;
-        var soft = SoftReach(model, chain);
+        var soft = float.IsFinite(given) ? Math.Clamp(given, 0, reach) : SoftReach(model, chain);
         var zone = reach - soft;
         // The pose's limb, read before anything turns: its hinge in the upper bone's own space, how far it bends, and how far the aim is
         // from its own spot.
