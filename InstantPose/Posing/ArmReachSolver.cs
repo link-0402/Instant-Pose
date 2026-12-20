@@ -54,8 +54,10 @@ internal sealed record ArmChain(int Hand, int Forearm, int Upper, int Clavicle, 
 /// may lie on the body).</item>
 /// <item>Hard caps: each back bone and the clavicle turn at most their <see cref="Budget"/> from the drag's start, a smooth squash of the
 /// unknowns that no step can pass, and the result is clamped into every range.</item>
-/// <item>An arm the limb or the lean leaves inside the body is solved again on its own (the upper arm's turn and the elbow's bend) to bring it
-/// out with the hand kept on its aim.</item>
+/// <item>An arm the limb or the lean leaves inside the body is swung about the line from its shoulder to its hand as little as brings it out,
+/// the hand and the elbow's bend kept; one the swing can't bring out is solved again on its own (the upper arm's turn and the elbow's bend) to
+/// bring it out with the hand kept on its aim. The reach stages leave a contact the limb alone makes to that, never fighting it with the
+/// clavicle and the back.</item>
 /// <item>The wrist keeps its turn from the drag's start, met halfway by the palm's facing as the plain drag had it, inside its range.</item>
 /// <item>With the head held, after the back moved, the head turns back to its facing at the drag's start, shared between the neck and the head
 /// as a neck shares it (<see cref="HeadShare"/>).</item>
@@ -104,6 +106,11 @@ internal static class ArmReachSolver
     // The residuals' weights: position per metre, posture per radian times the joint's stiffness, ranges per degree past, the body per
     // metre sunk.
     private const float PositionWeight = 1, PostureWeight = .005f, LimitWeight = .1f, BodyWeight = 3;
+
+    // The arm's swing out of the body (Work.Swing): its cost per radian against the depth sunk, in metres (a tenth of a millimetre a radian,
+    // so the least swing that brings the arm out wins); the scan's step and reach either way, in degrees; and how far past Sinks a swing may
+    // leave the arm and still count as out, in metres (deeper, the arm's own solve, Work.Clear, runs).
+    private const float SwingWeight = 1e-4f, SwingScan = 2.5f, SwingMost = 90, SwingLeft = .0002f;
 
     // How hard a back bone or the clavicle presses into its budget (Pressing): from this share of the budget turned the press grows to its
     // weight at the whole budget; past WallAt budgets in the unknowns (99.5% of it turned) a wall of WallWeight a budget holds them.
@@ -223,6 +230,7 @@ internal static class ArmReachSolver
         if (!within)
         {
             stage = ArmStage.Clavicle;
+            work.Allow(model);
             work.Reach(stage, local, model);
             // The back comes in over bands, never at a mark: as much as the clavicle alone falls short, and as the aim goes on through the band.
             var share = MathF.Max(MotionMath.SmoothStep(Math.Clamp((Vector3.Distance(model[arm.Hand].Position, aim) - Reached) / BackBand, 0, 1)),
@@ -233,7 +241,7 @@ internal static class ArmReachSolver
                 work.Reach(stage, local, model, share);
             }
         }
-        if (work.Sinking(model) > Sinks)
+        if (work.Sinking(model) > Sinks && !work.Swing(local, model, start))
             work.Clear(local, model, start);
         Face(skeleton, local, model, arm.Hand, facing, start);
         if (arm.Helper >= 0 && local[arm.Hand].Rotation != start[arm.Hand].Rotation)
@@ -407,6 +415,8 @@ internal static class ArmReachSolver
         // The points along the arm the body is tested at (skeleton indices and the share along), and how deep each sank into each part at the start.
         private readonly (int From, int To, float T)[] samples;
         private readonly float[] allowed;
+        // How deep each may sink in the reach stages: as at the start, or any depth where the limb alone sinks it deeper at the aim (Allow).
+        private float[] leaning;
         private readonly float armRadius, clear;
         // The arm where the drag began: its joints and the upper arm's turn, for the elbow's range.
         private readonly (Vector3 Shoulder, Vector3 Elbow, Vector3 Wrist, Quaternion Turn) startArm;
@@ -462,6 +472,7 @@ internal static class ArmReachSolver
             for (var s = 0; s < samples.Length; s++)
                 for (var p = 0; p < parts; p++)
                     allowed[s * parts + p] = Math.Max(0, obstacle!.Depth(p, Point(samples[s], startModel), armRadius, startModel));
+            leaning = allowed;
             startArm = (startModel[arm.Upper].Position, startModel[arm.Forearm].Position, startModel[arm.Hand].Position,
                 Quaternion.Normalize(startModel[arm.Upper].Rotation));
         }
@@ -476,6 +487,27 @@ internal static class ArmReachSolver
         }
 
         public int Iterations { get; private set; }
+
+        /// <summary>
+        /// Leaves out of the reach stages each point along the arm and part of the body that the limb alone (<paramref name="model"/>, its solve
+        /// at the aim) sinks deeper than at the drag's start: the clavicle and the back don't take the arm out of a contact of the limb's own,
+        /// which the arm's swing (<see cref="Swing"/>) then clears; the others they still keep no deeper than at the start. (They once did: a
+        /// hand hanging at the side dragged forward slides its forearm into the hip for ten centimetres, and the clavicle, the cheap joint against
+        /// the body's weight, swung 13° in one 2.95 cm step to keep it out and gave it back as the forearm passed; with the contact let as deep as
+        /// the limb's, the pair still settled 11° from where the clavicle alone ended for one 0.5 mm step. RigArmScenarios holds both.)
+        /// </summary>
+        public void Allow(MotionTransform[] model)
+        {
+            leaning = (float[])allowed.Clone();
+            for (var s = 0; s < samples.Length; s++)
+                for (var p = 0; p < parts; p++)
+                {
+                    // Eased in over Sinks of the limb's own sinking, so a point never flips between kept and left out.
+                    var excess = obstacle!.Depth(p, Point(samples[s], model), armRadius, model) - allowed[s * parts + p];
+                    if (excess > 0)
+                        leaning[s * parts + p] = excess >= Sinks ? float.PositiveInfinity : allowed[s * parts + p] + excess / (1 - excess / Sinks);
+                }
+        }
 
         /// <summary>How much deeper than at the drag's start the arm sinks into the body in <paramref name="model"/>, at worst, in metres.</summary>
         public float Sinking(MotionTransform[] model)
@@ -563,11 +595,84 @@ internal static class ArmReachSolver
             Forward();
             PinSolver.Reach(mini, locals, models, limb, aim, rest, 1, bend, leads ? settle : float.NaN);
             if (!leads)
-                return Finish(r, k);
+                return Finish(r, k, leaning);
             var toAim = aim - models[upper].Position;
             var away = toAim.Length();
             var gap = away - PinSolver.SoftDistance(away, lead + zone, zone);
-            return Finish(r, k, away > 1e-9f ? toAim * (-gap / away) : Vector3.Zero);
+            return Finish(r, k, leaning, away > 1e-9f ? toAim * (-gap / away) : Vector3.Zero);
+        }
+
+        /// <summary>
+        /// The arm swung whole about the line from its shoulder to its hand, the way the plain drag's Bend turns it, as little as brings it back
+        /// to <see cref="Sinks"/> deeper than it began, never past that mark (so the swing starts from none where the arm first sinks past it):
+        /// the hand stays exactly where it is and the elbow keeps its bend, so the swing follows the body's surface smoothly as the aim moves.
+        /// Tried every <see cref="SwingScan"/>° outward to <see cref="SwingMost"/>° either way, inside the upper arm's range (taking in where the
+        /// drag began and where it stands now), then narrowed about the best; left as it stands when no swing sinks it less. Whether it brought the
+        /// arm out. (The arm's own solve, <see cref="Clear"/>, once took this alone: with its turns nearly free against the body's weight it swung
+        /// a hanging arm's upper arm 40-80°, a different answer every 0.05 mm, to get its forearm past the hip.)
+        /// </summary>
+        public bool Swing(MotionTransform[] local, MotionTransform[] model, ReadOnlySpan<MotionTransform> start)
+        {
+            var line = model[arm.Hand].Position - model[arm.Upper].Position;
+            if (line.Length() < 1e-6f)
+                return false;
+            var axis = Vector3.Normalize(line);
+            var parent = skeleton.Bones[arm.Upper].Parent;
+            var above = parent >= 0 ? Quaternion.Normalize(model[parent].Rotation) : Quaternion.Identity;
+            var (turn, kept) = (Quaternion.Normalize(model[arm.Upper].Rotation), local[arm.Upper]);
+            var upperRest = skeleton.Bones[arm.Upper].Reference.Rotation;
+            var (from, now) = (JointLimits.Angles(upperRest, start[arm.Upper].Rotation), JointLimits.Angles(upperRest, kept.Rotation));
+            var range = JointLimits.For(skeleton, arm.Upper);
+            float Cost(float angle)
+            {
+                var rotation = Quaternion.Normalize(Quaternion.Inverse(above) * Quaternion.CreateFromAxisAngle(axis, angle) * turn);
+                if (range is { } limit && JointLimits.Angles(upperRest, rotation) is var angles &&
+                    JointLimits.Excess(limit, angles, from) > Inside && JointLimits.Excess(limit, angles, now) > Inside)
+                    return float.PositiveInfinity;
+                local[arm.Upper] = kept with { Rotation = rotation };
+                PinSolver.Refresh(skeleton, local, model, arm.Upper);
+                var cost = SwingWeight * angle * SwingWeight * angle;
+                for (var s = 0; s < samples.Length; s++)
+                {
+                    var point = Point(samples[s], model);
+                    var fade = Fade(point);
+                    for (var p = 0; p < parts && fade > 0; p++)
+                    {
+                        var sunk = Math.Max(0, fade * (obstacle!.Depth(p, point, armRadius, model) - allowed[s * parts + p]) - Sinks);
+                        cost += sunk * sunk;
+                    }
+                }
+                return cost;
+            }
+            // What a swing that brings the arm out costs: its own weight alone.
+            static float Out(float angle) => SwingWeight * angle * SwingWeight * angle * 1.0001f;
+            var (best, lowest) = (0f, Cost(0));
+            // Outward from none, both ways at each step: once a swing brings the arm out, a wider one only costs more.
+            for (var step = SwingScan * Rad; step <= SwingMost * Rad + 1e-6f && !(lowest <= Out(best)); step += SwingScan * Rad)
+                foreach (var angle in new[] { step, -step })
+                    if (Cost(angle) is var cost && cost < lowest)
+                        (best, lowest) = (angle, cost);
+            // Golden section about the best, a scan step either way.
+            var (a, b) = (best - SwingScan * Rad, best + SwingScan * Rad);
+            for (var i = 0; i < 12; i++)
+            {
+                var (c, d) = (b - .618034f * (b - a), a + .618034f * (b - a));
+                if (Cost(c) < Cost(d))
+                    b = d;
+                else
+                    a = c;
+            }
+            var middle = (a + b) / 2;
+            if (Cost(middle) is var found && found < lowest)
+                (best, lowest) = (middle, found);
+            if (best != 0)
+                Cost(best);
+            else
+            {
+                local[arm.Upper] = kept;
+                PinSolver.Refresh(skeleton, local, model, arm.Upper);
+            }
+            return Sinking(model) <= Sinks + SwingLeft;
         }
 
         /// <summary>
@@ -619,7 +724,7 @@ internal static class ArmReachSolver
                 r[k++] = range is { } limit ? JointLimits.Excess(limit, JointLimits.Angles(upperRest, rotation), from) * LimitWeight : 0;
                 r[k++] = (bend < lo ? lo - bend : bend > hi ? bend - hi : 0) / Rad * LimitWeight;
                 Forward();
-                return Finish(r, k);
+                return Finish(r, k, allowed);
             }
 
             var rows = 9 + samples.Length * parts;
@@ -631,9 +736,10 @@ internal static class ArmReachSolver
 
         /// <summary>
         /// The position and body residuals of the pose in <see cref="locals"/> and <see cref="models"/>, from row <paramref name="k"/> on, the
-        /// hand's miss <paramref name="weighed"/> when given; the sum of squares of all.
+        /// hand's miss <paramref name="weighed"/> when given, each point let sink as deep into each part as <paramref name="limits"/> has it; the
+        /// sum of squares of all.
         /// </summary>
-        private double Finish(double[] r, int k, Vector3? weighed = null)
+        private double Finish(double[] r, int k, float[] limits, Vector3? weighed = null)
         {
             for (var i = 1; i < bones.Length; i++)
                 scratch[bones[i]] = models[i];
@@ -644,7 +750,7 @@ internal static class ArmReachSolver
                 var point = Point(samples[s], scratch);
                 var fade = Fade(point);
                 for (var p = 0; p < parts; p++)
-                    r[k++] = fade > 0 ? fade * Math.Max(0, obstacle!.Depth(p, point, armRadius, scratch) - allowed[s * parts + p]) * BodyWeight : 0;
+                    r[k++] = fade > 0 ? fade * Math.Max(0, obstacle!.Depth(p, point, armRadius, scratch) - limits[s * parts + p]) * BodyWeight : 0;
             }
             var cost = 0d;
             for (var i = 0; i < k; i++)
