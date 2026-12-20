@@ -133,7 +133,10 @@ internal static class ArmReachScenarios
         Assertions.Check(nearer >= 3, $"aims nearer than the clavicle's band were tried ({nearer})");
     }
 
-    /// <summary>An aim a little past the arm's reach: the clavicle covers it, the back stays.</summary>
+    /// <summary>
+    /// An aim a little past the arm's reach: the clavicle and the back cover it together, the back leaning only a little. (The clavicle once took
+    /// the first 2 cm past reach alone and the back stayed bit for bit; on a game rig that ran the clavicle to its budget and back, RigArmScenarios.)
+    /// </summary>
     static void JustPastReachUsesTheClavicle()
     {
         var (skeleton, pose, at) = IkScenarios.Setup();
@@ -146,8 +149,10 @@ internal static class ArmReachScenarios
         var whole = ik.Move(pose, aim - pose[at("j_te_l")].Position, 0);
         Assertions.Check(plain.Last!.Miss > 0.01f && ik.Last!.Miss < 1e-3f,
             $"1.5 cm past the arm's reach, the plain drag stops short ({plain.Last.Miss * 100:F1} cm) and the whole arm reaches ({ik.Last!.Miss * 1000:F2} mm)");
-        Assertions.Check(ik.Last.Solver == "whole arm: clavicle" && Turned(skeleton, pose, whole, at("j_sako_l")) > 0.5f, $"the clavicle helped ({ik.Last.Solver})");
-        Assertions.Check(SameLocals(skeleton, pose, whole, Back.Take(3).Select(at)), "the back keeps its turns bit for bit");
+        Assertions.Check(ik.Last.Solver == "whole arm: back" && Turned(skeleton, pose, whole, at("j_sako_l")) > 0.5f,
+            $"the clavicle helped ({ik.Last.Solver}, {Turned(skeleton, pose, whole, at("j_sako_l")):F2}°)");
+        var leaned = Back.Take(3).Max(bone => Turned(skeleton, pose, whole, at(bone)));
+        Assertions.Check(leaned < 3, $"the back leans a little ({leaned:F2}° at most)");
     }
 
     static void BeyondReachGainsWithinCaps()
@@ -419,7 +424,8 @@ internal static class ArmReachScenarios
             }
             last = target;
         }
-        Assertions.Check(stages.Count >= 3, $"the drag passes through the stages ({string.Join(", ", stages)})");
+        // The clavicle's own stage lies only in its band short of reach, which an arm this near straight barely has: past reach the back joins.
+        Assertions.Check(stages.Contains("whole arm: limb") && stages.Contains("whole arm: back"), $"the drag passes through the stages ({string.Join(", ", stages)})");
         Assertions.Check(jump < 0.0075f, $"the hand never jumps between 5 mm steps ({jump * 1000:F1} mm at most)");
         Assertions.Check(turn < 3, $"no joint turns more than 3° between 5 mm steps ({turn:F2}° at most)");
         var again = Drag(skeleton, at, Whole()).Move(pose, to - from, 0);

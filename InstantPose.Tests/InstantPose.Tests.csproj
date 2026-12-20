@@ -335,4 +335,9 @@
     <EmbeddedResource Include="Data\Stages\*.json" LogicalName="InstantPose.Tests.StageLayout.%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- A real game rig read in game (Miqo'te F, a modded skeleton): its skeleton, a frozen GPose idle and an emote's swing (Support\RigFixture.cs). -->
+  <ItemGroup>
+    <None Include="Fixtures\miqote-f-rig.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
