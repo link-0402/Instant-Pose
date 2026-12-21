@@ -101,6 +101,7 @@ internal sealed class SceneTree
     public const string NoFolder = "There is no such folder.";
     public const string Cycle = "A folder can't go inside itself or a folder inside it.";
     public const string OtherGroup = "A folder holds one kind of item: actors, cameras, props or lights.";
+    public static readonly string TooDeep = $"Folders can be at most {SceneRecords.MaxFolderDepth} levels deep.";
 
     private sealed class Folder(Guid id, string name, SceneGroup kind)
     {
@@ -170,8 +171,8 @@ internal sealed class SceneTree
         : null;
 
     /// <summary>
-    /// A new empty folder of the group at the end of <paramref name="parent"/> (the top level when null), which must be of the same group. Its
-    /// id, or null with why not.
+    /// A new empty folder of the group at the end of <paramref name="parent"/> (the top level when null), which must be of the same group and not
+    /// at the last level (<see cref="SceneRecords.MaxFolderDepth"/>). Its id, or null with why not.
     /// </summary>
     public (Guid? Folder, string? Problem) Create(string name, SceneGroup kind, Guid? parent = null)
     {
@@ -181,6 +182,8 @@ internal sealed class SceneTree
             return (null, NoFolder);
         if (parent is { } holder && folders[holder].Kind != kind)
             return (null, OtherGroup);
+        if (Depth(parent) >= SceneRecords.MaxFolderDepth)
+            return (null, TooDeep);
         var folder = new Folder(Guid.NewGuid(), name.Trim(), kind);
         folders[folder.Id] = folder;
         Attach(SceneNode.Of(folder.Id), parent, null);
@@ -201,8 +204,8 @@ internal sealed class SceneTree
     /// <summary>
     /// Moves the item or folder into <paramref name="into"/> (the top level when null), before <paramref name="before"/> when that is a child
     /// there, else at the end (an item at the top level has no place among the folders: it follows its list). Refused for a folder that isn't
-    /// there or would go inside itself or a folder inside it, and for a folder of another group. The items whose folder hide the move switched
-    /// on or off.
+    /// there or would go inside itself or a folder inside it, for a folder of another group, and for one that would put folders below
+    /// <see cref="SceneRecords.MaxFolderDepth"/> levels. The items whose folder hide the move switched on or off.
     /// </summary>
     public SceneTreeChange Move(SceneNode node, Guid? into, SceneNode? before = null)
     {
@@ -218,6 +221,8 @@ internal sealed class SceneTree
         }
         if (into is { } holder && folders[holder].Kind != (node.IsFolder ? folders[node.Folder].Kind : node.Item.Group))
             return SceneTreeChange.Refused(OtherGroup);
+        if (node.IsFolder && Depth(into) + Height(folders[node.Folder]) > SceneRecords.MaxFolderDepth)
+            return SceneTreeChange.Refused(TooDeep);
         if (before == node)
             return SceneTreeChange.None;
         var was = Before(node.IsFolder ? ItemsIn(node.Folder) : [node.Item]);
@@ -427,6 +432,18 @@ internal sealed class SceneTree
             if (child.IsFolder)
                 Walk(folders[child.Folder], list);
     }
+
+    /// <summary>The folder's level: 1 at the top level, 0 for no folder.</summary>
+    private int Depth(Guid? folder)
+    {
+        var depth = 0;
+        for (var at = folder; at is { } id; at = folders[id].Parent)
+            depth++;
+        return depth;
+    }
+
+    /// <summary>The levels of folders from the folder down, itself included.</summary>
+    private int Height(Folder folder) => 1 + folder.Children.Where(child => child.IsFolder).Select(child => Height(folders[child.Folder])).DefaultIfEmpty().Max();
 
     /// <summary>The items below the folder into <paramref name="items"/>, and the folder with every folder below it into <paramref name="below"/>.</summary>
     private void Collect(Folder folder, List<SceneItem> items, List<Folder>? below)

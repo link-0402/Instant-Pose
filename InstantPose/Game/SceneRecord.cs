@@ -75,7 +75,8 @@ internal sealed record SceneRead(SceneRecord? Scene, IReadOnlyList<string> LeftO
 /// map, origin) that isn't sound, more than one You, more than <see cref="MaxActors"/> actors or <see cref="PropSpawns.MaxProps"/> props, an
 /// empty or repeated id, more than one current camera, a camera orbiting or tracking the bones of (P9.6) or a light or prop attached to (P9.5)
 /// or a lighting setup centre set on (L5) an id that isn't an actor of the scene, and every folder problem (no
-/// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle).
+/// name, a parent that isn't another folder, a child that isn't in the scene or is listed twice, a parent and child that disagree, a cycle,
+/// more than <see cref="MaxFolderDepth"/> levels).
 /// Left out, each named, while the rest loads (decision 1: the user agrees first, P8.3b): an actor, prop, light or camera its own reader or
 /// check refuses (a name over <see cref="ActorNames.MaxLength"/>, a number out of range or not finite, an unknown enum name, You with
 /// links, an MCDF that isn't a file name alone, an anchor other than None, an orbit link by name, a bone link that can't be used), the
@@ -99,6 +100,9 @@ internal static class SceneRecords
 
     /// <summary>The longest folder name or link name.</summary>
     public const int MaxText = 256;
+
+    /// <summary>The most levels of folders inside each other: the tree and its window walk them by recursion.</summary>
+    public const int MaxFolderDepth = 32;
 
     private static readonly JsonWriterOptions WriteOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -337,10 +341,14 @@ internal static class SceneRecords
         }
         foreach (var folder in scene.Folders)
         {
-            var steps = 0;
+            var depth = 1;
             for (var at = folder.Parent; at is { } up; at = folders[up].Parent)
-                if (++steps > folders.Count)
+            {
+                if (up == folder.Id)
                     return $"Folder '{folder.Name}' is inside itself.";
+                if (++depth > MaxFolderDepth)
+                    return $"Folder '{folder.Name}' is more than {MaxFolderDepth} levels deep.";
+            }
         }
         return null;
     }

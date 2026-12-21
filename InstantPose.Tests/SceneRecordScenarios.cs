@@ -594,6 +594,13 @@ internal static class SceneRecordScenarios
         Assertions.Check(back?.Actors[0] is { Name: "Spaced", Look.Nickname: "Spaced" }, "names: a name is written trimmed, the look's nickname with it");
     }
 
+    /// <summary>A chain of empty folders, each inside the one before.</summary>
+    private static SceneFolder[] Nested(int levels)
+    {
+        var ids = Enumerable.Range(0, levels).Select(_ => Guid.NewGuid()).ToArray();
+        return [.. ids.Select((id, i) => new SceneFolder(id, $"Level {i + 1}", i > 0 ? ids[i - 1] : null, false, i + 1 < levels ? [ids[i + 1]] : [], SceneGroup.Actors))];
+    }
+
     private static string? FolderProblem(params SceneFolder[] folders) => SceneRecords.Problem(Scene() with { Folders = folders });
 
     static void Folders()
@@ -622,6 +629,14 @@ internal static class SceneRecordScenarios
             "folders: no name, or one too long, is refused");
         Assertions.Check(FolderProblem(new SceneFolder(Spawn, "A", null, false, [])) != null && FolderProblem(new SceneFolder(Guid.Empty, "A", null, false, [])) != null,
             "folders: an id that is an actor's, or empty, is refused");
+        Assertions.Check(FolderProblem(Nested(SceneRecords.MaxFolderDepth)) == null && FolderProblem(Nested(SceneRecords.MaxFolderDepth + 1)) is { } deep && deep.Contains("levels deep"),
+            "folders: as many levels as allowed pass, one more is refused");
+        var chain = Tampered(root => root["Folders"] = new JsonArray([.. Nested(20_000).Select(folder => (JsonNode)new JsonObject
+        {
+            ["Id"] = folder.Id.ToString("D"), ["Name"] = folder.Name, ["Parent"] = folder.Parent?.ToString("D"), ["Hidden"] = false,
+            ["Children"] = new JsonArray([.. folder.Children.Select(child => (JsonNode)child.ToString("D"))]),
+        })]));
+        Refused(chain, "folders 20,000 levels deep");
         Refused(Tampered(root => root["Folders"]![1]!["Parent"] = null), "a folder whose parent lists it, but which says it has none");
         Refused(Tampered(root => root["Folders"]![0]!["Children"] = JsonNode.Parse("[null]")), "a folder child that is null");
 

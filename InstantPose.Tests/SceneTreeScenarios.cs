@@ -16,6 +16,7 @@ internal static class SceneTreeScenarios
     {
         Scenarios.Run(Moves);
         Scenarios.Run(Cycles);
+        Scenarios.Run(Levels);
         Scenarios.Run(Groups);
         Scenarios.Run(DeleteRules);
         Scenarios.Run(HideCarriesDown);
@@ -94,6 +95,23 @@ internal static class SceneTreeScenarios
             "tree: a folder moved out of another can then hold it");
         Assertions.Check(tree.Move(SceneNode.Of(c), a, SceneNode.Of(c)) == SceneTreeChange.None && tree.Find(a)!.Children.SequenceEqual([SceneNode.Of(c)]),
             "tree: a folder dropped before itself stays where it is");
+    }
+
+    static void Levels()
+    {
+        var tree = new SceneTree();
+        var chain = new List<Guid> { Make(tree, "1") };
+        while (chain.Count < SceneRecords.MaxFolderDepth)
+            chain.Add(Make(tree, $"{chain.Count + 1}", chain[^1]));
+        Assertions.Check(tree.Create("Below", SceneGroup.Actors, chain[^1]) == (null, SceneTree.TooDeep) && tree.Count == SceneRecords.MaxFolderDepth,
+            "tree: a folder below the last level isn't made");
+        var pair = Make(tree, "Pair");
+        var inner = Make(tree, "Inner", pair);
+        Assertions.Check(tree.Move(SceneNode.Of(pair), chain[^2]).Problem == SceneTree.TooDeep && tree.Find(pair)!.Parent == null && tree.Find(inner)!.Parent == pair,
+            "tree: a folder that would take one inside it below the last level isn't moved");
+        Assertions.Check(tree.Move(SceneNode.Of(pair), chain[^3]).Problem == null && tree.Move(SceneNode.Of(One), chain[^1]).Problem == null &&
+                         tree.Move(SceneNode.Of(chain[^1]), null).Problem == null,
+            "tree: one that fits moves, an item goes in the last level, and the last level moves out");
     }
 
     static void Groups()
