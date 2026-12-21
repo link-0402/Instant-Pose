@@ -377,7 +377,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     }
 
     /// <summary>
-    /// Once a tick on the framework thread: the relay's frames, then, while reconnecting, the next try when it is due; joined, the locks gone
+    /// Once a tick on the framework thread: the relay's frames, then, while reconnecting, the next try when it is due; out of the lobby, only
+    /// GPose's end seen by the scene; joined, the locks gone
     /// silent dropped, the frames held back, then your changes out (only once nothing is held; a clip's playback stamped with the relay's
     /// time), your locks sent again when due, then the others' applied and their clips played.
     /// </summary>
@@ -392,7 +393,11 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             return;
         }
         if (State != TogetherState.Joined)
+        {
+            // Out of the lobby too: the scene's table stays for a join of the same lobby.
+            scene?.Away();
             return;
+        }
         var now = clock();
         ExpireLocks(now);
         if (Asking && !IsController && now - askedAt >= AskAgain)

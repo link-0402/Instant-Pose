@@ -373,7 +373,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         controller = askedController = controllerNow;
         snapshotDue = snapshot;
         waitingSince = clock();
-        wasInGPose = game.InGPose;
+        // GPose may have ended since the last look: what it took down waits to be made again, never read as deleted here.
+        Watch();
         Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = Swept = Reverted = 0;
         Problem = null;
         // Other members' spawns held over the lost connection: confirmed by the snapshot, or they go; with no snapshot due (the role yours, or
@@ -457,8 +458,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     }
 
     /// <summary>
-    /// Once a tick while the connection is being made again: GPose's end is still seen (the objects it took down wait to be made again, your
-    /// actors' deletes wait to go), so nothing kept is taken for deleted once back.
+    /// Once a tick while out of the lobby (left, or the connection being made again): GPose's end is still seen (the objects it took down wait to be
+    /// made again, your actors' deletes wait to go), so nothing kept is taken for deleted once back.
     /// </summary>
     public void Away() => Watch();
 

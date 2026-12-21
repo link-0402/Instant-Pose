@@ -47,6 +47,8 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneEarlyPayloadsHeld);
         Scenarios.Run(SceneEarlyPayloadsBounded);
         Scenarios.Run(SceneRejoinKeepsIds);
+        Scenarios.Run(SceneRejoinAfterGPose);
+        Scenarios.Run(SceneStartSeesGPoseEnd);
         Scenarios.Run(SceneOtherLobbyFresh);
         Scenarios.Run(SceneControllerFollowOff);
         Scenarios.Run(SceneRetriesSpaced);
@@ -1382,6 +1384,72 @@ internal static partial class TogetherScenarios
             $"rejoined: one of each, the ids kept, the prop deleted while away gone, the change made while away here, the light made meanwhile out as new (lights a {a.Rig().Lights.Views.Count} b {b.Rig().Lights.Views.Count}, props a {a.Rig().Props.Views.Count} b {b.Rig().Props.Views.Count})");
         a.Session.Dispose();
         b.Session.Dispose();
+    }
+
+    /// <summary>
+    /// A member leaves, their GPose ends, and they join the same lobby again, still out of GPose or back in it: what GPose's end took down there is
+    /// made again and deleted for no one.
+    /// </summary>
+    static void SceneRejoinAfterGPose()
+    {
+        foreach (var backFirst in new[] { true, false })
+        {
+            var relay = new LoopbackRelay(() => Epoch);
+            var (a, b) = (new Player(relay, "Ada", 1, scene: true), new Player(relay, "Bea", 2, scene: true));
+            Lobby(relay, a, b);
+            a.Rig().AddLight();
+            a.Rig().AddProp();
+            a.Rig().AddCamera();
+            b.Rig().AddLight();
+            Tick([a, b], 20);
+            Assertions.Require(b.Rig().Lights.Views.Count == 2 && b.Rig().Props.Views.Count == 1 && b.Rig().Sync.Count(SceneKind.Camera) == 1, "both hold the scene");
+            var ids = new[] { SceneKind.Light, SceneKind.Prop, SceneKind.Camera }.SelectMany(kind => a.Rig().Sync.Owners(kind).Keys).ToArray();
+            b.Session.Leave();
+            Tick([a, b], 3);
+            b.Rig().EndGPose();
+            Tick([a, b], 3);
+            if (backFirst)
+            {
+                b.Rig().StartGPose();
+                Tick([a, b], 3);
+            }
+            b.Session.Join(a.Session.Code!, b.Me);
+            Tick([a, b], 20);
+            if (!backFirst)
+                b.Rig().StartGPose();
+            Tick([a, b], 40);
+            Assertions.Check(a.Rig().Lights.Views.Count == 2 && a.Rig().Props.Views.Count == 1 && b.Rig().Lights.Views.Count == 2 && b.Rig().Props.Views.Count == 1 &&
+                             ids.Length == 4 && ids.All(id => a.Rig().Sync.LocalOf(id) != null && b.Rig().Sync.LocalOf(id) != null),
+                $"left, GPose ended, rejoined {(backFirst ? "back in" : "still out of")} GPose: nothing deleted for anyone, all made again (lights a {a.Rig().Lights.Views.Count} b {b.Rig().Lights.Views.Count}, props a {a.Rig().Props.Views.Count} b {b.Rig().Props.Views.Count})");
+            a.Session.Dispose();
+            b.Session.Dispose();
+        }
+    }
+
+    /// <summary>GPose ended with no tick before the join: the start sees it, so the first read back in GPose deletes nothing; a light deleted while away in GPose stays deleted.</summary>
+    static void SceneStartSeesGPoseEnd()
+    {
+        foreach (var ended in new[] { true, false })
+        {
+            long now = 0;
+            var game = new StubScene();
+            var sync = new SceneSync(game, new FakeStates(), () => now);
+            sync.Start(1, 1, false, "lobby");
+            var id = Guid.NewGuid();
+            sync.Receive(new ScenePayload(SceneKind.Light, id, false, 2, new JsonObject { ["Name"] = "Key", ["Range"] = 3 }), 2, 100, [1, 2]);
+            sync.Tick(1);
+            Assertions.Require(sync.LocalOf(id) != null, "made");
+            sync.Leave();
+            game.Live.Clear();
+            game.InGPose = !ended;
+            sync.Start(1, 1, false, "lobby");
+            game.InGPose = true;
+            now += 200;
+            var deletes = sync.Take(1).Count(due => due.Payload is ScenePayload { Delete: true });
+            sync.Tick(1);
+            Assertions.Check(ended ? deletes == 0 && sync.LocalOf(id) != null : deletes == 1 && game.Live.Count == 0,
+                ended ? "GPose ended unseen: the join sees it, no delete sent, the light made again" : "deleted while away, GPose never ended: the delete goes out, the light stays gone");
+        }
     }
 
     /// <summary>Leaving a lobby and joining another starts a fresh table: what came from the first goes out under new ids.</summary>
