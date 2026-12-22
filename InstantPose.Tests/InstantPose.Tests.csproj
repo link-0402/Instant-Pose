@@ -203,6 +203,7 @@
     <Compile Include="..\InstantPose\ImagePose\ImagePoseModels.cs" Link="Plugin\ImagePoseModels.cs" />
     <Compile Include="..\InstantPose\Posing\TurnSolver.cs" Link="Plugin\TurnSolver.cs" />
     <Compile Include="..\InstantPose\Posing\HipSolver.cs" Link="Plugin\HipSolver.cs" />
+    <Compile Include="..\InstantPose\Posing\GroundSolver.cs" Link="Plugin\GroundSolver.cs" />
     <Compile Include="..\InstantPose\Posing\HeadSolver.cs" Link="Plugin\HeadSolver.cs" />
     <Compile Include="..\InstantPose\Posing\GazeSolver.cs" Link="Plugin\GazeSolver.cs" />
     <Compile Include="..\InstantPose\Posing\DragHolds.cs" Link="Plugin\DragHolds.cs" />

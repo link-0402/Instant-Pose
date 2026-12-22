@@ -78,6 +78,7 @@ internal sealed partial class BridgeTools : IDisposable
             ["instantpose_actors"] = ActorsTool,
             ["instantpose_gaze"] = GazeTool,
             ["instantpose_hints"] = HintsTool,
+            ["instantpose_ground"] = GroundTool,
             // Builds on the thread pool between its framework-thread copies, so it stays on the bridge's worker thread.
             ["instantpose_surface"] = SurfaceTool,
             ["instantpose_expression"] = ExpressionTool,
@@ -280,6 +281,11 @@ internal sealed partial class BridgeTools : IDisposable
               "bone": { "type": "string", "description": "fix, ignore: the hint's bone, such as j_ude_b_l (j_kubi for head_tilt). Default the worst hint's." },
               "axis": { "type": "string", "enum": ["twist", "side", "bend", "head_tilt", "inside"], "description": "fix, ignore: the hint's axis. Default the bone's worst." },
               "enabled": { "type": "boolean", "description": "rings: on or off." } } } },
+          { "name": "instantpose_ground",
+            "description": "Feet to ground and Sit on surface on the posed actor (the one instantpose_ui actor picks), as the Posing window's Ground menu runs them: one undo step, nothing follows the ground afterwards. The floor is the game's collision: of the surfaces under and over each heel and ball (2 m over the sole to 3 m under it) with at least 25 cm of room above them, the one nearest the sole's height, so feet under a bench stay there; a foot over nothing takes the other's height. feet: the hips move up or down so both legs reach, each foot turns onto the slope (at most 35 degrees) with its toes flat; one tipped more than 30 degrees (a kneel) keeps its angle; one more than 25 cm over the other stays lifted unless both_feet. a foot resting on its instep (sole up) lies on its ankle and toe joints. sit: the hips first go onto the first surface under them (looked for from 0.5 m over the thighs' underside), and the nearest surface is then counted from where that takes the soles; feet too near the hips for the knees to fold slide forward along the ground, one that can't reach the ground hangs as posed. Locked bones keep their pose. Every action replies with message, actor, bothFeet, heels (the shoes' height from the draw offset, metres), and the last run's hips (moved up, metres), changed and feet [{bone, state: placed, lifted, locked or hanging, before, after: the sole over the floor in metres, below 0 inside it}], lastGesture, undo, redo. To check a result, run feet again a few frames later: before is then about 0. A refused action replies with error.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["get", "feet", "sit"], "description": "Default get (read-only)." },
+              "both_feet": { "type": "boolean", "description": "Sets the Both feet box first; it stays set until the plugin unloads." } } } },
           { "name": "instantpose_surface",
             "description": "The body surface for hand contact (read-only). models lists the models an actor's body draws (slot, file, mod or game, game path, attribute and shape masks, hair, hidden by other gear, race). build skins them from the draw-time pose (racial deformer for other races' gear) into one surface for the actor and any others, trimmed to a sphere, and reports each model (drawn vertices and triangles, median edge, placeholder, kept from the cache, scaling, partial, skinned, used, and triangles dropped for a bone the skeleton lacks or an edge over 0.5 m), the surface's counts, cell and outer layer, and each stage's milliseconds (framework copy, load, read, decode, deformer, skin, grid, outer, total). closest finds the last surface's closest spot to a bone or point (with the query's microseconds over repeats); ray casts from the camera through a screen point. Each hit reports point, normal, patch normal, distance, bone, actor, triangle, outer layer and hair. forget drops the decoded models (for a cold build).",
             "inputSchema": { "type": "object", "properties": {
@@ -640,7 +646,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_ipc:list", "instantpose_ipc:plugins", "instantpose_expression:get", "instantpose_lightsetup:list", "instantpose_lightsetup:get",
         "instantpose_world:preset_list", "instantpose_world:void_get", "instantpose_world:stage_get", "instantpose_world:stage_layout", "instantpose_world:godrays_get", "instantpose_effects:get", "instantpose_effects:preset_list", "instantpose_still:get", "instantpose_imagepose", "instantpose_studio:state", "instantpose_studio:list",
         // Changes no setting, whatever the action.
-        "instantpose_together", "instantpose_surface",
+        "instantpose_together", "instantpose_surface", "instantpose_ground",
     };
 
     /// <summary>Whether a call takes the settings hold (<see cref="SettingsHold{T}"/>): every one that may change something, so no setting it changes is saved.</summary>

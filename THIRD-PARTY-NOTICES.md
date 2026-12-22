@@ -935,6 +935,14 @@ Brio revision `fd01093cae9f7145025d854c1bdd51a68c4d9f0f`: the head pictures (`Br
 positions (`human_head`, `miqote_head`, `hrothgar_head`, `viera_head_base` and the Viera ear variants) from that revision's
 `GraphicalBonePosePositions.json`.
 
+From Instant Edit revision `fc02c6c6`, `Services/Animations/Motion/PinPlanting.cs` (`Sole`, a foot's sole from the rest pose, and `OnFloor`'s rule
+that levels a foot tipped up to 30°), in `InstantPose/Posing/GroundSolver.cs`.
+
+# Slappy & Grabby
+
+Slappy & Grabby (https://github.com/CandyAppleUwU/SlappyGrabby) is by CandyAppleUwU and contributors, GPL-3.0. From revision `7d3eb72`,
+`source/LeadWalk.cs` (`FloorUnder`, the ray down onto the game's collision), in `InstantPose/Game/FloorRay.cs`.
+
 # VFXEditor
 
 The Animation window's skeleton check (`InstantPose/Game/AnimationFit.cs`, `HavokDocument`, and `InstantPose/Game/AnimationRules.cs`,

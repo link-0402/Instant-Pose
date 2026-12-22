@@ -599,7 +599,7 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// The top rows: the actor and slot pickers with undo and redo, then the pose's actions (the Reset menu, Mirror pose, Natural joints, the
-    /// Hands menu and the freezes), wrapping onto another row when the window is narrow.
+    /// Hands and Ground menus and the freezes), wrapping onto another row when the window is narrow.
     /// </summary>
     private void DrawTop(PoseEditor editor, ActorPose actor)
     {
@@ -644,6 +644,7 @@ internal sealed class PosingWindow : ToolWindow
         if (UiHelpers.MenuButton("Hands##hands-open", editor.CanChange))
             ImGui.OpenPopup("hand-menu");
         DrawHandMenu(editor);
+        GroundMenu.Draw(editor, CloseOnEscape);
         DrawFreezes(editor);
     }
 
