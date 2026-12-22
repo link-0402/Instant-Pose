@@ -55,9 +55,9 @@ internal sealed class ActorStatusesTarget(ActorStatuses statuses, Func<int, Acto
 /// the same actor takes the record up again. It goes only when the actor goes (<see cref="ActorRemoved"/>), when GPose ends (ours came off
 /// with it), or with the statuses taken off first: the actor given back (<see cref="Release"/>), another actor shown for the id, or the
 /// lobby left (<see cref="Clear"/>). A status this sync added that went, or that the user removed or removed and added again since (another
-/// add), is no longer the sync's: it isn't put back until the owner's list drops it and brings it again; an add refused
-/// <see cref="RemoteApply.Attempts"/> times (the actor has it from the game) is given up the same way. A target that throws counts as a
-/// refusal. Framework thread only. No game access: the offline tests compile this file.
+/// add), is no longer the sync's: it isn't put back until the owner's list drops it and brings it again. An add or a remove refused
+/// <see cref="RemoteApply.Attempts"/> times is said once and tried on, less and less often (<see cref="RemoteApply.RetryWait"/>). A target that
+/// throws counts as a refusal. Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class StatusSync(IStatusSyncTarget target, SyncIds ids, Func<long>? clockMilliseconds = null, Action<string>? log = null)
 {
@@ -70,9 +70,10 @@ internal sealed class StatusSync(IStatusSyncTarget target, SyncIds ids, Func<lon
         public Guid For;
         // By status, the add that made it ours.
         public readonly Dictionary<ushort, long> Applied = [];
-        // Not put on again until a list without them comes: went or the user's since, or given up on.
+        // Not put on again until a list without them comes: went or the user's since.
         public readonly HashSet<ushort> Skipped = [];
-        public readonly Dictionary<ushort, int> Refusals = [];
+        // By status, its refusals in a row and the time of the last.
+        public readonly Dictionary<ushort, (int Count, long At)> Refusals = [];
     }
 
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
@@ -92,7 +93,7 @@ internal sealed class StatusSync(IStatusSyncTarget target, SyncIds ids, Func<lon
     /// <summary>The statuses this sync added and keeps for the id.</summary>
     public IReadOnlyCollection<ushort> AppliedOf(Guid id) => [.. placed.Values.Where(on => on.For == id).SelectMany(on => on.Applied.Keys).Order()];
 
-    /// <summary>The owner's whole list for the actor; one given up on or gone is tried again only when a list without it came between.</summary>
+    /// <summary>The owner's whole list for the actor; one gone is put on again only when a list without it came between.</summary>
     public void Enqueue(StatusPayload status)
     {
         ushort[] list = [.. status.Ids.Where(id => id != 0).Distinct().Order().Take(TogetherCodec.MaxStatuses)];
@@ -152,12 +153,17 @@ internal sealed class StatusSync(IStatusSyncTarget target, SyncIds ids, Func<lon
             kept.Applied.Remove(status);
             kept.Skipped.Add(status);
         }
-        foreach (var unwanted in kept.Applied.Keys.Where(status => !list.Contains(status)).ToArray())
-            if (Run(() => target.Remove(on, unwanted), "threw") == null || Refused(kept, unwanted, "removed"))
+        foreach (var unwanted in kept.Applied.Keys.Where(status => !list.Contains(status) && !Waits(kept, status)).ToArray())
+            if (Run(() => target.Remove(on, unwanted), "threw") == null)
+            {
                 kept.Applied.Remove(unwanted);
+                kept.Refusals.Remove(unwanted);
+            }
+            else
+                Refused(kept, unwanted, "removed");
         foreach (var status in list)
         {
-            if (ours.ContainsKey(status) || kept.Skipped.Contains(status))
+            if (ours.ContainsKey(status) || kept.Skipped.Contains(status) || Waits(kept, status))
                 continue;
             if (Run(() => target.Add(on, status), "threw") == null)
             {
@@ -165,26 +171,25 @@ internal sealed class StatusSync(IStatusSyncTarget target, SyncIds ids, Func<lon
                 if (OursOn(on).TryGetValue(status, out var added))
                     kept.Applied[status] = added;
             }
-            else if (Refused(kept, status, "added"))
-                kept.Skipped.Add(status);
+            else
+                Refused(kept, status, "added");
         }
         if (kept.Applied.Count == 0 && kept.Skipped.Count == 0 && kept.Refusals.Count == 0)
             placed.Remove(on);
     }
 
-    // A refusal counted; true once it is given up on.
-    private bool Refused(OnActor kept, ushort status, string what)
+    // A refusal counted, said once at the last of the first tries.
+    private void Refused(OnActor kept, ushort status, string what)
     {
-        var count = kept.Refusals.GetValueOrDefault(status) + 1;
-        if (count < RemoteApply.Attempts)
-        {
-            kept.Refusals[status] = count;
-            return false;
-        }
-        kept.Refusals.Remove(status);
-        log?.Invoke($"GPose Together: another player's status {status} couldn't be {what} {RemoteApply.Attempts} times and was given up on.");
-        return true;
+        var count = kept.Refusals.GetValueOrDefault(status).Count + 1;
+        kept.Refusals[status] = (count, clock());
+        if (count == RemoteApply.Attempts)
+            log?.Invoke($"GPose Together: another player's status {status} couldn't be {what} {RemoteApply.Attempts} times; it is still tried, less often.");
     }
+
+    // Refused for a while: not tried until its wait is over.
+    private bool Waits(OnActor kept, ushort status) =>
+        kept.Refusals.TryGetValue(status, out var refusal) && refusal.Count >= RemoteApply.Attempts && clock() - refusal.At < RemoteApply.RetryWait(refusal.Count);
 
     private Dictionary<ushort, long> OursOn(ActorId actor)
     {

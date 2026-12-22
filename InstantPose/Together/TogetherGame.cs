@@ -27,6 +27,9 @@ internal sealed class TogetherGame(PoseSession session, IPoseApiGame poses, Func
 
     public bool ModelSet(int objectIndex) => session.Transforms.Get(objectIndex) != null;
 
+    public unsafe bool Still(int objectIndex) =>
+        session.Tracker.Find(objectIndex) is { } actor && session.Tracker.Validate(actor) is var character && character != null && GPoseService.MotionFrozen(character);
+
     // Only the ones the game shows: one still waiting may never show.
     public IReadOnlyList<ushort> Statuses(int objectIndex) => session.Tracker.Find(objectIndex) is { } actor
         ? [.. session.Statuses.Ours(new ActorId(objectIndex, actor.Address)).Where(own => own.Seen).Select(own => own.Id)]

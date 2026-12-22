@@ -26,7 +26,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(LookJoinAndNewcomer);
         Scenarios.Run(LookWithdrawn);
         Scenarios.Run(LookPutOnce);
-        Scenarios.Run(LookPutAgainAndGiveUp);
+        Scenarios.Run(LookPutAgain);
         Scenarios.Run(LookPenumbraOut);
         Scenarios.Run(LookThroughRefresh);
         Scenarios.Run(LookNeverOnCopy);
@@ -233,7 +233,7 @@ internal static partial class TogetherScenarios
             $"put: another race and weapon: the gear put once, the race and weapon left off, said once ({string.Join(" | ", logged.Where(line => line.Contains("left off")))})");
     }
 
-    static void LookPutAgainAndGiveUp()
+    static void LookPutAgain()
     {
         long now = 0;
         var (world, standIns, bea, logged) = Refreshing(() => now);
@@ -258,13 +258,26 @@ internal static partial class TogetherScenarios
             now += StandIns.RetryMilliseconds;
             standIns.Reconcile(bea);
         }
-        Assertions.Check(world.Dresses.Count == StandIns.DressTries && logged.Count(line => line.Contains("didn't hold") && line.Contains("member 2")) == 1,
-            $"give up: a put that never holds is tried {StandIns.DressTries} times in all (an equal look sent again resets nothing), then given up on, said once ({world.Dresses.Count})");
+        Assertions.Check(world.Dresses.Count == StandIns.DressTries + 3 && logged.Count(line => line.Contains("didn't hold") && line.Contains("member 2")) == 1,
+            $"slips: a put that never holds is tried {StandIns.DressTries} times a second apart (an equal look sent again resets nothing), then less often, said once ({world.Dresses.Count})");
         world.DressSlips = false;
         standIns.Look("Bea", 40, LookWith(3, 901));
         now += StandIns.RetryMilliseconds;
         standIns.Reconcile(bea);
-        Assertions.Check(world.Dresses.Count == StandIns.DressTries + 1, "give up: a new look is tried again");
+        Assertions.Check(world.Dresses.Count == StandIns.DressTries + 4, "slips: a new look is tried at once");
+        // Redraws a while apart: each time the look held in between, so none counts against the next.
+        for (var redraw = 1; redraw <= 5; redraw++)
+        {
+            for (var held = 0L; held <= StandIns.DressHeldMilliseconds; held += StandIns.RetryMilliseconds)
+            {
+                now += StandIns.RetryMilliseconds;
+                standIns.Reconcile(bea);
+            }
+            world.Drawn.Remove(clone);
+            now += StandIns.RetryMilliseconds;
+            standIns.Reconcile(bea);
+            Assertions.Check(world.Dresses.Count == StandIns.DressTries + 4 + redraw && world.Drawn[clone].Gear[3].Id == 901, $"redraw {redraw}: the look goes on again at the next read");
+        }
     }
 
     /// <summary>Penumbra out for 5 s: the puts write nothing and count no try, said once; back, the look goes on.</summary>

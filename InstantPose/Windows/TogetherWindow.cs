@@ -89,6 +89,8 @@ internal sealed class TogetherWindow : ToolWindow
             Ui.Banner("together-problem", lobby.State == TogetherState.Closed ? Severity.Error : Severity.Warning, why);
         if (lobby.Scene?.Problem is { } sceneProblem)
             Ui.Banner("together-scene-problem", Severity.Warning, sceneProblem);
+        if (lobby.Apply.Problem is { } applyProblem)
+            Ui.Banner("together-apply-problem", Severity.Warning, applyProblem);
         if (view.Shown(lobby.Note) is { } note)
             Ui.Banner("together-note", Severity.Info, note);
         if (lobby.InLobby || lobby.State == TogetherState.Connecting)
@@ -179,6 +181,8 @@ internal sealed class TogetherWindow : ToolWindow
                 flags.Add(standIn.Text);
             if (!you && member.Hello == null && !member.Refused)
                 flags.Add("joining");
+            if (!you && TogetherTexts.InStep(lobby.InStep(member.Id)) is { } inStep)
+                flags.Add(inStep);
             flags.AddRange(view.Doing(member.Id));
             if (flags.Count > 0)
             {

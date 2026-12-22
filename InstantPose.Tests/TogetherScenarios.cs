@@ -41,7 +41,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(RateLimitHolds);
         Scenarios.Run(GPoseEndsMidGesture);
         Scenarios.Run(ApplyWaitsForSkeleton);
-        Scenarios.Run(BadPoseDropped);
+        Scenarios.Run(BadPoseTriedOn);
         Scenarios.Run(SameCharacterTwice);
         Scenarios.Run(ClaimMovesDropQueued);
         RunScene();
@@ -55,6 +55,7 @@ internal static partial class TogetherScenarios
         RunStatus();
         RunApply();
         RunAnim();
+        RunChecks();
     }
 
     // Worked out with Node's crypto (hkdfSync, aes-256-gcm), not with this code: the code 00 01 .. 0f.
@@ -361,17 +362,43 @@ internal static partial class TogetherScenarios
 
     // ---- Sessions ----
 
-    sealed class Counting(ITransport inner) : ITransport
+    sealed class Counting(ITransport inner, Func<string, string?> kindOf) : ITransport
     {
-        public int Data;
+        /// <summary>The data frames sent, the members' checks (TogetherSession.Checks.cs) counted on their own.</summary>
+        public int Data, Checks;
+
+        /// <summary>
+        /// By a payload's kind: the frames sent to this player that are dropped as they arrive (their seq is heard, as the connection itself loses
+        /// nothing), and those of theirs the relay refuses for now.
+        /// </summary>
+        public Func<string, bool>? Miss, Refuse;
 
         /// <summary>The relay's transport under it (for <see cref="LoopbackRelay.Drop"/>).</summary>
         public ITransport Inner => inner;
 
+        private Action<RelayFrame>? received;
+        private readonly Queue<RelayFrame> refused = [];
+
         public event Action<RelayFrame>? Received
         {
-            add => inner.Received += value;
-            remove => inner.Received -= value;
+            add
+            {
+                if (received == null)
+                    inner.Received += Hear;
+                received += value;
+            }
+            remove
+            {
+                received -= value;
+                if (received == null)
+                    inner.Received -= Hear;
+            }
+        }
+
+        private void Hear(RelayFrame frame)
+        {
+            var missed = Miss != null && frame.Kind == RelayFrameKind.Data && kindOf(frame.Payload!) is { } kind && Miss(kind);
+            received?.Invoke(missed ? frame with { Payload = "" } : frame);
         }
 
         public event Action<string>? Closed
@@ -389,10 +416,19 @@ internal static partial class TogetherScenarios
 
         public void SendData(string payload, int? to = null, long reference = 0)
         {
-            Data++;
-            if (LoseNext > 0)
+            var kind = kindOf(payload);
+            if (kind == "check")
+                Checks++;
+            else
+                Data++;
+            if (LoseNext > 0 && kind != "check")
             {
                 LoseNext--;
+                return;
+            }
+            if (Refuse != null && kind != null && Refuse(kind))
+            {
+                refused.Enqueue(new RelayFrame(RelayFrameKind.Error, Code: "rate-limited", Message: "too many", Ref: reference));
                 return;
             }
             inner.SendData(payload, to, reference);
@@ -413,8 +449,11 @@ internal static partial class TogetherScenarios
 
         public void Pump()
         {
-            if (!Paused)
-                inner.Pump();
+            if (Paused)
+                return;
+            inner.Pump();
+            while (refused.TryDequeue(out var frame))
+                received?.Invoke(frame);
         }
 
         public void Close() => inner.Close();
@@ -461,6 +500,8 @@ internal static partial class TogetherScenarios
 
         /// <summary>The actors GPose's motion freeze holds: told paused, as <c>TogetherGame</c> tells them.</summary>
         public readonly HashSet<int> MotionFrozen = [];
+
+        public bool Still(int objectIndex) => MotionFrozen.Contains(objectIndex);
 
         public TogetherAnimation? Animation(int objectIndex) => Anim?.Invoke(objectIndex)?.HeldBy(MotionFrozen.Contains(objectIndex));
 
@@ -648,7 +689,7 @@ internal static partial class TogetherScenarios
                 Statuses = new ActorStatuses(statusGame, Logs.Add);
                 statusSync = new StatusSync(new ActorStatusesTarget(Statuses, statusGame.At), Ids, clock, Logs.Add);
             }
-            Apply = new RemoteApply(PoseGame != null ? new PoseApiRemoteTarget(PoseGame, Gestures) : Recorder, Ids, Feed, Logs.Add, statusSync);
+            Apply = new RemoteApply(PoseGame != null ? new PoseApiRemoteTarget(PoseGame, Gestures) : Recorder, Ids, Feed, Logs.Add, statusSync, clock);
             if (StandIns != null)
                 StandIns.FrozeLate += (name, world) => Apply.Reapply(SyncIds.CharacterId(name, world));
             if (StandIns != null && statusSync != null)
@@ -668,12 +709,25 @@ internal static partial class TogetherScenarios
                 if (Actors != null)
                     Actors.Animating = playing.Animating;
             }
-            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId)), Ids, Feed, Apply, clock, Scene?.Sync, looks: Looks, anims: Anims);
+            Session = new TogetherSession(lobbyId => Wire = new Counting(connect(lobbyId), KindOf), Ids, Feed, Apply, clock, Scene?.Sync, looks: Looks, anims: Anims);
             if (StandIns != null)
                 Session.LookReceived += StandIns.Look;
         }
 
         public readonly LookFeed? Looks;
+
+        // The lobby's key, by the code it is for.
+        private (string Code, PayloadCrypto Crypto)? opener;
+
+        /// <summary>The kind of a sealed payload of the session's lobby, by its name (a scene object's: light, prop, camera, actor; a whole state's: state).</summary>
+        private string? KindOf(string payload)
+        {
+            if (Session.Code is not { } code)
+                return null;
+            if (opener?.Code != code)
+                opener = (code, new PayloadCrypto(LobbyCode.Keys(LobbyCode.Parse(code)!).PayloadKey));
+            return opener.Value.Crypto.Open(payload) is not { } plain ? null : TogetherCodec.Decode(plain) is StatePayload ? "state" : TogetherCodec.Decode(plain)?.Kind;
+        }
 
         public Guid Character => SyncIds.CharacterId(Me.Name, Me.World);
 
@@ -926,7 +980,11 @@ internal static partial class TogetherScenarios
             "off), bone for bone, though Bea froze another animation frame");
         // Were the stand-in Bea's own, a change applied on it unmarked would go straight back out.
         b.Game.Owns.Add(Other);
+        // Owned now, it goes out once as an actor of hers, like any that comes late.
+        Tick(players, 2);
+        a.Session.Tick();
         var sent = b.Wire!.Data;
+        var waiting = a.Apply.Pending;
         var plans = b.PoseGame!.Plans;
         a.Gestures.Begin(Key(You));
         a.TurnHand(0.8f);
@@ -941,9 +999,9 @@ internal static partial class TogetherScenarios
         Assertions.Check(b.History.UndoCount(Other) == 0 && b.Gestures.Group == null && b.Store.Count > 0, "no undo step on Bea's side, no group left open, the edits stored");
         Assertions.Check(b.Wire.Data == sent, "nothing went back out from Bea: the change was marked as remote");
         Tick(players);
-        // Ada doesn't show Bea's character, so Bea's own pose from the hellos waits on her side, unresolved; nothing else may come.
-        Assertions.Check(a.Apply.Pending == 1 && a.Session.Ids.Owner(b.Character) == b.Session.You && a.Session.Dropped(DropReason.Owned) == 0 && b.Wire.Data == sent,
-            "and nothing more reached Ada, later ticks included");
+        // Ada doesn't show Bea's character, so what Bea sent so far waits on her side, unresolved; nothing else may come.
+        Assertions.Check(a.Apply.Pending == waiting && a.Session.Ids.Owner(b.Character) == b.Session.You && a.Session.Dropped(DropReason.Owned) == 0 && b.Wire.Data == sent,
+            $"and nothing more reached Ada, later ticks included ({a.Apply.Pending} of {waiting}, {b.Wire.Data - sent})");
         a.Session.Dispose();
         b.Session.Dispose();
     }
@@ -1159,8 +1217,8 @@ internal static partial class TogetherScenarios
             held = Math.Max(held, a.Session.Held);
         }
         Assertions.Check(held > 0 && a.Session.Held == 0 && relay.RateLimitedFrames == 0 && a.Session.Problem == null && a.Session.State == TogetherState.Joined,
-            $"71 owned actors' whole poses (142 frames) for a newcomer: held back past the bucket ({held} at most) and sent on later ticks, the relay never limiting");
-        Assertions.Check(b.Apply.Pending == 71 && received == 143, $"and every frame arrived, in order: Ada's hello and both halves of each pose ({received})");
+            $"71 owned actors' whole poses (142 frames) and 70 spawns' places for a newcomer: held back past the bucket ({held} at most) and sent on later ticks, the relay never limiting");
+        Assertions.Check(b.Apply.Pending == 141 && received == 213, $"and every frame arrived, in order: Ada's hello, both halves of each pose and where each spawn stands ({received})");
         a.Session.Dispose();
         b.Session.Dispose();
     }
@@ -1209,7 +1267,7 @@ internal static partial class TogetherScenarios
         b.Session.Dispose();
     }
 
-    static void BadPoseDropped()
+    static void BadPoseTriedOn()
     {
         var relay = new LoopbackRelay(() => Epoch);
         var (a, b) = (new Player(relay, "Ada", 1), new Player(relay, "Bea", 2, realApply: true));
@@ -1217,10 +1275,15 @@ internal static partial class TogetherScenarios
         b.PoseGame!.Poison = true;
         var players = Lobby(relay, a, b);
         Tick(players);
-        Assertions.Check(b.Apply.Failed == 1 && b.Apply.Pending == 0 && b.PoseGame.Plans == RemoteApply.Attempts && b.Captures.Watched.Count == 0 &&
+        Assertions.Check(b.Apply.Failed == 1 && b.Apply.Pending == 1 && b.PoseGame.Plans == RemoteApply.Attempts && b.Captures.Watched.Count == 0 &&
                          b.Store.Snapshot.All(edit => edit.Key.ObjectIndex != Other),
-            "a pose whose target isn't finite once built: tried 3 times, then dropped, no watch left on, nothing stored");
-        Assertions.Check(b.Logs is [var line] && line.Contains("couldn't be applied 3 times") && b.Apply.Problem != null, $"logged once: {string.Join(" | ", b.Logs)}");
+            "a pose whose target isn't finite once built: tried 3 times, then kept waiting, no watch left on, nothing stored");
+        Tick(players, 30);
+        Assertions.Check(b.PoseGame.Plans - RemoteApply.Attempts is 2 && b.Logs is [var line] && line.Contains("couldn't be applied 3 times") && b.Apply.Problem != null,
+            $"3 s on: tried twice more, logged once ({b.PoseGame.Plans}): {string.Join(" | ", b.Logs)}");
+        b.PoseGame.Poison = false;
+        Tick(players, 50);
+        Assertions.Check(b.Apply.Pending == 0 && b.Apply.Problem == null && PoseFixture.FirstDifference(b.Final(Other), a.Final(You)) == -1, "finite again: it lands, the problem goes");
         a.Session.Dispose();
         b.Session.Dispose();
     }

@@ -72,7 +72,7 @@ internal static partial class TogetherScenarios
         var theirs = Enumerable.Range(0, SceneSync.MaxTheirs + 50).Select(_ => Light()).ToArray();
         sync.Tick(1);
         Assertions.Check(game.Live.Count == SceneSync.MaxTheirs + 3 && sync.Count(SceneKind.Light) == SceneSync.MaxTheirs + 3 && sync.KindOf(theirs[^1]) == null &&
-                         sync.Problem == $"The other players have more than {SceneSync.MaxTheirs} lights: the rest aren't shown here. Once there are fewer, join again to see them all." &&
+                         sync.Problem == $"The other players have more than {SceneSync.MaxTheirs} lights: the rest aren't shown here until there are fewer." &&
                          logs.Count == 1,
             $"250 lights from a member: 200 made beside your 3, said once ({game.Live.Count} here, {logs.Count} logged)");
         sync.Receive(new ScenePayload(SceneKind.Light, theirs[0], false, 1, StubLight(9)), 2, ++seq, members);

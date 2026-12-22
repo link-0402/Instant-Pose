@@ -190,7 +190,7 @@ internal sealed record StandInStatus(int Member, string Name, uint World, StandI
 /// none gets an <c>AddWorld</c> clone of their overworld character (found by name and home world among indices 1 to 199, drawn), tried again a
 /// second after a try that found nothing, was refused or landed outside the tracked actors (deleted at once); one that goes by itself (GPose's
 /// end, a scene's Replace) is made again the same way; one whose member left, isn't wanted or is mapped by hand is deleted. While a clone stands, its source is hidden here (looked for again each
-/// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. A clone whose source changes look here (Penumbra redrew the source, or its look read each second changed where the clone's didn't) is deleted and made again <see cref="RefreshMilliseconds"/> after the last such change, once the source is settled, in one tick, so the source is never drawn meanwhile (not while its member is held); an adopted copy never is (its look is the game's or another plugin's). A member's own look as they send it (<see cref="Look"/>) goes on their resolved clone where it differs, what goes in place only (<see cref="StandInLooks"/>, <see cref="IStandInGame.Dress"/>), again on each new clone and after one loses it, at most <see cref="DressTries"/> puts that wrote per look and clone; never on an adopted copy (it carries its player's own name, so Glamourer would take the writes as theirs); a look withdrawn makes the clone it was put on again. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
+/// second once it unloaded, and hidden again when back; the clone's Penumbra link to it cut meanwhile and made again to where it is found) and shown again as soon as the clone goes, whatever made it go. A clone whose source changes look here (Penumbra redrew the source, or its look read each second changed where the clone's didn't) is deleted and made again <see cref="RefreshMilliseconds"/> after the last such change, once the source is settled, in one tick, so the source is never drawn meanwhile (not while its member is held); an adopted copy never is (its look is the game's or another plugin's). A member's own look as they send it (<see cref="Look"/>) goes on their resolved clone where it differs, what goes in place only (<see cref="StandInLooks"/>, <see cref="IStandInGame.Dress"/>), again on each new clone and after one loses it, less and less often once <see cref="DressTries"/> puts in a row didn't hold; never on an adopted copy (it carries its player's own name, so Glamourer would take the writes as theirs); a look withdrawn makes the clone it was put on again. Each clone counts as a stand-in from the moment it is made (<see cref="IsStandIn"/>, so it is never
 /// sent as yours) and resolves (<see cref="Resolve"/>) only once Ready and Settled and its motion frozen (or the freeze given up on), as a pose
 /// applied before the freeze takes is dragged by the animation until the freeze locks it in, and its body final for a tick after that
 /// (<see cref="StandInFreeze.BodyWait"/>, an adopted copy's too), as one applied as the animation attaches lands off; once resolved, a thaw (a status add) never un-resolves
@@ -221,8 +221,11 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
     /// </summary>
     public const long RefreshMilliseconds = 1500;
 
-    /// <summary>How many times one look is put on one stand-in (a redraw takes it off again) before it is given up on until a new one comes.</summary>
+    /// <summary>How many times in a row one look is put on one stand-in (a redraw takes it off again) before it is said and put on less often.</summary>
     public const int DressTries = 3;
+
+    /// <summary>How long a look has to hold before a later loss of it counts as a new one, in milliseconds.</summary>
+    public const long DressHeldMilliseconds = 10_000;
 
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Dictionary<int, Entry> entries = [];
@@ -266,12 +269,13 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         // look), or the member withdrew their own look from the clone.
         public bool RefreshFirm;
         // The member's own look being put on (by reference: Look keeps the one held for an equal one sent again), the stand-in it was put on,
-        // the puts that wrote there (one that wrote nothing isn't counted), the clock's time of its next read, the parts the game refused or
-        // that were said left off, why the last put wrote nothing (said once), and whether it was given up on.
+        // the puts that wrote there (one that wrote nothing isn't counted), those of them since it last held and the time of the last, the
+        // clock's time of its next read, the parts the game refused or that were said left off, why the last put wrote nothing (said once), and
+        // whether it was said not to hold.
         public CharaFile? Dressing;
         public StandInActor? DressedOn;
-        public int Dresses;
-        public long DressDue;
+        public int Dresses, Slips;
+        public long DressDue, DressedAt;
         public LookFields Refused;
         public bool SkipSaid, GaveUp;
         public string? DressProblem;
@@ -687,8 +691,9 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
 
     // The member's own look on their resolved clone (never an adopted copy nor an actor mapped by hand), read each second: what differs and
     // goes in place is put on, the rest said left off once per look. A put that wrote but the clone lost again (a redraw gives it its source's
-    // look) is put again, at most DressTries such puts per look and clone, then given up on until a new look or another clone comes; one that
-    // wrote nothing (Penumbra out, its link unreadable or not cut) isn't counted, its reason said once.
+    // look) is put again; DressTries of them lost in a row are said once, then tried on at a growing wait (RemoteApply.RetryWait), so a look
+    // something keeps taking off doesn't flicker each second. One that held for DressHeldMilliseconds starts the count over. A put that wrote
+    // nothing (Penumbra out, its link unreadable or not cut) isn't counted, its reason said once.
     private void Dress(Entry entry, StandInActor actor)
     {
         if (!looks.TryGetValue((entry.Name, entry.World), out var held))
@@ -698,14 +703,14 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
         {
             entry.Dressing = look;
             entry.DressedOn = actor;
-            entry.Dresses = 0;
+            entry.Dresses = entry.Slips = 0;
             entry.DressDue = 0;
             entry.Refused = LookFields.None;
             entry.SkipSaid = entry.GaveUp = false;
             entry.DressProblem = null;
         }
         var now = clock();
-        if (entry.GaveUp || now < entry.DressDue)
+        if (now < entry.DressDue)
             return;
         entry.DressDue = now + RetryMilliseconds;
         if (game.ReadLook(actor) is not { } drawn)
@@ -718,12 +723,21 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             log?.Invoke($"GPose Together: member {entry.Member}'s look: {ActorLook.Describe(skipped)} left off their stand-in at {actor.ObjectIndex} (it would need a redraw).");
         }
         if (put == LookFields.None)
-            return;
-        if (entry.Dresses >= DressTries)
         {
-            entry.GaveUp = true;
-            log?.Invoke($"GPose Together: member {entry.Member}'s look didn't hold on their stand-in at {actor.ObjectIndex} after {DressTries} tries; given up until their next look.");
+            if (entry.Slips > 0 && now - entry.DressedAt >= DressHeldMilliseconds)
+            {
+                entry.Slips = 0;
+                entry.GaveUp = false;
+            }
             return;
+        }
+        if (entry.Slips >= DressTries)
+        {
+            if (!entry.GaveUp)
+                log?.Invoke($"GPose Together: member {entry.Member}'s look didn't hold on their stand-in at {actor.ObjectIndex} after {DressTries} tries; it is put on less often from now.");
+            entry.GaveUp = true;
+            if (now - entry.DressedAt < RemoteApply.RetryWait(entry.Slips))
+                return;
         }
         var (written, refused, problem) = game.Dress(actor, drawn.Drawn.Merge(look.Look, put), put);
         entry.Refused |= refused;
@@ -735,6 +749,8 @@ internal sealed class StandIns(IStandInGame game, Func<long>? clockMilliseconds 
             return;
         }
         entry.Dresses++;
+        entry.Slips++;
+        entry.DressedAt = now;
         entry.DressProblem = null;
         log?.Invoke(problem != null ? $"GPose Together: member {entry.Member}'s look on their stand-in at {actor.ObjectIndex}: {problem}"
             : $"GPose Together: member {entry.Member}'s look put on their stand-in at {actor.ObjectIndex} ({ActorLook.Describe(put & ~refused)}).");

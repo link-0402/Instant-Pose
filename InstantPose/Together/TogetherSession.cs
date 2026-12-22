@@ -104,8 +104,9 @@ internal enum DropReason
 /// look when it changes (withdrawn out of GPose), after each welcome and to each newcomer, and hands each member's look on their own character to
 /// <see cref="LookReceived"/>. The relay's stamps on its acks and on other members' frames time a shared clock (<see cref="RelayClock"/>); with a
 /// <see cref="RemoteAnims"/> (together-animation-sync-plan) the Animation window's clips go out stamped with it and the others' play here, a
-/// <c>clock</c> payload going out once a second while they show and no recent ack timed it; without one those kinds are ignored. No game access:
-/// the offline tests compile this file.
+/// <c>clock</c> payload going out once a second while they show and no recent ack timed it; without one those kinds are ignored. What went
+/// missing on the way is found by the members' checks and sent again (TogetherSession.Checks.cs). No game access: the offline tests compile this
+/// file.
 /// </summary>
 internal sealed partial class TogetherSession(Func<string, ITransport> connect, SyncIds ids, ChangeFeed feed, RemoteApply apply, Func<long>? clockMilliseconds = null,
     SceneSync? scene = null, Func<uint, string?>? worldName = null, LookFeed? looks = null, RemoteAnims? anims = null)
@@ -151,8 +152,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     // The relay seq of the lock-on that began each hold (yours: its ack's; 0 until that comes): of two grabs crossing, the earlier wins.
     private readonly Dictionary<string, long> lockSeqs = new(StringComparer.Ordinal);
     private readonly Dictionary<DropReason, int> drops = [];
-    // Each member's payloads that came before their hello, in order, with their seq and sealed size, and that size in all.
-    private readonly Dictionary<int, (Queue<(TogetherPayload Payload, long Seq, int Bytes)> Frames, int Bytes)> early = [];
+    // Each member's payloads that came before their hello, in order, with their seq, hash (an actor's) and sealed size, and that size in all.
+    private readonly Dictionary<int, (Queue<(TogetherPayload Payload, long Seq, ulong Hash, int Bytes)> Frames, int Bytes)> early = [];
     // Each data frame sent and not yet answered, by its ref (from 1, increasing per connection), with what hears the relay's answer: the relay's
     // ack and any error it sends for a data frame carry the frame's ref; errors to control frames carry none and answer nothing here.
     private readonly Dictionary<long, Action<long>?> unacked = [];
@@ -396,7 +397,8 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     /// Once a tick on the framework thread: the relay's frames, then, while reconnecting, the next try when it is due; out of the lobby, only
     /// GPose's end seen by the scene; joined, the locks gone
     /// silent dropped, the frames held back, then your changes out (only once nothing is held; a clip's playback stamped with the relay's
-    /// time), your locks sent again when due, then the others' applied and their clips played.
+    /// time), your locks sent again when due, your check and what is missing here asked for (TogetherSession.Checks.cs), then the others' applied
+    /// and their clips played.
     /// </summary>
     public void Tick()
     {
@@ -437,8 +439,13 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             clockAskAt = now;
             Send(new ClockPayload());
         }
+        if (outbox.Count == 0)
+            Checks(now);
+        PutBack(now);
         apply.Tick();
-        anims?.Tick(ServerNow);
+        // What a clip does to an actor here (its edits put on and taken off) is its member's, not a change made here.
+        using (feed.Remote())
+            anims?.Tick(ServerNow);
         scene?.Tick(Controller);
     }
 
@@ -454,7 +461,9 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             sent?.Invoke(0);
             return;
         }
-        var sealedPayload = crypto.Seal(TogetherCodec.Encode(payload));
+        var bytes = TogetherCodec.Encode(payload);
+
+        var sealedPayload = crypto.Seal(bytes);
         var reference = ++lastRef;
         // The whole frame must stay within the relay's limit; the feed splits poses well below it, the scene its snapshots.
         if (Encoding.UTF8.GetByteCount(RelayFrames.Data(sealedPayload, to, reference)) > RelayFrames.MaxFrameBytes)
@@ -463,6 +472,11 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             sent?.Invoke(0);
             return;
         }
+        // Whatever becomes of the frame now: a member who doesn't get it has another number, and asks.
+        if (to == null && ActorSums.Counts(payload))
+            mine.Note(payload, ActorSums.Hash(bytes));
+        if (to == null && (ActorSums.Counts(payload) || payload is ScenePayload or StatePayload))
+            Changed();
         if (payload is LockPayload held && to == null)
         {
             var fresh = held.On && LockOwner(held.Object) != You;
@@ -597,6 +611,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         awaitingRole = false;
         Asking = false;
         You = Controller = 0;
+        ResetChecks();
     }
 
     /// <summary>
@@ -693,7 +708,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             case RelayFrameKind.Joined:
                 members.TryAdd(frame.Id, new TogetherMember(frame.Id, frame.Order));
                 // Each newcomer gets your hello; they answer with theirs.
-                Send(Hello(), frame.Id);
+                SendHello(frame.Id);
                 break;
             case RelayFrameKind.Left:
                 // A member superseded here already went; the relay's word of it only ends dropping what it sends.
@@ -705,8 +720,15 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 // The relay drops every open request when the role moves: yours, still unanswered, is asked of the new holder at once.
                 Controller = frame.Id;
                 granted = 0;
+                // The scene is the new controller's to tell; yours is the lobby's when that is you.
+                sceneThere = null;
+                sceneTries = 0;
+                SceneInStep = null;
                 if (IsController)
+                {
                     Asking = false;
+                    Changed();
+                }
                 else if (Asking)
                     Ask();
                 // A controller who left hands its objects on here: the left frame came before this one.
@@ -734,8 +756,10 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 break;
             case RelayFrameKind.Data:
                 Data(frame.Id, frame.Payload!, frame.Seq);
+                heard = Math.Max(heard, frame.Seq);
                 break;
             case RelayFrameKind.Ack:
+                heard = Math.Max(heard, frame.Seq);
                 relayClock.Acked(frame.Ref, frame.Seq, clock());
                 if (unacked.Remove(frame.Ref, out var acked))
                     acked?.Invoke(frame.Seq);
@@ -789,10 +813,17 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         awaitingRole = Controller != You && pastYou.Contains(Controller);
         scene?.Start(You, Controller, members.Count > 1 && Controller != You && !awaitingRole, LobbyId!, ids.Self, awaitingRole);
         scene?.Adopt(Controller, members.Keys);
-        Send(Hello());
+        SendHello();
         // Your look goes to everyone once more at the next read: those there before you have none of yours yet.
         looks?.Reset();
     }
+
+    /// <summary>Your hello, again until the relay takes it: what you send is held or dropped by whoever hasn't got it.</summary>
+    private void SendHello(int? to = null) => Send(Hello(), to, seq =>
+    {
+        if (seq < 0)
+            SendHello(to);
+    });
 
     /// <summary>
     /// A member the welcome took for your own past connection by its id, whose hello names another character: the relay gave the id out again
@@ -817,6 +848,7 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
     {
         members.Remove(id);
         early.Remove(id);
+        ForgetChecks(id);
         if (granted == id)
             granted = 0;
         foreach (var obj in locks.Where(held => held.Value == id).Select(held => held.Key).ToArray())
@@ -826,8 +858,12 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         var gone = ids.RemoveMember(id);
         apply.Drop(gone);
         anims?.Drop(gone);
+        ForgetNoted(gone);
         scene?.Adopt(Controller, members.Keys);
         Conflicts();
+        // Their last changes may have reached the others alone, and nobody else says so.
+        if (IsController)
+            Changed();
     }
 
     /// <summary>
@@ -854,6 +890,9 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             var conflict = member.Id == You ? ids.SelfConflicted : ids.InConflict(member.Id);
             if (conflict && !member.Conflict && member.Id != You && member.Hello is { } hello)
                 Problem = $"{Who(hello.Name, hello.World)} is in the lobby twice, or someone uses that name: that character isn't synced until one of them leaves.";
+            // What was dropped meanwhile is found by the next checks.
+            if (conflict != member.Conflict)
+                Changed();
             member.Conflict = conflict;
         }
     }
@@ -898,19 +937,20 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             Drop(DropReason.Refused);
             return;
         }
+        var hash = ActorSums.Counts(payload) ? ActorSums.Hash(plaintext) : 0;
         if (member.Hello == null)
         {
-            HoldEarly(member, payload, seq, sealedPayload.Length);
+            HoldEarly(member, payload, seq, hash, sealedPayload.Length);
             return;
         }
-        Take(from, payload, seq);
+        Take(from, payload, seq, hash);
     }
 
     /// <summary>A payload from a member before their hello, held for it; past the limits the oldest held goes, counted and said.</summary>
-    private void HoldEarly(TogetherMember member, TogetherPayload payload, long seq, int bytes)
+    private void HoldEarly(TogetherMember member, TogetherPayload payload, long seq, ulong hash, int bytes)
     {
-        var (frames, held) = early.TryGetValue(member.Id, out var kept) ? kept : (new Queue<(TogetherPayload Payload, long Seq, int Bytes)>(), 0);
-        frames.Enqueue((payload, seq, bytes));
+        var (frames, held) = early.TryGetValue(member.Id, out var kept) ? kept : (new Queue<(TogetherPayload Payload, long Seq, ulong Hash, int Bytes)>(), 0);
+        frames.Enqueue((payload, seq, hash, bytes));
         held += bytes;
         while (frames.Count > EarlyFrames || held > EarlyBytes)
         {
@@ -921,8 +961,11 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         early[member.Id] = (frames, held);
     }
 
-    /// <summary>A payload from a member whose hello came: applied, routed or dropped by its kind; its holder heard on the object it names.</summary>
-    private void Take(int from, TogetherPayload payload, long seq)
+    /// <summary>
+    /// A payload from a member whose hello came: applied, routed or dropped by its kind; its holder heard on the object it names. One of an
+    /// actor's that is taken is counted by its <paramref name="hash"/> (<see cref="ActorSums"/>).
+    /// </summary>
+    private void Take(int from, TogetherPayload payload, long seq, ulong hash)
     {
         if (locks.Count > 0 && payload switch
             {
@@ -939,13 +982,16 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         {
             case PosePayload pose when Owns(from, pose.Actor):
                 // Sent only while the actor plays nothing there: a clip told playing before it stopped.
+                Count(from, payload, hash);
                 anims?.Posed(pose.Actor, seq);
                 apply.Enqueue(pose);
                 break;
             case ModelPayload model when Owns(from, model.Actor):
+                Count(from, payload, hash);
                 apply.Enqueue(model);
                 break;
             case StatusPayload status when Owns(from, status.Actor):
+                Count(from, payload, hash);
                 apply.Enqueue(status);
                 break;
             case PosePayload or ModelPayload or StatusPayload:
@@ -955,18 +1001,33 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
                 if (members.TryGetValue(from, out var wearer) && wearer.Hello is { } worn && SyncIds.CharacterId(worn.Name, worn.World) == look.Actor)
                 {
                     if (Owns(from, look.Actor))
+                    {
+                        Count(from, payload, hash);
                         LookReceived?.Invoke(worn.Name, worn.World, look.Look);
+                    }
                 }
                 else
                     Drop(DropReason.NotOwner);
                 break;
             case AnimPayload anim when anims != null:
                 if (Owns(from, anim.Actor))
+                {
+                    Count(from, payload, hash);
                     anims.Enqueue(anim, seq);
+                }
                 break;
             case OffsetsPayload offsets when anims != null:
                 if (Owns(from, offsets.Actor))
+                {
+                    Count(from, payload, hash);
                     anims.Enqueue(offsets);
+                }
+                break;
+            case CheckPayload check:
+                Checked(from, check);
+                break;
+            case AgainPayload again:
+                SendAgain(again);
                 break;
             case ClockPayload:
                 // Sent only for its ack.
@@ -992,10 +1053,13 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             case SnapRequestPayload when scene != null:
                 // Asked of the controller alone; one asked again within a second isn't sent twice.
                 if (IsController)
-                    foreach (var chunk in scene.Answer(from))
+                    foreach (var chunk in scene.Answer(from, HeardTo))
                         Send(chunk.Payload, chunk.To);
                 break;
             default:
+                // Not played here, counted all the same: nothing is missing.
+                if (payload is AnimPayload or OffsetsPayload)
+                    Count(from, payload, hash);
                 Ignored++;
                 break;
         }
@@ -1034,8 +1098,11 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
         var moved = ids.AddMember(member.Id, hello.Name, hello.World);
         apply.Drop(moved);
         anims?.Drop(moved);
+        ForgetNoted(moved);
         Conflicts();
         feed.SendAll();
+        // The newcomer hears what they should have by now.
+        Changed();
         foreach (var (obj, holder) in locks)
             if (holder == You)
                 Send(new LockPayload(obj, true), member.Id);
@@ -1043,12 +1110,12 @@ internal sealed partial class TogetherSession(Func<string, ITransport> connect, 
             Send(new LookPayload(wearer, look), member.Id);
         // The newcomer gets the scene from the controller, in chunks through the rate limit.
         if (IsController && member.Id != You && scene != null)
-            foreach (var chunk in scene.Answer(member.Id))
+            foreach (var chunk in scene.Answer(member.Id, HeardTo))
                 Send(chunk.Payload, chunk.To);
         // What they sent before the hello, in order.
         if (early.Remove(member.Id, out var held))
-            foreach (var (payload, seq, _) in held.Frames)
-                Take(member.Id, payload, seq);
+            foreach (var (payload, seq, hash, _) in held.Frames)
+                Take(member.Id, payload, seq, hash);
     }
 
     /// <summary>

@@ -42,6 +42,7 @@ internal static class ChangelogCatalog
             Entry("Clone or move a light to the actor's other side from its right-click menu."),
             Entry("20 more lighting setups, with categories and search."),
             Entry("Scenes also save frozen actors, hat, visor, weapon and ear toggles, tints and wetness."),
+            Highlight("GPose Together keeps everyone's actors and scene the same: it notices when something got lost on the way and sends it again. The member list says who is in sync."),
             Entry("GPose Together asks you the first time a friend or party member wants to join."),
             Entry("Autosave also saves changes to lights, props, the world and effects, and tells you when it fails."),
             Entry("Old autosaves go to the Recycle Bin instead of being deleted."),

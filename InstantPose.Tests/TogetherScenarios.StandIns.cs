@@ -1358,7 +1358,7 @@ internal static partial class TogetherScenarios
         a.Game.StandIn = null;
         a.Feed.SendAll();
         Tick(players, 3);
-        Assertions.Check(b.Apply.Pending == 1, "the check can fail: with the stand-in not excluded, it goes out as an actor of Ada's");
+        Assertions.Check(b.Apply.Pending == 2, "the check can fail: with the stand-in not excluded, it goes out as an actor of Ada's, its pose and its place");
         a.Game.StandIn = a.StandIns.IsStandIn;
         var mine = new StandInActor(230, 0x9000);
         aWorld.TrackedActors[230] = mine;

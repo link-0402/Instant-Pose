@@ -114,11 +114,20 @@ internal static class TogetherTexts
     public static string State(TogetherSession session) => session.State switch
     {
         TogetherState.Joined when session.Scene?.AwaitingSnapshot == true => "Joined, waiting for the scene",
+        TogetherState.Joined when session.SceneInStep == false => "Joined, catching up with the scene",
         TogetherState.Joined => "Joined",
         TogetherState.Connecting => "Connecting…",
         TogetherState.Reconnecting => char.ToUpperInvariant(session.StateText[0]) + session.StateText[1..],
         TogetherState.Closed => "Closed",
         _ => "Not in a lobby",
+    };
+
+    /// <summary>Whether a member's actors here are as they have them, in words; null before that is known.</summary>
+    public static string? InStep(bool? inStep) => inStep switch
+    {
+        true => "in sync",
+        false => "catching up",
+        _ => null,
     };
 
     /// <summary>A character named with their home world: by the world's name from <paramref name="worldName"/>, else its number.</summary>

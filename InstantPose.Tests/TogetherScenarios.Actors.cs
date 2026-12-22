@@ -236,7 +236,8 @@ internal static partial class TogetherScenarios
         TurnSpawn(b, clone.ObjectIndex, 0.3f);
         Tick(players, 3);
         b.Bases.Remove(clone.ObjectIndex);
-        Assertions.Check(b.Wire.Data == before && a.Apply.Pending == waiting, $"a gesture on it on Bea's side sends nothing ({b.Wire.Data - before} frames)");
+        Assertions.Check(b.Wire.Data == before && a.Apply.Pending == waiting && PosesAt(b, clone.ObjectIndex) == 2,
+            $"a gesture on it on Bea's side sends nothing ({b.Wire.Data - before} frames), and Ada's pose is put back on it");
         Assertions.Check(!b.Game.Owned(clone.ObjectIndex) && !b.Ids.IsLocal(id) && a.Apply.Pending == waiting && a.Session.Dropped(DropReason.Owned) == 0,
             "never Bea's: not owned even as a spawn of hers, no id of hers, nothing of it sent when she sends all she owns");
         Assertions.Check(b.Actors!.LookRefusal(clone.ObjectIndex) == ActorRules.RemoteSpawnLook && b.Actors.CreatorAt(clone.ObjectIndex) == a.Session.You &&
@@ -257,7 +258,7 @@ internal static partial class TogetherScenarios
             "Ada changes its look: Bea dresses it again, unresolved (its own look let through) while it goes on");
         bWorld.HoldDress = false;
         Tick(players, 3);
-        Assertions.Check(b.Ids.Resolve(id) == clone.ObjectIndex && PosesAt(b, clone.ObjectIndex) == 2 && bWorld.Clones == 1,
+        Assertions.Check(b.Ids.Resolve(id) == clone.ObjectIndex && PosesAt(b, clone.ObjectIndex) == 3 && bWorld.Clones == 1,
             "dressed: it resolves again and Ada's pose is put on again, the same clone");
         aWorld.Own[Spawn] = ActorRecord("Pip Two", hair: 9);
         Tick(players, 12);

@@ -1,3 +1,4 @@
+using System.Numerics;
 using InstantPose.Posing;
 
 namespace InstantPose.Together;
@@ -34,6 +35,9 @@ internal interface ITogetherGame
 
     /// <summary>The actor's edits as stored, by <see cref="TogetherCodec.BoneKey"/>.</summary>
     IReadOnlyDictionary<string, BoneOffset> Offsets(int objectIndex) => new Dictionary<string, BoneOffset>();
+
+    /// <summary>Whether the actor stands still (its motion frozen), so a pose of it that changed is a change to send (<see cref="ChangeFeed.DriftEvery"/>).</summary>
+    bool Still(int objectIndex) => false;
 }
 
 /// <summary>
@@ -63,7 +67,12 @@ internal readonly record struct TogetherAnimation(ushort Body, ushort Overlay, f
 /// hello; while it plays its edits go as <c>offsets</c> in place of absolute poses (they ride the motion), on a gesture's changes and every
 /// <see cref="AnimBeat"/>, and its stop asks for the whole pose. The stop goes once an id told playing plays no more, whatever ended it (GPose's
 /// end, the actor going, a lost connection meanwhile: the ids told are kept over those), and a member's hello gets one for each owned actor
-/// that played in this lobby and plays nothing now. The <c>anim</c> payload's time stamp is the session's to set. Nothing is heard unless <see cref="Active"/>. Framework
+/// that played in this lobby and plays nothing now. The <c>anim</c> payload's time stamp is the session's to set. An owned actor that comes
+/// while in the lobby (GPose entered again, a new spawn) goes out whole once, as at a hello, so nobody shows an older one of it; an actor whose
+/// receivers missed something goes out whole again when asked (<see cref="SendAgain"/>); and one that stands still is looked at every
+/// <see cref="DriftEvery"/>, its whole pose sent when it isn't what was last sent (its motion frozen after the last change, a gaze that followed
+/// something). A change of an actor that isn't yours, made here by hand, is only noted (<see cref="TakeStrays"/>): the session puts the owner's
+/// back. Nothing is heard unless <see cref="Active"/>. Framework
 /// thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class ChangeFeed : IDisposable
@@ -79,6 +88,12 @@ internal sealed class ChangeFeed : IDisposable
 
     /// <summary>How often a playing actor's playback and edits go out again unchanged, in milliseconds, and how soon after a play the first does.</summary>
     public const long AnimBeat = 2000, FirstAnimBeat = 500;
+
+    /// <summary>How often an actor standing still is looked at for a pose that changed with no gesture, in milliseconds.</summary>
+    public const long DriftEvery = 1000;
+
+    /// <summary>What two looks may differ by and still be one pose: a millimetre, half a degree (its half angle's cosine), a thousandth of scale.</summary>
+    private const float NearPosition = 0.001f, NearTurn = 0.99999f, NearScale = 0.001f;
 
     private readonly PoseGestures gestures;
     private readonly ActorTransforms transforms;
@@ -106,6 +121,14 @@ internal sealed class ChangeFeed : IDisposable
     private readonly HashSet<Guid> statusesGone = [];
     private int? statusVersion;
     private bool statusesDue = true;
+    // The actors whose statuses are to go once more, none too (asked for again).
+    private readonly HashSet<int> statusesAgain = [];
+    // The ids whose model transform was sent in this lobby: sent to each newcomer, and again after a lost connection, one put back meanwhile too.
+    private readonly HashSet<Guid> moved = [];
+    // The owned actors at the last read, null before the first since the feed was switched on.
+    private HashSet<int>? known;
+    // Other members' actors changed here by hand since the last TakeStrays.
+    private readonly HashSet<int> strays = [];
 
     private sealed class ActorFeed
     {
@@ -129,6 +152,13 @@ internal sealed class ChangeFeed : IDisposable
         public float BodyTime, OverlayTime;
         public long AnimAt = long.MinValue / 2, AnimBeatAt, OffsetsAt = long.MinValue / 2;
         public bool AnimDue, OffsetsDue;
+
+        /// <summary>The model transform last sent, null for none.</summary>
+        public ActorTransform? SentModel;
+
+        /// <summary>The pose at the last look at it standing still (<see cref="Drift"/>), and when that was.</summary>
+        public IReadOnlyDictionary<string, MotionTransform>? Looked;
+        public long LookedAt = long.MinValue / 2;
     }
 
     public ChangeFeed(PoseGestures gestures, ActorTransforms transforms, PoseCaptures captures, ITogetherGame game, SyncIds ids,
@@ -160,7 +190,10 @@ internal sealed class ChangeFeed : IDisposable
                 actors.Clear();
                 locks.Clear();
                 statusesDue = true;
+                statusesAgain.Clear();
                 helloStops.Clear();
+                strays.Clear();
+                known = null;
             }
             else if (!was && (gestures.Active?.Key.ObjectIndex ?? gestures.Group?.ObjectIndex) is { } open && game.Owned(open))
             {
@@ -197,8 +230,8 @@ internal sealed class ChangeFeed : IDisposable
 
     /// <summary>
     /// A member came: every owned actor's whole pose goes out again (its edits, while it plays), what it plays (a stop when nothing and it
-    /// played before in this lobby, so a stop they missed isn't lost), its model transform when Instant Pose set one, and its status effects
-    /// (none too).
+    /// played before in this lobby, so a stop they missed isn't lost), its model transform (your own character's only when Instant Pose set one
+    /// or one was sent before in this lobby: the members see where it stands), and its status effects (none too).
     /// </summary>
     public void SendAll()
     {
@@ -206,22 +239,56 @@ internal sealed class ChangeFeed : IDisposable
             return;
         statusesDue = true;
         foreach (var objectIndex in game.OwnedActors)
+            SendActor(objectIndex);
+    }
+
+    /// <summary>All of the owned actor with the sync id goes out once more: a member is missing something of it. Nothing for an id that isn't one now.</summary>
+    public void SendAgain(Guid id)
+    {
+        if (!active)
+            return;
+        foreach (var objectIndex in game.OwnedActors)
         {
-            var actor = Feed(objectIndex);
-            AskFull(actor, false);
-            actor.AnimDue = actor.OffsetsDue = true;
-            actor.Model |= game.ModelSet(objectIndex);
-            if (played.ContainsKey(ids.IdOf(objectIndex)) && game.Animation(objectIndex) == null)
-                helloStops.Add(ids.IdOf(objectIndex));
+            if (ids.IdOf(objectIndex) != id)
+                continue;
+            SendActor(objectIndex);
+            statusesAgain.Add(objectIndex);
+            return;
         }
     }
 
-    /// <summary>The lobby was left for good: no stop is owed to the next one.</summary>
+    /// <summary>The sync ids of the actors you own now.</summary>
+    public IEnumerable<Guid> OwnedIds => game.OwnedActors.Select(ids.IdOf);
+
+    /// <summary>The actors that aren't yours whose pose or model transform changed here by hand since the last call.</summary>
+    public int[] TakeStrays()
+    {
+        if (strays.Count == 0)
+            return [];
+        int[] taken = [.. strays];
+        strays.Clear();
+        return taken;
+    }
+
+    private void SendActor(int objectIndex)
+    {
+        var id = ids.IdOf(objectIndex);
+        var actor = Feed(objectIndex);
+        AskFull(actor, false);
+        actor.AnimDue = actor.OffsetsDue = true;
+        // A spawn is made on the other side where your copy of that side stands, not where it stands here.
+        actor.Model |= game.ModelSet(objectIndex) || moved.Contains(id) || id != ids.Self;
+        if (played.ContainsKey(id) && game.Animation(objectIndex) == null)
+            helloStops.Add(id);
+    }
+
+    /// <summary>The lobby was left for good: no stop and no model transform put back is owed to the next one.</summary>
     public void ForgetPlays()
     {
         toldPlaying.Clear();
         played.Clear();
         helloStops.Clear();
+        moved.Clear();
     }
 
     /// <summary>The payloads due now, oldest kind first: the locks, then each actor's playback, its pose (or edits) and its model transform.</summary>
@@ -232,10 +299,23 @@ internal sealed class ChangeFeed : IDisposable
         if (!active)
             return due;
         var now = clock();
+        int[] owned = [.. game.OwnedActors];
+        // One that came since the last read: the members have nothing of it, or what an older one at its id was. Those there at the first read
+        // go out at each member's hello.
+        if (known == null)
+            known = [.. owned];
+        else
+        {
+            foreach (var objectIndex in owned)
+                if (known.Add(objectIndex))
+                    SendActor(objectIndex);
+            if (known.Count > owned.Length)
+                known.IntersectWith(owned);
+        }
         // Every owned actor the Animation window plays on, edited or not.
         var playing = new Dictionary<int, TogetherAnimation>();
         var playingIds = new HashSet<Guid>();
-        foreach (var objectIndex in game.OwnedActors)
+        foreach (var objectIndex in owned)
             if (game.Animation(objectIndex) is { } anim)
             {
                 playing[objectIndex] = anim;
@@ -267,7 +347,10 @@ internal sealed class ChangeFeed : IDisposable
             }
             var id = ids.IdOf(objectIndex);
             if (playing.TryGetValue(objectIndex, out var animation))
+            {
                 Animated(due, objectIndex, id, actor, animation, now);
+                actor.Looked = null;
+            }
             else
             {
                 if (actor.Anim != null)
@@ -276,11 +359,14 @@ internal sealed class ChangeFeed : IDisposable
                     actor.Anim = null;
                     AskFull(actor, true);
                 }
+                Drift(objectIndex, actor, now);
                 Posed(due, objectIndex, id, actor, now);
             }
             if (actor.Model && now - actor.ModelAt >= Interval && game.ModelNow(objectIndex) is { } model)
             {
                 due.Add(new ModelPayload(id, model));
+                moved.Add(id);
+                actor.SentModel = model;
                 actor.Model = false;
                 actor.ModelAt = now;
             }
@@ -290,13 +376,50 @@ internal sealed class ChangeFeed : IDisposable
     }
 
     /// <summary>
+    /// An actor standing still, with nothing of it open or due: every <see cref="DriftEvery"/> its pose as shown is compared with the one the
+    /// members were last sent, and the whole pose asked for when it differs and held since the last look (hair and cloth still settling after a
+    /// freeze don't go out over and over); its model transform too, once one was sent.
+    /// </summary>
+    private void Drift(int objectIndex, ActorFeed actor, long now)
+    {
+        if (actor.Open || actor.Full || actor.Dirty.Count > 0 || !game.Still(objectIndex))
+        {
+            actor.Looked = null;
+            return;
+        }
+        // Not copied yet: asked again on the next tick.
+        if (now - actor.LookedAt < DriftEvery || game.FullPose(objectIndex) is not { } pose)
+            return;
+        actor.LookedAt = now;
+        var held = actor.Looked is { } last && Near(last, pose);
+        actor.Looked = pose;
+        if (!held)
+            return;
+        if (!Near(actor.Sent, pose))
+            AskFull(actor, false);
+        if (actor.SentModel is { } told && game.ModelNow(objectIndex) is { } model && !model.IsApproximately(told))
+            actor.Model = true;
+    }
+
+    /// <summary>Whether every bone of <paramref name="pose"/> is where <paramref name="other"/> has it.</summary>
+    private static bool Near(IReadOnlyDictionary<string, MotionTransform> other, IReadOnlyDictionary<string, MotionTransform> pose)
+    {
+        foreach (var (key, bone) in pose)
+            if (!other.TryGetValue(key, out var was) || Vector3.DistanceSquared(was.Position, bone.Position) > NearPosition * NearPosition ||
+                MathF.Abs(Quaternion.Dot(was.Rotation, bone.Rotation)) < NearTurn || Vector3.DistanceSquared(was.Scale, bone.Scale) > NearScale * NearScale)
+                return false;
+        return true;
+    }
+
+    /// <summary>
     /// Once the statuses changed: each owned actor's whole list, when it isn't the one last sent (none sent counts as an empty list); when every
-    /// list is due, each owned actor's, none too; and the empty list owed for each actor that went or is no longer yours.
+    /// list is due, each owned actor's, none too; one asked for again whatever it holds; and the empty list owed for each actor that went or is
+    /// no longer yours.
     /// </summary>
     private void TakeStatuses(List<TogetherPayload> due)
     {
         var version = game.StatusVersion;
-        if (!statusesDue && statusVersion == version && statusesGone.Count == 0)
+        if (!statusesDue && statusVersion == version && statusesGone.Count == 0 && statusesAgain.Count == 0)
             return;
         var all = statusesDue;
         statusesDue = false;
@@ -316,13 +439,15 @@ internal sealed class ChangeFeed : IDisposable
         {
             ushort[] list = [.. game.Statuses(objectIndex).Where(id => id != 0).Distinct().Order().Take(TogetherCodec.MaxStatuses)];
             // Every list due: an empty one only for an actor that had statuses sent (a member may have missed their removal).
-            if (all ? list.Length == 0 && !hadStatuses.Contains(objectIndex) : (sentStatuses.GetValueOrDefault(objectIndex) ?? []).AsSpan().SequenceEqual(list))
+            if (!statusesAgain.Contains(objectIndex) &&
+                (all ? list.Length == 0 && !hadStatuses.Contains(objectIndex) : (sentStatuses.GetValueOrDefault(objectIndex) ?? []).AsSpan().SequenceEqual(list)))
                 continue;
             sentStatuses[objectIndex] = list;
             if (list.Length > 0)
                 hadStatuses.Add(objectIndex);
             due.Add(new StatusPayload(ids.IdOf(objectIndex), list));
         }
+        statusesAgain.Clear();
     }
 
     /// <summary>The actor's bones as absolute poses: a keyframe while a gesture is open, the whole pose once written, else the changed bones.</summary>
@@ -407,6 +532,8 @@ internal sealed class ChangeFeed : IDisposable
     /// <summary>The actor stopped being tracked: what waited for it goes, its lock with it, and the members hear it has no statuses now.</summary>
     public void Forget(int objectIndex)
     {
+        // Another at its index is a new one.
+        known?.Remove(objectIndex);
         // Its statuses went with it (GPose ended): the members are told it has none, once connected.
         hadStatuses.Remove(objectIndex);
         if (sentStatuses.Remove(objectIndex, out var statuses) && statuses.Length > 0)
@@ -424,6 +551,8 @@ internal sealed class ChangeFeed : IDisposable
             // A gesture ending on an actor no longer yours (GPose ended under it): its lock is given back, nothing else sent.
             if (change.Change == GestureChange.Ended)
                 Forget(change.ObjectIndex);
+            if (change.Change is GestureChange.Ended or GestureChange.Replaced)
+                strays.Add(change.ObjectIndex);
             return;
         }
         var actor = Feed(change.ObjectIndex);
@@ -531,8 +660,12 @@ internal sealed class ChangeFeed : IDisposable
 
     private void OnModel(int objectIndex)
     {
-        if (active && remote == 0 && game.Owned(objectIndex))
+        if (!active || remote > 0)
+            return;
+        if (game.Owned(objectIndex))
             Feed(objectIndex).Model = true;
+        else
+            strays.Add(objectIndex);
     }
 
     private ActorFeed Feed(int objectIndex)

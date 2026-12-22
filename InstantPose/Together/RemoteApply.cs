@@ -3,7 +3,7 @@ using InstantPose.Posing;
 
 namespace InstantPose.Together;
 
-/// <summary>What applying another player's change did: done, put off to a later tick, or refused (given up after <see cref="RemoteApply.Attempts"/>).</summary>
+/// <summary>What applying another player's change did: done, put off to a later tick, or refused (tried again, less and less often: <see cref="RemoteApply.RetryWait"/>).</summary>
 internal enum ApplyResult
 {
     Applied,
@@ -72,26 +72,38 @@ internal sealed class PoseApiRemoteTarget(IPoseApiGame game, PoseGestures gestur
 /// <summary>
 /// Other players' pose and model transform changes waiting to be applied (gpose-together-map section 3.8), on the framework thread from
 /// <see cref="Tick"/>. Values are absolute, so what waits for one actor is merged: the newest value of each bone, the newest model transform. A
-/// change waits while its id has no local actor (<see cref="SyncIds.Resolve"/>) or the target defers it, and goes once applied or once the
-/// target refused it <see cref="Attempts"/> times (logged once). Every apply runs inside <see cref="ChangeFeed.Remote"/>, so it is never sent
-/// back out. What was applied is kept per id (every bone's newest applied value, the newest model transform) with the actor it landed on; when
+/// change waits while its id has no local actor (<see cref="SyncIds.Resolve"/>) or the target defers it, and goes once applied. One the target
+/// refuses is never dropped, or this client would show another pose than everyone else for good: after <see cref="Attempts"/> refusals it is
+/// said (once), then tried again at a growing wait (<see cref="RetryWait"/>), and at once when a newer value comes. Every apply runs inside
+/// <see cref="ChangeFeed.Remote"/>, so it is never sent back out; a change made here by hand on an actor that shows another member's is put
+/// back (<see cref="PutBack"/>). What was applied is kept per id (every bone's newest applied value, the newest model transform) with the actor it landed on; when
 /// the id shows on another actor (a stand-in made again, gpose-together-map section 3.11) it is applied there again, under anything newer that
 /// waits. An id that resolves to no actor forgets where it landed, so a stand-in made again at the same index counts as another actor too.
 /// Bones waiting load over the bones kept for the id (<see cref="WithKept"/>); a split pose's parts wait for its last (<see cref="Enqueue(PosePayload)"/>). The status effects
 /// another member keeps on their actors go to <paramref name="statuses"/> (<see cref="StatusSync"/>), ticked, dropped and cleared with the rest.
 /// Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, ChangeFeed? feed = null, Action<string>? log = null, StatusSync? statuses = null)
+internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, ChangeFeed? feed = null, Action<string>? log = null, StatusSync? statuses = null,
+    Func<long>? clockMilliseconds = null)
 {
-    /// <summary>How many refusals a waiting change gets before it is dropped.</summary>
+    /// <summary>How many refusals in a row a waiting change gets before it is said and tried less often.</summary>
     public const int Attempts = 3;
+
+    /// <summary>
+    /// How long after its last refusal a change refused <paramref name="refusals"/> times in a row is tried again, in milliseconds: a second up to
+    /// the <see cref="Attempts"/>th, then twice as long each time, 30 s at most.
+    /// </summary>
+    public static long RetryWait(int refusals) => Math.Min(30_000, 1000L << Math.Clamp(refusals - Attempts, 0, 5));
+
+    private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
 
     private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> poses = [];
     // The parts of a split pose in so far, until its last part comes.
     private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> parts = [];
     private readonly Dictionary<Guid, ActorTransform> models = [];
-    private readonly Dictionary<(Guid Id, bool Model), int> refusals = [];
-    // What was applied per id, and the actor each part last landed on (or was given up on).
+    // The refusals in a row of what waits, the actor that refused it, and the time of the last (long past once a newer value came: tried at once).
+    private readonly Dictionary<(Guid Id, bool Model), (int Count, int On, long At)> refusals = [];
+    // What was applied per id, and the actor each part last landed on.
     private readonly Dictionary<Guid, Dictionary<string, MotionTransform>> keptPoses = [];
     private readonly Dictionary<Guid, ActorTransform> keptModels = [];
     private readonly Dictionary<(Guid Id, bool Model), int> landed = [];
@@ -100,12 +112,15 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
     /// <summary>The actors with a pose or a model transform waiting.</summary>
     public int Pending => poses.Count + models.Count;
 
-    /// <summary>Changes applied and changes given up on, since the lobby was joined.</summary>
+    /// <summary>Changes applied, and changes refused <see cref="Attempts"/> times (tried on, some landed since), since the lobby was joined.</summary>
     public int Applied { get; private set; }
 
     public int Failed { get; private set; }
 
-    /// <summary>The last change given up on, said in words; null when none.</summary>
+    /// <summary>The changes refused so far that still wait: what this client can't show as the others do.</summary>
+    public int Refused => refusals.Values.Count(refusal => refusal.Count >= Attempts);
+
+    /// <summary>The last change refused, said in words; null when none is refused now.</summary>
     public string? Problem { get; private set; }
 
     /// <summary>Whether poses for an id wait (its member's animation plays on it, or its stop hasn't settled: <see cref="RemoteAnims.Holds"/>); model transforms still go.</summary>
@@ -132,9 +147,21 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
                 bones[key] = value;
         foreach (var (key, value) in pose.Bones)
             bones[key] = value;
+        Newer(pose.Actor, false);
     }
 
-    public void Enqueue(ModelPayload model) => models[model.Actor] = model.Value;
+    public void Enqueue(ModelPayload model)
+    {
+        models[model.Actor] = model.Value;
+        Newer(model.Actor, true);
+    }
+
+    // A newer value of a change being refused: tried at once, its refusals still counted (said once until something lands).
+    private void Newer(Guid id, bool model)
+    {
+        if (refusals.TryGetValue((id, model), out var refusal))
+            refusals[(id, model)] = refusal with { At = long.MinValue / 2 };
+    }
 
     public void Enqueue(StatusPayload status) => statuses?.Enqueue(status);
 
@@ -155,6 +182,8 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
                 continue;
             else if (ids.Resolve(id) is { } objectIndex && bones.Count > 0)
             {
+                if (Waits(id, false, objectIndex))
+                    continue;
                 var file = TogetherCodec.ToPoseFile(WithKept(id, bones));
                 var result = Run(() => target.ApplyPose(objectIndex, file));
                 if (result == ApplyResult.Applied)
@@ -164,7 +193,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
             else if (bones.Count == 0)
                 poses.Remove(id);
         foreach (var (id, value) in models.ToArray())
-            if (ids.Resolve(id) is { } objectIndex)
+            if (ids.Resolve(id) is { } objectIndex && !Waits(id, true, objectIndex))
             {
                 var result = Run(() => target.ApplyModel(objectIndex, value));
                 if (result == ApplyResult.Applied)
@@ -241,6 +270,10 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         }
     }
 
+    /// <summary>Whether what waits for the id was refused by this actor (not another shown for the id before) less than its wait ago.</summary>
+    private bool Waits(Guid id, bool model, int objectIndex) =>
+        refusals.TryGetValue((id, model), out var refusal) && refusal.Count >= Attempts && refusal.On == objectIndex && clock() - refusal.At < RetryWait(refusal.Count);
+
     private bool Moved(Guid id, bool model, int? objectIndex)
     {
         if (objectIndex is not { } now)
@@ -261,6 +294,19 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         landed.Remove((id, true));
     }
 
+    /// <summary>
+    /// The actor at the index was changed here by hand: what was applied to it for another member goes on again the next tick, as
+    /// <see cref="Reapply"/> does; a pose not while its member's clip plays there (<see cref="Hold"/>: its edits come again by themselves). Whether
+    /// it shows another member's at all.
+    /// </summary>
+    public bool PutBack(int objectIndex)
+    {
+        var back = false;
+        foreach (var part in landed.Where(part => part.Value == objectIndex && (part.Key.Model || Hold?.Invoke(part.Key.Id) != true)).Select(part => part.Key).ToArray())
+            back |= landed.Remove(part);
+        return back;
+    }
+
     /// <summary>What waited for these ids goes (their member left, or the id is someone else's now), and what was kept for them.</summary>
     public void Drop(IEnumerable<Guid> gone)
     {
@@ -278,6 +324,8 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
                 landed.Remove((id, model));
             }
         }
+        if (Refused == 0)
+            Problem = null;
     }
 
     /// <summary>The lobby left: what waits and what was kept goes; the status effects synced onto other members' actors are taken off.</summary>
@@ -312,7 +360,7 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
         }
     }
 
-    // Applied or given up on at objectIndex: the kept state isn't queued again for that actor.
+    // Applied at objectIndex: the kept state isn't queued again for that actor. Refused: it waits, and is said at the last of its first tries.
     private void Done(Func<Guid, bool> remove, Guid id, bool model, int objectIndex, ApplyResult result)
     {
         if (result == ApplyResult.Deferred)
@@ -323,19 +371,16 @@ internal sealed class RemoteApply(IRemoteApplyTarget target, SyncIds ids, Change
             refusals.Remove((id, model));
             landed[(id, model)] = objectIndex;
             Applied++;
+            if (Problem != null && Refused == 0)
+                Problem = null;
             return;
         }
-        var count = refusals.GetValueOrDefault((id, model)) + 1;
-        if (count < Attempts)
-        {
-            refusals[(id, model)] = count;
+        var count = refusals.TryGetValue((id, model), out var before) && before.On == objectIndex ? before.Count + 1 : 1;
+        refusals[(id, model)] = (count, objectIndex, clock());
+        if (count != Attempts)
             return;
-        }
-        remove(id);
-        refusals.Remove((id, model));
-        landed[(id, model)] = objectIndex;
         Failed++;
-        Problem = $"Another player's {(model ? "model transform" : "pose")} couldn't be applied {Attempts} times and was dropped.";
+        Problem = $"Another player's {(model ? "model transform" : "pose")} couldn't be applied {Attempts} times. It is still tried, less often.";
         log?.Invoke($"GPose Together: {Problem} (actor {id}{(thrown is { } message ? $", last error: {message}" : "")})");
         thrown = null;
     }

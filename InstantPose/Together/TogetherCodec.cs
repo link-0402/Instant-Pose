@@ -157,6 +157,9 @@ internal static class TogetherCodec
     /// <summary>The most chunks a snapshot is read in: 60 actors make 5. With the relay's frame limit it bounds what one snapshot holds.</summary>
     public const int MaxSnapChunks = 256;
 
+    /// <summary>The most actors one check, or one asking for them again, names: far more than one member can have.</summary>
+    public const int MaxCheckActors = 500;
+
     /// <summary>The most status effects one status payload holds: an actor has 60 slots.</summary>
     public const int MaxStatuses = 60;
 
@@ -343,11 +346,41 @@ internal static class TogetherCodec
                     json.WriteEndObject();
                     json.WriteBoolean("end", offsets.End);
                     break;
+                case CheckPayload check:
+                    json.WriteStartObject("actors");
+                    foreach (var (id, sum) in check.Actors)
+                        json.WriteString(id.ToString("D"), Hex(sum));
+                    json.WriteEndObject();
+                    if (check.Scene is { } whole)
+                    {
+                        json.WriteStartObject("scene");
+                        json.WriteNumber("n", whole.Count);
+                        json.WriteString("sum", Hex(whole.Sum));
+                        json.WriteNumber("to", whole.To);
+                        json.WriteEndObject();
+                    }
+                    if (check.Ended.Count > 0)
+                        Ids(json, "ended", check.Ended);
+                    break;
+                case AgainPayload again:
+                    Ids(json, "ids", again.Actors);
+                    break;
             }
             json.WriteEndObject();
         }
         return stream.ToArray();
     }
+
+    private static void Ids(Utf8JsonWriter json, string name, IReadOnlyList<Guid> ids)
+    {
+        json.WriteStartArray(name);
+        foreach (var id in ids)
+            json.WriteStringValue(id.ToString("D"));
+        json.WriteEndArray();
+    }
+
+    // 64 bits as text: a JSON number keeps only 53 of them in many readers.
+    private static string Hex(ulong value) => value.ToString("x16", CultureInfo.InvariantCulture);
 
     private static void Numbers(Utf8JsonWriter json, Vector3 value)
     {
@@ -443,6 +476,8 @@ internal static class TogetherCodec
                     : null,
                 "offsets" => Id(root) is { } edited ? new OffsetsPayload(edited, Offsets(root), Flag(root, "end")) : null,
                 "clock" => new ClockPayload(),
+                "check" => Check(root),
+                "again" => root.TryGetProperty("ids", out var asked) && Ids(asked) is { } wanted ? new AgainPayload(wanted) : null,
                 _ => new OtherPayload(kind),
             };
         }
@@ -487,6 +522,42 @@ internal static class TogetherCodec
             _ => null,
         };
     }
+
+    private static CheckPayload? Check(JsonElement root)
+    {
+        if (!root.TryGetProperty("actors", out var list) || list.ValueKind != JsonValueKind.Object)
+            return null;
+        var actors = new Dictionary<Guid, ulong>();
+        foreach (var actor in list.EnumerateObject())
+        {
+            if (actors.Count >= MaxCheckActors || !Guid.TryParse(actor.Name, out var id) || Hex(actor.Value) is not { } sum)
+                return null;
+            actors[id] = sum;
+        }
+        Guid[] ended = [];
+        if (root.TryGetProperty("ended", out var gone))
+        {
+            if (Ids(gone) is not { } read)
+                return null;
+            ended = read;
+        }
+        if (!root.TryGetProperty("scene", out var scene))
+            return new CheckPayload(actors, null, ended);
+        return scene.ValueKind == JsonValueKind.Object && Number(scene, "n") is { } count and >= 0 and <= int.MaxValue && scene.TryGetProperty("sum", out var text) &&
+               Hex(text) is { } whole && Number(scene, "to") is { } to and >= 0
+            ? new CheckPayload(actors, new SceneSum((int)count, whole, to), ended)
+            : null;
+    }
+
+    /// <summary>A list of actor ids, one that isn't an id left out; null when it is no list, or a longer one than is sent.</summary>
+    private static Guid[]? Ids(JsonElement list) =>
+        list.ValueKind == JsonValueKind.Array && list.GetArrayLength() <= MaxCheckActors
+            ? [.. list.EnumerateArray().Select(id => id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var actor) ? actor : Guid.Empty)
+                .Where(actor => actor != Guid.Empty)]
+            : null;
+
+    private static ulong? Hex(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String && ulong.TryParse(value.GetString(), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var number) ? number : null;
 
     /// <summary>The JSON object under the key, as a node of its own (<see cref="Own"/>); null when it isn't an object.</summary>
     private static JsonObject? Node(JsonElement root, string name) =>

@@ -48,6 +48,8 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
     private readonly Dictionary<BoneLinkTarget, BoneLinkRecord> carried = [];
     // Each followed link as last read, kept while its actor has no sync id for a moment (another member's spawn made again).
     private readonly Dictionary<BoneLinkTarget, BoneLinkRecord> followed = [];
+    // Each object's record as last read, with its JSON: read ten times a second, and nearly always the same as before.
+    private readonly Dictionary<(SceneKind Kind, int Local), (object Record, JsonObject Json)> written = [];
 
     public bool InGPose => inGPose();
 
@@ -80,19 +82,35 @@ internal sealed class SceneObjects(LightList lights, PropSpawns props, CameraLis
                 {
                     Link = Link(BoneLinkTarget.Light(local)),
                 };
-                return LightRecords.Problem(lightRecord) == null ? LightRecords.Write(lightRecord) : null;
+                return Written(kind, local, lightRecord, LightRecords.Write, record => LightRecords.Problem(record) == null);
             case SceneKind.Prop:
                 if (props.Find(local) is not { } prop)
                     return null;
                 var propRecord = PropRecords.From(prop) with { Link = Link(BoneLinkTarget.Prop(local)) };
-                return PropRecords.Problem(propRecord) == null ? PropRecords.Write(propRecord) : null;
+                return Written(kind, local, propRecord, PropRecords.Write, record => PropRecords.Problem(record) == null);
             default:
                 // The values as shown: the camera you look through is the view now, not what it held when you switched to it.
                 if (cameras.Find(local) is not { Kind: CameraKind.Game or CameraKind.Free } camera || cameras.Saved(camera) is not { } saved)
                     return null;
                 var cameraRecord = CameraRecords.From(camera.Kind, camera.Name, saved.Setup, saved.View, cameras.SavedFree(camera), null, CameraAnchor.None, Vector3.Zero);
-                return SceneRecords.CameraProblem(new SceneCameraEntry(Guid.Empty, cameraRecord), null) == null ? CameraRecords.Write(cameraRecord) : null;
+                return Written(kind, local, cameraRecord, CameraRecords.Write,
+                    record => SceneRecords.CameraProblem(new SceneCameraEntry(Guid.Empty, record), null) == null);
         }
+    }
+
+    /// <summary>The record's JSON, the same object as last time while the record is equal (nobody changes one it read), or null for one that can't be written.</summary>
+    private JsonObject? Written<T>(SceneKind kind, int local, T record, Func<T, JsonObject> write, Func<T, bool> sound) where T : class
+    {
+        if (written.TryGetValue((kind, local), out var last) && last.Record.Equals(record))
+            return last.Json;
+        if (!sound(record))
+            return null;
+        // Objects deleted from their lists leave theirs behind.
+        if (written.Count >= 1000)
+            written.Clear();
+        var json = write(record);
+        written[(kind, local)] = (record, json);
+        return json;
     }
 
     public ApplyResult Apply(SceneKind kind, Guid id, int owner, int? local, JsonObject record, out int made)

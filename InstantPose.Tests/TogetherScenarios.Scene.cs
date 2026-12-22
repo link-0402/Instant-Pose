@@ -293,9 +293,9 @@ internal static partial class TogetherScenarios
         public int LightOf(Guid id) => Sync.LocalOf(id) ?? throw new InvalidOperationException($"no light {id} here");
     }
 
-    static Player[] SceneLobby(int count)
+    static Player[] SceneLobby(int count, LoopbackRelay? relay = null)
     {
-        var relay = new LoopbackRelay(() => Epoch);
+        relay ??= new LoopbackRelay(() => Epoch);
         var names = new[] { "Ada", "Bea", "Cid" };
         return Lobby(relay, [.. Enumerable.Range(0, count).Select(i => new Player(relay, names[i], i + 1, scene: true))]);
     }
@@ -1050,13 +1050,17 @@ internal static partial class TogetherScenarios
             sync.Tick(1);
             // Tried again a second after each refusal, not every frame.
             sync.Tick(1);
-            now += SceneSync.RetryWait;
+            now += RemoteApply.RetryWait(0);
         }
         now += 200;
-        Assertions.Check(game.Live.Count == 1 && sync.LocalOf(id) == local && sync.Count(SceneKind.Light) == 1 && sync.Failed == 1 && sync.Pending == 0 &&
+        Assertions.Check(game.Live.Count == 1 && sync.LocalOf(id) == local && sync.Failed == 1 && sync.Pending == 1 && sync.Problem != null &&
                          game.Deletes == RemoteApply.Attempts &&
                          sync.Take(1).Count(due => due.Payload is ScenePayload) == 0,
-            "a delete the list refuses: given up after its tries, the object still bound, never published again under a new id");
+            "a delete the list refuses: said after its tries, still waiting, the object still bound, never published again under a new id");
+        game.DeleteResult = ApplyResult.Applied;
+        now += RemoteApply.RetryWait(RemoteApply.Attempts);
+        sync.Tick(1);
+        Assertions.Check(game.Live.Count == 0 && sync.Pending == 0 && sync.Count(SceneKind.Light) == 0 && sync.Problem == null, "the list takes it: gone here too, the problem with it");
 
         // The controller's states: one that comes while yours waits for its ack waits too, then the seqs decide.
         foreach (var (ours, theirs, wins) in new[] { (600L, 500L, "ours"), (400L, 500L, "theirs") })
@@ -1079,7 +1083,7 @@ internal static partial class TogetherScenarios
                 $"a state crossing yours ({wins} later): held back until your ack, then the later one is the lobby's, applied here and not sent back");
         }
 
-        // A newcomer waiting for its snapshot: asked again once after five seconds without a chunk, and of each new controller.
+        // A newcomer waiting for its snapshot: asked again after five seconds without a chunk, then at growing waits, and of each new controller.
         var newcomer = new SceneSync(new StubScene(), new FakeStates(), () => now);
         now = 10_000;
         newcomer.Start(3, 1, true);
@@ -1088,11 +1092,13 @@ internal static partial class TogetherScenarios
         var early = Asked(1);
         now += 100;
         var late = Asked(1);
-        now += 20_000;
+        now += 2 * SceneSync.SnapWait - 100;
+        var soon = Asked(1);
+        now += 100;
         var again = Asked(1);
         var moved = Asked(2);
-        Assertions.Check(early == 0 && late == 1 && again == 0 && moved == 1 && newcomer.SnapshotRequests == 2 && newcomer.AwaitingSnapshot,
-            "a snapshot owed: asked once after five seconds without a chunk, and of the new controller when the role moves");
+        Assertions.Check(early == 0 && late == 1 && soon == 0 && again == 1 && moved == 1 && newcomer.SnapshotRequests == 3 && newcomer.AwaitingSnapshot,
+            "a snapshot owed: asked after five seconds without a chunk, again after ten more, and of the new controller when the role moves");
         newcomer.Take(3);
         Assertions.Check(!newcomer.AwaitingSnapshot, "the role come to the newcomer: nothing more to wait for");
 
@@ -1506,7 +1512,7 @@ internal static partial class TogetherScenarios
             player.Session.Dispose();
     }
 
-    /// <summary>Refused applies are tried again a second apart, not every frame; an object to make again stays waiting past the tries, said once.</summary>
+    /// <summary>Refused applies are tried again a second apart, not every frame, then less and less often; what is refused stays waiting, said once.</summary>
     static void SceneRetriesSpaced()
     {
         long now = 0;
@@ -1536,13 +1542,13 @@ internal static partial class TogetherScenarios
             now += 100;
             sync.Tick(1);
         }
-        Assertions.Check(game.Applies - applies == 6 && sync.Failed == 1, "still tried each second, said once");
+        Assertions.Check(game.Applies - applies == 5 && sync.Failed == 1, $"still tried, less often, said once ({game.Applies - applies} tries)");
         game.ApplyResult = ApplyResult.Applied;
-        now += SceneSync.RetryWait;
+        now += RemoteApply.RetryWait(5);
         sync.Tick(1);
         Assertions.Check(sync.Pending == 0 && sync.LocalOf(id) != null && game.Live.Count == 1, "the game takes it again: made");
 
-        // The controller's state the game refuses: tried a second apart, then dropped.
+        // The controller's state the game refuses: tried a second apart, then less often, never dropped.
         states.Refuse = true;
         sync.Receive(new StatePayload("void", SceneStates.Write(new VoidState(true))), 200);
         for (var frame = 0; frame < 15; frame++)
@@ -1556,7 +1562,17 @@ internal static partial class TogetherScenarios
             now += 100;
             sync.Tick(1);
         }
-        Assertions.Check(states.Tries == RemoteApply.Attempts && sync.Failed == 2 && sync.Pending == 0, $"a state refused: {RemoteApply.Attempts} tries a second apart, then dropped ({states.Tries})");
+        Assertions.Check(states.Tries == RemoteApply.Attempts + 1 && sync.Failed == 2 && sync.Pending == 1 && sync.Problem != null,
+            $"a state refused: {RemoteApply.Attempts} tries a second apart, said, then on at growing waits ({states.Tries})");
+        // The role taken meanwhile: what the game shows instead is no change to send, a change of yours is.
+        now += 100;
+        var unasked = sync.Take(2).Count(due => due.Payload is StatePayload { StateKind: "void" });
+        states.Now["void"] = SceneStates.Write(new VoidState(true));
+        states.Now["void"]["On"] = false;
+        states.Now["void"]["Mine"] = true;
+        now += 200;
+        var changed = sync.Take(2).Where(due => due.Payload is StatePayload { StateKind: "void" }).ToArray();
+        Assertions.Check(unasked == 0 && changed.Length == 1 && sync.Pending == 0, "with the role: the state it can't show stays the lobby's until you change it");
     }
 
     /// <summary>A frame the relay refused for now (rate-limited, -1) goes out again on the next read; one refused for good (0) doesn't.</summary>

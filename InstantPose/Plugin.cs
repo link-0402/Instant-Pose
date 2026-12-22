@@ -844,11 +844,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
                 return followed.Follow ? "Following the environment, fog, studio set, stage, void mode and shader lights of whoever has control." : "Keeping your own environment, fog, studio set, stage, void mode and shader lights.";
             case "status":
                 var members = string.Join(", ", together.Members.Select(member =>
-                    $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Host ? " (host)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}"));
+                    $"{member.Id}{(member.Id == together.You ? " (you)" : "")}{(member.Id == together.Host ? " (host)" : "")}{(member.Id == together.Controller ? " (controller)" : "")}: {member.Hello?.Name ?? "?"}{(member.Refused ? " refused" : "")}{(member.Conflict ? " (same character as another member)" : "")}{(Together.TogetherTexts.InStep(together.InStep(member.Id)) is { } inStep ? $" ({inStep})" : "")}"));
                 var synced = together.Scene is { } sync
                     ? $" Scene: {sync.Count(Together.SceneKind.Light)} lights, {sync.Count(Together.SceneKind.Prop)} props, {sync.Count(Together.SceneKind.Camera)} cameras, {sync.Count(Together.SceneKind.Actor)} actors; " +
                       $"{together.Locks.Count} locks ({sync.Locked} yours); Follow {(sync.Follow ? "on" : "off")}; {sync.Pending} waiting to apply; " +
-                      $"{sync.Reverted} of your own state changes put back to the lobby's." +
+                      $"{sync.Reverted} of your own state changes put back to the lobby's; {(together.SceneInStep is { } matches ? matches ? "the same as the lobby's" : "catching up with the lobby's" : "not compared yet")}, " +
+                      $"{together.Missed} asks for something missed." +
                       $"{(sync.Problem is { } sceneProblem ? $" {sceneProblem}" : "")}"
                     : "";
                 return $"{together.StateText}{(together.Code is { } code ? $" {code}" : "")}{(together.Lost is { } lost ? $" ({lost})" : "")}. Members: {(members.Length > 0 ? members : "none")}." +
