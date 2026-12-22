@@ -166,7 +166,7 @@ internal static class ImagePoseUi
     /// The Settings block: the files' state and folder, Download, "Use files I already have...", back to the plugin's folder, "Delete downloaded
     /// files" and "Show licence". Download and the folder pick ask for the consent first, until it was given.
     /// </summary>
-    public static void DrawSettings(ImagePoseService service, FileDialogManager dialogs, Action<bool> showConsent)
+    public static void DrawSettings(ImagePoseService service, FileDialogManager dialogs, Action<bool> showConsent, Action closeOnEscape)
     {
         Ui.SectionHeader("Pose from picture");
         DrawStatus(service);
@@ -205,6 +205,8 @@ internal static class ImagePoseUi
         }
         if (Ui.IconTextButton(FontAwesomeIcon.Trash, "Delete downloaded files", "Delete the model files downloaded into the plugin's folder. Your own folder is never touched.",
                 enabled: !busy && service.Models.HasDownloaded))
+            ImGui.OpenPopup("delete-model-files");
+        if (UiHelpers.ConfirmPopup("delete-model-files", $"Delete the downloaded model files ({Megabytes(ImagePoseModels.ModelBytes)})?", "Delete", closeOnEscape))
             service.DeleteDownloaded();
         ImGui.SameLine();
         if (Ui.IconTextButton(FontAwesomeIcon.FileContract, "Show licence", "What pose from picture does, what it downloads, and the model files' licence."))

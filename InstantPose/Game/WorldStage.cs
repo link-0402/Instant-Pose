@@ -100,7 +100,7 @@ internal sealed class StageLightList(LightList list) : IStageLights
 
     public void Delete(int id) => list.Delete(id);
 
-    public bool Has(int id) => list.Find(id) != null;
+    public bool Has(int id) => list.Has(id);
 
     public void Move(int id, Vector3 by)
     {
@@ -278,6 +278,8 @@ internal sealed class WorldStage
     private double walkSettled;
     // Whether this show's problems already say the world's read was capped.
     private bool worldCapReported;
+    // Seconds until the world is asked again whether it is past what is read.
+    private double capWait;
     private readonly List<string> problems = [];
     private int failures;
     // The time held before the show (null: unlocked) and the time the show set (null: it set none).
@@ -912,10 +914,16 @@ internal sealed class WorldStage
         Place(models, "model", seconds);
         Place(plates, "plate", seconds);
         WatchGroups();
-        if (!worldCapReported && (models.Count > 0 || plates.Count > 0 || vfx.Count > 0) && game.WorldCapped)
+        // The question walks the whole world: about once a second, and no more once it was answered yes.
+        capWait -= seconds;
+        if (!worldCapReported && capWait <= 0 && (models.Count > 0 || plates.Count > 0 || vfx.Count > 0))
         {
-            worldCapReported = true;
-            Fail(WorldCapped);
+            capWait = 1;
+            if (game.WorldCapped)
+            {
+                worldCapReported = true;
+                Fail(WorldCapped);
+            }
         }
         PlayFloor();
         PlayPending();
@@ -1423,5 +1431,6 @@ internal sealed class WorldStage
         problems.Clear();
         failures = 0;
         worldCapReported = false;
+        capWait = 0;
     }
 }

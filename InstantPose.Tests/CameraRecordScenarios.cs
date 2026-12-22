@@ -296,6 +296,26 @@ internal static class CameraRecordScenarios
                              new CameraPresetStore(temp).Presets.Count == 1,
                 "store: delete removes it from memory and the file, and again refuses");
 
+            // Two game clients, each with the presets in memory.
+            var other = new CameraPresetStore(temp);
+            Assertions.Check(store.Save(wide with { Name = "Mine" }) == null && other.Save(wide with { Name = "Theirs" }) == null &&
+                             other.Presets.Select(preset => preset.Name).SequenceEqual(["CLOSE", "Mine", "Theirs"]) && store.Delete("CLOSE") == null &&
+                             new CameraPresetStore(temp).Presets.Select(preset => preset.Name).SequenceEqual(["Mine", "Theirs"]) && warnings.Count == 0,
+                "store: a preset another game client saved meanwhile stays when this one saves or deletes its own");
+            var presets = Path.Combine(temp, "CameraPresets.json");
+            other.Save(wide with { Name = "Later" });
+            using (File.Open(presets, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                store.Save(wide with { Name = "Tight" });
+            Assertions.Check(store.Problem is { } busy && busy.Contains("Try again", StringComparison.Ordinal) && !File.Exists(presets + ".bak") &&
+                             new CameraPresetStore(temp).Presets.Select(preset => preset.Name).SequenceEqual(["Mine", "Theirs", "Later"]),
+                $"store: a changed file that can't be opened isn't written over, and that is said ({store.Problem})");
+            Assertions.Check(store.Save(wide with { Name = "Tight" }) == null && store.Problem == null &&
+                             new CameraPresetStore(temp).Presets.Select(preset => preset.Name).SequenceEqual(["Mine", "Theirs", "Later", "Tight"]),
+                "store: tried again, both clients' presets are in it");
+            warnings.Clear();
+            foreach (var name in new[] { "Mine", "Theirs", "Later", "Tight" })
+                store.Delete(name);
+
             var memory = new CameraPresetStore(null);
             Assertions.Check(memory.Save(wide) == null && memory.Presets.Count == 1, "store: without a folder presets are kept in memory");
         }

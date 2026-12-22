@@ -65,6 +65,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
     {
         if (!session.GPose.IsGPosing)
         {
+            problem = null;
             Ui.EmptyState(FontAwesomeIcon.CloudSun, "Not in GPose", "Enter GPose to change the time, weather and environment.");
             return;
         }
@@ -967,7 +968,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
                 next = next with { Enabled = enabled };
                 changed = true;
             }
-            Ui.Tooltip(held ?? "World-space distance haze and ground-anchored volumetric mist with Instant Pose light scattering.");
+            Ui.Tooltip(held ?? "Distance haze and ground mist that your lights shine through.");
 
             if (!s.Enabled)
             {
@@ -1068,7 +1069,7 @@ internal sealed class WorldPanel(ITextureProvider textures, IDataManager data, A
             Refused();
 
             var linkLights = next.LinkLights;
-            if (Ui.Checkbox("Link placed Instant Pose lights##world-fog-lights", ref linkLights))
+            if (Ui.Checkbox("Lit by your lights##world-fog-lights", ref linkLights))
             {
                 next = next with { LinkLights = linkLights };
                 changed = true;

@@ -1134,6 +1134,17 @@ internal static partial class ActorScenarios
                 "file: the assignments are read back by a new store, case ignored");
             read.Forget("Pose One");
             Assertions.Check(new SpawnAssignments(folder).Names.SequenceEqual(["Pose Two"]), "file: a forgotten name is gone after a reload");
+            // Another game client's spawn, made since this one read the file.
+            read.Own("Pose Three", Users, null);
+            saved.Own("Pose Four", Users, null);
+            Assertions.Check(new SpawnAssignments(folder).Names.SequenceEqual(["Pose Four", "Pose Three", "Pose Two"]) && !saved.Names.Contains("Pose Three"),
+                "file: a change keeps what another game client wrote meanwhile, and brings back nothing it forgot");
+            using (File.Open(Path.Combine(folder, SpawnAssignments.FileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                saved.Own("Pose Five", Users, null);
+            saved.Own("Pose Six", Users, null);
+            Assertions.Check(new SpawnAssignments(folder).Names.SequenceEqual(["Pose Five", "Pose Four", "Pose Six", "Pose Three", "Pose Two"]),
+                "file: a name that couldn't be written goes in with the next");
+            warnings.Clear();
             Assertions.Check(Directory.GetFiles(folder).SequenceEqual([file]), "file: written atomically, no temporary file left");
             File.WriteAllText(file, "not json");
             var broken = new SpawnAssignments(folder, warnings.Add);

@@ -227,7 +227,7 @@ internal sealed class SettingsWindow : ToolWindow
         if (posing.ImagePose is { } imagePose)
         {
             ImGui.Spacing();
-            ImagePoseUi.DrawSettings(imagePose, imagePoseDialogs, picture => imagePose.ShowConsent?.Invoke(picture));
+            ImagePoseUi.DrawSettings(imagePose, imagePoseDialogs, picture => imagePose.ShowConsent?.Invoke(picture), posing.CloseOnEscape);
         }
         if (OpenSetup is { } openSetup)
         {

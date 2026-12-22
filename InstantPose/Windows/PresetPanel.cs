@@ -108,7 +108,7 @@ internal sealed class PresetPanel(Action closeOnEscape)
         if (spawned != null)
         {
             // Straight to the spawns: one still being drawn may not be in the actor list yet. One mapped to a GPose Together member stays.
-            if (Ui.IconButton("despawn", FontAwesomeIcon.UserMinus, "Despawn. The preset stays."))
+            if (Ui.IconButton("despawn", FontAwesomeIcon.UserMinus, "Delete the actor. The preset stays."))
                 problem = roster.StandInRefusal(spawned.Actor.ObjectIndex) ?? session.Spawns.Delete(spawned.Actor.ObjectIndex);
         }
         else if (Ui.IconButton("spawn", FontAwesomeIcon.UserPlus, inGPose ? "Spawn, with the New actor options. It isn't picked or targeted." : ActorSpawns.NotInGPose,

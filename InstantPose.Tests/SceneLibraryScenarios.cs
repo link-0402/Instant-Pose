@@ -149,6 +149,14 @@ internal static class SceneLibraryScenarios
         Assertions.Check(SceneLibrary.SaveAs(library, "first", false, File.Exists) is { Exists: true, Path: null },
             "save as: a name taken in any case asks before it writes over one");
 
+        // A scene that came in only in part: the first Save says so instead of writing, the next goes on.
+        target.Set(second, "Only part of it was loaded.");
+        Assertions.Check(target.Current == second && target.Ask() == "Only part of it was loaded." && target.Ask() == null,
+            "save: over a scene loaded in part, what would be lost is said once");
+        target.Set(second, "Only part of it was loaded.");
+        target.Set(second);
+        Assertions.Check(target.Ask() == null, "save: once saved or loaded whole, nothing is asked");
+
         // A scene opened from an autosave: Save writes over nothing.
         var autoScene = Make(autoSaves, "2026-12-05-10-00-00/scene.ipscene");
         target.Set(autoScene);

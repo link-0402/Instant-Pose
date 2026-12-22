@@ -181,7 +181,20 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     public bool ExpressionDragging { get; private set; }
 
     /// <summary>What the last gesture did, for the window and the Bridge tool.</summary>
-    public string? LastGesture { get; private set; }
+    public string? LastGesture
+    {
+        get => lastGesture;
+        private set => (lastGesture, lastGestureAt) = (value, Environment.TickCount64);
+    }
+
+    private string? lastGesture;
+    private long lastGestureAt;
+
+    // How long, in milliseconds, the window shows what the last gesture did.
+    private const long StatusTime = 10_000;
+
+    /// <summary>The window's status line: what to do while Place on body picks, else what the last gesture did, for a while after it.</summary>
+    public string? Status => PlaceStatus ?? (Environment.TickCount64 - lastGestureAt < StatusTime ? lastGesture : null);
 
     /// <summary>Whether this editor's gesture is under way.</summary>
     public bool Editing => gesture != null && session.Gestures.Active == gesture;
@@ -2135,10 +2148,10 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         switch (action)
         {
             case HotkeyAction.Undo:
-                return Undo() ? "Undone." : "Nothing to undo, or a gesture is under way.";
+                return Undo() ? "Undone." : Refused(CanChange || Actor == null ? "Nothing to undo." : Unfinished);
             case HotkeyAction.Redo:
             case HotkeyAction.RedoAlternate:
-                return Redo() ? "Redone." : "Nothing to redo, or a gesture is under way.";
+                return Redo() ? "Redone." : Refused(CanChange || Actor == null ? "Nothing to redo." : Unfinished);
             case HotkeyAction.GizmoTranslate:
             case HotkeyAction.GizmoRotate:
             case HotkeyAction.GizmoScale:
@@ -2163,19 +2176,19 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 Ik = !Ik;
                 return $"IK {(Ik ? "on" : "off")}.";
             case HotkeyAction.CycleMirrorMode:
-                return CycleMirrorMode() ? $"Mirror mode {MirrorModeOf(PrimaryBone!)}." : "The primary bone has no twin.";
+                return CycleMirrorMode() ? $"Mirror mode {MirrorModeOf(PrimaryBone!)}." : Refused(PrimaryBone == null ? NoBone : "The active bone has no matching bone.");
             case HotkeyAction.ClearSelection:
                 ClearSelection();
                 return "Cleared.";
             case HotkeyAction.SelectParent:
-                return SelectParent() ? $"Selected {Selection.Primary}." : "The primary bone has no shown parent.";
+                return SelectParent() ? $"Selected {Selection.Primary}." : Refused(PrimaryBone == null ? NoBone : "The active bone has no visible parent.");
             case HotkeyAction.CameraNext:
             case HotkeyAction.CameraPrevious:
-                return session.Cameras.Cycle(action == HotkeyAction.CameraNext ? 1 : -1) ?? $"Camera {session.Cameras.Current.Name}.";
+                return Refused(session.Cameras.Cycle(action == HotkeyAction.CameraNext ? 1 : -1)) ?? $"Camera {session.Cameras.Current.Name}.";
             case HotkeyAction.CameraUndo:
-                return session.Cameras.Undo() ?? $"Camera {session.Cameras.Current.Name}: undone.";
+                return Refused(session.Cameras.Undo()) ?? $"Camera {session.Cameras.Current.Name}: undone.";
             case HotkeyAction.CameraRedo:
-                return session.Cameras.Redo() ?? $"Camera {session.Cameras.Current.Name}: redone.";
+                return Refused(session.Cameras.Redo()) ?? $"Camera {session.Cameras.Current.Name}: redone.";
             case HotkeyAction.SceneUndo:
             case HotkeyAction.SceneRedo:
                 var undo = action == HotkeyAction.SceneUndo;
@@ -2187,6 +2200,18 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             default:
                 return Hotkeys.IsFlight(action) ? "A free camera key is held while it flies, not pressed (instantpose_camera fly runs its step)." : "Unknown action.";
         }
+    }
+
+    private const string Unfinished = "Finish the current edit first.";
+    private const string NoBone = "Select a bone first.";
+
+    /// <summary>Why a hotkey did nothing, on the window's status line too; null (it ran) changes nothing.</summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(why))]
+    private string? Refused(string? why)
+    {
+        if (why != null)
+            LastGesture = why;
+        return why;
     }
 
     /// <summary>The camera undo steps kept per camera (0 to <see cref="CameraHistory.MaxLimit"/>), apart from the pose's; saved.</summary>

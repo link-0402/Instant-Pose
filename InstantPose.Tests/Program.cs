@@ -17,8 +17,15 @@ internal static class Program
             return JointConverter.Run(args[1..]);
         if (args.Length > 0 && args[0] == "imagepose-bones")
             return ImagePoseSourceScenarios.WriteBones(args[1..]);
+        // only LinkScenarios,GearScenarios: just those suites, while working on something.
+        var only = args.Length > 1 && args[0] == "only" ? args[1].Split(',', StringSplitOptions.RemoveEmptyEntries) : null;
+        if (only?.FirstOrDefault(name => typeof(Program).Assembly.GetTypes().All(t => t.Name != name)) is { } unknown)
+        {
+            Console.WriteLine($"No suite is called {unknown}.");
+            return 2;
+        }
         var suites = typeof(Program).Assembly.GetTypes()
-            .Where(t => t.Name.EndsWith("Scenarios", StringComparison.Ordinal))
+            .Where(t => t.Name.EndsWith("Scenarios", StringComparison.Ordinal) && (only == null || only.Contains(t.Name)))
             .Select(t => (Type: t, Run: t.GetMethod("Run", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes)))
             .Where(s => s.Run != null && s.Run.ReturnType == typeof(void))
             .OrderBy(s => s.Type.Name, StringComparer.Ordinal);

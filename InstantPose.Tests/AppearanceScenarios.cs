@@ -26,6 +26,7 @@ internal static class AppearanceScenarios
         Scenarios.Run(GuardRefuses);
         Scenarios.Run(SetInPlace);
         Scenarios.Run(HatShownAgain);
+        Scenarios.Run(HatVetoed);
         Scenarios.Run(SetNothing);
         Scenarios.Run(UpdateRefusedRedraws);
         Scenarios.Run(RedrawWritesDrawnLook);
@@ -137,6 +138,7 @@ internal static class AppearanceScenarios
         public bool PenumbraThere = true;
         // Whether an enable makes the new draw object at once.
         public bool DrawsOnEnable = true;
+        public bool VetoesHat;
 
         public FakeActor Add(int index, nint address, ActorLook? data = null, bool human = true) => Actors[index] = new FakeActor(address, data ?? Look(), human);
 
@@ -191,6 +193,8 @@ internal static class AppearanceScenarios
         public void SetHatHidden(LookActor actor, bool hidden, LookGear head)
         {
             Calls.Add($"SetHatHidden {actor.ObjectIndex} {hidden}");
+            if (VetoesHat)
+                return;
             At(actor).Data = At(actor).Data with { HatHidden = hidden };
             At(actor).DrawHead(hidden ? default : head);
         }
@@ -459,6 +463,20 @@ internal static class AppearanceScenarios
         Check(gear.Gear.SequenceEqual([(4, true)]) && game.Count("SetGear 201 4") == 1, "Gear: SetEquipmentSlotModel per slot, its answer reported");
         var hat = looks.Set(You, game.Actors[You].Drawn with { HatHidden = true, Alpha = 0.5f }, LookFields.HatHidden | LookFields.Alpha).Outcome!;
         Check(hat.Path == "in place" && game.Count("SetHatHidden 201 True") == 1 && game.Count("SetAlpha 201") == 1, "Hat and alpha: their own calls");
+    }
+
+    /// <summary>Glamourer's hook answers the hat toggle with its own state's value: the outcome says which toggle didn't take, and only then.</summary>
+    private static void HatVetoed()
+    {
+        var (game, looks, _) = Make();
+        ActorLook Now() => looks.Read(You)!.Drawn;
+        var taken = looks.Set(You, Now() with { WeaponHidden = true }, LookFields.WeaponHidden).Outcome!;
+        Check(taken is { Refused: LookFields.None, RefusedNote: null }, "Vetoed: nothing said of a toggle that took");
+        game.VetoesHat = true;
+        var kept = looks.Set(You, Now() with { HatHidden = true, WeaponHidden = false }, LookFields.HatHidden | LookFields.WeaponHidden).Outcome!;
+        Check(kept.Refused == LookFields.HatHidden && kept.RefusedNote is { } note && note.Contains("the hat as"), "Vetoed: the hat named, not the weapons that took");
+        game.VetoesHat = false;
+        Check(looks.Set(You, Now() with { HatHidden = true }, LookFields.HatHidden).Outcome!.Refused == LookFields.None, "Vetoed: gone once the call takes");
     }
 
     /// <summary>A hidden hat is drawn as an empty head slot and stays in the look read: picked, redrawn, put back or shown, it is the one that was hidden.</summary>

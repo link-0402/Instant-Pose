@@ -348,6 +348,8 @@ internal static class SceneCaptureScenarios
         Assertions.Check(Has(captured, "Skipped an actor that isn't a spawned actor") && Has(captured, "Skipped an actor that's still loading") &&
                          Has(captured, "Skipped an actor that isn't loaded"),
             $"capture: another plugin's actor, a spawn still drawing and one not drawn are listed with why ({string.Join(" / ", captured.LeftOut)})");
+        Assertions.Check(captured.Missing!.Order().SequenceEqual([SceneCapture.ActorNotLoaded, SceneCapture.ActorLoading]),
+            $"capture: what a save over the scene would lose is the actors not there yet, not another plugin's ({string.Join(" / ", captured.Missing!)})");
         Assertions.Check(captured.Scene!.Actors[0] is { Links: null, Pose: not null, Look: not null } && captured.Scene.Actors[2].Hidden && !captured.Scene.Actors[1].Hidden,
             "capture: You has no links; pose, look and hidden are kept");
         var weights = ExpressionWeights.Of(801, 1, [0.5f, .. new float[ExpressionData.Ids.Length - 1]]);

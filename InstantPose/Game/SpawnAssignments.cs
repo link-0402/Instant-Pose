@@ -23,6 +23,8 @@ internal sealed class SpawnAssignments
     private readonly string? path;
     private readonly Action<string>? warn;
     private readonly Dictionary<string, Entry> owned = new(StringComparer.OrdinalIgnoreCase);
+    // The names whose change isn't in the file yet: one that couldn't be written goes with the next.
+    private readonly HashSet<string> owed = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="folder">The plugin's config folder; null keeps them in memory only.</param>
     /// <param name="warn">Gets a file that couldn't be read (kept as .bak) or written.</param>
@@ -36,10 +38,8 @@ internal sealed class SpawnAssignments
             return;
         try
         {
-            var saved = JsonSerializer.Deserialize<SavedFile>(File.ReadAllText(path));
-            foreach (var entry in saved?.Assignments ?? [])
-                if (entry is { Name.Length: > 0 })
-                    owned[entry.Name] = entry;
+            foreach (var entry in Read(path))
+                owned[entry.Name] = entry;
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -59,24 +59,50 @@ internal sealed class SpawnAssignments
     public void Own(string name, Guid set, Guid? previous)
     {
         owned[name] = new Entry(name, set, previous);
-        Write();
+        Write(name);
     }
 
     public void Forget(string name)
     {
         if (owned.Remove(name))
-            Write();
+            Write(name);
     }
 
-    private void Write()
+    private static IEnumerable<Entry> Read(string path) =>
+        (JsonSerializer.Deserialize<SavedFile>(File.ReadAllText(path))?.Assignments ?? []).Where(entry => entry is { Name.Length: > 0 });
+
+    /// <summary>Writes the change to <paramref name="name"/> into what the file holds now: another game client keeps its spawns' in it too.</summary>
+    private void Write(string name)
     {
         if (path == null)
             return;
+        owed.Add(name);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var file = new SavedFile(1, [.. owned.Values.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)]);
+            var all = new Dictionary<string, Entry>(owned, StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (File.Exists(path))
+                {
+                    all.Clear();
+                    foreach (var there in Read(path))
+                        all[there.Name] = there;
+                    foreach (var changed in owed)
+                    {
+                        all.Remove(changed);
+                        if (owned.TryGetValue(changed, out var entry))
+                            all[changed] = entry;
+                    }
+                }
+            }
+            catch (Exception e) when (e is JsonException or NotSupportedException)
+            {
+                all = new Dictionary<string, Entry>(owned, StringComparer.OrdinalIgnoreCase);
+            }
+            var file = new SavedFile(1, [.. all.Values.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)]);
             PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(file, JsonOptions));
+            owed.Clear();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

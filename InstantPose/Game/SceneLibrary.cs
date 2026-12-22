@@ -57,11 +57,26 @@ internal sealed class SceneTarget(Func<string, bool> readOnly)
     /// <summary>The file Save writes over, or null.</summary>
     public string? Current { get; private set; }
 
-    /// <summary>The scene at <paramref name="path"/> was opened or saved: Save writes over it from now on, unless it is in a read-only folder.</summary>
-    public void Set(string path)
+    // What saving over it would lose, until it was said once.
+    private string? loses;
+
+    /// <summary>
+    /// The scene at <paramref name="path"/> was opened or saved: Save writes over it from now on, unless it is in a read-only folder.
+    /// <paramref name="loses"/>: what saving over it would lose, said by the first Save instead of writing (<see cref="Ask"/>).
+    /// </summary>
+    public void Set(string path, string? loses = null)
     {
         var full = Path.GetFullPath(path);
         Current = readOnly(full) ? null : full;
+        this.loses = loses;
+    }
+
+    /// <summary>What saving over the scene would lose, the first time it is asked for; null when nothing, or once it was said.</summary>
+    public string? Ask()
+    {
+        var said = loses;
+        loses = null;
+        return said;
     }
 
     /// <summary>Why Save can't write now, or null.</summary>

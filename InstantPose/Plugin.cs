@@ -121,7 +121,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
         this.scanner = scanner;
         this.interop = interop;
         this.log = log;
-        configuration = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        configuration = LoadConfiguration();
         // Every save goes through the hold, which a Bridge test takes so the user's file stays as it is (Dalamud's own JSON for the copy).
         settings = new SettingsHold<Configuration>(configuration, () => pluginInterface.SavePluginConfig(configuration),
             config => JsonConvert.DeserializeObject<Configuration>(JsonConvert.SerializeObject(config))!);
@@ -227,9 +227,42 @@ public sealed class Plugin : IAsyncDalamudPlugin
             stop.Cancel();
             return windowSizer;
         }).ConfigureAwait(false);
-        if (sizer != null)
-            await sizer.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            if (sizer != null)
+                await sizer.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            // The rest is still put back: the world, the camera, the looks and the spawns.
+            log.Error(error, "The window size feature didn't unload cleanly.");
+        }
         await framework.RunOnFrameworkThread(Dispose).ConfigureAwait(false);
+    }
+
+    /// <summary>The saved settings; ones that can't be read are kept as a copy, and the plugin starts with the defaults rather than not at all.</summary>
+    private Configuration LoadConfiguration()
+    {
+        try
+        {
+            return pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        }
+        catch (Exception error)
+        {
+            log.Error(error, "The settings couldn't be read.");
+            var file = pluginInterface.ConfigFile.FullName;
+            var copy = $"{file}.{DateTime.Now:yyyy-MM-dd-HH-mm-ss}.bak";
+            // Without a copy the defaults would be saved over them.
+            File.Copy(file, copy, true);
+            notifications.AddNotification(new Dalamud.Interface.ImGuiNotification.Notification
+            {
+                Title = "Instant Pose",
+                Content = $"Your settings couldn't be read, so the defaults are in use. A copy was kept as {Path.GetFileName(copy)}.",
+                Type = Dalamud.Interface.ImGuiNotification.NotificationType.Error,
+                InitialDuration = TimeSpan.FromSeconds(30),
+            });
+            return new Configuration();
+        }
     }
 
     /// <summary>The window size feature: made on the framework thread, where WindowResize+ made it; its window comes with it.</summary>
@@ -278,15 +311,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
         disposed = true;
         stop.Cancel();
         // GPose Together leaves its lobby before the IPC's game side it applies through goes.
-        StopTogether();
+        Step(StopTogether);
         // Our IPC's Disposed goes out first, while the posing core still runs.
-        StopIpc();
-        bridgeTools?.Dispose();
-        StopOtherPlugins();
-        StopActorRemoved();
-        StopImagePose();
-        StopReferences();
-        StopScene();
+        Step(StopIpc);
+        Step(() => bridgeTools?.Dispose());
+        Step(StopOtherPlugins);
+        Step(StopActorRemoved);
+        Step(StopImagePose);
+        Step(StopReferences);
+        Step(StopScene);
         if (cutsceneKeys != null)
             framework.Update -= cutsceneKeys.Tick;
         if (stillKeys != null)
@@ -295,26 +328,39 @@ public sealed class Plugin : IAsyncDalamudPlugin
             framework.Update -= freeKeys.Tick;
         if (roster != null)
             framework.Update -= roster.Tick;
-        roster?.Dispose();
-        StopThumbnails();
+        Step(() => roster?.Dispose());
+        Step(StopThumbnails);
         if (autoSaver != null)
             framework.Update -= autoSaver.Tick;
-        autoSaver?.Dispose();
+        Step(() => autoSaver?.Dispose());
         if (import != null)
             framework.Update -= import.Tick;
-        import?.Dispose();
-        editor?.Dispose();
-        browserWindow.Dispose();
-        session?.Dispose();
-        keys.Dispose();
+        Step(() => import?.Dispose());
+        Step(() => editor?.Dispose());
+        Step(browserWindow.Dispose);
+        Step(() => session?.Dispose());
+        Step(keys.Dispose);
         commands.RemoveHandler(Command);
         pluginInterface.UiBuilder.OpenMainUi -= toggleMain;
         pluginInterface.UiBuilder.OpenConfigUi -= toggleSettings;
         host.Draw -= DrawWindows;
         windowSystem.RemoveAllWindows();
         // Once nothing draws: the World editor's sky pictures.
-        posingWindow.World.Dispose();
-        host.Dispose();
+        Step(posingWindow.World.Dispose);
+        Step(host.Dispose);
+
+        // One that fails must not keep the later ones from putting the game back.
+        void Step(Action end)
+        {
+            try
+            {
+                end();
+            }
+            catch (Exception error)
+            {
+                log.Error(error, "Part of Instant Pose didn't unload cleanly.");
+            }
+        }
     }
 
     private void Start()
@@ -385,6 +431,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // The autosave writes the scene beside its poses, never while a scene loads; the scene library saves and opens through the same.
             autoSaver.Scene = scene;
             autoSaver.SceneLoader = sceneLoad.Loader;
+            var loader = sceneLoad.Loader;
+            scene.Loading = () => loader.Running;
             browserWindow.Scenes = scene;
             browserWindow.SceneLoad = sceneLoadPanel;
             groupPoses = new GroupPoseActions(session, editor, import, sceneLoad);

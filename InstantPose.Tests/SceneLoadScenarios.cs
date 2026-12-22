@@ -141,6 +141,19 @@ internal static partial class SceneLoadScenarios
             "order: the load lists 201 and its two new spawns; the old spawn is gone");
         Assertions.Check(Has(report.Done, "Replace: deleted 1 spawned actor, 2 props, 1 light and 2 cameras.") && Has(report.LeftOut, "skipped its design \"Red dress\" because its saved Glamourer state"),
             $"order: the report says what Replace deleted, and the design the Glamourer state won over ({string.Join(" / ", report.LeftOut)})");
+        // The scene's "Lost" camera orbits an actor that isn't in it.
+        Assertions.Check(!rig.Loader.Whole, "whole: a load that left something out isn't whole");
+        var all = new Rig();
+        var scene = Scene();
+        Assertions.Require(all.Start(scene with { Cameras = [.. scene.Cameras.Where(camera => camera.Camera.Name != "Lost")], Environment = null }, SceneLoadOptions.Default) == null, "whole: the load starts");
+        var early = all.Loader.Whole;
+        all.Run();
+        Assertions.Check(!early && all.Loader.Whole && all.Loader.Report.LeftOut.Count == 1,
+            $"whole: a load is whole once done, a design skipped for its Glamourer state aside ({string.Join(" / ", all.Loader.Report.LeftOut)})");
+        var part = new Rig();
+        part.Start(scene with { Cameras = [] }, new SceneLoadOptions(SceneLoadOptions.Default.Parts & ~SceneParts.Lights));
+        part.Run();
+        Assertions.Check(part.Loader.Report.Stage == SceneLoadStage.Done && !part.Loader.Whole, "whole: a load without the lights isn't whole");
         Assertions.Check(!calls.Contains("look 201 redraw=False") && !calls.Any(call => call.StartsWith("look 202", StringComparison.Ordinal)),
             "order: your look isn't applied unless ticked, and a spawn whose MCDF went on keeps it, not its .chara" + Detail(calls));
         var more = rig.Calls.Count;

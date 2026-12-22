@@ -73,8 +73,8 @@ internal sealed partial class AppearancePanel(ITextureProvider textures, Action 
         if (appearances.Read(objectIndex) is not { } read)
             return LookUnread;
         if (read.Drawn.ModelId != 0)
-            return $"It wears model {read.Drawn.ModelId}, not a human one: it has no customize to edit.";
-        return read.Human ? null : "Its draw object isn't a human: it has no customize to edit.";
+            return "This model isn't a playable race, so it has no appearance to edit.";
+        return read.Human ? null : "This model isn't a playable race, so it has no appearance to edit.";
     }
 
     /// <summary>Why a tab shows nothing for an actor whose look can't be read, worded as the setter's own.</summary>

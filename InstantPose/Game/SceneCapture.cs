@@ -59,8 +59,11 @@ internal interface ISceneReads
     long? FileSize(string path);
 }
 
-/// <summary>A capture: the scene, or null with why nothing was captured, and what was left out of it, each with why.</summary>
-internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> LeftOut, string? Problem)
+/// <summary>
+/// A capture: the scene, or null with why nothing was captured, and what was left out of it, each with why. <paramref name="Missing"/>: those of
+/// them that are an actor, its pose or its look, which a scene written over another would lose.
+/// </summary>
+internal sealed record SceneCaptured(SceneRecord? Scene, IReadOnlyList<string> LeftOut, string? Problem, IReadOnlyList<string>? Missing = null)
 {
     /// <summary>What the scene holds, in one line.</summary>
     public string Summary => Scene is not { } scene
@@ -102,6 +105,9 @@ internal static class SceneCapture
 {
     public const string NoYou = "Your character isn't loaded, so nothing was captured. Scenes are placed around it.";
     public const string YouNotDrawn = "Your character is still loading, so nothing was captured.";
+
+    /// <summary>What a capture says of an actor it leaves out for now: a moment later it may be there.</summary>
+    public const string ActorLoading = "Skipped an actor that's still loading.", ActorNotLoaded = "Skipped an actor that isn't loaded.";
 
     /// <summary>What a stand-in is called in what a capture leaves out: never the member's name, which the screen may hide.</summary>
     public const string StandInLabel = "GPose Together stand-in";
@@ -145,6 +151,7 @@ internal static class SceneCapture
             return new SceneCaptured(null, [], "Your character's position is invalid, so nothing was captured.");
         var into = ScenePlacement.Into(origin);
         var left = new List<string>();
+        var missing = new List<string>();
         var gameNames = input.Actors.Select(actor => actor.GameName.Trim()).Where(name => name.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var actors = new List<SceneActor>();
@@ -168,12 +175,12 @@ internal static class SceneCapture
             // A stand-in is our clone (a spawn) or the member's GPose copy (none).
             if (together ? actor.Spawn is { Settled: false } : actor.Kind == ActorKind.Ours && actor.Spawn is not { Settled: true })
             {
-                left.Add("Skipped an actor that's still loading.");
+                Miss(ActorLoading);
                 continue;
             }
             if (actor.Place is not { } place)
             {
-                left.Add("Skipped an actor that isn't loaded.");
+                Miss(ActorNotLoaded);
                 continue;
             }
             var name = Name(actor, actors.Count + 1, gameNames);
@@ -181,10 +188,10 @@ internal static class SceneCapture
             var label = standIn ? StandInLabel : remoteSpawn ? RemoteSpawnLabel : actor.Member != null ? SceneNames.Fallback(actors.Count + 1) : name;
             var pose = reads.Pose(index, out var poseProblem);
             if (pose == null)
-                left.Add($"{label}: its pose wasn't saved ({poseProblem ?? "couldn't read it"}).");
+                Miss($"{label}: its pose wasn't saved ({poseProblem ?? "couldn't read it"}).");
             var look = reads.Look(index, out var lookProblem);
             if (look == null)
-                left.Add($"{label}: its look wasn't saved ({lookProblem ?? "couldn't read it"}).");
+                Miss($"{label}: its look wasn't saved ({lookProblem ?? "couldn't read it"}).");
             // A stand-in keeps none: its mods and Glamourer state are the member's, through Penumbra (StandInsNote).
             SceneLinks? links = null;
             if (actor.Kind == ActorKind.Ours && actor.Spawn is { } spawn)
@@ -324,7 +331,13 @@ internal static class SceneCapture
         var captured = new SceneRecord(saved, input.Territory, input.Map, origin, actors, props, lights, cameras, environment, folders, Effects: effects, Fog: fog, EffectLinks: effectLinks);
         return SceneRecords.Problem(captured) is { } problem
             ? new SceneCaptured(null, left, $"The scene can't be saved: {problem}")
-            : new SceneCaptured(captured, left, null);
+            : new SceneCaptured(captured, left, null, missing);
+
+        void Miss(string what)
+        {
+            left.Add(what);
+            missing.Add(what);
+        }
     }
 
     /// <summary>

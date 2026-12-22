@@ -422,7 +422,7 @@ internal sealed partial class ActorSpawns(ISpawnGame game, ISpawnCollections col
         spawn.Followed = spawn.Source;
         spawn.Parented = true;
         // Not a failure: shown with the spawn, not warned of. The player's name stays out of it, as the list may hide player names.
-        spawn.Notes.Add("Its mods and Glamourer look follow the player it stands in for (Penumbra treats it as a GPose copy); Customize+ scaling isn't copied.");
+        spawn.Notes.Add("Its mods and Glamourer look follow the player it stands in for. Customize+ scaling isn't copied.");
     }
 
     /// <summary>

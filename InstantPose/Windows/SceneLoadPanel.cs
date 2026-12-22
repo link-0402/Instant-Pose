@@ -72,6 +72,9 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
     // Whether the loader's report is shown: set by a load started here, cleared by Close.
     private bool reporting;
 
+    // The file of the load under way.
+    private string? opened;
+
     public string? Problem { get; private set; }
 
     private SceneLoader Loader => loading.Loader;
@@ -115,6 +118,13 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
                     new McdfChoices(scene, folder, loading.FileSize));
                 reporting = false;
             }
+        }
+        // Save writes over the loaded scene from now on, unless it is an autosave's; when some of it isn't here, only once that was said.
+        if (opened is { } path && !Loader.Running)
+        {
+            opened = null;
+            target.Set(path, Loader.Whole ? null
+                : $"Not saved: only part of {Path.GetFileNameWithoutExtension(path)} was loaded, and saving over it would lose the rest. Click Save again to do it anyway, or use Save as.");
         }
         if (!session.GPose.IsGPosing)
         {
@@ -292,8 +302,7 @@ internal sealed class SceneLoadPanel(PoseSession session, SceneLoading loading, 
             {
                 pending = null;
                 reporting = true;
-                // Save writes over this scene from now on, unless it is an autosave's.
-                target.Set(open.FullPath);
+                opened = open.FullPath;
             }
         }
         if (options.Parts == SceneParts.None)

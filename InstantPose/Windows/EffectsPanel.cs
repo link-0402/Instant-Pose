@@ -43,7 +43,8 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     {
         if (!session.GPose.IsGPosing)
         {
-            Ui.EmptyState(FontAwesomeIcon.Magic, "Not in GPose", "Enter GPose to configure native post-processing effects.");
+            problem = null;
+            Ui.EmptyState(FontAwesomeIcon.Magic, "Not in GPose", "Enter GPose to set up effects.");
             return;
         }
 
@@ -52,7 +53,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         var activeCount = fx.ActiveCount - (fx.ShaderLights.Enabled ? 1 : 0);
 
         if (Ui.IconTextButton(FontAwesomeIcon.UndoAlt, "Reset all##fx-reset-all",
-                "Turn off and reset all native post-processing effects. The shader lights (under Lights) stay.",
+                "Turn off and reset every effect. Shader lights (under Lights) stay.",
                 enabled: activeCount > 0 || fx.Bypass))
         {
             fx.ResetEffects();
@@ -63,10 +64,10 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         UiHelpers.SameLineIfFits(UiHelpers.ButtonWidth("Compare original"));
         if (Ui.ToggleButton("Compare original##fx-bypass", ref bypass, enabled: fx.AnyEnabled))
             fx.SetBypass(bypass);
-        Ui.Tooltip("Temporarily bypass all Pre-UI effects without losing your settings.");
+        Ui.Tooltip("Show the picture without effects. Your settings stay.");
 
         DrawCopyPaste(session, fx);
-        Ui.HelpTip("Effects render natively in Direct3D 11 right before FFXIV's HUD and overlays, with no ReShade required. Saved with scenes and effects presets.");
+        Ui.HelpTip("Effects don't need ReShade and don't touch the HUD. They're saved with scenes and effects presets.");
 
         if ((problem ?? fx.Status.Problem) is { } err)
             Ui.Banner("fx-problem", Severity.Warning, err);
@@ -98,7 +99,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             next = next with { Enabled = enabled };
             changed = true;
         }
-        Ui.Tooltip("Half-res horizon indirect bounce lighting from nearby surfaces and colored studio walls. Auto-enables G-Buffer capture.");
+        Ui.Tooltip("Light bouncing off nearby surfaces and coloured studio walls.");
 
         if (!s.Enabled)
         {
@@ -172,11 +173,11 @@ internal sealed class EffectsPanel(Action closeOnEscape)
     internal static void DrawGBufferStatus(PostFxStatus st, string id, string what)
     {
         if (st.GBufferWaiting)
-            Ui.Banner(id, Severity.Warning, $"G-Buffer not captured this frame, so {what} can't draw. It is captured while the game draws the 3D scene; if this stays, the capture didn't find the scene's G-Buffer pass.");
+            Ui.Banner(id, Severity.Warning, $"Not drawing {what}: the game's surface data is missing. If this stays, leave GPose and enter it again.");
         else if (st.GBufferActive)
-            Ui.HintWrapped($"G-Buffer captured ({st.GBufferWidth}x{st.GBufferHeight}).");
+            Ui.HintWrapped("Ready.");
         else
-            Ui.HintWrapped("Waiting for the G-Buffer...");
+            Ui.HintWrapped("Starting…");
     }
 
     private void DrawEngineHooks(PostFxController fx)
@@ -487,7 +488,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         }
 
         var aoThick = next.AoThicknessMeters;
-        Ui.Label("Thickness (m)", "How deep things are taken to be behind their visible face. Thin keeps hair, fingers and poles from casting dark halos on what's behind them; thick makes walls and furniture occlude fully.");
+        Ui.Label("Thickness (m)", "Lower values stop hair and fingers casting dark halos. Higher values darken more behind walls and furniture.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.SliderFloat("##fx-dl-aothick", ref aoThick, 0.02f, 1.5f, "%.2f m", ImGuiSliderFlags.AlwaysClamp | ImGuiSliderFlags.Logarithmic))
         {
@@ -496,7 +497,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         }
 
         var qIdx = (int)next.AoQuality;
-        Ui.Label("Quality", "Performance: half resolution, 2 slices x 4 steps. Balanced: render resolution, 2 x 6. Quality: render resolution, 3 x 8. A still camera refines the result over a few frames at any setting.");
+        Ui.Label("Quality", "Higher settings look cleaner and cost more FPS. A still camera sharpens the result at any setting.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##fx-dl-aoq", AoQualityNames[Math.Clamp(qIdx, 0, AoQualityNames.Length - 1)]))
         {
@@ -514,12 +515,12 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         // Hooked: effects are drawing now (Disable unhooks outside GPose); FramesRendered alone never resets.
         if (fx.Status is { Hooked: true, FramesRendered: > 0, GBufferActive: false })
-            Ui.HintWrapped("No G-Buffer this frame: AO takes normals from depth alone, coloured bounce is off, and highlight protection assumes a mid-grey surface.");
+            Ui.HintWrapped("Surface data is missing, so the shadows are rougher and coloured bounce is off.");
 
         if (ImGui.TreeNode("More###fx-dl-ao-more"))
         {
             var protect = next.AoProtectHighlights;
-            Ui.Label("Protect highlights", "A heuristic: where a pixel is much brighter than its albedo it is taken to be lit directly (sun, lamps, speculars, glow) and keeps its light. It can also spare bright surfaces that are only ambient-lit.");
+            Ui.Label("Protect highlights", "Keep brightly lit spots from darkening.");
             ImGui.SetNextItemWidth(-1);
             if (ImGui.SliderFloat("##fx-dl-aoprot", ref protect, 0f, 1f, "%.2f", ImGuiSliderFlags.AlwaysClamp))
             {
@@ -533,7 +534,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
                 next = next with { AoColoredBounce = bounce };
                 changed = true;
             }
-            Ui.Tooltip("Light bouncing between bright surfaces lifts their shadows and tints them with the surface colour; dark surfaces keep the full shadow. Needs the G-Buffer.");
+            Ui.Tooltip("Light bouncing between bright surfaces lifts their shadows and tints them with the surface colour; dark surfaces keep the full shadow.");
 
             var hair = next.AoHairAmount;
             Ui.Label("On hair", "How much contact shadow hair receives where it is in front of the body. Hair strands make noisy depth, so less is cleaner.");
@@ -575,7 +576,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             next = next with { RimEnabled = rimOn };
             changed = true;
         }
-        Ui.Tooltip("Adds a Fresnel rim of light along silhouettes, from a direction you pick or the brightest light. Uses the G-Buffer's smooth normals when available.");
+        Ui.Tooltip("Adds a rim of light along silhouettes, from a direction you pick or the brightest light.");
         if (!next.RimEnabled)
             return;
 
@@ -766,7 +767,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
         if (next.Mode == BackdropMode.CustomImage)
         {
             var currentImg = next.ImageFile ?? "None";
-            Ui.Label("Backdrop image", "PNG/JPG/BMP placed in your InstantPose Backdrops folder.");
+            Ui.Label("Backdrop image", "Put PNG, JPG or BMP images in the Backdrops folder.");
             ImGui.SetNextItemWidth(-1);
             if (ImGui.BeginCombo("##fx-bd-img", currentImg))
             {
@@ -1202,7 +1203,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             next = next with { Enabled = enabled };
             changed = true;
         }
-        Ui.Tooltip("6-mip Karis dual-filter bloom, 35mm halation, Pro-Mist diffusion, and depth-occluded anamorphic streaks from placed Instant Pose lights.");
+        Ui.Tooltip("Glow around bright areas, soft diffusion, and streaks from your lights.");
 
         if (!s.Enabled)
         {
@@ -1404,7 +1405,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             next = next with { Enabled = enabled };
             changed = true;
         }
-        Ui.Tooltip("Final Pre-UI color grading, .cube 3D LUTs, radial CA, film grain, and vignette. FFXIV HUD & menus stay 100% untinted.");
+        Ui.Tooltip("Colour grading, LUTs, chromatic aberration, film grain and vignette. The HUD keeps its colours.");
 
         if (!s.Enabled)
         {
@@ -1436,7 +1437,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
 
         // 3D .cube LUT selector
         var currentLut = next.LutFile ?? "None";
-        Ui.Label("3D LUT (.cube)", host.LastLutLoaded ? $"Loaded {host.LastLutSize}³ LUT cleanly." : "Drop .cube files in the InstantPose LUTs folder.");
+        Ui.Label("3D LUT (.cube)", host.LastLutLoaded ? $"Loaded, size {host.LastLutSize}." : "Put .cube files in the LUTs folder.");
         ImGui.SetNextItemWidth(-1);
         if (ImGui.BeginCombo("##fx-grade-lut", currentLut))
         {
@@ -2134,7 +2135,7 @@ internal sealed class EffectsPanel(Action closeOnEscape)
             next = next with { Enabled = enabled };
             changed = true;
         }
-        Ui.Tooltip("Screen-space volumetric light shafts rendered natively in Direct3D 11 before the game's HUD.");
+        Ui.Tooltip("Shafts of light from the sun or a light.");
 
         if (!s.Enabled)
         {

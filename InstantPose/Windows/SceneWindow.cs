@@ -165,12 +165,16 @@ internal sealed class SceneWindow : ToolWindow
         DrawToolbar();
         if (!session.GPose.IsGPosing)
         {
+            problem = null;
             Ui.EmptyState(FontAwesomeIcon.Sitemap, "Not in GPose", "Enter GPose to see the scene.");
             ImGui.Spacing();
             if (Ui.IconTextButton(FontAwesomeIcon.Users, "Actor presets", "Make and edit actor presets. They spawn in GPose."))
                 ShowPresets();
             return;
         }
+        // Autosaving goes on trying, but nothing is kept meanwhile.
+        if (posing.AutoSaver is { Enabled: true, Failure: { } unsaved })
+            Ui.Banner("autosave-problem", Severity.Warning, unsaved);
         if (problem != null)
             Ui.Banner("scene-window-problem", Severity.Warning, problem);
         DrawSplit();
@@ -536,7 +540,7 @@ internal sealed class SceneWindow : ToolWindow
         var note = fx.Bypass ? "bypassed" : active > 0 ? $"{active} on" : null;
         if (Row(FontAwesomeIcon.Magic, "Effects", note, posing.Pick == ScenePick.Effects))
             Show(ScenePick.Effects);
-        Ui.Tooltip("Native Direct3D 11 Pre-UI post-processing effects (god rays and filters).");
+        Ui.Tooltip("God rays, depth of field, colour grading and other effects.");
         ImGui.Unindent(ImGui.GetTreeNodeToLabelSpacing());
         ImGui.PopID();
     }
@@ -1208,7 +1212,7 @@ internal sealed class SceneWindow : ToolWindow
         ImGui.TableNextColumn();
         if (Row(FontAwesomeIcon.Sun, "Shader lights", ShaderLightsPanel.Note(lights), posing.Pick == ScenePick.ShaderLights))
             Show(ScenePick.ShaderLights);
-        Ui.Tooltip("Up to 24 PBR lights drawn by Instant Pose on the game's G-Buffer, with contact shadows.");
+        Ui.Tooltip("Up to 24 extra lights with contact shadows.");
         ImGui.TableNextColumn();
         var held = session.SceneHeldBy();
         var off = !lights.Enabled;

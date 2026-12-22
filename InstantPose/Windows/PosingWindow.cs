@@ -552,8 +552,7 @@ internal sealed class PosingWindow : ToolWindow
             gizmoRow += ImGui.CalcTextSize(name).X + style.FramePadding.X * 2;
         var panelWidth = MathF.Max(Math.Clamp(available.X * .42f, 280 * scale, 360 * scale), gizmoRow);
         var listWidth = MathF.Max(160 * scale, available.X - panelWidth - style.ItemSpacing.X);
-        // Place on body's pick says what to do while it lasts.
-        var status = editor.PlaceStatus ?? editor.LastGesture;
+        var status = editor.Status;
         var reserve = status != null ? ImGui.GetTextLineHeightWithSpacing() : 0;
         if (ImGui.BeginChild("bones", new Vector2(listWidth, -reserve), true, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
@@ -1035,8 +1034,12 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
         ImGui.InputTextWithHint("##preset-name", "Preset name", ref presetName, 64);
         ImGui.SameLine();
-        if (Ui.IconButton("preset-save", FontAwesomeIcon.Save, "Save the shown categories as a preset. Replaces one with the same name.",
-                CategoryPresets.Problem(presetName) == null))
+        var replaces = editor.Presets.ContainsKey(presetName.Trim());
+        var saves = Ui.IconButton("preset-save", FontAwesomeIcon.Save, replaces ? "Replace the preset with this name." : "Save the shown categories as a preset.",
+            CategoryPresets.Problem(presetName) == null);
+        if (saves && replaces)
+            ImGui.OpenPopup("filter-preset-replace");
+        if (UiHelpers.ConfirmPopup("filter-preset-replace", $"Replace the filter preset {presetName.Trim()}?", "Replace", CloseOnEscape) || saves && !replaces)
         {
             var saved = editor.SavePreset(presetName);
             presetIndex = Array.IndexOf(CategoryPresets.Names(editor.Presets), saved);
@@ -1960,7 +1963,7 @@ internal sealed class PosingWindow : ToolWindow
             }, 1, import.Folder, false);
         Ui.Tooltip(making ? PoseThumbnailPlan.Running : "Open a .pose (Brio, Ktisis or Anamnesis), .cmp or .livepose file. It shows on the actor at once; Cancel takes it back.");
         ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
-        if (Ui.IconButton("import-sources", FontAwesomeIcon.ChevronDown, making ? PoseThumbnailPlan.Running : "Other sources: the clipboard, another actor, a reference picture, the last import, the A-pose and the T-pose.",
+        if (Ui.IconButton("import-sources", FontAwesomeIcon.ChevronDown, making ? PoseThumbnailPlan.Running : "More pose sources",
                 !import.Loading && !making))
             ImGui.OpenPopup("import-sources-menu");
         DrawImportSources(editor, import);
@@ -2241,7 +2244,12 @@ internal sealed class PosingWindow : ToolWindow
         ImGui.InputTextWithHint("##import-preset-name", "Preset name", ref importPresetName, 64);
         var nameProblem = ImportPresets.Problem(importPresetName);
         ImGui.SameLine();
-        if (Ui.IconButton("import-preset-save", FontAwesomeIcon.Save, "Save the options as a preset. Replaces one with the same name.", nameProblem == null))
+        var replaces = import.Presets.ContainsKey(importPresetName.Trim());
+        var saves = Ui.IconButton("import-preset-save", FontAwesomeIcon.Save, replaces ? "Replace the preset with this name." : "Save the options as a preset.",
+            nameProblem == null);
+        if (saves && replaces)
+            ImGui.OpenPopup("import-preset-replace");
+        if (UiHelpers.ConfirmPopup("import-preset-replace", $"Replace the import preset {importPresetName.Trim()}?", "Replace", CloseOnEscape) || saves && !replaces)
         {
             var saved = import.SavePreset(importPresetName);
             importPresetIndex = Array.IndexOf(ImportPresets.Names(import.Presets), saved);

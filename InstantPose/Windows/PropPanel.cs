@@ -89,6 +89,7 @@ internal sealed class PropPanel(Configuration config, Action save, Action closeO
         this.places = places;
         if (!session.GPose.IsGPosing)
         {
+            problem = null;
             Ui.EmptyState(FontAwesomeIcon.Cube, "Not in GPose", "Enter GPose to place props. They're removed when you leave.");
             return;
         }

@@ -92,6 +92,7 @@ internal sealed class PartnerPresetStore
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     private readonly string? path;
+    private readonly SharedFile? shared;
     private readonly Action<string>? warn;
     private List<PartnerPreset> saved = [];
     private List<PartnerPreset>? unsaved;
@@ -106,8 +107,26 @@ internal sealed class PartnerPresetStore
         if (folder == null)
             return;
         path = Path.Combine(folder, FileName);
+        shared = new SharedFile(path);
+        Load();
+    }
+
+    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
+    private string? Reload()
+    {
+        Problem = null;
+        Load();
+        return Problem;
+    }
+
+    /// <summary>Reads the saved presets from the file; one that can't be read leaves them as they were.</summary>
+    private void Load()
+    {
+        var before = saved;
+        saved = [];
         try
         {
+            shared!.Seen();
             if (!File.Exists(path))
                 return;
             var (read, skipped) = ReadFile(path);
@@ -123,7 +142,7 @@ internal sealed class PartnerPresetStore
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
-            saved = [];
+            saved = before;
             Unread($"The presets couldn't be read ({e.Message})");
         }
     }
@@ -227,6 +246,7 @@ internal sealed class PartnerPresetStore
         }
         var skipped = Enumerable.Repeat("A preset couldn't be read", unreadable).ToList();
         var added = new List<PartnerPreset>();
+        shared?.Reread(Reload);
         foreach (var preset in read)
         {
             if (saved.Concat(added).Any(item => item.Id == preset.Id))
@@ -253,6 +273,8 @@ internal sealed class PartnerPresetStore
         if (!persist)
             return unsaved ??= [.. saved];
         unsaved = null;
+        // Another game client saved some since: this change goes on top of them.
+        shared?.Reread(Reload);
         return saved;
     }
 
@@ -261,6 +283,12 @@ internal sealed class PartnerPresetStore
     {
         if (path == null)
             return;
+        if (shared!.Blocked)
+        {
+            Problem = "The presets weren't saved: another program is using their file. Try again.";
+            warn?.Invoke(Problem);
+            return;
+        }
         if (backupOwed && Backup() == null)
         {
             Problem = "The presets file couldn't be read or backed up, so changes won't be saved this session.";
@@ -271,7 +299,7 @@ internal sealed class PartnerPresetStore
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(new WrittenFile(1, saved), JsonOptions));
-            Problem = null;
+            Problem = shared!.Written();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

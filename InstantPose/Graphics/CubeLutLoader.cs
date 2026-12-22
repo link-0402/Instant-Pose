@@ -236,7 +236,10 @@ internal static class CubeLutLoader
 /// <summary>Caches the uploaded 3D LUT texture (<c>R16G16B16A16_FLOAT</c>) on the GPU by path, mtime, and byte length; a file that failed too (<see cref="FailedFile"/>).</summary>
 internal sealed unsafe class CubeLutGpuCache(Func<long>? clock = null) : IDisposable
 {
+    private readonly Func<long> clock = clock ?? (() => Environment.TickCount64);
     private readonly FailedFile failed = new(clock);
+    // When the loaded file's date and size are read again.
+    private long checkAgain;
     private nint tex3d;
     private nint srv;
     private int size;
@@ -265,6 +268,18 @@ internal sealed unsafe class CubeLutGpuCache(Func<long>? clock = null) : IDispos
             Problem = null;
             return false;
         }
+
+        // Asked every frame: the file is looked at again twice a second.
+        var now = clock();
+        if (srv != 0 && now < checkAgain && string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            outSrv = srv;
+            outSize = size;
+            outMin = domainMin;
+            outMax = domainMax;
+            return true;
+        }
+        checkAgain = now + 500;
 
         long mtime = 0;
         long len = 0;

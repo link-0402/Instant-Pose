@@ -96,6 +96,7 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string, Vector3> BoneOverlayOffsets { get; set; } = [];
 
     /// <summary>The hotkeys by action (Brio's <c>InputManagerConfiguration.KeyBindings</c>); an action missing here takes its default.</summary>
+    [Newtonsoft.Json.JsonConverter(typeof(HotkeyTableConverter))]
     public Dictionary<HotkeyAction, HotkeyBinding> Hotkeys { get; set; } = new(Windows.Hotkeys.Defaults);
 
     /// <summary>The last pose import's options (p2-map section 4): the next import starts with them.</summary>

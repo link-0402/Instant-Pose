@@ -14,7 +14,8 @@ namespace InstantPose.Windows;
 /// name (p8-map decision 9, <see cref="PoseAutoSaves.ActorName"/>). The whole scene goes beside the poses as <c>scene.ipscene</c> (decision 7),
 /// captured as Save scene captures it (<see cref="SceneSaver.Capture"/>, its actors watched with the poses', the World editor's own capture left
 /// alone) and written on the same task, unless a scene load runs (open check 7) or the capture is refused; the poses are written either way.
-/// Framework thread only.
+/// Lights, props, the world or effects changed (<see cref="SceneHistory.Edits"/>) with no pose changed save the scene by itself. Framework
+/// thread only.
 /// </summary>
 internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, Configuration config, Action save, string root, IPluginLog log) : IDisposable
 {
@@ -38,6 +39,10 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
     private int writingCount;
     private bool writingTest;
     private string? writingSkipped;
+    // The scene's changes (SceneHistory.Edits) when an autosave last held them, and when the one being copied and the one being written began.
+    private int sceneSaved;
+    private int startSceneEdits;
+    private int writingEdits;
 
     /// <summary>The Save scene capture the scene is taken with; null until the posing core has it, when no scene is written.</summary>
     public SceneSaver? Scene { get; set; }
@@ -62,6 +67,9 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
 
     /// <summary>What the last autosave did, null before the first.</summary>
     public string? Message { get; private set; }
+
+    /// <summary>Why the last autosave failed, for the main window; null once one works.</summary>
+    public string? Failure { get; private set; }
 
     /// <summary>The folder the last autosave wrote, null before the first.</summary>
     public string? LastFolder { get; private set; }
@@ -130,6 +138,8 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
                 // Object indices are handed out again in the next GPose session.
                 StopCapture();
                 marks.Clear();
+                sceneSaved = session.SceneHistory.Edits;
+                Failure = null;
                 last = DateTime.UtcNow;
                 return;
             }
@@ -147,7 +157,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         {
             log.Error(error, "The pose autosave failed.");
             StopCapture();
-            Message = $"Autosave failed: {error.Message}";
+            Message = Failure = $"Autosave failed: {error.Message}";
         }
     }
 
@@ -176,12 +186,19 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             var model = session.Transforms.Get(actor.ObjectIndex);
             return force ? AutoSaveMarks.Edited(edits, model) : marks.Due(actor.ObjectIndex, edits, model);
         }).Select(actor => actor.ObjectIndex).ToArray();
-        if (due.Length == 0)
-            return "No pose changed since the last autosave.";
+        sceneSkipped = SceneSkipped();
+        // Lights, props, the world or effects changed with no pose: the scene is saved by itself.
+        // A change still under way isn't counted as saved: it may go on after the capture.
+        startSceneEdits = session.SceneHistory.Steps;
+        var sceneDue = sceneSkipped == null && (session.SceneHistory.Edits != sceneSaved || force && session.SceneHistory.CanUndo);
+        if (due.Length == 0 && !sceneDue)
+        {
+            sceneSkipped = null;
+            return "Nothing changed since the last autosave.";
+        }
         capturing = due;
         captureTicks = 0;
         test = testing;
-        sceneSkipped = SceneSkipped();
         startEdits = snapshot;
         startModels.Clear();
         foreach (var index in due)
@@ -241,10 +258,10 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             if (!test && EditStore.SameActor(startEdits, snapshot, index) && model == startModels.GetValueOrDefault(index))
                 marks.Saved(index, EditStore.ActorEdits(snapshot, index), model);
         }
-        // A load begun since the autosave started: no scene either (check 7). No pose folder, no scene: it is written only beside poses.
+        // A load begun since the autosave started: no scene either (check 7).
         var skipped = sceneSkipped ?? SceneSkipped();
         SceneRecord? scene = null;
-        if (skipped == null && poses.Count > 0)
+        if (skipped == null)
         {
             // A capture that fails costs the scene, never the poses.
             try
@@ -260,9 +277,9 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             }
         }
         StopCapture();
-        if (poses.Count == 0)
+        if (poses.Count == 0 && scene == null)
         {
-            Message = "Autosave found no pose to save. It tries again next time.";
+            Message = "Autosave found nothing to save. It tries again next time.";
             return;
         }
         var keep = test ? (int?)null : Keep;
@@ -271,6 +288,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         writingCount = poses.Count;
         writingTest = test;
         writingSkipped = skipped;
+        writingEdits = startSceneEdits;
         writing = Task.Run(() =>
         {
             var written = PoseAutoSaves.Write(folder, time, poses, keep, scene, out var sceneProblem);
@@ -288,12 +306,16 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
         {
             var (folder, sceneProblem) = done.Result;
             LastFolder = folder;
+            Failure = sceneProblem != null ? $"Autosave couldn't save the scene: {sceneProblem}" : null;
+            if (!writingTest && sceneProblem == null && writingSkipped == null)
+                sceneSaved = writingEdits;
             if (sceneProblem != null)
                 log.Warning($"The autosave's scene wasn't written: {sceneProblem}");
             var scene = sceneProblem != null ? $" (scene not saved: {sceneProblem})"
                 : writingSkipped != null ? $" (no scene: {writingSkipped})"
                 : " and the scene";
-            Message = $"{(writingTest ? "Test autosave: saved" : "Autosaved")} {writingCount} {(writingCount == 1 ? "pose" : "poses")}{scene} at {DateTime.Now:HH:mm:ss}.";
+            var saved = writingCount == 0 && scene == " and the scene" ? "the scene" : $"{writingCount} {(writingCount == 1 ? "pose" : "poses")}{scene}";
+            Message = $"{(writingTest ? "Test autosave: saved" : "Autosaved")} {saved} at {DateTime.Now:HH:mm:ss}.";
         }
         else
         {
@@ -302,7 +324,7 @@ internal sealed class PoseAutoSaver(PoseSession session, ImportPreview import, C
             // Nothing was kept: the next autosave saves every edited actor again.
             if (!writingTest)
                 marks.Clear();
-            Message = $"Autosave failed: {error?.Message}";
+            Message = Failure = $"Autosave failed: {error?.Message}";
         }
     }
 

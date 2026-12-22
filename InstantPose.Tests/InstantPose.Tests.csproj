@@ -134,6 +134,7 @@
     <Compile Include="..\InstantPose\Game\FestivalCatalog.cs" Link="Plugin\FestivalCatalog.cs" />
     <Compile Include="..\InstantPose\Game\GoboCatalog.cs" Link="Plugin\GoboCatalog.cs" />
     <Compile Include="..\InstantPose\Game\SpawnAssignments.cs" Link="Plugin\SpawnAssignments.cs" />
+    <Compile Include="..\InstantPose\Game\SharedFile.cs" Link="Plugin\SharedFile.cs" />
     <Compile Include="..\InstantPose\Game\PartnerPresets.cs" Link="Plugin\PartnerPresets.cs" />
     <Compile Include="..\InstantPose\Game\ActorLook.cs" Link="Plugin\ActorLook.cs" />
     <Compile Include="..\InstantPose\Game\AppearanceBaseline.cs" Link="Plugin\AppearanceBaseline.cs" />
@@ -300,6 +301,7 @@
     <Compile Include="..\InstantPose\Game\AnimationLibraryCache.cs" Link="Plugin\AnimationLibraryCache.cs" />
     <!-- Dalamud's IPluginConfiguration is stood in for by Support\PluginConfiguration.cs. -->
     <Compile Include="..\InstantPose\Configuration.cs" Link="Plugin\Configuration.cs" />
+    <Compile Include="..\InstantPose\Windows\HotkeyTableConverter.cs" Link="Plugin\HotkeyTableConverter.cs" />
   </ItemGroup>
 
   <!-- Hand contact's body surface (H1, SurfaceScenarios.cs); Game\BodySurfaces.cs is the game side and stays out. -->
@@ -327,6 +329,8 @@
   <!-- The MCDF reader's LZ4 legacy stream, as the plugin references it. -->
   <ItemGroup>
     <PackageReference Include="K4os.Compression.LZ4.Legacy" Version="1.3.8" />
+    <!-- Dalamud's own: it reads the configuration with it (HotkeyTableConverter). -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
 
   <!-- The image pose runtime's graphs, as the plugin references it (the win-x64 native beside the tests, no runtimes folder), and the

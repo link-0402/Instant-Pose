@@ -58,6 +58,7 @@ internal sealed partial class CameraPanel
         SaveGuides(freeKeys?.Guides);
         if (!session.GPose.IsGPosing)
         {
+            problem = null;
             Ui.EmptyState(FontAwesomeIcon.Video, "Not in GPose", "Enter GPose to set up the camera. Changes reset when you leave GPose.");
             return;
         }
@@ -116,7 +117,7 @@ internal sealed partial class CameraPanel
             problem = list.Edit(camera => camera.ResetAll(), reset: true);
         UiHelpers.SameLineIfFits(UiHelpers.IconTextButtonWidth(FontAwesomeIcon.Plane, "Fly"));
         if (Ui.IconTextButton(FontAwesomeIcon.Plane, "Fly",
-                "Fly this camera with the keys, then press Escape or Return to put it back as a normal camera where you left it."))
+                "Fly this camera with the keys, then press Escape or Return to keep it where you left it."))
             problem = list.Fly(freeKeys?.Speed ?? FreeCameraMotion.DefaultSpeed, freeKeys?.Moves ?? true);
         Ui.HelpTip("Camera changes have their own undo, separate from the pose's. They reset when you leave GPose.");
 
@@ -187,7 +188,7 @@ internal sealed partial class CameraPanel
         DrawOrbit(session, list, control);
         if (session.CameraHooks.UpdateHook.State == HookState.Unavailable && (control.Plan.NeedsUpdate || list.Current is { Kind: CameraKind.Game, Locked: true }))
             Ui.Banner("camera-update-hook", Severity.Warning,
-                "Offset, fixed position, wider pitch range, bone tracking and a locked camera's hold against the mouse and keys are unavailable.");
+                "Camera offset, fixed position, wider pitch range, bone tracking and camera lock aren't available.");
 
         Ui.SectionHeader("Limits");
         var delimitDistance = setup.DelimitDistance;

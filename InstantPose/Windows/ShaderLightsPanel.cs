@@ -46,7 +46,7 @@ internal sealed class ShaderLightsPanel(Action closeOnEscape)
                 changed = true;
             }
         }
-        Ui.Tooltip(held ?? "Unlimited (up to 24) GGX PBR lights using captured G-Buffer normals, albedo, roughness & depth contact shadows. Auto-enables G-Buffer capture.");
+        Ui.Tooltip(held ?? "Up to 24 extra lights with contact shadows.");
 
         if (!s.Enabled)
         {

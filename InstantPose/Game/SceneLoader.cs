@@ -489,6 +489,8 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     private readonly Dictionary<Guid, SceneItem> items = [];
     private readonly List<string> done = [];
     private readonly List<string> left = [];
+    // How many of those lose nothing of the scene.
+    private int harmless;
     private readonly List<SceneStageTime> stages = [];
     private List<ActorId> deleted = [];
     private SceneRecord? scene;
@@ -512,6 +514,12 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
     public IReadOnlyList<ActorId> Actors => [.. entries.Where(entry => entry.Live != null).Select(entry => entry.Live!.Value)];
 
     public SceneLoadReport Report => new(Stage, [.. done], [.. left], [.. stages], warning, problem);
+
+    /// <summary>
+    /// Whether the load that ended brought in all of the scene, your look aside (it is left to you): nothing cancelled, unticked or left out but
+    /// what saving the scene again doesn't lose.
+    /// </summary>
+    public bool Whole => Stage == SceneLoadStage.Done && options.Takes(SceneLoadOptions.Default.Parts) && left.Count == harmless;
 
     /// <summary>
     /// Starts loading <paramref name="read"/>'s scene, read from <paramref name="folder"/> (where its MCDF files are looked for), with
@@ -679,13 +687,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
             var (cameras, kept) = game.DeleteCameras();
             done.Add($"Replace: deleted {Count(actors, "spawned actor")}, {Count(props, "prop")}, {Count(lights, "light")} and {Count(cameras, "camera")}.");
             if (kept != null)
-                left.Add($"Replace: the cameras weren't deleted: {kept.TrimEnd('.')}.");
+                Harmless($"Replace: the cameras weren't deleted: {kept.TrimEnd('.')}.");
         }
         if (deleted.All(actor => !game.Tracked(actor)))
             Next(SceneLoadStage.Spawning);
         else if (frames > ReplaceFrames)
         {
-            left.Add($"Replace: {Count(deleted.Count(game.Tracked), "deleted actor")} still hadn't gone after {ReplaceFrames} frames.");
+            Harmless($"Replace: {Count(deleted.Count(game.Tracked), "deleted actor")} still hadn't gone after {ReplaceFrames} frames.");
             Next(SceneLoadStage.Spawning);
         }
     }
@@ -813,7 +821,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         {
             Record(entry, spawns.ApplyState(actor.ObjectIndex, state), "its Glamourer state");
             if (links.Design is { } skipped)
-                left.Add($"{entry.Label}: skipped its design \"{skipped.Name}\" because its saved Glamourer state already has its look.");
+                Harmless($"{entry.Label}: skipped its design \"{skipped.Name}\" because its saved Glamourer state already has its look.");
         }
         else if (links.Design is { } design)
             Record(entry, spawns.SetDesign(actor.ObjectIndex, design), $"its design \"{design.Name}\"");
@@ -945,7 +953,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
                 Part(why, $"Camera '{entry.Camera.Name}'");
             }
             if (!loading.Cameras.Any(entry => entry.Current) && game.SelectCamera(0) is { } back)
-                left.Add($"Couldn't switch back to the default camera: {back}");
+                Harmless($"Couldn't switch back to the default camera: {back}");
         }
         if (options.Takes(SceneParts.Environment) && loading.Environment is { } environment)
         {
@@ -1139,7 +1147,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         if (made > 0)
             done.Add($"Restored the scene's {Count(made, "folder")} in the list.");
         if (made < loading.Folders.Count)
-            left.Add($"Skipped {Count(loading.Folders.Count - made, "folder")}: nothing in them was loaded.");
+            Harmless($"Skipped {Count(loading.Folders.Count - made, "folder")}: nothing in them was loaded.");
         left.AddRange(problems.Select(problem => $"Folders: {problem.TrimEnd('.')}."));
     }
 
@@ -1206,6 +1214,13 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         };
     }
 
+    /// <summary>Lists what was left out though saving the scene again loses nothing by it (<see cref="Whole"/>).</summary>
+    private void Harmless(string what)
+    {
+        left.Add(what);
+        harmless++;
+    }
+
     private void Reset()
     {
         entries.Clear();
@@ -1213,6 +1228,7 @@ internal sealed class SceneLoader(ISceneLoadGame game, ActorSpawns spawns)
         items.Clear();
         done.Clear();
         left.Clear();
+        harmless = 0;
         stages.Clear();
         deleted = [];
         warning = null;

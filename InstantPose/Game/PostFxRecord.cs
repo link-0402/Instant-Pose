@@ -1802,6 +1802,7 @@ internal sealed class PostFxPresetStore
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     private readonly string? path;
+    private readonly SharedFile? shared;
     private readonly Action<string>? warn;
     private List<PostFxPreset> saved = [];
     private List<PostFxPreset>? unsaved;
@@ -1813,8 +1814,26 @@ internal sealed class PostFxPresetStore
         if (folder == null)
             return;
         path = Path.Combine(folder, FileName);
+        shared = new SharedFile(path);
+        Load();
+    }
+
+    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
+    private string? Reload()
+    {
+        Problem = null;
+        Load();
+        return Problem;
+    }
+
+    /// <summary>Reads the saved presets from the file; one that can't be read leaves them as they were.</summary>
+    private void Load()
+    {
+        var before = saved;
+        saved = [];
         try
         {
+            shared!.Seen();
             if (!File.Exists(path))
                 return;
             saved = ReadList(JsonNode.Parse(File.ReadAllBytes(path)), out var skipped);
@@ -1823,7 +1842,7 @@ internal sealed class PostFxPresetStore
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
         {
-            saved = [];
+            saved = before;
             Unread($"The effects presets couldn't be read ({e.Message})");
         }
     }
@@ -1922,6 +1941,8 @@ internal sealed class PostFxPresetStore
         if (!persist)
             return unsaved ??= [.. saved];
         unsaved = null;
+        // Another game client saved some since: this change goes on top of them.
+        shared?.Reread(Reload);
         return saved;
     }
 
@@ -1938,6 +1959,12 @@ internal sealed class PostFxPresetStore
     {
         if (path == null)
             return;
+        if (shared!.Blocked)
+        {
+            Problem = "The effects presets weren't saved: another program is using their file. Try again.";
+            warn?.Invoke(Problem);
+            return;
+        }
         if (backupOwed && Backup() == null)
         {
             Problem = "The effects presets file couldn't be read or backed up, so changes won't be saved this session.";
@@ -1957,7 +1984,7 @@ internal sealed class PostFxPresetStore
                 })]),
             };
             PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(root, JsonOptions));
-            Problem = null;
+            Problem = shared!.Written();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

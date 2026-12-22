@@ -343,7 +343,7 @@ internal sealed class BoneLinkList(IBoneLinkGame game, LightList lights, PropSpa
     }
 
     /// <summary>Whether the light or prop is still in its list.</summary>
-    private bool Listed(BoneLinkTarget target) => target.Kind == BoneLinkKind.Light ? lights.Find(target.Id) != null : props.Find(target.Id) != null;
+    private bool Listed(BoneLinkTarget target) => target.Kind == BoneLinkKind.Light ? lights.Has(target.Id) : props.Find(target.Id) != null;
 
     /// <summary>Where the light or prop is now: the light as the game holds it, the prop as Instant Pose last placed it; null when it can't be read.</summary>
     private WorldPlace? Place(BoneLinkTarget target)

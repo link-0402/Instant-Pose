@@ -102,11 +102,11 @@ internal sealed partial class AppearancePanel
         var route = links.RouteOf(index);
         if (ImGui.RadioButton("Memory##appearance-route-memory", route == LookRoute.Memory) && route != LookRoute.Memory)
             problem = links.SetRoute(index, LookRoute.Memory);
-        Ui.Tooltip("Write the look into game memory: only this GPose actor, only on your screen; no plugin state changes.");
+        Ui.Tooltip("Change this actor directly, without other plugins.");
         ImGui.SameLine();
         if (ImGui.RadioButton("Plugins##appearance-route-plugins", route == LookRoute.Plugins) && route != LookRoute.Plugins)
             problem = links.SetRoute(index, LookRoute.Plugins);
-        Ui.Tooltip("Edits Glamourer can hold go through Glamourer and are restored when GPose ends; the rest stay on memory.");
+        Ui.Tooltip("Send the hat, visor, weapon and ear toggles through Glamourer. They're restored when GPose ends.");
         if (!ImGui.BeginTable("appearance-route", 3, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.RowBg))
             return;
         ImGui.TableSetupColumn("Edit");
@@ -124,7 +124,7 @@ internal sealed partial class AppearancePanel
             ImGui.TextWrapped(why);
         }
         ImGui.EndTable();
-        Ui.Hint("Customize+ scales bones: it takes none of these edits.");
+        Ui.Hint("Customize+ only scales bones, so none of these go through it.");
     }
 
     private void ReadPluginLists(PoseSession session)

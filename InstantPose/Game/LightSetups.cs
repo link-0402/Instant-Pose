@@ -160,6 +160,7 @@ internal sealed class LightSetupStore
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     private readonly string? path;
+    private readonly SharedFile? shared;
     private readonly Action<string>? warn;
     private List<LightSetupRecord> saved = [];
     private List<LightSetupRecord>? unsaved;
@@ -174,8 +175,26 @@ internal sealed class LightSetupStore
         if (folder == null)
             return;
         path = Path.Combine(folder, FileName);
+        shared = new SharedFile(path);
+        Load();
+    }
+
+    /// <summary><see cref="Load"/> again, and what it had to say.</summary>
+    private string? Reload()
+    {
+        Problem = null;
+        Load();
+        return Problem;
+    }
+
+    /// <summary>Reads the saved setups from the file; one that can't be read leaves them as they were.</summary>
+    private void Load()
+    {
+        var before = saved;
+        saved = [];
         try
         {
+            shared!.Seen();
             if (!File.Exists(path))
                 return;
             var (setups, skipped) = LightSetupFiles.Parse(JsonNode.Parse(File.ReadAllBytes(path)));
@@ -185,7 +204,7 @@ internal sealed class LightSetupStore
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
         {
-            saved = [];
+            saved = before;
             Unread($"The lighting setups couldn't be read ({e.Message})");
         }
     }
@@ -277,6 +296,8 @@ internal sealed class LightSetupStore
         if (!persist)
             return unsaved ??= [.. saved];
         unsaved = null;
+        // Another game client saved some since: this change goes on top of them.
+        shared?.Reread(Reload);
         return saved;
     }
 
@@ -296,6 +317,12 @@ internal sealed class LightSetupStore
     {
         if (path == null)
             return;
+        if (shared!.Blocked)
+        {
+            Problem = "The lighting setups weren't saved: another program is using their file. Try again.";
+            warn?.Invoke(Problem);
+            return;
+        }
         if (backupOwed && Backup() == null)
         {
             Problem = "The lighting setups file couldn't be read or backed up, so changes won't be saved this session.";
@@ -306,7 +333,7 @@ internal sealed class LightSetupStore
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             PoseFiles.Save(path, JsonSerializer.SerializeToUtf8Bytes(LightSetupFiles.Write(saved), JsonOptions));
-            Problem = null;
+            Problem = shared!.Written();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

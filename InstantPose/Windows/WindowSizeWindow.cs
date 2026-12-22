@@ -177,16 +177,14 @@ internal sealed class WindowSizeWindow : ToolWindow
         bool preserve = Config.PreserveHudInVisibleArea;
         if (Ui.Checkbox("Keep game and plugin windows in reach##size-preserve", ref preserve))
             sizer.SetPreserveHud(preserve);
-        Ui.Tooltip("The HUD, GPose controls and plugin windows keep their size and place on the monitor while the window is larger. " +
-                   "Turning it off while larger goes back to the original size first.");
+        Ui.Tooltip("Keep the HUD and plugin windows on your monitor while the game window is larger. Turning it off resets the size.");
         bool limitFps = Config.LimitFpsWhileScaled;
         if (Ui.Checkbox("Limit FPS##size-fps", ref limitFps))
         {
             Config.LimitFpsWhileScaled = limitFps;
             save();
         }
-        Ui.Tooltip("Lowers the load of rendering a large frame. Held from before a resize until the original size is confirmed. " +
-                   "With Frame rate's Limit FPS on too, the lower cap applies.");
+        Ui.Tooltip("Eases the load of a large window. If both FPS limits are on, the lower one applies.");
         if (limitFps)
         {
             int fps = Config.ScaledFpsLimit;
@@ -210,10 +208,8 @@ internal sealed class WindowSizeWindow : ToolWindow
             Config.LimitFps = limitFps;
             save();
         }
-        Ui.Tooltip("Caps the game's frame rate everywhere, changeable on the fly with /ipose fps <number>, /ipose fps on or off (macros too), " +
-                   "or switched on and off with the hotkey below. " +
-                   "With Limit FPS while larger on too, the lower cap applies. The game's own Frame Rate Threshold (System Configuration) " +
-                   "still caps on top of this.");
+        Ui.Tooltip("Caps the game's frame rate everywhere. Also /ipose fps <number>, on or off. " +
+                   "If both FPS limits are on, the lower one applies, and the game's own limit still counts.");
         if (!limitFps)
             return;
         if (NumberField("FPS (5 to 360)##fps-limit", ref fpsDraft, Config.FpsLimit, 10, width, out int fps))

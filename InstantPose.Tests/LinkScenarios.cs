@@ -36,6 +36,7 @@ internal static class LinkScenarios
         Scenarios.Run(RevertOnePlugin);
         Scenarios.Run(RouteGating);
         Scenarios.Run(RouteToggles);
+        Scenarios.Run(TogglesReadAsSent);
         Scenarios.Run(SplitAndMeta);
         Scenarios.Run(StepOutsideGPose);
         Scenarios.Run(McdfRedraw);
@@ -625,6 +626,34 @@ internal static class LinkScenarios
         none.Looks.FailFlag = 2;
         none.Links.SetToggles(You, Look(), LookFields.HatHidden);
         Check(none.Links.Records.Count == 0, "toggles: none taken, no record");
+    }
+
+    /// <summary>Glamourer hides without the game's flag: the toggles read as last sent, so a second click shows the hat again.</summary>
+    static void TogglesReadAsSent()
+    {
+        var rig = Make();
+        var read = Look();
+        rig.Links.SetRoute(You, LookRoute.Plugins);
+        Check(ReferenceEquals(rig.Links.AsSent(You, read), read), "sent: nothing sent yet, the look as read");
+        rig.Links.SetToggles(You, Look(hatHidden: true, visor: true, weaponHidden: true), LookFields.HatHidden | LookFields.VisorToggled | LookFields.WeaponHidden);
+        Check(rig.Links.AsSent(You, read) is { HatHidden: true, VisorToggled: true, WeaponHidden: true, VieraEarsHidden: false }, "sent: hidden as sent though the game says shown");
+        Check(rig.Links.AsSent(You, Look(earsHidden: true)).VieraEarsHidden, "sent: a toggle not sent stays as read");
+        rig.Links.SetToggles(You, Look(), LookFields.HatHidden);
+        Check(rig.Links.AsSent(You, Look(hatHidden: true)) is { HatHidden: false, WeaponHidden: true }, "sent: shown again on the second click, the rest kept");
+        Check(!rig.Links.AsSent(Other, read).WeaponHidden, "sent: not another actor's");
+        rig.Links.SetDesign(You, Dress);
+        Check(ReferenceEquals(rig.Links.AsSent(You, read), read), "sent: a design may hold its own toggles, so what was sent before is forgotten");
+        rig.Links.SetRoute(Spawn, LookRoute.Plugins);
+        rig.Links.SetToggles(Spawn, Look(hatHidden: true), LookFields.HatHidden);
+        var hidden = rig.Links.AsSent(Spawn, read).HatHidden;
+        rig.Links.SetDesign(Spawn, Dress);
+        Check(hidden && !rig.Links.AsSent(Spawn, read).HatHidden, "sent: a design on our own spawn makes it forget too");
+        rig.Links.SetToggles(You, Look(hatHidden: true), LookFields.HatHidden);
+        rig.Links.Revert(You);
+        Check(!rig.Links.AsSent(You, read).HatHidden, "sent: gone once Glamourer is put back");
+        rig.Looks.FailFlag = 2;
+        rig.Links.SetToggles(You, Look(hatHidden: true, visor: true), LookFields.HatHidden | LookFields.VisorToggled);
+        Check(rig.Links.AsSent(You, read) is { HatHidden: false, VisorToggled: true }, "sent: a toggle Glamourer refused isn't shown as sent");
     }
 
     static void SplitAndMeta()

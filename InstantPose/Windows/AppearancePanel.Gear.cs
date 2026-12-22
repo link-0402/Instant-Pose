@@ -88,7 +88,7 @@ internal sealed partial class AppearancePanel
         else if (sheets.Problem is { } broken)
             Ui.Banner("appearance-gear-sheets", Severity.Warning, $"Part of the item data couldn't be read: {broken}");
         if (read is { Human: false })
-            Ui.HintWrapped("Its draw object isn't a human: a gear change redraws it.");
+            Ui.HintWrapped("This model isn't a playable race. Changing gear redraws it.");
         // Null while a redraw is under way: the controls wait.
         var drawn = read?.Drawn;
         using (Ui.Disabled(drawn == null))
@@ -126,8 +126,11 @@ internal sealed partial class AppearancePanel
     /// Sets the change asking for exactly its part, through the actor's route (<see cref="PoseSession.SetLook"/>: its toggles to Glamourer when
     /// it is on the plugins route, the rest through the setter); a refusal becomes the warning.
     /// </summary>
-    private void WriteGear(PoseSession session, int index, (ActorLook Look, LookFields Asked) change) =>
-        problem = session.SetLook(index, change.Look, change.Asked).Problem;
+    private void WriteGear(PoseSession session, int index, (ActorLook Look, LookFields Asked) change)
+    {
+        var (outcome, refused, _) = session.SetLook(index, change.Look, change.Asked);
+        problem = refused ?? outcome?.RefusedNote;
+    }
 
     /// <summary>Brio's four quick states, each one set of its parts, for this actor in this GPose.</summary>
     private void DrawQuickStates(PoseSession session, int index, ActorLook? drawn)
@@ -169,25 +172,28 @@ internal sealed partial class AppearancePanel
         DrawStainButton(session, index, drawn, slot, 0, stain0);
         ImGui.SameLine();
         DrawStainButton(session, index, drawn, slot, 1, stain1);
+        // On the plugins route the toggles are Glamourer's: shown and flipped as last sent.
         if (slot == GearSlot.Head)
         {
+            var worn = session.Links.AsSent(index, look);
             ImGui.SameLine();
-            if (Toggle("hat", FontAwesomeIcon.HatCowboy, look.HatHidden, look.HatHidden ? "Hat hidden. Click to show it." : "Hat shown. Click to hide it.") && drawn != null)
-                WriteGear(session, index, (drawn with { HatHidden = !drawn.HatHidden }, LookFields.HatHidden));
+            if (Toggle("hat", FontAwesomeIcon.HatCowboy, worn.HatHidden, worn.HatHidden ? "Hat hidden. Click to show it." : "Hat shown. Click to hide it.") && drawn != null)
+                WriteGear(session, index, (drawn with { HatHidden = !worn.HatHidden }, LookFields.HatHidden));
             ImGui.SameLine();
-            if (Toggle("visor", FontAwesomeIcon.Mask, look.VisorToggled, look.VisorToggled ? "Visor toggled. Click to put it back." : "Visor as worn. Click to toggle it.") && drawn != null)
-                WriteGear(session, index, (drawn with { VisorToggled = !drawn.VisorToggled }, LookFields.VisorToggled));
+            if (Toggle("visor", FontAwesomeIcon.Mask, worn.VisorToggled, worn.VisorToggled ? "Visor toggled. Click to put it back." : "Visor as worn. Click to toggle it.") && drawn != null)
+                WriteGear(session, index, (drawn with { VisorToggled = !worn.VisorToggled }, LookFields.VisorToggled));
             ImGui.SameLine();
-            if (Toggle("ears", FontAwesomeIcon.Deaf, look.VieraEarsHidden,
-                    (look.VieraEarsHidden ? "Viera ears hidden. Click to show them." : "Viera ears shown. Click to hide them.") + "\nOnly a Viera has them.") && drawn != null)
-                WriteGear(session, index, (drawn with { VieraEarsHidden = !drawn.VieraEarsHidden }, LookFields.VieraEarsHidden));
+            if (Toggle("ears", FontAwesomeIcon.Deaf, worn.VieraEarsHidden,
+                    (worn.VieraEarsHidden ? "Viera ears hidden. Click to show them." : "Viera ears shown. Click to hide them.") + "\nOnly a Viera has them.") && drawn != null)
+                WriteGear(session, index, (drawn with { VieraEarsHidden = !worn.VieraEarsHidden }, LookFields.VieraEarsHidden));
         }
         else if (slot == GearSlot.MainHand)
         {
+            var worn = session.Links.AsSent(index, look);
             ImGui.SameLine();
-            if (Toggle("weapons", FontAwesomeIcon.EyeSlash, look.WeaponHidden,
-                    look.WeaponHidden ? "Weapons hidden (both hands). Click to show them." : "Weapons shown. Click to hide both hands.") && drawn != null)
-                WriteGear(session, index, (drawn with { WeaponHidden = !drawn.WeaponHidden }, LookFields.WeaponHidden));
+            if (Toggle("weapons", FontAwesomeIcon.EyeSlash, worn.WeaponHidden,
+                    worn.WeaponHidden ? "Weapons hidden (both hands). Click to show them." : "Weapons shown. Click to hide both hands.") && drawn != null)
+                WriteGear(session, index, (drawn with { WeaponHidden = !worn.WeaponHidden }, LookFields.WeaponHidden));
         }
         ImGui.EndGroup();
         ImGui.PopID();

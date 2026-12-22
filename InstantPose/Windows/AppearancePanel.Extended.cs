@@ -64,7 +64,7 @@ internal sealed partial class AppearancePanel
         }
         if (shownLook is not { } look)
         {
-            Ui.Hint("Waiting for the actor to be drawn...");
+            Ui.Hint("Waiting for the actor to load…");
             return;
         }
         // Null while a redraw is under way: the controls wait.
@@ -125,7 +125,7 @@ internal sealed partial class AppearancePanel
         }
         if (read == null)
         {
-            Ui.Hint("Waiting for the actor to be drawn...");
+            Ui.Hint("Waiting for the actor to load…");
             return;
         }
         Ui.HintWrapped("The colours the game's shaders draw this actor with, held every frame over the Customize colours. A row's reset button releases it.");
@@ -136,7 +136,7 @@ internal sealed partial class AppearancePanel
             return ImGui.SliderFloat("##muscle", ref tone, 0, 2, "%.2f") ? new Vector4(tone, 0, 0, 0) : null;
         });
         foreach (var field in ColourFields)
-            HeldRow(session, index, read, field, "Shown as Glamourer shows it, not as the game stores it.", (value, width) =>
+            HeldRow(session, index, read, field, "The same values Glamourer shows.", (value, width) =>
             {
                 var shown = ShaderColour.ToDisplay(value);
                 ImGui.SetNextItemWidth(width);
@@ -162,7 +162,7 @@ internal sealed partial class AppearancePanel
         ImGui.PushID($"appearance-held-{field}");
         if (shown is not { } value)
         {
-            Ui.Hint(read == null ? "Waiting for the actor to be drawn..." : $"Can't be set: {LookHolds.Unreadable(field, read)}.");
+            Ui.Hint(read == null ? "Waiting for the actor to load…" : $"Can't be set: {LookHolds.Unreadable(field, read)}.");
             ImGui.PopID();
             return;
         }

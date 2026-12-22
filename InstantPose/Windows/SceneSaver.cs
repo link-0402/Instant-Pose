@@ -25,6 +25,9 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     /// <summary>Frames a capture waits for the saved actors' pose copies before it goes on without the poses still missing.</summary>
     public const int CaptureFrames = 30;
 
+    /// <summary>Frames a capture waits for a spawn still being made before it goes on without it.</summary>
+    private const int SettleFrames = 600;
+
     private readonly HashSet<PartialKey> watched = [];
     // Ticks the capture has waited; -1 while none runs.
     private int ticks = -1;
@@ -38,6 +41,11 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     private string? saveTo;
     private bool keepImage;
     private int leftOut;
+    // What the last save over a file was refused for, and that file: saved again, it goes through with it. Asked afresh after each save.
+    private readonly HashSet<string> accepted = [];
+    private string? acceptedFor;
+    // Ticks the capture has waited for spawns still being made.
+    private int settling;
 
     /// <summary>The last capture, shown until it is saved or dropped.</summary>
     public SceneCaptured? Captured { get; private set; }
@@ -64,7 +72,14 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         : session.Gestures.Active != null || session.Gestures.Group is { Yields: false } ? "Finish the current edit first."
         // Make thumbnails' poses pass through the actor: none is the scene's.
         : import.MakingThumbnails ? PoseThumbnailPlan.Running
+        // Half a scene would be written over the whole one.
+        : Loading?.Invoke() == true ? StillLoading
         : null;
+
+    /// <summary>Whether a scene is loading now.</summary>
+    public Func<bool>? Loading { get; set; }
+
+    private const string StillLoading = "Wait for the scene to finish loading.";
 
     /// <summary>Starts a capture, which the ticks finish; why not in <see cref="Problem"/>.</summary>
     public void Start()
@@ -77,6 +92,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         saveTo = null;
         leftOut = 0;
         ticks = 0;
+        settling = 0;
         Watch(watched);
     }
 
@@ -96,7 +112,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     }
 
     /// <summary>Save: the scene written over the one opened or saved last (<see cref="Target"/>), keeping its picture. Why not, or null.</summary>
-    public string? SaveCurrent() => target.SaveProblem ?? SaveTo(target.Current!, true);
+    public string? SaveCurrent() => target.SaveProblem ?? (Busy ? "Still saving the scene." : Refusal) ?? target.Ask() ?? SaveTo(target.Current!, true);
 
     public void Tick(IFramework _)
     {
@@ -104,14 +120,25 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         if (!session.GPose.IsGPosing)
         {
             if (Capturing)
-                Stop();
+                Drop("The scene wasn't saved: GPose ended.");
             Captured = null;
-            saveTo = null;
+            accepted.Clear();
             return;
         }
         if (!Capturing)
             return;
+        if (Loading?.Invoke() == true)
+        {
+            Drop("The scene wasn't saved: another scene started loading.");
+            return;
+        }
         Watch(watched);
+        // An actor still being made or redrawn would be left out: it gets longer, and its pose the usual wait after that.
+        if (Settling() && ++settling <= SettleFrames)
+        {
+            ticks = 0;
+            return;
+        }
         if (!CopiesReady() && ++ticks <= CaptureFrames)
             return;
         Captured = Capture();
@@ -121,6 +148,18 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
         saveTo = null;
         if (Captured.Scene is { } scene)
         {
+            // Over a scene already there, what is missing is said once before it replaces what the file holds.
+            if (acceptedFor != path)
+                accepted.Clear();
+            acceptedFor = path;
+            var missing = File.Exists(path) ? Captured.Missing?.Where(accepted.Add).ToList() ?? [] : [];
+            if (missing.Count > 0)
+            {
+                Problem = $"Not saved: {Path.GetFileNameWithoutExtension(path)} would lose something. {string.Join(" ", missing)} Save again to do it anyway.";
+                Captured = null;
+                return;
+            }
+            accepted.Clear();
             leftOut = Captured.LeftOut.Count;
             Save(path, scene, keepImage);
         }
@@ -156,6 +195,17 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
 
     /// <summary>A tracked actor went: its watches are forgotten without unwatching, so the next actor at its index starts afresh.</summary>
     public void ActorRemoved(int objectIndex) => watched.RemoveWhere(key => key.ObjectIndex == objectIndex);
+
+    /// <summary>Whether a spawn a scene saves is still being made.</summary>
+    private bool Settling() => roster.Rows().Any(row => SceneCapture.Takes(row.Kind) && row.Spawn is { Settled: false });
+
+    /// <summary>Ends the capture under way without a scene, saying why.</summary>
+    private void Drop(string why)
+    {
+        Stop();
+        saveTo = null;
+        Problem = why;
+    }
 
     private void Stop()
     {
@@ -198,7 +248,10 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
     private void Save(string path, SceneRecord scene, bool keep)
     {
         if (writing != null)
+        {
+            Problem = "The scene wasn't saved: another save was still under way. Save it again.";
             return;
+        }
         var picked = image;
         Problem = null;
         Message = null;
@@ -297,7 +350,7 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
             if (captured.LeftOut.Count > 0 && ImGui.CollapsingHeader($"Won't be saved ({captured.LeftOut.Count})###scene-save-left-out", ImGuiTreeNodeFlags.DefaultOpen))
                 foreach (var item in captured.LeftOut)
                     Ui.HintWrapped($"- {item}");
-            if (captured.Scene != null)
+            if (captured.Scene is { } shown)
             {
                 Ui.Label("Thumbnail", $"A PNG or JPEG up to {PoseFiles.MaximumImageBytes / (1024 * 1024)} MB, shown in the scene library.");
                 if (ImGui.Button(image == null ? "Add…##scene-thumbnail" : "Replace…##scene-thumbnail"))
@@ -318,8 +371,9 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
                 if (Ui.PrimaryButton("Save as…", FontAwesomeIcon.Save, writing == null))
                     dialogs.SaveFileDialog("Save the scene", "Scene files{.ipscene}", "Scene", SceneRecords.Extension, (ok, path) =>
                     {
-                        if (ok && Captured?.Scene is { } chosen)
-                            Save(path, chosen, false);
+                        // The scene shown when the name was asked for, also once GPose ended.
+                        if (ok)
+                            Save(path, shown, false);
                     }, null, false);
                 ImGui.SameLine();
             }
@@ -374,7 +428,17 @@ internal sealed unsafe class SceneSaver(PoseSession session, ImportPreview impor
 
         // A GPose Together stand-in's look is read too: a read makes no call Glamourer could take for the member's.
         public CharaFile? Look(int objectIndex, out string? problem) =>
-            charas.Build(objectIndex, out problem, standIns: true) is { } look ? SceneLooks.With(look, Held(objectIndex), WeaponsHidden(objectIndex), session.Appearances.Read(objectIndex)?.Drawn.Gear[GearSlot.Head]) : null;
+            charas.Build(objectIndex, out problem, standIns: true) is { } look
+                ? SceneLooks.With(look with { Look = session.Links.AsSent(objectIndex, look.Look) }, Held(objectIndex), WeaponsHidden(objectIndex), Hat(objectIndex)) : null;
+
+        /// <summary>The actor's hat, hidden or not: one Glamourer hides is drawn as none with the game's flag saying shown, so it is the character data's.</summary>
+        private LookGear? Hat(int objectIndex)
+        {
+            if (session.Appearances.Read(objectIndex) is not { } read)
+                return null;
+            var drawn = read.Drawn.Gear[GearSlot.Head];
+            return drawn.Id == 0 && session.Links.AsSent(objectIndex, read.Drawn).HatHidden ? read.Data.Gear[GearSlot.Head] : drawn;
+        }
 
         /// <summary>The tints and wetness held on the actor: the values held, as a weapon not drawn now can't be read.</summary>
         private IEnumerable<KeyValuePair<HeldField, Vector4>> Held(int objectIndex) =>

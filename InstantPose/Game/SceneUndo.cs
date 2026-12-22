@@ -169,9 +169,9 @@ internal sealed class SceneObjectParts(LightList lights, PropSpawns props, Scene
     private string? PutLight(int id, SceneLightState? from, SceneLightState? to)
     {
         if (to == null)
-            return lights.Find(id) == null ? null : lights.Delete(id);
+            return lights.Has(id) ? lights.Delete(id) : null;
         var notes = new List<string?>();
-        if (lights.Find(id) == null)
+        if (!lights.Has(id))
         {
             // Deleted since by something that made no step (another member).
             if (from != null)
@@ -273,7 +273,7 @@ internal sealed class SceneObjectParts(LightList lights, PropSpawns props, Scene
 
     private bool Live(SceneItem item) => item.Kind switch
     {
-        SceneItemKind.Light => lights.Find(item.Id) != null,
+        SceneItemKind.Light => lights.Has(item.Id),
         SceneItemKind.Prop => props.Find(item.Id) != null,
         _ => true,
     };

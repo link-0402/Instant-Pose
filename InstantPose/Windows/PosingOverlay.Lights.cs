@@ -72,6 +72,8 @@ internal sealed partial class PosingOverlay
             if (lights.Read(view.Id) is { } read)
                 targets.Add(new LightTarget(new LightPanel.Pick(view.Id, null), view.Label, read.Values));
 
+        if (strokes.Count > targets.Count)
+            strokes.Clear();
         // Each light's strokes on the screen; its small shape's runs are what a click hits.
         var drawn = new List<(LightStrokeKind Kind, List<Vector2[]> Runs)>[targets.Count];
         var hits = new List<Vector2[]>[targets.Count];
@@ -79,7 +81,7 @@ internal sealed partial class PosingOverlay
         {
             drawn[i] = [];
             hits[i] = [];
-            foreach (var stroke in LightShapes.Strokes(targets[i].Values, targets[i].Pick == picked))
+            foreach (var stroke in Strokes(targets[i], targets[i].Pick == picked))
             {
                 var runs = LightShapes.Project(stroke.Points, toClip, viewport.Pos, viewport.Size);
                 drawn[i].Add((stroke.Kind, runs));
@@ -172,6 +174,18 @@ internal sealed partial class PosingOverlay
                 window.MainWindow?.BringToFront();
             }
         }
+    }
+
+    // Each light's strokes in the world, kept while the light stands still.
+    private readonly Dictionary<LightPanel.Pick, (LightValues Values, bool Selected, IReadOnlyList<LightStroke> Strokes)> strokes = [];
+
+    private IReadOnlyList<LightStroke> Strokes(LightTarget target, bool selected)
+    {
+        if (strokes.TryGetValue(target.Pick, out var kept) && kept.Selected == selected && kept.Values == target.Values)
+            return kept.Strokes;
+        var made = LightShapes.Strokes(target.Values, selected);
+        strokes[target.Pick] = (target.Values, selected, made);
+        return made;
     }
 
     /// <summary>Ktisis's markers: a filled triangle with a dark outline, smaller with distance; ringed while the mouse is on it.</summary>

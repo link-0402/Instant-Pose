@@ -517,7 +517,11 @@ internal static class LibraryScenarios
         InTemp(root =>
         {
             foreach (var name in names)
+            {
                 Make(root, Path.Combine(name, "x.pose"));
+                if (PoseAutoSaves.IsFolderName(name))
+                    Directory.SetCreationTimeUtc(Path.Combine(root, name), DateTime.ParseExact(name, PoseAutoSaves.FolderFormat, System.Globalization.CultureInfo.InvariantCulture));
+            }
             var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
             var written = PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 0), [("Aya", file), ("Aya (2)", file)], 3);
             var left = Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).ToArray();
@@ -529,6 +533,23 @@ internal static class LibraryScenarios
                 "autosave: each actor's pose is written whole in the new folder, which lists first");
             PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 1), [("Aya", file)], null);
             Assertions.Check(Directory.EnumerateDirectories(root).Count() == 6, "autosave: a write without a count (the Bridge tool's) prunes nothing");
+            var again = PoseAutoSaves.Write(root, new DateTime(2026, 3, 1, 12, 0, 1), [("Aya", file)], null);
+            Assertions.Check(Path.GetFileName(again) == "2026-03-01-12-00-02", "autosave: two in one second (two game clients) get a folder each");
+        });
+        InTemp(root =>
+        {
+            var file = new PoseFile("Instant", ImmutableDictionary<string, MotionTransform>.Empty.Add("j_kosi", MotionTransform.Identity));
+            foreach (var minute in new[] { 57, 58, 59 })
+                Dated(PoseAutoSaves.Write(root, new DateTime(2026, 10, 25, 2, minute, 0), [("Aya", file)], null), minute);
+            // Summer time ended: the clock is back at 2:00.
+            var kept = Path.GetFileName(PoseAutoSaves.Write(root, new DateTime(2026, 10, 25, 2, 0, 0), [("Aya", file)], 2));
+            Assertions.Check(Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)).Order(StringComparer.Ordinal).SequenceEqual([kept, "2026-10-25-02-59-00"]),
+                "autosave: with the clock gone back the newest is still the one just written, not the latest name");
+            for (var n = 0; n < 3; n++)
+                Directory.CreateDirectory(Path.Combine(root, $"2026-10-26-10-00-0{n}"));
+            Assertions.Check(PoseAutoSaves.Prune(root, 2) == 1 && Directory.EnumerateDirectories(root).Count(path => Directory.EnumerateFiles(path, "*.pose").Any()) == 2,
+                "autosave: folders without poses are counted by themselves and push no pose out");
+            static void Dated(string folder, int minute) => Directory.SetCreationTimeUtc(folder, new DateTime(2026, 10, 25, 0, minute, 0, DateTimeKind.Utc));
         });
     }
 

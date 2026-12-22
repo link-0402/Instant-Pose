@@ -107,6 +107,7 @@ internal sealed class LightPanel(ITextureProvider textures, Action closeOnEscape
     {
         if (!session.GPose.IsGPosing)
         {
+            problem = null;
             Ui.EmptyState(FontAwesomeIcon.Lightbulb, "Not in GPose", "Enter GPose to add and edit lights.");
             return;
         }

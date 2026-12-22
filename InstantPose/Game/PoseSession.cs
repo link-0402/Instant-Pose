@@ -1215,7 +1215,7 @@ internal sealed class PoseSession : IDisposable
     private bool InScene(SceneItem item) => item.Kind switch
     {
         SceneItemKind.Prop => Props.Find(item.Id) != null,
-        SceneItemKind.Light => Lights.Find(item.Id) != null,
+        SceneItemKind.Light => Lights.Has(item.Id),
         SceneItemKind.Camera => Cameras.Find(item.Id) != null,
         _ => Tracker.Find(item.Id)?.Address == item.Address,
     };

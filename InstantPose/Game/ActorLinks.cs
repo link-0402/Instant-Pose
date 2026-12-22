@@ -121,6 +121,9 @@ internal sealed class LinkRecord(LinkPlugin plugin, LinkIdentity identity, long 
 
     /// <summary>The toggles the plugins route sent through it.</summary>
     public LookFields Toggles { get; set; }
+
+    /// <summary>The toggles sent since the last design, as they were sent: what Glamourer shows, which the game's own flags don't say.</summary>
+    public Dictionary<LookFields, bool> Sent { get; } = [];
 }
 
 /// <summary>
@@ -170,13 +173,13 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
     /// </summary>
     public static readonly (string Edit, string Where, string Why)[] Capabilities =
     [
-        ("Hat, visor, weapon and Viera ear toggles", "Glamourer", "Glamourer's SetMetaState holds them in its state."),
-        ("Customize (race, face, colours...)", "memory", "Glamourer's state text for a customize edit isn't verified for Instant Pose's writes."),
-        ("Gear, weapons and dyes", "memory", "Glamourer's item calls take item ids, not the model ids the editor sets, and failed when measured."),
-        ("Glasses", "memory", "No Glamourer call was verified for the facewear slots."),
-        ("Model id", "memory", "Glamourer refuses a non-human model through its calls."),
-        ("Transparency, tints and wetness", "memory", "Glamourer has no call for them; its wetness is on or off, not the amounts held here."),
-        ("Shader colours", "memory", "Glamourer has no call for them."),
+        ("Hat, visor, weapon and Viera ear toggles", "Glamourer", "Glamourer keeps them on."),
+        ("Customize (race, face, colours...)", "memory", "Not supported through Glamourer."),
+        ("Gear, weapons and dyes", "memory", "Glamourer takes items, not models."),
+        ("Glasses", "memory", "Not supported through Glamourer."),
+        ("Model id", "memory", "Glamourer only takes playable races."),
+        ("Transparency, tints and wetness", "memory", "Glamourer can't set these amounts."),
+        ("Shader colours", "memory", "Not supported through Glamourer."),
     ];
 
     private readonly List<LinkRecord> records = [];
@@ -217,6 +220,25 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         LookFields.VieraEarsHidden => (16, !look.VieraEarsHidden),
         _ => throw new ArgumentOutOfRangeException(nameof(toggle), toggle, "Not one toggle."),
     };
+
+    /// <summary>
+    /// <paramref name="look"/> with the toggles as the plugins route last sent them for the actor. Glamourer hides a hat or weapon without the
+    /// game's flag, so the look read from the game still says shown; a button that read only that could hide and never show again. For showing
+    /// and flipping the toggles only: the setter compares against the look as read. The look itself for an actor on memory or with nothing sent.
+    /// </summary>
+    public ActorLook AsSent(int objectIndex, ActorLook look)
+    {
+        if (RouteOf(objectIndex) != LookRoute.Plugins || !routes.TryGetValue(objectIndex, out var actor)
+            || records.Find(record => record.Plugin == LinkPlugin.Glamourer && record.Actors.Contains(actor)) is not { Sent.Count: > 0 } record)
+            return look;
+        return look with
+        {
+            HatHidden = record.Sent.GetValueOrDefault(LookFields.HatHidden, look.HatHidden),
+            VisorToggled = record.Sent.GetValueOrDefault(LookFields.VisorToggled, look.VisorToggled),
+            WeaponHidden = record.Sent.GetValueOrDefault(LookFields.WeaponHidden, look.WeaponHidden),
+            VieraEarsHidden = record.Sent.GetValueOrDefault(LookFields.VieraEarsHidden, look.VieraEarsHidden),
+        };
+    }
 
     /// <summary>The guard for every change: an index from 200, in GPose, a tracked actor still there; or why not.</summary>
     public (LookActor? Actor, string? Problem) Resolve(int objectIndex)
@@ -294,11 +316,15 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         var (applied, problem) = spawns.ApplyMcdf(objectIndex, load);
         if ((applied || had) && game.Tracked(objectIndex) is { } actor)
         {
+            Resent(actor);
             pending.RemoveAll(wait => wait.Actor.ObjectIndex == objectIndex);
             pending.Add((actor, ActorSpawns.CollectionFrames, 0));
         }
         return (applied, problem);
     }
+
+    /// <summary>A whole look went on the actor through Glamourer: it can hold toggles of its own, so those sent before no longer say what shows.</summary>
+    private void Resent(LookActor actor) => records.Find(record => record.Plugin == LinkPlugin.Glamourer && record.Actors.Contains(actor))?.Sent.Clear();
 
     /// <summary>A Glamourer design on the actor, once and unlocked; null puts Glamourer back as it was. Why not, or null.</summary>
     public string? SetDesign(int objectIndex, PartnerLink? design)
@@ -307,7 +333,12 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         if (resolved is not { } actor)
             return problem;
         if (spawns.Owns(objectIndex))
-            return spawns.SetDesign(objectIndex, design);
+        {
+            var refusal = spawns.SetDesign(objectIndex, design);
+            if (refusal == null)
+                Resent(actor);
+            return refusal;
+        }
         if (design == null)
             return Revert(objectIndex, LinkPlugin.Glamourer);
         var (record, fresh, refused) = Begin(LinkPlugin.Glamourer, actor);
@@ -317,6 +348,8 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
         if (outcome.Status is LinkStatus.Done or LinkStatus.Nothing)
         {
             record.Picked = design.Name;
+            // A design can hold toggles of its own.
+            record.Sent.Clear();
             return null;
         }
         Abandon(record, fresh);
@@ -385,7 +418,11 @@ internal sealed class ActorLinks(ILinkGame game, ILinkLooks looks, ILinkProfiles
             var (flag, value) = GlamourerMeta(toggle, target);
             var outcome = looks.SetMeta(objectIndex, flag, value);
             if (outcome.Status is LinkStatus.Done or LinkStatus.Nothing)
+            {
                 record.Toggles |= toggle;
+                // The hat, weapon and ears are sent as shown, the look says hidden.
+                record.Sent[toggle] = toggle == LookFields.VisorToggled ? value : !value;
+            }
             else
                 failed.Add($"{ActorLook.Describe(toggle)} ({Describe(outcome, "Glamourer")})");
         }

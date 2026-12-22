@@ -85,17 +85,22 @@ internal static class PoseAutoSaves
         return unique;
     }
 
-    /// <summary>The autosave folders among <paramref name="names"/> past the newest <paramref name="keep"/>; other names are never picked.</summary>
-    public static List<string> Pruned(IEnumerable<string> names, int keep) =>
-        [.. names.Where(IsFolderName).OrderByDescending(name => name, StringComparer.Ordinal).Skip(Math.Max(0, keep))];
+    /// <summary>
+    /// The autosave folders among <paramref name="names"/> past the newest <paramref name="keep"/>; other names are never picked. The newest by
+    /// when each was <paramref name="made"/>, else by name: the names are local time, which goes back when summer time ends.
+    /// </summary>
+    public static List<string> Pruned(IEnumerable<string> names, int keep, Func<string, DateTime>? made = null) =>
+        [.. names.Where(IsFolderName).OrderByDescending(name => made?.Invoke(name) ?? default).ThenByDescending(name => name, StringComparer.Ordinal).Skip(Math.Max(0, keep))];
 
-    /// <summary>Deletes the autosave folders in <paramref name="root"/> past the newest <paramref name="keep"/>; how many went.</summary>
+    /// <summary>Deletes the autosave folders in <paramref name="root"/> past the newest <paramref name="keep"/> with poses and as many with only a scene; how many went.</summary>
     public static int Prune(string root, int keep)
     {
         if (!Directory.Exists(root))
             return 0;
         var deleted = 0;
-        foreach (var name in Pruned(Directory.EnumerateDirectories(root).Select(path => Path.GetFileName(path)), keep))
+        // Those with poses and those with a scene alone each on their own count: an evening on the lights never pushes a pose out.
+        var kinds = Directory.EnumerateDirectories(root).ToLookup(path => Directory.EnumerateFiles(path, "*" + PoseFiles.Extension).Any(), path => Path.GetFileName(path));
+        foreach (var name in kinds.SelectMany(kind => Pruned(kind, keep, name => Directory.GetCreationTimeUtc(Path.Combine(root, name)))))
         {
             try
             {
@@ -121,15 +126,23 @@ internal static class PoseAutoSaves
     /// <summary>
     /// <see cref="Write(string, DateTime, IReadOnlyList{ValueTuple{string, PoseFile}}, int?)"/>, with <paramref name="scene"/> (when there is
     /// one) written whole beside the poses as <see cref="SceneFile"/> (<see cref="SceneFiles.Save"/>) before the prune. A scene that can't be
-    /// written leaves the poses written; why in <paramref name="sceneProblem"/>.
+    /// written leaves the poses written; why in <paramref name="sceneProblem"/>. With no poses either it throws, leaving no folder and pruning nothing.
     /// </summary>
     public static string Write(string root, DateTime time, IReadOnlyList<(string Name, PoseFile File)> poses, int? keep, SceneRecord? scene, out string? sceneProblem)
     {
+        // A folder of its own: another game client may have saved in the same second.
+        while (Directory.Exists(Path.Combine(root, FolderName(time))))
+            time = time.AddSeconds(1);
         var folder = Path.Combine(root, FolderName(time));
         Directory.CreateDirectory(folder);
         foreach (var (name, file) in poses)
             PoseFiles.Save(PoseFiles.PathFor(folder, name), PoseFiles.Write(file));
         sceneProblem = scene != null ? SceneFiles.Save(Path.Combine(folder, SceneFile), scene, out _) : null;
+        if (poses.Count == 0 && sceneProblem != null)
+        {
+            Directory.Delete(folder, true);
+            throw new IOException(sceneProblem);
+        }
         if (keep is { } count)
             Prune(root, count);
         return folder;

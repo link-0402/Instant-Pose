@@ -46,13 +46,13 @@ internal sealed partial class AppearancePanel
     {
         if (charas == null)
         {
-            Ui.Hint("The .chara files need the posing core.");
+            Ui.Hint("Not available yet.");
             return;
         }
-        Ui.HintWrapped("A .chara file (Anamnesis, Brio and Ktisis write them): apply it to this actor, spawn a copy of you that takes it, or save this actor's look as one. "
-            + "What an import takes is remembered; a part the file doesn't have, its glasses included, is left as it is.");
+        Ui.HintWrapped("Load a character's look from a .chara file, or save this actor's look as one. "
+            + "Parts the file doesn't have stay as they are.");
         var parts = charas.Parts;
-        Ui.Label("Take", "What a file gives the actor. The colours the shader editor holds go with the part they colour: hair and highlights with the hair, lips, eyes and the feature with the face, skin and muscle tone with the body.");
+        Ui.Label("Take", "What to take from the file. Colours go with the part they belong to: eyes and lips with the face, skin with the body.");
         foreach (var part in NpcApply.Each)
         {
             if (part != NpcApply.Each[0])
@@ -105,7 +105,7 @@ internal sealed partial class AppearancePanel
                 Report((index, address), spawnProblem, spawned != null ? $"Spawned an actor. {Path.GetFileName(paths[0])} is applied once it loads." : null);
             }, 1, charas.Folder, false);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save as .chara...", refused ?? "Saves this actor's drawn look (and the shader colours, when the shader editor holds one) as a .chara file Brio and Ktisis read.",
+        if (Ui.IconTextButton(FontAwesomeIcon.Save, "Save as .chara...", refused ?? "Save this actor's look, with any custom colours, as a .chara file.",
                 enabled: refused == null))
             dialogs.SaveFileDialog("Save as a .chara file", CharaFilter, "Character", CharaFiles.Extension, (ok, path) =>
             {
@@ -123,7 +123,7 @@ internal sealed partial class AppearancePanel
             Ui.HintWrapped(refused);
 
         foreach (var entry in session.Charas.Pending)
-            Ui.Hint(entry.Wait == CharaWait.Spawn ? $"Spawn {entry.Actor.ObjectIndex}: waiting for it to be drawn..." : $"Actor {entry.Actor.ObjectIndex}: the file's colours go on once its redraw ends...");
+            Ui.Hint(entry.Wait == CharaWait.Spawn ? $"Spawn {entry.Actor.ObjectIndex}: waiting for it to load…" : $"Actor {entry.Actor.ObjectIndex}: waiting for it to load before setting the colours…");
         // The last apply's problem on its own actor only, as the MCDF part's.
         if (session.Charas.Last is { Problem: { } last } result && result.Actor == new LookActor(index, address) && !session.Charas.Waiting(index))
             Ui.HintWrapped($"Last .chara apply: {last}");
@@ -143,12 +143,12 @@ internal sealed partial class AppearancePanel
         if (mcdf == null)
             return;
         ImGui.Separator();
-        Ui.HintWrapped("An MCDF file (Mare's format, which Brio and Ktisis read): its mod files, Glamourer look and Customize+ profile, on spawned actors only. "
-            + "The files go into a temporary Penumbra collection the spawn keeps until it is deleted, GPose ends or the plugin unloads; nothing is saved.");
+        Ui.HintWrapped("Load a character with its mods from an MCDF file. Spawned actors only. "
+            + "The mods are removed again when the actor is deleted or GPose ends.");
         var ours = session.Spawns.Views.FirstOrDefault(view => view.Actor.ObjectIndex == index && view.Actor.Address == address);
         var refused = mcdf.Busy ? "An MCDF file is still being read."
             : ours == null ? "MCDF files can only be loaded onto spawned actors. Spawn one from a file, or pick a spawned actor in the list."
-            : !ours.Settled ? "The spawn isn't drawn yet." : null;
+            : !ours.Settled ? "The actor is still loading." : null;
         if (Ui.IconTextButton(FontAwesomeIcon.FileImport, "Apply an MCDF file...", refused ?? "Pick a file and load it onto this spawned actor, replacing any it had.",
                 enabled: refused == null))
             dialogs.OpenFileDialog("Apply an MCDF file", McdfFilter, (ok, paths) =>

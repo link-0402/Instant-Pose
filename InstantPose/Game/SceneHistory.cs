@@ -129,6 +129,9 @@ internal sealed class SceneHistory(IReadOnlyList<ISceneParts> parts, Func<bool> 
     /// <summary>Another number after every change, undo and redo here, one not made a step yet included: whether the scene changed since something else did.</summary>
     public int Edits => moves + (pending ? 1 : 0);
 
+    /// <summary><see cref="Edits"/> without a change not made a step yet.</summary>
+    public int Steps => moves;
+
     /// <summary>Why the last undo or redo was refused, or what it couldn't put back, for the main window; null when all went well and after the next change.</summary>
     public string? Problem { get; private set; }
 

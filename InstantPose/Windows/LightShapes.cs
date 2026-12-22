@@ -213,8 +213,9 @@ internal static class LightShapes
     /// </summary>
     public static IReadOnlyList<LightMarker> Markers(IEnumerable<WorldLightView> found, Func<nint, bool> imported, Vector3 camera, float range) =>
     [
-        .. found.Where(view => !imported(view.Address)).Select(view => new LightMarker(view, Vector3.Distance(camera, view.Values.Position)))
-            .Where(marker => marker.Distance <= range),
+        // The distance first: a zone has hundreds, and asking about each import looks through every light made.
+        .. found.Select(view => new LightMarker(view, Vector3.Distance(camera, view.Values.Position)))
+            .Where(marker => marker.Distance <= range && !imported(marker.Light.Address)),
     ];
 
     /// <summary>A marker's size at <paramref name="distance"/>: 1 at the camera down to <see cref="FarMarkerScale"/> at the range.</summary>

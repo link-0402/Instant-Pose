@@ -464,6 +464,9 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
 
     public LightView? Find(int id) => Get(id) is { } light ? View(light) : null;
 
+    /// <summary>Whether the light is in the list, without reading it from the game.</summary>
+    public bool Has(int id) => Get(id) != null;
+
     /// <summary>The light as the game holds it now, or null when it is gone or unknown.</summary>
     public LightRead? Read(int id) => Get(id) is { } light ? game.Read(light.Address) : null;
 
@@ -1382,7 +1385,14 @@ internal sealed class LightList(ILightGame game, Action<string>? warn = null, Fu
         ShowOriginals([light]);
     }
 
-    private Light? Get(int id) => lights.FirstOrDefault(light => light.Id == id);
+    // Asked for every light several times a frame: no closure.
+    private Light? Get(int id)
+    {
+        foreach (var light in lights)
+            if (light.Id == id)
+                return light;
+        return null;
+    }
 
     private static string Unknown(int id) => $"Light {id} doesn't exist.";
 

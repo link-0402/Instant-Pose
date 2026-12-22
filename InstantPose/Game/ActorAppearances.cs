@@ -98,7 +98,16 @@ internal sealed class LookRedraw(LookActor actor, ActorLook target)
 
 /// <summary>What a set did: the parts changed, those the sanitizer made fit, why it redrew, how (<see cref="Path"/>), <c>UpdateDrawData</c>'s and each gear slot's answer.</summary>
 internal sealed record LookOutcome(LookActor Actor, LookFields Changed, LookFields Fitted, LookFields RedrawCause, string Path, bool? UpdateDrawData,
-    IReadOnlyList<(int Slot, bool Answer)> Gear, bool Redrawing);
+    IReadOnlyList<(int Slot, bool Answer)> Gear, bool Redrawing)
+{
+    /// <summary>The hat and weapon toggles set in place that didn't take: Glamourer answers the game's call with its own state's value.</summary>
+    public LookFields Refused { get; init; }
+
+    /// <summary>What to tell the user about <see cref="Refused"/>, or null.</summary>
+    public string? RefusedNote => Refused == LookFields.None ? null
+        : $"Another plugin, probably Glamourer, keeps the {(Refused == LookFields.HatHidden ? "hat" : Refused == LookFields.WeaponHidden ? "weapons" : "hat and weapons")} as they were. "
+          + "Switch this actor's route to Plugins, or change it in Glamourer.";
+}
 
 /// <summary>What a put back did for one actor: how, the drawn parts and the <c>DrawData</c> parts it wrote.</summary>
 internal sealed record LookRestore(LookActor Actor, string Path, LookFields Drawn, LookFields Data);
@@ -150,6 +159,9 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
 
     // The parts set by their own game call, in place, by a set or a put back.
     private const LookFields Direct = LookFields.Weapons | LookFields.Glasses | LookFields.Toggles | LookFields.Alpha;
+
+    // The toggles whose game call Glamourer's hooks can answer with its own value.
+    private const LookFields VetoedToggles = LookFields.HatHidden | LookFields.WeaponHidden;
 
     private readonly Dictionary<int, LookRedraw> redraws = [];
 
@@ -280,6 +292,7 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         if (!plan.Redraw && changed == LookFields.None)
             return (Last = new LookOutcome(actor, changed, LookFields.None, LookFields.None, "nothing changed", null, gear, false), null);
         Baseline.Touch(actor, now, changed, LookFields.None).Hat = fitted.HatHidden ? fitted.Gear[GearSlot.Head] : null;
+        var refused = LookFields.None;
         var redraw = plan.Redraw;
         var path = forceRedraw && plan.RedrawCause == LookFields.None ? "redraw (asked for)"
             : dropping && plan.RedrawCause == LookFields.None ? "redraw (drops the copied Glamourer look)" : redraw ? "redraw" : "in place";
@@ -318,8 +331,11 @@ internal sealed class ActorAppearances(IAppearanceGame game, Action<string>? war
         {
             gear = DrawGear(actor, fitted, changed);
             Apply(actor, fitted, changed & Direct);
+            // The game's flag is set by the call itself, unless a plugin's hook on it said otherwise.
+            if ((changed & VetoedToggles) != 0 && game.Read(actor) is { } after)
+                refused = after.Data.Diff(fitted) & changed & VetoedToggles;
         }
-        return (Last = new LookOutcome(actor, changed, target.Diff(fitted), plan.RedrawCause, path, updated, gear, redraw), null);
+        return (Last = new LookOutcome(actor, changed, target.Diff(fitted), plan.RedrawCause, path, updated, gear, redraw) { Refused = refused }, null);
     }
 
     /// <summary>
