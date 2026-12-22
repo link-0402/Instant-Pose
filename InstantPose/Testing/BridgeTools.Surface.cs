@@ -163,8 +163,6 @@ internal sealed partial class BridgeTools
                 ["info"] = ModelInfoNode(model.Info),
                 ["vertices"] = model.Vertices,
                 ["triangles"] = model.Triangles,
-                ["medianEdge"] = Round(model.MedianEdge),
-                ["placeholder"] = model.Placeholder,
                 ["kept"] = model.Kept,
                 ["scaling"] = model.Scaling,
                 ["partial"] = model.Partial,
@@ -189,6 +187,7 @@ internal sealed partial class BridgeTools
         ["shapes"] = $"0x{model.Shapes:X8}",
         ["hair"] = model.Hair,
         ["hidden"] = model.Hidden,
+        ["placeholder"] = model.Placeholder,
         ["race"] = model.ModelRace,
     };
 

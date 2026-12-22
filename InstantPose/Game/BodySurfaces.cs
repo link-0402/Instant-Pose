@@ -15,21 +15,25 @@ internal sealed record SurfaceRequest(int ObjectIndex, IReadOnlySet<string> Excl
 /// <summary>
 /// A model an actor's draw object has loaded: its slot, the file the game loaded (a mod's disk path or a game path), the game path it stands
 /// for (null for a mod's file Penumbra didn't list), the attributes and shapes the game enables on it, whether it is hair, whether other gear
-/// hides it, and the race its game path names (null for any other model).
+/// hides it, whether it is the placeholder body (<see cref="ModelPaths.IsPlaceholder"/>), and the race its game path names (null for any other
+/// model).
 /// </summary>
 internal sealed record SurfaceModelInfo(int Slot, string SlotName, string File, string? GamePath, uint Attributes, uint Shapes, bool Hair, bool Hidden,
-    ushort? ModelRace)
+    bool Placeholder, ushort? ModelRace)
 {
     public bool Disk => ModelPaths.IsDisk(File);
+
+    /// <summary>Whether the game draws it, so that it is part of a surface.</summary>
+    public bool Drawn => !Hidden && !Placeholder;
 }
 
 /// <summary>
-/// One model of a build: its actor, what it is, its drawn vertices and triangles, its median edge and whether that made it a placeholder,
-/// whether the decode was kept from before, the racial scaling it was drawn with ("c0201 to c0801", or null), the partial skeleton its bones
-/// reach deepest into, what the build skinned, kept and dropped of it, and why it couldn't be read.
+/// One model of a build: its actor, what it is, its drawn vertices and triangles, whether the decode was kept from before, the racial scaling
+/// it was drawn with ("c0201 to c0801", or null), the partial skeleton its bones reach deepest into, what the build skinned, kept and dropped
+/// of it, and why it couldn't be read.
 /// </summary>
-internal sealed record SurfaceModelReport(int Actor, SurfaceModelInfo Info, int Vertices, int Triangles, float MedianEdge, bool Placeholder, bool Kept,
-    string? Scaling, int Partial, SurfaceModelStats Used, string? Problem);
+internal sealed record SurfaceModelReport(int Actor, SurfaceModelInfo Info, int Vertices, int Triangles, bool Kept, string? Scaling,
+    int Partial, SurfaceModelStats Used, string? Problem);
 
 /// <summary>
 /// A build's times, milliseconds: the framework-thread copy, the models' load (wall clock, read and decode on several threads) with the reads'
@@ -46,8 +50,8 @@ internal sealed record SurfaceBuild(BodySurface Surface, IReadOnlyList<SurfaceMo
 /// (<c>CharacterBase.Models</c>) by the file its resource handle names, the enabled attributes and shapes, the draw-time pose the overlay
 /// reads (so Customize+ scale counts) with each skeleton's place, and, for a person's model of another race, the racial deformer the game draws
 /// it with from the <c>human.pbd</c> the actor's collection loads. Gear another slot hides is left out, as Instant Edit's look picker leaves it
-/// out (<c>Services/ModelVisibility.cs</c>: the render model's bit 0 at 0x28). The copy is made on the framework thread (Penumbra's
-/// resource list and path resolve are called there); the files, the decode, the skinning and the grid run on the thread pool, and decoded
+/// out (<c>Services/ModelVisibility.cs</c>: the render model's bit 0 at 0x28), and so is the placeholder body. The copy is made on the
+/// framework thread (Penumbra's resource list and path resolve are called there); the files, the decode, the skinning and the grid run on the thread pool, and decoded
 /// models are kept by file, attributes and shapes (<see cref="ModelCache"/>). After Instant Edit's <c>LookPicker</c>.
 /// </summary>
 internal sealed class BodySurfaces(IFramework framework, IDataManager data, ActorTracker tracker, PoseWriter writer, PenumbraCollections collections,
@@ -247,12 +251,12 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
         {
             var gamePath = requested.GetValueOrDefault(file);
             models.Add(new SurfaceModelInfo(slot, ModelPaths.SlotName(slot, human), file, gamePath, attributes, shapes,
-                ModelPaths.IsHair(gamePath ?? file), hidden, human ? ModelPaths.Race(gamePath) : null));
+                ModelPaths.IsHair(gamePath ?? file), hidden, ModelPaths.IsPlaceholder(gamePath ?? file), human ? ModelPaths.Race(gamePath) : null));
         }
 
         // The deformer file the actor's collection loads, when a model of another race needs it.
         string? pbd = null;
-        if (human && models.Any(entry => !entry.Hidden && entry.ModelRace is { } modelRace && modelRace != race))
+        if (human && models.Any(entry => entry.Drawn && entry.ModelRace is { } modelRace && modelRace != race))
         {
             pbd = RacialDeformer.GamePath;
             if (collections.Current(objectIndex) is { } collection)
@@ -277,7 +281,7 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
                 problems.Add(problem);
             foreach (var info in copies[a].Models)
             {
-                if (info.Hidden)
+                if (!info.Drawn)
                     continue;
                 var (length, written) = Stamp(info.File);
                 loads.Add((a, info, cache.Get(new ModelKey(info.File, info.Attributes, info.Shapes, length, written), out var kept), kept));
@@ -328,14 +332,14 @@ internal sealed class BodySurfaces(IFramework framework, IDataManager data, Acto
             var cached = task.Result;
             var mesh = cached.Model;
             var partial = mesh == null ? -1 : mesh.Bones.Select(bone => copies[a].BonePartials.GetValueOrDefault(bone, -1)).DefaultIfEmpty(-1).Max();
-            reports.Add(new SurfaceModelReport(copies[a].ObjectIndex, info, mesh?.VisibleVertices ?? 0, mesh?.TriangleCount ?? 0, mesh?.MedianEdge ?? 0,
-                mesh?.Placeholder ?? false, kept, scalings[i], partial, counts.GetValueOrDefault(i), cached.Problem));
+            reports.Add(new SurfaceModelReport(copies[a].ObjectIndex, info, mesh?.VisibleVertices ?? 0, mesh?.TriangleCount ?? 0, kept,
+                scalings[i], partial, counts.GetValueOrDefault(i), cached.Problem));
             if (cached.Problem != null)
                 problems.Add($"{info.File}: {cached.Problem}");
         }
         foreach (var copy in copies)
-            foreach (var info in copy.Models.Where(info => info.Hidden))
-                reports.Add(new SurfaceModelReport(copy.ObjectIndex, info, 0, 0, 0, false, false, null, -1, default, null));
+            foreach (var info in copy.Models.Where(info => !info.Drawn))
+                reports.Add(new SurfaceModelReport(copy.ObjectIndex, info, 0, 0, false, null, -1, default, null));
         var timings = new SurfaceTimings(frameworkMs, loadMs, loads.Where(load => !load.Kept).Sum(load => load.Task.Result.ReadMs),
             loads.Where(load => !load.Kept).Sum(load => load.Task.Result.DecodeMs), deformerMs, stats.SkinMs, stats.GridMs, stats.OuterMs, total.Elapsed.TotalMilliseconds);
         return new SurfaceBuild(surface, reports, timings, problems);

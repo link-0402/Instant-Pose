@@ -10,7 +10,7 @@ namespace InstantPose.Tests;
 
 /// <summary>
 /// The body surface (H1): the grid's closest point and raycast against brute force on random meshes, the outer layer on nested shells (hair
-/// and other actors never cover), placeholder models left out, trimming by radius and by excluded bones, the skinning (bind pose, pose, world,
+/// and other actors never cover), coarse models kept, trimming by radius and by excluded bones, the skinning (bind pose, pose, world,
 /// racial deformer, eight weights), the model reader on a V6 file written here, attributes and shapes, the cache's keys, the model paths, and
 /// a benchmark on a body of the size the budget names (180k drawn vertices, 233k triangles), whose times are printed, not checked.
 /// </summary>
@@ -25,7 +25,7 @@ internal static class SurfaceScenarios
         Scenarios.Run(HairAndOtherActorsNeverCover);
         Scenarios.Run(FacingSurfacesBothOuter);
         Scenarios.Run(PatchNormalAveragesTheOuterLayer);
-        Scenarios.Run(PlaceholdersDropped);
+        Scenarios.Run(CoarseModelsKept);
         Scenarios.Run(TrimmedByRadius);
         Scenarios.Run(TrimmedByExcludedBones);
         Scenarios.Run(MissingBonesAndLongEdgesDropped);
@@ -394,15 +394,15 @@ internal static class SurfaceScenarios
         SurfaceBuilder.Build([new SurfaceActor(201, world ?? Matrix4x4.Identity, [skeleton], [new SurfaceModel(mesh, deformer, hair)], exclude ?? new HashSet<string>())],
             centre, radius, outerLayer: false, out stats);
 
-    static void PlaceholdersDropped()
+    static void CoarseModelsKept()
     {
-        // Two 30 cm triangles: a placeholder (median edge over 8 cm), and a fine strip beside it.
+        // Two triangles of 30 cm, beside a fine strip: the vanilla top and legs of Roegadyn and Hrothgar men are coarse, and drawn.
         var big = Model([], [Vector3.Zero, new(0.3f, 0, 0), new(0, 0.3f, 0), new(0.3f, 0.3f, 0)], [0, 1, 2, 1, 3, 2]);
         var fine = Strip(out _, out _);
-        Assertions.Check(big.Placeholder && !fine.Placeholder, $"a 30 cm mesh is a placeholder, a 2 cm one isn't (median edges {big.MedianEdge:F3}, {fine.MedianEdge:F3})");
         var surface = SurfaceBuilder.Build([new SurfaceActor(201, Matrix4x4.Identity, [Bones(StripBones)],
             [new SurfaceModel(big, null, false), new SurfaceModel(fine, null, false)], new HashSet<string>())], Vector3.Zero, float.PositiveInfinity, false, out var stats);
-        Assertions.Check(stats.Models[0] == default && stats.Models[1].Kept == 100 && surface.TriangleCount == 100, "the placeholder never joins the surface");
+        Assertions.Check(stats.Models[0].Kept == 2 && stats.Models[1].Kept == 100 && surface.TriangleCount == 102,
+            $"a coarse model joins the surface like any other ({stats.Models[0]})");
     }
 
     static void TrimmedByRadius()
@@ -441,7 +441,7 @@ internal static class SurfaceScenarios
         Vector3[] big = [new(0, 0.1f, 0), new(0.6f, 0.1f, 0), new(0, 0.7f, 0)];
         var withBig = Model(["a", "b"], [.. positions, .. big], [.. triangles, 102, 103, 104], v => ([v < 102 && positions[v].X >= 0.49f ? 1 : 0], [1f]));
         var kept = Build(withBig, Bones(StripBones), Vector3.Zero, float.PositiveInfinity, out var edges);
-        Assertions.Check(!withBig.Placeholder && kept.TriangleCount == 100 && edges.Models[0] is { Kept: 100, LongEdge: 1, MissingBone: 0 },
+        Assertions.Check(kept.TriangleCount == 100 && edges.Models[0] is { Kept: 100, LongEdge: 1, MissingBone: 0 },
             $"a triangle with an edge over {SurfaceBuilder.MaxEdge} m is dropped and counted ({edges.Models[0]})");
     }
 
@@ -686,7 +686,7 @@ internal static class SurfaceScenarios
         Assertions.Check(shaped.Triangles.Skip(3).SequenceEqual([0, 2, 4]) && shown.Triangles.Skip(3).SequenceEqual([0, 2, 3]), "an enabled shape draws its vertex instead");
         Assertions.Check(shown.Stride == 8 && shown.Counts[0] == 2 && shown.Dominant[0] == 2 && shown.Dominant[1] == 0 && shown.Bones[shown.Dominant[0]] == "j_z",
             "the bone with the most weight per vertex");
-        Assertions.Check(!shown.Placeholder && MathF.Abs(shown.MedianEdge - 0.02f) < 1e-5f, "the median edge of the drawn triangles");
+        Assertions.Check(MathF.Abs(ContactModel.MedianEdgeOf(shown.Positions, shown.Triangles) - 0.02f) < 1e-5f, "the median edge of the drawn triangles");
     }
 
     static void ReaderRefusesBadFiles()
@@ -756,6 +756,11 @@ internal static class SurfaceScenarios
             "a human model names its race; a weapon none");
         Assertions.Check(ModelPaths.IsHair("chara/human/c0801/obj/hair/h0101/model/c0801h0101_hir.mdl") &&
                          !ModelPaths.IsHair("chara/human/c0801/obj/body/b0001/model/c0801b0001_top.mdl"), "hair is told from its file name");
+        Assertions.Check(ModelPaths.IsPlaceholder("chara/human/c0901/obj/body/b0003/model/c0901b0003_top.mdl") &&
+                         !ModelPaths.IsPlaceholder("chara/human/c0901/obj/body/b0002/model/c0901b0002_top.mdl") &&
+                         !ModelPaths.IsPlaceholder("chara/equipment/e0003/model/c0901e0003_top.mdl") &&
+                         !ModelPaths.IsPlaceholder("chara/equipment/e0000/model/c0901e0000_top.mdl") && !ModelPaths.IsPlaceholder(null),
+            "only the b0003 body is a placeholder, not a coarse top");
         Assertions.Check(ModelPaths.IsDisk(@"G:\Mods\x\top.mdl") && !ModelPaths.IsDisk("chara/x.mdl"), "a disk file is told from a game path");
         var resources = new Dictionary<string, HashSet<string>>
         {

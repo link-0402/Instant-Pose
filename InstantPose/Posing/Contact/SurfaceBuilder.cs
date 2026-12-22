@@ -34,8 +34,8 @@ internal sealed record SurfaceBuildStats(IReadOnlyList<SurfaceModelStats> Models
 /// pose, then the actor's world; a vertex is the weighted blend of its bones' joints (linear blend skinning, up to eight bones). A build can be
 /// trimmed to a sphere: only vertices whose bone with the most weight lies within the radius (plus <see cref="BoneMargin"/>, judged by the
 /// bones' posed places before any skinning) are skinned, a triangle with a corner on an excluded bone stays out, and so does a triangle whose
-/// skinned corners all lie outside the radius. Placeholder models (<see cref="ContactModel.Placeholder"/>) stay out, and so do triangles with a
-/// corner whose main bone the skeleton lacks (nothing says where it is) or an edge over <see cref="MaxEdge"/> (a stretched or broken mesh). The skinning runs on several threads. No game access: the offline tests compile this file.
+/// skinned corners all lie outside the radius. So does one with a corner whose main bone the skeleton lacks (nothing says where it is) or an
+/// edge over <see cref="MaxEdge"/> (a stretched or broken mesh). The skinning runs on several threads. No game access: the offline tests compile this file.
 /// </summary>
 internal static class SurfaceBuilder
 {
@@ -65,11 +65,6 @@ internal static class SurfaceBuilder
             foreach (var model in actor.Models)
             {
                 var mesh = model.Mesh;
-                if (mesh.Placeholder)
-                {
-                    plans.Add(new Plan(a, model, [], [], [], [], 0, 0, actor.World));
-                    continue;
-                }
                 var count = mesh.Bones.Length;
                 var joints = new Matrix4x4[count];
                 var inside = new bool[count];

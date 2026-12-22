@@ -4,12 +4,12 @@ namespace InstantPose.Posing.Contact;
 
 /// <summary>
 /// What a drawn model's file name says: the file itself (a mod's disk path or a game path, without the <c>|collection|</c> prefix Penumbra
-/// may put in front), and, from its game path, the race it was made for and whether it is hair. The file name pattern is Instant Edit's
-/// <c>ModelSkeletonPaths.Parse</c> (<c>Services/Skeletons/ModelSkeleton.cs</c>), human models only. No game access: the offline tests compile this file.
+/// may put in front), and, from its game path, the race it was made for and whether it is hair or a placeholder. The file name pattern is
+/// Instant Edit's <c>ModelSkeletonPaths.Parse</c> (<c>Services/Skeletons/ModelSkeleton.cs</c>), human models only. No game access: the offline tests compile this file.
 /// </summary>
 internal static partial class ModelPaths
 {
-    [GeneratedRegex(@"^c(?<race>\d{4})(?<kind>[abefhtz])\d{4}(?:_[a-z]{3})?\.mdl$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^c(?<race>\d{4})(?<kind>[abefhtz])(?<id>\d{4})(?:_[a-z]{3})?\.mdl$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HumanModelName();
 
     /// <summary>The file a model resource names, without a leading <c>|...|</c> collection prefix and surrounding blanks.</summary>
@@ -32,6 +32,13 @@ internal static partial class ModelPaths
 
     /// <summary>Whether a human model's game path or file name is a hair model (<c>c####h####_hir.mdl</c>).</summary>
     public static bool IsHair(string? path) => Match(path) is { } match && char.ToLowerInvariant(match.Groups["kind"].Value[0]) == 'h';
+
+    /// <summary>
+    /// Whether a human model's game path or file name is the low-poly body (<c>c####b0003_top.mdl</c>) the game loads and never draws. Only the
+    /// name tells: the vanilla top and legs of Roegadyn and Hrothgar men (<c>c0901e0000</c>) are as coarse, and drawn.
+    /// </summary>
+    public static bool IsPlaceholder(string? path) =>
+        Match(path) is { } match && char.ToLowerInvariant(match.Groups["kind"].Value[0]) == 'b' && match.Groups["id"].ValueSpan is "0003";
 
     /// <summary>
     /// The game path a character loaded a mod's disk file under, from Penumbra's list of the character's resources (disk file to game paths):

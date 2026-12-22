@@ -6,7 +6,7 @@ namespace InstantPose.Posing.Contact;
 /// A uniform hash grid over a triangle soup: each triangle is listed in every cell its bounding box touches, cells kept in an open-addressing
 /// table of packed cell coordinates and their triangles in one array (built in two passes, no list per cell). Cell coordinates take 21 bits
 /// each, which covers ±10,000 m at the smallest cell. Every triangle is listed in every cell it touches, so big ones fill many: the builder
-/// keeps edges to <see cref="SurfaceBuilder.MaxEdge"/> and placeholder meshes out, and a grid of more entries than an array holds is refused.
+/// keeps edges to <see cref="SurfaceBuilder.MaxEdge"/>, and a grid of more entries than an array holds is refused.
 /// Immutable once built; any thread. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class SurfaceCells

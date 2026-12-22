@@ -6,14 +6,10 @@ namespace InstantPose.Posing.Contact;
 /// One model's LOD 0 as the game draws it with one set of enabled attributes and shapes, flattened for skinning: every mesh's vertices in one
 /// array (bind places, normals, up to eight bones each with weights that sum to one, the bone with the most weight), and the triangles of the
 /// submeshes the attributes show, with the enabled shapes' vertices in place of the mesh's (later shapes win, as Instant Edit's
-/// <c>LookTrace.Swaps</c> applies them). A model whose median edge is over <see cref="PlaceholderEdge"/> is a placeholder (vanilla
-/// <c>b0003_top</c> is one) and never joins a surface. No game access: the offline tests compile this file.
+/// <c>LookTrace.Swaps</c> applies them). No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class ContactModel
 {
-    /// <summary>A median edge over this, in metres, marks a placeholder or shadow mesh (Posegraph's rule).</summary>
-    public const float PlaceholderEdge = 0.08f;
-
     /// <summary>A vertex of a mesh without skin weights: it moves with the draw object, not a bone.</summary>
     public const byte Rigid = byte.MaxValue;
 
@@ -21,7 +17,7 @@ internal sealed class ContactModel
     private const int EdgeSample = 24576;
 
     private ContactModel(string[] bones, Vector3[] positions, Vector3[] normals, int stride, byte[] counts, int[] skinBones, float[] skinWeights,
-        int[] dominant, int[] triangles, int visibleVertices, float medianEdge)
+        int[] dominant, int[] triangles, int visibleVertices)
     {
         Bones = bones;
         Positions = positions;
@@ -33,7 +29,6 @@ internal sealed class ContactModel
         Dominant = dominant;
         Triangles = triangles;
         VisibleVertices = visibleVertices;
-        MedianEdge = medianEdge;
     }
 
     /// <summary>The model's bone names, which <see cref="SkinBones"/> and <see cref="Dominant"/> index.</summary>
@@ -66,11 +61,6 @@ internal sealed class ContactModel
 
     /// <summary>How many vertices the drawn triangles use.</summary>
     public int VisibleVertices { get; }
-
-    /// <summary>The median length of the drawn triangles' edges, metres; 0 without triangles.</summary>
-    public float MedianEdge { get; }
-
-    public bool Placeholder => MedianEdge > PlaceholderEdge;
 
     /// <summary>The model as the game draws it with <paramref name="attributes"/> and <paramref name="shapes"/> enabled (bit n = the n-th attribute or shape).</summary>
     public static ContactModel From(MdlModel model, uint attributes, uint shapes)
@@ -122,8 +112,7 @@ internal sealed class ContactModel
                 used[vertex] = true;
                 visible++;
             }
-        return new ContactModel([.. model.Bones], positions, normals, stride, counts, skinBones, skinWeights, dominant, drawn, visible,
-            MedianEdgeOf(positions, drawn));
+        return new ContactModel([.. model.Bones], positions, normals, stride, counts, skinBones, skinWeights, dominant, drawn, visible);
     }
 
     /// <summary>The median edge length of a sample of the triangles' edges, metres; 0 without triangles.</summary>
