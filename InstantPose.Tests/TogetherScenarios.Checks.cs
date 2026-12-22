@@ -780,6 +780,29 @@ internal static partial class TogetherScenarios
         b.Session.Dispose();
     }
 
+    /// <summary>The first thing two of the players (<see cref="SeeEachOther"/>) show differently, in words; null when all show the same.</summary>
+    static string? Apart(Player[] players)
+    {
+        foreach (var viewer in players)
+        {
+            if (viewer.Session.State != TogetherState.Joined)
+                return $"{viewer.Me.Name} isn't back";
+            if (SceneText(viewer) != SceneText(players[0]))
+                return $"{viewer.Me.Name}'s scene {SceneText(viewer)} isn't {SceneText(players[0])}";
+            for (var i = 0; i < players.Length; i++)
+            {
+                var owner = players[i];
+                if (owner == viewer)
+                    continue;
+                if (PoseDifference(owner, viewer, Other + i) is { } bone)
+                    return $"{viewer.Me.Name} shows {owner.Me.Name}'s {bone} elsewhere";
+                if (owner.Transforms.Get(You)?.Value is { } stands && !(viewer.Recorder.Models.LastOrDefault(model => model.Index == Other + i).Value is { } at && at.IsApproximately(stands)))
+                    return $"{viewer.Me.Name} shows {owner.Me.Name} standing elsewhere";
+            }
+        }
+        return null;
+    }
+
     /// <summary>
     /// Four members posing, moving, lighting and switching the scene at random for 40 s while one frame in five goes missing on its way to each of
     /// them, one in ten is refused by the relay, applies fail for a while, the role moves, connections drop and GPose is left and entered; then the
@@ -863,41 +886,20 @@ internal static partial class TogetherScenarios
                     player.Rig().StartGPose();
             }
 
-            string? Apart()
-            {
-                foreach (var viewer in players)
-                {
-                    if (viewer.Session.State != TogetherState.Joined)
-                        return $"{viewer.Me.Name} isn't back";
-                    if (SceneText(viewer) != SceneText(players[0]))
-                        return $"{viewer.Me.Name}'s scene {SceneText(viewer)} isn't {SceneText(players[0])}";
-                    for (var i = 0; i < players.Length; i++)
-                    {
-                        var owner = players[i];
-                        if (owner == viewer)
-                            continue;
-                        if (PoseDifference(owner, viewer, Other + i) is { } bone)
-                            return $"{viewer.Me.Name} shows {owner.Me.Name}'s {bone} elsewhere";
-                        if (owner.Transforms.Get(You)?.Value is { } stands && !(viewer.Recorder.Models.LastOrDefault(model => model.Index == Other + i).Value is { } at && at.IsApproximately(stands)))
-                            return $"{viewer.Me.Name} shows {owner.Me.Name} standing elsewhere";
-                    }
-                }
-                return null;
-            }
             var seconds = 0;
-            while (Apart() != null && seconds < 180)
+            while (Apart(players) != null && seconds < 180)
             {
                 Tick(players, 10);
                 seconds++;
             }
             worst = Math.Max(worst, seconds);
-            Assertions.Check(Apart() == null, $"seed {seed}: everyone ends on the same poses, places, lights and void mode ({Apart() ?? $"after {seconds} s"})");
+            Assertions.Check(Apart(players) == null, $"seed {seed}: everyone ends on the same poses, places, lights and void mode ({Apart(players) ?? $"after {seconds} s"})");
             Tick(players, 1500);
             var sent = players.Sum(player => player.Wire!.Data + player.Wire.Checks);
             Tick(players, 600);
             Assertions.Check(players.Sum(player => player.Wire!.Data + player.Wire.Checks) == sent, $"seed {seed}: and then nobody sends anything");
-            Assertions.Check(Apart() == null && players.All(player => player.Session.SceneInStep != false && players.All(other => other == player || player.Session.InStep(other.Session.You) != false)),
-                $"seed {seed}: and stays there, everyone told they are in step ({Apart()})");
+            Assertions.Check(Apart(players) == null && players.All(player => player.Session.SceneInStep != false && players.All(other => other == player || player.Session.InStep(other.Session.You) != false)),
+                $"seed {seed}: and stays there, everyone told they are in step ({Apart(players)})");
             foreach (var player in players)
                 player.Session.Dispose();
         }

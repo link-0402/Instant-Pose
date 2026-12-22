@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Numerics;
 using System.Text;
 using InstantPose.Posing;
 using InstantPose.Tests.Support;
@@ -14,7 +17,8 @@ namespace InstantPose.Tests;
 /// <see cref="WebSocketTransport"/>s and real time, each scenario in a fresh lobby of a new random code, ticked as the framework would until what
 /// is awaited comes: welcome, joined and left with the member lists, hellos and a version refused, a sealed pose round trip the relay forwards
 /// unread, targeted data, the controller role, the frame size limit both ways, the ninth member, the rate limit (the session's own and the
-/// relay's), a scene change crossing another and converging, and the keep-alive over an idle 80 s (one scenario, the long one).
+/// relay's), a scene change crossing another and converging, three members ending on the same after their connections were cut and frames went
+/// missing, with nothing sent afterwards (four minutes), and the keep-alive over an idle 80 s.
 /// </summary>
 internal static partial class TogetherScenarios
 {
@@ -34,6 +38,7 @@ internal static partial class TogetherScenarios
         Scenarios.Run(LiveLobbyFull);
         Scenarios.Run(LiveRateLimit);
         Scenarios.Run(LiveSceneCrossing);
+        Scenarios.Run(LiveConverges);
         Scenarios.Run(LiveKeepAlive);
     }
 
@@ -215,6 +220,147 @@ internal static partial class TogetherScenarios
         Leave(players);
     }
 
+    /// <summary>A line to the live relay that can be cut: a local port whose connections are passed on to it byte by byte.</summary>
+    sealed class Line : IDisposable
+    {
+        readonly TcpListener listener = new(IPAddress.Loopback, 0);
+        readonly ConcurrentBag<TcpClient> ends = [];
+
+        public Line()
+        {
+            listener.Start();
+            _ = Task.Run(Accept);
+        }
+
+        public string Address => $"ws://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+
+        async Task Accept()
+        {
+            var relay = new Uri(liveRelay!);
+            try
+            {
+                while (true)
+                {
+                    var near = await listener.AcceptTcpClientAsync();
+                    var far = new TcpClient();
+                    await far.ConnectAsync(relay.Host, relay.Port);
+                    ends.Add(near);
+                    ends.Add(far);
+                    _ = Pass(near, far);
+                    _ = Pass(far, near);
+                }
+            }
+            catch (Exception error) when (error is SocketException or ObjectDisposedException or OperationCanceledException)
+            {
+            }
+        }
+
+        static async Task Pass(TcpClient from, TcpClient to)
+        {
+            try
+            {
+                await from.GetStream().CopyToAsync(to.GetStream());
+            }
+            catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+            from.Dispose();
+            to.Dispose();
+        }
+
+        /// <summary>Every connection on the line is gone, what was on its way too; the next one goes through.</summary>
+        public void Cut()
+        {
+            while (ends.TryTake(out var end))
+                end.Dispose();
+        }
+
+        public void Dispose()
+        {
+            listener.Stop();
+            Cut();
+        }
+    }
+
+    /// <summary>
+    /// The checks over the real relay: three members posing, moving, lighting and switching the void for 40 s while frames go missing, some are
+    /// refused, the role moves and real connections are cut; then all show the same, say so, and send nothing more.
+    /// </summary>
+    static void LiveConverges()
+    {
+        var random = new Random(7);
+        Line[] lines = [new(), new(), new()];
+        var names = new[] { "Ada Ace", "Bea Bee", "Cid Cee" };
+        Player[] players = [.. names.Select((name, i) => new Player(lobbyId => new WebSocketTransport(WebSocketTransport.LobbyUri(lines[i].Address, lobbyId)!), name, i + 1,
+            clock: () => Environment.TickCount64, scene: true))];
+        SeeEachOther(players);
+        Assertions.Check(JoinLive(players), $"three scene players in a fresh lobby ({Describe(players)})");
+        Console.WriteLine("Live relay: 40 s of changes over bad lines, then three minutes of rest.");
+        void Lossy(bool on)
+        {
+            foreach (var wire in players.Select(player => player.Wire).OfType<Counting>())
+            {
+                wire.Miss = on ? kind => kind != "hello" && random.Next(5) == 0 : null;
+                wire.Refuse = on ? kind => kind != "hello" && random.Next(10) == 0 : null;
+            }
+        }
+        var cuts = 0;
+        for (var watch = Stopwatch.StartNew(); watch.Elapsed.TotalSeconds < 40;)
+        {
+            var i = random.Next(players.Length);
+            var (player, rig) = (players[i], players[i].Rig());
+            Lossy(true);
+            if (player.Session.State == TogetherState.Joined)
+            {
+                var lights = rig.Lights.Views.Select(view => view.Id).ToArray();
+                switch (random.Next(10))
+                {
+                    case 0 or 1 or 2:
+                        Turn(player, (float)random.NextDouble());
+                        break;
+                    case 3:
+                        player.Transforms.Set(You, Origin, new ActorTransform(new Vector3(random.Next(50), 0, 0), Quaternion.Identity, Vector3.One));
+                        break;
+                    case 4 when lights.Length < 8:
+                        rig.AddLight();
+                        break;
+                    case 5 or 6 when lights.Length > 0:
+                        rig.SetRange(lights[random.Next(lights.Length)], random.Next(1, 100));
+                        break;
+                    case 7 when lights.Length > 0:
+                        rig.Lights.Delete(lights[random.Next(lights.Length)]);
+                        break;
+                    case 8:
+                        if (player.Session.IsController)
+                            rig.States.Now["void"] = SceneStates.Write(new VoidState(random.Next(2) == 0));
+                        else
+                            player.Session.RequestControl();
+                        break;
+                    case 9 when random.Next(3) == 0:
+                        lines[i].Cut();
+                        cuts++;
+                        break;
+                }
+            }
+            Settle(players, 0.1);
+        }
+        Lossy(false);
+        var rest = Stopwatch.StartNew();
+
+        var same = Until(players, () => Apart(players) == null && players.All(player => player.Session.SceneInStep != false), 90);
+        Assertions.Check(cuts > 0 && same, $"{cuts} connections cut: all three show the same {rest.Elapsed.TotalSeconds:0.0} s after the lines were good again ({Apart(players)}; {Describe(players)})");
+        // Each member's last check is said again after 10 and 60 s, and the controller's own once more after the last of theirs.
+        Settle(players, 160);
+        var sent = players.Sum(player => player.Wire!.Data + player.Wire.Checks);
+        Settle(players, 10);
+        Assertions.Check(players.Sum(player => player.Wire!.Data + player.Wire.Checks) == sent && Apart(players) == null &&
+                         players.All(player => player.Session.SceneInStep != false && players.All(other => other == player || player.Session.InStep(other.Session.You) == true)),
+            $"160 s later still, everyone told they are in step, and nothing is sent any more ({players.Sum(player => player.Wire!.Data + player.Wire.Checks) - sent} frames; {Apart(players)}; {Describe(players)})");
+        Leave(players);
+        foreach (var line in lines)
+            line.Dispose();
+    }
+
     static void Leave(params Player[] players)
     {
         foreach (var player in players)
@@ -273,24 +419,24 @@ internal static partial class TogetherScenarios
         a.Gestures.Begin(Key(You));
         a.TurnHand(0.3f);
         var moving = Until(players, () => b.Recorder.Poses.Count > 0);
-        Assertions.Check(moving && b.Recorder.Poses[0] is { Index: Other } first && first.Pose.Bones.Keys.SequenceEqual(["j_te_l"]) &&
+        Assertions.Check(moving && b.Recorder.Poses[0] is { Index: Other } first &&
                          PoseFixture.Near(first.Pose.Bones["j_te_l"], a.Gestures.Active!.Target![PoseFixture.Hand]),
-            "Ada's drag reaches Bea through the relay: the hand alone, Ada's target, on the stand-in");
+            "Ada's drag reaches Bea through the relay: the hand at Ada's target, on the stand-in");
         a.Gestures.End();
         var ended = Until(players, () => b.Recorder.Poses.Any(pose => pose.Pose.Bones.Count == PoseFixture.Names.Length));
         Assertions.Check(ended && PoseFixture.FirstDifference([.. PoseFixture.Names.Select(name => b.Recorder.Poses[^1].Pose.Bones[name])], a.Final(You)) == -1,
             "the gesture's end: Ada's whole final pose, bone for bone");
         using var key = new PayloadCrypto(LobbyCode.Keys(LobbyCode.Parse(a.Session.Code)!).PayloadKey);
+        string? Opened(RelayFrame frame) => key.Open(frame.Payload!) is { } plain ? Encoding.UTF8.GetString(plain) : null;
         var fromAda = listener.Frames.Where(frame => frame is { Kind: RelayFrameKind.Data, Id: 1 }).ToList();
-        var opened = fromAda.Select(frame => key.Open(frame.Payload!) is { } plain ? Encoding.UTF8.GetString(plain) : null).ToList();
-        Assertions.Check(fromAda.Count >= 3 && opened.All(text => text != null) && opened.Any(text => text!.Contains("\"k\":\"pose\"") && text.Contains("j_te_l")) &&
+        var opened = fromAda.Select(Opened).ToList();
+        Assertions.Check(fromAda.Count >= 3 && opened.All(text => text != null) && opened.Any(text => text!.Contains("\"full\":false") && text.Contains("j_te_l") && !text.Contains("j_kao")) &&
                          fromAda.All(frame => !frame.Payload!.Contains("j_te_l") && !Encoding.Latin1.GetString(Convert.FromBase64String(frame.Payload)).Contains("j_te_l")),
-            $"a member listening raw gets Ada's frames as sealed base64 ({fromAda.Count}): only the lobby's key opens them to the pose; the relay forwards them unread");
-        var heard = listener.Frames.Count(frame => frame.Kind == RelayFrameKind.Data);
+            $"a member listening raw gets Ada's frames as sealed base64 ({fromAda.Count}): only the lobby's key opens them to the pose, the dragged hand alone; the relay forwards them unread");
         a.Session.Send(new LockPayload("env", true), b.Session.You);
         var targeted = Until(players, () => b.Session.LockOwner("env") == a.Session.You);
         Settle(players);
-        Assertions.Check(targeted && c.Session.LockOwner("env") == null && listener.Frames.Count(frame => frame.Kind == RelayFrameKind.Data) == heard &&
+        Assertions.Check(targeted && c.Session.LockOwner("env") == null && !listener.Frames.Any(frame => frame.Kind == RelayFrameKind.Data && Opened(frame)?.Contains("\"env\"") == true) &&
                          a.Session.LockOwner("env") == null,
             "data with to reaches that member alone: Bea sees Ada's lock, Cid and the listener get nothing");
         a.Wire!.SendData("x", 99);
@@ -429,7 +575,8 @@ internal static partial class TogetherScenarios
             a.Session.Send(new OtherPayload("sparkle"));
         var held = a.Session.Held;
         var watch = Stopwatch.StartNew();
-        var all = Until(players, () => b.Session.Ignored - ignored == 300, 20);
+        // A check of Ada's may be waiting behind them.
+        var all = Until(players, () => b.Session.Ignored - ignored == 300 && a.Session.Held == 0, 20);
         Assertions.Check(all && held >= 150 && a.Session.Held == 0 && errors.Count == 0 && a.Session.Problem == null && a.Session.State == TogetherState.Joined,
             $"a 300-frame burst from a session: {held} held back by its own bucket, all 300 arrive in {watch.Elapsed.TotalSeconds:0.0} s, no rate-limited error " +
             $"({string.Join(",", errors)}; all {all}, held now {a.Session.Held}, {Describe(a)})");
