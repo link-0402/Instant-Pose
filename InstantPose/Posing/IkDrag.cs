@@ -170,14 +170,16 @@ internal sealed class IkDrag : IContactArm
         SkeletonDescription skeleton, string name, DragHolds holds, IReadOnlyList<string> selectedNames, bool wholeArm, bool holdHead)
     {
         var index = MotionMath.Index(skeleton);
+        // The held limbs too go on from the pose the drag began on: a knee it has a little backward doesn't jump forward at the first move.
+        static ImmutableArray<HipAnchor> Dragged(ImmutableArray<HipAnchor> held) => [.. held.Select(anchor => anchor with { Rest = anchor.Rest with { Drag = true } })];
         if (name == PinChains.Hips)
         {
-            var anchors = holds.Anchors(skeleton, false, selectedNames);
+            var anchors = Dragged(holds.Anchors(skeleton, false, selectedNames));
             return (IkMove.Hips, index[name], null, LimbRest.None, anchors, HipSolver.Turned(anchors.AsSpan()), null);
         }
         if (HeadSolver.Back(skeleton, name) is { } back)
         {
-            var anchors = holds.Anchors(skeleton, true, selectedNames, name);
+            var anchors = Dragged(holds.Anchors(skeleton, true, selectedNames, name));
             return (IkMove.Head, index[PinChains.Hips], back, LimbRest.None, anchors, HeadSolver.Turned(back, anchors.AsSpan()), null);
         }
         if (wholeArm && ArmReachSolver.Chain(skeleton, name) is { } arm)
@@ -238,9 +240,15 @@ internal sealed class IkDrag : IContactArm
 
     /// <summary>
     /// <paramref name="pose"/> with the move's solve aimed at <paramref name="aim"/> (model space): a mirror mode's twin solves its own limb
-    /// to its own aim, its start place plus the primary's move mirrored, on the pose the primary's solve left.
+    /// to its own aim, its start place plus the primary's move mirrored, on the pose the primary's solve left. A limb that is nearly straight in
+    /// <paramref name="pose"/> comes in a few millimetres behind the aim at first (<see cref="PinSolver.DragAim"/>), so its knee or elbow doesn't shoot out.
     /// </summary>
-    public MotionTransform[] MoveTo(MotionTransform[] pose, Vector3 aim, float bend)
+    public MotionTransform[] MoveTo(MotionTransform[] pose, Vector3 aim, float bend) => MoveTo(pose, aim, bend, false);
+
+    /// <summary>Hand contact's solves: a palm that rests on a body goes exactly to its spot, from a nearly straight arm too.</summary>
+    MotionTransform[] IContactArm.MoveTo(MotionTransform[] pose, Vector3 aim, float bend) => MoveTo(pose, aim, bend, true);
+
+    private MotionTransform[] MoveTo(MotionTransform[] pose, Vector3 aim, float bend, bool exact)
     {
         if (Moves == IkMove.None)
             return pose;
@@ -249,7 +257,7 @@ internal sealed class IkDrag : IContactArm
         switch (Moves)
         {
             case IkMove.Reach:
-                PinSolver.Reach(skeleton, local, model, chain!, aim, rest, 1, bend);
+                PinSolver.Reach(skeleton, local, model, chain!, exact ? aim : PinSolver.DragAim(pose, chain!, aim), rest, 1, bend);
                 Reached = true;
                 break;
             case IkMove.Tongue:

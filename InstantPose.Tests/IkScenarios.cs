@@ -11,6 +11,8 @@ internal static class IkScenarios
     {
         Scenarios.Run(LimbReach);
         Scenarios.Run(LimbReachKeepsOtherBones);
+        Scenarios.Run(ABackwardKneeGoesOnFromWhereItIs);
+        Scenarios.Run(ANearlyStraightLegBendsWithTheMouse);
         Scenarios.Run(HeadTwistClamps);
         Scenarios.Run(HipDragHoldsFeet);
         Scenarios.Run(HeadDragLeansBack);
@@ -126,6 +128,68 @@ internal static class IkScenarios
         var untouched = Enumerable.Range(0, pose.Length).Where(b => !arm.Contains(b)).ToArray();
         Assertions.Check(untouched.All(b => target[b] == pose[b]), "every bone outside the arm comes back bit for bit");
         Assertions.Check(arm.All(b => target[b].Scale == pose[b].Scale), "the solved bones keep their scale");
+    }
+
+    /// <summary>
+    /// Both knees and the left elbow bent a little backward, as standing emotes have them: a drag of the foot, the hand, the hips or the head
+    /// that hasn't moved gives the pose back, and the first tenth of a millimetre moves no knee or elbow by more than four.
+    /// </summary>
+    static void ABackwardKneeGoesOnFromWhereItIs()
+    {
+        var (skeleton, rest, at) = Setup();
+        var local = MotionMath.LocalSpace(skeleton, rest);
+        foreach (var (bone, end) in new[] { ("j_asi_b_l", "j_asi_d_l"), ("j_asi_b_r", "j_asi_d_r"), ("j_ude_b_l", "j_te_l") })
+        {
+            var (limb, limbRest) = PoseIk.Limb(skeleton, end);
+            var (upper, lower) = (rest[limb.Mid].Position - rest[limb.Root].Position, rest[limb.End].Position - rest[limb.Mid].Position);
+            var hinge = Vector3.Normalize(Vector3.Transform(limbRest.Normal, rest[limb.Root].Rotation));
+            var turned = Quaternion.CreateFromAxisAngle(hinge, -4 * MathF.PI / 180) * PinSolver.Between(lower, upper) * rest[limb.Mid].Rotation;
+            local[at(bone)] = local[at(bone)] with { Rotation = Quaternion.Normalize(Quaternion.Inverse(rest[limb.Root].Rotation) * turned) };
+        }
+        var pose = MotionMath.ModelSpace(skeleton, local);
+        foreach (var dragged in new[] { "j_asi_d_l", "j_te_l", "j_kosi", "j_kao" })
+        {
+            var ik = Drag(skeleton, at, dragged, true, false);
+            float Moved(Vector3 move) => ik.Move(pose, move, 0) is var target
+                ? new[] { "j_asi_b_l", "j_asi_b_r", "j_ude_b_l" }.Max(bone => Vector3.Distance(target[at(bone)].Position, pose[at(bone)].Position)) : 0;
+            var still = Moved(Vector3.Zero);
+            Assertions.Check(still < 1e-5f, $"{dragged} dragged nowhere leaves the knees and the elbow ({still * 1000:F2} mm)");
+            var first = new[] { Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ }.Max(way => Moved(way * 1e-4f));
+            Assertions.Check(first < 4e-3f, $"and {dragged}'s first tenth of a millimetre moves them by {first * 1000:F2} mm");
+        }
+    }
+
+    /// <summary>
+    /// A leg as the game's idle has it, bent 1.4 degrees with its hinge 128 round: the knee goes a few millimetres for each of the mouse's, the foot
+    /// at most half a centimetre behind it, and on it again once it is a few centimetres nearer. A palm that settles on a body is not held back.
+    /// </summary>
+    static void ANearlyStraightLegBendsWithTheMouse()
+    {
+        var (skeleton, rest, at) = Setup();
+        foreach (var end in new[] { "j_asi_d_l", "j_asi_d_r", "j_te_l", "j_te_r" })
+        {
+            var (limb, limbRest) = PoseIk.Limb(skeleton, end);
+            var (upper, lower) = (rest[limb.Mid].Position - rest[limb.Root].Position, rest[limb.End].Position - rest[limb.Mid].Position);
+            var hinge = Vector3.Transform(Vector3.Normalize(Vector3.Transform(limbRest.Normal, rest[limb.Root].Rotation)),
+                Quaternion.CreateFromAxisAngle(Vector3.Normalize(upper), (limbRest.Right ? -128 : 128) * MathF.PI / 180));
+            var local = MotionMath.LocalSpace(skeleton, rest);
+            var turned = Quaternion.CreateFromAxisAngle(hinge, 1.4f * MathF.PI / 180) * PinSolver.Between(lower, upper) * rest[limb.Mid].Rotation;
+            local[limb.Mid] = local[limb.Mid] with { Rotation = Quaternion.Normalize(Quaternion.Inverse(rest[limb.Root].Rotation) * turned) };
+            var pose = MotionMath.ModelSpace(skeleton, local);
+            var ik = Drag(skeleton, at, end, true, false);
+            var way = Vector3.Normalize(pose[limb.Root].Position - pose[limb.End].Position + new Vector3(0, 0, .3f));
+            var (last, most, behind) = (pose[limb.Mid].Position, 0f, 0f);
+            for (var i = 1; i <= 100; i++)
+            {
+                var mid = ik.Move(pose, way * i * .002f, 0)[limb.Mid].Position;
+                (most, last, behind) = (MathF.Max(most, Vector3.Distance(mid, last)), mid, MathF.Max(behind, ik.Last!.Miss));
+            }
+            Assertions.Check(most < .018f, $"{end}: 2 mm of the mouse move the joint {most * 1000:F1} mm at most");
+            Assertions.Check(behind < .005f && ik.Last!.Miss < 1e-4f, $"{end} is {behind * 1000:F1} mm behind at most, {ik.Last!.Miss * 1000:F2} at the end");
+            var spot = pose[limb.End].Position + way * .01f;
+            var laid = ((IContactArm)ik).MoveTo(pose, spot, 0)[limb.End].Position;
+            Assertions.Check(Vector3.Distance(laid, spot) < 1e-4f, $"{end}: a contact's aim is met ({Vector3.Distance(laid, spot) * 1000:F2} mm off)");
+        }
     }
 
     static void HeadTwistClamps()
