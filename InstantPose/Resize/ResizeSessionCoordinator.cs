@@ -61,6 +61,16 @@ internal sealed class ResizeSessionCoordinator
     public bool IsBusy => State is not ResizeSessionState.Idle and not ResizeSessionState.Active and not ResizeSessionState.Failed;
     public Size DesiredSize => _desired;
     public bool HasPendingRequest => _hasRequest;
+    // Nothing of ours is on the window, nor asked for.
+    public bool AtOriginal => !_captured && !_hasRequest && !IsBusy && _desired == OriginalSize;
+
+    // The size to go back to, read again while nothing of ours is on the window: the user
+    // may have resized the game since. Update never follows an outside change by itself.
+    public void TakeOriginal()
+    {
+        if (AtOriginal && !_surface.IsResizePending && _surface.TryGetGeometry(out var geometry) && geometry.Matches(geometry.RenderSize))
+            OriginalSize = _desired = geometry.RenderSize;
+    }
 
     public void Request(Size target, bool preserve)
     {
@@ -78,6 +88,12 @@ internal sealed class ResizeSessionCoordinator
     }
 
     public void Restore() => Request(OriginalSize, false);
+
+    // For unloading: a window nothing of ours is on stays as the user has it.
+    public void RestoreOurs()
+    {
+        if (!AtOriginal) Restore();
+    }
 
     public void Update()
     {

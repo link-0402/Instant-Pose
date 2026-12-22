@@ -138,6 +138,112 @@ public class SessionTests
     }
 
     [Fact]
+    public void UnloadingLeavesAWindowWeNeverResizedAlone()
+    {
+        var rig = new Rig();
+        rig.Surface.Geometry = Geometry(Users);
+        rig.Session.RestoreOurs();
+        for (int i = 0; i < 5; i++) rig.Session.Update();
+        Assert.Empty(rig.Surface.Requests);
+        Assert.Equal(ResizeSessionState.Idle, rig.Session.State);
+    }
+
+    [Fact]
+    public void UnloadingAfterAFailureAtTheOriginalSizeLeavesTheWindowAlone()
+    {
+        var rig = new Rig();
+        rig.Session.Fail("a hook failed");
+        rig.Surface.Geometry = Geometry(Users);
+        rig.Session.RestoreOurs();
+        rig.Session.Update();
+        Assert.Empty(rig.Surface.Requests);
+        Assert.True(rig.Session.AtOriginal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnloadingWhileLargerRestoresTheOriginal(bool preserve)
+    {
+        var rig = new Rig();
+        rig.Session.Request(Target, preserve);
+        rig.Session.Update();
+        rig.Native.CaptureComplete = rig.ImGui.CaptureComplete = true;
+        rig.Session.Update();
+        rig.Settle(Target);
+        rig.Session.Update();
+        Assert.False(rig.Session.AtOriginal);
+        rig.Session.RestoreOurs();
+        rig.Session.Update();
+        Assert.Equal(new[] { Target, Original }, rig.Surface.Requests);
+    }
+
+    [Fact]
+    public void RestoringGoesToTheSizeTheUserHadBeforeOurs()
+    {
+        var rig = new Rig();
+        rig.Surface.Geometry = Geometry(Users);
+        rig.Session.TakeOriginal();
+        Assert.Equal(Users, rig.Session.OriginalSize);
+        Assert.Equal(Users, rig.Session.DesiredSize);
+        rig.Start();
+        rig.Settle(Target);
+        Assert.Equal(Geometry(Users), rig.Native.CapturedGeometry);
+        rig.Session.Restore();
+        rig.Session.Update();
+        Assert.Equal(new[] { Target, Users }, rig.Surface.Requests);
+    }
+
+    [Fact]
+    public void OurOwnSizeIsNeverTakenAsTheOriginal()
+    {
+        var rig = new Rig();
+        void Take() { rig.Session.TakeOriginal(); Assert.Equal(Original, rig.Session.OriginalSize); }
+        rig.Session.Request(Target, true);
+        Take();
+        rig.Session.Update();
+        Take();
+        rig.Native.CaptureComplete = rig.ImGui.CaptureComplete = true;
+        rig.Session.Update();
+        rig.Surface.Geometry = Geometry(Target);
+        Take();
+        rig.Settle(Target);
+        rig.Session.Update();
+        Take();
+        rig.Session.Fail("while larger");
+        Take();
+        rig.Session.Restore();
+        Take();
+        rig.Session.Update();
+        Take();
+        rig.Settle(Original);
+        Take();
+        rig.Native.RestoreComplete = rig.ImGui.RestoreComplete = true;
+        rig.Session.Update();
+        rig.Session.Update();
+
+        // Back at the original with nothing left to do: the user's own sizes are followed again.
+        Assert.True(rig.Session.AtOriginal);
+        rig.Surface.Geometry = Geometry(Users);
+        rig.Session.TakeOriginal();
+        Assert.Equal(Users, rig.Session.OriginalSize);
+    }
+
+    [Fact]
+    public void AnUnsettledSizeIsNotTakenAsTheOriginal()
+    {
+        var rig = new Rig();
+        rig.Surface.Geometry = Geometry(Users);
+        rig.Surface.IsResizePending = true;
+        rig.Session.TakeOriginal();
+        Assert.Equal(Original, rig.Session.OriginalSize);
+        rig.Surface.IsResizePending = false;
+        rig.Surface.Geometry = Geometry(Users) with { ClientSize = Original };
+        rig.Session.TakeOriginal();
+        Assert.Equal(Original, rig.Session.OriginalSize);
+    }
+
+    [Fact]
     public void TimeoutKeepsSnapshotsAndAllowsExplicitRestoreRetry()
     {
         var rig = new Rig();
@@ -168,6 +274,9 @@ public class SessionTests
         Assert.True(rig.Session.HasBaseline);
         Assert.Equal(0, rig.ImGui.FinishCalls);
     }
+
+    // A size the user gave the game after the plugin loaded.
+    private static readonly Size Users = new(2560, 1440);
 
     private sealed class Rig
     {

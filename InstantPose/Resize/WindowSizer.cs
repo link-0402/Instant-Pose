@@ -8,12 +8,13 @@ using Dalamud.Plugin.Services;
 namespace InstantPose.Resize;
 
 /// <summary>
-/// The window size feature, WindowResize+'s plugin class (WindowResizePlus/Plugin.cs) with its coordinators unchanged: makes the game window
+/// The window size feature, WindowResize+'s plugin class (WindowResizePlus/Plugin.cs) with its coordinators: makes the game window
 /// larger than the monitor for big screenshots, optionally keeping game and plugin windows in reach, limiting the frame rate while larger and
 /// driving the ReShade add-on's fitted preview and depth pinning. It runs in and out of GPose, with its own hotkeys, so the toggle works with
 /// every window closed. While WindowResize+ itself is loaded it doesn't start: two plugins would resize the one window and share the add-on.
 /// The general frame rate cap (<see cref="FrameRateLimit"/>) is paced here too, and runs even then.
-/// Unloading puts the original size back over the following frames, which is why the plugin unloads asynchronously (<see cref="DisposeAsync"/>).
+/// Unloading while larger puts the original size back over the following frames, which is why the plugin unloads asynchronously
+/// (<see cref="DisposeAsync"/>).
 /// </summary>
 internal sealed class WindowSizer : IAsyncDisposable
 {
@@ -73,14 +74,15 @@ internal sealed class WindowSizer : IAsyncDisposable
         this.save = save;
         framePacer = new FramePacer(Stopwatch.GetTimestamp, Stopwatch.Frequency, pacerTimer.Sleep, () => Thread.SpinWait(20));
         SizeHelper = new WindowSizeHelper(new WindowSearchHelper());
-        OriginalSize = SizeHelper.GetWindowSize();
         Normalize();
         framework.Update += OnFrameworkUpdate;
     }
 
     public WindowSizeSettings Settings => config;
     public WindowSizeHelper SizeHelper { get; }
-    public Size OriginalSize { get; }
+
+    /// <summary>The size to go back to: the game's own, followed until this feature resizes the window.</summary>
+    public Size OriginalSize => started ? session.OriginalSize : SizeHelper.GetWindowSize();
 
     /// <summary>Whether WindowResize+ was loaded when last checked, which keeps this feature from starting.</summary>
     public bool RetiredPluginLoaded { get; private set; }
@@ -175,6 +177,7 @@ internal sealed class WindowSizer : IAsyncDisposable
         {
             if (!disposing)
             {
+                session.TakeOriginal();
                 bool current = clientState.IsGPosing;
                 if (current && !lastGposeState && config.OpenAutomaticallyInGPose)
                     OpenWindow?.Invoke();
@@ -329,7 +332,7 @@ internal sealed class WindowSizer : IAsyncDisposable
             }
             previewMouse.Suspend();
             // Keep frame callbacks alive until asynchronous restoration acknowledges.
-            session.Restore();
+            session.RestoreOurs();
             session.Update();
             if (!session.HasBaseline && !session.IsBusy && previewMouse.CanDispose)
                 FinishDispose();
@@ -349,7 +352,7 @@ internal sealed class WindowSizer : IAsyncDisposable
         if (started)
         {
             previewMouse.Dispose();
-            if (session.State == ResizeSessionState.Failed)
+            if (session.State == ResizeSessionState.Failed && !session.AtOriginal)
                 log.Error("Unloading after restoration failed. The game may require its original resolution to be restored manually.");
             pluginInterface.UiBuilder.Draw -= DrawUi;
             imguiConstraints.Dispose();
