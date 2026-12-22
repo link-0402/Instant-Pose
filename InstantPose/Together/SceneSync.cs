@@ -136,8 +136,9 @@ internal readonly record struct Outgoing(TogetherPayload Payload, int? To = null
 /// them, each to be confirmed once back: by the snapshot naming it or a change from its maker, within <see cref="ConfirmGrace"/> of the snapshot
 /// settling (of the join when none is owed, at most <see cref="SnapshotLimit"/> after it while one is), else it goes here as on a leave. A
 /// snapshot naming you (<see cref="Start"/>'s character) as the maker of an actor that isn't one of yours brings a spawn of yours from before a
-/// reload: never made here, its delete sent, so it goes on every client (<see cref="Swept"/>). Framework thread only. No game access: the offline
-/// tests compile this file.
+/// reload: never made here, its delete sent, so it goes on every client (<see cref="Swept"/>). What the others send is bounded: at most
+/// <see cref="MaxTheirs"/> objects of a kind made from it, <see cref="MaxTombstones"/> deletes remembered, and a snapshot read only while one is
+/// owed, one at a time. Framework thread only. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>? clockMilliseconds = null, Action<string>? log = null)
 {
@@ -165,10 +166,20 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     /// </summary>
     public const long ConfirmGrace = 10_000, SnapshotLimit = 30_000;
 
+    /// <summary>
+    /// The most objects of one kind made here from the other players' values, well past any real scene, so nobody can fill everyone's game with
+    /// lights. Yours don't count.
+    /// </summary>
+    public const int MaxTheirs = 200;
+
+    /// <summary>The most deletes remembered: past them the oldest are forgotten.</summary>
+    public const int MaxTombstones = 1000;
+
     private readonly Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount64);
     private readonly Dictionary<Guid, Entry> entries = [];
     private readonly Dictionary<string, State> stateTable = SceneKinds.States.ToDictionary(kind => kind, _ => new State(), StringComparer.Ordinal);
-    private readonly Dictionary<Guid, string?[]> chunks = [];
+    // The snapshot being read: its id and its chunks so far.
+    private (Guid Id, string?[] Parts)? reading;
     private readonly Dictionary<int, long> answered = [];
     private readonly List<Outgoing> waiting = [];
     private bool snapshotDue;
@@ -181,6 +192,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
     private int you;
     private int controller;
     private string? thrown;
+    // The kinds the others have more of than is taken (said once), and the states that couldn't be read (logged once each).
+    private readonly HashSet<SceneKind> full = [];
+    private readonly HashSet<string> unread = new(StringComparer.Ordinal);
     // The lobby the table belongs to, and your member id when you were last in it (the table outlives a leave, for a join of the same lobby).
     private string? lobby;
     private int lastYou;
@@ -238,6 +252,9 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
 
         /// <summary>An actor of yours (your own spawn): another player's value or delete of it is never taken.</summary>
         public bool Own;
+
+        /// <summary>Made from another player's value, whoever it names as its owner: counted against <see cref="MaxTheirs"/>.</summary>
+        public bool Theirs;
 
         /// <summary>Another member's actor: the character of its maker (<see cref="ActorRecords.MakerOf"/>), who alone changes it, whatever their member id.</summary>
         public Guid? Maker;
@@ -377,6 +394,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         Watch();
         Applied = Failed = Snapshots = SnapshotChunks = SnapshotsSent = SnapshotRequests = Swept = Reverted = 0;
         Problem = null;
+        full.Clear();
         // Other members' spawns held over the lost connection: confirmed by the snapshot, or they go; with no snapshot due (the role yours, or
         // alone in the lobby) this table is the lobby's, and they are confirmed now.
         if (!snapshot && !confirmLater)
@@ -446,7 +464,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 state.Sent = null;
             state.Unacked = 0;
         }
-        chunks.Clear();
+        reading = null;
         answered.Clear();
         waiting.Clear();
         snapshotDue = askedAgain = false;
@@ -469,7 +487,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         lobby = null;
         lastYou = 0;
         entries.Clear();
-        chunks.Clear();
+        reading = null;
         answered.Clear();
         waiting.Clear();
         foreach (var state in stateTable.Values)
@@ -564,7 +582,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             // the role is on your own connection from before a drop (nobody else has control).
             if (Follow && !snapshotDue && !yoursFromBefore)
                 foreach (var (kind, state) in stateTable)
-                    if (state is { Applied: true, Latest: not null } && states.Read(kind) is { } own && own.ToJsonString() != state.Sent)
+                    if (state is { Applied: true, Latest: not null } && ReadState(kind) is { } own && own.Text != state.Sent)
                     {
                         state.Applied = false;
                         Reverted++;
@@ -574,10 +592,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         foreach (var (kind, state) in stateTable)
         {
             // A state still to be applied (back in GPose) isn't read: what the game holds then is no change.
-            if (!state.Applied || states.Read(kind) is not { } read)
-                continue;
-            var text = read.ToJsonString();
-            if (text == state.Sent)
+            if (!state.Applied || ReadState(kind) is not var (read, text) || text == state.Sent)
                 continue;
             state.Sent = text;
             state.Latest = read;
@@ -649,7 +664,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             if (result == ApplyResult.Applied)
             {
                 state.Applied = true;
-                state.Sent = states.Read(kind)?.ToJsonString();
+                state.Sent = ReadState(kind)?.Text;
                 state.Refusals = 0;
                 Applied++;
                 continue;
@@ -662,7 +677,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             state.Refusals = 0;
             // Without the role, what the game holds after the last refusal is the backstop's baseline: it isn't put back (and refused) for ever.
             if (you != controller)
-                state.Sent = states.Read(kind)?.ToJsonString();
+                state.Sent = ReadState(kind)?.Text;
             GiveUp($"The controller's {kind}", kind);
         }
     }
@@ -687,13 +702,50 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             if (known != null)
                 known.Held = known.Expired = false;
         }
-        if (!entries.TryGetValue(payload.Id, out var entry))
-            // Nothing here yet: a tombstone the value lands on. An owner who has left hands it to the controller, as Adopt does.
-            entries[payload.Id] = entry = new Entry(payload.Id, payload.Object, members.Contains(payload.Owner) ? payload.Owner : controller) { Gone = true };
         // An actor of yours changes only here.
-        else if (entry.Kind != payload.Object || entry.Own)
+        if (entries.TryGetValue(payload.Id, out var entry) && (entry.Kind != payload.Object || entry.Own))
             return;
-        Offer(entry, payload.Delete ? null : payload.Record, seq);
+        var value = payload.Delete ? null : payload.Record;
+        if (value != null && !Taken(entry, payload.Object))
+            return;
+        if (entry == null)
+            // Nothing here yet: a tombstone the value lands on. An owner who has left hands it to the controller, as Adopt does.
+            entries[payload.Id] = entry = new Entry(payload.Id, payload.Object, members.Contains(payload.Owner) ? payload.Owner : controller) { Gone = true, Theirs = true };
+        Offer(entry, value, seq);
+        if (value == null)
+            ForgetOldest();
+    }
+
+    /// <summary>
+    /// Whether another player's value of an object is taken: always for one that is here; one that isn't (never seen, or deleted) would be made,
+    /// so only while fewer than <see cref="MaxTheirs"/> of the kind were made from theirs (<paramref name="counted"/>, or counted here), else
+    /// said once.
+    /// </summary>
+    private bool Taken(Entry? entry, SceneKind kind, Dictionary<SceneKind, int>? counted = null)
+    {
+        if (entry != null && Live(entry))
+            return true;
+        if ((counted?.GetValueOrDefault(kind) ?? entries.Values.Count(other => other.Theirs && other.Kind == kind && Live(other))) < MaxTheirs)
+        {
+            // Deleted here before, by anyone: made again, it is made from theirs.
+            if (entry != null)
+                entry.Theirs = true;
+            return true;
+        }
+        if (full.Add(kind))
+        {
+            Problem = $"The other players have more than {MaxTheirs} {SceneKinds.Name(kind)}s: the rest aren't shown here. Once there are fewer, join again to see them all.";
+            log?.Invoke($"GPose Together: {Problem}");
+        }
+        return false;
+    }
+
+    /// <summary>The oldest deletes past <see cref="MaxTombstones"/> forgotten; one of yours still to go out or be answered stays.</summary>
+    private void ForgetOldest()
+    {
+        var gone = entries.Values.Where(entry => !Live(entry) && entry is { HasPending: false, Unacked: 0, RedoDelete: false }).ToArray();
+        foreach (var old in gone.OrderBy(entry => entry.HeldSeq).Take(gone.Length - MaxTombstones))
+            entries.Remove(old.Id);
     }
 
     /// <summary>The controller's whole state of a kind (the session drops it from anyone else), with its seq: kept, and applied while followed.</summary>
@@ -703,18 +755,23 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             Offer(state, payload.State, seq);
     }
 
-    /// <summary>A chunk of the controller's snapshot; once every chunk of it is here its values are offered as one batch.</summary>
+    /// <summary>
+    /// A chunk of the controller's snapshot; once every chunk of it is here its values are offered as one batch. Taken only while a snapshot is
+    /// owed (the controller's second answer to one asked again is not), and one at a time: another's chunk drops what came of the one before.
+    /// </summary>
     public void Receive(SnapPayload payload, ICollection<int> members)
     {
+        if (!snapshotDue)
+            return;
         waitingSince = clock();
-        if (!chunks.TryGetValue(payload.Id, out var parts))
-            chunks[payload.Id] = parts = new string?[payload.Count];
+        if (reading is not var (id, parts) || id != payload.Id)
+            reading = (payload.Id, parts = new string?[payload.Count]);
         if (parts.Length != payload.Count || payload.Index >= parts.Length)
             return;
         parts[payload.Index] = payload.Data;
         if (parts.Any(part => part == null))
             return;
-        chunks.Remove(payload.Id);
+        reading = null;
         ApplySnapshot(string.Concat(parts), members);
     }
 
@@ -1016,6 +1073,13 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             entry.Maker ??= ActorRecords.MakerOf(record)?.Character;
         if (seq <= entry.HeldSeq || (entry.HasPending && seq <= entry.PendingSeq))
             return;
+        // A delete of what isn't here has nothing to wait for: the tombstone's seq is the delete's now.
+        if (record == null && entry is { Gone: true, Local: null })
+        {
+            entry.HeldSeq = seq;
+            DropPending(entry);
+            return;
+        }
         entry.HasPending = true;
         entry.PendingDelete = record == null;
         entry.Pending = record;
@@ -1150,6 +1214,8 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
             return;
         }
         var mentioned = new HashSet<Guid>();
+        // Counted once and kept up: a count for each object would hold the game up for seconds on the longest snapshot.
+        var theirs = entries.Values.Where(entry => entry.Theirs && Live(entry)).CountBy(entry => entry.Kind).ToDictionary();
         foreach (var item in objects.OfType<JsonObject>())
         {
             if (item["k"]?.GetValueKind() != JsonValueKind.String || SceneKinds.Of(item["k"]!.GetValue<string>()) is not { } kind ||
@@ -1168,23 +1234,28 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
                 mentioned.Add(id);
                 continue;
             }
-            if (!entries.TryGetValue(id, out var entry))
-                // A delete of an object never seen here is a tombstone at its seq: an older value of it can't bring it back.
-                entries[id] = entry = new Entry(id, kind, members.Contains(owner) ? owner : controller) { Gone = true, HeldSeq = deleted ? seq : 0 };
-            else if (entry.Kind != kind)
+            if (entries.TryGetValue(id, out var entry) && entry.Kind != kind)
                 continue;
-            else if (entry.Own)
+            if (entry is { Own: true })
             {
                 // An actor of yours: the lobby's value of it is never taken (an id renewed since deletes it on the next read).
                 mentioned.Add(id);
                 continue;
             }
+            if (!deleted && !Taken(entry, kind, theirs))
+                continue;
+            if (entry == null)
+                // A delete of an object never seen here is a tombstone at its seq: an older value of it can't bring it back.
+                entries[id] = entry = new Entry(id, kind, members.Contains(owner) ? owner : controller) { Gone = true, Theirs = true };
             else if (members.Contains(owner))
                 entry.Owner = owner;
             mentioned.Add(id);
             // Another member's spawn held over a lost connection: the lobby still has it (a delete of it goes as any delete).
             entry.Held = entry.Expired = false;
+            var before = Live(entry);
             Offer(entry, deleted ? null : (JsonObject)record!.DeepClone(), seq);
+            if (entry.Theirs && Live(entry) != before)
+                theirs[kind] = theirs.GetValueOrDefault(kind) + (before ? -1 : 1);
         }
         foreach (var entry in entries.Values.Where(entry => entry.Kept))
         {
@@ -1203,6 +1274,7 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
         foreach (var kind in SceneKinds.States)
             if (held[kind] is JsonObject entry && entry["s"] is JsonObject state && TogetherCodec.ValidState(kind, state) && Seq(entry) is { } seq)
                 Offer(stateTable[kind], (JsonObject)state.DeepClone(), seq);
+        ForgetOldest();
         snapshotDue = false;
         Snapshots++;
         Settled(clock());
@@ -1231,6 +1303,24 @@ internal sealed class SceneSync(ISceneGame game, ISceneStates states, Func<long>
 
     private static long? Seq(JsonObject item) =>
         item["seq"]?.GetValueKind() == JsonValueKind.Number && item["seq"]!.GetValue<double>() is var number && number >= 1 && number == Math.Floor(number) ? (long)number : null;
+
+    /// <summary>
+    /// The game's state of the kind and its JSON text, or null when it can't be read, or can't be written (a number JSON can't hold): logged once,
+    /// so one such state can't take the tick's other payloads with it.
+    /// </summary>
+    private (JsonObject State, string Text)? ReadState(string kind)
+    {
+        try
+        {
+            return states.Read(kind) is { } state ? (state, state.ToJsonString()) : null;
+        }
+        catch (Exception error)
+        {
+            if (unread.Add(kind))
+                log?.Invoke($"GPose Together: the {kind} here couldn't be read, so it isn't synced: {error.Message}");
+            return null;
+        }
+    }
 
     // A game call that throws counts as a refusal: it can't hold the tick up for ever.
     private ApplyResult Run(Func<ApplyResult> apply)

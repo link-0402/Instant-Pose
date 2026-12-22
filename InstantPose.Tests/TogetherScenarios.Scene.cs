@@ -55,6 +55,10 @@ internal static partial class TogetherScenarios
         Scenarios.Run(SceneRateLimitedResent);
         Scenarios.Run(SceneShaderLightsState);
         Scenarios.Run(SceneShaderLightsFollow);
+        Scenarios.Run(SceneSnapshotOneAtATime);
+        Scenarios.Run(SceneTheirsBounded);
+        Scenarios.Run(SceneDeletesBounded);
+        Scenarios.Run(SceneStatePastFloat);
     }
 
     /// <summary>A game holding lights by address.</summary>

@@ -153,8 +153,8 @@ internal static class TogetherCodec
     /// </summary>
     public static readonly ImmutableHashSet<string> Reserved = ["light", "prop", "camera", "actor", "env", "fog", "studio", "stage", "void", "fxlights", "snap", "snapreq"];
 
-    /// <summary>The most chunks a snapshot is read in.</summary>
-    public const int MaxSnapChunks = 10_000;
+    /// <summary>The most chunks a snapshot is read in: 60 actors make 5. With the relay's frame limit it bounds what one snapshot holds.</summary>
+    public const int MaxSnapChunks = 256;
 
     /// <summary>The most status effects one status payload holds: an actor has 60 slots.</summary>
     public const int MaxStatuses = 60;

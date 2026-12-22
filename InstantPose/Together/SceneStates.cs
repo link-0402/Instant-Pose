@@ -37,6 +37,9 @@ internal static class SceneStates
     /// <summary>The longest layout, group, option or stage id read.</summary>
     public const int MaxText = 256;
 
+    /// <summary>The farthest a place's coordinate is read, either way: far past any zone.</summary>
+    public const float MaxPlace = 100_000;
+
     public static JsonObject Write(StudioState state)
     {
         var choices = new JsonObject();
@@ -188,7 +191,7 @@ internal static class SceneStates
 
     private static JsonArray? Point(Vector3? at) => at is { } point ? new JsonArray(point.X, point.Y, point.Z) : null;
 
-    /// <summary>Three finite numbers or null under the key (false when it is missing or anything else).</summary>
+    /// <summary>Three numbers within <see cref="MaxPlace"/> or null under the key (false when it is missing or anything else).</summary>
     private static bool Point(JsonObject node, string name, out Vector3? point)
     {
         point = null;
@@ -196,7 +199,8 @@ internal static class SceneStates
             return false;
         if (value == null)
             return true;
-        if (value is not JsonArray { Count: 3 } list || list.Any(item => item?.GetValueKind() != JsonValueKind.Number || !double.IsFinite(item.GetValue<double>())))
+        // Read as the float it becomes: 1e300 is finite as a double and infinite as a float.
+        if (value is not JsonArray { Count: 3 } list || list.Any(item => item?.GetValueKind() != JsonValueKind.Number || !(MathF.Abs(item.GetValue<float>()) <= MaxPlace)))
             return false;
         point = new Vector3(list[0]!.GetValue<float>(), list[1]!.GetValue<float>(), list[2]!.GetValue<float>());
         return true;
