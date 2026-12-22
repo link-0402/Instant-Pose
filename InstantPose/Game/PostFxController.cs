@@ -71,6 +71,12 @@ internal sealed class PostFxController(IPostFxHost host)
     public DropShadowSettings DropShadow { get; private set; } = DropShadowSettings.Default;
     public bool Bypass { get; private set; }
 
+    /// <summary>Whether a still is being taken: the host then draws with no effect on too, since its pictures come from there.</summary>
+    public bool Capturing { get; private set; }
+
+    /// <summary>Whether the host has anything to do: an effect on, or a still being taken.</summary>
+    public bool NeedsHost => AnyEnabled || Capturing;
+
     public bool AnyEnabled =>
         DepthLighting.Enabled || Backdrop.Enabled || HeightFog.Enabled || Particles.Enabled ||
         GodRays.Enabled || BloomFlare.Enabled || BokehDof.Enabled || ColorGrade.Enabled ||
@@ -293,6 +299,13 @@ internal sealed class PostFxController(IPostFxHost host)
         Sync();
     }
 
+    /// <summary>Keeps the host drawing while a still is taken, whatever the effects do.</summary>
+    public void SetCapturing(bool capturing)
+    {
+        Capturing = capturing;
+        Sync();
+    }
+
     /// <summary>The effects on as a record, without the fog (saved with the environment now); null when none is on.</summary>
     public PostFxRecord? CaptureRecord()
     {
@@ -376,7 +389,7 @@ internal sealed class PostFxController(IPostFxHost host)
 
     private void Sync()
     {
-        if (AnyEnabled)
+        if (NeedsHost)
             host.SyncHooks(anyActive: true);
         else
             host.Disable();

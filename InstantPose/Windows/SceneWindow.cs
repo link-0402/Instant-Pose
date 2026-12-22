@@ -368,6 +368,7 @@ internal sealed class SceneWindow : ToolWindow
                     posing.World.Draw(session);
                     break;
                 case ScenePick.Effects:
+                    posing.Still.Draw(session);
                     posing.Effects.Draw(session, posing.Places);
                     break;
                 case ScenePick.LightFolder:

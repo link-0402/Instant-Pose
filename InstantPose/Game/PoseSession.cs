@@ -162,6 +162,12 @@ internal sealed class PoseSession : IDisposable
             PostFxHost = new PostFxHost(() => GPose.IsGPosing, hooks, log, pluginInterface.GetPluginConfigDirectory());
             PostFx = new PostFxController(PostFxHost);
             PostFxHost.ResolveDropShadowSubjects = ResolveDropShadowSubjects;
+            // The still's camera shift goes in the matrix load the cutscene calls; its pictures come from the effects' own place in the frame.
+            var stillFrames = new StillCapture(device => new Graphics.StillAccumulator(device));
+            PostFxHost.Still = stillFrames;
+            StillGame = new StillGame(hooks, CameraHooks.MatrixLoadScan, () => GPose.IsGPosing, () => Cutscene.State != CutsceneState.Stopped, UnfrozenActors, log);
+            Still = new StillRun(StillGame, stillFrames, () => PostFx.BokehDof, ResolveFocusEyeWorld, PostFx.SetCapturing,
+                (picture, folder) => PictureSaver.Save(picture, folder, DateTime.Now), (error, message) => log.Warning(error, message)) { DrawProblem = () => PostFx.Status.Problem };
             PostFxPresets = new PostFxPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             EnvironmentPresets = new EnvironmentPresetStore(pluginInterface.GetPluginConfigDirectory(), EnvironmentPresetStore.LoadBuiltIn(message => log.Warning(message)), message => log.Warning(message));
             FestivalSheet = LoadFestivals(log);
@@ -171,7 +177,7 @@ internal sealed class PoseSession : IDisposable
             Hooks =[GPose.EnterHook, GPose.ExitHook, Tracker.InitHook, Tracker.DtorHook, Tracker.TerminateHook, Skeletons.UpdateBonePhysics, Skeletons.FinalizeSkeletons,
                 Models.SetPositionHook, Spawner.GuardHook, TargetName.NameHook, CameraHooks.UpdateHook, CameraHooks.SceneViewHook, CameraHooks.CollisionHook,
                 CameraHooks.OrbitHook, WorldHooks.CopyHook, WorldHooks.UpdateHook, WorldHooks.WaterHook, WorldHooks.TimeHook, AppearanceHooks.CreateHook,
-                AppearanceHooks.EnableDrawHook, PostFxHost.OMSetRenderTargetsHook, PostFxHost.PresentHook, PostFxHost.ResizeBuffersHook];
+                AppearanceHooks.EnableDrawHook, PostFxHost.OMSetRenderTargetsHook, PostFxHost.PresentHook, PostFxHost.ResizeBuffersHook, StillGame.Hook];
 
             GPose.StateChanged += OnGPoseChanged;
             Tracker.ActorRemoved += OnActorRemoved;
@@ -588,6 +594,22 @@ internal sealed class PoseSession : IDisposable
 
     private float postFxElapsed;
 
+    /// <summary>The high-quality still's hook on the camera's matrix load, on only during a run.</summary>
+    public StillGame StillGame { get; } = null!;
+
+    /// <summary>The high-quality still: started by the Effects page and the Bridge, stepped every tick, stopped on every exit. Framework thread only.</summary>
+    public StillRun Still { get; } = null!;
+
+    /// <summary>The GPose actors whose motion isn't frozen, which a still would blur.</summary>
+    private unsafe int UnfrozenActors()
+    {
+        var count = 0;
+        foreach (var actor in Tracker.Actors)
+            if (Tracker.Validate(actor) is var character && character != null && !GPoseService.MotionFrozen(character))
+                count++;
+        return count;
+    }
+
     /// <summary>The water freeze and the house's brightness and SSAO, set by the World editor and the Bridge, put back with the rest of the world. Framework thread only.</summary>
     public WorldWaterHousing WorldWaterHousing { get; } = null!;
 
@@ -750,8 +772,11 @@ internal sealed class PoseSession : IDisposable
             WorldVoid.Tick(framework.UpdateDelta.TotalSeconds);
             Models.Tick();
             var dt = (float)Math.Max(0.0, framework.UpdateDelta.TotalSeconds);
-            postFxElapsed += dt;
-            if (GPose.IsGPosing && PostFx.AnyEnabled)
+            Still.Tick();
+            // Grain, particles and mist hold still while a still is taken.
+            if (!Still.Running)
+                postFxElapsed += dt;
+            if (GPose.IsGPosing && PostFx.NeedsHost)
                 PostFxHost.Tick(PostFx, Lights, ResolveFocusEyeWorld, dt, postFxElapsed);
         }
         catch (Exception error)
@@ -768,6 +793,8 @@ internal sealed class PoseSession : IDisposable
             YourCopy.Step();
             return;
         }
+        // A still's camera shift before anything else.
+        Still.Stop("GPose ended");
         // The animations first, before any redraw a restore below starts: each actor still there gets its own base and mode back as fields.
         Animations.GPoseEnded();
         // The bone links first and silently: the lights and props they move go below, and the actors' removal would note each one.
@@ -881,6 +908,7 @@ internal sealed class PoseSession : IDisposable
     /// </summary>
     public void RestoreSceneParts(string reason)
     {
+        Still.Stop(reason);
         BoneLinks.Clear();
         Cutscene.Abort(reason);
         Cameras.Clear();
@@ -979,6 +1007,7 @@ internal sealed class PoseSession : IDisposable
     {
         try
         {
+            Still.Stop(reason);
             BoneLinks.Clear();
             if (Lights.Forget() is var count and > 0)
                 log.Information($"Forgot {count} {(count == 1 ? "light" : "lights")} without touching them: {reason}.");
@@ -1192,6 +1221,9 @@ internal sealed class PoseSession : IDisposable
     public void Dispose()
     {
         framework.Update -= OnUpdate;
+        // A still's camera shift before anything else, and its hook.
+        Still?.Close();
+        StillGame?.Dispose();
         // The animations first, while the actors are tracked and before any restore below redraws one: each actor still there in GPose gets
         // its speeds, base and mode back and plays its own base again; not while the game shuts down (nothing is touched then).
         if (Animations != null && !framework.IsFrameworkUnloading)

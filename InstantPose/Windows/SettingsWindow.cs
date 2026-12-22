@@ -222,6 +222,8 @@ internal sealed class SettingsWindow : ToolWindow
                 editor.CameraUndoSize = let;
             heldUndoSize = null;
         }
+        ImGui.Spacing();
+        posing.Still.DrawSettings();
         if (posing.ImagePose is { } imagePose)
         {
             ImGui.Spacing();

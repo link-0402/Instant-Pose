@@ -63,6 +63,7 @@ public sealed class Plugin : IAsyncDalamudPlugin
     private PoseThumbnailJob? thumbnailJob;
     private ActorRoster? roster;
     private FreeCameraKeys? freeKeys;
+    private StillKeys? stillKeys;
     private CutsceneKeys? cutsceneKeys;
     private ReferenceImageWindows? references;
     private readonly ITextureReadbackProvider readback;
@@ -283,6 +284,8 @@ public sealed class Plugin : IAsyncDalamudPlugin
         StopScene();
         if (cutsceneKeys != null)
             framework.Update -= cutsceneKeys.Tick;
+        if (stillKeys != null)
+            framework.Update -= stillKeys.Tick;
         if (freeKeys != null)
             framework.Update -= freeKeys.Tick;
         if (roster != null)
@@ -340,6 +343,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             // After the session's handler, so the tracker has run this tick.
             roster = new ActorRoster(session, editor, configuration, settings.Save, targets, objects, () => sceneWindow.IsOpen, log);
             framework.Update += roster.Tick;
+            // Before the free camera's, so an Escape that stops a still doesn't also leave it.
+            stillKeys = new StillKeys(session, keys);
+            framework.Update += stillKeys.Tick;
             freeKeys = new FreeCameraKeys(session, editor, configuration, settings.Save, keys);
             framework.Update += freeKeys.Tick;
             posingWindow.FreeKeys = freeKeys;
@@ -437,6 +443,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
             if (cutsceneKeys != null)
                 framework.Update -= cutsceneKeys.Tick;
             cutsceneKeys = null;
+            if (stillKeys != null)
+                framework.Update -= stillKeys.Tick;
+            stillKeys = null;
             if (freeKeys != null)
                 framework.Update -= freeKeys.Tick;
             freeKeys = null;

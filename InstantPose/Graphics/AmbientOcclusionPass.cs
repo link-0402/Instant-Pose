@@ -169,7 +169,7 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
             lastKey = key;
             accumulated = Math.Min(accumulated + 1, 1 << 20);
         }
-        cb.NoiseIndex = (accumulated - 1) % 64;
+        cb.NoiseIndex = NoiseIndex(accumulated, ctx.FrameIndex, ctx.Frame.Averaged);
         cb.TemporalBlend = MathF.Max(1f / accumulated, 1f / MaxBlendFrames);
         cb.HistoryValid = accumulated > 1 ? 1f : 0f;
 
@@ -489,6 +489,12 @@ internal sealed unsafe class AmbientOcclusionPass : IPostFxPass
 
         return true;
     }
+
+    /// <summary>
+    /// Which of the 64 noise patterns a frame draws: the history's own count, so a history started over begins the same each time; while a still
+    /// averages frames, the running frame's, or every one of them after a lens shift would have the same noise.
+    /// </summary>
+    internal static int NoiseIndex(int accumulated, long frameIndex, bool averaged) => averaged ? (int)(frameIndex % 64) : (accumulated - 1) % 64;
 
     /// <summary>What the history was accumulated under; any change starts it over.</summary>
     private readonly record struct HistoryKey(

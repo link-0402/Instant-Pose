@@ -136,7 +136,7 @@ internal sealed unsafe partial class FreeCameraKeys(PoseSession session, PoseEdi
         var io = ImGui.GetIO();
         var gameKeyboard = !io.WantTextInput && GameInFront() && !ShortcutKeys.GameTyping();
         var game = gameKeyboard && !io.WantCaptureKeyboard;
-        if (game && !escapeHeld && ShortcutKeys.Down(VirtualKey.ESCAPE))
+        if (game && !escapeHeld && !session.Still.EscapeHeld && ShortcutKeys.Down(VirtualKey.ESCAPE))
         {
             keys.TakeFromGame(VirtualKey.ESCAPE);
             escapeHeld = true;

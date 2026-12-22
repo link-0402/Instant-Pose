@@ -241,6 +241,18 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public Dictionary<uint, StageLayerSet> StageLayerSets { get; set; } = [];
 
+    /// <summary>The folder high-quality stills are saved in; null for <see cref="Game.PictureSaver.DefaultFolder"/>.</summary>
+    public string? StillFolder { get; set; }
+
+    /// <summary>The frames a high-quality still averages: one of <see cref="Game.StillOptics.Counts"/>.</summary>
+    public int StillFrames { get; set; } = 64;
+
+    /// <summary>The frames drawn after each of a still's camera shifts before one is taken, so DLSS or TAA settle.</summary>
+    public int StillSettleFrames { get; set; } = 2;
+
+    /// <summary>Whether a still makes the depth of field's blur itself, by moving the camera over a lens opening.</summary>
+    public bool StillRealDof { get; set; }
+
     /// <summary>
     /// GPose Together's relay (gpose-together-map section 3.7, relay/ on Cloudflare Workers): its address without the <c>/v1/lobby/</c> path.
     /// Fixed, not a setting: no build offers a way to change it. The <c>TogetherRelay</c> key earlier builds saved is no longer read. No lobby

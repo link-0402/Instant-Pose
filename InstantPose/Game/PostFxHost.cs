@@ -203,6 +203,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
     /// </summary>
     public Func<DropShadowSubjects>? ResolveDropShadowSubjects { get; set; }
 
+    /// <summary>Takes the high-quality still's pictures: handed each one after the effects and before the UI; null before the session sets it.</summary>
+    public StillCapture? Still { get; set; }
+
     public string? LastParticleProblem => lastParticleProblem;
     public bool LastLutLoaded => lastLutLoaded;
     public int LastLutSize => lastLutSize;
@@ -375,7 +378,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
         if (disposed)
             return;
 
-        if (!controller.AnyEnabled || !inGPose())
+        if (!controller.NeedsHost || !inGPose())
         {
             lastDropShadowBoxCount = 0;
             Disable();
@@ -401,6 +404,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             return;
 
         var camera = GameCamera.Read();
+        if (Still is { } still)
+            camera = still.Camera(camera);
         var (nearPlane, farPlane) = ReadPlanes();
         var depthSel = depthTarget.Read(DepthMode.WithHairStrands);
         var depthTex = depthSel is { Resource: not 0 } sel ? (nint)sel.Resource : 0;
@@ -443,7 +448,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             camera: camera,
             linkedLightWorld: linkedLight);
 
-        var dof = controller.BokehDof;
+        // A still whose blur the lens makes has none from the effect.
+        var dof = Still?.RealDof == true ? controller.BokehDof with { Enabled = false } : controller.BokehDof;
         var targetFocus = dof.ManualDistance;
         var eyeResolved = false;
         if (dof.Enabled && camera is { View: var camView })
@@ -472,7 +478,8 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             }
         }
 
-        smoothedFocusDist = DofMath.SmoothDistance(smoothedFocusDist, targetFocus, dt, dof.FocusSmoothing);
+        if (Still?.RealDof != true)
+            smoothedFocusDist = DofMath.SmoothDistance(smoothedFocusDist, targetFocus, dt, dof.FocusSmoothing);
         lastEyeTargetResolved = eyeResolved;
 
         var builtDof = DofMath.Build(
@@ -595,6 +602,7 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
             ReversedZ = reversedZ,
             IsOrtho = isOrtho,
             Bypass = controller.Bypass,
+            Averaged = Still?.Shot != null,
             View = camera?.View ?? Matrix4x4.Identity,
             Projection = camera?.Projection ?? Matrix4x4.Identity,
             InvViewProj = invViewProj,
@@ -1764,6 +1772,9 @@ internal sealed unsafe class PostFxHost : IPostFxHost, IDisposable
                         Interlocked.Increment(ref fallbackFrames);
                     lastWasPreUi = isPreUi;
                     lastProblem = pipeline.Problem ?? gbufCapture?.Problem ?? hairGBufCapture?.Problem;
+                    // At Present the UI and other plugins' windows are in the picture already.
+                    if (isPreUi)
+                        Still?.OnPicture(targetDevice, context, cachedBackbufferTex);
                 }
                 else
                 {

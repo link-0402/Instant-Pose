@@ -21,6 +21,8 @@ internal struct PostFxFrameData
     public bool ReversedZ { get; set; }
     public bool IsOrtho { get; set; }
     public bool Bypass { get; set; }
+    /// <summary>A still averages frames whose camera moves over a lens: noise must differ from frame to frame even when a history starts over.</summary>
+    public bool Averaged { get; set; }
     public Matrix4x4 View { get; set; }
     public Matrix4x4 Projection { get; set; }
     public Matrix4x4 InvViewProj { get; set; }

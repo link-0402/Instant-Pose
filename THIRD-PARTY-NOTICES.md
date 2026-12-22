@@ -1,7 +1,7 @@
 # Third-party notices
 
 Instant Pose is licensed under GPL-3.0; see [LICENSE](LICENSE). It adapts code from the projects below (Brio,
-Ktisis and Instant Edit are GPL-3.0, Anamnesis MIT), and the Havok load of the Animation window's skeleton check follows VFXEditor (GPL-3.0) through
+Ktisis, Instant Edit and Lumia Studio are GPL-3.0, Anamnesis MIT), and the Havok load of the Animation window's skeleton check follows VFXEditor (GPL-3.0) through
 Instant Edit; see [VFXEditor](#vfxeditor). No source or binary of theirs is bundled or loaded; the adapted parts live in Instant Pose's own files.
 It also ships the binaries of the LuminaSupplemental.Excel, K4os.Compression.LZ4.Legacy and Microsoft.ML.OnnxRuntime packages and those of their
 dependencies, unmodified; see [Packages](#packages) at the end. Pose from image ports InstantHMR's preprocessing (Apache-2.0); see [InstantHMR](#instanthmr). Window size comes from WindowResize+; see [WindowResize+](#windowresize). The MCDF character file format is Mare's (MIT); see [MCDF](#mcdf).
@@ -969,6 +969,15 @@ The model files are downloaded only on the user's request, after a consent that 
 `fcde80ffe1181c946ef99251484c80083e8faede`: `instanthmr-medium.onnx` and `mhr-body.onnx`, pinned by size and SHA-256, with the repository's
 `LICENSE` kept beside them. They are under the SAM License, and the model card states "the nano, tiny, small and medium weights are for
 non-commercial use only". The user may instead point Instant Pose at a folder that already has them; the same check applies.
+
+# Lumia Studio
+
+[Lumia Studio](https://github.com/Avalandor/Lumia-Studio) by Avalandor (GPL-3.0), revision `70cf4ea5d92c00913d845cca79631a0287d20eaa`.
+
+- `LumiaStudio/Optics/StackedDofController.cs`: real depth of field by averaging frames, the camera shifted over a lens opening after the game's
+  own matrix load, both projections sheared so the focus distance stays still, and a shift that stops when its tick does, in
+  `InstantPose/Game/StillOptics.cs` and `InstantPose/Game/StillGame.cs`. Changes: only the render camera is written, never the scene camera; the
+  matrices are put back at the end; the lens points come from the depth of field effect's own shape.
 
 # Packages
 

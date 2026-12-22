@@ -76,6 +76,12 @@
     <Compile Include="..\InstantPose\Game\DropShadow.cs" Link="Plugin\DropShadow.cs" />
     <Compile Include="..\InstantPose\Game\PostFxRecord.cs" Link="Plugin\PostFxRecord.cs" />
     <Compile Include="..\InstantPose\Game\PostFxController.cs" Link="Plugin\PostFxController.cs" />
+    <Compile Include="..\InstantPose\Game\StillOptics.cs" Link="Plugin\StillOptics.cs" />
+    <Compile Include="..\InstantPose\Game\StillCapture.cs" Link="Plugin\StillCapture.cs" />
+    <Compile Include="..\InstantPose\Game\StillRun.cs" Link="Plugin\StillRun.cs" />
+    <Compile Include="..\InstantPose\Game\PictureSaver.cs" Link="Plugin\PictureSaver.cs" />
+    <Compile Include="..\InstantPose\Graphics\PngFile.cs" Link="Plugin\Graphics\PngFile.cs" />
+    <Compile Include="..\InstantPose\Graphics\StillAccumulator.cs" Link="Plugin\Graphics\StillAccumulator.cs" />
     <Compile Include="..\InstantPose\Graphics\D3D11Interop.cs" Link="Plugin\Graphics\D3D11Interop.cs" />
     <Compile Include="..\InstantPose\Graphics\GBufferCapture.cs" Link="Plugin\Graphics\GBufferCapture.cs" />
     <Compile Include="..\InstantPose\Graphics\IPostFxPass.cs" Link="Plugin\Graphics\IPostFxPass.cs" />

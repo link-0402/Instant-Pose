@@ -156,6 +156,7 @@ internal sealed class PosingWindow : ToolWindow
         ActorPresets = new PresetPanel(CloseOnEscape);
         World = new WorldPanel(textures, data, CloseOnEscape);
         Effects = new EffectsPanel(CloseOnEscape);
+        Still = new StillPanel(config, save, CloseOnEscape);
         ShaderLights = new ShaderLightsPanel(CloseOnEscape);
         lights = new LightPanel(textures, CloseOnEscape, keys);
         ActorPanel = new ActorPanel(this);
@@ -208,6 +209,9 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>The native Pre-UI post-processing effects editor, separate from the World panel.</summary>
     internal EffectsPanel Effects { get; }
+
+    /// <summary>The high-quality still's controls, above the effects, and its Settings block.</summary>
+    internal StillPanel Still { get; }
 
     /// <summary>The shader PBR lights' editor, which the main window's details draw while the Lights group's Shader lights row is picked.</summary>
     internal ShaderLightsPanel ShaderLights { get; }
@@ -470,9 +474,10 @@ internal sealed class PosingWindow : ToolWindow
 
     /// <summary>
     /// Whether a hotkey on Escape ran its action this frame (<see cref="HandleKeys"/>, from this window's draw or <see cref="FrameEnd"/>): every
-    /// window's Escape guard counts it, so one press never both runs the action and closes a window, whatever the draw order.
+    /// window's Escape guard counts it, so one press never both runs the action and closes a window, whatever the draw order. So does the Escape
+    /// that stopped a still, until it is let go.
     /// </summary>
-    internal bool EscapeRanThisFrame => escapeRanFrame == ImGui.GetFrameCount();
+    internal bool EscapeRanThisFrame => escapeRanFrame == ImGui.GetFrameCount() || Editor?.Session.Still.EscapeHeld == true;
 
     /// <summary>With the window being drawn in front and nothing taking text, a flying free camera's keys still move it, and the cutscene's keys still run.</summary>
     internal void ShareKeyboard()
@@ -1842,10 +1847,10 @@ internal sealed class PosingWindow : ToolWindow
         if (ImGui.IsAnyItemActive() || PopupBlocks())
             return;
         var flying = FreeKeys?.Flying == true;
-        var leftOnEscape = FreeKeys?.EscapeHeld == true;
+        var leftOnEscape = FreeKeys?.EscapeHeld == true || editor.Session.Still.EscapeHeld;
         foreach (var key in Hotkeys.Keys(table))
         {
-            if (Hotkeys.YieldsToCamera(table, key, focused, flying, leftOnEscape))
+            if (Hotkeys.YieldsToCamera(table, key, focused, flying, leftOnEscape) || key == Hotkeys.Escape && editor.Session.Still.EscapeHeld)
                 continue;
             // Clear selection with nothing selected isn't asked about: asked, its key would be taken, and an Escape couldn't close the window.
             // Nor is an action that doesn't run now (Hotkeys.Runs): asking takes its key from the game.
