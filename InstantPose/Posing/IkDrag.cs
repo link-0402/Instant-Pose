@@ -49,6 +49,7 @@ internal sealed class IkDrag : IContactArm
     private readonly Func<int, bool>? locked;
     private readonly ArmChain? arm;
     private readonly bool holdHead;
+    private readonly ReachWay way = new();
 
     /// <summary>
     /// The IK of a gesture on bone <paramref name="primary"/> of <paramref name="skeleton"/> (its part's), with <paramref name="selected"/>
@@ -155,8 +156,11 @@ internal sealed class IkDrag : IContactArm
         _ => [],
     };
 
-    /// <summary>Every bone that carries skin along while a move runs: <see cref="Touches"/>, and the hips a hip drag moves.</summary>
-    public IEnumerable<int> Carries => Moves == IkMove.Hips ? Touches.Append(hips) : Touches;
+    /// <summary>
+    /// Every bone that carries skin along while a move runs: <see cref="Touches"/>, and the hips a hip drag moves with the back's base that goes
+    /// with them (<see cref="HipSolver.Carried"/>), held hands or not.
+    /// </summary>
+    public IEnumerable<int> Carries => Moves == IkMove.Hips ? Touches.Append(hips).Concat(HipSolver.Carried(skeleton) is var back and >= 0 ? [back] : []) : Touches;
 
     /// <summary>
     /// What a move of <paramref name="name"/> solves: which solve, the hips, the chain it bends and its rest, the bones it holds, every
@@ -218,6 +222,9 @@ internal sealed class IkDrag : IContactArm
     /// <summary>Where the last whole-arm reach settled its aim (<see cref="IkMove.ArmReach"/> only).</summary>
     public ArmStage Stage { get; private set; }
 
+    /// <summary>The last solve is the pose shown: a whole arm stays on its way round a body from there (<see cref="ReachWay"/>). Once for each pose sent.</summary>
+    public void Keep() => way.Keep();
+
     /// <summary>
     /// <paramref name="pose"/> (model space, the gesture's start) with the move's solve: the primary bone aimed at its place there plus
     /// <paramref name="move"/> (model space), a limb turned about the line to the aim by <paramref name="bend"/> degrees.
@@ -251,7 +258,7 @@ internal sealed class IkDrag : IContactArm
                 HeadSolver.Solve(skeleton, local, model, hips, chain!, aim, anchors.AsSpan(), pose);
                 break;
             case IkMove.ArmReach:
-                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, Obstacle ?? arm!.Body, BackGazed, ArmCap);
+                (Stage, _) = ArmReachSolver.Solve(skeleton, local, model, arm!, aim, bend, holdHead, start, Obstacle ?? arm!.Body, BackGazed, ArmCap, way);
                 obstacle = Obstacle != null ? "surface" : arm!.Body != null ? "capsules" : "none";
                 Reached = true;
                 break;

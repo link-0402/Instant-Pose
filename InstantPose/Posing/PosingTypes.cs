@@ -29,6 +29,7 @@ global using PinChainShape = LinkIk.Posing.PinChainShape;
 global using PinSolver = LinkIk.Posing.PinSolver;
 global using PinSpec = LinkIk.Posing.PinSpec;
 global using PoseRig = LinkIk.Posing.PoseRig;
+global using ReachWay = LinkIk.Posing.ReachWay;
 global using RigBone = LinkIk.Posing.RigBone;
 global using TurnIkState = LinkIk.Posing.TurnIkState;
 global using TurnSolver = LinkIk.Posing.TurnSolver;

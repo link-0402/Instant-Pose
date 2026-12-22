@@ -341,6 +341,7 @@ internal sealed partial class PosingOverlay : Window
         }
         if (editor.Drag != DragSource.Mouse)
             return;
+        editor.FrameSeconds = ImGui.GetIO().DeltaTime;
         if (!dragging)
         {
             editor.GizmoEnd();

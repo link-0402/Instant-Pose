@@ -431,7 +431,12 @@ internal static class HandContactScenarios
         var report = drag.Last;
         var settled = contact.Apply(rig.Pose, plain, aim, 0, full: true);
         Assertions.Check(contact.Last is { Snapped: true, OutOfReach: true }, $"the ball is out of reach ({Describe(contact.Last)})");
-        Assertions.Check(ReferenceEquals(settled, plain), "the hand stays where the drag left it, bit for bit");
+        // Only a finger the drag left inside the ball may move: it comes out as far as hand contact brings any finger.
+        var fingers = palm.Fingers.Chains.SelectMany(chain => chain.Bones).ToHashSet();
+        Assertions.Check(Enumerable.Range(0, plain.Length).All(b => fingers.Contains(b) || settled[b] == plain[b]), "the hand stays where the drag left it, bit for bit");
+        float Deepest(MotionTransform[] pose) => palm.Fingers.Chains.SelectMany(chain => PalmRig.Parts(chain, pose)).Max(part => -contact.Surface!.Signed(part, .1f, out _, true));
+        Assertions.Check(Deepest(settled) <= HandContactDrag.TipInside && Deepest(settled) <= MathF.Max(Deepest(plain), 0) + 1e-6f,
+            $"and no finger is left deep inside the ball ({Deepest(plain) * 1000:F1} mm as dragged, {Deepest(settled) * 1000:F1} after)");
         Assertions.Check(settled[hand] != rig.Pose[hand], "not back where the drag began");
         Assertions.Check(drag.Last is { } last && last.Aim == report!.Aim && last.Miss == report.Miss, "the drag's report is the plain solve's");
         Assertions.Check(ContactDrags.OutOfReach.StartsWith("Out of reach", StringComparison.Ordinal), "the status line says Out of reach");

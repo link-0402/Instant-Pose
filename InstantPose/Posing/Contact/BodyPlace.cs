@@ -322,15 +322,15 @@ internal static class BodyPlace
     public static string Label(PlaceSpot spot, string? owner) => owner == null ? spot.RegionName : $"{spot.RegionName}\n{owner}";
 
     /// <summary>
-    /// What a place said: where the hand went, or how far short of the spot it stopped (whole centimetres, at least 1); and a fingertip the
-    /// solve couldn't bring out of a body (<see cref="HandContactResult.InsideFinger"/>), with how deep it still lies.
+    /// What a place said: where the hand went, or how far short of the spot it stopped (whole centimetres, at least 1); and a finger the
+    /// solve couldn't bring out of a body (<see cref="HandContactResult.InsideFinger"/>: a tip or a knuckle), with how deep it still lies.
     /// </summary>
     public static string Result(HandContactResult? contact, PlaceSpot spot, string? owner)
     {
         if (contact is not { Snapped: true })
             return "Couldn't place the hand there.";
         var still = contact.InsideFinger is { } finger
-            ? $"; the {(finger == "thumb" ? "thumb tip" : finger + " fingertip")} is still {PoseHints.Centimetres(contact.InsideDepth)} inside."
+            ? $"; the {(finger == "thumb" ? finger : finger + " finger")} is still {PoseHints.Centimetres(contact.InsideDepth)} inside."
             : ".";
         if (contact.OutOfReach)
             return (contact.Miss is { } miss ? $"Out of reach: the hand stops {MathF.Max(1, MathF.Round(miss * 100)):0} cm short" : "Out of reach") + still;

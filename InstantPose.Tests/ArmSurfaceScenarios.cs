@@ -23,6 +23,7 @@ internal static class ArmSurfaceScenarios
         Scenarios.Run(UnmovedPoseReadsAsTheStaticSurface);
         Scenarios.Run(CrossBodyArmStaysOutOfTheMesh);
         Scenarios.Run(ReachableAimLeavesTheBackStill);
+        Scenarios.Run(TheArmKeepsItsWayRound);
         Scenarios.Run(InsideHintThresholds);
         Scenarios.Run(InsideHintNeedsAnEditedHand);
         Scenarios.Run(InsideHintNamesThePartner);
@@ -279,6 +280,33 @@ internal static class ArmSurfaceScenarios
             $"an aim past reach leans the back and keeps the arm out ({far.Last.Solver}, {Sunk(rig, mesh, leaned) * 1000:F1} mm)");
     }
 
+    static void TheArmKeepsItsWayRound()
+    {
+        // A hand moved to and fro in front of the chest: where two ways round cost nearly the same, the arm goes on the one it was shown on.
+        var rig = HandContactScenarios.Build();
+        var mesh = Posed(rig, Body());
+        var elbow = rig.At("j_ude_b_l");
+        var (kept, untold, apart, tried) = (0, 0, 0f, 0);
+        for (var y = 1.0f; y <= 1.4f; y += .05f)
+            for (var z = .1f; z <= .22f; z += .03f)
+            {
+                var drag = Drag(rig, mesh);
+                for (var i = 0; i <= 40; i++)
+                {
+                    var aim = new Vector3(.25f - .4f * (i <= 20 ? i : 40 - i) / 20, y, z);
+                    var fresh = Drag(rig, mesh).MoveTo(rig.Pose, aim, 0);
+                    var first = drag.MoveTo(rig.Pose, aim, 0);
+                    untold += first.SequenceEqual(drag.MoveTo(rig.Pose, aim, 0)) ? 0 : 1;
+                    drag.Keep();
+                    var gone = Vector3.Distance(first[elbow].Position, fresh[elbow].Position);
+                    (tried, kept, apart) = (tried + 1, kept + (gone > .01f ? 1 : 0), MathF.Max(apart, gone));
+                }
+            }
+        Console.WriteLine($"  to and fro before the chest: {kept} of {tried} poses on the way the arm was on, not the one a new drag takes, up to {apart * 100:F1} cm of elbow apart");
+        Assertions.Check(untold == 0, $"a solve that isn't shown changes nothing ({untold})");
+        Assertions.Check(kept > 0, $"a drag told which pose is shown keeps the arm's way ({kept})");
+    }
+
     // ---- The hand inside body hint ----
 
     /// <summary>The left palm's centre with the rig at rest, and a ball of <paramref name="depth"/> radius around it on <paramref name="actor"/>.</summary>
@@ -292,11 +320,11 @@ internal static class ArmSurfaceScenarios
     static void InsideHintThresholds()
     {
         var rig = HandContactScenarios.Build();
-        foreach (var (depth, severity) in new (float, HintSeverity?)[] { (0.01f, null), (0.03f, HintSeverity.Warn), (0.05f, HintSeverity.Bad) })
+        foreach (var (depth, severity) in new (float, HintSeverity?)[] { (0.01f, null), (0.018f, null), (0.03f, HintSeverity.Warn), (0.05f, HintSeverity.Bad) })
         {
             var (palm, surface) = PalmIn(rig, depth);
             var (hint, centre) = HandInside.Check(palm, rig.Pose, surface, actor => actor == Own ? null : "Partner");
-            Assertions.Check(hint?.Severity == severity, $"a palm {depth * 100:0} cm in: {severity?.ToString() ?? "no hint"} ({hint?.Severity.ToString() ?? "none"}, {hint?.Degrees:F2} cm)");
+            Assertions.Check(hint?.Severity == severity, $"a palm {depth * 100:0.#} cm in: {severity?.ToString() ?? "no hint"} ({hint?.Severity.ToString() ?? "none"}, {hint?.Degrees:F2} cm)");
             Assertions.Check(Vector3.Distance(centre, palm.CentreOf(rig.Pose[palm.Hand])) < 1e-5f, "the check gives the palm centre for the fix");
             if (hint is not { } found)
                 continue;
@@ -305,6 +333,8 @@ internal static class ArmSurfaceScenarios
             Assertions.Check(PoseHints.Describe(found) == $"Left hand is {depth * 100:0} cm inside the body", $"worded \"{PoseHints.Describe(found)}\"");
             Assertions.Check(PoseHints.BonesOf(found).SequenceEqual(["j_te_l"]), "its ring goes on the hand's dot");
         }
+        // A finger brought out just to hand contact's mark rests well, and the body's breath may take it a little past that.
+        Assertions.Check(HandInside.Warn >= HandContactDrag.TipInside + .004f, "a hint starts clear of the depth hand contact leaves a finger at");
         // A fingertip past the mark counts as the palm would: a ball around the index tip alone.
         var palmRig = PalmRig.For(rig.Skeleton, "j_te_l")!;
         var tip = PalmRig.Points(palmRig.Fingers.Chains.First(chain => chain.Finger == HandFinger.Index), rig.Pose)[^1];

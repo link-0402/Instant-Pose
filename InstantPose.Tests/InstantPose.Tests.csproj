@@ -316,6 +316,7 @@
     <Compile Include="..\LinkIk\LinkIk.Tests\MadeFiles.cs" Link="Support\MadeFiles.cs" />
     <!-- The hand inside body hint (ArmSurfaceScenarios.cs) and the limbs kept out of bodies (KeepOutScenarios.cs). -->
     <Compile Include="..\InstantPose\Posing\Contact\LimbGuard.cs" Link="Plugin\Contact\LimbGuard.cs" />
+    <Compile Include="..\InstantPose\Posing\Contact\LimbEase.cs" Link="Plugin\Contact\LimbEase.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\HandInside.cs" Link="Plugin\Contact\HandInside.cs" />
     <Compile Include="..\InstantPose\Posing\Contact\InsideSchedule.cs" Link="Plugin\Contact\InsideSchedule.cs" />
   </ItemGroup>

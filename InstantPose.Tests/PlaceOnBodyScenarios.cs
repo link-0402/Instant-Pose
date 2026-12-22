@@ -269,9 +269,9 @@ internal static class PlaceOnBodyScenarios
         Assertions.Check(HandInside.Check(palm, placed, shown).Hint == null, "and the hand inside body hint has nothing to say");
         Assertions.Check(Vector3.Distance(palm.CentreOf(placed[palm.Hand]), palm.CentreOf(alone[palm.Hand])) < 0.005f, "the palm still lies where it was placed");
         Assertions.Check(BodyPlace.Result(result, spot, null) == "Placed on the chest.", $"the status says where ({BodyPlace.Result(result, spot, null)})");
-        Assertions.Check(BodyPlace.Result(result with { InsideFinger = "index", InsideDepth = 0.031f }, spot, null) == "Placed on the chest; the index fingertip is still 3 cm inside." &&
-                         BodyPlace.Result(result with { InsideFinger = "thumb", InsideDepth = 0.02f }, spot, "Lyse") == "Placed on Lyse's chest; the thumb tip is still 2 cm inside.",
-            "a fingertip still inside is named honestly");
+        Assertions.Check(BodyPlace.Result(result with { InsideFinger = "index", InsideDepth = 0.031f }, spot, null) == "Placed on the chest; the index finger is still 3 cm inside." &&
+                         BodyPlace.Result(result with { InsideFinger = "thumb", InsideDepth = 0.02f }, spot, "Lyse") == "Placed on Lyse's chest; the thumb is still 2 cm inside.",
+            "a finger still inside is named honestly, its tip or a knuckle");
     }
 
     /// <summary>

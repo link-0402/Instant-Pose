@@ -6,6 +6,8 @@ Instant Pose is in testing: expect rough edges, and back up poses you care about
 
 To put a hand on a body, select the hand and use **Place on body** under **Reach to**: click a spot in the view, or pick a place such as a shoulder, the waist or a thigh from the list. A place is listed only when it was found on that body.
 
+With **Keep out of bodies** on in the IK row, a dragged hand or foot goes where you drag it and the elbow or knee swings around bodies. When you drag the hips, the knees do the same.
+
 ## Install
 
 1. In Dalamud, open `/xlsettings`, go to **Experimental**, and add this under **Custom Plugin Repositories**:

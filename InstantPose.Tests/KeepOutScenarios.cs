@@ -10,7 +10,8 @@ namespace InstantPose.Tests;
 /// <summary>
 /// The Keep out of bodies box (<see cref="LimbGuard"/>) on the hand contact tests' body: a dragged foot, a hip drag's held feet and a plain hand
 /// drag swing the knee or elbow out of a partner, the dragged end and the held feet staying put; the actor's own leg never counts against itself,
-/// nothing changes away from bodies, and which drags it applies to.
+/// nothing changes away from bodies, and which drags it applies to. Hips dragged sideways take the actor's own body with them, with the hands held
+/// or not, and a joint that has to go to another side is shown on its way there (<see cref="LimbEase"/>).
 /// </summary>
 internal static class KeepOutScenarios
 {
@@ -24,6 +25,11 @@ internal static class KeepOutScenarios
         Scenarios.Run(TheDraggedLegIsNoObstacle);
         Scenarios.Run(TheOtherLegIsAnObstacle);
         Scenarios.Run(WhichEndsAreKeptOut);
+        Scenarios.Run(HipsSidewaysWithTheOwnBody);
+        Scenarios.Run(TheBackGoesWithTheHipsHandsFree);
+        Scenarios.Run(AGuardReadyInTheMiddleEasesIn);
+        Scenarios.Run(AnElbowChangingSidesIsEased);
+        Scenarios.Run(APlainDragIsNeverEased);
     }
 
     static IkDrag Drag(Rig rig, string bone, DragHolds? holds = null, Func<int, bool>? locked = null) =>
@@ -109,18 +115,199 @@ internal static class KeepOutScenarios
         Assertions.Check(ReferenceEquals(Guard(rig, far, drag).Apply(solved), solved), "a leg that touches nobody is the plain drag's, to the bit");
     }
 
-    /// <summary>A shell along the actor's own shin and thigh of <paramref name="side"/>, its skin on those bones.</summary>
-    static BodySurface OwnLeg(Rig rig, string side)
+    /// <summary>The actor's own body (object 200) of shells, each one's skin on its bone.</summary>
+    static BodySurface Own(params (HandContactScenarios.Mesh Mesh, string Bone)[] parts)
     {
-        var (hip, knee, foot) = (rig.Pose[rig.At("j_asi_a" + side)].Position, rig.Pose[rig.At("j_asi_b" + side)].Position, rig.Pose[rig.At("j_asi_d" + side)].Position);
-        var parts = new[] { (HandContactScenarios.Capsule(hip, knee, 0.07f), 0), (HandContactScenarios.Capsule(knee, foot, 0.05f), 1) };
-        var plain = HandContactScenarios.Surface(parts.Select(part => (part.Item1, 0)).ToArray());
-        int[] bones = [.. parts.SelectMany(part => Enumerable.Repeat(part.Item2, part.Item1.Positions.Length))];
-        Vector3[] positions = [.. parts.SelectMany(part => part.Item1.Positions)];
-        int[] triangles = [.. parts[0].Item1.Triangles, .. parts[1].Item1.Triangles.Select(corner => corner + parts[0].Item1.Positions.Length)];
-        Assertions.Require(plain.TriangleCount * 3 == triangles.Length, "the leg's shell is whole");
-        return new BodySurface(positions, [.. parts.SelectMany(part => part.Item1.Normals)], triangles, new int[triangles.Length / 3], new bool[triangles.Length / 3],
-            bones, ["j_asi_a" + side, "j_asi_b" + side], [200]);
+        var triangles = new List<int>();
+        var before = 0;
+        foreach (var (mesh, _) in parts)
+        {
+            triangles.AddRange(mesh.Triangles.Select(corner => corner + before));
+            before += mesh.Positions.Length;
+        }
+        return new BodySurface([.. parts.SelectMany(part => part.Mesh.Positions)], [.. parts.SelectMany(part => part.Mesh.Normals)], [.. triangles],
+            new int[triangles.Count / 3], new bool[triangles.Count / 3], [.. parts.SelectMany((part, p) => Enumerable.Repeat(p, part.Mesh.Positions.Length))],
+            [.. parts.Select(part => part.Bone)], [200]);
+    }
+
+    /// <summary>A shell along the actor's own shin and thigh of <paramref name="side"/>, its skin on those bones.</summary>
+    static (HandContactScenarios.Mesh Mesh, string Bone)[] Leg(Rig rig, MotionTransform[] pose, string side)
+    {
+        var (hip, knee, foot) = (pose[rig.At("j_asi_a" + side)].Position, pose[rig.At("j_asi_b" + side)].Position, pose[rig.At("j_asi_d" + side)].Position);
+        return [(HandContactScenarios.Capsule(hip, knee, 0.07f), "j_asi_a" + side), (HandContactScenarios.Capsule(knee, foot, 0.05f), "j_asi_b" + side)];
+    }
+
+    static BodySurface OwnLeg(Rig rig, string side) => Own(Leg(rig, rig.Pose, side));
+
+    /// <summary>The whole own body in <paramref name="pose"/>: the hips, the belly, the chest and both legs.</summary>
+    static BodySurface OwnBody(Rig rig, MotionTransform[] pose)
+    {
+        Vector3 At(string bone) => pose[rig.At(bone)].Position;
+        return Own([(HandContactScenarios.Capsule(At("j_kosi") - new Vector3(.05f, 0, 0), At("j_kosi") + new Vector3(.05f, 0, 0), .11f), "j_kosi"),
+            (HandContactScenarios.Capsule(At("j_sebo_a"), At("j_sebo_b"), .15f), "j_sebo_a"), (HandContactScenarios.Capsule(At("j_sebo_b"), At("j_sebo_c"), .12f), "j_sebo_b"),
+            .. Leg(rig, pose, "_l"), .. Leg(rig, pose, "_r")]);
+    }
+
+    /// <summary>The body with its feet up in front and the knees raised, as sat on the ground.</summary>
+    static Rig KneesUp()
+    {
+        var rig = HandContactScenarios.Build();
+        var pose = rig.Pose;
+        foreach (var foot in new[] { "j_asi_d_l", "j_asi_d_r" })
+            pose = Drag(rig, foot).MoveTo(pose, pose[rig.At(foot)].Position + new Vector3(0, .45f, .3f), 0);
+        return rig with { Pose = pose };
+    }
+
+    static DragHolds HandsFree()
+    {
+        var holds = new DragHolds();
+        holds.Hold(false, PinChains.HandL, false);
+        holds.Hold(false, PinChains.HandR, false);
+        return holds;
+    }
+
+    static readonly string[] Knees = ["j_asi_b_l", "j_asi_b_r"];
+
+    static void HipsSidewaysWithTheOwnBody()
+    {
+        foreach (var (name, rig) in new[] { ("standing", HandContactScenarios.Build()), ("knees up", KneesUp()) })
+            foreach (var (held, holds) in new[] { ("held", new DragHolds()), ("free", HandsFree()) })
+                foreach (var side in new[] { 1, -1 })
+                {
+                    var drag = Drag(rig, PinChains.Hips, holds);
+                    var guard = Guard(rig, OwnBody(rig, rig.Pose), drag);
+                    var (worst, swing, foot) = (0f, 0f, 0f);
+                    MotionTransform[] lastKept = rig.Pose, lastPlain = rig.Pose;
+                    for (var i = 1; i <= 125; i++)
+                    {
+                        var plain = drag.Move(rig.Pose, new Vector3(side * .002f * i, 0, 0), 0);
+                        var kept = guard.Apply(plain);
+                        foreach (var knee in Knees.Select(rig.At))
+                            worst = MathF.Max(worst, Vector3.Distance(kept[knee].Position, lastKept[knee].Position) - Vector3.Distance(plain[knee].Position, lastPlain[knee].Position));
+                        foreach (var end in new[] { "j_asi_d_l", "j_asi_d_r" }.Select(rig.At))
+                            foot = MathF.Max(foot, Vector3.Distance(kept[end].Position, plain[end].Position));
+                        swing = MathF.Max(swing, guard.Swings.Max(MathF.Abs));
+                        (lastKept, lastPlain) = (kept, plain);
+                    }
+                    var what = $"{name}, hands {held}, hips to the {(side > 0 ? "left" : "right")}";
+                    Console.WriteLine($"  {what}: swung up to {swing:F1} degrees, a knee's step {worst * 1000:F1} mm past the plain drag's at most in 2 mm of hips");
+                    Assertions.Check(swing < 1, $"{what}: the body comes along, so nothing is in the knees' way ({swing:F1} degrees)");
+                    Assertions.Check(worst < .01f, $"{what}: no knee jumps ({worst * 1000:F1} mm past the plain drag's step)");
+                    Assertions.Check(foot < 1e-4f, $"{what}: the feet stay where the drag has them");
+                }
+    }
+
+    static void TheBackGoesWithTheHipsHandsFree()
+    {
+        // Something of the belly's beside the left knee: it goes along with hips dragged to the left, and the knee comes to where it was.
+        var rig = KneesUp();
+        var left = new Vector3(.2f, 0, 0);
+        var there = Drag(rig, PinChains.Hips).Move(rig.Pose, left, 0)[rig.At("j_asi_b_l")].Position;
+        var beside = Own((HandContactScenarios.Sphere(there + new Vector3(.05f, 0, 0), .06f), "j_sebo_a"));
+        foreach (var (held, holds) in new[] { ("held", new DragHolds()), ("free", HandsFree()) })
+        {
+            var drag = Drag(rig, PinChains.Hips, holds);
+            Assertions.Check(drag.Carries.Contains(rig.At("j_sebo_a")) && drag.Carries.Contains(rig.At(PinChains.Hips)), $"hands {held}: the hips take the back's base with them");
+            var solved = drag.Move(rig.Pose, left, 0);
+            Assertions.Require(Inside(beside, solved[rig.At("j_asi_b_l")].Position) > 0, $"hands {held}: the knee comes to where the belly was");
+            var guard = Guard(rig, beside, drag);
+            Assertions.Check(ReferenceEquals(guard.Apply(solved), solved), $"hands {held}: a knee isn't kept out of where the body was ({string.Join(", ", guard.Swings.Select(s => $"{s:F1}"))} degrees)");
+        }
+    }
+
+    // ---- Eased ----
+
+    const float Frame = 1 / 60f;
+
+    /// <summary>The degrees a limb's middle joint turned about the line from its root to its end between two poses, the limb's own swing taken off.</summary>
+    static float Turned(Rig rig, string end, MotionTransform[] from, MotionTransform[] to)
+    {
+        var limb = PinSolver.Limb(rig.Skeleton, end).Chain;
+        (Vector3 Line, Vector3 Off) Read(MotionTransform[] pose)
+        {
+            var line = Vector3.Normalize(pose[limb.End].Position - pose[limb.Root].Position);
+            var upper = pose[limb.Mid].Position - pose[limb.Root].Position;
+            return (line, Vector3.Normalize(upper - Vector3.Dot(upper, line) * line));
+        }
+        var (a, b) = (Read(from), Read(to));
+        return MathF.Acos(Math.Clamp(Vector3.Dot(Vector3.Transform(a.Off, PinSolver.Between(a.Line, b.Line)), b.Off), -1, 1)) * 180 / MathF.PI;
+    }
+
+    /// <summary>
+    /// <paramref name="solves"/> shown a frame each, then the last one until nothing is behind: no joint turns faster than <see cref="LimbEase.Speed"/>,
+    /// the end is where the solve has it, and what is shown at last is the solve. How many frames it was behind.
+    /// </summary>
+    static int Shown(Rig rig, string end, IReadOnlyList<MotionTransform[]> solves, string what)
+    {
+        var ease = new LimbEase(rig.Skeleton, rig.Pose, [rig.At(end)]);
+        var (last, shown, behind, turn, solvedTurn, off) = (rig.Pose, rig.Pose, 0, 0f, 0f, 0f);
+        for (var i = 0; i < solves.Count || ease.Behind && i < solves.Count + 60; i++)
+        {
+            var solved = solves[Math.Min(i, solves.Count - 1)];
+            var copy = solved.ToArray();
+            shown = ease.Apply(solved, Frame);
+            ease.Keep();
+            Assertions.Require(solved.SequenceEqual(copy), $"{what}: the solve isn't written to");
+            turn = MathF.Max(turn, Turned(rig, end, last, shown));
+            if (i > 0)
+                solvedTurn = MathF.Max(solvedTurn, Turned(rig, end, solves[Math.Min(i, solves.Count) - 1], solved));
+            off = MathF.Max(off, Vector3.Distance(shown[rig.At(end)].Position, solved[rig.At(end)].Position) +
+                                 1 - MathF.Abs(Quaternion.Dot(Quaternion.Normalize(shown[rig.At(end)].Rotation), Quaternion.Normalize(solved[rig.At(end)].Rotation))));
+            behind += ease.Behind ? 1 : 0;
+            last = shown;
+        }
+        Console.WriteLine($"  {what}: the solve turns {solvedTurn:F1} degrees in a frame, shown {turn:F1} at most over {behind} frames, the end {off * 1000:F3} mm off");
+        Assertions.Check(turn <= LimbEase.Speed * Frame + .1f, $"{what}: shown without a jump ({turn:F1} degrees in a frame)");
+        Assertions.Check(off < 1e-4f, $"{what}: the end is where the solve has it all the way");
+        Assertions.Check(!ease.Behind && ReferenceEquals(shown, solves[^1]), $"{what}: it ends on the solve, to the bit");
+        // The release doesn't wait.
+        var other = new LimbEase(rig.Skeleton, rig.Pose, [rig.At(end)]);
+        Assertions.Check(ReferenceEquals(other.Apply(solves[^1], null), solves[^1]), $"{what}: without a frame's time it is the solve at once");
+        return behind;
+    }
+
+    static void AGuardReadyInTheMiddleEasesIn()
+    {
+        var rig = HandContactScenarios.Build();
+        var drag = Drag(rig, "j_asi_d_l");
+        MotionTransform[] Solve(int i) => drag.Move(rig.Pose, new Vector3(0, 0.3f, 0.1f) * i / 40, 0);
+        var guard = Guard(rig, HandContactScenarios.Surface((BallAt(Solve(40)[rig.At("j_asi_b_l")].Position), 1)), drag);
+        // The bodies are ready only when the foot is there.
+        var solves = Enumerable.Range(1, 40).Select(Solve).Append(guard.Apply(Solve(40))).ToArray();
+        Assertions.Require(MathF.Abs(guard.Swings.Single()) > 10, $"the guard swings the knee ({guard.Swings.Single():F1} degrees)");
+        var frames = Shown(rig, "j_asi_d_l", solves, "a guard ready in the middle of a drag");
+        Assertions.Check(frames >= (int)(MathF.Abs(guard.Swings.Single()) / (LimbEase.Speed * Frame)) - 1 && frames < 30, $"over a few frames ({frames})");
+    }
+
+    static void AnElbowChangingSidesIsEased()
+    {
+        var rig = HandContactScenarios.Build();
+        foreach (var holds in new[] { new DragHolds(), new DragHolds { WholeArm = true } })
+        {
+            var drag = Drag(rig, PinChains.HandL, holds);
+            var aim = new Vector3(-.1f, .1f, .15f);
+            var solves = Enumerable.Range(1, 20).Select(i => drag.Move(rig.Pose, aim * i / 20, 0)).Append(drag.Move(rig.Pose, aim, 31)).ToArray();
+            var frames = Shown(rig, PinChains.HandL, solves, holds.WholeArm ? "a whole arm's elbow 31 degrees round" : "a limb's elbow 31 degrees round");
+            Assertions.Check(frames is > 2 and < 12, $"over a few frames ({frames})");
+        }
+    }
+
+    static void APlainDragIsNeverEased()
+    {
+        // 4 cm a frame, 2.4 m a second: nothing of it lags.
+        var rig = HandContactScenarios.Build();
+        foreach (var end in new[] { "j_asi_d_l", PinChains.HandL })
+        {
+            var (drag, ease, behind) = (Drag(rig, end), new LimbEase(rig.Skeleton, rig.Pose, [rig.At(end)]), 0);
+            foreach (var way in new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ, Vector3.Normalize(new(-1, 1, 1)) })
+                for (var i = 0; i <= 10; i++)
+                {
+                    var solved = drag.Move(rig.Pose, way * .04f * i, 0);
+                    behind += ReferenceEquals(ease.Apply(solved, i == 0 ? null : Frame), solved) ? 0 : 1;
+                    ease.Keep();
+                }
+            Assertions.Check(behind == 0, $"{end}: a fast plain drag is shown as solved ({behind} of 66 behind)");
+        }
     }
 
     static void TheDraggedLegIsNoObstacle()

@@ -77,6 +77,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     private ImmutableArray<int> guardEnds = [];
     private Task<LimbGuard>? limbGuard;
     private bool guardSent;
+    // Turns the dragged limbs' elbows and knees to a new side over a few frames; null for a drag that keeps out of nothing.
+    private LimbEase? limbEase;
 
     // The actor and draw object whose body was last read ahead of a drag.
     private (int Actor, nint Drawn) warmed;
@@ -1280,7 +1282,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 if (twin == null)
                 {
                     // The hands and feet stay where the drag has them; their limbs swing out of the bodies.
-                    target = guard?.Apply(target) ?? target;
+                    target = Eased(guard?.Apply(target) ?? target);
                     if (mode == null)
                         return target;
                     // The twins take the plain drag's change; the contact's hand turn and curl, and a limb's swing, stay on the dragged side.
@@ -1297,7 +1299,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
                 var both = twin.MoveTo(target, twinAim.Value, PoseMirror.TwinBend(bend, twinHow));
                 // The primary's miss as the twin's solve left it, against where it was aimed.
                 primaryMiss = Vector3.Distance(both[primary].Position, settled ?? pose[primary].Position + framed.Move);
-                return guard?.Apply(both) ?? both;
+                return Eased(guard?.Apply(both) ?? both);
             }
             else if (pivot)
                 target = PoseChange.AboutPivot(active.Partial, pose, primary, bones, seen, view);
@@ -1313,8 +1315,14 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         if (sent && contact?.Last is { } touched)
             LastContact = touched;
         if (sent)
+        {
             LastSwings = guard != null ? [.. guard.Swings] : [];
+            ik?.Keep();
+            limbEase?.Keep();
+        }
         return sent;
+
+        MotionTransform[] Eased(MotionTransform[] solved) => limbEase?.Apply(solved, FrameSeconds) ?? solved;
     }
 
     // ---- Hand contact ----
@@ -1324,6 +1332,12 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>Whether the contact modifier (Alt) is held: it switches the Hand contact box for the drag. The overlay sets it each frame of a mouse drag.</summary>
     public bool ContactHeld { get; set; }
+
+    /// <summary>
+    /// How long the frame took, seconds: the overlay sets it each frame of a mouse drag, whose elbows and knees then turn to a new side over a few
+    /// frames (<see cref="LimbEase"/>). Null for a tool's steps and the release, which send the pose as solved.
+    /// </summary>
+    public float? FrameSeconds { get; set; }
 
     /// <summary>What the last hand-contact solve did, for the Bridge tool; null before the first.</summary>
     public HandContactResult? LastContact { get; private set; }
@@ -1550,14 +1564,15 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
     /// <summary>
     /// Sends the gizmo drag's last change again when the contact state changed since it was sent (Alt pressed or let go, the box or the Fit
     /// changed, or the bodies came in) without the mouse moving, a whole arm's when the bodies came in after it was solved against the
-    /// capsules, and a limb's when what keeps it out came in or its box changed. The overlay calls it each frame of a drag; the release calls it first.
+    /// capsules, a limb's when what keeps it out came in or its box changed, and while an elbow or a knee is still on its way to a new side
+    /// (<see cref="LimbEase"/>). The overlay calls it each frame of a drag; the release calls it first.
     /// </summary>
     public void ContactCheck()
     {
         if (Drag == null || lastChange is not { Moves: true } change || !Editing)
             return;
         if (contactDrag != null && contactSent != ContactState() || ikDrag is { Moves: IkMove.ArmReach, Last.Obstacle: "capsules" } arm && ArmObstacle(arm) != null ||
-            guardSent != (GuardNow() != null))
+            guardSent != (GuardNow() != null) || limbEase is { Behind: true })
             Send(change);
     }
 
@@ -1690,6 +1705,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         guardEnds = [];
         limbGuard = null;
         guardSent = false;
+        limbEase = null;
+        FrameSeconds = null;
         lastChange = null;
         ContactHeld = false;
         Drag = null;
@@ -1725,6 +1742,8 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         armOneShot = !contact;
         LastSwings = [];
         guardEnds = contact ? GuardEnds() : [];
+        var eased = !guardEnds.IsEmpty ? guardEnds : contact && ikDrag is { Arm: { } arm } ? [arm.Hand] : [];
+        limbEase = !eased.IsEmpty && gesture is { Partial.Description: { } skeleton } begun ? new LimbEase(skeleton, begun.Start.ToArray(), eased) : null;
         // A whole arm and a limb kept out of bodies read them too, to keep out of their surface once read; not for a one-step move (Reach to),
         // which is over before they could be, nor when a whole arm would keep the capsules anyway (ArmObstacle).
         if (contactDrag != null && Holds.ContactFor(ContactHeld) || !guardEnds.IsEmpty ||
@@ -1767,18 +1786,22 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>
     /// The drag ends: with hand contact on, its full solve first, in the same undo step; with it switched off since the last frame (Alt let go),
-    /// that frame sent again without it. The drag ends whatever the solve does: one that fails is logged and the last pose sent stays.
+    /// that frame sent again without it. An elbow or a knee still on its way to a new side is put there. The drag ends whatever the solve does: one
+    /// that fails is logged and the last pose sent stays.
     /// </summary>
     public void GizmoEnd()
     {
         if (Drag == null)
             return;
         string? note = null;
+        FrameSeconds = null;
         try
         {
             if (!ContactOn)
                 ContactCheck();
             note = SettleContact();
+            if (limbEase is { Behind: true } && lastChange is { } change)
+                Send(change);
         }
         catch (Exception e)
         {
