@@ -143,6 +143,7 @@ internal sealed class PoseSession : IDisposable
             CameraPresets = new CameraPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightPresets = new LightPresetStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             LightSetups = new LightSetupStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
+            SavedFaces = new SavedFaceStore(pluginInterface.GetPluginConfigDirectory(), message => log.Warning(message));
             BuiltInLightSetups = LoadLightSetups(log);
             LightGroups = new LightSetupGroups(Lights, Tree);
             // The baseline lets the hooks go before it writes anything back; the copy detour hands it the game's fresh section values.
@@ -265,6 +266,11 @@ internal sealed class PoseSession : IDisposable
             return expressionData.Value;
         }
     }
+
+    private NamedFaceCatalog? builtInFaces;
+
+    /// <summary>The built-in named expressions, read from the plugin on first use; empty with why when they can't be read.</summary>
+    public NamedFaceCatalog BuiltInFaces => builtInFaces ??= NamedFaceCatalog.Load();
 
     /// <summary>Undo and redo per actor: bone edits, model transforms and expression weights. Framework thread only.</summary>
     public PoseHistory History { get; }
@@ -413,6 +419,9 @@ internal sealed class PoseSession : IDisposable
 
     /// <summary>The built-in lighting setups, read once from the embedded file (empty when it can't be read).</summary>
     public LightSetupCatalog BuiltInLightSetups { get; } = null!;
+
+    /// <summary>Your saved expressions, kept in their own file. Framework thread only.</summary>
+    public SavedFaceStore SavedFaces { get; } = null!;
 
     /// <summary>The Lights folders with a centre (placed lighting setups), for this GPose session: dropped with their folder. Framework thread only.</summary>
     public LightSetupGroups LightGroups { get; } = null!;

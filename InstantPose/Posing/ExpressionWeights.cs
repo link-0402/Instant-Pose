@@ -17,11 +17,29 @@ internal sealed record ExpressionWeights(ushort RaceSexId, byte Face, ImmutableA
     /// <summary>The bones holding a weight other than their slider's, by slider index and bone name; empty when every bone holds its slider's.</summary>
     public ImmutableDictionary<(int Slider, string Bone), float> Bones { get; init; } = ImmutableDictionary<(int Slider, string Bone), float>.Empty;
 
+    /// <summary>The named expression worn under the sliders (<see cref="WornFace"/>), null for none; it holds on any face, unlike the weights.</summary>
+    public WornFace? Worn { get; init; }
+
     /// <summary>The weight <paramref name="bone"/> holds of slider <paramref name="slider"/>.</summary>
     public float At(int slider, string bone) => Bones.TryGetValue((slider, bone), out var weight) ? weight : Weights[slider];
 
-    /// <summary>Whether every slider and every bone is at 0 (the same as no weights).</summary>
-    public bool IsZero => Weights.All(weight => weight == 0) && Bones.Values.All(weight => weight == 0);
+    /// <summary>Whether every slider and every bone is at 0.</summary>
+    public bool SlidersAtZero => Weights.All(weight => weight == 0) && Bones.Values.All(weight => weight == 0);
+
+    /// <summary>Whether every slider and every bone is at 0 and no named expression is worn (the same as no weights).</summary>
+    public bool IsZero => Worn == null && SlidersAtZero;
+
+    /// <summary>
+    /// <paramref name="weights"/> with the named expression <paramref name="worn"/>, on the face given: weights made on another face, or null, count as
+    /// every slider at 0. Null when nothing is left.
+    /// </summary>
+    public static ExpressionWeights? With(ExpressionWeights? weights, WornFace? worn, ushort raceSexId, byte face)
+    {
+        var sliders = weights != null && weights.RaceSexId == raceSexId && weights.Face == face
+            ? weights
+            : new ExpressionWeights(raceSexId, face, [.. new float[ExpressionData.Ids.Length]]);
+        return sliders with { Worn = worn } is { IsZero: false } held ? held : null;
+    }
 
     /// <summary>The weights for the face, every bone at its slider's; null when every one is 0 (no weights is the same as all 0).</summary>
     public static ExpressionWeights? Of(ushort raceSexId, byte face, ReadOnlySpan<float> weights)
@@ -82,18 +100,19 @@ internal sealed record ExpressionWeights(ushort RaceSexId, byte Face, ImmutableA
     {
         if (a == null || a.IsZero)
             return b == null || b.IsZero;
-        return b != null && a.RaceSexId == b.RaceSexId && a.Face == b.Face && a.Weights.SequenceEqual(b.Weights) && a.Bones.Count == b.Bones.Count &&
+        return b != null && a.RaceSexId == b.RaceSexId && a.Face == b.Face && WornFace.Same(a.Worn, b.Worn) && a.Weights.SequenceEqual(b.Weights) && a.Bones.Count == b.Bones.Count &&
                a.Bones.All(pair => b.Bones.TryGetValue(pair.Key, out var weight) && weight == pair.Value);
     }
 
     /// <summary>
     /// Why the weights can't be kept: not one per slider, or a slider's or a bone's that isn't a number from 0 to 1, or a bone of no slider or
-    /// without a name. Null when they can.
+    /// without a name, or a named expression that can't (<see cref="WornFace.Problem"/>). Null when they can.
     /// </summary>
     public static string? Problem(ExpressionWeights weights) =>
         weights.Weights.Length != ExpressionData.Ids.Length ? $"It doesn't hold {ExpressionData.Ids.Length} expression weights."
         : weights.Weights.Concat(weights.Bones.Values).Any(weight => !float.IsFinite(weight) || weight is < 0 or > 1) ? "An expression weight isn't a number from 0 to 1."
         : weights.Bones.Keys.Any(key => (uint)key.Slider >= (uint)ExpressionData.Ids.Length || string.IsNullOrEmpty(key.Bone)) ? "A bone's expression weight has no slider or no bone."
+        : weights.Worn is { } worn ? WornFace.Problem(worn)
         : null;
 }
 
@@ -130,20 +149,20 @@ internal sealed class ExpressionStore(Func<ushort, ExpressionSet?> sets)
 
     /// <summary>
     /// Sets the weight of every face bone <paramref name="bones"/> picks (by name) to 0: their edits were replaced (row 89). Weights whose race and
-    /// sex has no sliders go whole. True when they changed.
+    /// sex has no sliders go whole. The named expression leaves those bones too. True when they changed.
     /// </summary>
     public bool Replaced(int objectIndex, Func<string, bool> bones)
     {
         if (!actors.TryGetValue(objectIndex, out var weights))
             return false;
-        var after = sets(weights.RaceSexId) is { } set ? weights.Replaced(set, bones) : null;
+        var after = ExpressionWeights.With(sets(weights.RaceSexId) is { } set ? weights.Replaced(set, bones) : null, weights.Worn?.Without(bones), weights.RaceSexId, weights.Face);
         if (ExpressionWeights.Same(weights, after))
             return false;
         Restore(objectIndex, after);
         return true;
     }
 
-    /// <summary>Sets the actor's weights to 0 (row 89). True when it had any.</summary>
+    /// <summary>Sets the actor's weights to 0 (row 89), the named expression with them. True when it had any.</summary>
     public bool Zero(int objectIndex) => actors.Remove(objectIndex);
 
     public void Clear(int objectIndex) => actors.Remove(objectIndex);

@@ -940,8 +940,18 @@ that levels a foot tipped up to 30°), in `InstantPose/Posing/GroundSolver.cs`.
 
 # Slappy & Grabby
 
-Slappy & Grabby (https://github.com/CandyAppleUwU/SlappyGrabby) is by CandyAppleUwU and contributors, GPL-3.0. From revision `7d3eb72`,
-`source/LeadWalk.cs` (`FloorUnder`, the ray down onto the game's collision), in `InstantPose/Game/FloorRay.cs`.
+[Slappy & Grabby](https://github.com/CandyAppleUwU/SlappyGrabby) is by CandyAppleUwU and contributors (GPL-3.0). From revision
+`7d3eb72541a24cda9dbab5c8ab9f9c0b12732769`, the ray under Feet to ground and the named expressions:
+
+- `source/LeadWalk.cs`: `FloorUnder`, the ray down onto the game's collision, in `InstantPose/Game/FloorRay.cs`.
+- `source/IdleFacePoses.cs`: the 33 expressions of the game captured on a Miqo'te, each face bone's move, turn and size from its rest pose.
+  `scripts/make_named_faces.py` writes them to `InstantPose/Resources/Data/NamedFaces.json`, and 24 stills mixed from them after the recipes of
+  `source/IdleExpressions.cs` and `source/ExpressionStyles.cs` (`MixFace`, `Split`). Changes: where a recipe leans on a face of the plugin's
+  other styles, the nearest captured face takes its place (none of that data is used); no recipe that moves; the size a bone takes from its
+  parent worked into its own, as Instant Pose sizes each bone alone. One capture is in `InstantPose.Tests/Fixtures/taunt-capture.json` as it was.
+- `source/Faces.cs`: the bones left alone, the two regions of a combined expression, the alternate Hrothgar rig's bone names and the strength
+  past 100 %, in `InstantPose/Posing/NamedFaces.cs` and `InstantPose/Posing/WornFace.cs`. Changes: rewritten for bone edits, put on what the
+  animation shows rather than on the rest pose; no gestures, blinks, talking or tongue.
 
 # VFXEditor
 

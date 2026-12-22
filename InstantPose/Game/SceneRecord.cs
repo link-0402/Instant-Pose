@@ -546,7 +546,7 @@ internal static class SceneRecords
 
     /// <summary>
     /// The weights' face, each slider above 0 by its id and, when some bone holds another weight than its slider's, those bones' weights by slider
-    /// id and bone name (Bones); null for none.
+    /// id and bone name (Bones), and the named expression worn (Worn, <see cref="WornFace.Write"/>); null for none.
     /// </summary>
     internal static JsonObject? WriteExpressions(ExpressionWeights? expressions)
     {
@@ -565,6 +565,8 @@ internal static class SceneRecords
                     .Select(pair => KeyValuePair.Create(pair.Key.Bone, (JsonNode?)JsonValue.Create(pair.Value))));
             node["Bones"] = bones;
         }
+        if (expressions.Worn is { } worn)
+            node["Worn"] = worn.Write();
         return node;
     }
 
@@ -916,7 +918,8 @@ internal static class SceneRecords
 
     /// <summary>
     /// The weights by slider id (an id not given is 0), and the bones holding another weight by slider id and bone name (older files have no
-    /// Bones: every bone holds its slider's). An unknown id, a bone without a name or a weight that isn't 0 to 1 throws.
+    /// Bones: every bone holds its slider's), and the named expression worn (none in older files). An unknown id, a bone without a name or a weight
+    /// that isn't 0 to 1 throws.
     /// </summary>
     internal static ExpressionWeights? ExpressionsOf(JsonObject node)
     {
@@ -946,7 +949,13 @@ internal static class SceneRecords
                 throw new InvalidDataException("Expressions' Bones isn't an object or null");
         }
         var (raceSexId, face) = ((ushort)Whole(node, "RaceSexId", 1, ushort.MaxValue), (byte)Whole(node, "Face", 0, byte.MaxValue));
-        return bones.Count == 0 ? ExpressionWeights.Of(raceSexId, face, weights) : new ExpressionWeights(raceSexId, face, [.. weights]) { Bones = bones.ToImmutable() };
+        var worn = node["Worn"] switch
+        {
+            null => null,
+            JsonObject expression => WornFace.Read(expression),
+            _ => throw new InvalidDataException("Expressions' Worn isn't an object or null"),
+        };
+        return ExpressionWeights.With(new ExpressionWeights(raceSexId, face, [.. weights]) { Bones = bones.ToImmutable() }, worn, raceSexId, face);
 
         static int SliderOf(string key) => ExpressionData.IndexOf(key) is var index and >= 0 ? index : throw new InvalidDataException($"'{key}' isn't an expression slider");
 

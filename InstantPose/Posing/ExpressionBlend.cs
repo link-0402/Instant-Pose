@@ -105,11 +105,14 @@ internal static class ExpressionSliders
     /// <summary>The Dawntrail face's bone: sliders work only on a face that has it (Ktisis's <c>HasDTFace</c>).</summary>
     public const string DawntrailFace = "j_f_face";
 
-    /// <summary>The body partial holding the Dawntrail face (<c>j_f_face</c>), or null; the face partial, 1 on every human seen.</summary>
+    /// <summary>
+    /// The body partial holding the Dawntrail face (<c>j_f_face</c>, or the alternate Hrothgar rig's, <see cref="NamedFaces.Alternate"/>), or
+    /// null; the face partial, 1 on every human seen.
+    /// </summary>
     public static int? FacePartial(Skeleton body)
     {
         for (var p = 1; p < body.Partials.Count; p++)
-            if (body.Partial(p) is { } partial && partial.IndexOf(DawntrailFace) >= 0)
+            if (body.Partial(p) is { } partial && (partial.IndexOf(DawntrailFace) >= 0 || NamedFaces.Alternate(partial)))
                 return p;
         return null;
     }
@@ -126,6 +129,8 @@ internal static class ExpressionSliders
             return "There are no expressions for this race and sex.";
         if (FacePartial(body) is not { } face)
             return "Expressions need a Dawntrail face; this actor has an older face.";
+        if (body.Partial(face)!.IndexOf(DawntrailFace) < 0)
+            return "The sliders don't support this face.";
         return body.Partial(face) is { Description: not null } partial && OffsetConverter.Fits(partial) ? null : "The face isn't loaded yet.";
     }
 
@@ -159,7 +164,7 @@ internal static class ExpressionSliders
     /// </summary>
     public static MotionTransform[] ImportTarget(ImportPlan plan, SkeletonSlot slot, PartialSkeleton partial, MotionTransform[] pose, ExpressionSet? set, byte face,
         ExpressionWeights? weights, IReadOnlySet<string> written) =>
-        ImportChoice.Target(plan, slot, partial, set != null && slot == SkeletonSlot.Body && written.Count > 0
+        ImportChoice.Target(plan, slot, partial, slot == SkeletonSlot.Body && written.Count > 0
             ? TakeOff(partial, pose, set, face, weights, b => written.Contains(partial.Bones[b].Name))
             : pose);
 
@@ -171,7 +176,7 @@ internal static class ExpressionSliders
     public static MotionTransform[] LiveTarget(ImportPlan plan, PartialSkeleton partial, ReadOnlySpan<MotionTransform> basePose, BoneOffset[] current, MotionTransform[] pose,
         ExpressionSet? set, byte face, ExpressionWeights? weights, IReadOnlySet<string> written)
     {
-        var bare = set != null && written.Count > 0 ? TakeOff(partial, pose, set, face, weights, b => written.Contains(partial.Bones[b].Name)) : pose;
+        var bare = written.Count > 0 ? TakeOff(partial, pose, set, face, weights, b => written.Contains(partial.Bones[b].Name)) : pose;
         return LivePoses.Target(plan, partial, basePose, ReferenceEquals(bare, pose) ? current : OffsetConverter.ToOffsets(partial, basePose, bare), bare);
     }
 
@@ -182,13 +187,16 @@ internal static class ExpressionSliders
     /// <paramref name="pose"/> (the face partial's) with the weights <paramref name="weights"/> give each bone <paramref name="bones"/> picks taken
     /// off, those bones alone: what a reset to the reference pose and an import do first, so the parts they keep, the scale for one, hold no
     /// expression.
-    /// Nothing for weights made on another face than <paramref name="set"/>'s and <paramref name="face"/>.
+    /// No slider's for weights made on another face than <paramref name="set"/>'s and <paramref name="face"/>, or without a set. The named
+    /// expression worn comes off after them, whatever face it was put on (<see cref="WornFaces.TakeOff"/>).
     /// </summary>
-    public static MotionTransform[] TakeOff(PartialSkeleton partial, MotionTransform[] pose, ExpressionSet set, byte face, ExpressionWeights? weights,
-        Func<int, bool> bones) =>
-        weights != null && weights.RaceSexId == set.RaceSexId && weights.Face == face
-            ? ExpressionBlend.Target(partial, pose, set, face, weights.At, Zero, b => !bones(b))
-            : pose;
+    public static MotionTransform[] TakeOff(PartialSkeleton partial, MotionTransform[] pose, ExpressionSet? set, byte face, ExpressionWeights? weights,
+        Func<int, bool> bones)
+    {
+        if (set != null && weights != null && weights.RaceSexId == set.RaceSexId && weights.Face == face)
+            pose = ExpressionBlend.Target(partial, pose, set, face, weights.At, Zero, b => !bones(b));
+        return weights?.Worn is { } worn ? WornFaces.TakeOff(partial, pose, worn, bones) : pose;
+    }
 
     // Every slider to 0.
     private static readonly float?[] Zero = [.. ExpressionData.Ids.Select(_ => (float?)0)];
@@ -196,7 +204,8 @@ internal static class ExpressionSliders
     /// <summary>
     /// One update of a slider drag: the active gesture on the face partial gets the pose with each slider <paramref name="to"/> gives a weight
     /// moved to it, every bone from the weight it held when the drag began (the gesture's <see cref="PoseGesture.WeightsStart"/>; 0 for weights made
-    /// on another face), and the actor's weights become those (<see cref="ExpressionWeights.Moved"/>): a locked bone keeps the weight it held.
+    /// on another face), and the actor's weights become those (<see cref="ExpressionWeights.Moved"/>): a locked bone keeps the weight it held. The
+    /// named expression worn stays.
     /// False, changing nothing, when no gesture is on <paramref name="key"/> or it refuses the update.
     /// </summary>
     public static bool Send(PoseGestures gestures, ExpressionStore store, PartialKey key, ExpressionSet set, byte face, IReadOnlyList<float?> to,
@@ -208,8 +217,9 @@ internal static class ExpressionSliders
         var from = active.WeightsStart is { } start && start.RaceSexId == set.RaceSexId && start.Face == face ? start : null;
         if (!gestures.Update(key, pose => ExpressionBlend.Target(partial, pose, set, face, (e, bone) => from?.At(e, bone) ?? 0, to, locked)))
             return false;
-        store.Restore(key.ObjectIndex,
-            ExpressionWeights.Moved(set, face, from, to, bone => partial.IndexOf(bone) is var index and >= 0 && locked?.Invoke(index) != true));
+        store.Restore(key.ObjectIndex, ExpressionWeights.With(
+            ExpressionWeights.Moved(set, face, from, to, bone => partial.IndexOf(bone) is var index and >= 0 && locked?.Invoke(index) != true),
+            active.WeightsStart?.Worn, set.RaceSexId, face));
         return true;
     }
 }

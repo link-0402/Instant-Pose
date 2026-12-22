@@ -24,6 +24,7 @@ internal static class ChangelogCatalog
             Highlight("Place on body: click a spot on a body to put the selected hand there. It's under Reach to."),
             Highlight("Whole arm: the shoulder and back help a dragged hand reach."),
             Highlight("Ground menu: put the feet on the ground, or sit the actor on a surface."),
+            Highlight("Named expressions: 57 ready-made faces with a strength slider. Combine two, or save your own. They're above the expression sliders."),
             Highlight("Group poses: save several actors' poses and places in one file and load them on others."),
             Highlight("Framing: one click moves the camera to a face, bust, half body, full body or group shot."),
             Highlight("High-quality still: a picture with clean edges and, if you want, real depth of field. It's on the Effects page."),

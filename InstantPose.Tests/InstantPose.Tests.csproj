@@ -193,6 +193,9 @@
     <Compile Include="..\InstantPose\Posing\ExpressionData.cs" Link="Plugin\ExpressionData.cs" />
     <Compile Include="..\InstantPose\Posing\ExpressionWeights.cs" Link="Plugin\ExpressionWeights.cs" />
     <Compile Include="..\InstantPose\Posing\ExpressionBlend.cs" Link="Plugin\ExpressionBlend.cs" />
+    <Compile Include="..\InstantPose\Posing\NamedFaces.cs" Link="Plugin\NamedFaces.cs" />
+    <Compile Include="..\InstantPose\Posing\WornFace.cs" Link="Plugin\WornFace.cs" />
+    <Compile Include="..\InstantPose\Game\SavedFaces.cs" Link="Plugin\SavedFaces.cs" />
     <Compile Include="..\InstantPose\Posing\PoseTargets.cs" Link="Plugin\PoseTargets.cs" />
     <Compile Include="..\InstantPose\Posing\PoseBlend.cs" Link="Plugin\PoseBlend.cs" />
     <Compile Include="..\InstantPose\Posing\PoseSelection.cs" Link="Plugin\PoseSelection.cs" />
@@ -358,6 +361,7 @@
     <EmbeddedResource Include="..\InstantPose\Resources\Data\EnvironmentPresets.json" LogicalName="InstantPose.Data.EnvironmentPresets.json" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\gobos.csv" LogicalName="InstantPose.Data.gobos.csv" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\Expressions.bin" LogicalName="InstantPose.Data.Expressions.bin" />
+    <EmbeddedResource Include="..\InstantPose\Resources\Data\NamedFaces.json" LogicalName="InstantPose.Data.NamedFaces.json" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\LightSetups.json" LogicalName="InstantPose.Data.LightSetups.json" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\Stages\*.json" Exclude="..\InstantPose\Resources\Data\Stages\exclude.json" LogicalName="InstantPose.Data.Stages.%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\InstantPose\Resources\Data\Stages\exclude.json" LogicalName="InstantPose.Data.StageExcludes.json" />
@@ -368,6 +372,8 @@
   <!-- A real game rig read in game (Miqo'te F, a modded skeleton): its skeleton, a frozen GPose idle and an emote's swing (Support\RigFixture.cs). -->
   <ItemGroup>
     <None Include="Fixtures\miqote-f-rig.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Two face skeletons read from the game's files, Miqo'te F's and a Hrothgar F face on the alternate rig, and a captured face as Slappy & Grabby has it (NamedFaceScenarios). -->
+    <None Include="Fixtures\miqote-f-face-rig.json;Fixtures\hrothgar-f-face6-rig.json;Fixtures\taunt-capture.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

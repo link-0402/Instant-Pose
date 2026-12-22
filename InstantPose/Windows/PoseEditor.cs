@@ -1817,7 +1817,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     public int ResetAll() => CanChange ? Report("Reset all", session.Gestures.Clear(ActorIndex, Locks.Except(PoseTargets.WholeActor), FaceIndex)) : 0;
 
-    /// <summary>The chosen actor's face partial (the one with <c>j_f_face</c>), whose bones hold the expression weights; null without one.</summary>
+    /// <summary>The chosen actor's face partial (<see cref="ExpressionSliders.FacePartial"/>), whose bones hold the expression weights; null without one.</summary>
     private int? FaceIndex => Actor is { } actor ? ExpressionSliders.FacePartial(actor.Body.Model) : null;
 
     /// <summary>Whether the primary bone's partial has a reference pose to reset to.</summary>
@@ -1836,13 +1836,12 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
         var active = gesture!;
         var bones = gestureBones;
         var body = Actor!.Body;
-        var face = ExpressionSliders.ReferenceZeroes(active.Key, body.Model) && session.ExpressionData.Sets.TryGetValue(body.RaceSexId, out var set)
-            ? set
-            : null;
+        var zeroes = ExpressionSliders.ReferenceZeroes(active.Key, body.Model);
+        var set = session.ExpressionData.Sets.GetValueOrDefault(body.RaceSexId);
         var weights = active.WeightsStart;
         var sent = session.Gestures.Update(pose =>
         {
-            MotionTransform[]? target = face != null ? ExpressionSliders.TakeOff(active.Partial, pose, face, body.Face, weights, bones.Contains) : pose;
+            MotionTransform[]? target = zeroes ? ExpressionSliders.TakeOff(active.Partial, pose, set, body.Face, weights, bones.Contains) : pose;
             foreach (var bone in bones)
                 if (target != null)
                     target = PoseTargets.AtRest(active.Partial, target, bone);
@@ -1855,7 +1854,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
             LastGesture = "Couldn't reset to the rest pose.";
             return false;
         }
-        if (ExpressionSliders.ReferenceZeroes(active.Key, body.Model))
+        if (zeroes)
         {
             var names = bones.Select(bone => active.Partial.Bones[bone].Name).ToHashSet(StringComparer.Ordinal);
             session.Gestures.ExpressionsReplaced(ActorIndex, names.Contains);
@@ -1888,7 +1887,7 @@ internal sealed partial class PoseEditor(PoseSession session, Configuration conf
 
     /// <summary>Whether some face bone of the chosen actor holds an expression weight for the face it has now, under a slider at 0 too.</summary>
     public bool ExpressionsHeld =>
-        Actor is { } actor && session.Expressions.Get(ActorIndex) is { } weights && weights.RaceSexId == actor.Body.RaceSexId && weights.Face == actor.Body.Face;
+        Actor is { } actor && session.Expressions.Get(ActorIndex) is { SlidersAtZero: false } weights && weights.RaceSexId == actor.Body.RaceSexId && weights.Face == actor.Body.Face;
 
     /// <summary>The chosen actor's raw face byte, and the face Blink's bones come from (the first one when that byte isn't one of Blink's).</summary>
     public (byte Face, byte? Blink) ExpressionFace =>

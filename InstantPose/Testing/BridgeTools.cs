@@ -82,6 +82,7 @@ internal sealed partial class BridgeTools : IDisposable
             // Builds on the thread pool between its framework-thread copies, so it stays on the bridge's worker thread.
             ["instantpose_surface"] = SurfaceTool,
             ["instantpose_expression"] = ExpressionTool,
+            ["instantpose_faces"] = FacesTool,
             ["instantpose_status"] = StatusTool,
             ["instantpose_props"] = PropsTool,
             ["instantpose_camera"] = CameraTool,
@@ -531,6 +532,15 @@ internal sealed partial class BridgeTools : IDisposable
               "id": { "type": ["string", "array"], "items": { "type": "string" }, "description": "set: the slider ids (BrowUpL ... LipPucker)." },
               "pair": { "type": "boolean", "description": "set: also move each slider's other side. Default false." },
               "weight": { "type": "number", "description": "set: the weight, clamped to 0 to 1." } } } },
+          { "name": "instantpose_faces",
+            "description": "The named expressions above the sliders, on the posed actor (index picks another). list (read-only): yours, the built-in ones and the favourites by id and name. get (read-only, default): why they are off, what the eyes and the mouth wear, combine, strength, how many bones hold a change. wear (name: a name, an id or none; mouth: for the mouth and cheeks, when combined), strength (value 0 to 1.5), combine (on), save (name: the whole face as it stands becomes one of yours and is worn, the sliders at 0) and delete (name): one undo step each but delete; the face's other edits stay. save and delete change only the unsaved copy, dropped by release_settings.",
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["get", "list", "wear", "strength", "combine", "save", "delete"], "description": "Default get." },
+              "index": { "type": "integer", "description": "The actor's object index. Default: the posed actor." },
+              "name": { "type": "string", "description": "wear, save, delete: the expression." },
+              "mouth": { "type": "boolean", "description": "wear: the mouth and cheeks. Default false." },
+              "value": { "type": "number", "description": "strength: 0 to 1.5." },
+              "on": { "type": "boolean", "description": "combine: on or off." } } } },
           { "name": "instantpose_imagepose",
             "description": "Pose from picture checks, both read-only (no import, no pose applied, no consent or download). probe (default): ONNX Runtime inside the game process; it makes its own runtime on the bridge's worker thread from models (a folder holding mhr-body.onnx), loading the plugin's own onnxruntime.dll by its full path first, runs the MHR body graph runs times on the parity fixture's fixed parameters (fixture: InstantPose.Tests\\Data\\ImagePoseFixture.json's full path) and disposes the runtime. Replies loaded (the module at the handle the runtime's imports resolve to), ours (true when that module is the one beside the plugin, the only onnxruntime.dll in the process, and runtimeVersion, asked through the imports, matches its fileVersion), fileVersion, runtimeVersion, modules (every onnxruntime.dll loaded in the process: Windows ships an older one in System32), onFrameworkThread (false), threads, describeMs (the native load), bodySessionMs, runMs (each run), maxDifference (metres, against the fixture's joints_3d from Python) and joints (70). picture: an open reference picture (name, default the first open one) read back through pose from picture's own readback (R8G8B8A8, longest side at most 1024); replies name, rotation, width, height, dxgiFormat, pitch, rawBytes, readbackMs and means (the RGBA's byte mean per channel R, G, B, A); with models, a runtime of its own runs the whole chain on it as the feature does (the picture as shown, turned) but without the trunk calibration (the chest and head tipped back), as the fixture's bones were written, and replies estimateMs, notes and bones ({bone: [x, y, z, w]}); with fixture (ImagePoseFixture.json's full path), compares with its picture section (open InstantPose.Tests\\Data\\ImagePoseWide.png as the reference picture): fixtureSize, meansDifference, bonesNotInBoth, worstBone and worstBoneDegrees.",
             "inputSchema": { "type": "object", "properties": {
@@ -647,7 +657,7 @@ internal sealed partial class BridgeTools : IDisposable
         "instantpose_library:roots", "instantpose_library:list", "instantpose_library:tags", "instantpose_library:autosave_list", "instantpose_library:reset",
         "instantpose_actors:list", "instantpose_actors:world", "instantpose_actors:target_sync", "instantpose_actors:target_name", "instantpose_actors:presets",
         "instantpose_gaze:get", "instantpose_hints:get", "instantpose_status:get", "instantpose_props:list", "instantpose_props:catalog", "instantpose_camera:get", "instantpose_camera:probe", "instantpose_camera:preset_list",
-        "instantpose_camera:guides_get",
+        "instantpose_camera:guides_get", "instantpose_faces:get", "instantpose_faces:list",
         "instantpose_world:get", "instantpose_world:env_record", "instantpose_lights:get", "instantpose_lights:probe", "instantpose_lights:world",
         "instantpose_lights:preset_list", "instantpose_lights:record", "instantpose_lights:fixtures", "instantpose_look:get", "instantpose_look:probe", "instantpose_look:override",
         "instantpose_look:extended_get", "instantpose_look:shader_get", "instantpose_look:npc_list", "instantpose_look:chara_read", "instantpose_look:links_get",
@@ -673,6 +683,7 @@ internal sealed partial class BridgeTools : IDisposable
         session.CameraPresets.DropUnsaved();
         session.LightPresets.DropUnsaved();
         session.LightSetups.DropUnsaved();
+        session.SavedFaces.DropUnsaved();
         session.PostFxPresets.DropUnsaved();
         if (!settings.Release())
             return false;

@@ -10,10 +10,11 @@ namespace InstantPose.Windows;
 /// (<c>Interface/Editor/Properties/ActorPropertyList.cs</c>, <c>DrawExpressionsTab</c>, GPL-3.0): by the data's priority, a pair's left and right
 /// on one row with its name, Link moving both sides together, and a reset. Each drag is one gesture on the face's bones and one undo step
 /// (<see cref="PoseEditor.ExpressionBegin"/>); the weights come from the editor, so an undo moves the sliders back. Off, with why, for a face
-/// the data doesn't hold or without a Dawntrail face.
+/// the data doesn't hold or without a Dawntrail face. The named expressions are above them (<see cref="FacePicker"/>), on faces without sliders too.
 /// </summary>
-internal sealed class ExpressionPanel
+internal sealed class ExpressionPanel(Action closeOnEscape)
 {
+    private readonly FacePicker faces = new(closeOnEscape);
     // Ktisis's default: each side alone.
     private bool link;
     // Whether a slider was held this frame: a drag whose slider stopped drawing (the header folded, another pick) ends with it.
@@ -25,6 +26,8 @@ internal sealed class ExpressionPanel
             return;
         if (editor.Actor == null)
             return;
+        if (editor.FaceRefusal == null)
+            taken |= faces.Draw(editor);
         if (editor.ExpressionRefusal is { } refused)
         {
             Ui.HintWrapped($"Sliders unavailable: {refused}");
@@ -83,6 +86,8 @@ internal sealed class ExpressionPanel
     {
         if (!taken && editor?.ExpressionDragging == true)
             editor.ExpressionEnd();
+        if (!taken)
+            editor?.FaceEnd();
         taken = false;
     }
 
